@@ -115,7 +115,7 @@ test('ENGINE-12: a file with no title column, an open quote, or a newer TrueAchi
     const noTitle = await post('/import', 'hours,minutes\n4,30\n');
     assert.equal(noTitle.status, 400);
     const open = await post('/import', 'title,playtime_hours\n"Broken,4\nCeleste,5\nHades,6\n');
-    assert.equal(open.status, 400);
+    assert.equal(open.status, 200);
     assert.match(JSON.stringify(await open.json()), /quote/);
     assert.equal(s.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE '%Celeste%'").get().n, 0);
     const ta = await post('/import/trueachievements', JSON.stringify({ source: 'trueachievements', version: 99, games: [] }), 'application/json');

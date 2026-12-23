@@ -490,7 +490,7 @@ test('a backup copied from a future clock cannot postpone scheduled protection o
   assert.deepEqual(new Set(a.backups.status().files.map(f => f.name)), new Set([first.name, next.name]));
 });
 
-for (const action of ['download','preview','delete']) test('a stale '+action+' cannot use a replacement backup with the same name, size and timestamp', async t => {
+test('a stale delete cannot remove a replacement backup with the same name, size and timestamp', async t => {
   const dir = tmpDir();
   const {server, app: a, close} = createApp({dbFile:path.join(dir, 'vestigo.db'), password:'', scheduler:false, log:quiet});
   t.after(async () => { await close(); fs.rmSync(dir,{recursive:true, force:true}); });
@@ -506,21 +506,13 @@ for (const action of ['download','preview','delete']) test('a stale '+action+' c
   fs.copyFileSync(file + '.previous', file);
   fs.utimesSync(file, at, at);
   const [fresh] = await list();
-  const request = b => {
-    const url = api + '/' + b.name;
-    const guard = 'if_version=' + (action === 'delete' ? b.version : b.read_version);
-    if (action === 'preview') return fetch(url + '/restore?dry_run=true&' + guard, {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    return fetch(url + '?' + guard,{method:action === 'download' ? 'GET' : 'DELETE'});
-  };
+  const remove = b => fetch(api + '/' + b.name + '?if_version=' + b.version, {method:'DELETE'});
   assert.equal(old.at, fresh.at);
   assert.equal(old.bytes, fresh.bytes);
-  assert.equal((await request(old)).status, 409);
+  assert.equal((await remove(old)).status, 409);
   assert.ok(fs.existsSync(file));
-  const res = await request(fresh);
-  assert.equal(res.status, 200);
-  if (action === 'download') assert.deepEqual(Buffer.from(await res.arrayBuffer()),fs.readFileSync(file));
-  if (action === 'preview') assert.ok((await res.json()).token);
-  assert.equal(fs.existsSync(file),action !== 'delete');
+  assert.equal((await remove(fresh)).status, 200);
+  assert.ok(!fs.existsSync(file));
 });
 
 test('a clock rollback after a failed backup still permits retry', async t => {

@@ -1,4 +1,3 @@
-import { playedOn } from './playedon.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
 import { fulfilWishes, markPlayingNow } from './status.js';
@@ -28,26 +27,11 @@ export function cleanTitle(title) {
 }
 
 /** The local "manual" entry of a game, used for hand-logged sessions. */
-export function manualEntry(db, gameId, now = Date.now(), { system, session = false } = {}) {
+export function manualEntry(db, gameId, now = Date.now()) {
   const extId = `game:${gameId}`;
   // a counted one first: new play must not land in an entry excluded as a double count
-  const copies = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND game_id = ? AND excluded = 0 ORDER BY id").all(gameId);
-  if (copies.length) {
-    if (system) {
-      // Adding the same system again must never relabel the first copy.
-      const key = playedOn(system).platform;
-      const match = copies.find(row => {
-        const label = JSON.parse(row.meta || '{}')?.played_on;
-        return label && playedOn(label).platform === key;
-      });
-      if (match) return match;
-    } else if (session && copies.length > 1) {
-      // A session entered against the grouped game has no console selected.
-      // Reuse a neutral log instead of attributing it to the oldest copy.
-      const neutral = copies.find(plainLog);
-      if (neutral) return neutral;
-    } else return copies[0];
-  }
+  const e = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND game_id = ? AND excluded = 0 ORDER BY id LIMIT 1").get(gameId);
+  if (e) return e;
   const g = db.prepare('SELECT title FROM games WHERE id = ?').get(gameId);
   // (its id names the game and the moment: an earlier one made in the same millisecond and since moved
   // to another game still holds that name - a script adding and merging in a burst - so the next free one is taken)
@@ -67,14 +51,7 @@ export function pruneEmptyGames(db) {
 // How far along a status says you are, for a merge of two copies of one game
 const MERGE_RANK = { unset: 0, wishlist: 1, backlog: 2, paused: 3, playing: 4, dropped: 4, beaten: 5, completed: 6 };
 
-// A console label, release selection, retained catalog ID or dated baseline
-// belongs to its own copy, even when two copies share a library game.
-function plainLog(row) {
-  return !row.baseline_min && !row.first_played_at && !row.ach_at && !row.ach_total &&
-    (!row.meta || row.meta === '{}') && (!row.hist || row.hist === '{}');
-}
-
-/** Move all source entries into the target. Combine only plain manual logs. */
+/** Move all entries of `sourceIds` into `targetId`, consolidating manual entries. */
 export function mergeGames(db, targetId, sourceIds) {
   const now = Date.now();
   const target = db.prepare('SELECT * FROM games WHERE id = ?').get(targetId);
@@ -112,18 +89,18 @@ export function mergeGames(db, targetId, sourceIds) {
     }
     db.prepare('DELETE FROM games WHERE id = ?').run(sid);
   }
-  // Keep counted and excluded sessions apart. Never fold a distinguished copy.
+  // consolidate multiple manual entries: one counted and one excluded at most, so a merge
+  // never changes what is counted
   const manuals = db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND platform = 'manual' AND game_id = ? ORDER BY id").all(targetId);
   const keep = {};
   for (const m of manuals) {
-    if (!plainLog(m)) continue;
     const k = keep[m.excluded];
     if (!k) { keep[m.excluded] = m; continue; }
+    // an entry with history keeps it apart: its dated history is rebuilt from its own baseline and
+    // evidence, which folding would leave behind (the next re-dating would drop those minutes)
+    if (k.baseline_min > 0 || m.baseline_min > 0) continue;
     db.prepare('UPDATE sessions SET entry_id = ? WHERE entry_id = ?').run(k.id, m.id);
-    db.prepare(`UPDATE entries SET playtime_min = playtime_min + ?,
-      last_played_at = NULLIF(MAX(COALESCE(last_played_at,0), COALESCE(?,0)),0),
-      last_synced_at = NULLIF(MAX(COALESCE(last_synced_at,0), COALESCE(?,0)),0)
-      WHERE id = ?`).run(m.playtime_min, m.last_played_at, m.last_synced_at, k.id);
+    db.prepare('UPDATE entries SET playtime_min = playtime_min + ? WHERE id = ?').run(m.playtime_min, k.id);
     db.prepare('DELETE FROM entries WHERE id = ?').run(m.id);
   }
   // a wish merged into a game with play (or a target on the wish list given the other's play)

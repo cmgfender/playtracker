@@ -1,5 +1,5 @@
 // "Played at release during the summer for 100 hours": a time you played a game, said in your own
-// words, read into the plays the "Add past play" sheet adds. Rules, not a model: the
+// words, read into the plays the "Add a time you played it" sheet adds. Rules, not a model: the
 // words are few (consoles, seasons, years, hours, a dozen game words), so every phrase it knows is
 // pinned by a test, the answer is the same every time, and it runs wherever Vestigo does (the web
 // page, the iPhone app's own engine) with nothing leaving the device.
@@ -168,7 +168,7 @@ function readPart(seg, base, ctx, idx) {
       w = w.slice(0, i) + ' '.repeat(m[0].length) + w.slice(i + m[0].length);
     }
   };
-  const out = { endAt: null, rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, weekend: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
+  const out = { endAt: null, rel: null, future: false, on: null, separate: false, status: null, minutes: null, minutes_by: null, rate: null, daysAsk: null, release: null, ranges: [], rec: [], every: false, eras: [], asks: [] };
   const today = ctx.today;
   const ty = yearOf(today);
 
@@ -242,13 +242,6 @@ function readPart(seg, base, ctx, idx) {
   take(new RegExp(`\\b${NUMRE}\\s+(days?|weeks?)\\s+(of\\s+(?:play(?:\\s?time)?|game\\s?time|in-?game(?: time)?)|played|straight)\\b`), 'hours', (m) => {
     const n = num(m[1]); if (!n) return false;
     out.minutes = Math.round(n * (/^week/.test(m[2]) ? 7 : 1) * 24 * 60); out.minutes_by = 'said';
-  });
-  // "1:30" alone is a length, as a stopwatch shows it; "at 1:30", "1:30 pm" and "1:30 to 3" are times of day
-  take(/(^|[^\w:])(\d{1,2}):([0-5]\d)(?!:|\d|\s*(?:[ap]\.?m\b|-|–|to\b|until\b|till\b))/, 'hours', (m, i) => {
-    if (out.minutes != null || out.rate != null || /(?:\b(?:at|from|until|till|til|to|by|around|about|since|before|after|past)|[-–])\s*$/.test(w.slice(0, i + m[1].length))) return false;
-    const n = Number(m[2]) * 60 + Number(m[3]);
-    if (!n || n > 24 * 60) return false;
-    out.minutes = n; out.minutes_by = 'clock';
   });
   take(new RegExp(`\\b(?:for|over)\\s+${NUMRE}\\s+(days?)\\b`), 'hours', (m) => { const n = num(m[1]); if (!n) return false; out.daysAsk = n; });
 
@@ -383,8 +376,6 @@ function readPart(seg, base, ctx, idx) {
   });
 
   // relative: "last year", "this summer" (with the seasons above), "three years ago", "since 2019"
-  // not play yet: never read as part of the title, and never dated today instead
-  take(/\b(?:tomorrow(?: (?:morning|afternoon|evening|night))?|next (?:week(?:end)?|month|year|(?:sun|mon|tues|wednes|thurs|fri|satur)day(?: (?:morning|afternoon|evening|night))?))\b/, 'when', () => { out.future = true; });
   // recent days: "today", "last night", "yesterday", "on Saturday", "3 days ago" (a session, when it has hours)
   const DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const dayRange = (d, end, words) => { out.ranges.push({ from: d, to: d, by: 'said', words }); if (end) out.endAt = end; };
@@ -401,18 +392,6 @@ function readPart(seg, base, ctx, idx) {
     // the most recent one before today
     const back = ((new Date(`${today}T12:00:00Z`).getUTCDay() - DOW.indexOf(m[1]) + 7) % 7) || 7;
     dayRange(addDays(today, -back), { morning: '11:00', afternoon: '16:00', evening: '22:00', night: '23:00' }[m[2]] || null);
-  });
-
-  // "last weekend", "over the weekend": the last Saturday and Sunday that have begun. Said on one of
-  // them, "last weekend" is the one before. Hours on it belong to a day, which is asked.
-  take(/\b(?:(?:on|over|at|during|all)\s+)?(?:(last|this past|this|the|all)\s+)?weekend\b/, 'when', (m) => {
-    const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
-    let sat = addDays(today, -((dow + 1) % 7));
-    if (m[1] === 'last' && (dow === 6 || dow === 0)) sat = addDays(sat, -7);
-    const sun = minS(addDays(sat, 1), today);
-    if (sat === sun) return dayRange(sat, 'now');
-    out.weekend = { sat, sun };
-    range(sat, sun);
   });
 
   take(/\blast year\b/, 'when', () => range(ymd(ty - 1, 1, 1), ymd(ty - 1, 12, 31)));
@@ -681,24 +660,16 @@ export function readPlayText(text, ctx = {}) {
       if (a === 'play') { p.minutes = p.daysAsk * 24 * 60; p.minutes_by = 'answer'; }
       else if (a !== 'span') asks.push({ kind: 'days', n: p.daysAsk });
     }
-    if (p.future) { warn.push('That hasn’t happened yet. Add it once you’ve played, or change the day.'); asks.push({ kind: 'future' }); }
+    if (p.future) warn.push('That is in the future: a time you played is play you did.');
     // hours and nothing about when, where you log play (the + buttons): today, ending now
-    if (c.nowDefault && !p.future && ((p.minutes != null && p.minutes <= 24 * 60) || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
+    if (c.nowDefault && ((p.minutes != null && p.minutes <= 24 * 60) || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
       p.ranges.push({ from: c.today, to: c.today, by: 'now' }); p.endAt = 'now';
       why.push('When: today, ending now');
     }
     const ans = c.answers?.on ? consoleOf(idx, c.answers.on) : null;
     let wins = windowsOf(p, c, why, asks, warn, p.on || ans || (prevOn?.by === 'said' ? prevOn : null), idx);
     if (p.daysAsk && c.answers?.days === 'span' && wins.length === 1) wins = [{ from: wins[0].from, to: minS(wins[0].to, addDays(wins[0].from, p.daysAsk - 1)) }];
-    // hours on a weekend were played on one of its days, or some on each
-    if (p.weekend && (p.minutes > 0 || p.rate) && c.sessions !== false && wins.length === 1 && wins[0].from === p.weekend.sat && wins[0].to === p.weekend.sun) {
-      const { sat, sun } = p.weekend;
-      const day = c.answers?.weekend;
-      if (day === 'both') wins = [sat, sun].map((d) => ({ from: d, to: d }));
-      else if (day === 'sat' || day === 'sun') wins = [{ from: p.weekend[day], to: p.weekend[day] }];
-      else { asks.push({ kind: 'weekend', sat, sun }); wins = [{ from: sat, to: sat }]; }
-    }
-    const oneDay = wins.length >= 1 && wins.every((x) => x.from === x.to) && (wins.length === 1 || p.weekend) && wins[0].from === wins[0].to && (p.minutes > 0 || p.rate) && c.sessions !== false;
+    const oneDay = wins.length === 1 && wins[0].from === wins[0].to && (p.minutes > 0 || p.rate) && c.sessions !== false;
     const on = oneDay && !p.on ? null : guessOn(p, wins[0], c, idx, asks, why, prevOn);
     if (p.on) prevOn = p.on;
     // the hours: said, or a rate over the days ("2 hours a day" all summer), split over the stretches
@@ -754,15 +725,7 @@ export function playWords(p) {
 // ---------------------------------------------------------------------------------------------
 // a game named in the sentence ("Banjo-Kazooie at release, 100 hours"), from the titles you have
 // ---------------------------------------------------------------------------------------------
-// (accents folded: "ragnarok" is Ragnarök, "pokemon" is Pokémon)
-const plain = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const gnorm = (t) => plain(t).replace(/[’‘]/g, "'").replace(/[™®©]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9']+/g, ' ').replace(/'/g, '').trim();
-const ROMAN = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10', xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15', xvi: '16' };
-const DIGIT = Object.fromEntries(Object.entries(ROMAN).map(([r, d]) => [d, r]));
-/** The same name with its numbers written the other way ("hades ii" and "hades 2"), never its first word. */
-const numbered = (name) => name.split(' ').map((x, i) => (i && (ROMAN[x] || DIGIT[x])) || x).join(' ');
-// "portal 2 hours" is two hours of Portal, also when Portal 2 is yours
-const UNIT = /^ ?(?:hours?|hrs?|h|minutes?|mins?|m|days?|weeks?|months?|years?)\b/;
+const gnorm = (t) => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[™®©]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9']+/g, ' ').replace(/'/g, '').trim();
 /**
  * A match has { id, title, start, end }. An ambiguous span has { choices, start, end }
  * and no default ID. No match returns null. The longest
@@ -774,8 +737,7 @@ export function findGame(text, games) {
   // the text, normalised, with each character's place in what you typed
   let n = ''; const at = [];
   for (let i = 0; i < src.length; i++) {
-    let ch = plain(src[i])[0] ?? ' ';
-    if (/[\u0300-\u036f]/.test(src[i])) continue; // (an accent typed as a character of its own)
+    let ch = src[i].toLowerCase();
     if (ch === '’' || ch === '‘' || ch === "'" || '™®©'.includes(ch)) continue;
     if (!/[a-z0-9]/.test(ch)) ch = ' ';
     if (ch === ' ' && (n.endsWith(' ') || !n)) continue;
@@ -788,7 +750,6 @@ export function findGame(text, games) {
     const names = new Set([full, full.replace(/^the /, '')]);
     const [head, ...rest] = String(g.title).split(/\s*[:–—]\s+|\s+-\s+/);
     if (rest.length) { const sub = gnorm(rest.join(' ')); if (sub.split(' ').length >= 2 || sub.length >= 8) names.add(sub); const h = gnorm(head); if (h.split(' ').length >= 2) names.add(h); }
-    for (const name of [...names]) names.add(numbered(name));
     for (const name of names) {
       if (name.length < 3 || (best && name.length < best.len)) continue;
       let i = n.indexOf(name);
@@ -796,7 +757,7 @@ export function findGame(text, games) {
         const okL = i === 0 || n[i - 1] === ' '; const okR = i + name.length === n.length || n[i + name.length] === ' ';
         const one = !name.includes(' ');
         const start = at[i]; const end = at[i + name.length - 1] + 1;
-        if (okL && okR && !(/ \d+$/.test(name) && UNIT.test(n.slice(i + name.length))) && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) {
+        if (okL && okR && (!one || (name.length >= 4 && (i === 0 || /[A-Z0-9]/.test(src[start]))))) {
           // Prefer a full title over another game's shortened alias for
           // the same words, regardless of which result was returned first.
           const exact = name === full;
@@ -819,37 +780,6 @@ export function findGame(text, games) {
   if (best.choices) return { choices: best.choices, start: best.start, end: best.end };
   const { len, exact, ...hit } = best;
   return hit;
-}
-
-// Words beside a title that say how you played, not which game: "beat Hades", "Hades with Sam",
-// "Minecraft survival". Anything else next to it may be the rest of another game's name.
-const BESIDE = new Set(('with without alone solo coop co op online offline multiplayer campaign story mode dlc session sessions run runs level levels boss bosses ranked casual survival creative duos trios squads ' +
-  'beat beaten finished finishing started starting tried trying continued continuing resumed streamed streaming watched enjoyed loved hated liked did done doing playing session logged log add added ' +
-  'some more another bit little extra few nearly over out off by my our his her their your you he she they them me us him friend friends brother sister wife husband kids son daughter dad mom mum ' +
-  'after before work school dinner lunch breakfast bed sleep morning afternoon evening night late early day daily every each not no never again still now soon later here there because but so if as ' +
-  'yes ok okay hey hi please thanks fun good great bad boring awesome').split(' '));
-/**
- * The longer name a found title may be part of, or null: with only Hollow Knight in the library,
- * "hollow knight silksong 3 hours" is not surely Hollow Knight. hit: findGame's { start, end };
- * marks: what the reader used (its hours and dates are no part of a name).
- * Returns { phrase, start, end } in what you typed.
- */
-export function longerTitle(text, hit, marks = []) {
-  const src = String(text || '');
-  const used = (a, b) => marks.some((m) => m.kind !== 'game' && m.start < b && m.end > a);
-  const part = (word) => { const x = gnorm(word); return !!x && !x.split(' ').every((y) => FILLER.has(y) || BESIDE.has(y)); };
-  let { start, end } = hit;
-  for (;;) {
-    const m = /^(\s*:\s*|\s+[-–—]\s+|\s+)([^\s,;.!?():]+)/.exec(src.slice(end));
-    if (!m || used(end + m[1].length, end + m[0].length) || !part(m[2])) break;
-    end += m[0].length;
-  }
-  for (;;) {
-    const m = /([^\s,;.!?():]+)(\s*:\s*|\s+[-–—]\s+|\s+)$/.exec(src.slice(0, start));
-    if (!m || used(m.index, m.index + m[1].length) || !part(m[1])) break;
-    start = m.index;
-  }
-  return start === hit.start && end === hit.end ? null : { phrase: src.slice(start, end), start, end };
 }
 
 // Approval screens must show minute-level differences even for long games.

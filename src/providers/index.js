@@ -45,8 +45,7 @@ const custom = {
   },
 };
 
-// (looked up by names a request sends: nothing but these)
-export const providers = { __proto__: null, steam, xbox, psn, nintendo, custom };
+export const providers = { steam, xbox, psn, nintendo, custom };
 
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null) {

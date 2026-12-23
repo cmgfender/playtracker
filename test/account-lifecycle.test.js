@@ -224,11 +224,8 @@ test('Changing Steam sign-in details cannot turn a populated library into a diff
 test('A deleted account’s settings, usage and log never leak to a fresh connection',async t=>{
   const db=library(t);
   const a=await link('custom');
-  await report(a,50);
   await patch(a,{name:'Old device',enabled:false});
-  await report(a,90,'Late update',409);
-  assert.equal(total(db),50);
-  assert.equal(db.prepare('SELECT count(*) n FROM syncs').get().n,1);
+  await report(a,50);
   db.prepare('INSERT INTO api_usage(account_id,hour,calls,errors,rate_limited) VALUES (?,0,14,1,1)').run(a.id);
   await remove(a);
   const b=await link('custom');

@@ -26,31 +26,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.0.16 (2026-12-22)&#xD;
-- Release notes are now in System, linked from the version in Settings. Check for updates tells you when a newer version is out.&#xD;
-- Your first visit shows where your games are and how to connect an account. Add play asks which game you mean when a name is unclear, and can add a new game with its first play.&#xD;
-- Search finds a game when its name has a typo.&#xD;
-- Imports show the exact hours that will change before you save. A badly formed spreadsheet row stops the file and names the line.&#xD;
-- Moving a library between two copies of Vestigo no longer counts Xbox games twice. Make a new export after updating. Games already counted twice are not repaired.&#xD;
-- An edit, restore or duplicate decision left open in another window asks you to review it again instead of replacing newer changes. A paused tracker no longer adds play.&#xD;
-- One empty answer from Steam, PlayStation or Nintendo no longer doubles a game's hours.&#xD;
-- Xbox plays with a guessed length are corrected once Xbox gives the real total. Some games can show fewer hours than before.&#xD;
-- Impossible dates and numbers no longer freeze the server or stop a sync, and a damaged backup is refused before anything changes.&#xD;
-- Pages open sooner while the Apple TV showcase is being prepared.&#xD;
-&#xD;
-### 1.0.15 (2026-12-21)&#xD;
-- Merging games keeps the console and playtime for each manual copy. Adding a console again leaves your other copies alone.&#xD;
-- Log earlier play on a game you own on several consoles, even if you added the newer console first. Combining plain logs keeps your latest play date.&#xD;
-- Apple TV's Time Machine uses the release of the copy you played first. A missing or conflicting date no longer turns your first session into a release date.&#xD;
-- A damaged release date can no longer stop the whole Apple TV showcase from loading.&#xD;
-- This update prevents new mix-ups. It cannot restore console labels lost in earlier merges.&#xD;
-&#xD;
-### 1.0.14 (2026-12-21)&#xD;
-- An edit left open while you reconnect an account now asks you to review the current copy before changing its hours or history.&#xD;
-- Checkup shows missing copies by account and prevents an old warning from hiding a game that has returned.&#xD;
-- Resetting duplicate suggestions keeps your Checkup decisions.&#xD;
-&#xD;
-### 1.0.13 (2026-12-21)&#xD;
+  <Changes>### 1.0.13 (2026-12-21)&#xD;
 - Keep corrected hours and edited sessions when you sync, reconnect an account, import an older file or undo a change.&#xD;
 - Review conflicting hours before applying a file. If another edit changes the totals, Vestigo asks you to review the current numbers.&#xD;
 - Keep separate copies of a game on different accounts. Retry missing playtime without treating an incomplete reading as zero.&#xD;
@@ -119,6 +95,8 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <Requires/>
   <Config Name="WebUI Port" Target="7720" Default="7720" Mode="tcp" Description="Web interface and API. Change the host side if 7720 is taken." Type="Port" Display="always" Required="true" Mask="false">7720</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/vestigo" Mode="rw" Description="Database (vestigo.db) and optional log file. Coming from PlayTracker? Use its folder (e.g. /mnt/user/appdata/playtracker): its playtracker.db is used in place." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/vestigo</Config>
+  <Config Name="Game captures" Target="/captures" Default="" Mode="ro" Description="Optional. Choose a dedicated folder of screenshots and clips only. Also set Captures folder to /captures to enable viewing for everyone with library access." Type="Path" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Captures folder" Target="VESTIGO_CAPTURES_DIR" Default="" Mode="" Description="Set to /captures after assigning the read-only Game captures path. Leave blank to disable." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Password" Target="VESTIGO_PASSWORD" Default="" Mode="" Description="Optional password for the UI and API (can also be set in Settings). Leave empty for open LAN access." Type="Variable" Display="always" Required="false" Mask="true"/>
   <Config Name="Log level" Target="LOG_LEVEL" Default="info" Mode="" Description="debug | info | warn | error. Warnings and errors are always kept in the in-app error log (System page)." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
   <Config Name="Log file" Target="VESTIGO_LOG_FILE" Default="" Mode="" Description="Optional rotating log file, e.g. /data/vestigo.log" Type="Variable" Display="advanced" Required="false" Mask="false"/>

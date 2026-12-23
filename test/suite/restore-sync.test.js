@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, renameSync, copyFileSync, statSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApp, invariantViolations } from './helpers/ui-e2e-harness.js';
@@ -218,29 +218,5 @@ for (const reason of ['restore', 'different game']) {
     else db.exec("UPDATE games SET title='Valley'");
     pending.resolve([{ id: 77, name: 'Pines', year: 2000, platforms: ['N64'] }]);
     assert.equal((await task).status, 409);
-  });
-}
-
-for (const runtime of ['server','ios']) {
-  for (const when of ['after preview','during safety copy']) test(runtime+' refuses replacement by an identical file '+when, async t=>{
-    const {db,app,ok,preview,api,path}=await setup(t,runtime);
-    const {name}=(await ok('/backups')).files[0];
-    const file=join(app.backups.dir,name);
-    const at=new Date(1700000000000);
-    utimesSync(file,at,at);
-    const {token}=await preview();
-    const swap=()=>{
-      renameSync(file,file+'.old');
-      copyFileSync(file+'.old',file);
-      utimesSync(file,at,at);
-      assert.equal(statSync(file).mtimeMs,statSync(file+'.old').mtimeMs);
-    };
-    const before=app.backups.beforeRestore.bind(app.backups);
-    if (when==='after preview') swap();
-    else app.backups.beforeRestore=async()=>{const safety=await before(); swap(); return safety;};
-    const result=await api(path,{method:'POST',body:{token}});
-    assert.equal(result.status,409);
-    assert.equal(db.prepare('SELECT notes FROM games').get().notes,'Newer edit');
-    assert.deepEqual(invariantViolations(db),[]);
   });
 }

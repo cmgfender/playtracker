@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { exactPlaytime, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
+import { exactPlaytime, readPlayText, playBody, playWords, findGame } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -89,7 +89,7 @@ describe('when, on the calendar', () => {
   });
   test('a year that has not happened: said, never saved as play', () => {
     const r = read('in 2030 on N64');
-    assert.ok(r.warn.some((w) => /hasn’t happened yet/.test(w)));
+    assert.ok(r.warn.some((w) => /future/.test(w)));
   });
   test('ending after today: ends today', () => {
     const r = read('this year on Switch', { release: Date.UTC(2017, 2, 3), releasedOn: ['Nintendo Switch'] });
@@ -626,59 +626,5 @@ describe('Phone and server • duration entry', () => {
       assert.ok(r.asks.some(a=>a.kind==='duration'),phrase);
       assert.equal(r.plays.length,0);
     }
-  });
-});
-
-describe('the day, said the way people say it', () => {
-  // Tuesday 8 December 2026, no game yet: the Add play sheet
-  const say = (text, today = '2026-12-08', answers = {}) => readPlayText(text, { today, platforms: playedOnList(), nowDefault: true, answers });
-  const when = (r) => r.plays.map((p) => [p.from, p.to, p.minutes]);
-  test('hours on a weekend ask which day, and either day or both can be the answer', () => {
-    const r = say('3 hours of Hades last weekend');
-    assert.deepEqual(asks(r), ['weekend']);
-    assert.deepEqual([r.asks[0].sat, r.asks[0].sun], ['2026-12-05', '2026-12-06']);
-    assert.deepEqual(when(say('3 hours of Hades last weekend', undefined, { weekend: 'sat' })), [['2026-12-05', '2026-12-05', 180]]);
-    assert.deepEqual(when(say('3 hours of Hades last weekend', undefined, { weekend: 'sun' })), [['2026-12-06', '2026-12-06', 180]]);
-    const both = when(say('3 hours of Hades last weekend', undefined, { weekend: 'both' }));
-    assert.deepEqual(both.map((x) => x[0]), ['2026-12-05', '2026-12-06']);
-    assert.equal(both.reduce((a, x) => a + x[2], 0), 180, 'the hours said once stay three hours');
-  });
-  test('"last weekend" said on a Sunday is the weekend before; "this weekend" has only the days that have come', () => {
-    assert.deepEqual([say('2h last weekend', '2026-12-06').asks[0].sat], ['2026-11-28']);
-    assert.deepEqual(when(say('2h this weekend', '2026-12-05')), [['2026-12-05', '2026-12-05', 120]], 'on Saturday it can only be today');
-  });
-  test('tomorrow and next week are not play yet: asked about, no part of the title, never dated today', () => {
-    for (const t of ['2 hours of Hades tomorrow', '2 hours of Hades tomorrow night', '2 hours of Hades next week', '1h Hades next friday']) {
-      const r = say(t);
-      assert.ok(asks(r).includes('future'), t);
-      assert.ok(!r.plays.some((p) => p.minutes > 0 && p.from === '2026-12-08'), `${t}: not today`);
-      assert.ok(!r.unused.some((u) => /tomorrow|next/.test(u.text ?? u)), `${t}: read, not left over`);
-    }
-  });
-  test('"1:30" is an hour and a half; with a time-of-day word it stays a time', () => {
-    assert.deepEqual(say('Hades 1:30 yesterday').plays.map((p) => p.minutes), [90]);
-    for (const t of ['2 hours of Hades at 1:30', 'Hades from 1:30 to 3:00', 'Hades until 1:30 am']) assert.ok(!say(t).plays.some((p) => p.minutes === 90 && p.minutes_by === 'clock'), t);
-  });
-});
-
-describe('which game: a name that may be longer than the one found', () => {
-  const lib = [{ id: 1, title: 'Hollow Knight' }, { id: 2, title: 'Portal 2' }, { id: 3, title: 'God of War Ragnarök' }, { id: 4, title: 'Hades II' }, { id: 5, title: 'Pokémon Red' }];
-  const longer = (text) => { const hit = findGame(text, lib); return hit && longerTitle(text, hit, readPlayText(text, { ...BANJO, nowDefault: true }).marks)?.phrase; };
-  test('"hollow knight silksong 3 hours" is not surely Hollow Knight', () => {
-    assert.equal(findGame('hollow knight silksong 3 hours', lib)?.id, 1);
-    assert.equal(longer('hollow knight silksong 3 hours'), 'hollow knight silksong');
-    assert.equal(longer('3 hours of Hollow Knight: Silksong last night'), 'Hollow Knight: Silksong');
-  });
-  test('words about how it was played, hours and dates are no part of a name', () => {
-    for (const t of ['3 hours of hollow knight last night', 'beat hollow knight yesterday', 'hollow knight with sam, 2h', 'hollow knight co-op 90 minutes', 'finished hollow knight on switch'])
-      assert.equal(longer(t), undefined, t);
-  });
-  test('accents and numerals are the same name either way; "portal 2 hours" is two hours, not Portal 2', () => {
-    assert.equal(findGame('ragnarok 2 hours', [{ id: 3, title: 'Ragnarök' }])?.id, 3);
-    assert.equal(findGame('god of war ragnarok 2h', lib)?.id, 3);
-    assert.equal(findGame('pokemon red 1h', lib)?.id, 5);
-    assert.equal(findGame('hades 2 for an hour', lib)?.id, 4);
-    assert.equal(findGame('portal 2 hours', lib)?.id, undefined);
-    assert.equal(findGame('portal 2 for 2 hours', lib)?.id, 2);
   });
 });

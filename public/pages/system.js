@@ -28,7 +28,7 @@ export async function apidocs(view, stale) {
         <pre class="code">curl -X POST ${esc(origin)}/api/v1/accounts/ID/report \\
   -H "Authorization: Bearer vg_…" -H "Content-Type: application/json" \\
   -d '{"games":[{"id":"zelda-totk","title":"Zelda: TotK","playtime_minutes":5230}]}'</pre></div>
-      <div class="card"><h2>Add play</h2><pre class="code">curl -X POST ${esc(origin)}/api/v1/sessions -H "Authorization: Bearer vg_…" \\
+      <div class="card"><h2>Log a session</h2><pre class="code">curl -X POST ${esc(origin)}/api/v1/sessions -H "Authorization: Bearer vg_…" \\
   -H "Content-Type: application/json" -d '{"game_id":12,"minutes":45,"note":"Chapter 3"}'</pre></div>
       <div class="card"><h2>Dashboards</h2><p class="small muted"><code>GET /api/v1/widget</code> returns flat numbers for Homepage / Homarr / Home Assistant REST sensors. Prometheus metrics live at <code>/metrics</code>.</p>
         <pre class="code">- ${BRAND.name}:
@@ -49,113 +49,17 @@ export async function apidocs(view, stale) {
 // =====================================================================
 // System: health, error log, API usage, diagnostics
 // =====================================================================
-// The template and GitHub both use Markdown. Keep headings and lists, but
-// never interpret remote HTML, image addresses or link targets.
-function noteBody(text, version) {
-  if (!text) return '<p class="muted">No notes are included for this version.</p>';
-  const lines = [];
-  let list = false;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    const bullet = /^[-*+]\s+/.test(line);
-    if (list !== bullet) lines.push(bullet ? '<ul>' : '</ul>');
-    list = bullet;
-    if (!line) continue;
-    const heading = /^#{1,6}\s+/.test(line);
-    const title = line.replace(/^(?:#{1,6}|[-*+])\s+/, '');
-    if (heading && (title === 'Vestigo ' + version || title === version)) continue;
-    const tag = bullet ? 'li' : heading ? 'h3' : 'p';
-    const copy = title.replace(/!?\[([^[\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '');
-    lines.push(`<${tag}>${esc(copy)}</${tag}>`);
-  }
-  if (list) lines.push('</ul>');
-  return lines.join('');
-}
-
-function releaseCard(version, open) {
-  return `<details class="card server-notes" ${open ? 'open' : ''}>
-    <summary>${icon('book')}<span>Release notes</span><span class="badge" data-release-badge>Installed ${esc(version)}</span>${icon('chevD')}</summary>
-    <div class="release-actions">
-      <button class="btn" type="button" aria-describedby="release-source">Check for updates</button>
-      <span class="small muted" id="release-source">Checks GitHub without installing updates.</span>
-      <a class="link small" href="https://charleschuckcharlie.com/releases#vestigo" target="_blank" rel="noopener noreferrer">All releases${icon('external','ic-inline')}</a>
-    </div>
-    <div role="status" class="small" data-release-status></div>
-    <div class="release-copy"></div>
-  </details>`;
-}
-
-function bindReleases(card, sys, stale) {
-  const button = card.querySelector('button');
-  const status = card.querySelector('[data-release-status]');
-  const badge = card.querySelector('[data-release-badge]');
-  const copy = card.querySelector('.release-copy');
-  function draw({ installed, latest, unavailable }) {
-    const newer = latest?.status === 'newer';
-    const same = latest?.status === 'current';
-    const running = esc(sys.version);
-    const published = esc(latest?.version || '');
-    badge.classList.toggle('accent', newer);
-    badge.textContent = newer ? 'Newer version ' + latest.version : 'Installed ' + sys.version;
-    const when = latest ? fmtDate(latest.checked_at) + ' at ' + fmtTime(latest.checked_at) : '';
-    let message = '';
-    if (unavailable) {
-      message = 'Couldn’t check GitHub. Try again shortly.';
-      if (latest) message += ' Last successful check on ' + when + '.';
-    } else if (same) message = 'Up to date as of ' + when + '.';
-    else if (newer) message = 'Update available as of ' + when + '. On Unraid, use the Docker tab to update.';
-    else if (latest?.status === 'ahead') message = 'Your server is ahead of the release published on GitHub as of ' + when + '.';
-    else if (latest) message = 'Checked GitHub on ' + when + '.';
-    status.textContent = message;
-    const here = { label: 'Installed · ' + running, body: noteBody((same && latest.notes) || installed, sys.version) };
-    const there = latest && !same ? {
-      label: (unavailable ? 'Last published version seen' : 'Latest release') + ' · ' + published,
-      body: noteBody(latest.notes, latest.version),
-    } : null;
-    const [primary, secondary] = newer ? [there, here] : [here, there];
-    copy.innerHTML = `<h2>${primary.label}</h2>${primary.body}`
-      + (secondary ? `<details><summary>${secondary.label}</summary>${secondary.body}</details>` : '');
-  }
-  draw(sys.releases);
-  button.addEventListener('click', async () => {
-    if (button.getAttribute('aria-disabled') === 'true') return;
-    button.setAttribute('aria-disabled', 'true');
-    status.textContent = 'Checking GitHub…';
-    try {
-      const result = await api('/system/releases/check', { method: 'POST', body: {}, live: true });
-      if (stale() || !card.isConnected) return;
-      draw(result);
-    } catch {
-      if (card.isConnected) status.textContent = 'Couldn’t check for updates. Check your server connection and try again.';
-    } finally { button.removeAttribute('aria-disabled'); }
-  });
-}
-
 export async function system(view, stale) {
   const [sys, logs] = await Promise.all([api('/system'), api('/logs?level=error,warn&limit=200')]);
   if (stale()) return;
   // the on-device engine (iPhone app): no Node process, memory or TZ variable to speak of; the phone's own time zone is used
-  const onPhone = window.vestigoApp?.mode === 'device' || state.runtime === 'ios';
-  const showNotes = !onPhone && sys.releases;
-  const openNotes = new URLSearchParams(location.search).has('release-notes');
+  const onPhone = window.vestigoApp?.mode === 'device';
   const mb = (b) => `${(b / 1048576).toFixed(b > 1e8 ? 0 : 1)} MB`;
-  const up = (sec) => sec < 60 ? 'less than a minute' : (sec >= 86400 ? `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h` : sec >= 3600 ? `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m` : `${Math.floor(sec / 60)}m`);
-  // Log retention and the current state of an account are independent.
-  const issues = sys.accounts.filter(a=>a.enabled && ['error','warning'].includes(a.last_status));
-  const backupFailed = !!sys.backups?.last_error;
-  const attention = issues.length || backupFailed;
-  const health = attention ? ['warn','Needs attention'] : sys.errors_24h ? ['bad', `${sys.errors_24h} error${sys.errors_24h > 1 ? 's' : ''} in 24h`] : sys.warnings_24h ? ['warn', `${sys.warnings_24h} warning${sys.warnings_24h > 1 ? 's' : ''} in 24h`] : ['good', 'Healthy'];
+  const up = (sec) => (sec > 86400 ? `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h` : sec > 3600 ? `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m` : `${Math.floor(sec / 60)}m`);
+  const health = sys.errors_24h ? ['bad', `${sys.errors_24h} error${sys.errors_24h > 1 ? 's' : ''} in 24h`] : sys.warnings_24h ? ['warn', `${sys.warnings_24h} warning${sys.warnings_24h > 1 ? 's' : ''} in 24h`] : ['good', 'Healthy'];
   view.innerHTML = `
-    <div class="page-h sys-heading"><div>
-      <div class="sys-heading-title"><h1>System</h1><span class="badge ${health[0]}">${health[1]}</span></div>
-      <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? 'on this iPhone' : 'Running for '+up(sys.uptime_s)}</p>
-      <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p></div>
-      <div class="row sys-tools"><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
-    ${attention ? `<section class="system-attention" aria-label="Needs attention">
-      ${issues.length ? `<a data-link href="/accounts">${icon('sync')}<span>${issues.length===1 ? esc(issues[0].name) + (issues[0].last_status==='error' ? ' couldn’t sync.' : ' synced with a warning.') : issues.length+' accounts have sync issues.'} <b>Review accounts</b></span>${icon('chevR')}</a>` : ''}
-      ${backupFailed ? `<a data-link href="/settings#backups">${icon('history')}<span>The last backup failed. <b>Check backups</b></span>${icon('chevR')}</a>` : ''}
-    </section>` : ''}
-    ${showNotes ? releaseCard(sys.version, openNotes) : ''}
+    <div class="page-h"><div><h1>System</h1><p>${onPhone ? `${BRAND.name} ${esc(sys.version)} · on this iPhone · time zone ${esc(sys.tz)}` : `${BRAND.name} ${esc(sys.version)} · Node ${esc(sys.node)} · up ${up(sys.uptime_s)} · TZ ${esc(sys.tz)}`}${sys.tz_env || onPhone ? '' : ' <span style="color:var(--warn)" title="Set the TZ environment variable to choose the time zone days and hours are counted in">(the system\'s: TZ is not set)</span>'}</p></div>
+      <div class="row"><span class="badge ${health[0]}" style="height:30px;padding:0 12px">${health[1]}</span><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     <div class="kpis">
       ${kpi('Errors (24h)', sys.errors_24h, `${sys.warnings_24h} warning${sys.warnings_24h === 1 ? '' : 's'}`)}
       ${kpi('Requests', sys.http?.requests?.toLocaleString() || 0, `${sys.http?.errors || 0} failed · ${sys.http?.slow || 0} slow`)}
@@ -188,18 +92,9 @@ export async function system(view, stale) {
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><div class="card-h"><h2>Recent console output</h2>${state.runtime === 'ios' ? '' : '<span class="tiny muted">same as docker logs</span>'}</div><div class="console">${sys.console.map(esc).join('\n') || 'Nothing yet.'}</div></div>
       <div class="card"><div class="card-h"><h2>Storage</h2></div>
-        <div class="scroll-x"><table class="tbl cap-table">${[...(onPhone ? [] : [['Node.js', sys.node]]), ['Database file', sys.data_dir || 'in-memory'], ['Size (incl. WAL)', mb(sys.db_bytes)], ...(sys.backups?.dir ? [['Backups', `${sys.backups.last ? `last ${ago(sys.backups.last.at)} (${mb(sys.backups.last.bytes)})` : 'none yet'} · ${sys.backups.kept ?? sys.backups.count} kept${sys.backups.enabled ? '' : ' · automatic backups off'}${sys.backups.last_error ? ` · last attempt failed: ${sys.backups.last_error.message}` : ''}`], ['Backup folder', sys.backups.dir]] : []), ...(sys.igdb?.configured ? [['IGDB metadata', `${sys.igdb.coverage.matched.toLocaleString()} of ${sys.igdb.coverage.total.toLocaleString()} games matched${sys.igdb.coverage.pending ? ` · ${sys.igdb.coverage.pending.toLocaleString()} to look up` : ''}${sys.igdb.running ? ' · matching now' : sys.igdb.last_run_at ? ` · last pass ${ago(sys.igdb.last_run_at)}` : ''}${sys.igdb.last_error ? ` · failed: ${sys.igdb.last_error.message}` : ''}`]] : []), ['Weekly summary', sys.weekly_summary?.enabled ? `on, ${sys.weekly_summary.time}${sys.weekly_summary.last_sent_week ? ` · last sent for the week of ${sys.weekly_summary.last_sent_week}` : ''}` : 'off (or no webhook URL)'], ['Tracked sessions', sys.counts.sessions_tracked.toLocaleString()], ['Estimated history chunks', sys.counts.sessions_estimated.toLocaleString()], ['Rollup rows', sys.counts.rollup_rows.toLocaleString()], ['Pending rollups', sys.counts.rollup_queue], ['Snapshots', sys.counts.snapshots.toLocaleString()], ['Presence spans', sys.counts.presence_spans.toLocaleString()], ['Stored log entries', sys.counts.logs.toLocaleString()], ...(state.runtime === 'ios' ? [] : [['Running as uid', sys.uid ?? '—'], ['UI password', sys.auth_enabled ? 'on' : 'off']])].map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</table></div>
+        <div class="scroll-x"><table class="tbl cap-table">${[['Database file', sys.data_dir || 'in-memory'], ['Size (incl. WAL)', mb(sys.db_bytes)], ...(sys.backups?.dir ? [['Backups', `${sys.backups.last ? `last ${ago(sys.backups.last.at)} (${mb(sys.backups.last.bytes)})` : 'none yet'} · ${sys.backups.kept ?? sys.backups.count} kept${sys.backups.enabled ? '' : ' · automatic backups off'}${sys.backups.last_error ? ` · last attempt failed: ${sys.backups.last_error.message}` : ''}`], ['Backup folder', sys.backups.dir]] : []), ...(sys.igdb?.configured ? [['IGDB metadata', `${sys.igdb.coverage.matched.toLocaleString()} of ${sys.igdb.coverage.total.toLocaleString()} games matched${sys.igdb.coverage.pending ? ` · ${sys.igdb.coverage.pending.toLocaleString()} to look up` : ''}${sys.igdb.running ? ' · matching now' : sys.igdb.last_run_at ? ` · last pass ${ago(sys.igdb.last_run_at)}` : ''}${sys.igdb.last_error ? ` · failed: ${sys.igdb.last_error.message}` : ''}`]] : []), ['Weekly summary', sys.weekly_summary?.enabled ? `on, ${sys.weekly_summary.time}${sys.weekly_summary.last_sent_week ? ` · last sent for the week of ${sys.weekly_summary.last_sent_week}` : ''}` : 'off (or no webhook URL)'], ['Tracked sessions', sys.counts.sessions_tracked.toLocaleString()], ['Estimated history chunks', sys.counts.sessions_estimated.toLocaleString()], ['Rollup rows', sys.counts.rollup_rows.toLocaleString()], ['Pending rollups', sys.counts.rollup_queue], ['Snapshots', sys.counts.snapshots.toLocaleString()], ['Presence spans', sys.counts.presence_spans.toLocaleString()], ['Stored log entries', sys.counts.logs.toLocaleString()], ...(state.runtime === 'ios' ? [] : [['Running as uid', sys.uid ?? '—'], ['UI password', sys.auth_enabled ? 'on' : 'off']])].map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</table></div>
         ${state.runtime === 'ios' ? '' : `<p class="tiny muted">Logs are also written to stdout (Unraid: container › Logs). Set <code>LOG_LEVEL=debug</code>, <code>LOG_FORMAT=json</code> or <code>VESTIGO_LOG_FILE=/data/vestigo.log</code> for more.</p>`}</div>
     </div>`;
-  if (showNotes) {
-    const card = view.querySelector('.server-notes');
-    bindReleases(card, sys, stale);
-    if (openNotes) requestAnimationFrame(() => {
-      if (stale() || !card.isConnected) return;
-      card.querySelector('summary').focus({ preventScroll: true });
-      card.scrollIntoView({ block: 'start' });
-    });
-  }
   let level = 'error,warn'; let q = '';
   const drawLogs = (items) => {
     $('#log-list').innerHTML = items.length ? items.map((l) => `<details class="log-row"><summary><span class="lvl lvl-${l.level}">${l.level}</span><span class="tiny muted nowrap">${fmtDate(l.time)} ${fmtTime(l.time)}</span><span class="tiny dim nowrap">${esc(l.source)}</span><span class="grow small" style="word-break:break-word">${esc(plainText(l.message))}</span></summary>
@@ -220,7 +115,6 @@ export async function system(view, stale) {
   });
   $('#sys-dl').addEventListener('click', async () => {
     const [d, l, syncs] = await Promise.all([api('/system'), api('/logs?limit=1000'), api('/syncs?limit=200')]);
-    delete d.releases;
     const blob = new Blob([JSON.stringify({ generated_at: new Date().toISOString(), system: d, logs: l.items, syncs }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `vestigo-diagnostics-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   });

@@ -1,4 +1,3 @@
-import { copyVersion } from './copy-review.js';
 // What is known about when an entry's pre-tracking history was played, for the people answering
 // "when did you play this?": every date the platforms, IGDB and tracking report (release, added to
 // the library, first and last played, the first and last achievement, the first tracked session),
@@ -25,7 +24,7 @@ export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
   const store = realTime(h.release_at);
   if (store) return { at: store, source: 'store', from: store };
-  const game = db.prepare(`SELECT release_date,name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(entry.game_id) || {};
+  const game = db.prepare('SELECT release_date,name FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(entry.game_id) || {};
   const raw = copyRelease(entry,game,h);
   if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
   const igdb = igdbDay(raw);
@@ -46,7 +45,7 @@ export function periodStart(db, entry, h, start, end) {
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
   return before ? start : rel;
 }
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation' };
+const PLATFORM = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation' };
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -62,7 +61,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
   const acc = (() => { try { return JSON.parse(e.account_state || '{}'); } catch { return {}; } })();
   const ts = h.tracking_start || e.first_seen_at;
   const where = PLATFORM[e.platform] || null;
-  const meta = db.prepare(`SELECT release_date, name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(e.game_id);
+  const meta = db.prepare('SELECT release_date, name FROM game_meta WHERE game_id = ? AND igdb_id IS NOT NULL').get(e.game_id);
   // unlocks before tracking began (the ones that say when the history was played)
   const unl = db.prepare('SELECT name, unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at').all(entryId)
     .filter((a) => realTime(a.t) != null);
@@ -100,7 +99,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
 
   const manual = h.manual && (h.manual.start || h.manual.end) ? h.manual : null;
   const ctx = {
-    entry_id: e.id, copy_version: copyVersion(e), game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
+    entry_id: e.id, game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
     manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
     // achievement times are still to be read: an estimate made now may move once they are

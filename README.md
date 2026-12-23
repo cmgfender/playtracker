@@ -6,8 +6,6 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **Official site:** [charleschuckcharlie.com/vestigo](https://charleschuckcharlie.com/vestigo)
 
-**Have an Apple TV?** [Join the free beta on TestFlight](https://testflight.apple.com/join/KudQVe3r) and help test the app ([screenshots and how to join](#help-test-the-apple-tv-app))
-
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
@@ -82,32 +80,6 @@ On a phone (installable as a web app):
 </p>
 
 <sub>All screenshots come from the built-in demo library (<code>npm run demo</code>), with no real accounts.</sub>
-
-## Help test the Apple TV app
-
-Vestigo on Apple TV puts your play history on the big screen: what you're playing now, your year, your rarest trophies and your eras. Leave it on and **Frame Mode** turns your play into moving art. I'd love a few more people trying it on real TVs before it reaches the App Store.
-
-**[Join the beta on TestFlight](https://testflight.apple.com/join/KudQVe3r)**
-
-<p>
-  <img src="docs/screenshots/tv-now-playing.jpg" alt="Vestigo on Apple TV, Now playing: Elden Ring with a live session timer, this week and all-time hours" width="49%">
-  <img src="docs/screenshots/tv-most-played.jpg" alt="Vestigo on Apple TV, Most played: Baldur's Gate 3 as a gold record, one groove for every 24 hours" width="49%">
-  <img src="docs/screenshots/tv-trophy-case.jpg" alt="Vestigo on Apple TV, Trophy case: 1,284 achievements and trophies unlocked, with the rarest one" width="49%">
-  <img src="docs/screenshots/tv-year.jpg" alt="Vestigo on Apple TV, This year: a calendar of every day played and the top three games" width="49%">
-  <img src="docs/screenshots/tv-eras.jpg" alt="Vestigo on Apple TV, Your eras: a timeline of game chapters with three named eras" width="49%">
-  <img src="docs/screenshots/tv-frame-mode.jpg" alt="Vestigo on Apple TV, Frame Mode: a year of play drawn as a flower" width="49%">
-</p>
-
-<sub>Screenshots show the app's sample library.</sub>
-
-You need an Apple TV on tvOS 18 or later, and an iPhone or iPad to accept the invite.
-
-1. Install **TestFlight** from the App Store on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
-2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on your iPhone or iPad and tap **Accept**.
-3. Open TestFlight on the Apple TV and install **Vestigo Play Tracker**.
-4. Choose **Try the demo** to look around with a sample library. To see your own games, pick a plan (**you are not charged in the beta**), then choose your server and pair it under **Settings → API tokens → Pair a TV**. If you use Vestigo on iPhone without a server, choose your iCloud library instead. A beta plan stops after about a week; pick one again, still free.
-
-**What helps most:** anything slow, cut off or hard to read from the couch, numbers that don't match your server, trouble pairing, and how Frame Mode looks after an hour on your TV. Email help@charleschuckcharlie.com or open a [GitHub issue](https://github.com/cmgfender/playtracker/issues) with your Apple TV model and a photo of the screen.
 
 ## Quick start
 
@@ -254,6 +226,41 @@ sync N-1: Hades = 6 000 min      sync N: Hades = 6 090 min
 
 Synced sessions can be moved to history: delete them, or untick "count in stats". Lifetime totals always come from the platform, so they never change. Manual and imported sessions can be fully edited or deleted.
 
+## Screenshots and clips
+
+Open **More → Captures**, or choose **Captures** on a game. The server folder is optional.
+Everyone who can open the library can view the media in that folder. Use a dedicated folder
+and set a library password before enabling it on a shared network.
+
+* In Unraid, map **Game captures** to your folder read-only, then set **Captures folder** to `/captures`.
+  For an older template, add a read-only path to `/captures` and a variable `VESTIGO_CAPTURES_DIR=/captures`.
+* In Compose, uncomment the two capture lines and set your host path. For Node, set
+  `VESTIGO_CAPTURES_DIR` to an absolute folder path. Restart the server and select **Refresh**.
+* Subscribers using the iPhone app can also choose an album on **This iPhone** in either library
+  mode. The app reads the game catalog when you use an album. No capture folder is needed.
+  Photos, filenames, timestamps and match choices stay on the phone. Vestigo keeps references
+  to Photos items and never copies the media. Previews require a locally available item.
+  The iPhone checks the current server game list and platforms before assigning a match.
+  No selection is sent. If a title or platform changed, check the updated entry and choose again. **Open server folder** is a separate choice.
+  Use **Close server folder** to clear the selection and return to **Open iPhone captures**.
+  A shared change already submitted can still finish. If the connection drops, refresh
+  the folder and check the result before trying to save it again.
+
+Use JPG, PNG, WebP, MP4, M4V, MOV or WebM. Playback depends on the browser and codec. Preserve the
+Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
+in filenames. Check **Review** for ambiguous releases and timing suggestions. A modified date can
+change when you copy a file. Time alone never assigns a game. Choose **Select** on several items
+to assign them together. **Leave unassigned** keeps the item in **All** and removes it from
+**Review** until you restore automatic matching. Search by title and platform together,
+such as **GoldenEye N64**. If someone changes one of your selected matches, refresh the
+folder and review the selection again. A changed game or platform also stops the entire batch. Use **Refresh folder** to see the latest entries.
+
+The server scans when you open the server folder and caches its index for five minutes. It skips symlinks,
+hard links, dotfiles and thumbnail folders. It stops at 10,000 files, 30,000 entries or 10 levels
+of folders. Time suggestions use up to 50,000 recent records. Files stay on disk. Only corrections
+are saved in the library database. Moving or replacing a file can require a new match. Clear the
+variable and restart to disable folder access.
+
 ## Importing history
 
 Go to **Settings → Import** and upload a CSV or JSON file (or `POST /api/v1/import`).
@@ -302,8 +309,6 @@ curl -X POST http://host:7720/api/v1/sessions -H "Authorization: Bearer vg_…" 
 curl -X POST "http://host:7720/api/v1/accounts/1/sync?wait=true" -H "Authorization: Bearer vg_…"
 ```
 
-**Pausing a custom tracker** keeps the games and hours already in Vestigo. While paused, the tracker’s report, presence and single-entry playtime requests return HTTP 409. Vestigo does not queue them. Resume the account in Accounts, then send the latest lifetime totals once. Send only current activity for presence. Resuming can include playtime earned during the pause because trackers report cumulative totals.
-
 Main endpoints:
 - **Library:** `games`, `games/:id`, `games/:id/merge`, `entries/:id` (exclude, split, move, push playtime)
 - **Achievements:** `games/:id/achievements` (the full list, each with its session), summaries on `games/:id`, `achievements` on every session, `stats/achievements`
@@ -321,7 +326,6 @@ Main endpoints:
 
 - **Console output:** stdout/stderr, which is what `docker logs` and Unraid's log viewer show. Timestamped, levelled and tagged by source (`sync`, `presence`, `api`, `rollup`).
 - **Error log:** warnings and errors are also stored in the database for 30 days. Browse, filter and expand stack traces on the **System** page, or call `GET /api/v1/logs`. The sidebar badge shows errors from the last 24 hours, and the dashboard warns about them.
-- **Release notes** are in **System**, also linked from **Settings → Help & contact → Version**. The installed notes come from the Unraid changelog and work offline. Choose **Check for updates** to read the latest published notes from GitHub. Checks are manual, shared across tabs and cached for five minutes. Update through your usual server host.
 - **System page / `GET /api/v1/system`:** health at a glance.
   - **Per account:** last sync and its duration, failures in the last 7 days, and API calls this hour and in the last 24 hours, against the rate limit.
   - **Presence:** status of the live "currently playing" checks.
@@ -461,7 +465,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. The Apple TV app is in beta and free to try: see [Help test the Apple TV app](#help-test-the-apple-tv-app).
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription.
 
 **Is it free?**
 Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.

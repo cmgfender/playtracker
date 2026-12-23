@@ -85,7 +85,7 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
       const p = await h.page.locator('.page-h p').first().textContent();
       assert.match(p, /All 3 accounts are paused/);
       assert.doesNotMatch(p, /Checks every account/);
-      assert.equal(await h.page.locator('.acct', { hasText: 'Automatic checks paused' }).count(), 3);
+      assert.equal(await h.page.locator('.acct', { hasText: 'not checked while paused' }).count(), 3);
     } finally { await h.close(); }
   });
 
@@ -121,7 +121,7 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
     const id = S.db.prepare("SELECT id FROM games WHERE title = 'Baldur''s Gate 3'").get().id;
     const h = await visit(`/game/${id}`, 1440, 900);
     try {
-      await h.page.getByRole('button', { name: /Add past play.*On another console/s }).click();
+      await h.page.getByRole('button', { name: /Add a time you played it/ }).click();
       const from = h.page.locator('.modal input[type="month"]').first();
       await h.page.locator('.modal summary', { hasText: /field by field/ }).click().catch(() => {});
       await from.waitFor({ state: 'attached' });

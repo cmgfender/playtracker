@@ -111,7 +111,7 @@ for (const phone of [false, true]) {
     assert.equal(await detail(page), title);
     await page.goto(server.origin + '/librarian/review');
     await page.locator('#lr-points').click();
-    await page.locator('.lr-line[data-kind="scheduled"]').locator('[data-preview]').first().click();
+    await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
     await page.locator('#lr-understand').check();
     await page.locator('#lr-restore').click();
     await page.locator('.toast-msg').filter({hasText:'Library restored'}).waitFor();

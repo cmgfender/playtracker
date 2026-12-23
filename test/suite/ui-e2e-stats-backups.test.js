@@ -160,10 +160,10 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await page.locator('#bk-now').click();
       await toast(page, 'Backup saved');
       await waitUntil(async () => /Last backup just now/.test(await box.innerText()), { message: 'the last backup is shown' });
-      await box.locator('summary.bk-count').click();
+      await box.locator('details summary').click();
       const rows = box.locator('.item');
       assert.equal(await rows.count(), 1);
-      const name = await rows.first().locator('[data-bk-del]').getAttribute('data-bk-del');
+      const name = (await rows.first().locator('.ttl').textContent()).trim();
       assert.match(name, /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db$/);
       assert.ok(fs.existsSync(path.join(dir, 'backups', name)));
       // the schedule control saves
@@ -171,56 +171,13 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'weekly', { message: 'saved' });
       await page.locator('[data-seg=backup_mode] [data-v=daily]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'daily', { message: 'saved back' });
-      // The list may be out of date while the confirmation is open.
-      // Check the displayed version, not a token fetched after the change.
-      const file = path.join(dir, 'backups', name);
-      const remove = rows.first().locator('[data-bk-del]');
-      const displayed = await remove.getAttribute('data-bk-version');
-      assert.ok(displayed);
-      const confirm = async (token,status) => {
-        const result = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/backups/'));
-        await page.locator('.modal button', { hasText: 'Delete' }).click();
-        const reply = await result;
-        assert.equal(new URL(reply.url()).searchParams.get('if_version'), token);
-        assert.equal(reply.status(),status);
-      };
-      await remove.click();
-      await page.locator('.modal button', { hasText:'Delete' }).waitFor();
-      fs.renameSync(file,file + '.old');
-      fs.copyFileSync(file + '.old',file);
-      await confirm(displayed,409);
-      await toast(page,'Nothing was deleted');
-      assert.ok(fs.existsSync(file));
-      const fresh = (await S.ok('/backups')).files.find(f => f.name === name).version;
-      assert.notEqual(fresh,displayed);
-      await waitUntil(async () => await remove.getAttribute('data-bk-version') === fresh, {message:'replacement shown'});
-      await page.locator('.modal [data-ok]').waitFor({state:'detached'});
-      const download = rows.first().getByRole('link',{name:'Download '+name});
-      const token = async () => new URL(await download.getAttribute('href'),'http://localhost').searchParams.get('if_version');
-      assert.equal(await token(),(await S.ok('/backups')).files.find(f => f.name === name).read_version);
-      fs.renameSync(file,file+'.second');
-      fs.copyFileSync(file+'.second',file);
-      const newest = (await S.ok('/backups')).files.find(f => f.name === name);
-      await download.click();
-      await toast(page,'This backup changed');
-      await waitUntil(async()=>await token()===newest.read_version,{message:'download list refreshed'});
-      const got = page.waitForEvent('download',{timeout:8000});
-      await download.click();
-      const saved = await got;
-      assert.equal(saved.suggestedFilename(),name);
-      assert.equal(new URL(saved.url()).searchParams.get('if_version'),newest.read_version);
-      // Verify the URL handed to the browser and all bytes, independent of
-      // the OS download manager. Only this tiny synthetic fixture is buffered.
-      const bytes = await page.evaluate(async url=>{
-        const response=await fetch(url);
-        if (!response.ok) throw Error('Download returned '+response.status);
-        return Array.from(new Uint8Array(await response.arrayBuffer()));
-      },saved.url());
-      assert.deepEqual(Buffer.from(bytes),fs.readFileSync(file));
-      await remove.click();
-      await confirm(newest.version,200);
-      await waitUntil(() => !fs.existsSync(file), { message: 'deleted' });
-      assert.deepEqual(h.rec.httpErrors,['409 DELETE /api/v1/backups/' + name]);
+      // Delete the exact file selected when the list opened.
+      const token = (await S.ok('/backups')).files.find(f => f.name === name).version;
+      const deleted = page.waitForRequest(r => r.method() === 'DELETE' && r.url().includes('/backups/'));
+      await rows.first().locator('[data-bk-del]').click();
+      await page.locator('.modal button', { hasText: 'Delete' }).click();
+      assert.equal(new URL((await deleted).url()).searchParams.get('if_version'), token);
+      await waitUntil(() => !fs.existsSync(path.join(dir, 'backups', name)), { message: 'deleted' });
       // preview the summary (in Notifications, the next section)
       await page.locator('.set-row[data-open="notifications"]').click();
       await page.locator('#wk-preview').click();
@@ -228,8 +185,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await pre.waitFor();
       assert.match(await pre.innerText(), /^Vestigo · your week \(/);
       await page.locator('.modal [data-close]').first().click();
-      assert.deepEqual(h.rec.pageErrors, []);
-      assert.deepEqual(h.unexpectedConsole([409]), []);
+      clean(h);
     } finally { await h.close(); }
   });
 

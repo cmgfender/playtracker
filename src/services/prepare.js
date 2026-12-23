@@ -11,10 +11,6 @@
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
 import { plannerStats } from '../db.js';
-import { nextTurn } from './turns.js';
-
-/** Thrown inside a replayed read to stop it: somebody is waiting, or the data changed. */
-class GiveWay extends Error {}
 
 /** Reads never replayed: streams and files, credentials, the server's own state, lookups elsewhere. */
 const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|syncs|accounts|settings|now-playing|changes)(\/|$)/;
@@ -29,11 +25,9 @@ export class Prepare {
    */
   constructor({ db, router, log, minMs = 40, keep = 16, maxAge = 2 * 86_400_000, settle = 2000, every = 3000, warm = [] }) {
     Object.assign(this, { db, router, log, minMs, keep, maxAge, settle, every, warm });
-    this.reads = new Map(); // path + query -> { at: last asked (ms), cost: the longest it took to answer (ms) }
+    this.reads = new Map(); // path + query -> last asked (ms)
     this.busy = 0; // requests being answered right now
     this.lastRequest = 0;
-    this.arrived = 0; // requests so far, and when the last one came in
-    this.arrivedAt = 0;
     this.prepared = null; // the data version the list was last prepared for
     this.seen = null; // the data version last seen, and when it changed
     this.seenAt = 0;
@@ -52,35 +46,16 @@ export class Prepare {
   stop() { clearInterval(this.timer); this.timer = null; }
 
   /** A request began (busy) or ended. */
-  begin() { this.busy++; this.arrived++; this.lastRequest = this.arrivedAt = Date.now(); }
+  begin() { this.busy++; this.lastRequest = Date.now(); }
   end() { this.busy = Math.max(0, this.busy - 1); this.lastRequest = Date.now(); }
-
-  /**
-   * The pause between the parts of a long answer a client is waiting for (services/turns.js): a page
-   * being opened asks for some fifty things in a row, and would otherwise wait for one more part in
-   * each gap between them. So the long answer holds until nothing new has come in for a moment, but
-   * never more than `most` ms in all. An answer that was ready (its parts took no time) never waits.
-   */
-  holdBack({ quiet = 150, most = 3000 } = {}) {
-    let left = most;
-    return async (took = 0) => {
-      if (took < 20) return;
-      await nextTurn();
-      while (left > 0 && Date.now() - this.arrivedAt < quiet) {
-        await new Promise((r) => { setTimeout(r, 25); });
-        left -= 25;
-      }
-    };
-  }
 
   /** A GET answered with JSON in `ms`: kept when it was slow to make, or is already kept (asked again). */
   note(pathAndQuery, ms) {
     const path = pathAndQuery.split('?')[0];
     if (NEVER.test(path) || !path.startsWith('/api/v1/')) return;
     if (ms < this.minMs && !this.reads.has(pathAndQuery)) return;
-    const cost = Math.max(ms, this.reads.get(pathAndQuery)?.cost || 0);
     this.reads.delete(pathAndQuery); // re-inserted: the map is kept in the order they were last asked
-    this.reads.set(pathAndQuery, { at: Date.now(), cost });
+    this.reads.set(pathAndQuery, Date.now());
     while (this.reads.size > this.keep) this.reads.delete(this.reads.keys().next().value);
   }
 
@@ -94,11 +69,7 @@ export class Prepare {
     return this.run();
   }
 
-  /**
-   * Ask every kept read again, the quickest first: Home and the library are ready before the seconds
-   * the TV's showcase takes. Stops early when a request or a write comes in, also between the parts of
-   * a long read (services/turns.js); the parts already done stay ready.
-   */
+  /** Ask every kept read again (newest first). Stops early when a request or a write comes in. */
   async run() {
     if (this.running) return false;
     this.running = true;
@@ -110,35 +81,28 @@ export class Prepare {
       plannerStats(this.db);
       const start = dataVersion(this.db);
       const cutoff = Date.now() - this.maxAge;
-      // let a request that arrived meanwhile go first: it is answered, and preparing waits for quiet again
-      // (a page being opened has gaps between its requests: any that came in since the start stops it)
-      const arrived = this.arrived;
-      const pause = async () => {
-        await nextTurn();
-        if (this.busy || this.arrived !== arrived || dataVersion(this.db) !== start) throw new GiveWay();
-      };
-      for (const [url, { at }] of [...this.reads].reverse().sort((a, b) => a[1].cost - b[1].cost)) {
+      for (const [url, at] of [...this.reads].reverse()) {
         if (at < cutoff) { this.reads.delete(url); continue; }
-        await pause();
-        if (await this.ask(url, pause)) n++;
+        // let a request that arrived meanwhile go first: it is answered, and preparing waits for quiet again
+        await new Promise((r) => setImmediate(r));
+        if (this.busy || dataVersion(this.db) !== start) return false;
+        if (await this.ask(url)) n++;
       }
       for (const w of this.warm) {
-        await pause();
+        await new Promise((r) => setImmediate(r));
+        if (this.busy || dataVersion(this.db) !== start) return false;
         try { w(this.db); } catch (e) { this.log?.warn?.(`Preparing pages failed: ${e.message}`); }
       }
       // (a read that wrote something would change the version: it is what was prepared for, not a new change)
       this.prepared = dataVersion(this.db);
       return true;
-    } catch (e) {
-      if (e instanceof GiveWay) return false;
-      throw e;
     } finally {
       this.running = false;
       if (n) { this.stats.runs++; this.stats.answers += n; this.stats.ms += Date.now() - t0; }
     }
   }
 
-  async ask(url, pause) {
+  async ask(url) {
     const u = new URL(url, 'http://localhost');
     let m;
     try { m = this.router.match('GET', u.pathname); } catch { m = null; }
@@ -147,13 +111,12 @@ export class Prepare {
     const ctx = {
       req: { method: 'GET', url, headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res: null,
       params: m.params, query: Object.fromEntries(u.searchParams), cookies: {}, auth: { ok: true, via: 'prepare' }, body: {}, rawBody: '', rawType: null,
-      setCookie: refuse, stream: refuse, sendRaw: refuse, pause,
+      setCookie: refuse, stream: refuse, sendRaw: refuse,
     };
     try {
       await m.route.handler(ctx);
       return true;
-    } catch (e) {
-      if (e instanceof GiveWay) throw e;
+    } catch {
       this.reads.delete(url); // it failed (or was not a plain read): not asked again
       return false;
     }

@@ -59,7 +59,7 @@ async function exchangeNpsso(ctx, npsso) {
   const res = await ctx.http(`${AUTH_BASE}/authorize?${params}`, { headers: { Cookie: `npsso=${npsso}` }, redirect: 'manual', raw: true }, { retries: 1 });
   const loc = res.headers.get('location') || '';
   const code = new URL(loc, 'https://x.invalid').searchParams.get('code');
-  if (!code) throw new ProviderError('PSN rejected the NPSSO token. Sign in at playstation.com, then copy a fresh "npsso" from https://ca.account.sony.com/api/v1/ssocookie', { auth: true, field: 'npsso' });
+  if (!code) throw new ProviderError('PSN rejected the NPSSO token. Sign in at playstation.com, then copy a fresh "npsso" from https://ca.account.sony.com/api/v1/ssocookie', { auth: true });
   return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
 }
 

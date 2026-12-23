@@ -21,8 +21,7 @@ export function consoleQuery(query) {
 }
 
 const terms = s => s.toLowerCase().replace(/['’]/g,'').replace(/[^\p{Letter}\p{Number}%]+/gu,' ').trim();
-const filler = new Set(['i','the','my','a','an','how','do','can','to','is','where','are','of','on','for',
-  'what','why','does','it','this','you','me','in','want','need','please','change','turn','set','get']);
+const filler = new Set(['i','the','my','a','an','how','do','can','to','is','where','are','of','on','for']);
 function find(items, query) {
   const normalized = terms(query);
   const words = normalized.split(' ').filter(Boolean);

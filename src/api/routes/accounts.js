@@ -5,7 +5,6 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
-import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
 import { memo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
@@ -13,8 +12,8 @@ import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library
 import { relearnStyle } from '../../services/inference.js';
 import { applyLicenses } from '../../services/licenses.js';
 import { httpJson, ProviderError } from '../../providers/http.js';
-import { HttpError, routeId, toInt, toTime, launchCount, background } from '../../util.js';
-import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
+import { HttpError, routeId, toInt, toTime, background } from '../../util.js';
+import { publicAccount, requireFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -65,21 +64,13 @@ export function register(r, app, ctx) {
     }
   };
   const versionQuery = { if_version: 'Account version from the open sheet. Reject an outdated edit with 409.' };
-  // The Library groups copies by title and hides private games. Return counts
-  // without titles, leaving entry counts and the unlink confirmation unchanged.
-  const inventory = id => memo(db, 'account-inventory:' + id, () => db.prepare(`SELECT
-    COUNT(DISTINCT e.game_id) AS title_count,
-    COUNT(DISTINCT CASE WHEN g.hidden=1 THEN e.game_id END) AS hidden_games,
-    COALESCE(SUM(CASE WHEN e.excluded=1 THEN e.playtime_min END),0) AS excluded_minutes
-    FROM entries e JOIN games g ON g.id=e.game_id WHERE e.account_id=?`).get(id));
   r.get('/api/v1/accounts', () => db.prepare(accountRows + ' ORDER BY a.id').all()
-    .map(parseAccount).map(a => ({ ...read(a), ...inventory(a.id), removal_version: removal(a) })),
-    { summary: 'List linked accounts with title counts, hidden game counts and excluded minutes' });
+    .map(parseAccount).map(a => ({ ...read(a), removal_version: removal(a) })), { summary: 'List linked accounts' });
 
   r.post('/api/v1/accounts/test', async (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
-    const config = cleanFields(platform, objectField(c.body, 'config') || {});
+    const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
     const p = providers[platform];
     if (p.push) return { ok: true, games: 0 };
@@ -96,9 +87,9 @@ export function register(r, app, ctx) {
       res = await p.fetchLibrary(fake, ctx);
     } catch (err) {
       // the platform said no: never relay its status (its 401 is not a Vestigo login, a
-      // missing one is not an internal error) - a rejected sign-in or field 422, anything else 502
+      // missing one is not an internal error) - rejected credentials 422, anything else 502
       if (!(err instanceof ProviderError)) throw err;
-      throw new HttpError(err.auth || err.field ? 422 : 502, err.message, err.field ? { field: err.field } : undefined);
+      throw new HttpError(err.auth ? 422 : 502, err.message);
     }
     let presence = null;
     if (p.presence) {
@@ -115,7 +106,7 @@ export function register(r, app, ctx) {
 
   function checkSteam(config,except) {
     const profile=steamProfile(config.steam_id);
-    if (!profile) throw new HttpError(400,'Enter your Steam profile.',{field:'steam_id'});
+    if (!profile) throw new HttpError(400,'Enter your Steam profile.');
     for (const other of db.prepare("SELECT * FROM accounts WHERE platform='steam'").all().map(parseAccount)) {
       if (other.id!==except && (steamProfile(other.config.steam_id)===profile || other.state.steamid64===profile))
         throw new HttpError(409,'This Steam account is already connected as “'+other.name+'”. Update its key under Accounts.');
@@ -125,7 +116,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
-    const config = cleanFields(platform, objectField(c.body, 'config') || {});
+    const config = objectField(c.body, 'config') || {};
     requireFields(platform, config);
     const name = String(c.body.name || providers[platform].label).slice(0, 80);
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
@@ -159,7 +150,7 @@ export function register(r, app, ctx) {
     const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
     objectField(b, 'schedule');
     const changed = new Set();
-    for (const [k, v] of Object.entries(cleanFields(a.platform, objectField(b, 'config') || {}))) {
+    for (const [k, v] of Object.entries(objectField(b, 'config') || {})) {
       if (typeof v === 'string' && v.startsWith('••••••') && v === mask(a.config[k])) continue;
       if (v !== a.config[k]) changed.add(k);
       config[k] = v;
@@ -236,18 +227,11 @@ export function register(r, app, ctx) {
       // importing a history page without a player ID, confirm the owner again.
       state.verify_xuid = owner;
     }
-    const trackerToggle = providers[a.platform]?.push && !!enabled !== !!a.enabled;
     const save = () => {
-      if (trackerToggle) {
-        // A pause is an explicit break, not a missed poll. Don't count any
-        // time after the last observation, including on an older paused link.
-        db.prepare('UPDATE presence SET ended_at = MAX(started_at, last_seen_at) WHERE account_id = ? AND ended_at IS NULL').run(a.id);
-        if (enabled) state = { ...state, presence_resumed_at: Date.now() };
-      }
       db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
         .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
     };
-    if (trackerToggle || (sync.onDevice && (replaced || !!enabled !== !!a.enabled))) {
+    if (sync.onDevice && (replaced || !!enabled !== !!a.enabled)) {
       tx(db, () => { save(); accountChange(); });
     } else save();
     if (replaced) sync.credentialsChanged(a.id, a.platform);
@@ -311,7 +295,6 @@ export function register(r, app, ctx) {
         if (!g.survives) kept++;
       }
       reserveAccountId(db,accountWatermark(db));
-      unlinkCopyDecisions(db,id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
       accountChange();
       // ids are reused: an account linked later must not inherit this one's API usage
@@ -334,7 +317,7 @@ export function register(r, app, ctx) {
 
   r.post('/api/v1/accounts/:id/report', async (c) => {
     const id = routeId(c.params.id);
-    requireReportAccount(sync.account(id));
+    if (!sync.account(id)) throw new HttpError(404, 'Account not found');
     const games = c.body.games || c.body.items;
     if (!Array.isArray(games)) throw new HttpError(400, 'games must be an array');
     const items = [];
@@ -360,7 +343,7 @@ export function register(r, app, ctx) {
         lastPlayedAt: toTime(g.last_played_at),
         firstPlayedAt: toTime(g.first_played_at),
         dateAdded: toTime(g.date_added),
-        playCount: launchCount(g.play_count),
+        playCount: g.play_count != null ? toInt(g.play_count) : null,
         recentMin: g.recent_minutes != null ? toInt(g.recent_minutes) : null, // absent = unknown, not zero
         recentWindowDays: clamp(g.recent_days, 14, 1, 365),
         devices: g.device && playtimeMin != null ? { [String(g.device)]: playtimeMin } : undefined,
@@ -370,14 +353,14 @@ export function register(r, app, ctx) {
       });
     });
     return sync.report(id, items);
-  }, { summary: 'Push lifetime totals for an account; deltas become sessions. Optional dates/play counts are used to date history on the first report. A paused custom tracker returns 409. Resend totals after resuming.', body: '{ games: [{ id, title, playtime_minutes, last_played_at?, first_played_at?, date_added?, play_count?, recent_minutes?, recent_days?, device?, cover_url?, backfill? }] }', bigBody: true });
+  }, { summary: 'Push lifetime totals for an account; deltas become sessions. Optional dates/play counts are used to date history on the first report.', body: '{ games: [{ id, title, playtime_minutes, last_played_at?, first_played_at?, date_added?, play_count?, recent_minutes?, recent_days?, device?, cover_url?, backfill? }] }', bigBody: true });
 
   r.post('/api/v1/accounts/:id/presence', (c) => {
     const a = sync.account(routeId(c.params.id));
-    requireReportAccount(a);
+    if (!a) throw new HttpError(404, 'Account not found');
     const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
     return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
-  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times. A paused custom tracker returns 409.', body: '{ playing: [{ id, title? }], interval_sec? }' });
+  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times', body: '{ playing: [{ id, title? }], interval_sec? }' });
 
   r.post('/api/v1/accounts/:id/enrich', async (c) => {
     const a = sync.account(routeId(c.params.id));

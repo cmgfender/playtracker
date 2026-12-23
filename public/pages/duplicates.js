@@ -1,4 +1,3 @@
-import { exactPlaytime } from '../playtext.js';
 import { state, applyBadges, esc, fmtMin, plat, platDot, cover, icon, api, fail, rerender, plural } from '../app.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
 import { correction, review } from './librarian.js';
@@ -9,7 +8,6 @@ import { BRAND } from '../brand.js';
 // =====================================================================
 // the long lists open short (a big library has hundreds of rows); what you opened stays open while you work down it
 const FIRST = 20;
-const reference = x => x?.version ? {key:x.key,version:x.version} : undefined;
 const shown = { merge: false, cross: false };
 const capped = (rows, key, what) => (shown[key] || rows.length <= FIRST + 5 ? rows.join('')
   : `${rows.slice(0, FIRST).join('')}<div class="item" style="justify-content:center"><button class="btn sm ghost" data-open="${key}">Show all ${rows.length.toLocaleString()} ${what}</button></div>`);
@@ -30,27 +28,25 @@ const copyLabel = (x, e) => {
   const src = e.imported ? `${plat(e.platform).label.replace(/ \(imported\)$/i,'')} · Import` : (e.account_name || plat(e.platform).label);
   return named ? `${src}: ${named}` : src;
 };
-const what = (x, e) => (e.imported ? `the imported ${exactPlaytime(e.playtime_min)}` : `the ${exactPlaytime(e.playtime_min)} copy`);
+const what = (x, e) => (e.imported ? `the imported ${fmtMin(e.playtime_min)}` : `the ${fmtMin(e.playtime_min)} copy`);
 // one game that may be counted twice: why, each copy on its own line, then the choices under them
 // (never beside them: on a phone the buttons squeezed the copies into a column a word wide)
 function doubleRow(x) {
   const drop = x.entries.find((e) => e.id === x.suggest_exclude) || x.entries[0];
-  // An import can include years that a live tracker never saw.
+  const compare = x.entries.every(e => e.imported === drop.imported);
   const total = x.entries.reduce((a, e) => a + e.playtime_min, 0);
-  const compare = x.game.minutes > total || x.entries.some(e => e.playtime_min !== drop.playtime_min) ||
-    x.entries.every(e => e.imported === drop.imported);
   const why = x.kind === 'import'
-    ? (x.entries.every((e) => e.imported) ? 'Two imports both count this game, probably the same play from two files.' : 'An import and a synced account both count this game. Check whether the plays overlap.')
-    : 'The hours are similar. They might cover the same play, or separate time on each copy.';
+    ? (x.entries.every((e) => e.imported) ? 'Two imports both count this game, probably the same play from two files.' : 'An import and your synced account both count this game. The import is probably older numbers for the same play.')
+    : 'Both copies report almost the same time, which usually means one source is mirroring the other.';
   return `<div class="item dc-item" style="align-items:flex-start">
     <a href="/game/${x.game.id}" data-link tabindex="-1" aria-hidden="true">${cover(x.game)}</a>
     <div class="grow" style="min-width:0">
       <a class="ttl" href="/game/${x.game.id}" data-link>${esc(x.game.title)}</a>
-      <div class="small muted" style="margin:2px 0 6px">${esc(why)} ${x.game.minutes > total ? `This pair accounts for ${exactPlaytime(total)} of ${exactPlaytime(x.game.minutes)} for this game.` : `Together these copies count for ${exactPlaytime(total)}.`}</div>
-      ${x.entries.map((e) => `<div class="small row" style="gap:6px;min-width:0">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(copyLabel(x, e))}</span><b style="margin-left:auto;white-space:nowrap">${exactPlaytime(e.playtime_min)}</b></div>`).join('')}
+      <div class="small muted" style="margin:2px 0 6px">${esc(why)} Counted now: ${fmtMin(total)}.</div>
+      ${x.entries.map((e) => `<div class="small row" style="gap:6px;min-width:0">${platDot(e.platform)}<span class="ellipsis" style="min-width:0">${esc(copyLabel(x, e))}</span><b style="margin-left:auto;white-space:nowrap">${fmtMin(e.playtime_min)}</b></div>`).join('')}
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
         ${compare ? `<button class="btn sm primary" data-compare="${esc(x.key)}">Choose which copy to count</button>` :
-          `<button class="btn sm primary" data-exclude="${drop.id}" data-pair="${esc(x.key)}" data-what="${esc(what(x, drop))}">Don’t count ${esc(what(x, drop))}</button>`}
+          `<button class="btn sm primary" data-exclude="${drop.id}" data-what="${esc(what(x, drop))}">Don’t count ${esc(what(x, drop))}</button>`}
         <button class="btn sm ghost" data-dismiss="${esc(x.key)}">Both are real</button>
       </div>
     </div></div>`;
@@ -61,7 +57,7 @@ export async function duplicates(view, stale) {
   if (stale()) return;
   // a basis lets the pair wrap on a phone instead of squeezing both cards to nothing
   const gameCard = (g) => `<a class="row" href="/game/${g.id}" data-link style="min-width:0;flex:1 1 150px">${cover(g, '', 'width:46px;')}<div style="min-width:0"><div class="ttl ellipsis" style="font-weight:600">${esc(g.title)}</div><div class="small muted row" style="gap:5px">${(g.platforms || []).map(platDot).join('')}${fmtMin(g.minutes)}</div></div></a>`;
-  const ignoredN = (d.ignored?.double_counted || 0) + (d.ignored?.suggestions || 0) + (d.ignored?.different_games || 0);
+  const ignoredN = (d.ignored?.double_counted || 0) + (d.ignored?.suggestions || 0);
   const { double_counted:double, different_games:split = 0, suggestions:merge, cross_platform:multi } = d.counts;
   state.badges.dupes = double + split + merge;
   applyBadges();
@@ -72,7 +68,7 @@ export async function duplicates(view, stale) {
     if (pair.score < 0.95 || used.has(a.id) || used.has(b.id)) continue;
     const [to,from] = b.minutes > a.minutes ? [b,a] : [a,b];
     batch.push({ title:to.title, other:from.title, why:Math.round(pair.score * 100) + '% title match',
-      action:{type:'merge',game:to.id,source:from.id,suggested:true,review:reference(pair)} });
+      action:{type:'merge',game:to.id,source:from.id,suggested:true} });
     used.add(a.id);
     used.add(b.id);
     if (batch.length === 50) break;
@@ -100,10 +96,10 @@ export async function duplicates(view, stale) {
           </div></div>`).join('')}</div>
       </div>` : ''}
       <div data-dup="merge" class="card"><div class="card-h"><h2>Merge suggestions <span class="badge ${d.counts.suggestions ? 'accent' : ''}">${d.counts.suggestions.toLocaleString()}</span></h2>${batch.length > 1 ? `<button class="btn sm" id="merge-all">Review ${batch.length} strong matches</button>` : ''}</div>
-        <p class="small muted" style="margin-top:-6px">These games have similar titles or share a catalog listing. Check the release and platform before merging.${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
+        <p class="small muted" style="margin-top:-6px">Similar titles that weren’t grouped automatically (editions, subtitles, platform tags).${d.counts.suggestions > d.suggestions.length ? ` Showing the ${d.suggestions.length} strongest — resolve some and more appear.` : ''}</p>
         <div class="list">${capped(d.suggestions.map((x) => `<div class="item" style="flex-wrap:wrap;gap:14px">
-          ${gameCard(x.games[0])}<span class="badge" title="${x.catalog ? 'Shared catalog listing' : Math.round(x.score * 100) + '% alike'}">${icon('merge')}</span>${gameCard(x.games[1])}
-          <div class="small muted dup-why" style="flex-basis:100%">${x.catalog ? 'These copies share a catalog listing. Check that you played the same release' : esc(sameWhy(x.games[0].title, x.games[1].title))}. Merging keeps <b>${esc((x.games[1].minutes > x.games[0].minutes ? x.games[1] : x.games[0]).title)}</b>, the one with more hours.</div>
+          ${gameCard(x.games[0])}<span class="badge" title="${Math.round(x.score * 100)}% alike">${icon('merge')}</span>${gameCard(x.games[1])}
+          <div class="small muted dup-why" style="flex-basis:100%">${esc(sameWhy(x.games[0].title, x.games[1].title))}. Merging keeps <b>${esc((x.games[1].minutes > x.games[0].minutes ? x.games[1] : x.games[0]).title)}</b>, the one with more hours.</div>
           <div class="row"><button class="btn sm primary" data-merge="${x.games[0].id}:${x.games[1].id}">${icon('merge')}Merge</button><button class="btn sm ghost" data-dismiss="${esc(x.key)}">Not the same</button></div></div>`), 'merge', 'suggestions') || '<p class="muted">No suggestions.</p>'}</div>
       </div>
       <details data-dup="multi" class="card dup-fine"><summary class="card-h"><h2>Owned on multiple platforms <span class="badge">${d.counts.cross_platform.toLocaleString()}</span></h2></summary>
@@ -127,51 +123,44 @@ export async function duplicates(view, stale) {
       if (b.dataset.compare) {
         const x = d.double_counted.find(item => item.key === b.dataset.compare);
         const e = x.entries.find(entry => entry.id === x.suggest_exclude);
-        return review([{title:x.game.title,why:x.reason,copies:x.entries,game_minutes:x.game.minutes,
-          action:{type:'exclude',entry:e.id,game:x.game.id,expected:e.playtime_min,suggestion:x.key,review:reference(x)}}]);
+        return review([{title:x.game.title,why:x.reason,copies:x.entries,
+          action:{type:'exclude',entry:e.id,game:x.game.id,expected:e.playtime_min}}]);
       }
       if (b.dataset.open) {
         shown[b.dataset.open] = true;
       } else if (b.dataset.merge) {
         const [a, c] = b.dataset.merge.split(':').map(Number);
-        const pair = d.suggestions.find(x => x.games[0].id === a && x.games[1].id === c);
-        const [ga,gc] = pair.games;
+        const ga = d.suggestions.flatMap((x) => x.games).find((g) => g.id === a);
+        const gc = d.suggestions.flatMap((x) => x.games).find((g) => g.id === c);
         const [target, src] = (gc.minutes > ga.minutes) ? [gc, ga] : [ga, gc];
         // a preview first: which game stays, and that no time is added or lost
         fixSheet({
           title: 'Merge these into one game?',
           lead: `<b>${esc(src.title)}</b> joins <b>${esc(target.title)}</b>, with its copies, hours and sessions.`,
-          choices: [correction(() => [{type:'merge',game:target.id,source:src.id,suggested:true,review:reference(pair)}], 'Merge')],
+          choices: [correction(() => [{type:'merge',game:target.id,source:src.id,suggested:true}], 'Merge')],
         });
         return;
       } else if (b.dataset.split) {
-        const item = d.different_games.find(x => x.copies.some(e => e.id === Number(b.dataset.split)));
         fixSheet({
           title: 'Make it a game of its own?',
           lead: `<b>${esc(b.dataset.name)}</b> becomes its own game, with its hours and sessions.`,
-          choices: [{ id: 'split', label: '', cta: 'Make it its own game', request: fixCall(`/entries/${b.dataset.split}/split`, { body:{review:reference(item)} }) }],
+          choices: [{ id: 'split', label: '', cta: 'Make it its own game', request: fixCall(`/entries/${b.dataset.split}/split`) }],
         });
         return;
       } else if (b.dataset.dismiss) {
         const key = b.dataset.dismiss;
-        const item = [...d.double_counted,...d.suggestions,...(d.different_games || [])].find(x => x.key === key);
-        const r = await api('/duplicates/dismiss', { method: 'POST', body: { key,review:reference(item) } });
+        const r = await api('/duplicates/dismiss', { method: 'POST', body: { key } });
         changeToast(r.change, rerender, key.startsWith('double:') ? 'Both copies still count' : key.startsWith('split:') ? 'Kept as one game' : 'Kept as separate games');
       } else if (b.dataset.exclude) {
         const en = b.dataset.exclude;
-        const pair = d.double_counted.find(x => x.key === b.dataset.pair);
-        const r = await api(`/entries/${en}`, { method: 'PATCH', body: { excluded:true,review:reference(pair) } });
+        const r = await api(`/entries/${en}`, { method: 'PATCH', body: { excluded: true } });
         changeToast(r.change, rerender, `Stopped counting ${b.dataset.what || 'that copy'}`);
       } else if (b.id === 'dupes-unhide') {
-        const query = d.ignored_version ? '?review=' + encodeURIComponent(d.ignored_version) : '';
-        await api('/duplicates/dismissed' + query, { method: 'DELETE' });
+        await api('/duplicates/dismissed', { method: 'DELETE' });
       } else if (b.id === 'merge-all') {
         return review(batch);
       }
       rerender();
-    } catch (err) {
-      fail(err);
-      if (err.status === 409 && !stale()) rerender();
-    }
+    } catch (err) { fail(err); }
   });
 }

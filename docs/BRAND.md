@@ -87,7 +87,7 @@ Calm, precise and a little warm, like a field notebook for your play rather than
 
 - Use sentence case and short sentences.
 - No exclamation marks, and no emoji in the UI or in webhooks.
-- Buttons start with a verb: "Connect an account", "Add play", "Sync now".
+- Buttons start with a verb: "Connect an account", "Log session", "Sync now".
 - Lead with the number: "3h 10m on Hades".
 - Pluralise correctly: "1 session · 1 game".
 - Errors say what happened, then what to do next: "Steam didn't answer. Vestigo will retry at

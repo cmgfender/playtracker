@@ -1,4 +1,3 @@
-import { catalogConflicts } from './catalog-conflicts.js';
 // Findings, for Insights: what stands out in a range of your play that you would not think to look
 // for - how long after release you get to games, how much one game or one series takes, the day
 // that carries your week, play after midnight, what you start and what you finish.
@@ -244,9 +243,8 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     }
 
     // what you finish, by length (IGDB's typical time to beat; hidden without it)
-    const conflicts=catalogConflicts(db);
     const ttb = db.prepare(`SELECT g.id, COALESCE(m.ttb_main, m.ttb_extra) t FROM games g JOIN game_meta m ON m.game_id = g.id WHERE COALESCE(m.ttb_main, m.ttb_extra) > 0
-      AND g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(played.filter((x) => x.minutes >= 60 && !conflicts.has(x.game.id)).map((x) => x.game.id)));
+      AND g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(played.filter((x) => x.minutes >= 60).map((x) => x.game.id)));
     const shortG = ttb.filter((x) => x.t < 20 * 60); const longG = ttb.filter((x) => x.t > 60 * 60);
     // finished in the range, by the dates Year in review counts (all time: every finished game; a game
     // finished years ago and replayed now is not one you finished in this range)

@@ -56,14 +56,7 @@ export const toInt = (v, def = null) => {
 };
 
 const MAX_TIME = 8.64e15; // the largest time a Date can hold
-/** A number of seconds or ms before this is a count, not a time (and no platform has stamps from then). */
-export const EARLIEST = Date.UTC(1971, 0, 1);
-/**
- * A written date before this is none: programs write 0001-01-01, 1601, 1899-12-30 or 1970-01-01 (in
- * any time zone) for "never". Taken at their word, one session ran from the year 1 to today, a row
- * for each of its 740,000 days.
- */
-export const FIRST_DATE = Date.UTC(1970, 0, 3);
+const EARLIEST = Date.UTC(1971, 0, 1); // a number of seconds or ms before this is a count, not a time
 
 /**
  * A year ("2009") or a month ("2009-03") said instead of a date: the time it stands for. `span`
@@ -81,15 +74,9 @@ function spanTime(y, m, span) {
  * Accepts epoch ms/seconds, ISO strings, YYYY-MM-DD, a year (YYYY) or a month (YYYY-MM) and returns
  * epoch ms (or null). Text that only looks like a number ("1.5", " 60 ") or names a day that does not
  * exist (2025-02-30) is no time: the browser's lenient parser would make it 2001, 1960 or March 2.
- * Neither is a number before EARLIEST or a date before FIRST_DATE (a bare 0 is kept: it is falsy, as "no time" should be).
  * opts.span: where in a year or a month the time falls ('start' | 'end' | 'mid').
  */
-export function toTime(v, opts) {
-  const t = readTime(v, opts);
-  return t != null && (t >= FIRST_DATE || Number(v) === 0) ? Math.round(t) : null;
-}
-
-function readTime(v, { span = 'mid' } = {}) {
+export function toTime(v, { span = 'mid' } = {}) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v === 'boolean' || typeof v === 'object') return null;
   const s = String(v).trim();
@@ -138,10 +125,4 @@ export function minutesValue(raw) {
   if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim()))) return NaN;
   const value = Number(raw);
   return value >= 0 && value <= 100 * 366 * 1440 ? Math.floor(value) : NaN;
-}
-
-/** How many times a game was started: a whole number up to a million, else unknown (null). */
-export function launchCount(v) {
-  const n = v == null || v === '' || typeof v === 'object' ? NaN : Math.round(Number(v));
-  return n >= 0 && n <= 1_000_000 ? n : null;
 }

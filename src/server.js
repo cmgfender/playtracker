@@ -1,5 +1,4 @@
 import http from 'node:http';
-import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +23,7 @@ import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
+import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
@@ -304,20 +304,13 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
   // runtime: 'server' (Docker, Unraid, node) or 'ios' (the iOS app's on-device engine, src/embedded.js):
   // the UI hides what only a server has (a password, API tokens, metrics, the backups folder)
-  // An optional packaging file must never prevent startup or affect the on-device engine.
-  let releases;
-  if (runtime === 'server') {
-    let template = '';
-    try { template = fs.readFileSync(path.join(__dirname, '..', 'unraid', 'vestigo.xml'), 'utf8'); }
-    catch { /* A minimal source install can still check GitHub on request. */ }
-    releases = serverReleases(pkg.version, template);
-  }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
   if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
+  registerCaptures(router, app);
   router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
   const serveStatic = staticServer(PUBLIC_DIR, { dev });
   const trustProxy = env('SECURE_COOKIE') === 'true';
@@ -415,8 +408,6 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...headers });
         res.end(body);
       },
-      // between the parts of a long answer, others go first (the phone's own engine has only itself to serve)
-      pause: runtime === 'server' ? prepare.holdBack() : undefined,
     };
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
@@ -450,11 +441,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
     } catch (err) {
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
-      // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
-      if (req.destroyed && !req.complete) {
-        http_.client_errors++;
-        apiLog.debug(`${req.method} ${pathname}: the upload was cut off`);
-      } else if (status >= 500) {
+      if (status >= 500) {
         http_.errors++;
         // 502 = upstream platform failure (already logged by the sync service)
         if (status !== 502) apiLog.error(`${req.method} ${pathname} failed: ${err.message}`, err);

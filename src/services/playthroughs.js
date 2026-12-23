@@ -34,7 +34,7 @@ export function checkPlaythrough(db, gameId, p) {
   // play after an account began tracking it is tracked (or was missed: a session, not a playthrough)
   const after = synced.find((e) => (p.end || p.start) && (p.end || p.start) > tracked(e));
   if (after) {
-    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Add play for any it missed.`);
+    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Log a session for any it missed.`);
   }
   // the account's hours from before tracking may be this very play
   const holds = !p.separate && p.minutes > 0 ? synced.filter((e) => e.baseline_min > 0) : [];

@@ -1,0 +1,443 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, writeFileSync, renameSync, utimesSync, rmSync, symlinkSync, readFileSync, realpathSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Writable} from 'node:stream';
+import {finished} from 'node:stream/promises';
+import {createApp} from '../src/server.js';
+import {captureMatcher, parseCapture} from '../src/services/capture-match.js';
+import {byteRange} from '../src/api/routes/captures.js';
+import {glance} from '../src/services/glance.js';
+
+function app(t, root='', options={}) {
+  const saved=process.env.VESTIGO_CAPTURES_DIR;
+  process.env.VESTIGO_CAPTURES_DIR=root;
+  const inst=createApp({dbFile:':memory:',password:'',scheduler:false,...options});
+  if (saved===undefined) delete process.env.VESTIGO_CAPTURES_DIR;
+  else process.env.VESTIGO_CAPTURES_DIR=saved;
+  t.after(()=>inst.close());
+  async function call(path,body,headers={}) {
+    const req={url:'/api/v1'+path,method:body?'POST':'GET',socket:{remoteAddress:'127.0.0.1'},
+      headers:{host:'localhost','content-type':'application/json',...headers},
+      async *[Symbol.asyncIterator]() { if(body) yield Buffer.from(JSON.stringify(body)); }};
+    let status;
+    const chunks=[], out={};
+    const res=new Writable({write(chunk,enc,cb){chunks.push(chunk);cb();}});
+    res.setHeader=(k,v)=>{out[k.toLowerCase()]=v;};
+    res.getHeader=k=>out[k.toLowerCase()];
+    res.writeHead=(s,h={})=>{status=s; for (const [k,v] of Object.entries(h)) res.setHeader(k,v);};
+    await inst.handler(req,res);
+    await finished(res);
+    const text=Buffer.concat(chunks).toString();
+    let json;
+    try { json=JSON.parse(text); } catch { json=text; }
+    return {status,body:json,headers:out};
+  }
+  async function ok(path,body) {
+    const r=await call(path,body);
+    assert.ok(r.status>=200 && r.status<300,path+' '+r.status+' '+JSON.stringify(r.body));
+    return r.body;
+  }
+  return {call,ok,db:inst.app.db,add:async title=>(await ok('/games',{title,merge:false})).id};
+}
+function folder(t) {
+  const base=realpathSync(mkdtempSync(join(tmpdir(),'vestigo-captures-')));
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  const root=join(base,'captures');
+  mkdirSync(root);
+  return root;
+}
+const games=[
+  {id:1,title:'Risk of Rain',aliases:[],steamIDs:['632360']},
+  {id:2,title:'Risk of Rain 2',aliases:[],steamIDs:['999']},
+  {id:3,title:'Pokémon™',aliases:['Pocket Monsters'],steamIDs:[]},
+];
+const stamp='20250310140005_1.jpg', time=new Date(2025,2,10,14,0,5).getTime();
+const session={game:2,kind:'play',source:'manual',start:time-60000,end:time+60000,minutes:2};
+test('Xbox title, Steam folder, preserved ID, generic timestamp, aliases and a sequel',()=>{
+  const match=captureMatcher({games,sessions:[]});
+  assert.equal(match('Risk of Rain 2 2025-03-10 14-00-05.mp4').automatic,2);
+  assert.equal(match('Risk of Rain 2 Deluxe.mp4').automatic,null);
+  assert.equal(match('Risk of Rain.png').automatic,1);
+  assert.equal(match('Pokemon.png').automatic,3);
+  assert.equal(match('Pocket Monsters.jpg').automatic,3);
+  assert.equal(match('remote/632360/screenshots/'+stamp).automatic,1);
+  assert.equal(match('999_'+stamp).automatic,2);
+  assert.equal(match('remote/632360/screenshots/999_'+stamp).automatic,null);
+  assert.equal(match(stamp).automatic,null);
+  assert.equal(parseCapture('20250230140005_1.jpg').time,null);
+  assert.equal(match('IMG_2013.png',time).timeSource,'modified');
+});
+test('multiple releases, session conflicts, estimates and a daily record all need confirmation',()=>{
+  const duplicate=captureMatcher({games:[...games,{...games[0],id:45}],sessions:[]});
+  assert.equal(duplicate('Risk of Rain.jpg').automatic,null);
+  const match=captureMatcher({games,sessions:[session]});
+  assert.equal(match('Risk of Rain.jpg',time).automatic,null);
+  assert.equal(match('Risk of Rain 2.jpg',time).automatic,2);
+  assert.equal(match(stamp).suggestions[0].reason,'session');
+  assert.equal(match(stamp).automatic,null);
+  assert.equal(match('IMG.jpg',session.end).suggestions.length,0);
+  for (const [kind,day,reason] of [['estimate',false,'estimate'],['play',true,'day']]) {
+    const m=captureMatcher({games,sessions:[{...session,kind,day,start:null,end:null,from:time-100,to:time+100}]});
+    assert.equal(m(stamp).automatic,null);
+    assert.equal(m(stamp).suggestions[0].reason,reason);
+  }
+});
+test('no folder required for a subscriber matching an iPhone album', async t=>{
+  const h=app(t);
+  await h.add('Halo');
+  assert.deepEqual(await h.ok('/captures'),{configured:false});
+  const c=await h.ok('/captures/library');
+  assert.equal(c.games[0].title,'Halo');
+  assert.equal(c.sessions.length,0);
+  assert.equal((await h.call('/captures/library',null,{'sec-fetch-site':'cross-site'})).status,403);
+  assert.equal((await h.call('/captures/media/unknown')).status,404);
+});
+test('server-only folder route stays out of the on-device runtime',async t=>{
+  const h=app(t,folder(t),{runtime:'ios'});
+  assert.equal((await h.call('/captures')).status,404);
+});
+test('safe defaults for a missing mount and a signed-out visitor',async t=>{
+  const root=folder(t);
+  const h=app(t,root+'/missing');
+  const failure=await h.call('/captures');
+  assert.equal(failure.status,409);
+  assert.equal(JSON.stringify(failure).includes(root),false);
+  const locked=app(t,root,{password:'synthetic-test'});
+  for(const path of ['/captures','/captures/library','/captures/media/nope']) {
+    assert.equal((await locked.call(path)).status,401);
+  }
+});
+test('folder ignores symlinks, dotfiles and thumbs, serves only indexed media and supports video seeking',async t=>{
+  const root=folder(t);
+  const file=join(root,'Halo.MP4');
+  writeFileSync(file,'abcdefghij');
+  writeFileSync(join(root,'.hidden.png'),'x');
+  writeFileSync(join(root,'readme.txt'),'x');
+  mkdirSync(join(root,'thumbnails'));
+  writeFileSync(join(root,'thumbnails','duplicate.jpg'),'x');
+  symlinkSync(file,join(root,'link.jpg'));
+  const h=app(t,root);
+  const page=await h.ok('/captures');
+  assert.equal(page.items.length,1);
+  assert.equal(JSON.stringify(page).includes(root),false);
+  const media='/captures/media/'+page.items[0].id;
+  const slice=await h.call(media,undefined,{range:'bytes=2-4'});
+  assert.equal(slice.status,206);
+  assert.equal(slice.body,'cde');
+  assert.equal(slice.headers['cache-control'],'no-store');
+  assert.equal(slice.headers['content-range'],'bytes 2-4/10');
+  assert.equal((await h.call(media,undefined,{range:'bytes=50-'})).status,416);
+  assert.equal((await h.ok(media)),'abcdefghij');
+  rmSync(file);
+  symlinkSync(join(root,'readme.txt'),file);
+  assert.equal((await h.call(media)).status,404);
+  assert.deepEqual((await h.ok('/captures?refresh=1')).items,[]);
+});
+test('range bounds',()=>{
+  assert.deepEqual(byteRange('bytes=-3',20),{start:17,end:19});
+  assert.deepEqual(byteRange('bytes=12-',20),{start:12,end:19});
+  for(const x of ['bytes=','bytes=-0','bytes=2-1','bytes=1-2,5-6','bytes=9999999999999999-']) assert.equal(byteRange(x,20),null);
+});
+test('batch choice, stale game, unassign, reset and hidden game, no file or time edits', async t=>{
+  const root=folder(t);
+  for (const file of ['Halo.png','IMG_2345.jpg']) writeFileSync(join(root,file),'original');
+  const h=app(t,root);
+  const halo=await h.add('Halo'), other=await h.add('Forza');
+  await h.ok('/sessions',{game_id:halo,minutes:34,started_at:time});
+  const before=await h.ok('/sessions?kind=all');
+  const page=await h.ok('/captures');
+  const ids=page.items.map(f=>f.id), versions=page.items.map(f=>f.version);
+  const game=page.games.find(g=>g.id===other);
+  assert.equal(page.items.find(f=>f.name==='Halo.png').assigned,halo);
+  assert.equal((await h.call('/captures/assign',{ids,versions,game:{...game,title:'stale'}})).status,409);
+  assert.equal((await h.call('/captures/assign',{ids:[...ids,'0'.repeat(64)],game})).status,404);
+  const assigned=await h.ok('/captures/assign',{ids,game,versions});
+  assert.ok((await h.ok('/captures?refresh=1')).items.every(i=>i.assigned===other && i.manual));
+  assert.equal((await h.ok('/settings')).capture_links_v1,undefined);
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(other);
+  assert.ok((await h.ok('/captures')).items.every(i=>i.assigned===null && !i.dismissed));
+  assert.equal((await h.ok('/captures/library')).games.length,1);
+  const removed=await h.ok('/captures/assign',{ids,game:null,versions:assigned.versions});
+  assert.ok((await h.ok('/captures')).items.every(i=>!i.assigned && i.manual && i.dismissed));
+  await h.ok('/captures/assign',{ids,reset:true,versions:removed.versions});
+  assert.equal((await h.ok('/captures')).items.find(f=>f.name==='Halo.png').assigned,halo);
+  assert.deepEqual(await h.ok('/sessions?kind=all'),before);
+  assert.equal(readFileSync(join(root,'Halo.png'),'utf8'),'original');
+});
+test('On this day uses an anniversary, does not reuse yesterday or surface a hidden game',async t=>{
+  const h=app(t);
+  const game=await h.add('Astra');
+  await h.ok('/sessions',{game_id:game,started_at:new Date(2022,2,10,12).getTime(),minutes:75});
+  const read=(d)=>glance(h.db,{now:new Date(2026,2,d,12).getTime()}).on_this_day;
+  const mem=read(10);
+  assert.equal(mem[0].game_id,game);
+  assert.equal(mem[0].day,'2022-03-10');
+  assert.equal(mem[0].event,'played');
+  assert.equal(mem[0].minutes,75);
+  await h.ok('/sessions',{game_id:game,started_at:new Date(2022,2,13,12).getTime(),minutes:60});
+  assert.equal(read(10)[0].event,'started');
+  assert.deepEqual(read(11),[]);
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(game);
+  assert.deepEqual(glance(h.db,{now:new Date(2027,2,10).getTime()}).on_this_day,[]);
+});
+
+test('the offline memory week crosses a year boundary, uses past years only and stops after seven days',async t=>{
+  const h=app(t);
+  const game=await h.add('Astra'), other=await h.add('Hidden');
+  for (const [d,m,id] of [[1,90,game],[1,120,other],[2,10,game],[6,60,game],[7,45,game]]) {
+    await h.ok('/sessions',{game_id:id,started_at:new Date(2023,0,d,12).getTime(),minutes:m});
+  }
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(other);
+  const saved=glance(h.db,{now:new Date(2025,11,30,12).getTime()}).saved_memories;
+  assert.deepEqual(Object.keys(saved).sort(),['2026-01-01','2026-01-06']);
+  assert.equal(saved['2026-01-01'].game_id,game);
+  assert.equal(saved['2026-01-01'].day,'2023-01-01');
+  assert.equal(saved['2026-01-01'].event,'played');
+});
+
+test('a replaced file cancels the entire batch even before the folder index expires', async t=>{
+  const root=folder(t);
+  for(const f of ['one.png','two.png']) writeFileSync(join(root,f),'original');
+  const h=app(t,root);
+  await h.add('Orion');
+  const {items,games}=await h.ok('/captures');
+  writeFileSync(join(root,'two.png'),'different content');
+  const result=await h.call('/captures/assign',{ids:items.map(f=>f.id),versions:items.map(f=>f.version),game:games[0]});
+  assert.equal(result.status,404);
+  assert.ok((await h.ok('/captures?refresh=1')).items.every(item=>!item.manual));
+});
+
+test('copy numbers require review even with only the sequel, while release years and explicit IDs survive',()=>{
+  const match=captureMatcher({games:[...games,{id:4,title:'DOOM (2016)',aliases:[],steamIDs:[]}],sessions:[]});
+  for (const name of ['Risk of Rain (2).mp4','Risk of Rain (2) 2025-03-10 14-00-00.mp4','Risk of Rain (1) (2).jpg']) {
+    const item=match(name,time);
+    assert.equal(item.automatic,null,name);
+    assert.ok(item.suggestions.some(s=>s.id===1),name);
+  }
+  assert.deepEqual(match('Risk of Rain (2).mp4',time).suggestions.map(s=>s.id),[1,2]);
+  assert.equal(captureMatcher({games:[games[1]],sessions:[]})('Risk of Rain (2).png',time).automatic,null);
+  assert.equal(match('Risk of Rain 2 (1).png',time).suggestions[0].id,2);
+  assert.equal(match('Risk of Rain 2.png',time).automatic,2);
+  assert.equal(match('DOOM (2016).jpg',time).automatic,4);
+  assert.equal(match('632360_20250310140005_1 (2).jpg',time).automatic,1);
+});
+
+test('two open folder reviews cannot overwrite a correction with an old batch',async t=>{
+  const root=folder(t);
+  for (const name of ['Item A.png','Item B.png']) writeFileSync(join(root,name),'fake');
+  const h=app(t,root);
+  await h.add('Halo');
+  const {items,games:[game]}=await h.ok('/captures');
+  const ids=items.map(i=>i.id), versions=items.map(i=>i.version);
+  const result=await h.ok('/captures/assign',{ids:ids.slice(0,1),versions:versions.slice(0,1),game});
+  const stale=await h.call('/captures/assign',{ids,versions,game:null});
+  assert.equal(stale.status,409);
+  const now=await h.ok('/captures');
+  assert.equal(now.items.find(i=>i.id===ids[0]).assigned,game.id);
+  assert.equal(now.items.find(i=>i.id===ids[1]).manual,false);
+  assert.equal(result.versions[0],now.items.find(i=>i.id===ids[0]).version);
+  await h.ok('/captures/assign',{ids:ids.slice(1),versions:versions.slice(1),game:null});
+  await h.ok('/captures/assign',{ids:ids.slice(0,1),versions:result.versions,reset:true});
+  const after=await h.ok('/captures');
+  assert.equal(after.items.find(i=>i.id===ids[0]).manual,false);
+  assert.equal(after.items.find(i=>i.id===ids[1]).dismissed,true);
+});
+
+test('two simultaneous changes to one folder item have a single winner',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'Game.png'),'fake');
+  const h=app(t,root);
+  await h.add('Halo');
+  const {items:[item],games:[game]}=await h.ok('/captures');
+  const request={ids:[item.id],versions:[item.version]};
+  const results=await Promise.all([game,null].map(value=>h.call('/captures/assign',{...request,game:value})));
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+  const [latest]=(await h.ok('/captures')).items;
+  assert.equal(latest.assigned,results[0].status===200?game.id:null);
+  assert.equal((await h.call('/captures/assign',{ids:[item.id],reset:true})).status,409);
+  assert.equal((await h.call('/captures/assign',{...request,reset:true})).status,409);
+});
+
+test('unresolved Steam folders and conflicting IDs stay in review',()=>{
+  const match=captureMatcher({games,sessions:[]});
+  for (const file of ['remote/555/screenshots/Risk of Rain.png',
+    'remote/555/screenshots/632360_'+stamp,'remote/999/screenshots/777_'+stamp]) {
+    const result=match(file);
+    assert.equal(result.automatic,null,file);
+    assert.equal(result.suggestions.length,1);
+  }
+  assert.equal(match('remote/632360/screenshots/632360_'+stamp).automatic,1);
+  assert.equal(match('remote/632360/screenshots/Risk of Rain.png').automatic,1);
+});
+
+test('a long estimate is not evidence that a particular day was played',()=>{
+  const match=captureMatcher({games,sessions:[{game:2,kind:'estimate',minutes:10,from:time-3600000,to:time+23*3600000}]});
+  assert.equal(match(stamp).suggestions[0].reason,'estimate');
+  assert.equal(match(stamp).automatic,null);
+});
+
+test('replacing a file while preserving its path, size and modification time cannot inherit a match',async t=>{
+  const root=folder(t);
+  const dest=join(root,'IMG_3456.png'), next=join(root,'next.tmp');
+  writeFileSync(dest,'first');
+  utimesSync(dest,1700000000,1700000000);
+  const h=app(t,root);
+  await h.add('Halo');
+  const {items:[item],games:[game]}=await h.ok('/captures');
+  await h.ok('/captures/assign',{ids:[item.id],versions:[item.version],game});
+  assert.equal((await h.ok('/captures?refresh=1')).items[0].assigned,game.id);
+  writeFileSync(next,'other');
+  utimesSync(next,1700000000,1700000000);
+  renameSync(next,dest);
+  assert.equal((await h.call('/captures/media/'+item.id)).status,404);
+  const fresh=(await h.ok('/captures?refresh=1')).items[0];
+  assert.equal(fresh.manual,false);
+  assert.equal(fresh.assigned,null);
+  assert.notEqual(fresh.id,item.id);
+  assert.equal((await h.call('/captures/media/'+item.id)).status,404);
+  assert.equal((await h.call('/captures/media/'+fresh.id)).body,'other');
+});
+
+test('a title made of digits cannot silently take a Steam ID from a different game',()=>{
+  const numeric={id:7,title:'2048',aliases:[],steamIDs:[]};
+  const other={id:8,title:'Another Game',aliases:[],steamIDs:['2048']};
+  const match=captureMatcher({games:[numeric,other],sessions:[]});
+  const result=match('2048_'+stamp);
+  assert.equal(result.automatic,null);
+  assert.deepEqual(result.suggestions.map(g=>g.id).sort(),[7,8]);
+  assert.equal(match('2048.png').automatic,7);
+  assert.equal(match('Steam 2048 '+stamp).automatic,8);
+  assert.equal(match('2048 2025-03-10 14-00-05.png').automatic,7);
+});
+
+test('voicing marks in Japanese game titles cannot match a different name',()=>{
+  const one={id:5,title:'カメ',aliases:[],steamIDs:[]};
+  const match=captureMatcher({games:[one],sessions:[]});
+  assert.equal(match('ガメ.jpg').automatic,null);
+  assert.equal(match('カメ.jpg').automatic,5);
+  const correct=captureMatcher({games:[{...one,title:'ガメ'}],sessions:[]});
+  assert.equal(correct('カ\u3099メ.jpg').automatic,5);
+});
+
+test('the maximum 500 selections round-trip with revisions and 501 are rejected atomically',async t=>{
+  const root=folder(t);
+  for (let i=0;i<501;i++) writeFileSync(join(root,'IMG_'+i+'.png'),'fixture');
+  const h=app(t,root);
+  await h.add('Halo');
+  const {items,games:[game]}=await h.ok('/captures');
+  assert.equal(items.length,501);
+  const batch=rows=>({ids:rows.map(f=>f.id),versions:rows.map(f=>f.version),game});
+  assert.equal((await h.call('/captures/assign',batch(items))).status,400);
+  assert.ok((await h.ok('/captures')).items.every(f=>!f.manual));
+  const first=batch(items.slice(0,500));
+  const result=await h.ok('/captures/assign',first);
+  assert.equal(result.versions.length,500);
+  const assigned=(await h.ok('/captures')).items;
+  assert.equal(assigned.filter(f=>f.assigned===game.id).length,500);
+  await h.ok('/captures/assign',{ids:first.ids,versions:result.versions,reset:true});
+  assert.ok((await h.ok('/captures')).items.every(f=>!f.manual));
+});
+
+test('an album can validate visible releases without requesting play history, notes or private files',async t=>{
+  const h=app(t);
+  const id=await h.add('Game');
+  const hidden=await h.add('Hidden');
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(hidden);
+  h.db.prepare('UPDATE games SET notes=? WHERE id=?').run('Personal note',id);
+  h.db.prepare("UPDATE entries SET title='Internal alias',platform='steam',ext_id='632360' WHERE game_id=?").run(id);
+  await h.ok('/sessions',{game_id:id,started_at:time,minutes:34});
+  const full=await h.ok('/captures/library');
+  const slim=await h.ok('/captures/library?scope=games');
+  assert.equal(full.sessions.length,1);
+  assert.deepEqual(slim.sessions,[]);
+  assert.equal(slim.games.length,1);
+  assert.deepEqual(slim.games,full.games.map(g=>({...g,aliases:[],steamIDs:[]})));
+  assert.doesNotMatch(JSON.stringify(slim),/Hidden|Internal alias|Personal note/);
+  assert.equal((await h.ok('/captures')).configured,false);
+});
+test('changed console rejects both files and keeps earlier corrections until the revised platform is selected',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'a.jpg'),'first');
+  writeFileSync(join(root,'b.mov'),'second');
+  const h=app(t,root);
+  const id=(await h.ok('/games',{title:'GoldenEye 007',played_on:'Nintendo 64',merge:false})).id;
+  const prior=await h.add('Hades');
+  const view=await h.ok('/captures');
+  const old=view.games.find(g=>g.id===id);
+  const ids=view.items.map(x=>x.id);
+  const versions=view.items.map(x=>x.version);
+  const begin=await h.ok('/captures/assign',{ids,versions,game:view.games.find(g=>g.id===prior)});
+  const platform=h.db.prepare("UPDATE entries SET meta=json_set(COALESCE(meta,'{}'),'$.played_on',?) WHERE game_id=?");
+  platform.run('Xbox',id);
+  const submit=game=>h.call('/captures/assign',{ids,versions:begin.versions,game});
+  for(const candidate of [old,{...old,systems:undefined},{...old,systems:['Xbox','Nintendo 64']}]){
+    const result=await submit(candidate);
+    assert.equal(result.status,409);
+    assert.match(result.body.error,/platform changed/);
+  }
+  const fresh=await h.ok('/captures');
+  assert.ok(fresh.items.every(i=>i.assigned===prior));
+  assert.deepEqual(fresh.items.map(i=>i.version),begin.versions);
+  const confirmed=await submit(fresh.games.find(g=>g.id===id));
+  assert.equal(confirmed.status,200);
+  assert.ok((await h.ok('/captures')).items.every(i=>i.assigned===id));
+  platform.run('Nintendo 64',id);
+  assert.ok((await h.ok('/captures')).items.every(i=>i.manual && !i.dismissed && i.assigned===null));
+});
+test('localized copy suffixes preserve sequel ambiguity, years and distinct Japanese sounds',()=>{
+  const all=[...games,{id:4,title:'DOOM (1993)',aliases:[],steamIDs:[]},
+    {id:5,title:'Straße',aliases:['ガメ'],steamIDs:[]},{id:6,title:'カメ',aliases:[],steamIDs:[]}];
+  const match=captureMatcher({games:all,sessions:[]});
+  for(const suffix of ['（2）','(２)','（２）','（２） (２)']){
+    for (const ext of ['.jpg',' 2025-03-10 18-17-03.mp4']){
+      const result=match('Risk of Rain '+suffix+ext);
+      assert.equal(result.automatic,null);
+      assert.ok(result.suggestions.some(s=>s.id===1));
+    }
+  }
+  assert.equal(match('DOOM （１９９３）.png').automatic,4);
+  assert.equal(match('STRASSE.JPG').automatic,5);
+  assert.equal(match('ｶﾞﾒ.jpg').automatic,5);
+  assert.equal(match('ｶﾒ.jpg').automatic,6);
+  assert.equal(match('Risk of Rain ２.png').automatic,2);
+});
+
+test('reopening a disconnected folder never resurfaces its last filenames or blocks the private catalog',async t=>{
+  const root=folder(t), away=root+'.offline';
+  writeFileSync(join(root,'Orion.png'),'synthetic');
+  const h=app(t,root);
+  await h.add('Orion');
+  const before=await h.ok('/captures');
+  const item=before.items[0];
+  await h.ok('/captures/assign',{ids:[item.id],versions:[item.version],game:null});
+  renameSync(root,away);
+  const lost=await h.call('/captures?refresh=1');
+  assert.equal(lost.status,409);
+  const reopened=await h.call('/captures');
+  assert.equal(reopened.status,409);
+  assert.ok(!JSON.stringify(reopened.body).includes('Orion.png'));
+  for(const path of ['/captures/library','/captures/library?scope=games']) {
+    const privateView=await h.ok(path);
+    assert.equal(privateView.games[0].title,'Orion');
+    assert.ok(!JSON.stringify(privateView).includes('Orion.png'));
+  }
+  renameSync(away,root);
+  const restored=await h.ok('/captures');
+  assert.equal(restored.items[0].dismissed,true);
+  assert.equal(restored.items[0].id,item.id);
+});
+
+test('opening the shared folder again reflects removals and new files even inside nested albums',async t=>{
+  const root=folder(t), inner=join(root,'screenshots');
+  mkdirSync(inner);
+  writeFileSync(join(inner,'removed.png'),'old');
+  const h=app(t,root);
+  const prior=await h.ok('/captures');
+  rmSync(join(inner,'removed.png'));
+  writeFileSync(join(inner,'latest.png'),'new');
+  const fresh=await h.ok('/captures');
+  assert.deepEqual(fresh.items.map(x=>x.name),['latest.png']);
+  assert.equal((await h.call('/captures/media/'+prior.items[0].id)).status,404);
+});

@@ -17,19 +17,18 @@ export function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-export function fmtMin(m, { short = false, precise = false } = {}) {
+export function fmtMin(m, { short = false } = {}) {
   m = Math.round(Number(m) || 0);
   if (m < 60) return `${m}m`;
   if (state.settings?.time_format === 'decimal') {
     const h = m / 60;
-    return short || (!precise && h >= 100) ? `${Math.round(h).toLocaleString()}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`;
+    return short || h >= 100 ? `${Math.round(h).toLocaleString()}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`;
   }
   const h = Math.floor(m / 60);
   const r = m % 60;
   // in whole hours: the nearest one (44h 56m is "45h", not "44h")
-  if (short || (!precise && h >= 100)) return `${Math.round(m / 60).toLocaleString()}h`;
-  const hours = precise ? h.toLocaleString() : h;
-  return r ? `${hours}h ${r}m` : `${hours}h`;
+  if (short || h >= 100) return `${Math.round(m / 60).toLocaleString()}h`;
+  return r ? `${h}h ${r}m` : `${h}h`;
 }
 
 /** "1 session", "3 sessions" (or a custom plural: plural(n, 'entry', 'entries')). */
@@ -40,22 +39,12 @@ export function fmtHours(m, digits = 1) {
   return h >= 100 ? Math.round(h).toLocaleString() : h.toFixed(h >= 10 ? 0 : digits).replace(/\.0$/, '');
 }
 
-// A long time in whole units, the same wherever it is said: months up to two years, then years.
-// (Rounding made 22 months "2 years" in one place and "a year" in another.)
-const longAge = (days) => (days < 730 ? [Math.max(1, Math.floor(days / 30.44)), 'month'] : [Math.floor(days / 365.25), 'year']);
-/** "22 months", "3 years" */
-export const longSpan = (days) => plural(...longAge(days));
-
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 export function ago(t) {
   if (!t) return 'never';
   const diff = t - Date.now();
   const abs = Math.abs(diff);
-  if (abs >= 2592e6) {
-    const [n, u] = longAge(abs / 864e5);
-    return rtf.format(Math.sign(diff) * n, u);
-  }
-  const units = [['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
+  const units = [['year', 31536e6], ['month', 2592e6], ['week', 6048e5], ['day', 864e5], ['hour', 36e5], ['minute', 6e4]];
   for (const [u, ms] of units) if (abs >= ms) return rtf.format(Math.round(diff / ms), u);
   return diff > 0 ? 'in a moment' : 'just now';
 }
@@ -111,20 +100,6 @@ export function plat(p) {
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
-// Shared plain text for read-only search and write destinations.
-export function releaseHint(g) {
-  const years=g.edition?.years || [];
-  if (!years.length) return '';
-  return years.join(' / ') + (g.edition.catalog ? ' (IGDB)' : ' release');
-}
-export function gameIdentity(g) {
-  const system=platformNames(g);
-  const accounts=(g.edition?.accounts || []).filter(a=>a.toLowerCase()!==system.toLowerCase());
-  const time=g.minutes ? fmtMin(g.minutes,{precise:true}) : g.excluded_minutes ? 'Excluded from totals'
-    : hasPlayed(g) ? 'Played · Hours unknown' : '0m recorded';
-  return [system,releaseHint(g),accounts.join(', '),time,g.hidden && 'Hidden',
-    g.status !== 'unset' && STATUSES[g.status]?.label].filter(Boolean).join(' · ');
-}
 export const platTag = (p) => `<span class="plat">${platDot(p)}${esc(plat(p).label)}</span>`;
 /** Account chip: the platform's letter on a tint of its colour, never white text on a solid fill. */
 export const platIcon = (p, size = 34) => `<span class="plat-ic" style="--pc:${plat(p).color};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px" title="${esc(plat(p).label)}" aria-hidden="true">${esc(plat(p).short)}</span>`;
@@ -263,6 +238,7 @@ const P = {
   history: '<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  captures: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/>',
   accounts: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   system: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -376,7 +352,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const keep = method === 'GET' && !raw && OFFLINE_COPIES;
+  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures');
   const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
     && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
   const finishRestore = restore && prepareOfflineRestore();
@@ -719,23 +695,6 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
 }
 export const fail = (e) => toast(e?.message || String(e), { bad: true });
 
-/**
- * What is wrong with one field, said right under it and read aloud, with the field in view and
- * focused. Without a field it clears the form's earlier one.
- * @param {Element} form @param {HTMLElement} [field] @param {string} [text]
- */
-export function fieldProblem(form, field, text) {
-  form.querySelectorAll('.field-bad').forEach((el) => el.remove());
-  form.querySelectorAll('[data-field-bad]').forEach((el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); delete el.dataset.fieldBad; });
-  if (!field) return;
-  field.insertAdjacentHTML('afterend', `<div class="field-bad" role="alert" id="field-bad">${esc(text)}</div>`);
-  field.dataset.fieldBad = '';
-  field.setAttribute('aria-invalid', 'true');
-  field.setAttribute('aria-describedby', 'field-bad');
-  field.focus({ preventScroll: true });
-  field.closest('.field')?.querySelector('.field-bad').scrollIntoView({ block: 'center' });
-}
-
 /** Undo toast: `msg` with an Undo button that runs `undo` and then `after` (e.g. a reload of the list). */
 export function undoToast(msg, undo, after = () => {}) {
   return toast(msg, { action: { label: 'Undo', run: async () => { try { await undo(); toast('Undone'); after(); } catch (e) { fail(e); } } } });
@@ -959,6 +918,7 @@ const NAV = [
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
+  { path: '/captures', label: 'Captures', icon: 'captures', group: 'Track', server: true },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
@@ -1142,9 +1102,9 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
-  tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
-  accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
+  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Library review', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  tidy: 'Checkup', tidycheck: 'Checkup', tidygame: 'Game checkup',
+  captures: 'Captures', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
 
 const ROUTES = [
@@ -1175,6 +1135,7 @@ const ROUTES = [
   [/^\/librarian\/checkup$/, 'tidy'],
   [/^\/librarian\/checkup\/check\/([a-z-]+)$/, 'tidycheck'],
   [/^\/librarian\/checkup\/game\/(\d+)$/, 'tidygame'],
+  [/^\/captures$/, 'captures'],
   [/^\/more$/, 'more'],
   [/^\/you$/, 'you'],
 ];
@@ -1801,9 +1762,8 @@ export function importing(detail) {
 }
 
 export function syncMessage(detail, account) {
-  if (!detail) return detail;
+  if (state.runtime !== 'ios' || !detail) return detail;
   const remaining = importing(detail);
-  if (state.runtime !== 'ios' && remaining == null) return detail;
   if (remaining != null) {
     const left = `${plural(remaining, 'title')} left.`;
     if (!account) return left; // historical result, not a current instruction
@@ -1891,18 +1851,11 @@ async function syncAll() {
       return;
     }
     if (!r.started) {
-      // Starting zero checks can mean there is nothing to pull, or that the
-      // saved accounts aren't available. Only an empty list calls for setup.
-      const accts = await api('/accounts').catch(() => null);
-      const list = Array.isArray(accts) ? accts : accts?.items;
-      const action = { label: 'Accounts', run: () => navigate('/accounts') };
-      if (!Array.isArray(list)) toast('Couldn’t check your accounts. Try again in Accounts.', { action });
-      else if (!list.length) toast('No accounts to sync. Connect one first.', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
-      else if (list.every(a => !a.enabled)) toast('All your accounts are paused', { action });
-      else if (list.every(a => a.push || !a.enabled)) {
-        const paused = list.some(a => !a.push);
-        toast(paused ? 'Automatic checks are paused. Trackers send their own reports.' : 'Trackers send their own reports. There’s nothing to sync here.', { action });
-      } else toast('No sync started. Check your accounts and try again.', { action });
+      // paused accounts aren't missing: say they are paused (only push accounts, or none: offer to connect one)
+      const accts = await api('/accounts').catch(() => []);
+      const list = Array.isArray(accts) ? accts : accts?.items || [];
+      if (list.some((a) => !a.enabled)) toast(list.every((a) => !a.enabled) ? 'All your accounts are paused' : 'Nothing to sync: your other accounts are paused', { action: { label: 'Accounts', run: () => navigate('/accounts') } });
+      else toast('No accounts to sync — connect one first', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
       return;
     }
     toast(`Syncing ${plural(r.started, 'account')}…` + (r.waiting ? ` ${plural(r.waiting, 'account')} waiting for iCloud Keychain.` : ''));
@@ -2118,7 +2071,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -2142,30 +2095,25 @@ const ACTIONS = () => [
   { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
   { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
-  { label: 'Sync all', kw: 'refresh reload update check now accounts new games play', icon: 'sync', run: () => syncAll() },
+  { label: 'Sync all', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
-  { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
+  { label: 'Toggle theme', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
-  ...(state.authEnabled ? [{ label: 'Log out', kw: 'sign out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Could not confirm logout. Check your connection, then try again.', { bad: true })) }] : []),
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
-  ...(state.runtime === 'ios' ? [] : [{ label: 'Release notes', icon: 'book', href: '/system?release-notes', sub: 'System', kw: 'server version updates changelog changes what’s new' }]),
-  { label: 'Hide or delete a game', icon: 'library', href: '/library', sub: 'Open the game, then Fix this game', kw: 'remove delete hide get rid erase unwanted wrong games' },
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
-    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
+    ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")
   ...Object.entries(STATUSES).filter(([k]) => k !== 'unset').map(([k, v]) => ({ label: `Library: ${v.label}`, icon: 'library', href: `/library?status=${k}`, sub: 'Games with this status', kw: STATUS_WORDS[k] || '' })),
   ...SETTINGS_SECTIONS().map(([id, label, , , kw]) => ({ label: `Settings: ${label}`, icon: 'settings', href: `/settings#${id}`, sub: 'Setup', kw })),
 ];
 const STATUS_WORDS = { wishlist: 'want to play wish', backlog: 'to play pile shame', beaten: 'finished done', completed: 'finished 100% platinum done', playing: 'now current', dropped: 'abandoned gave up quit', paused: 'on hold' };
-/** A question or an errand, not a title: "how do I cancel", "delete everything". */
-const ASKS = /\?$|^(?:how|why|where|who|help|cancel|delete|remove|change|turn|stop|reset|fix|i (?:want|need|lost|can|forgot|don.?t))\b.*\s/i;
 let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
@@ -2183,7 +2131,7 @@ export function palette() {
     autofocus: true,
     body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="${window.vestigoApp ? 'search' : 'text'}" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="${window.vestigoApp ? 'Games, pages and actions' : 'Search games, series, pages and actions'}" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
       <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
-      <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} add play</span><span>${kbd('Esc')} close</span></div>
+      <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} log a session</span><span>${kbd('Esc')} close</span></div>
       <div class="vh" aria-live="polite" id="pal-live"></div>`,
     onMount(el, close) {
       el.querySelector('.mh [data-close]')?.remove(); // Cancel sits beside the field
@@ -2196,7 +2144,7 @@ export function palette() {
         list.innerHTML = groups.filter((g) => g.items.length).map((g) => `<div role="group" aria-labelledby="pal-g-${g.id}"><div class="pal-gh" id="pal-g-${g.id}">${g.title}</div>${g.items.map((o) => option(o, i++)).join('')}</div>`).join('')
           || `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`;
         setActive(0);
-        const n = (k) => groups.find((g) => g.id === k)?.items.filter(o => k !== 'games' || o.game).length || 0;
+        const n = (k) => groups.find((g) => g.id === k)?.items.length || 0;
         el.querySelector('#pal-live').textContent = opts.length ? [n('games') && plural(n('games'), 'game'), n('series') && plural(n('series'), 'series', 'series'), n('pages') && plural(n('pages'), 'page'), n('actions') && plural(n('actions'), 'action')].filter(Boolean).join(', ') : 'No results';
       };
       const setActive = (i) => {
@@ -2215,25 +2163,16 @@ export function palette() {
         const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
         if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
           sub:`Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.`});
-        const gameItem = (g) => ({ game:g, label:g.title, sub:esc(gameIdentity(g)) });
+        const gameItem = (g) => ({ game: g, label: g.title, sub: `${esc(platformNames(g))} · ${g.minutes ? fmtMin(g.minutes, { short: g.minutes >= 600 }) : hasPlayed(g) ? 'Played' : 'Unplayed'}${g.hidden ? ' · Hidden' : ''}${g.status !== 'unset' ? ` · ${esc(STATUSES[g.status]?.label || '')}` : ''}` });
         // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
         const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
         const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
+        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all' } : { played: 'true' }), limit: '6', sort: 'recent' })}`), series]).then(([r, fr]) => {
           if (my !== seq || !el.isConnected) return;
           // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
           const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
-          const games = r.items.map(gameItem);
-          if (q && r.total > games.length) games.push({
-            label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
-            href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
-          });
-          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
-          if (add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
-          const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
-          const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
-          // a page or an action by its name comes before a title that is only close to what was typed
-          draw(r.close && (pagesHit.length || actionsHit.length) ? [...rest, gameGroup] : [gameGroup, ...rest]);
+          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Not in your library: add it, played or not', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
+          draw([{ id: 'games', title: q ? 'Games' : 'Played games', items: r.items.map(gameItem) }, { id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }]);
         }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
         return pending;
       };

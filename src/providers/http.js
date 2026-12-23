@@ -1,16 +1,14 @@
 // @ts-check
-/** @typedef {{ status?: number, auth?: boolean, rateLimited?: boolean, retryAfter?: number, resetAt?: number, field?: string }} ProviderErrorInfo */
+/** @typedef {{ status?: number, auth?: boolean, rateLimited?: boolean, retryAfter?: number, resetAt?: number }} ProviderErrorInfo */
 
 export class ProviderError extends Error {
   /** @param {string} message @param {ProviderErrorInfo} [info] */
-  constructor(message, { status, auth = false, rateLimited = false, retryAfter, resetAt, field } = {}) {
+  constructor(message, { status, auth = false, rateLimited = false, retryAfter, resetAt } = {}) {
     super(message);
     /** no more retries: the caller gives up now */
     this.final = false;
     /** a network's temporary block (403 page), not a credentials problem */
     this.blocked = false;
-    /** cut short because the caller's own time ran out: says nothing about the platform */
-    this.outOfTime = false;
     /** Steam refused the Web API key itself (wrong, revoked or missing) */
     this.badKey = false;
     this.name = 'ProviderError';
@@ -18,8 +16,6 @@ export class ProviderError extends Error {
     this.auth = auth;
     this.rateLimited = rateLimited;
     this.retryAfter = retryAfter;
-    /** the account field the platform turned down, when it is clear which one */
-    this.field = field;
     this.resetAt = resetAt;
   }
 }
@@ -31,17 +27,14 @@ export class ProviderError extends Error {
 /**
  * @param {string} url
  * @param {RequestInit & { raw?: boolean }} [opts]
- * `leftMs` says how long the caller can still wait (the iPhone app in the background): the request
- * ends by then, is not retried past it, and its error carries `outOfTime`.
- * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number, bodyStatus?: (data: unknown) => number, leftMs?: () => number }} [how]
+ * @param {{ retries?: number, timeoutMs?: number, onResult?: (r: object) => void, maxRetryWaitS?: number, bodyStatus?: (data: unknown) => number }} [how]
  */
-export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus, leftMs = () => Infinity } = {}) {
+export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000, onResult, maxRetryWaitS = 30, bodyStatus } = {}) {
   let lastErr;
   const host = new URL(url).host;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
-    const waitMs = Math.max(0, Math.min(timeoutMs, leftMs()));
-    const timer = setTimeout(() => ctrl.abort(), waitMs);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const t0 = Date.now();
     try {
       const res = await fetch(url, { ...opts, signal: ctrl.signal, redirect: opts.redirect || 'follow' });
@@ -75,7 +68,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
         lastErr = new ProviderError(`${host} responded ${status}${rateLimited ? ' (rate limited)' : ''}${said ? `: ${said}` : ''}`, { status, rateLimited, retryAfter, resetAt: rate.resetAt });
         // a 429 without a short Retry-After means a quota is used up: retrying now only burns more of it
         if (rateLimited && !header) { lastErr.final = true; throw lastErr; }
-        if (attempt < retries && retryAfter <= maxRetryWaitS && retryAfter * 1000 < leftMs()) { await sleep(retryAfter * 1000); continue; }
+        if (attempt < retries && retryAfter <= maxRetryWaitS) { await sleep(retryAfter * 1000); continue; }
         lastErr.final = true; // waited enough, or told to wait longer than we will: stop here
         throw lastErr;
       }
@@ -88,14 +81,13 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
       if (err instanceof ProviderError && (err.final || !(err.rateLimited || err.status >= 500))) throw err;
       if (err.name === 'AbortError') {
         onResult?.({ url, host, status: 0, ms: Date.now() - t0, ok: false, rateLimited: false });
-        lastErr = new ProviderError(`Request to ${host} timed out after ${Math.round(waitMs / 100) / 10}s`);
-        if (waitMs < timeoutMs) { lastErr.outOfTime = true; throw lastErr; }
+        lastErr = new ProviderError(`Request to ${host} timed out after ${timeoutMs / 1000}s`);
       } else if (!(err instanceof ProviderError)) {
         onResult?.({ url, host, status: 0, ms: Date.now() - t0, ok: false, rateLimited: false });
         lastErr = new ProviderError(`Network error talking to ${host}: ${err.cause?.code || err.message}`);
       } else lastErr = err;
-      if (attempt < retries && !lastErr.rateLimited && 2 ** attempt * 1000 < leftMs()) { await sleep(2 ** attempt * 1000); continue; }
-      if (attempt < retries && lastErr.rateLimited && (lastErr.retryAfter || 0) <= maxRetryWaitS && (lastErr.retryAfter || 2) * 1000 < leftMs()) { await sleep((lastErr.retryAfter || 2) * 1000); continue; }
+      if (attempt < retries && !lastErr.rateLimited) { await sleep(2 ** attempt * 1000); continue; }
+      if (attempt < retries && lastErr.rateLimited && (lastErr.retryAfter || 0) <= maxRetryWaitS) { await sleep((lastErr.retryAfter || 2) * 1000); continue; }
     } finally {
       clearTimeout(timer);
     }
@@ -108,7 +100,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
 export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 /** The body as text, refused past MAX_RESPONSE_BYTES (streamed where the fetch can stream). */
-export async function readText(res, host, max = MAX_RESPONSE_BYTES) {
+async function readText(res, host, max = MAX_RESPONSE_BYTES) {
   const tooBig = () => new ProviderError(`${host} sent more than ${Math.round(max / 1048576)} MB: not read`, { status: res.status });
   if (Number(res.headers?.get?.('content-length')) > max) { try { await res.body?.cancel?.(); } catch { /* already gone */ } throw tooBig(); }
   const reader = res.body?.getReader?.();
@@ -168,7 +160,7 @@ export function httpError(host, status, text, type = '') {
   // Steam answers a wrong, revoked or missing Web API key with a bare 401 or 403 page ("Access is
   // denied. Retrying will not help. Please verify your key= parameter."): the key, not a block
   if ((status === 401 || status === 403) && name === 'Steam' && /verify your\s*(<[^>]*>\s*)*key/i.test(String(text || ''))) {
-    const err = new ProviderError(`Steam did not accept this Web API key (${status}). Check the key at https://steamcommunity.com/dev/apikey and paste it again`, { status, auth: true, field: 'api_key' });
+    const err = new ProviderError(`Steam did not accept this Web API key (${status}). Check the key at https://steamcommunity.com/dev/apikey and paste it again`, { status, auth: true });
     err.badKey = true;
     return err;
   }
@@ -176,9 +168,6 @@ export function httpError(host, status, text, type = '') {
     const err = new ProviderError(`${name || host} refused the request (403${body ? ` ${body}` : ''}) - a temporary block by its network, not a credentials problem; it is retried on the next check`, { status });
     err.blocked = true;
     return err;
-  }
-  if (status === 401 && /(^|\.)xbl\.io$/i.test(host)) {
-    return new ProviderError(`OpenXBL did not accept this key (${status}). Copy the key again from your profile page at https://xbl.io and paste it here`, { status, auth: true, field: 'api_key' });
   }
   const auth = status === 401 || status === 403;
   return new ProviderError(`${host} responded ${status}${auth ? ' (check credentials / privacy settings)' : ''}${body ? `: ${body}` : ''}`, { status, auth });

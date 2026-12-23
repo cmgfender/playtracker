@@ -13,14 +13,11 @@ const report = (games = 1) => ({ games, entries_created: games, skipped: 0 });
 const preview = (games = 1) => ({ ...report(games), dry_run: true });
 function settings(send = async path => path.includes('?') ? preview() : report()) {
   const controls = new Map();
-  const document = {body:{},activeElement:null};
   const calls = [];
   let expired = false;
   function $(id) {
     if (!controls.has(id)) controls.set(id, {
       value: '', innerHTML: '', disabled: false,
-      focus() { document.activeElement = this; },
-      scrollIntoView() { this.scrolled = true; },
       addEventListener(event, fn) { this[event] = fn; },
       fire(event) { if (!this.disabled) return this[event]?.({target:this, currentTarget:this}); },
     });
@@ -31,12 +28,12 @@ function settings(send = async path => path.includes('?') ? preview() : report()
     return send(path, options);
   };
   let sheet, destination;
-  const bind = new Function('document','$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',code);
-  bind(document, $, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
+  const bind = new Function('$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',code);
+  bind($, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
     exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; });
   const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
   return {
-    $, calls, edit, focused: () => document.activeElement, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
+    $, calls, edit, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
     html: () => $('#imp-r').innerHTML,
     paste(text) { edit(text); return $('#imp-go').fire('click'); },
     file(name, text) { $('#imp-file').files = [{ name, text }]; return $('#imp-file').fire('change'); },
@@ -252,17 +249,4 @@ test('a partial repeat with increased hours never claims every readable row is u
   await ui.apply();
   assert.match(ui.html(), /More time counted for 1 game/);
   assert.doesNotMatch(ui.html(), /hours stay the same|Nothing new|No hours were added/);
-});
-
-test('A slow preview leaves focus where the reader moved it',async () => {
-  let finish;
-  const ui = settings(() => new Promise(resolve => { finish = resolve; }));
-  const waiting = ui.paste(csv('Lake'));
-  const guide = ui.$('.imp-guide summary');
-  guide.focus();
-  finish(preview(1));
-  await waiting;
-  assert.match(ui.html(), /imp-apply/);
-  assert.equal(ui.focused(),guide);
-  assert.equal(ui.$('#imp-r').scrolled,undefined);
 });

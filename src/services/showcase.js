@@ -9,7 +9,6 @@
 //   cover the cover at a size for a TV (Steam's 2x, IGDB's 1080p, Xbox and PlayStation scaled to 1200)
 // Every URL may still fail to load (Steam has no hero for some apps): the TV falls back in order.
 
-import { knownLaunch, copyRelease, calendarDay } from './release-evidence.js';
 import { scanRows } from '../util.js';
 import { recordBasics, punchcard, timeline } from './insights.js';
 import { trophyCase } from './trophies.js';
@@ -259,25 +258,6 @@ export function weekDays(db, series = []) {
   });
 }
 
-// Follow the Librarian's copy evidence. A year is not a day, and an
-// early-access session is not evidence of the game's launch date.
-function machineRelease(row) {
-  const entry = { ...row, title: row.copy_title };
-  let day;
-  try {
-    day = knownLaunch(entry);
-    if (!day) {
-      const ms = copyRelease(entry, row);
-      if (!(Number.isFinite(ms) && ms > 0 && ms < Date.UTC(2201, 0, 1))) return null;
-      day = calendarDay(ms);
-    }
-  } catch { return null; } // unusable imported copy metadata
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
-      day < '1970-01-01' || day > row.first_day) return null;
-  const stamp = Date.parse(day);
-  return Number.isFinite(stamp) && calendarDay(stamp) === day ? day : null;
-}
-
 /**
  * The TV's Time machine frame: every game with real play and a known release date, with the day it
  * was first played. The frame winds them onto a spiral of years and draws a thread from each game
@@ -285,47 +265,25 @@ function machineRelease(row) {
  * minutes, platform }] (most played first, 600 at most), late (games first played two or more
  * years after release) }, or null with under 12 such games.
  */
-export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now() } = {}) {
-  const today = dayKey(now);
-  // Apply the same calendar rule before ranking games and choosing a platform.
-  // The date modifier normalizes impossible dates such as 2025-02-29.
-  const dated = "p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ? AND date(p.day, '+0 days') = p.day";
-  return memo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
-    // Choose the release of the copy played first, not the one with the
-    // most hours today. A tie on the first day must agree on the release.
-    const candidates = scanRows(db, `WITH totals AS (
-      SELECT p.game_id, MIN(p.day) first_day, SUM(p.minutes) minutes
-      FROM play_days p WHERE ${dated}
-      GROUP BY p.game_id HAVING SUM(p.minutes) >= ?
-    )
-    SELECT t.*, g.title, m.name igdb_name, m.release_date,
-      e.title copy_title, e.account_id, e.platform, e.meta, e.hist, e.first_played_at
-    FROM totals t JOIN games g ON g.id = t.game_id
-      JOIN play_days p ON p.game_id = t.game_id AND p.day = t.first_day AND p.excluded = 0 AND p.minutes > 0
-      JOIN entries e ON e.id = p.entry_id AND e.game_id = t.game_id AND e.excluded = 0
-      LEFT JOIN game_meta m ON m.game_id = t.game_id
-    WHERE g.hidden = 0 AND g.id > 0 AND trim(g.title) <> ''
-    GROUP BY t.game_id, e.id ORDER BY t.minutes DESC, t.game_id, e.id`, today, minMinutes);
-    const rows = [];
-    let current;
-    for (const r of candidates) {
-      if (current?.game_id !== r.game_id) {
-        if (current?.released) rows.push(current);
-        if (rows.length >= limit) break;
-        current = { game_id: r.game_id, title: r.title, minutes: r.minutes, first_day: r.first_day, released: machineRelease(r) };
-      } else if (current.released !== machineRelease(r)) current.released = null;
-    }
-    if (current?.released && rows.length < limit) rows.push(current);
+export function timeMachine(db, { minMinutes = 120, limit = 600 } = {}) {
+  return memo(db, `showcase-time-machine:${minMinutes}:${limit}`, () => {
+    const rows = db.prepare(`SELECT p.game_id, g.title, m.release_date, MIN(p.day) first_day, SUM(p.minutes) minutes
+      FROM play_days p JOIN games g ON g.id = p.game_id JOIN game_meta m ON m.game_id = p.game_id
+      WHERE p.excluded = 0 AND g.hidden = 0 AND m.release_date > 0
+      GROUP BY p.game_id HAVING SUM(p.minutes) >= ? ORDER BY minutes DESC, p.game_id LIMIT ?`).all(minMinutes, limit);
     if (rows.length < 12) return null;
     const top = new Map();
-    for (const x of db.prepare(`SELECT p.game_id, p.platform, SUM(p.minutes) m FROM play_days p WHERE ${dated} GROUP BY p.game_id, p.platform`).all(today)) {
+    for (const x of db.prepare('SELECT game_id, platform, SUM(minutes) m FROM play_days WHERE excluded = 0 GROUP BY game_id, platform').all()) {
       const t = top.get(x.game_id);
       if (!t || x.m > t.m || (x.m === t.m && x.platform < t.platform)) top.set(x.game_id, x);
     }
     let late = 0;
     const games = rows.map((r) => {
-      if ((Date.parse(r.first_day) - Date.parse(r.released)) / 864e5 >= 730) late += 1;
-      return { ...r, minutes: Math.round(r.minutes), platform: top.get(r.game_id).platform };
+      const released = new Date(r.release_date).toISOString().slice(0, 10);
+      // a re-release can be dated after the first day it was played: never later than that day
+      const from = released < r.first_day ? released : r.first_day;
+      if ((Date.parse(r.first_day) - Date.parse(from)) / 864e5 >= 730) late += 1;
+      return { game_id: r.game_id, title: r.title, released: from, first_day: r.first_day, minutes: Math.round(r.minutes), platform: top.get(r.game_id).platform };
     });
     return { games, late };
   });

@@ -279,7 +279,7 @@ export async function modalReady(page) {
   }, null, { timeout: 3000 });
 }
 /**
- * Every + opens Add play (say it in a sentence); the form with exact times is one link away. From the
+ * Every + opens Add play (say it in a sentence); the Log a session form is one link away. From the
  * open Add play sheet, follow that link by keyboard (Enter on it) and wait for the form to take focus.
  */
 export async function toLogForm(page) {
@@ -288,7 +288,7 @@ export async function toLogForm(page) {
   await add.locator('.add-alt [data-alt="0"]').focus();
   await page.keyboard.press('Enter');
   await add.waitFor({ state: 'detached' });
-  await page.locator('.modal', { hasText: 'Add play: exact times' }).waitFor();
+  await page.locator('.modal', { hasText: 'Log a session' }).waitFor();
   await modalReady(page);
 }
 /** Mark every toast currently on screen as seen (call before an action whose toast text repeats). */

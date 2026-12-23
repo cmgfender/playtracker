@@ -84,7 +84,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await time.locator('[aria-checked=true]').innerText(), '1h');
       assert.equal(await card(page).locator('[data-sg-mode]').getAttribute('aria-label'), 'Mood');
       assert.deepEqual(await card(page).locator('[data-sg-mode] option').allInnerTexts(), ['Best match', 'Quick fix', 'Keep going', 'Finish something', 'Start something new', 'Rediscover', 'Surprise me']);
-      assert.match(await card(page).locator('.sg-foot').innerText(), /Picks include games you may need to install/);
+      assert.match(await card(page).locator('.sg-foot').innerText(), /What is installed is unknown/);
       assert.match(await card(page).locator('[data-sg-count]').innerText(), /^\d+ games considered$/);
       assert.equal(await card(page).locator('[aria-live=polite]').count(), 1, 'a live region for rerolls');
       assert.deepEqual(await labelViolations(page), [], 'every control has a name');
@@ -134,7 +134,7 @@ describe('What should I play?', UI, () => {
       assert.match((await reasons(page))[0], /^80h played, untouched for \d+ (months|years?)$/);
       await card(page).locator('[data-sg-mode]').selectOption('new');
       await waitUntil(async () => (await mainTitle(page)) === 'Ori and the Will of the Wisps', { message: 'Start something new: the backlog game never played' });
-      assert.equal((await reasons(page))[0], 'No play recorded, added to your backlog today');
+      assert.equal((await reasons(page))[0], 'Never played, added to your backlog today');
       assert.equal(await card(page).locator('[data-sg-chase]').isVisible(), false, 'Include beaten is a Finish something option');
       await card(page).locator('[data-sg-mode]').selectOption('finish');
       assert.equal(await card(page).locator('[data-sg-chase]').isVisible(), true);
@@ -275,7 +275,7 @@ describe('What should I play?', UI, () => {
     try {
       assert.equal(await mainTitle(page), 'Ori and the Will of the Wisps');
       await card(page).locator('[data-sg-act=log]').click();
-      const dlg = page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Add play: exact times$/ }) });
+      const dlg = page.locator('.modal').filter({ has: page.locator('.mh h2', { hasText: /^Log a session$/ }) });
       await dlg.waitFor();
       await modalReady(page);
       assert.match(await dlg.locator('.field').first().innerText(), /Ori and the Will of the Wisps/, 'preselected');

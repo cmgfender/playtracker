@@ -295,19 +295,12 @@ function achSummary(db, gameId) {
  * Returns [{ game_id, title, cover_url, kind: 'beaten' | 'completed', on, from: 'set' | 'achievements' }],
  * a game once per kind, oldest first.
  */
-export function finishedIn(db, fromDay, toDay, reviewYears = null) {
+export function finishedIn(db, fromDay, toDay) {
   // (a year or a month counts when the span holds any of it)
-  // Year in review also needs the other years with finishes, even without a timed
-  // session. Gather them during this pass, including verified achievement dates.
-  const cutoff = reviewYears ? '9999-12-31~' : `${toDay}~`;
-  const inSpan = (d) => {
-    if (!d) return false;
-    if (reviewYears && /^\d{4}(?:-|$)/.test(d)) reviewYears.add(Number(d.slice(0, 4)));
-    return compareDates(d, fromDay) >= 0 && compareDates(d, toDay) <= 0;
-  };
+  const inSpan = (d) => !!d && compareDates(d, fromDay) >= 0 && compareDates(d, toDay) <= 0;
   const out = [];
   const rows = db.prepare(`SELECT id, title, cover_url, status, beaten_on, completed_on FROM games
-    WHERE (beaten_on IS NOT NULL AND beaten_on <= ?) OR (completed_on IS NOT NULL AND completed_on <= ?)`).all(cutoff, cutoff);
+    WHERE (beaten_on IS NOT NULL AND beaten_on <= ?) OR (completed_on IS NOT NULL AND completed_on <= ?)`).all(`${toDay}~`, `${toDay}~`);
   for (const g of rows) {
     if (inSpan(g.beaten_on)) out.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, kind: 'beaten', on: g.beaten_on, from: 'set' });
     if (inSpan(g.completed_on)) out.push({ game_id: g.id, title: g.title, cover_url: g.cover_url ?? null, kind: 'completed', on: g.completed_on, from: 'set' });

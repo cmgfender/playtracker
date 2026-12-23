@@ -56,9 +56,7 @@ export function unlockTime(v, now = Date.now()) {
 }
 
 const bool = (v) => (v == null ? null : v === true || v === 1 || v === '1' || v === 'true');
-// (a number past 2^53 can be stored but never read back: one such score stopped the account's syncs
-// and every page that lists the game)
-export const amount = (v) => { const n = Number(v); return v != null && v !== '' && n >= 0 && n <= 1e9 ? Math.round(n) : null; };
+const int = (v) => { const n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n >= 0 ? Math.round(n) : null; };
 
 /** One provider item in the stored shape, or null when it has no id. */
 function normalize(it, i) {
@@ -70,8 +68,8 @@ function normalize(it, i) {
     id,
     name: text(it.name, 500), description: text(it.description), icon_url: text(it.icon_url), icon_locked_url: text(it.icon_locked_url),
     unlocked: unlocked ? 1 : 0, unlocked_at: unlocked ? unlockTime(it.unlocked_at) : null,
-    rarity: percent(it.rarity), points: amount(it.points), grade: GRADES.includes(grade) ? grade : null,
-    hidden: bool(it.hidden) == null ? null : bool(it.hidden) ? 1 : 0, group_id: text(it.group, 100), sort: amount(it.sort) ?? i,
+    rarity: percent(it.rarity), points: int(it.points), grade: GRADES.includes(grade) ? grade : null,
+    hidden: bool(it.hidden) == null ? null : bool(it.hidden) ? 1 : 0, group_id: text(it.group, 100), sort: int(it.sort) ?? i,
   };
 }
 

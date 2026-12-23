@@ -5,11 +5,6 @@ import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/st
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
-import { trophyCase } from '../../services/trophies.js';
-import { franchiseIndex } from '../../services/franchises.js';
-import { legends } from '../../services/legends.js';
-import { careerGames, membership } from '../../services/legends/members.js';
-import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
 import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
@@ -43,12 +38,6 @@ export function register(r, app, ctx) {
 
   r.delete('/api/v1/logs', () => { db.prepare('DELETE FROM logs').run(); return { ok: true }; }, { summary: 'Clear the error log' });
 
-  if (app.releases) {
-    r.post('/api/v1/system/releases/check', () => app.releases.check(), {
-      summary: 'Check GitHub for the latest stable server release. Cached for five minutes. Does not install updates.',
-    });
-  }
-
   r.get('/api/v1/system', () => {
     const size = (f) => { try { return fsp.statSync(f).size; } catch { return 0; } };
     const dbFile = app.dbFile;
@@ -69,7 +58,6 @@ export function register(r, app, ctx) {
     });
     const mem = process.memoryUsage();
     return {
-      releases: app.releases?.snapshot(),
       version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
       uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,
@@ -98,27 +86,7 @@ export function register(r, app, ctx) {
       + 'refresh_due (played since last read: read after the next sync), achievements, unlocked, last_read_at, version }',
   });
 
-  r.get('/api/v1/showcase', async (c) => {
-    // seconds on a big library after a change: its slow parts first, one at a time, so a page opened
-    // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
-    const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
-    await inTurns([
-      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
-      () => computeStats(db, { range: 'year', group: 'month', ...warm }),
-      () => franchiseIndex(db),
-      () => careerGames(db),
-      () => milestones(db, { limit: 5 }),
-      () => trophyCase(db),
-      () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
-      () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
-      () => yearRace(db, { estimates: warm.estimates }),
-      () => platformYears(db, { estimates: warm.estimates }),
-      () => timeMachine(db),
-      () => lookback(db),
-      () => membership(db),
-      () => legends(db, settings),
-      () => legendsShowcase(db, settings),
-    ], c?.pause);
+  r.get('/api/v1/showcase', () => {
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
@@ -159,7 +127,7 @@ export function register(r, app, ctx) {
       achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
       facts: todaysFacts,
       played_on_this_day: playedToday,
-      time_machine: timeMachine(db, { now: now.getTime() }),
+      time_machine: timeMachine(db),
       milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
       ...extras,
       lookback: lookback(db),
@@ -193,6 +161,7 @@ export function register(r, app, ctx) {
       + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
       + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
       + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
+      + 'on_this_day: [{ game_id, title, day, event, minutes?, unlocks?, cover }], saved_memories: { YYYY-MM-DD: tracked play memory for the next week }, '
       + 'lookback: { last_year: { game_id, title, minutes, estimated, cover } | null (this week last year), month, years: [{ year, years_ago, minutes, games, top: { game_id, title, minutes, cover } }] (this month in years before, 3) }, '
       + 'year: { year, minutes, games, finished, best_week: { from, minutes } | null, days: { YYYY-MM-DD: minutes } (tracked play), top: [{ game_id, title, minutes, cover }] (3) }, '
       + 'lifetime: { minutes, games }, games: [{ game_id, title, minutes (last 90 days), last_day, total_minutes, status, achievements: { unlocked, total } | null, forecast (as playing) | null, cover }] (played in the last 90 days, newest first, 12) }. Covers are widget-sized https URLs or null',

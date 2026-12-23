@@ -218,11 +218,7 @@ describe('Vestigo web UI, polish', UI, () => {
       await toLogForm(page);
       await page.locator('.modal [name=note]').fill('Second try');
       await failOnce(page, '/sessions', 'POST');
-      // (the same hour again: it says so first, and saves only when told to)
       await page.locator('#log-save').click();
-      await page.locator('#log-already', { hasText: 'You already added 1h of Hollow Knight' }).waitFor();
-      assert.equal(await count(), n0 + 1, 'not logged again on its own');
-      await page.getByRole('button', { name: 'Save anyway' }).click();
       await toast(page, 'The database is busy');
       assert.equal(await page.locator('.modal').count(), 1, 'the dialog is still open');
       assert.equal(await page.locator('.modal [name=note]').inputValue(), 'Second try');

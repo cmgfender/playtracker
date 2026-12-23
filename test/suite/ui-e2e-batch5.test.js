@@ -2,7 +2,7 @@
 // page with achievements and its curve, sessions periods, unlocks on session rows, Insights, first
 // run and empty states, Year in review) and a large library's performance budget.
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-batch5.test.js
-import { describe, test, before, after, beforeEach, afterEach } from 'node:test';
+import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chromium, installFetchGuard, startApp, seed, seedAchievements, openPage, waitView, overflow, waitUntil, toast, modalReady,
@@ -620,9 +620,8 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.equal(await h1(page), `${YEAR} in review`);
       assert.equal(await page.title(), `${YEAR} in review · Vestigo`);
       const big = () => page.locator('.wcard.g1 .big').innerText();
-      const time = m => [m >= 60 && Math.floor(m / 60).toLocaleString()+'h', m % 60 && (m % 60)+'m'].filter(Boolean).join(' ') || '0m';
       const w = await S.ok(`/stats/year/${YEAR}`);
-      assert.equal(await big(), time(w.total_minutes));
+      assert.equal(await big(), `${Math.round(w.total_minutes / 60).toLocaleString()} hours`);
       for (const t of ['Achievements', 'Favorite time', 'Longest session', /Best (tracked )?month/, 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, String(t));
       assert.ok(await page.locator('.wr-eras .chart.erastrip [data-tip]').count() >= 2, 'the eras of the year');
       const tl = await S.ok(`/stats/timeline?range=year:${YEAR}&group=month`);
@@ -641,7 +640,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await waitView(page);
       assert.equal(await h1(page), `${prev} in review`);
       const wp = await S.ok(`/stats/year/${prev}`);
-      assert.equal(await big(), time(wp.total_minutes));
+      assert.equal(await big(), `${Math.round(wp.total_minutes / 60).toLocaleString()} hours`);
       await page.goto(`${S.origin}/wrapped/${YEAR}`);
       await waitView(page);
       await page.locator('.switch:has(#wr-est) > span').click();
@@ -649,7 +648,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await waitView(page);
       const wt = await S.ok(`/stats/year/${YEAR}?estimates=exclude`);
       assert.equal(wt.total_minutes, wt.tracked_minutes);
-      await waitUntil(async () => (await big()) === time(wt.tracked_minutes), { message: 'the headline is tracked play' });
+      await waitUntil(async () => (await big()) === `${Math.round(wt.tracked_minutes / 60).toLocaleString()} hours`, { message: 'the headline is tracked play' });
       clean(h);
     } finally { await h.close(); }
   });
@@ -707,8 +706,8 @@ describe('Vestigo web UI, batch 5: eras with one month, a break, and none', UI, 
 // ======================================================================== an empty install
 describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
   let S;
-  beforeEach(async () => { S = await startApp(); });
-  afterEach(() => S?.close());
+  before(async () => { S = await startApp(); });
+  after(() => S?.close());
 
   test('a fresh install: the checklist with step 1 active and the password step; connecting an account ticks step 1 without a reload', async () => {
     const h = await visit(S, '/');
@@ -735,7 +734,7 @@ describe('Vestigo web UI, batch 5: first run and empty states', UI, () => {
     const { page } = h;
     try {
       for (const [path, title, buttons] of [
-        ['/library', 'Your library is empty', ['Connect an account', 'Add a game', 'Import CSV / JSON']],
+        ['/library', 'Your library is empty', ['Connect an account', 'Import CSV / JSON']],
         ['/sessions', 'No sessions yet', ['Add play']],
         ['/stats', 'No play to chart yet', ['Connect an account', 'Add play']],
         ['/insights', 'Nothing played yet', ['Connect an account', 'Import CSV / JSON']],

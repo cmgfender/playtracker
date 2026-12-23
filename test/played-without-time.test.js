@@ -69,9 +69,9 @@ describe('games played with no time on record', () => {
   test('what to play next: not new to you, and never "Never played"', async () => {
     const fresh = await h.get('/suggest?mode=new&count=10');
     assert.deepEqual(fresh.picks.filter((p) => p.mode_match).map((p) => p.title), ['Mass Effect 3']);
-    assert.match(fresh.picks[0].reasons[0].text, /^No play recorded/);
+    assert.match(fresh.picks[0].reasons[0].text, /^Never played/);
     const all = await h.get('/suggest?count=10');
-    for (const p of all.picks) if (p.game_id !== id.me3) assert.ok(!p.reasons.some((r) => /Never played|No play recorded|In your library for/.test(r.text)), `${p.title}: ${p.reasons.map((r) => r.text).join(' / ')}`);
+    for (const p of all.picks) if (p.game_id !== id.me3) assert.ok(!p.reasons.some((r) => /Never played|In your library for/.test(r.text)), `${p.title}: ${p.reasons.map((r) => r.text).join(' / ')}`);
     const me2 = all.picks.find((p) => p.game_id === id.me2);
     if (me2) assert.ok(me2.reasons.some((r) => /Last played .* ago, no time on record/.test(r.text)), me2.reasons.map((r) => r.text).join(' / '));
   });

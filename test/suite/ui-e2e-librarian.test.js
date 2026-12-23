@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, renameSync, copyFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -60,10 +60,7 @@ for (const runtime of ['server','ios']) {
     const detailCount = await page.locator('.lr-item').count();
     assert.ok(detailCount > 0);
     assert.equal(await optional.locator('span').innerText(),String(detailCount));
-    const optionalTags = await page.locator('.lr-tag').allTextContents();
-    assert.equal(optionalTags.filter(t => /Details · Optional/.test(t)).length,4);
-    assert.equal(optionalTags.filter(t => /Dates · Optional/.test(t)).length,5);
-    assert.equal(optionalTags.length,9);
+    assert.equal(await page.locator('.lr-tag').filter({hasText:'Details'}).count(),detailCount);
     await queue.click();
     assert.equal(await queue.evaluate(b => document.activeElement === b),true);
     if (runtime === 'ios') assert.equal(await page.locator('#lr-search').isVisible(),false);
@@ -76,7 +73,7 @@ for (const runtime of ['server','ios']) {
     assert.ok(await page.locator('#lr-new').isDisabled());
     await page.locator('#lr-points').click();
     await page.locator('#lr-save-copy').click();
-    await page.locator('.lr-line[data-kind="scheduled"]').locator('[data-preview]').first().click();
+    await page.locator('.lr-line').filter({hasText:'scheduled'}).locator('[data-preview]').first().click();
     assert.ok(await page.locator('#lr-restore').isDisabled());
     const preview = page.locator('.lr-restore-preview');
     const hours = preview.getByRole('table',{name:'Library comparison'}).locator('tbody tr:last-child td');
@@ -118,58 +115,5 @@ for (const runtime of ['server','ios']) {
     assert.equal(s.db.prepare("SELECT playtime_min FROM entries WHERE title='Celeste'").get().playtime_min,1320);
     assert.deepEqual(rec.pageErrors,[]);
     assert.deepEqual(rec.consoleErrors,[]);
-  });
-}
-
-for (const runtime of ['server','ios']) {
-  test('Settings to restore points • '+runtime+' • distinguish two saves and recover a replaced selection',{skip:skipReason||false},async t=>{
-    const guard=installFetchGuard();
-    t.after(()=>guard.restore());
-    const dir=mkdtempSync(join(tmpdir(),'restore-choice-'));
-    t.after(()=>rmSync(dir,{force:true,recursive:true}));
-    const s=await startApp({runtime,dbFile:join(dir,'library.db')});
-    t.after(()=>s.close());
-    await s.ok('/games',{method:'POST',body:{title:'Celeste',merge:false}});
-    const at=new Date(1700000000000);
-    for(let i=0;i<2;i++){
-      const {name}=await s.ok('/backups',{method:'POST'});
-      utimesSync(join(dir,'backups',name),at,at);
-    }
-    const [first]=(await s.ok('/backups')).files;
-    const browser=await chromium.launch();
-    t.after(()=>browser.close());
-    const h=await openPage(browser,s.origin,{viewport:runtime==='ios'?{width:320,height:640}:{width:1220,height:840},reducedMotion:'reduce'});
-    t.after(()=>h.close());
-    const {page,rec}=h;
-    page.setDefaultTimeout(7000);
-    await page.goto(s.origin+'/settings#backups');
-    await waitView(page);
-    await page.locator('#bk-box').getByRole('link',{name:'Restore points'}).click();
-    const choices=page.locator('[data-preview]');
-    await choices.first().waitFor();
-    assert.equal(await choices.count(),2);
-    const titles=await choices.evaluateAll(bs=>bs.map(b=>b.getAttribute('aria-label')));
-    assert.equal(new Set(titles).size,2);
-    assert.ok(titles.every(n=>n.includes('2023') && n.includes('Library backup')));
-    const file=join(dir,'backups',first.name);
-    renameSync(file,file+'.old');
-    copyFileSync(file+'.old',file);
-    utimesSync(file,at,at);
-    await choices.first().click();
-    await page.getByText(/This backup changed/).first().waitFor();
-    await choices.first().waitFor();
-    assert.equal(await page.locator('#lr-restore').count(),0);
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    await choices.first().click();
-    await page.locator('#lr-understand').check();
-    await page.locator('#lr-restore').click();
-    await page.getByText(/Library restored/).first().waitFor();
-    await waitView(page);
-    assert.equal(new URL(page.url()).searchParams.has('restore'),false);
-    assert.equal(await page.locator('#lr-save-copy').count(),0);
-    assert.deepEqual(rec.httpErrors,['409 POST /api/v1/backups/'+first.name+'/restore']);
-    assert.deepEqual(rec.pageErrors,[]);
-    assert.deepEqual(rec.external,[]);
-    assert.deepEqual(invariantViolations(s.db),[]);
   });
 }

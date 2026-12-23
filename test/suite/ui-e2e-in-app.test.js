@@ -385,7 +385,7 @@ test('phone library • retry a failed page, return to the same cover and filter
     assert.equal(new URL(page.url()).searchParams.get('sort'),'title');
     await page.locator('#lib-view-t').click();
     await page.locator('#lib-items .li').first().waitFor();
-    assert.doesNotMatch(await page.locator('#lib-items').innerText(),/Never played|No play recorded/);
+    assert.doesNotMatch(await page.locator('#lib-items').innerText(),/Never played/);
     for (const width of [320,375,430]) {
       await page.setViewportSize({width,height:667});
       const geometry = await page.evaluate(() => ({

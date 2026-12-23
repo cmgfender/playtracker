@@ -164,7 +164,7 @@ describe('linking a Steam account', () => {
   test('an unknown vanity name fails clearly and leaves no partial data', () => scenario({ config: { steam_id: 'nobody-here' } }, async ({ h, api, id }) => {
     const a = await h.account(id);
     assert.equal(a.last_status, 'error');
-    assert.match(a.last_error, /no profile called/i);
+    assert.match(a.last_error, /Could not resolve/i);
     assert.match(a.last_error, /nobody-here/);
     assert.equal(a.last_sync_at, null, 'a failed attempt is not a sync');
     const syncs = expect200(await api.get(`/syncs?account_id=${id}`));
@@ -172,7 +172,7 @@ describe('linking a Steam account', () => {
     assert.equal(expect200(await api.get('/games')).total, 0);
     const r = await h.syncNow(id);
     assert.equal(r.status, 502);
-    assert.match(r.body.error, /no profile called/);
+    assert.match(r.body.error, /Could not resolve/);
   }));
 
   test('a rejected API key is reported as a credentials problem; after fixing it the library is imported as history, not new play', () => scenario({ config: { api_key: 'WRONG-KEY' } }, async ({ h, api, id }) => {

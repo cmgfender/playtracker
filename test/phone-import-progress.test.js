@@ -24,7 +24,7 @@ function view() {
     let phoneChecks = new Map(accounts.map(a => [a.id, 0]));
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const scheduleEvery = () => null;
-    const esc = String, platDot = () => '', icon = () => '', platList = (names) => names.join(', ');
+    const esc = String, platDot = () => '', icon = () => '';
     const ago = () => 'just now';
     const refreshDupeBadge = () => {};
     const sessionGuard = () => () => true;
