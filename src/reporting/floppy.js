@@ -13,6 +13,8 @@ import { normalizeTitle } from '../services/titles.js';
 const STATUS = { playing: 'In progress', beaten: 'Completed', completed: 'Completed', paused: 'Paused', dropped: 'Dropped', backlog: 'Planning', wishlist: 'Planning' };
 const CODES = ['Planning', 'In progress', 'Paused', 'Completed', 'Dropped']; // (it answers with the number)
 export const SOURCE = 'Vestigo';
+/** Vestigo's own entry, also when Floppy read it from Vestigo by itself (it writes the name in small letters). */
+const isOurs = (source) => String(source || '').trim().toLowerCase() === 'vestigo';
 const PAGE = 500;
 const unknown = () => new ReportError('Floppy gave an answer Vestigo does not know');
 const parse = (sig) => { try { return JSON.parse(sig); } catch { return null; } };
@@ -100,7 +102,7 @@ export const floppy = {
     'Floppy looks up each game on IGDB, so the first send can take a while.',
     'A game removed from Vestigo stays in Floppy.',
     'If you use Vestigo on your phone and on a server, turn this on in only one of them.',
-    'To bring your Floppy games into Vestigo, export a CSV there and choose the file under Settings › Import.',
+    'To bring your Floppy games into Vestigo, export a CSV there and choose the file under Settings › Import. Hours that came from Vestigo stay out.',
   ],
 
   check: (config) => ({ url: address(config.url).replace(/\/api(\/v1)?$/, ''), token: String(config.token || '').trim().replace(/^Bearer\s+/i, '') }),
@@ -148,7 +150,7 @@ export const floppy = {
 
 async function one(ask, { game: g, says, before }, there) {
   if (there) {
-    const ours = there.find((e) => e.source === SOURCE);
+    const ours = there.find((e) => isOurs(e.source));
     if (!ours && there.length > 1) return;
     const e = ours || there[0]; const body = changes(e, says, before, !!ours);
     if (body) await ask('PATCH', `/media/game/${e.item.source}/${encodeURIComponent(e.item.media_id)}/history/${e.consumption_id}/`, body);
