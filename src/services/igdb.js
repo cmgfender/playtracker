@@ -39,13 +39,15 @@ const REFRESH_AFTER = 30 * DAY;     // details of a matched game
 const RETRY_NONE_AFTER = 14 * DAY;  // a game nothing matched
 const MAX_TRIES = 6;                // ... at most this many times
 const SEARCH_BATCH = 50;            // titles searched between progress updates
-const MATCH_VERSION = 6;            // 2: searches one title per request (games nothing matched before are looked up again)
+const MATCH_VERSION = 7;            // 2: searches one title per request (games nothing matched before are looked up again)
                                     // 3: a title match must be a game its platform can hold (stored title matches are checked once)
                                     // 4: a store's own words are left out of the search ("for Xbox Series X|S", "(Game Preview)"): unmatched games are looked up again
                                     // 5: a title the search buries is searched again among main games of its platforms, and an Xbox 360
                                     //    title's short name is read ("Castlevania LoS"): unmatched games are looked up again
                                     // 6: a copy on a console of its own (SNES, Genesis, N64) matches that console's game, not another version of
                                     //    the name: title matches of games on one are checked once
+                                    // 7: an Xbox 360 title's short name is read before any of it is dropped as a label ("Viva Piñata: TIP" was
+                                    //    the first Viva Piñata): an Xbox 360 title matched by its name before the colon is looked up again
 const TAGS_VERSION = 2;             // 2: engines and release platforms are kept too (matched games are refreshed to get them)
 const IDS_PER_REQUEST = 200;
 // IGDB platform ids of the platforms tracked here (a candidate on one of them is preferred)
@@ -518,20 +520,24 @@ export class Igdb {
     const title = unrun(storeTitle(g.title).title);
     const pool = await this.searchMain(searchFor(title), where);
     let strict = matchTitle(g.title, pool, platforms) || (title !== g.title ? matchTitle(title, pool, platforms) : null);
+    // an Xbox 360 title's short name is read first, whole: with part of it dropped as a label,
+    // "Viva Piñata: TIP" was the first Viva Piñata and not Trouble in Paradise
+    if (!strict && g.x360) {
+      const seen = new Set(pool.map((c) => c.id));
+      const tries = shortSearches(title);
+      for (let i = 0; !strict; i++) {
+        strict = matchShort(title, pool);
+        if (strict || i >= tries.length) break;
+        for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
+      }
+    }
     for (const bare of strict ? [] : withoutLabels(title)) {
       const found = await this.searchMain(searchFor(bare), where);
       pool.push(...found);
       strict = onlyNamed(bare, found, platforms);
       if (strict) break;
     }
-    if (strict || !g.x360) return { match: strict, candidates: pool };
-    const seen = new Set(pool.map((c) => c.id));
-    const tries = shortSearches(title);
-    for (let i = 0; ; i++) {
-      const m = matchShort(title, pool);
-      if (m || i >= tries.length) return { match: m, candidates: pool };
-      for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
-    }
+    return { match: strict, candidates: pool };
   }
 
   /**
@@ -703,6 +709,20 @@ export class Igdb {
         this.db.prepare(`UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL AND matched_by = 'title' AND locked = 0
           AND game_id IN (SELECT game_id FROM entries WHERE account_id IS NULL AND (platform IN (${Object.keys(CONSOLE_IDS).map(() => '?').join(',')})
             OR (platform = 'manual' AND json_valid(meta) AND json_extract(meta, '$.played_on') IS NOT NULL)))`).run(...Object.keys(CONSOLE_IDS));
+      }
+      // (7) an Xbox 360 title matched to the game named by what stands before its colon, the rest dropped as a
+      // label, is looked up again: the rest may be the short name of another game of the series
+      if (matchV >= 5 && matchV < 7) {
+        const cut = this.db.prepare(`SELECT g.id, g.title, m.name FROM games g JOIN game_meta m ON m.game_id = g.id
+          WHERE m.igdb_id IS NOT NULL AND m.matched_by = 'title' AND m.locked = 0 AND instr(g.title, ':') > 0
+            AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.platform = 'xbox' AND (e.ext_id LIKE 'import:trueachievements 360:%'
+              OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(e.meta) THEN CASE WHEN json_type(e.meta, '$.devices') = 'array' THEN json_extract(e.meta, '$.devices') ELSE '[]' END ELSE '[]' END) d
+                WHERE d.value = 'Xbox360')))`).all()
+          .filter((r) => normalizeTitle(r.name) !== normalizeTitle(r.title) && normalizeTitle(r.name) === normalizeTitle(String(r.title).slice(0, String(r.title).indexOf(':'))));
+        for (const r of cut) {
+          this.db.prepare('DELETE FROM game_meta WHERE game_id = ? AND locked = 0').run(r.id);
+          this.db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(r.id);
+        }
       }
       this.settings.set({ igdb_match_v: MATCH_VERSION });
     }

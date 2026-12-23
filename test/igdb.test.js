@@ -239,7 +239,7 @@ describe('IGDB metadata', () => {
     const c = await igdb.run();
     assert.equal(c.matched, 1);
     assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.wolf).igdb_id, 25076);
-    assert.equal(app.settings.get('igdb_match_v'), 6);
+    assert.equal(app.settings.get('igdb_match_v'), 7);
     assert.equal(app.db.prepare("SELECT matched_by FROM game_meta WHERE game_id = ?").get(ids.home).matched_by, 'none', 'nothing to find there');
   });
 
@@ -736,6 +736,36 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
         assert.equal(none.match, null, 'not an Xbox 360 title: its name is not read as a short one');
         assert.ok(!asked.includes('Marvel Alliance 2'), asked.join(' | '));
       } finally { igdb.searchMain = real; }
+    });
+
+    test('an Xbox 360 short name is read before any of it is dropped: "Viva Piñata: TIP" is Trouble in Paradise, not the first game', async () => {
+      const real = igdb.searchMain;
+      // (the search answers both games of the series, whatever is asked)
+      igdb.searchMain = async () => [g(90, 'Viva Piñata', [X360]), g(91, 'Viva Piñata: Trouble in Paradise', [X360])];
+      try {
+        assert.equal((await igdb.matchDeeper({ title: 'Viva Piñata: TIP', platforms: ['xbox'], x360: true })).match?.id, 91);
+        // a subtitle that is a store's own words still goes, when no short name is read in it
+        igdb.searchMain = async () => [g(92, 'Fibbage', [X360])];
+        assert.equal((await igdb.matchDeeper({ title: 'Fibbage: The Hilarious Bluffing Party Game', platforms: ['xbox'], x360: true })).match?.id, 92);
+      } finally { igdb.searchMain = real; }
+    });
+
+    test('one matched that way before is looked up again, and only that one', async () => {
+      const db = app.db;
+      const add = (key, title, igdbId, name) => {
+        ids[key] = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+        db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, meta) VALUES (NULL, ?, 'xbox', ?, ?, 0, 0, ?)").run(ids[key], key, title, JSON.stringify({ devices: ['Xbox360'] }));
+        db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, fetched_at) VALUES (?, ?, 'title', ?, ?)").run(ids[key], igdbId, name, Date.now());
+      };
+      add('viva', 'Viva Piñata: TIP', 17, 'Viva Piñata');
+      add('viva1', 'Viva Piñata', 17, 'Viva Piñata');
+      const before = meta('los');
+      app.settings.set({ igdb_match_v: 6 });
+      await igdb.run();
+      assert.deepEqual(meta('viva'), { igdb_id: 18, matched_by: 'title' }, 'Trouble in Paradise');
+      assert.deepEqual(meta('viva1'), { igdb_id: 17, matched_by: 'title' }, 'the first game stays the first game');
+      assert.deepEqual(meta('los'), before, 'a short name read whole is left as it was');
+      assert.equal(app.settings.get('igdb_match_v'), 7);
     });
   });
 });
