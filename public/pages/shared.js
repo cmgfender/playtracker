@@ -1,6 +1,6 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
+  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dateText, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
@@ -69,18 +69,18 @@ const H24 = /h2[34]/.test(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }
 export function hourLabel(h) { return H24 ? String(h).padStart(2, '0') : `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`; }
 
 export function seriesLabel(key, group) {
-  if (group === 'month') return new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
+  if (group === 'month') return dateText(`${key}-01T12:00`, { month: 'short' });
   if (group === 'year') return key;
   const d = new Date(`${key}T12:00`);
-  if (group === 'week') return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return d.toLocaleDateString(undefined, { day: 'numeric' });
+  if (group === 'week') return dateText(d, { month: 'short', day: 'numeric' });
+  return dateText(d, { day: 'numeric' });
 }
 
 /** A bucket in words, for chart summaries: "Oct 2", "the week of Oct 2", "October 2026". */
 export function seriesName(key, group) {
-  if (group === 'month') return new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  if (group === 'month') return dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
   if (group === 'year') return key;
-  const d = new Date(`${key}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const d = dateText(`${key}T12:00`, { month: 'short', day: 'numeric' });
   return group === 'week' ? `the week of ${d}` : d;
 }
 
@@ -88,8 +88,8 @@ function seriesTip(key, group, minutes) {
   let label;
   if (group === 'month') label = seriesName(key, group);
   else if (group === 'year') label = key;
-  else if (group === 'week') label = `Week of ${new Date(`${key}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-  else label = new Date(`${key}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  else if (group === 'week') label = `Week of ${dateText(`${key}T12:00`, { month: 'short', day: 'numeric' })}`;
+  else label = dateText(`${key}T12:00`, { weekday: 'short', month: 'short', day: 'numeric' });
   return `${label}: ${fmtMin(minutes)}`;
 }
 

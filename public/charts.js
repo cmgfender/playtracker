@@ -1,4 +1,4 @@
-import { esc, fmtMin, plat, navigate } from './app.js';
+import { esc, fmtMin, dateText, plat, navigate } from './app.js';
 import { curveColumns, spanWords } from './curve-spans.js';
 
 /*
@@ -395,10 +395,10 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     const future = d > today;
     const est = estimated[key] || 0;
     const mostlyEst = m && est >= m / 2;
-    const name = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const name = dateText(d, { weekday: 'short', month: 'short', day: 'numeric' });
     const tip = `${name}: ${m ? fmtMin(m) : 'no play'}${est ? ` (${fmtMin(est)} estimated)` : ''}`;
     const x = left + col * pitch; const y = top + row * pitch;
-    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }; }
+    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
     if (d.toDateString() === today.toDateString()) todayX = x;
     rects += `<rect class="hit" x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2.5" fill="${future ? 'transparent' : color(m)}" ${future ? 'stroke="var(--line)" stroke-dasharray="2 2"' : ''} data-tip="${esc(tip)}"/>`;
     // estimated days keep their intensity colour, with a hatch overlay
@@ -406,7 +406,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     if (d.getMonth() !== lastMonth) {
       lastMonth = d.getMonth();
       // a month starting in the last column of the year has no room for its name
-      if (col < 52) months += `<text x="${x}" y="12">${d.toLocaleDateString(undefined, { month: 'short' })}</text>`;
+      if (col < 52) months += `<text x="${x}" y="12">${dateText(d, { month: 'short' })}</text>`;
     }
     d.setDate(d.getDate() + 1);
   }
@@ -496,7 +496,7 @@ export function platformLegend(list, extra = '') {
 /** The estimated-history hatch in a series' own colour, as a <pattern id=…> for a chart's <defs>. */
 export const hatchDef = (id, color) => `<pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="color-mix(in srgb, ${color} 22%, transparent)"/><line x1="0" y1="0" x2="0" y2="6" stroke="color-mix(in srgb, ${color} 75%, transparent)" stroke-width="2.2"/></pattern>`;
 /** "Mon" / "Monday" for getDay() index d (Jan 7 2024 was a Sunday). */
-export const dayName = (d, weekday = 'short') => new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday });
+export const dayName = (d, weekday = 'short') => dateText(new Date(2024, 0, 7 + d), { weekday });
 const ticksFor = (box, reserve = 28) => Math.max(2, Math.min(5, Math.floor((box.h - reserve) / 34)));
 /** Labels every k-th slot so none is narrower than its text; xLabels() thins again if they would touch. */
 const everyFor = (labels, width) => {
@@ -706,8 +706,8 @@ export const swimlanes = (data, opts = {}) => chart('lanes', data, opts);
  * pattern, the whole area fading toward the baseline so a block of assumed hours never outweighs
  * the line. Under the plot: sessions per month (bars) and unlocks (dots).
  */
-const MONTH_SHORT = (key) => new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
-const MONTH_LONG = (key) => new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+const MONTH_SHORT = (key) => dateText(`${key}-01T12:00`, { month: 'short' });
+const MONTH_LONG = (key) => dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
 /** What a month's minutes rest on, in words: "6h assumed from achievements", "3h (1h tracked, 2h estimated)". */
 function monthKinds(s) {
   const parts = s.by_basis

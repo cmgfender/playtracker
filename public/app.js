@@ -63,15 +63,31 @@ export function ago(t) {
   return diff > 0 ? 'in a moment' : 'just now';
 }
 
+const formatters = new Map();
+let zone;
+/**
+ * A date or time in words, as toLocaleDateString(undefined, opts) says it. That builds a formatter for
+ * every call and a long list makes hundreds, so one is kept for each set of options, until the device
+ * moves to another time zone.
+ */
+export function dateText(t, opts) {
+  const now = new Date().getTimezoneOffset();
+  if (now !== zone) { formatters.clear(); zone = now; }
+  const key = JSON.stringify(opts);
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, opts));
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? String(d) : formatters.get(key).format(d);
+}
+
 export function fmtDate(t, opts = { month: 'short', day: 'numeric' }) {
   if (!t) return '—';
   const d = new Date(t);
   const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString(undefined, sameYear ? opts : { ...opts, year: 'numeric' });
+  return dateText(d, sameYear ? opts : { ...opts, year: 'numeric' });
 }
 
 export function fmtTime(t) {
-  return t ? new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  return t ? dateText(t, { hour: 'numeric', minute: '2-digit' }) : '';
 }
 
 export function dayLabel(t) {
@@ -80,7 +96,7 @@ export function dayLabel(t) {
   const diff = Math.round((today - d) / 864e5);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
-  if (diff < 7 && diff > 0) return d.toLocaleDateString(undefined, { weekday: 'long' });
+  if (diff < 7 && diff > 0) return dateText(d, { weekday: 'long' });
   return fmtDate(t, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
