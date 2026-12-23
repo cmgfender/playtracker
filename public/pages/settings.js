@@ -211,7 +211,7 @@ export const SETTINGS_INDEX = [
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
-    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
+    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'spreadsheet link google sheets excel csv calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
@@ -597,9 +597,10 @@ Celeste,PC,1:30</pre>
         ${helpCard(health)}
         ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens, TV &amp; calendar</h2></div>
           <div class="setting"><div><div class="t">Calendar</div><div class="d">See your play sessions, or upcoming releases, in Apple Calendar, Google Calendar or Outlook</div></div><button class="btn sm" id="cal-new">Calendar link</button></div>
+          <div class="setting"><div><div class="t">Spreadsheet</div><div class="d">See your games, or your play by day, in Google Sheets or Excel</div></div><button class="btn sm" id="sheet-new">Spreadsheet link</button></div>
           <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
           <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -1192,6 +1193,37 @@ Celeste,PC,1:30</pre>
             if (!done) { getSelection().selectAllChildren(el.querySelector('#cal-url')); done = document.execCommand('copy'); }
             toast(done ? 'Copied' : 'Select the link and copy it');
           });
+          made = true;
+        } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
+      });
+    },
+  }));
+  $('#sheet-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
+    title: 'Spreadsheet link',
+    body: `<p>See your library in Google Sheets or Excel. It is read again each time the spreadsheet refreshes, so it stays up to date.</p>
+      <div class="field"><label for="sheet-shows">Show</label><select class="input" id="sheet-shows"><option value="sheet-games">Your games, with status, hours and rating</option><option value="sheet-plays">Your play, day by day</option></select></div>
+      <p class="small muted">Anyone with the link can see this table. Your notes and hidden games stay out, and you can revoke the link here at any time.</p><div id="sheet-out"></div>`,
+    foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="sheet-go">Make the link</button>',
+    onMount(el) {
+      const shows = el.querySelector('#sheet-shows');
+      el.querySelector('#sheet-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true; shows.disabled = true;
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { scope: shows.value } });
+          const url = location.origin + r.path; const formula = `=IMPORTDATA("${url}")`;
+          ev.target.remove();
+          el.querySelector('#sheet-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="sheet-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
+            <div class="row wrap" style="gap:8px"><button class="btn sm" id="sheet-copy">Copy link</button><button class="btn sm" id="sheet-formula">Copy for Google Sheets</button></div>
+            <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>Excel: Data › From Web, then paste the link.</li><li>Google Sheets: paste what the second button copies into an empty cell. Google fetches it from the internet, so this address must be reachable from outside your home.</li></ul>`;
+          const copy = async (text) => {
+            // (a page on plain http has no clipboard of its own: put it where the link is, select it and copy that)
+            let done = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+            if (!done) { const at = el.querySelector('#sheet-url'); at.textContent = text; getSelection().selectAllChildren(at); done = document.execCommand('copy'); }
+            toast(done ? 'Copied' : 'Select the text and copy it');
+          };
+          el.querySelector('#sheet-copy').addEventListener('click', () => copy(url));
+          el.querySelector('#sheet-formula').addEventListener('click', () => copy(formula));
           made = true;
         } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
       });

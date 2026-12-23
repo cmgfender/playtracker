@@ -1165,7 +1165,7 @@ const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
 export const formulaSafe = (s) => (/^[=@\t\r]/.test(s) || (/^[-+]/.test(s) && !/^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s)) ? `'${s}` : s);
-const csvEsc = (v) => {
+export const csvEsc = (v) => {
   const s = formulaSafe(v == null ? '' : String(v));
   return /[",\n\r\t;']/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
