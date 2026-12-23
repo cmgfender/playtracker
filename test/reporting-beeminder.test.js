@@ -65,3 +65,12 @@ test('a goal is read from its address', () => {
   assert.equal(goalOf('beeminder.com/me/gaming/'), 'me/gaming'); assert.equal(goalOf('me/gaming'), 'me/gaming');
   for (const bad of ['', 'gaming', 'https://www.beeminder.com/me', 'me/ga ming', 'a/b/c', 'https://evil.test/me/gaming']) assert.equal(goalOf(bad), null, bad);
 });
+
+test('an answer lost, then the play changed back or removed: Beeminder ends with the right hours', async () => {
+  const s = goal(); const { db, add, play, r } = start(s); const a = add('Hades'); play(a, 1, 60); connect(r); await r.send('beeminder');
+  const lose = async (...x) => { const res = await s.fetch(...x); if (/datapoints/.test(x[0])) throw new TypeError('fetch failed'); return res; };
+  const more = play(a, 1, 30); const day = play(a, 0, 45); r.fetch = lose;
+  await assert.rejects(r.send('beeminder')); await assert.rejects(r.send('beeminder')); assert.deepEqual(s.values(), [[stamp(1), 1.5]]);
+  db.prepare('DELETE FROM sessions WHERE id IN (?, ?)').run(more, day); r.fetch = s.fetch; await r.send('beeminder');
+  assert.deepEqual(s.values().filter(([d]) => d === stamp(1)), [[stamp(1), 1]]); assert.equal(s.values().find(([d]) => d === stamp(0))?.[1] ?? 0, 0);
+});

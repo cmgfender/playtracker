@@ -70,7 +70,10 @@ export class Reporting {
   #pending(t, config, { all = false, whole = false } = {}) {
     const sent = new Map(this.db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(t.id).map((r) => [r.key, r.sig]));
     const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, all: whole });
-    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
+    // (one that left and never got an answer: what the service has now is not known, so it goes again,
+    // also when it is back to what was sent before)
+    const open = new Set(this.db.prepare('SELECT key FROM reports_sent WHERE target = ?').all(`${t.id}:trying`).map((r) => r.key));
+    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))) };
   }
   /** Forget what a target was sent, and what left without an answer. */
   #forget(t) { this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
@@ -153,10 +156,13 @@ export class Reporting {
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
         const part = rows.slice(i, i + t.batch);
+        this.#mark(`${t.id}:trying`, part.filter((r) => !r.once), Date.now());
         const arrived = new Set(await t.send(part, { config, fetch: this.fetch, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) }));
         if (this.stopped) return null;
         const got = part.filter((r) => arrived.has(r.key));
         this.#mark(t.id, got, Date.now());
+        const answered = this.db.prepare('DELETE FROM reports_sent WHERE target = ? AND key = ?');
+        tx(this.db, () => { for (const r of got) if (!r.once) unmemoized(this.db, answered.run(`${t.id}:trying`, r.key)); });
         sent += got.length;
       }
     } catch (err) {
