@@ -59,6 +59,7 @@ const NOTES = [
   'A post says “I finished Hades after 23 hours. My rating: 9/10.” The rating is only there if you gave one before it went.',
   'One post per game, and at most three for games finished on the same day.',
   'Hidden games are never posted. To take a post back, delete it there.',
+  'If you use Vestigo on your phone and on a server, turn this on in only one of them.',
 ];
 
 export const mastodon = {
