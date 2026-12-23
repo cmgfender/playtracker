@@ -15,6 +15,7 @@
 //   3. else none
 
 import { scanRows, prepared } from '../util.js';
+import { achievementTotals } from './ach-totals.js';
 import { listMemo, SMALL, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
@@ -555,7 +556,9 @@ export function achievementProgress(db, accountId) {
   const e = db.prepare(`SELECT COUNT(*) titles, COALESCE(SUM(ach_v >= ?), 0) done, COALESCE(SUM(ach_v < ?), 0) pending,
       COALESCE(SUM(ach_v < ? AND ${HISTORY_PENDING_SQL}), 0) with_history, COALESCE(SUM(ach_v >= ? AND ${PLAYED_SINCE_SQL}), 0) played_since, MAX(ach_at) last_read_at
     FROM entries WHERE account_id = ? AND ${PLAYED_SQL}`).get(ACH_VERSION, ACH_VERSION, ACH_VERSION, ACH_VERSION, accountId);
-  const a = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(a.unlocked), 0) u FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.account_id = ?').get(accountId);
+  const mine = new Set(db.prepare('SELECT id FROM entries WHERE account_id = ?').all(accountId).map((x) => x.id));
+  const a = { n: 0, u: 0 };
+  for (const t of achievementTotals(db)) if (mine.has(t.entry_id)) { a.n += t.total; a.u += t.unlocked; }
   return {
     titles: e.titles, done: e.done, pending: e.pending,
     // of the pending ones: read by the history enrichment (the rest by the one-time back-fill)

@@ -6,7 +6,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { dayKey, resolveRange, parseDay, keptLibraryMemo, playRows, playRange, sittingMemo } from './stats.js';
+import { dayKey, resolveRange, parseDay, keptLibraryMemo, playRows, playRange, countedSittingMemo, sittingParts } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -20,6 +20,21 @@ const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 /** "Unreal Engine 4" and "Unreal Engine 5" are one family: the name without its version. */
 export const engineFamily = (name) => String(name).replace(/(?:\s+(?:v?\d+(?:\.\d+)*|[ivx]{1,4}))+$/i, '').trim() || String(name);
+
+/**
+ * What each copy was played in each year of a range, by game, then copy, then year: [{ game_id, entry_id, y (YYYY), m, f (first day) }].
+ * The months before the last few are not added up again for a day of play (stats.js playRange), so a year may come in two parts.
+ */
+function playedYears(db, opts) {
+  const out = [];
+  // (a list of its own: the rows given are kept)
+  for (const r of [...playRange(db, 'p', opts, (from) => `SELECT p.game_id, p.entry_id, substr(p.day, 1, 4) y, SUM(p.minutes) m, MIN(p.day) f ${from} GROUP BY p.game_id, p.entry_id, y`)]
+    .sort((a, b) => a.game_id - b.game_id || a.entry_id - b.entry_id || (a.y < b.y ? -1 : a.y > b.y ? 1 : a.f < b.f ? -1 : 1))) {
+    const last = out.at(-1);
+    if (last && last.entry_id === r.entry_id && last.game_id === r.game_id && last.y === r.y) last.m += r.m; else out.push({ ...r });
+  }
+  return out;
+}
 
 /**
  * GET /stats/findings: { range: { from, to, label }, findings: [{ id, title, parts, score }] }
@@ -49,7 +64,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
 
     // what was played in the range, by game and year
     const per = new Map();
-    for (const row of playRows(db, `SELECT p.game_id, p.entry_id, substr(p.day, 1, 4) y, SUM(p.minutes) m, MIN(p.day) f FROM play_days p WHERE ${W} AND p.day >= ? AND p.day <= ? GROUP BY p.game_id, p.entry_id, y`, ...args, fromDay, toDay)) {
+    for (const row of playedYears(db, { platform, estimates, fromDay, toDay })) {
       const g = games.get(row.game_id);
       if (!g) continue;
       if (!per.has(g.id)) per.set(g.id, { game: g, minutes: 0, years: [], first: row.f, releases: [] });
@@ -191,8 +206,12 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
 
     // ---- what changed: this range against the one before it, the same length (sittings with real play only)
     const t0r = parseDay(fromDay); const t1r = parseDay(toDay) + DAY;
-    const sittings = (a, b) => sittingMemo(db, `finding-sittings:${a}:${b}:${platform}`, () => db.prepare(`SELECT COUNT(*) n, AVG(s.minutes) avg FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.kind = 'play' AND s.source != 'import' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).get(a, b, ...(platform ? [platform] : [])));
+    const sittings = (a, b) => countedSittingMemo(db, `finding-sittings:${a}:${b}:${platform}`, () => {
+      const parts = sittingParts(db, `finding-sittings:${a}:${b}:${platform}`, (from, to) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE s.kind = 'play' AND s.source != 'import' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).get(Math.max(a, from ?? a), Math.min(b, to ?? b), ...(platform ? [platform] : [])));
+      const n = parts.reduce((t, p) => t + p.n, 0);
+      return { n, avg: n ? parts.reduce((t, p) => t + p.m, 0) / n : null };
+    });
     if (!whole && spanDays >= 28) {
       const len = t1r - t0r;
       const nowS = sittings(t0r, t1r); const before = sittings(t0r - len, t0r);
@@ -222,14 +241,18 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     // when you start: the usual start of a sitting with real times, weeknights and weekends (a night
     // runs to 5 a.m.: a start at 1 a.m. is late Friday, not early Saturday)
     const median = (xs) => { const v = [...xs].sort((a, b) => a - b); return v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : null; };
-    const starts = sittingMemo(db, `finding-starts:${t0r}:${t1r}:${platform}`, () => {
-      const weeknight = []; const weekend = [];
-      for (const { t } of db.prepare(`SELECT s.started_at t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-        AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(t0r, t1r, ...(platform ? [platform] : []))) {
-        const d = new Date(t); let h = d.getHours() + d.getMinutes() / 60; let w = d.getDay();
-        if (h < 5) { h += 24; w = (w + 6) % 7; }
-        (w === 5 || w === 6 ? weekend : weeknight).push(h);
-      }
+    const starts = countedSittingMemo(db, `finding-starts:${t0r}:${t1r}:${platform}`, () => {
+      const parts = sittingParts(db, `finding-starts:${t0r}:${t1r}:${platform}`, (from, to) => {
+        const weeknight = []; const weekend = [];
+        for (const { t } of db.prepare(`SELECT s.started_at t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+          AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(Math.max(t0r, from ?? t0r), Math.min(t1r, to ?? t1r), ...(platform ? [platform] : []))) {
+          const d = new Date(t); let h = d.getHours() + d.getMinutes() / 60; let w = d.getDay();
+          if (h < 5) { h += 24; w = (w + 6) % 7; }
+          (w === 5 || w === 6 ? weekend : weeknight).push(h);
+        }
+        return { weeknight: Float64Array.from(weeknight), weekend: Float64Array.from(weekend) };
+      });
+      const weeknight = parts.flatMap((p) => [...p.weeknight]); const weekend = parts.flatMap((p) => [...p.weekend]);
       return { a: median(weeknight), b: median(weekend), all: median([...weeknight, ...weekend]), weeknights: weeknight.length, weekends: weekend.length };
     });
     const clock = (h) => { const m = Math.round((h % 24) * 2) / 2; const hh = Math.floor(m) % 24; const half = m % 1 ? ':30' : ''; return hh === 0 && !half ? 'midnight' : hh === 12 && !half ? 'noon' : `${hh % 12 || 12}${half} ${hh < 12 ? 'a.m.' : 'p.m.'}`; };
