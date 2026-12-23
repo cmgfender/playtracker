@@ -85,7 +85,7 @@ export function register(r, app, ctx) {
     else throw new HttpError(400, 'No list of games found in this file. It has to be a CSV with a title column, or JSON with a list of games ([...] or { "games": [...] }).');
     // ENGINE-12: a file with no title column imported nameless rows under whatever came first
     if (rows.length && !rows.some((x) => x && typeof x === 'object' && ['title', 'name', 'game'].some((k) => k in x))) {
-      throw new HttpError(400, `This file has no title column. Its first line has to name the columns, and the one with the game titles is called "title" (see Settings › Import for the columns ${BRAND.name} reads).`);
+      throw new HttpError(400, `This file has no title column. Its first line has to name the columns, with "title" over the games. "How to format a spreadsheet" in Settings › Import shows an example.`);
     }
     // a CSV another app wrote (Playnite, GOG Galaxy's export script, Grouvee, HowLongToBeat) means other things by its columns
     const known = c.rawType === 'csv' || typeof c.body?.csv === 'string' ? appCsv(rows) : null;

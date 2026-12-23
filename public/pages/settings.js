@@ -504,7 +504,7 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from another app</summary>
+          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
             <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
@@ -516,7 +516,7 @@ Celeste,PC,1:30</pre>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from another tracker</summary>
+          <details class="imp-guide"><summary>Moving from another tracker <span class="muted">· GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
             <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
             <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
@@ -726,6 +726,14 @@ Celeste,PC,1:30</pre>
     out.focus({preventScroll:true});
     out.scrollIntoView({block:'start'});
   };
+  /** A file that can't hold a list of games as it is: what it is, and what to do instead. */
+  const otherKind = (name) => {
+    const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() || '';
+    if (['xls', 'xlsx', 'ods', 'numbers'].includes(ext)) return 'This is a spreadsheet file Vestigo can’t open. In your spreadsheet app, save or export it as CSV, then choose that file.';
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'mp4', 'mov'].includes(ext)) return 'This is a picture or video, not a list of games. Choose a spreadsheet saved as CSV, or a file from one of the apps below.';
+    if (['pdf', 'doc', 'docx', 'pages', 'rtf'].includes(ext)) return 'This is a document, not a list of games. Put your games in a spreadsheet, one on each row, and save it as CSV.';
+    return '';
+  };
   const showProblem = message => {
     out.innerHTML = importError(message);
     revealImport();
@@ -873,7 +881,7 @@ Celeste,PC,1:30</pre>
   const readFiles = async (picked, label, needed) => {
     const id = ++selection;
     const files = picked.map((f) => ({ f, name: f.webkitRelativePath || f.name })).filter((x) => needed(x.name));
-    if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from another app” for the folder to choose.'); return; }
+    if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from a launcher or emulator” for the folder to choose.'); return; }
     if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
@@ -894,6 +902,9 @@ Celeste,PC,1:30</pre>
     const f = chosen[0];
     if (!f || importing) return;
     fileInput.value = '';
+    // (a phone and a drag offer every kind of file, whatever the button asks for)
+    const kind = chosen.length === 1 && otherKind(f.name);
+    if (kind) { selection++; showProblem(kind); return; }
     if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     if (/\.zip$/i.test(f.name)) {
