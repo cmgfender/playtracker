@@ -186,7 +186,9 @@ test('play is on the days of the unlocks: they draw most of a game they can expl
   assert.ok(onDays(res) >= 490 && onDays(res) <= 530 && onDays(res, 1) >= 760 && onDays(res, 1) <= 815, `${Math.round(onDays(res))} and ${Math.round(onDays(res, 1))} of 840 (it is 511 and 789)`);
   const half = inferHistory({ ...e, minutes: 3360 });
   assert.equal(dated(half), 3360);
-  assert.ok(onDays(half) >= 1250 && onDays(half) <= 1470 && onDays(half, 1) >= 2150 && onDays(half, 1) <= 2480, `${Math.round(onDays(half))} and ${Math.round(onDays(half, 1))} of 3360 (it is 1361 and 2318)`);
+  // (the unlock day itself keeps about four fifths of what it draws, each neighbour a tenth:
+  // a narrower or a wider spill moves the first figure by 2% and more)
+  assert.ok(onDays(half) >= 1335 && onDays(half) <= 1390 && onDays(half, 1) >= 2150 && onDays(half, 1) <= 2480, `${Math.round(onDays(half))} and ${Math.round(onDays(half, 1))} of 3360 (it is 1361 and 2318)`);
 });
 
 test('where a first unlock stops being the start: over 8 hours and 4 more for each day to the end, with fewer than five unlocks', () => {
