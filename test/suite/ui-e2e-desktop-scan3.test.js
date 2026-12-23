@@ -109,12 +109,18 @@ describe('Vestigo web UI: desktop scan 3 fixes', UI, () => {
   });
 
   test('D9: the backlog shelf shows the same monogram cover as the grid', async () => {
+    // (a small library, or a few games waiting, gets one line: enough of both for the row of covers)
+    const more = [];
+    for (let i = 1; i <= 20; i++) more.push((await S.ok('/games', { method: 'POST', body: { title: `Waiting Game ${i}`, status: 'backlog' } })).id);
     const h = await visit('/library', 1440, 900);
     try {
       await h.page.locator('.shelf-tile').first().waitFor();
       const shown = await h.page.$eval('.shelf-tile .cover .ph', (ph) => ({ full: getComputedStyle(ph.querySelector('.full')).display, ini: getComputedStyle(ph.querySelector('.ini')).display }));
       assert.deepEqual(shown, { full: 'none', ini: 'block' });
-    } finally { await h.close(); }
+    } finally {
+      await h.close();
+      for (const id of more) await S.ok(`/games/${id}`, { method: 'DELETE' });
+    }
   });
 
   test('D10: an empty month field is marked empty, and not once it has a month', async () => {
