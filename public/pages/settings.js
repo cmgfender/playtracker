@@ -10,7 +10,7 @@ import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { correction, fixSheet } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
-import { DEVICE } from '../device.js';
+import { DEVICE, PHONE_LAYOUT } from '../device.js';
 
 // =====================================================================
 // Settings
@@ -231,7 +231,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   const q = view.querySelector('#set-q');
   const h1 = view.querySelector('#set-h1');
   const backBtn = view.querySelector('.set-back');
-  const narrow = matchMedia('(max-width: 860px)');
+  const narrow = matchMedia(PHONE_LAYOUT);
   const panes = [...view.querySelectorAll('.set-pane')];
   const has = (id) => panes.some((p) => p.id === id);
   const groups = SETTINGS_INDEX.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
