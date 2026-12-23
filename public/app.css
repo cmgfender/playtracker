@@ -198,8 +198,8 @@ html.has-timer { --under-bars: 100px; }
 @media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   :root { --under-bars: calc(var(--nav-h) + var(--safe-b) + 14px); }
   html.has-timer { --under-bars: calc(var(--nav-h) + var(--safe-b) + 92px); }
-  html:has(.main .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
-  html.has-timer:has(.main .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
+  .main:has(.fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
+  html.has-timer .main:has(.fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
 }
 :where(.main :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
 
