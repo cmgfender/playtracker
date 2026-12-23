@@ -376,11 +376,12 @@ export function lookback(db, { now = Date.now() } = {}) {
       if (m === m0 && y < y0) add(month, y, r.game_id, r.m);
       if (season.months.includes(m)) { const sy = seasonYear(y, m); if (sy < thisSeason) add(seas, sy, r.game_id, r.m); }
     }
+    const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
     const game = db.prepare('SELECT g.id, g.title, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
     const shape = (map, extra) => [...map].sort((a, b) => b[0] - a[0]).map(([y, g]) => {
       const ranked = [...g].filter(([, m]) => m >= 1).sort((a, b) => b[1] - a[1]);
       const minutes = Math.round(ranked.reduce((a, [, m]) => a + m, 0));
-      const top = ranked.slice(0, 3).map(([id, m]) => { const x = game.get(id); return x ? { game_id: id, title: x.title, minutes: Math.round(m), cover: bigCover(x.cover_url) || (x.cover_image ? IGDB('t_1080p', x.cover_image) : null) } : null; }).filter(Boolean);
+      const top = ranked.filter(([id]) => !hidden.has(id)).slice(0, 3).map(([id, m]) => { const x = game.get(id); return x ? { game_id: id, title: x.title, minutes: Math.round(m), cover: bigCover(x.cover_url) || (x.cover_image ? IGDB('t_1080p', x.cover_image) : null) } : null; }).filter(Boolean);
       return { year: y, ...extra(y), minutes, games: ranked.length, top };
     }).filter((x) => x.minutes >= 10 && x.top.length).slice(0, 6);
     return {

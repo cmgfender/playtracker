@@ -20,7 +20,8 @@ export function weekStart(now = Date.now(), weekStartsOn = 1, weeksAgo = 0) {
 
 /**
  * The week `weeksAgo` weeks back (0 = this week so far, 1 = last week): totals, the change from
- * the week before, top games, new games, achievements and highlights.
+ * the week before, top games, new games, achievements and highlights. It is sent outside Vestigo, so a
+ * hidden game counts in the totals and is never named.
  */
 export function weeklySummary(db, { weeksAgo = 1, weekStartsOn = 1, now = Date.now() } = {}) {
   const from = weekStart(now, weekStartsOn, weeksAgo);
@@ -32,7 +33,7 @@ export function weeklySummary(db, { weeksAgo = 1, weekStartsOn = 1, now = Date.n
 }
 
 function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
-  const stats = (at) => computeStats(db, { range: 'week', now: at, weekStartsOn, estimates: 'exclude', topLimit: 5 });
+  const stats = (at) => computeStats(db, { range: 'week', now: at, weekStartsOn, estimates: 'exclude', topLimit: 5, named: true });
   const week = stats(end);
   const prev = stats(from - 1);
   const to = week.range.to;
@@ -40,12 +41,13 @@ function summarize(db, { from, next, end, now, weeksAgo, weekStartsOn }) {
   const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) points FROM achievements a JOIN entries e ON e.id = a.entry_id
     WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0`).get(from, to);
   const rarest = db.prepare(`SELECT a.name, a.rarity, a.grade, g.title, g.id game_id FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to) || null;
+    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND g.hidden = 0 AND a.rarity IS NOT NULL ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to) || null;
   const platinums = db.prepare(`SELECT g.title FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.grade = 'platinum' ORDER BY a.unlocked_at`).all(from, to).map((r) => r.title);
+    WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND g.hidden = 0 AND a.grade = 'platinum' ORDER BY a.unlocked_at`).all(from, to).map((r) => r.title);
   // first played ever (estimated history included, so a game tracked only recently is not "new")
   const fromDay = dayKey(from); const toDay = dayKey(to);
-  const fresh = firstPlayedIn(db, { fromDay, toDay });
+  const hidden = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
+  const fresh = firstPlayedIn(db, { fromDay, toDay }).filter((g) => !hidden.has(g.game_id));
 
   const delta = prev.tracked_minutes ? Math.round(((week.tracked_minutes - prev.tracked_minutes) / prev.tracked_minutes) * 100) : null;
   const busiest = week.busiest_day ? { ...week.busiest_day, weekday: new Date(parseDay(week.busiest_day.day)).toLocaleDateString('en-US', { weekday: 'long' }) } : null;
