@@ -1,4 +1,4 @@
-import { matchScore, normalizeTitle, numbers, similarity } from './titles.js';
+import { matchScore, normalizeTitle, numbers, plusName, similarity } from './titles.js';
 import { BY_KEY, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { editionLabel } from './release-evidence.js';
@@ -388,13 +388,15 @@ function compute(db, threshold, limit, includeReviewed, cache) {
       groups.get(k).push(e);
     }
     if (groups.size < 2) continue;
-    if (new Set(list.map(e => e.release)).size < 2) continue;
+    // (N and N+ have no edition to tell them by: the signs are the name)
+    const signs = [...groups.keys()].some(plusName);
+    if (!signs && new Set(list.map(e => e.release)).size < 2) continue;
     const apart = [...groups.keys()];
     const key = `split:${gameId}:${apart.sort().join('|')}`;
     if (!includeReviewed && dismissed.has('lib:' + list[0].game_created + ':' + key)) continue;
     if (dismissed.has(key)) { hidden.push(key); ignoredSplits++; continue; }
     const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
-    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter(e => e.release).map(slimEntry) });
+    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter(e => e.release || (signs && e.titleKey !== normalizeTitle(list[0].game_title))).map(slimEntry) });
   }
   // Version only the rows returned. Restore or reconnect can reuse numeric
   // IDs, so include the identity of each game and entry behind the label.
