@@ -464,11 +464,14 @@ export function undoChange(db, id, { settings = null } = {}) {
               if (key === 'library_adjustment' && (N[key] ?? 0) !== (M[key] ?? 0)) {
                 throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
               }
-              // (what was taken out of the charts, one span at a time: others taken out since stay out)
-              if (key === 'left_out') {
-                const has = (list, x) => (list || []).some((y) => y[0] === x[0] && y[1] === x[1]);
-                const list = (N[key] || []).filter((x) => !has(M[key], x) || has(W[key], x));
-                list.push(...(W[key] || []).filter((x) => !has(M[key], x) && !has(list, x)));
+              // (what was said of single rows of the dated history goes back row by row: the others stay)
+              if (key === 'left_out' || key === 'row_edits') {
+                const at = (list, x) => JSON.stringify((list || []).find((y) => y[0] === x[0] && y[1] === x[1]) ?? null);
+                const differs = (x) => at(W[key], x) !== at(M[key], x);
+                const list = (N[key] || []).filter((x) => !differs(x) || at(M[key], x) !== JSON.stringify(x));
+                const later = list.filter(differs);
+                kept += later.length;
+                list.push(...(W[key] || []).filter((x) => differs(x) && !later.some((y) => y[0] === x[0] && y[1] === x[1])));
                 if (list.length) N[key] = list; else delete N[key];
                 changed = true;
                 continue;

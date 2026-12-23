@@ -285,4 +285,29 @@ describe('Dated history deleted by hand stays deleted', () => {
     assert.equal(await total(), 3000);
     adds(h);
   });
+
+  test('a note and times given to a row of history last, and each is undone by itself', async () => {
+    const acc = (await h.post('/accounts', { platform: 'custom', name: 'Laptop', config: {} })).id;
+    await h.post(`/accounts/${acc}/report`, { games: [{ id: 'p', title: 'Portal 2', playtime_minutes: 3000, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) }] });
+    const rows = () => q(h, "SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Portal 2' AND s.source = 'inferred' ORDER BY s.window_start");
+    const [one, two] = rows();
+    const now = (r) => { const x = rows().find((y) => y.window_start === r.window_start); return [x.note, x.started_at, x.ended_at]; };
+    const start = local(2023, 2, 20, 20); const end = start + one.minutes * 60_000;
+    await h.patch(`/sessions/${one.id}`, { note: 'With Sam' });
+    const noted = lastChange(h);
+    await h.patch(`/sessions/${one.id}`, { started_at: start, ended_at: end });
+    const timed = lastChange(h);
+    await h.patch(`/sessions/${two.id}`, { note: 'The co-op part' });
+    await h.post('/history/reinfer', {});
+    assert.deepEqual(now(one), ['With Sam', start, end]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.ok(q(h, "SELECT 1 FROM play_days p JOIN entries e ON e.id = p.entry_id WHERE e.title = 'Portal 2' AND p.day = '2023-02-20'").length, 'on the day it was given');
+    await h.post(`/changes/${timed}/undo`, {});
+    assert.deepEqual(now(one), ['With Sam', null, null]);
+    await h.post(`/changes/${noted}/undo`, {});
+    assert.deepEqual(now(one), [one.note, null, null]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 3000);
+    adds(h);
+  });
 });
