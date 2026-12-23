@@ -742,3 +742,64 @@ test('a grid gets a PNG screenshot cut down by the server, and any other file as
   rmSync(join(root,'Halo big.png'));
   assert.equal((await raw1('/captures/thumb/'+of('Halo big.png'))).status,404,'gone with its file');
 });
+
+test('a choice made by hand follows its capture when the file is moved or renamed in the folder',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg'),'zelda picture');
+  writeFileSync(join(root,'IMG_0001.jpg'),'other picture');
+  writeFileSync(join(root,'IMG_0002.jpg'),'a third one!!'); // (the first picture's size, another picture)
+  const h=app(t,root);
+  const zelda=await h.add('Zelda'), mario=await h.add('Mario');
+  let page=await h.ok('/captures');
+  const at=name=>page.items.find(f=>f.name===name);
+  const pick=async(name,id)=>h.ok('/captures/assign',{ids:[at(name).id],versions:[at(name).version],game:page.games.find(g=>g.id===id)});
+  await pick('2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg',zelda);
+  await pick('IMG_0001.jpg',mario);
+  // into an album of its own, under another name
+  mkdirSync(join(root,'Switch','2025'),{recursive:true});
+  renameSync(join(root,'2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg'),join(root,'Switch','2025','hyrule.jpg'));
+  page=await h.ok('/captures');
+  assert.equal(at('hyrule.jpg').assigned,zelda);
+  assert.equal(at('hyrule.jpg').manual,true);
+  assert.equal(at('IMG_0001.jpg').assigned,mario);
+  assert.equal(at('IMG_0002.jpg').manual,false); // (same size as the moved one, not its content)
+  assert.equal(Object.keys(h.db.prepare("SELECT value FROM settings WHERE key='capture_links_v1'").get() ? JSON.parse(h.db.prepare("SELECT value FROM settings WHERE key='capture_links_v1'").get().value) : {}).length,2);
+  // the moved file can be changed again, and reset, like any other
+  const again=await h.ok('/captures/assign',{ids:[at('hyrule.jpg').id],versions:[at('hyrule.jpg').version],game:page.games.find(g=>g.id===mario)});
+  await h.ok('/captures/assign',{ids:[at('hyrule.jpg').id],versions:again.versions,reset:true});
+  // touched (a new date, the same picture): still Mario's
+  const later=new Date(Date.now()-5000);
+  utimesSync(join(root,'IMG_0001.jpg'),later,later);
+  page=await h.ok('/captures');
+  assert.equal(at('IMG_0001.jpg').assigned,mario);
+});
+
+test('a copy of a matched capture, or two files with its content, takes no choice by itself',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'IMG_0001.jpg'),'one picture');
+  const h=app(t,root);
+  const mario=await h.add('Mario');
+  let page=await h.ok('/captures');
+  await h.ok('/captures/assign',{ids:[page.items[0].id],versions:[page.items[0].version],game:page.games.find(g=>g.id===mario)});
+  copyFileSync(join(root,'IMG_0001.jpg'),join(root,'copy.jpg'));
+  page=await h.ok('/captures');
+  assert.equal(page.items.find(f=>f.name==='IMG_0001.jpg').assigned,mario);
+  assert.equal(page.items.find(f=>f.name==='copy.jpg').manual,false);
+  // the original goes, two files with its content stay: nobody can say which one was meant
+  copyFileSync(join(root,'IMG_0001.jpg'),join(root,'copy 2.jpg'));
+  rmSync(join(root,'IMG_0001.jpg'));
+  page=await h.ok('/captures');
+  assert.ok(page.items.every(f=>!f.manual));
+});
+
+test('files no browser shows are counted by kind, and a hard-linked file is reported as skipped',async t=>{
+  const root=folder(t);
+  for (const name of ['Replay 2025-03-10 14-00-05.mkv','b.MKV','Halo.jxr','notes.txt','Halo.avif','Halo.gif','Halo.png']) writeFileSync(join(root,name),'x');
+  const {linkSync}=await import('node:fs');
+  linkSync(join(root,'Halo.png'),join(root,'twin.png'));
+  const h=app(t,root);
+  const page=await h.ok('/captures');
+  assert.deepEqual(page.unsupported,[{ext:'.mkv',count:2},{ext:'.jxr',count:1}]);
+  assert.deepEqual(page.items.map(f=>f.name).sort(),['Halo.avif','Halo.gif']);
+  assert.equal(page.skipped,2); // (both names of the linked picture)
+});

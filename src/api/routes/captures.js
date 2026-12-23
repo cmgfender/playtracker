@@ -8,7 +8,7 @@ import { captureCatalog, captureMatcher, captureCopies } from '../../services/ca
 import { pngThumbnail } from '../../services/png-thumb.js';
 
 const types = new Map(Object.entries({
-  '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
+  '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.gif':'image/gif','.bmp':'image/bmp',
   '.mp4':'video/mp4','.mov':'video/quicktime','.m4v':'video/mp4','.webm':'video/webm',
 }));
 const key = parts => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -16,6 +16,9 @@ const version = (id,choice) => key([id,choice ?? null]);
 const missing = () => new HttpError(404,'Capture unavailable. Refresh the folder and try again.');
 const unavailable = () => new HttpError(409,'Can’t read the captures folder. Check the server mount and read permission.');
 const maxFiles = 10000;
+// Pictures and clips a browser can't show (OBS records .mkv, an Xbox saves HDR screenshots as .jxr):
+// they are counted, so the page can say what it left out and why.
+const unshown = new Set(['.mkv','.avi','.wmv','.flv','.ts','.m2ts','.mpg','.mpeg','.jxr','.heic','.heif','.tif','.tiff','.jxl','.tga','.exr','.hdr']);
 /**
  * The game a saved choice means today. A new title, or one more platform added to the game, keeps
  * it; a game whose platforms were all replaced is another release and asks again. A game that is
@@ -64,6 +67,7 @@ async function scan(configured) {
   let root;
   const files = new Map();
   let skipped = 0, visited = 0, partial = false;
+  const left = new Map(); // extension -> files of a kind no browser shows
   // No request can supply a filesystem path. Only scan the administrator's
   // dedicated mount, never symlinks, thumbnails, dot files or device nodes.
   async function visit(dir, depth) {
@@ -75,10 +79,13 @@ async function scan(configured) {
       const filename=path.join(dir,entry.name);
       try {
         if (entry.isDirectory()) { await visit(filename,depth+1); continue; }
-        const type=types.get(path.extname(entry.name).toLowerCase());
+        const ext=path.extname(entry.name).toLowerCase(), type=types.get(ext);
+        if (!type && unshown.has(ext) && entry.isFile()) left.set(ext,(left.get(ext) || 0)+1);
         if (!type || !entry.isFile()) continue;
         const stat=await fs.promises.lstat(filename);
-        if (!stat.isFile() || !stat.size || stat.nlink!==1) continue;
+        if (!stat.isFile() || !stat.size) continue;
+        // (a file with a second name somewhere may be one from outside the folder: left out, and said so)
+        if (stat.nlink!==1) { skipped++; continue; }
         const relative=path.relative(root,filename);
         const id=key([relative.split(path.sep).join('/'),stat.size,seconds(stat)]);
         files.set(id,{id,name:entry.name,filename,relative,type,size:stat.size,mtime:stat.mtimeMs,birth:stat.birthtimeMs,dev:stat.dev,ino:stat.ino});
@@ -92,7 +99,7 @@ async function scan(configured) {
     if (root===path.parse(root).root) throw unavailable();
     await visit(root,0);
   } catch { throw unavailable(); }
-  return {root,files,partial,skipped};
+  return {root,files,partial,skipped,unsupported:[...left].map(([ext,count])=>({ext,count})).sort((a,b)=>b.count-a.count || a.ext.localeCompare(b.ext))};
 }
 
 export function byteRange(value,size) {
@@ -163,6 +170,39 @@ export function registerCaptures(router,app) {
       try { checked.set(f.id,{stamp:stampOf(f),content:await contentKey(f)}); } catch { /* unread: the choice stands */ }
     });
   }
+  /**
+   * A capture moved or renamed inside the folder is a new file to the list. A choice made by hand
+   * follows it: the choice whose file is gone and was this size goes to the one file here that
+   * has its content (the first and last 64 KB), when there is exactly one of each.
+   */
+  const compared=new Map(); // file id -> content, for files read while looking for a moved one
+  async function follow(files) {
+    const saved=links();
+    const gone=new Map(); // size -> [the ids of choices whose file is no longer here]
+    for (const [id,choice] of Object.entries(saved)) {
+      if (files.has(id) || !choice?.content || !Number.isSafeInteger(choice.size)) continue;
+      gone.set(choice.size,[...gone.get(choice.size) || [],id]);
+    }
+    if (!gone.size) return;
+    const fresh=[...files.values()].filter(f=>!saved[f.id] && gone.has(f.size)).slice(0,500);
+    if (compared.size>5000) compared.clear();
+    await inBatches(fresh.filter(f=>!compared.has(f.id)),async f=>{
+      try { compared.set(f.id,await contentKey(f)); } catch { /* unread: asked again next time */ }
+    });
+    const next={...links()}; let moved=0;
+    for (const [size,ids] of gone) {
+      for (const id of ids) {
+        if (!next[id] || next[id].content!==saved[id].content) continue;
+        const same=fresh.filter(f=>f.size===size && compared.get(f.id)===saved[id].content && !next[f.id]);
+        const rivals=ids.filter(other=>saved[other].content===saved[id].content);
+        if (same.length!==1 || rivals.length!==1) continue;
+        next[same[0].id]={...next[id],stamp:stampOf(same[0])};
+        delete next[id];
+        moved++;
+      }
+    }
+    if (moved) { app.settings.set({capture_links_v1:next}); shelf=null; }
+  }
   /** The saved choice for a file, unless another picture has taken its place. */
   function choiceFor(file,saved) {
     const choice=saved[file.id];
@@ -178,7 +218,8 @@ export function registerCaptures(router,app) {
   },{summary:'Visible games and play windows for private capture suggestions'});
   /** Every file of the folder with the game it is matched to, newest first. */
   async function listing(refresh) {
-    const {files,partial,skipped}=await current(refresh);
+    const {files,partial,skipped,unsupported}=await current(refresh);
+    await follow(files);
     await recognize([...files.values()],links());
     const saved=links(), catalog=captureCatalog(app.db,{copies:true,spans:true}), match=captureMatcher(catalog);
     const valid=new Map(catalog.games.map(g=>[g.id,g]));
@@ -192,7 +233,7 @@ export function registerCaptures(router,app) {
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,...prediction});
     }
     items.sort((a,b)=>b.time-a.time || a.name.localeCompare(b.name));
-    return {items,partial,skipped,catalog};
+    return {items,partial,skipped,unsupported,catalog};
   }
   // A game page asks for its own few captures: the folder as it was last read (at most five minutes
   // ago) and the matches worked out for it, kept for half a minute or until one is changed.
@@ -218,10 +259,10 @@ export function registerCaptures(router,app) {
     if (!root || !path.isAbsolute(configured)) throw unavailable();
     // Reopen the actual folder on each list request, including nested
     // albums. Only range reads and corrections reuse the short-lived index.
-    const {items,partial,skipped,catalog}=await listing(true);
+    const {items,partial,skipped,unsupported,catalog}=await listing(true);
     shelve(items);
     const covers=new Map(app.db.prepare('SELECT id,cover_url FROM games WHERE hidden=0 AND cover_url IS NOT NULL').all().map(g=>[g.id,g.cover_url]));
-    return {configured:true,items,partial,historyPartial:catalog.partial,skipped,
+    return {configured:true,items,partial,historyPartial:catalog.partial,skipped,unsupported,
       games:catalog.games.map(({id,title,created,systems,aliases})=>({id,title,created,systems,aliases,cover:covers.get(id) ?? null}))};
   },{summary:'Match files in the configured server folder to games'});
   router.get('/api/v1/captures/game/:id',async c=>{
@@ -324,7 +365,7 @@ export function registerCaptures(router,app) {
     }
     for (const id of ids) {
       if (reset===true) delete saved[id];
-      else saved[id]={...(selected || {game:null}),content:contents.get(id),stamp:stampOf(files.get(id))};
+      else saved[id]={...(selected || {game:null}),content:contents.get(id),size:files.get(id).size,stamp:stampOf(files.get(id))};
     }
     app.settings.set({capture_links_v1:saved});
     shelf=null;
