@@ -137,8 +137,14 @@ describe('Vestigo web UI, polish', UI, () => {
       // search: a word from a setting's description finds it, and picking it opens its section at that setting
       await page.locator('#set-q').fill('discord');
       await page.locator('.set-hit').first().waitFor();
-      assert.match(await page.locator('.set-hit').first().innerText(), /Webhook URL\s+Notifications/);
+      // (the app of that name to report to comes first, then the settings that mention it)
+      assert.match(await page.locator('.set-hit').first().innerText(), /^Discord\s+Report to other apps$/);
       await page.locator('.set-hit').first().click();
+      await page.locator('#reporting.on [data-rep="discord"][open]').waitFor();
+      await page.locator('.set-back').click();
+      await page.locator('#set-q').fill('discord');
+      const webhook = page.locator('.set-hit', { hasText: /Webhook URL\s*Notifications/ });
+      await webhook.click();
       await page.locator('#notifications.on').waitFor();
       assert.ok(await page.locator('[data-str="webhook_url"]').evaluate((el) => el === document.activeElement), 'the setting found has focus');
       await page.goBack();
