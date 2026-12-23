@@ -1,6 +1,6 @@
 import { ProviderError, spacer } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
-import { serverUser } from './serveruser.js';
+import { newPerson, serverUser } from './serveruser.js';
 import { exactSession } from '../services/sync/exact.js';
 import { PLAYED_ON, playedOn } from '../services/playedon.js';
 import { text } from '../services/achievements.js';
@@ -42,6 +42,7 @@ const histOf = (e) => { try { return JSON.parse(e?.hist || '{}') || {}; } catch 
 
 export const romm = {
   id: 'romm',
+  identity: ['romm_user'],
   label: 'RomM',
   group: 'server',
   exact: true, // every session comes with its own start and end
@@ -143,7 +144,7 @@ export const romm = {
     // A server set up again starts its ids over: its rom 12 is not the old rom 12. Its games are
     // copies of their own then, beside the ones already read.
     const { who, fresh } = serverUser(state.romm_user, me.id, rommTime(me.created_at));
-    if (fresh) state.epoch = (state.epoch || 0) + 1;
+    if (fresh) newPerson(state, state.romm_user, who);
     Object.assign(state, { romm_user: who, user_id: me.id, persona: text(me.username, 80) });
     const ext = (rom) => (state.epoch ? `${state.epoch}-${rom}` : String(rom));
 

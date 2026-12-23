@@ -1,7 +1,7 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
-import { serverUser } from './serveruser.js';
+import { newPerson, serverUser } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // Drop (droposs.org), a self-hosted server for DRM-free games. Its app reports the seconds a game ran,
@@ -13,6 +13,7 @@ const cleanToken = (v) => String(v ?? '').trim().replace(/^Bearer\s+/i, '');
 
 export const drop = {
   id: 'drop',
+  identity: ['drop_user'],
   label: 'Drop',
   group: 'server',
   fields: [
@@ -80,7 +81,7 @@ export const drop = {
 
     const state = { ...account.state };
     const { who, fresh } = serverUser(state.drop_user, me.id, null);
-    if (fresh) state.epoch = (state.epoch || 0) + 1;
+    if (fresh) newPerson(state, state.drop_user, who);
     Object.assign(state, { drop_user: who, persona: text(me.displayName || me.username, 80) });
     const items = [];
     for (const g of games) {

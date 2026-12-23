@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
+import { identityOf } from '../../providers/serveruser.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
@@ -191,7 +192,8 @@ export function register(r, app, ctx) {
     if (changed.size && !replaced && sync.waitingForSignIn(a)) {
       throw new HttpError(409, 'Wait for iCloud Keychain before changing connection settings, or enter a new sign-in now. You can still rename or pause this account.');
     }
-    if (replaced) state = {};
+    // (whose account it is stays known: a new password is the same person, and another name may not be)
+    if (replaced) state = identityOf(providers[a.platform], a.state);
     // a newly declared last-played meaning starts its calibration over (learned votes would override it)
     else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
     let schedule = a.schedule;
