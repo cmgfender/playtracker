@@ -220,7 +220,7 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 - **Sessions, not totals:** each one has a start and an end, and is written once at those times. Sessions from Questarr's timer, ones added by hand and ones Playnite sent are read.
 - **Left out:** the sessions Questarr works out from Steam's or another store's totals. They are guesses, with no real times.
-- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements or RomM reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
+- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM or GameVault reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
 - **Your changes stay:** a session you edit or delete in Vestigo is not written again.
 
 **Sign-in:** your Questarr username and password. Its API keys cannot read play sessions.
