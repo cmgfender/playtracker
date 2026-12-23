@@ -23,6 +23,8 @@ import { createHash } from 'node:crypto';
 import { env } from '../env.js';
 import { tx, libraryLease } from '../db.js';
 import { normalizeTitle } from './titles.js';
+import { igdbDate, wishDates } from './upcoming.js';
+import { unmemoized } from './stats.js';
 import { reconcileAssumed } from './assumed.js';
 import { httpJson, spacer, ProviderError } from '../providers/http.js';
 import { Wikidata } from './wikidata.js';
@@ -852,6 +854,29 @@ export class Igdb {
     });
   }
 
+  /**
+   * When the games on your wishlist come out, as exactly as IGDB says (upcoming.js). Twice a day, since
+   * dates move, and at once for a game just added; the details of a game are read again only monthly.
+   */
+  async readWishDates({ now = Date.now() } = {}) {
+    if (this.stopped || !this.configured()) return null;
+    const ids = this.db.prepare(`SELECT DISTINCT m.igdb_id id FROM games g JOIN game_meta m ON m.game_id = g.id
+      WHERE g.status = 'wishlist' AND g.hidden = 0 AND m.igdb_id IS NOT NULL AND (m.release_date IS NULL OR m.release_date > ?) ORDER BY 1`).all(now - 90 * DAY).map((r) => r.id);
+    const had = wishDates(this.db);
+    if (!ids.length || (now - had.at < DAY / 2 && now >= had.at && ids.every((id) => Object.hasOwn(had.dates || {}, id)))) return null;
+    const sameLibrary = libraryLease(this.db);
+    const dates = {};
+    for (const part of chunks(ids, IDS_PER_REQUEST)) {
+      const list = await this.query('games', `fields first_release_date, release_dates.date, release_dates.date_format.format; where id = (${part.join(',')}); limit 500;`);
+      if (!Array.isArray(list)) throw new Error('IGDB did not return a list of games');
+      const by = new Map(list.map((g) => [g?.id, g]));
+      for (const id of part) dates[id] = igdbDate(by.get(id), now);
+      if (this.stopped || !sameLibrary()) return null;
+    }
+    unmemoized(this.db, this.db.prepare("INSERT INTO settings(key, value) VALUES ('wish_dates', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ at: now, dates })));
+    return dates;
+  }
+
   /** Background: a pass soon after start, then whenever there is something to do (checked hourly). */
   start() {
     const go = async () => {
@@ -859,8 +884,9 @@ export class Igdb {
       for (let i = 0; i < 50 && !this.stopped && this.configured(); i++) {
         let c;
         try { c = await this.run(); } catch { return; }
-        if (!c || !c.looked) return;
+        if (!c || !c.looked) break;
       }
+      await this.readWishDates().catch((e) => this.log?.warn?.(`Release dates of wished games not read: ${e.message}`));
     };
     this.kick = () => { if (!this.state.running) background(go(), this.log, 'IGDB matching'); };
     this.first = setTimeout(this.kick, 90_000);

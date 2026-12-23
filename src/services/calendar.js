@@ -4,6 +4,7 @@
 // calendar app may keep its copy on someone else's server.
 import { dayKey } from './stats.js';
 import { BRAND } from '../brand.js';
+import { span, upcomingReleases } from './upcoming.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -43,13 +44,16 @@ function when(s) {
   return { lines: days(a, b), note: 'Played some time in these days' };
 }
 
+const opening = (name, what) => ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:-//${BRAND.name}//${what}//EN`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+  `X-WR-CALNAME:${name}`, `NAME:${name}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT6H', 'X-PUBLISHED-TTL:PT6H'];
+const closed = (out) => `${[...out, 'END:VCALENDAR'].map(fold).join('\r\n')}\r\n`;
+
 export function calendarFeed(db, now = Date.now()) {
   const since = new Date(now); since.setFullYear(since.getFullYear() - YEARS);
   const rows = db.prepare(`SELECT s.id, s.minutes, s.started_at, s.ended_at, s.window_start, s.window_end, s.basis, s.created_at, e.platform, g.title
     FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
     WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0 AND g.hidden = 0 AND s.sort_time >= ? ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(since.getTime(), MOST);
-  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:-//${BRAND.name}//Play sessions//EN`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    `X-WR-CALNAME:${BRAND.name}`, `NAME:${BRAND.name}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT6H', 'X-PUBLISHED-TTL:PT6H'];
+  const out = opening(BRAND.name, 'Play sessions');
   for (const s of rows) {
     const w = when(s);
     if (!w) continue;
@@ -58,6 +62,24 @@ export function calendarFeed(db, now = Date.now()) {
       `SUMMARY:${escape(w.lines[0].includes('VALUE=DATE') ? `${s.title} (${length(s.minutes)})` : s.title)}`,
       `DESCRIPTION:${escape(about)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT'); // (transparent: play never shows you as busy)
   }
-  out.push('END:VCALENDAR');
-  return `${out.map(fold).join('\r\n')}\r\n`;
+  return closed(out);
+}
+
+/**
+ * The games on your wishlists that are still to come (upcoming.js), a day each. One known only by its
+ * month or quarter is on that stretch's first day and says so. An event keeps its id when the date
+ * moves, so calendar apps move it too.
+ */
+export function releasesFeed(db, now = Date.now()) {
+  const out = opening(`${BRAND.name} releases`, 'Upcoming releases');
+  const on = { steam: 'your Steam wishlist', vestigo: `your wishlist in ${BRAND.name}` };
+  for (const r of upcomingReleases(db, now).releases) {
+    const start = new Date(`${span(r.on).first}T12:00`).getTime();
+    out.push('BEGIN:VEVENT', `UID:release-${r.steam_appid ? `steam-${r.steam_appid}` : `game-${r.igdb_id ?? `v${r.game_id}`}`}@vestigo`, `DTSTAMP:${utc(now)}`,
+      `DTSTART;VALUE=DATE:${date(start)}`, `DTEND;VALUE=DATE:${date(dayAfter(start))}`,
+      `SUMMARY:${escape(r.date_text ? `${r.title} (some time in ${r.date_text})` : `${r.title} ${r.out ? 'came out' : 'comes out'}`)}`,
+      `DESCRIPTION:${escape(`On ${r.wishlists.map((w) => on[w]).join(' and ')}.${r.date_text ? ' The day is not known yet.' : ''}${r.out ? '' : ' Release dates can move.'}`)}`,
+      ...(/^https:\/\/[^\s]+$/.test(r.url || '') ? [`URL:${r.url}`] : []), 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  }
+  return closed(out);
 }

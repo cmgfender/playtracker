@@ -9,6 +9,7 @@ import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
 import { HttpError, routeId, background } from '../../util.js';
+import { CALENDARS } from '../../auth.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -71,9 +72,9 @@ export function register(r, app, ctx) {
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>; meta.assumed says how it was worked out: { minutes, low, high (the range they likely fall in), unlocked, total, sittings, unlock_days, typical, typical_minutes (null without an IGDB time), share, floor, capped, genre (the factor IGDB\'s genres gave, when not 1), own (the scale the library\'s own games gave, when not 1), before (an Xbox 360 game Xbox reports time for: the guess covers only its unlocks before this time, its years on the 360) }) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|calendar, created_at, last_used_at }]' });
-  r.post('/api/v1/tokens', (c) => (c.body.scope === 'calendar' ? auth.createCalendarLink() : auth.createToken(c.body.name, c.body.scope || 'full')), {
-    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions', body: '{ name, scope?: full|read|calendar }', returns: '{ id, token, scope, path? (calendar) }',
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|calendar|calendar-releases, created_at, last_used_at }]' });
+  r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
+    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come', body: '{ name, scope?: full|read|calendar|calendar-releases }', returns: '{ id, token, scope, path? (calendar links) }',
   });
 
   // ---------- pairing a TV ----------

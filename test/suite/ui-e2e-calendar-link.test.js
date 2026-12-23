@@ -47,4 +47,34 @@ describe('Vestigo web UI, calendar link', { skip: skipReason || false }, () => {
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('a link for upcoming releases says what it would show, and shows only that', async () => {
+    const day = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    S.app.db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('steam', 'Wishes', 1, '{}', ?)").run(JSON.stringify({ steamid64: '1', wishlist: { steamid: '1', at: Date.now(), total: 3, games: [{ id: 5, title: 'Lantern & Tide', on: day }, { id: 6, title: 'Some Day', on: null }] } }));
+    const h = await openPage(browser, S.origin, { viewport: PHONE });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/settings#tokens`);
+      await waitView(page);
+      await page.locator('#cal-new').click();
+      await page.locator('#cal-shows').selectOption('calendar-releases');
+      const about = page.locator('#cal-about');
+      await about.filter({ hasText: /1 game to come\. Next: Lantern & Tide \(/ }).waitFor();
+      assert.match(await about.innerText(), /1 more game has no month or day yet and is added once it does/);
+      assert.match(await about.innerText(), /but not what you play/);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cal-releases.png` });
+      assert.equal((await overflow(page, PHONE.width)).culprit, null);
+      assert.deepEqual(await labelViolations(page), []);
+      await page.locator('#cal-shows').selectOption('calendar');
+      assert.match(await about.innerText(), /which games you played/);
+      await page.locator('#cal-shows').selectOption('calendar-releases');
+      await page.locator('#cal-go').click();
+      const ics = await (await page.request.get(await page.locator('#cal-url').innerText())).text();
+      assert.match(ics, /SUMMARY:Lantern & Tide comes out/);
+      assert.equal(ics.split('BEGIN:VEVENT').length, 2);
+      await page.locator('.modal [data-close]').last().click();
+      await page.locator('#tokens .item', { hasText: 'Upcoming releases link' }).filter({ hasText: /upcoming releases, nothing else/ }).waitFor();
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
 });

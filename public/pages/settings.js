@@ -211,7 +211,7 @@ export const SETTINGS_INDEX = [
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
-    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'calendar link feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
+    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
@@ -400,6 +400,15 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   };
 }
 
+const CAL_SESSIONS = '<p>Your last two years of play. Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can revoke the link here at any time.</p>';
+const CAL_RELEASES = '<p>The day each game on your Steam wishlist, or marked Wishlist here, comes out. Anyone with the link can see those games, but not what you play. You can revoke the link here at any time.</p>';
+/** What the link for upcoming releases would show now (GET /releases/upcoming). */
+function upcomingNote(u) {
+  const next = u.releases.filter((r) => !r.out);
+  const day = (r) => r.date_text || fmtDate(new Date(`${r.on}T12:00`).getTime(), { month: 'long', day: 'numeric', year: 'numeric' });
+  return `${next.length ? `<p><b>${plural(next.length, 'game')} to come.</b> Next: ${next.slice(0, 3).map((r) => `${esc(r.title)} (${esc(day(r))})`).join(', ')}.</p>` : '<p><b>No game with a release date yet.</b> New ones show up on their own.</p>'}${u.undated ? `<p>${plural(u.undated, 'more game')} ${u.undated === 1 ? 'has' : 'have'} no month or day yet and ${u.undated === 1 ? 'is' : 'are'} added once ${u.undated === 1 ? 'it does' : 'they do'}.</p>` : ''}${u.steam && !u.steam.games ? '<p>Steam shows no wishlist. If yours is not empty, set your Steam profile to Public.</p>' : ''}`;
+}
+
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
   const [s, tokens, auth, bk, ig, yt, health, reports] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null)]);
@@ -581,8 +590,11 @@ Celeste,PC,1:30</pre>
         </div>
         ${securityCard}
         ${helpCard(health)}
-        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens, TV &amp; calendar</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="cal-new">Calendar link</button><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
+        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens, TV &amp; calendar</h2></div>
+          <div class="setting"><div><div class="t">Calendar</div><div class="d">See your play sessions, or upcoming releases, in Apple Calendar, Google Calendar or Outlook</div></div><button class="btn sm" id="cal-new">Calendar link</button></div>
+          <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
+          <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -1135,14 +1147,23 @@ Celeste,PC,1:30</pre>
   $('#cal-new')?.addEventListener('click', () => modal({
     onClose() { if (made) rerender(); },
     title: 'Calendar link',
-    body: `<p>See your last two years of play sessions in Apple Calendar, Google Calendar, Outlook or any app that can subscribe to a calendar. It keeps itself up to date.</p>
-      <p class="small muted">Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can revoke the link here at any time.</p><div id="cal-out"></div>`,
+    body: `<p>See your games in Apple Calendar, Google Calendar, Outlook or any app that can subscribe to a calendar. It keeps itself up to date.</p>
+      <div class="field"><label for="cal-shows">Show</label><select class="input" id="cal-shows"><option value="calendar">Your play sessions</option><option value="calendar-releases">Upcoming releases from your wishlists</option></select></div>
+      <div id="cal-about" class="small muted" aria-live="polite">${CAL_SESSIONS}</div><div id="cal-out"></div>`,
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="cal-go">Make the link</button>',
     onMount(el) {
+      const shows = el.querySelector('#cal-shows');
+      shows.addEventListener('change', async () => {
+        const about = el.querySelector('#cal-about');
+        about.innerHTML = shows.value === 'calendar' ? CAL_SESSIONS : CAL_RELEASES;
+        if (shows.value === 'calendar') return;
+        const u = await api('/releases/upcoming').catch(() => null);
+        if (u && shows.value !== 'calendar' && about.isConnected) about.innerHTML = CAL_RELEASES + upcomingNote(u);
+      });
       el.querySelector('#cal-go').addEventListener('click', async (ev) => {
-        ev.target.disabled = true;
+        ev.target.disabled = true; shows.disabled = true;
         try {
-          const r = await api('/tokens', { method: 'POST', body: { scope: 'calendar' } });
+          const r = await api('/tokens', { method: 'POST', body: { scope: shows.value } });
           const url = location.origin + r.path;
           const https = location.protocol === 'https:';
           ev.target.remove();
@@ -1156,7 +1177,7 @@ Celeste,PC,1:30</pre>
             toast(done ? 'Copied' : 'Select the link and copy it');
           });
           made = true;
-        } catch (e) { ev.target.disabled = false; fail(e); }
+        } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
       });
     },
   }));

@@ -1064,6 +1064,7 @@ export class SyncService {
       this.notify(account, result, null);
       if (this.holdExtras(account)) return result;
       if (provider.enrich) this.enrich(account.id).catch((e) => this.log.error(`Enrichment failed for ${label}`, e));
+      if (provider.wishlist) this.readWishlist(account.id).catch((e) => this.log.warn(`Wishlist not read for ${label}: ${e.message}`));
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
@@ -1358,6 +1359,28 @@ export class SyncService {
       const due = this.db.prepare(`SELECT 1 FROM entries WHERE account_id = ? AND ${PLAYED_SQL} AND (ach_v < ? OR ${PLAYED_SINCE_SQL}) LIMIT 1`).get(a.id, ACH_VERSION);
       if (due) this.enrich(a.id).catch((e) => this.log.warn(`Reading achievements failed: ${e.message}`));
     }
+  }
+
+  /** What on the account's wishlist is still to come (upcoming.js), read after a sync, twice a day at most. */
+  async readWishlist(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    const steamid = account?.state.steamid64;
+    if (!provider?.wishlist || !steamid || this.holdExtras(account)) return null;
+    const had = account.state.wishlist;
+    if (had?.steamid === steamid && now - had.at < 12 * HOUR && now >= had.at) return null;
+    // refused or cut off: not again with every sync
+    const failed = this.wishlistFailed?.get(accountId);
+    if (failed != null && now - failed < HOUR && now >= failed) return null;
+    const live = this.lease(accountId);
+    const got = await provider.wishlist(account, this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true }), { now })
+      .catch((e) => { (this.wishlistFailed ??= new Map()).set(accountId, now); throw e; });
+    if (!got || !live()) return null;
+    const state = { ...this.account(accountId).state, wishlist: { steamid, at: now, ...got } };
+    // (nothing kept in memory reads it)
+    unmemoized(this.db, this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), accountId));
+    return got;
   }
 
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */

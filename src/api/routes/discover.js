@@ -3,6 +3,7 @@ import { checkDuplicate, findDuplicates, reopenDuplicates } from '../../services
 import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
+import { upcomingReleases } from '../../services/upcoming.js';
 import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
@@ -105,6 +106,10 @@ export function register(r, app, ctx) {
     + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long and alike), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
+  r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
+    summary: 'Games on your wishlists that are still to come, soonest first, and those out in the last 60 days: your Steam wishlist and the games marked Wishlist here (dates from IGDB)',
+    returns: "{ releases: [{ title, on ('2027-03-05', '2027-03' or '2027-Q1': as exact as the store says), precision: day|month|quarter, date_text (null for a day), out, wishlists: [steam|vestigo], steam_appid, igdb_id, game_id, url }], undated (wished games with no date closer than a year), steam: { checked_at, games } | null (not read yet) }",
+  });
   r.get('/api/v1/suggest', (c) => {
     const q = c.query;
     const exclude = String(q.exclude || '').split(',').map((x) => toInt(x)).filter((x) => x != null);

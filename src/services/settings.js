@@ -150,6 +150,7 @@ export class Settings {
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
+    delete s.wish_dates;
     delete s.legend_eras; // your own eras: GET /legends, not a setting
     delete s.legend_eras_dismissed;
     delete s.play_timer; // GET /timer
