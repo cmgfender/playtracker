@@ -7,6 +7,7 @@ import { text } from '../services/achievements.js';
 // Drop (droposs.org), a self-hosted server for DRM-free games. Its app reports the seconds a game ran,
 // and the server keeps one total per game. The library list has every total in one answer.
 const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) && t > 0 ? t : null; };
+const named = (id) => typeof id === 'string' && /^[\w-]{1,100}$/.test(id);
 const cleanToken = (v) => String(v ?? '').trim().replace(/^Bearer\s+/i, '');
 
 export const drop = {
@@ -69,10 +70,10 @@ export const drop = {
     };
     const me = await ask('/user');
     if (me === null) throw refused(403); // (Drop answers a token it does not know with nothing)
-    if (typeof me?.id !== 'string' || !me.id) throw wrong();
+    if (!named(me?.id)) throw wrong();
     const library = await ask('/collection/default');
     if (!Array.isArray(library?.entries)) throw new ProviderError('Drop returned no library. Your saved games are unchanged. Try syncing again later.');
-    const games = library.entries.map((e) => e?.game).filter((g) => typeof g?.id === 'string' && g.id);
+    const games = library.entries.map((e) => e?.game).filter((g) => named(g?.id));
     if (games.length && !games.some((g) => Array.isArray(g.playtime))) throw new ProviderError('This Drop server does not share play time. Update Drop to its latest version.', { field: 'url' });
 
     const state = { ...account.state };
