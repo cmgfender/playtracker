@@ -20,8 +20,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, mode = 'server') {
-  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
+async function inApp(path, mode = 'server', opts = {}) {
+  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light', ...opts });
   await h.page.addInitScript((m) => {
     window.__mode = m;
     window.__msgs = [];
@@ -329,6 +329,24 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.doesNotMatch(t, /TZ is not set|heap|Node /);
     } finally { await close(); }
   });
+
+  for (const [name, userAgent] of [
+    ['an iPad that says it is one', 'Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'],
+    ['an iPad that calls itself a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'],
+  ]) {
+    test(`${name}: the app's pages say "this iPad"`, async () => {
+      const { page, close } = await inApp('/more', 'device', { userAgent });
+      try {
+        for (const path of ['/more', '/system', '/settings', '/settings?s=ios-app']) {
+          await page.goto(`${S.origin}${path}`);
+          await waitView(page);
+          const t = await page.evaluate(() => document.querySelector('#view').textContent);
+          assert.match(t, /iPad/, path);
+          assert.doesNotMatch(t, /iPhone/, path);
+        }
+      } finally { await close(); }
+    });
+  }
 
   test('a sheet keeps its text inside the side safe areas', async () => {
     const { page, close } = await inApp('/accounts?add=1');

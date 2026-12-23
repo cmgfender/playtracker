@@ -4,6 +4,7 @@ import { sections as librarianSections, sectionNav } from './pages/librarian-hom
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
+import { DEVICE } from './device.js';
 import { nativeBars } from './nativebars.js';
 import { dragSheet, swipeRows } from './touch.js';
 
@@ -1253,7 +1254,7 @@ const offlineState = () => {
   const unreachable = !server && navigator.onLine;
   waitForServer();
   return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? `Can’t reach your ${BRAND.name} server` : 'You’re offline'}</h2>
-  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.'
+  <p style="max-width:440px;margin:0 auto 16px">${server ? `This page hasn’t been opened on this ${DEVICE} yet, so there’s no copy of it. Pages you opened before keep showing their last data.`
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
       : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>

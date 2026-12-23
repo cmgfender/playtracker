@@ -8,6 +8,7 @@ function plainText(m) {
 }
 import { arrow, kpi } from './shared.js';
 import { BRAND } from '../brand.js';
+import { DEVICE } from '../device.js';
 
 // =====================================================================
 // API docs
@@ -148,7 +149,7 @@ export async function system(view, stale) {
   view.innerHTML = `
     <div class="page-h sys-heading"><div>
       <div class="sys-heading-title"><h1>System</h1><span class="badge ${health[0]}">${health[1]}</span></div>
-      <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? 'on this iPhone' : 'Running for '+up(sys.uptime_s)}</p>
+      <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? `on this ${DEVICE}` : 'Running for '+up(sys.uptime_s)}</p>
       <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p></div>
       <div class="row sys-tools"><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     ${attention ? `<section class="system-attention" aria-label="Needs attention">
