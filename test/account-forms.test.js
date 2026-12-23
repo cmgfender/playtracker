@@ -20,7 +20,7 @@ test('an address that can’t work is called out before it is tried', async () =
   const source = fs.readFileSync(new URL('../public/addresshint.js', import.meta.url), 'utf8').replace(/^import .*$/gm, '').replace(/^export /gm, '');
   const hint = new Function(`${source}; return addressHint;`)();
   for (const a of ['localhost:8080', 'http://127.0.0.1', '[::1]:80', '0.0.0.0']) {
-    assert.match(hint(a, 'RomM', false), /container, Vestigo runs in/); assert.match(hint(a, 'RomM', true), /means this iPhone/);
+    assert.match(hint(a, 'RomM', false), /container, Vestigo runs in/); assert.match(hint(a, 'RomM', true), /means this device/);
   }
   for (const a of ['192.168.1.20:8080', 'http://nas', 'romm.local', 'http://[fd00::1]:80']) { assert.equal(hint(a, 'RomM', false), ''); assert.match(hint(a, 'RomM', true), /home network/); }
   assert.match(hint('http://games.example.com', 'RomM', true), /https:\/\//); assert.equal(hint('http://games.example.com', 'RomM', false), '');

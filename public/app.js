@@ -1817,7 +1817,7 @@ export function syncMessage(detail, account) {
   const remaining = importing(detail);
   // (a server of your own: what to look at is its address and whether it is on, not the internet)
   const own = /^(?:Network error talking to |Request to )((?:\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\]|[\w-]+(?:\.local)?)(?::\d+)?)(?:: | timed out after )/i.exec(detail)?.[1];
-  if (own) return `Couldn’t reach ${own}. Check the address, that it is on${state.runtime === 'ios' ? ', and that your iPhone is on the same network' : ', and that this server can reach it'}.`;
+  if (own) return `Couldn’t reach ${own}. Check the address, that it is on${state.runtime === 'ios' ? ', and that this device is on the same network' : ', and that this server can reach it'}.`;
   // (the same faults from a service on the internet, in words that say what to do)
   const bad = /^([\w.-]+(?::\d+)?) (?:returned invalid JSON|responded (5\d\d)|responded 40[13] \(check credentials \/ privacy settings\))(?:: (.+))?$/i.exec(detail);
   if (bad) {

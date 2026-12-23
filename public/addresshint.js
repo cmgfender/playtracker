@@ -12,12 +12,12 @@ export function addressHint(value, label, ios) {
   let u;
   try { u = new URL(/^https?:\/\//i.test(typed) ? typed : `http://${typed}`); } catch { return ''; }
   if (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/i.test(u.hostname)) {
-    return ios ? `That address means this iPhone. Use the address of the computer ${label} runs on.`
+    return ios ? `That address means this device. Use the address of the computer ${label} runs on.`
       : `That address means the computer, or the container, Vestigo runs in. If ${label} runs elsewhere, use that computer’s address.`;
   }
   if (!ios || u.protocol !== 'http:') return '';
-  return atHome(u.hostname) ? 'This works while your iPhone is on your home network.'
-    : 'iPhone apps can only open this address with https:// in front.';
+  return atHome(u.hostname) ? 'This works while this device is on your home network.'
+    : 'This app can only open this address with https:// in front.';
 }
 
 /** Keep the hint under every address field in `form` up to date. */

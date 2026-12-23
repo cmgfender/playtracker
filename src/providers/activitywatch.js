@@ -31,7 +31,7 @@ const quoted = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 export const activitywatch = {
   id: 'activitywatch',
   label: 'ActivityWatch',
-  group: 'tracker',
+  group: 'server',
   exact: true, // every session comes with its own start and end
   fields: [
     { key: 'url', label: 'ActivityWatch address', type: 'text', required: true, placeholder: 'http://192.168.1.30:5600', help: 'Your PC’s address. For another device to reach it, set the server’s address to 0.0.0.0 in ActivityWatch’s settings file.' },

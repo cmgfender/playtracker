@@ -238,3 +238,11 @@ test('a session another copy here already has (sent to RomM from Vestigo) is not
     adds(db);
   });
 });
+
+test('a web address that is not RomM is told apart from a RomM that is down', async () => {
+  const s = server(); const { svc, id } = service();
+  s.fail = (p) => (p === '/users/me' ? 404 : 0);
+  await withServer(s, async () => {
+    await assert.rejects(() => svc.sync(id), (err) => /answered, but not as RomM does\. Check the address\./.test(err.message));
+  });
+});

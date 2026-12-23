@@ -680,10 +680,14 @@ body:has(#g-plays .memory-year) .toasts .toast:has(.toast-act):not(.bad):has(~ .
 .toast :focus-visible { outline-color: currentColor; }
 
 /* platform picker */
-.plat-group { margin: 18px 0 8px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
 .plat-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .plat-pick button { text-align: left; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg2); color: inherit; font: inherit; cursor: pointer; display: flex; gap: 12px; align-items: center; min-height: 44px; }
 .plat-pick button > div { flex: 1; min-width: 0; }
+.plat-for { margin: 10px 0 0; font-size: .9375rem; }
+.plat-own > summary { cursor: pointer; font-weight: 600; font-size: .9375rem; min-height: 44px; display: flex; align-items: center; gap: 6px; }
+.plat-own > summary::before { content: "›"; color: var(--muted); transition: transform 150ms ease-out; }
+.plat-own[open] > summary::before { transform: rotate(90deg); }
+.plat-own > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .plat-pick button .tiny { margin-top: 2px; line-height: 1.35; }
 .plat-pick .plat-chev { flex: none; width: 18px; height: 18px; color: var(--muted); }
 .acc-steps a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
