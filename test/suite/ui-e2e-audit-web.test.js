@@ -138,6 +138,7 @@ describe('release audit, web: the demo library', UI, () => {
       assert.equal(await page.locator('#add-say').inputValue(), '2 hours of Hades\n', 'Shift+Enter: a new line');
       await page.keyboard.press('Backspace');
       await page.keyboard.type(' yesterday');
+      await page.waitForTimeout(400); // (the button is still on from the words before: the new ones are worked out after a pause)
       await waitUntil(() => page.locator('#fx-go').isEnabled(), { message: 'Add play can be pressed' });
       await page.keyboard.press('Enter');
       await toast(page, 'Logged 2h of Hades');
