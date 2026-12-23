@@ -1262,19 +1262,46 @@ const ROUTES = [
   [/^\/you$/, 'you'],
 ];
 
-// Route skeletons, shaped like the page they stand in for; aria-hidden, and #view is aria-busy meanwhile.
-const sk = (h, style = '') => `<div class="skel" style="height:${h}px;${style}"></div>`;
-const SK_HEAD = sk(34, 'width:200px;margin-bottom:22px');
+// What a page looks like while it is on its way: its own name (known already), then its own shapes - covers
+// where covers come, rows where rows come - so the page fills in rather than being swapped for another.
+// Out of reach and aria-hidden; #view is aria-busy meanwhile. Every grey mark is a .skel.
+const sk = (w, h = 12, style = '') => `<div class="skel" style="width:${typeof w === 'number' ? `${w}px` : w};height:${h}px;${style}"></div>`;
+const skLines = (...w) => `<div class="sk-lines">${w.map((x) => sk(x)).join('')}</div>`;
+const skCard = (inner, cls = '') => `<div class="card sk-card ${cls}">${inner}</div>`;
+const skCover = (w) => `<div class="skel sk-cover"${w ? ` style="width:${w}px"` : ''}></div>`;
+const skRows = (n, thumb = skCover(30)) => `<div class="sk-rows">${Array.from({ length: n }, (_, i) => `<div>${thumb}<div class="grow">${skLines(`${[52, 38, 61, 44][i % 4]}%`, `${[34, 46, 28, 40][i % 4]}%`)}</div>${sk(44)}</div>`).join('')}</div>`;
+const skKpis = (n) => `<div class="kpis">${`<div class="kpi">${skLines('46%')}${sk('64%', 24, 'margin:12px 0')}${skLines('56%')}</div>`.repeat(n)}</div>`;
+const skBars = (n) => `<div class="sk-bars">${Array.from({ length: n }, (_, i) => `<i class="skel" style="height:${[38, 62, 45, 80, 57, 30, 70, 92, 50, 66][i % 10]}%"></i>`).join('')}</div>`;
+const skTiles = (n) => `<div class="lib-grid">${`<div>${skCover()}</div>`.repeat(n)}</div>`;
+const skTexts = (n) => `<div class="sk-grid">${skCard(skLines('34%', '94%', '71%')).repeat(n)}</div>`;
+const skArt = (n) => `<div class="sk-grid">${`<div class="skel sk-art"></div>`.repeat(n)}</div>`;
 const SKELETONS = {
-  library: () => `${SK_HEAD}${sk(40, 'margin-bottom:16px')}<div class="lib-grid">${'<div><div class="skel" style="aspect-ratio:2/3"></div></div>'.repeat(12)}</div>`,
-  sessions: () => `${SK_HEAD}<div class="col" style="gap:8px">${sk(56).repeat(8)}</div>`,
-  game: () => `${sk(200, 'margin-bottom:18px;border-radius:22px')}<div class="grid grid-main">${sk(320)}${sk(240)}</div>`,
-  settings: () => `${SK_HEAD}<div class="grid grid-2">${sk(220).repeat(4)}</div>`,
-  default: () => `${SK_HEAD}<div class="kpis">${sk(96).repeat(5)}</div>${sk(260, 'margin-top:16px')}`,
+  dashboard: () => `<div class="sk-brief">${sk(110)}${sk('min(100%, 520px)', 26)}${sk('min(78%, 400px)', 26)}${sk('min(60%, 300px)')}</div>
+    ${skCard(`${sk(150, 16)}<div class="sk-pick">${skCover(112)}<div class="grow">${sk('55%', 18)}${skLines('70%', '84%', '48%')}${sk('min(100%, 180px)', 40, 'border-radius:12px;margin-top:18px')}</div></div>`)}
+    <div class="grid grid-main">${skCard(`${sk(120, 16)}${skRows(3)}`)}${skCard(`${sk(100, 16)}${skBars(7)}`)}</div>`,
+  library: () => `${sk('100%', 42, 'margin-bottom:22px')}${skTiles(12)}`,
+  sessions: () => skCard(skRows(8)),
+  achievements: () => `${skCard(`${sk(150, 34)}${sk('60%', 8, 'margin:16px 0')}${skLines('40%', '30%')}`)}${skCard(`${sk(140, 16)}${skRows(6, sk(36, 36))}`)}`,
+  game: () => `<div class="hero sk-hero"><div class="in">${skCover()}<div class="grow">${sk(80)}${sk('62%', 24)}${skLines('88%', '54%')}${sk(150, 32)}</div></div></div>
+    <div class="grid grid-main">${skCard(`${sk(110, 16)}${skRows(3, sk(30, 30))}`)}${skCard(`${sk(130, 16)}${skLines('90%', '70%', '80%')}`)}</div>`,
+  stats: () => `${skKpis(5)}${skCard(`${sk(150, 16)}${skBars(24)}`)}`,
+  insights: () => `${sk(110, 18, 'margin-bottom:16px')}${skTexts(6)}`,
+  milestones: () => skCard(`${sk(130)}${sk(170, 46)}${skLines('min(70%, 420px)')}<div class="sk-cups">${`<div>${sk(56, 56, 'border-radius:50%')}${sk(70)}</div>`.repeat(8)}</div>`),
+  wrapped: () => skArt(6),
+  franchises: () => skArt(6),
+  franchise: () => `<div class="skel sk-art wide"></div>${skCard(`${sk(140, 16)}<div class="sk-strip">${skCover(84).repeat(10)}</div>`)}`,
+  accounts: () => `<div class="grid grid-2">${skCard(`${skRows(1, sk(38, 38))}${sk('70%', 34)}`).repeat(4)}</div>`,
+  settings: () => `${sk('100%', 42, 'margin-bottom:22px')}${skCard(skRows(3, sk(30, 30))).repeat(3)}`,
+  default: () => skCard(`${sk(150, 16)}${skRows(5, sk(34, 34))}`),
 };
-SKELETONS.system = SKELETONS.sessions;
-SKELETONS.accounts = SKELETONS.settings;
-const skeleton = (name) => `<div aria-hidden="true">${(SKELETONS[name] || SKELETONS.default)()}</div>`;
+Object.assign(SKELETONS, { month: SKELETONS.wrapped, legends: SKELETONS.franchises, legend: SKELETONS.franchise, more: SKELETONS.settings, you: SKELETONS.insights });
+/** `p`: the address. The page's tabs stand where they will be (above its name; in the app, under it). */
+function skeleton(name, p) {
+  const called = name === 'wrapped' ? `${p.split('/')[2]} in review` : PAGE_TITLES[name];
+  const title = called ? `<div class="page-h"><div class="grow"><div class="sk-title">${esc(called)}</div>${sk('min(60%, 260px)', 12, 'margin-top:10px')}</div></div>` : '';
+  const tabs = isPushed(name) ? '' : sectionBar(p);
+  return `<div class="sk" aria-hidden="true" inert>${window.vestigoApp ? title + tabs : tabs + title}${(SKELETONS[name] || SKELETONS.default)()}</div>`;
+}
 
 /**
  * A fresh, hidden #view for the next page. The one on screen stays (dimmed after a moment, inert, its
@@ -1406,7 +1433,7 @@ export function appCanGoBack() {
 let titleWatch = null;
 function watchTitle(bar, title, pushed) {
   titleWatch?.disconnect(); titleWatch = null;
-  const h = pushed && $('#view h1');
+  const h = pushed && $('#view :is(h1, .sk-title)');
   title.classList.toggle('shown', pushed && !h);
   if (!h || typeof IntersectionObserver !== 'function') { if (h) title.classList.add('shown'); return; }
   // During navigation the bar can still be above the viewport. Only its visible
@@ -1525,7 +1552,7 @@ export async function route({ focus = false } = {}) {
     // a page that answers within 150ms replaces the old one directly: no skeleton flash
     const timer = setTimeout(() => {
       if (stale()) return;
-      if (!view.firstElementChild) view.innerHTML = skeleton(name);
+      if (!view.firstElementChild) view.innerHTML = skeleton(name, p);
       swapPage(view, move);
       appChrome(name, true);
     }, 150);
