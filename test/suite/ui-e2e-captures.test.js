@@ -225,4 +225,17 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     assert.deepEqual(errors, []);
     await done();
   });
+
+  test('with no folder connected the page says what it is for before how to set it up', async () => {
+    const made = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+    await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${made.server.address().port}/captures`);
+      const card = page.locator('.capture-setup');
+      await card.waitFor();
+      assert.match(await card.innerText(), /^Your screenshots and clips, sorted by game[\s\S]*Connect the folder[\s\S]*Check again$/);
+    } finally { await ctx.close(); made.close(); }
+  });
 });

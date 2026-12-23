@@ -15,14 +15,15 @@ const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.nor
 // Where it was played, under a title: a game added by hand with no console named has nothing to say here.
 const played = g => g.systems.some(s => s !== 'manual') ? systems(g) : '';
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
-const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
-  <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
+const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
+  <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
+  <h3>Connect the folder</h3>
   <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
   <li><strong>Docker</strong> · Mount that folder read-only at <code>/captures</code> and set <code>VESTIGO_CAPTURES_DIR</code> to <code>/captures</code>.</li>
   <li><strong>Node</strong> · Set <code>VESTIGO_CAPTURES_DIR</code> to the full path of your folder.</li></ul>
-  <p>Restart Vestigo, then refresh here. Your originals stay where they are.</p>
-  <p>Keep Steam’s remote folder structure for the best matches. Xbox filenames with the game name work too.</p>
-  <button class="btn" data-refresh>Refresh folder</button></div>`;
+  <p>Then restart Vestigo and press Check again. Your files stay where they are.</p>
+  <p>A file named after its game, such as <code>Hades.png</code>, is matched for you, and so are Xbox’s own files. For Steam, copy the whole <code>remote</code> folder from its screenshots. For anything else you say which game it shows.</p>
+  <button class="btn" data-refresh>Check again</button></div>`;
 
 export async function captures(view, stale) {
   if (state.runtime === 'ios') return;
@@ -165,7 +166,7 @@ export async function captures(view, stale) {
       if (month !== null) parts.push('</div>');
       body = parts.join('');
     }
-    folder.innerHTML = closeButton + `<p>Unique game names and Steam IDs match automatically. Confirm time suggestions yourself. Your choices won’t change playtime or files.</p>
+    folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
       ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
       ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>

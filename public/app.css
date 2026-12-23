@@ -3341,6 +3341,7 @@ img[data-thumb]:not([src]) { visibility:hidden }
 .capture-mosaic img { width:100%; height:100%; min-height:0; object-fit:cover; display:block }
 .capture-mosaic[data-n="1"] { grid-template-columns:1fr }
 .capture-mosaic[data-n="3"] img:first-child { grid-row:span 2 }
+.capture-shelf { margin-bottom:16px }
 .capture-shelf .capture-strip > * { width:min(46vw,200px) }
 .modal.capture-viewer { width:min(1180px,100%) !important; max-height:min(94dvh,1000px); background:#0b0d12; color:#e8ebf3; border-color:#262c3d }
 .modal.capture-viewer .mh { background:#0b0d12 }
