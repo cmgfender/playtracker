@@ -17,8 +17,9 @@ import { HttpError, routeId, toInt, toTime, launchCount, background } from '../.
 import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, MAX_PLAYTIME_MIN, objectField, boolField, textOr } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
+import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 export function register(r, app, ctx) {
-  const { clamp, preview, arr, db, settings, sync, offered, signIns, dry } = ctx;
+  const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
 
   // ---------- accounts & syncs ----------
   // Private per-library salt. A newer key with the same visible ending must
@@ -277,6 +278,10 @@ export function register(r, app, ctx) {
     guard(c, account, true);
     let kept = 0;
     tx(db, () => {
+      // the hours assumed for the account's copies go with them, first: left behind they went on
+      // counting until some other account synced, and (being no account's) made each game look
+      // held by something else, so a game you had marked was not kept by hand as below
+      db.prepare(`DELETE FROM entries WHERE ${assumedSql('entries')} AND CAST(substr(ext_id, ${ASSUMED_PREFIX.length + 1}) AS INTEGER) IN (SELECT id FROM entries WHERE account_id = ?)`).run(id);
       // a game only this account held, that you gave a status, a date, a rating, notes or a heart,
       // stays in the library with all of that (a copy added by hand, no hours): unlinking a service
       // never deletes your own record of a game. The account's hours, sessions and achievements go.
@@ -319,6 +324,8 @@ export function register(r, app, ctx) {
       pruneEmptyGames(db);
     });
     sync.forget(id);
+    // (another account's copy of a game may now be the one with no time)
+    assumeInStep();
     return { ok: true, kept_games: kept };
   }, { query: { ...versionQuery, if_removal: 'The removal_version from Accounts. Reject stale account history before unlinking.' }, summary: 'Unlink an account and delete its data. Games with personal details, a custom name or a locked match are kept (kept_games) without account hours' });
 

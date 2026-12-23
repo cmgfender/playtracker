@@ -8,6 +8,7 @@ import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta, matchVersion } from '../services/igdb.js';
 import { correction, CHANGE_DOC } from '../services/changes.js';
+import { reconcileAssumed } from '../services/assumed.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
 import { whichDays } from '../services/gaps.js';
@@ -72,9 +73,20 @@ function context(app) {
     const acct = e.account_id ? db.prepare('SELECT name FROM accounts WHERE id = ?').get(e.account_id)?.name : null;
     return acct || (e.platform === 'manual' ? 'the copy added by hand' : `the ${e.platform} copy`);
   };
+  // Hours assumed for copies their platform reports no time for (services/assumed.js) are kept in
+  // step as part of the fix itself: a copy left out, moved, split off or merged takes its estimate
+  // along at once, the preview counts it, and Undo puts it back. (Left to the next sync, a copy you
+  // had stopped counting kept its assumed hours in every total until then.) True when it changed any.
+  const assumeInStep = () => {
+    try { const n = reconcileAssumed(db, settings, { log: app.log }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
+  };
   /** Run a fix: a preview with dry_run, else made and kept. shape(result, change) is the answer. */
   const fix = (c, spec, fn, shape = (res, change) => (res && typeof res === 'object' && !Array.isArray(res) ? { ...res, change } : { ok: true, result: res, change })) => {
-    const out = correction(db, { ...spec, dryRun: dry(c) }, fn);
+    const out = correction(db, { ...spec, dryRun: dry(c) }, () => {
+      const res = fn();
+      // the answer is the game as it is once its estimates followed
+      return assumeInStep() && res && typeof res === 'object' && Array.isArray(res.entries) && Number.isInteger(res.id) && db.prepare('SELECT 1 FROM games WHERE id = ?').get(res.id) ? getGame(res.id) : res;
+    });
     return out.dry_run ? out : shape(out.result, out.change);
   };
   const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
@@ -170,7 +182,7 @@ function context(app) {
   const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on') });
   const SESSION_REF_DOC = '{ session_id, minutes, game_id, title, cover_url, platform, started_at (null unless exact), ended_at, day (local, of the end), precise }';
 
-  return { clamp, preview, copyBeforeImport, arr, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
+  return { clamp, preview, copyBeforeImport, arr, assumeInStep, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
 }
 
 export function registerRoutes(r, app) {

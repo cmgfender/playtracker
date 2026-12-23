@@ -209,6 +209,7 @@ export function planAssumed(db) {
       (SELECT MIN(a.rarity) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1 AND a.rarity > 0) rarest,
       (SELECT COALESCE(SUM(x.playtime_min), 0) FROM entries x WHERE x.game_id = e.game_id AND x.excluded = 0 AND NOT ${assumedSql('x')}) game_minutes,
       (SELECT COUNT(*) FROM entries x WHERE x.game_id = e.game_id AND x.account_id IS NULL AND x.excluded = 0 AND x.playtime_min > 0 AND NOT ${assumedSql('x')}
+        AND (x.platform <> 'manual' OR x.baseline_min > 0)
         AND NOT (json_valid(x.meta) AND COALESCE(json_extract(x.meta, '$.keep_assumed'), 0) = 1)) by_hand
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
     WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0
@@ -228,7 +229,9 @@ export function planAssumed(db) {
   let noTypical = 0;
   const now = Date.now();
   for (const r of rows) {
-    // hours you entered yourself, or imported, already say how long the game took
+    // hours you entered yourself, or imported, already say how long the game took. Play you log
+    // by hand, session by session, does not: 45 minutes this evening say nothing of the years the
+    // unlocks are from (they took a 40 hour estimate away at the next sync)
     if (r.by_hand) continue;
     // another Xbox build of the game on the same console generation already counts the time (Xbox
     // keeps a title per build, and its count can sit on one while the achievements sit on another:
