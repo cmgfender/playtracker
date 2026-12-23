@@ -23,7 +23,7 @@
 import { normalizeTitle } from './titles.js';
 import { dayKey, keptLibraryMemo } from './stats.js';
 import { seriesOf } from './series.js';
-import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
+import { catalog, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
@@ -33,7 +33,7 @@ import { partsOf } from './franchises/parts.js';
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
 // (what a game is: RULES for store titles), franchises/library.js (your games), franchises/timeline.js
 // (a franchise's timeline, eras, next and your order). The data: src/data/franchises/, one file each.
-export { KINDS, slug, CURATED_IDS } from './franchises/catalog.js';
+export { KINDS, slug } from './franchises/catalog.js';
 export { matchTitle } from './franchises/match.js';
 
 const record = (out, f) => {
@@ -79,7 +79,7 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
     for (const [id, names] of series) {
       if (placed.has(id) || !byGame.has(id)) continue;
       for (const name of names) {
-        const curated = BY_ALIAS.get(normalizeTitle(name));
+        const curated = catalog().byAlias.get(normalizeTitle(name));
         if (curated) { record(out, curated).extras.push(byGame.get(id)); placed.add(id); break; }
         const key = `s-${slug(name)}`;
         if (!inferred.has(key)) inferred.set(key, { id: key, name, curated: false, def: null, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -123,10 +123,10 @@ const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: 
 export function franchiseDetail(db, key, { now = Date.now() } = {}) {
   const idx = franchiseIndex(db, { now });
   const k = String(key || '');
-  const r = idx.get(k) || idx.get(BY_ALIAS.get(normalizeTitle(k))?.id) || idx.get(`s-${slug(k)}`) || [...idx.values()].find((x) => normalizeTitle(x.name) === normalizeTitle(k));
+  const r = idx.get(k) || idx.get(catalog().byAlias.get(normalizeTitle(k))?.id) || idx.get(`s-${slug(k)}`) || [...idx.values()].find((x) => normalizeTitle(x.name) === normalizeTitle(k));
   if (!r) {
     // a curated franchise you own nothing of yet: its timeline, all of it missing
-    const f = BY_ID.get(k) || BY_ALIAS.get(normalizeTitle(k));
+    const f = catalog().byId.get(k) || catalog().byAlias.get(normalizeTitle(k));
     if (!f) return null;
     const blank = empty(f);
     build(blank, now);

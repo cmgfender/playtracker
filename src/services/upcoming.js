@@ -34,12 +34,13 @@ export function spoken(on) {
 
 const cut = (day, how) => (how === 'day' ? day : how === 'month' ? day.slice(0, 7) : how === 'quarter' ? `${day.slice(0, 4)}-Q${Math.ceil(Number(day.slice(5, 7)) / 3)}` : how === 'year' ? day.slice(0, 4) : null);
 
-const pacific = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' });
+let pacificDays = null; // (made when first needed: making one takes a while on a phone, and most starts read no Steam release)
+const pacific = () => (pacificDays ??= new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }));
 /** A Steam release (IStoreBrowseService's `release`): its day in Pacific time, as the store shows it, no closer than the store says. */
 export function steamDate(release) {
   const t = Number(release?.steam_release_date);
   if (!(t > 0 && t < LATEST)) return null;
-  const p = Object.fromEntries(pacific.formatToParts(t * 1000).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(pacific().formatToParts(t * 1000).map((x) => [x.type, x.value]));
   const day = `${p.year}-${p.month}-${p.day}`;
   if (!release.is_coming_soon) return day;
   // (a way of saying it this version does not know is taken as no date, never as a day)

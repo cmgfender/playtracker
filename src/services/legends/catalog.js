@@ -70,6 +70,9 @@ export const TREND_LIST = TRENDS.map((t) => ({
   keys: new Set((t.titles || []).flatMap((x) => [normalizeTitle(x), normalizeTitle(yearless(x))])),
   prefixes: (t.prefixes || []).map(normalizeTitle),
 }));
+/** The trends' prefixes by their first word: a title is checked against the few that can start it. */
+const PREFIXED = new Map();
+for (const t of TREND_LIST) for (const p of t.prefixes) { const w = p.split(' ')[0]; if (!PREFIXED.has(w)) PREFIXED.set(w, []); PREFIXED.get(w).push({ t, p }); }
 export const TREND_BY_ID = new Map(TREND_LIST.map((t) => [t.id, t]));
 const trendsBy = new Map(); // what trendsOf answered: a title's trends never change, and every visit asks for every title
 /** The trends a game is part of: by its series, its title, or its title's beginning. `entryTitle`: the curated entry it is, if any. */
@@ -85,5 +88,7 @@ export function trendsOf(title, franchiseId, entryTitle = null) {
 function findTrends(title, franchiseId, entryTitle) {
   const key = normalizeTitle(yearless(title));
   const ekey = entryTitle ? normalizeTitle(yearless(entryTitle)) : null;
-  return TREND_LIST.filter((t) => (franchiseId && t.franchises.has(franchiseId)) || t.keys.has(key) || (ekey && t.keys.has(ekey)) || t.prefixes.some((p) => key === p || key.startsWith(`${p} `)));
+  const begun = new Set();
+  for (const { t, p } of PREFIXED.get(key.split(' ')[0]) || []) if (key === p || key.startsWith(`${p} `)) begun.add(t);
+  return TREND_LIST.filter((t) => (franchiseId && t.franchises.has(franchiseId)) || t.keys.has(key) || (ekey && t.keys.has(ekey)) || begun.has(t));
 }

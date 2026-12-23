@@ -13,7 +13,7 @@
 import { PLAYED_ON, consoleKey } from '../playedon.js';
 import { MORE_OUT, MORE_TO, isMore } from '../../data/consoles.js';
 import { dayKey } from '../stats.js';
-import { BY_KEY, yearless } from './catalog.js';
+import { catalog, yearless } from './catalog.js';
 import { normalizeTitle } from '../titles.js';
 import { entryOf } from './match.js';
 
@@ -93,7 +93,7 @@ export function splitSystem(title) {
 // Use the series catalog and its hardware windows for same-name releases.
 // An unresolved title stays excluded. Never guess a release from the latest year.
 export function releaseOf(title, year, hardware) {
-  const versions = BY_KEY.get(normalizeTitle(yearless(title)));
+  const versions = catalog().byKey.get(normalizeTitle(yearless(title)));
   if (!versions || versions.length < 2) return null;
   const typed = /\(((?:19|20)\d{2})\)$/.exec(title);
   if (typed) year = Number(typed[1]);
