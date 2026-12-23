@@ -64,7 +64,7 @@ export async function tidyPage(view, stale) {
   const quick = (id, ic, title, why, n, sample, cta = `Review ${n.toLocaleString()}`) => `<div class="item tidy-quick" data-quick="${id}">
       <span class="tidy-ic" aria-hidden="true">${icon(ic)}</span>
       <div class="grow"><div class="ttl">${title} ${pill(n, 'accent')}</div><div class="small muted">${why}</div>${covers(sample)}</div>
-      <button class="btn sm primary" data-quick="${id}">${cta}</button></div>`;
+      <button class="btn sm" data-quick="${id}">${cta}</button></div>`;
   const quicks = [
     c.statuses.count && quick('statuses', 'library', 'Choose game statuses', 'Review suggestions based on recent play, achievements and games with no play recorded.', c.statuses.count, c.statuses.sample),
     ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} recorded, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),

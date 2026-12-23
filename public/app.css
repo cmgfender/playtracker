@@ -276,6 +276,8 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
 .card-h a:hover { color: var(--text); }
 .grid { display: grid; gap: 16px; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* two cards side by side are each as tall as what they hold: a short one isn't stretched into an empty box */
+.grid-2:has(> .card:not(.acct)) { align-items: start; }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-main { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 @media (max-width: 1100px) { .grid-main, .grid-3 { grid-template-columns: minmax(0, 1fr); } }
@@ -292,6 +294,8 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
 .shell > * { min-width: 0; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
 .page-h p { margin: 4px 0 0; color: var(--muted); }
+/* a line you can read back from: about 85 letters, however wide the window */
+.main :is(.page-h p, .card > p, .ins-note, .shelf-h p, .lg-off, .wr > p, p.muted:not(.center, .center *)) { max-width: 72ch; }
 
 /* KPI tiles */
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
@@ -490,6 +494,10 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .lib-grid .lib-platform { margin-top: 4px; }
 .lib-grid .tile .m { flex-wrap: wrap; row-gap: 0; }
 #lib-jump { margin-bottom: 8px; color: var(--accent-ink); }
+/* a button with no box of its own: its words, not its padding, sit on the page's edge */
+.page-back, #lib-jump { margin-left: -11px !important; }
+@media (pointer: coarse) { .page-back, #lib-jump { margin-left: -15px !important; } }
+@media (max-width: 600px) { .page-h > .btn.ghost[data-share] { margin-left: -15px; } }
 #lib-earlier { margin-bottom: 12px; }
 .lib-list .lib-name { font-weight: 600; grid-area: name; }
 .lib-list .cover { grid-area: cover; }
@@ -606,7 +614,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 
 /* bars (top games) */
 .hbar { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; }
-.hbar > :last-child { font-variant-numeric: tabular-nums; }
+/* the hours take the same width in every row, so the bars share one scale and can be compared */
+.hbar > .hb-val { min-width: 3.75rem; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .hbar .cover { width: 34px; border-radius: 6px; }
 .hbar .track { height: 6px; border-radius: 99px; background: var(--bg2); margin-top: 6px; overflow: hidden; }
 .hbar .track i { display: block; height: 100%; border-radius: 99px; }
@@ -984,6 +993,8 @@ select.input.sm { padding-right: 26px; }
 .sg-alt > svg { color: var(--muted); }
 .sg-foot { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; align-items: baseline; }
 .linkbtn { border: 0; background: none; padding: 2px 0; font: inherit; cursor: pointer; }
+.linkbtn.tiny { font-size: 0.75rem; }
+.linkbtn.small { font-size: 0.8125rem; }
 .sg-dialog .sg-body { grid-template-columns: minmax(0, 1fr) minmax(200px, 250px); }
 @media (max-width: 900px) {
   .sg-body, .sg-dialog .sg-body { grid-template-columns: minmax(0, 1fr); }
@@ -1046,7 +1057,7 @@ select.input.sm { padding-right: 26px; }
 .health.h-bad .hdot { background: var(--bad); }
 .health u { text-underline-offset: 2px; }
 .health:hover { border-color: color-mix(in srgb, var(--text) 30%, var(--line)); }
-.attn { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.attn { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .attn-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 button.attn-card { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; background: transparent; border: 0; border-radius: inherit; }
 .attn-card:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
@@ -1272,7 +1283,7 @@ kbd svg { width: 11px; height: 11px; }
 .ach-row .ttl { font-size: 0.875rem; }
 .ach-row .sub { display: block; }
 /* a long game title is cut, never the date after it */
-.ach-row .sub.ach-sub { display: flex; min-width: 0; white-space: nowrap; }
+.ach-row .sub.ach-sub { display: flex; gap: .3em; min-width: 0; white-space: nowrap; }
 .ach-sub .ach-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ach-sub > span:last-child { flex: none; }
 .ach-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
@@ -1460,8 +1471,8 @@ kbd svg { width: 11px; height: 11px; }
 @media (max-width: 600px) { .mrow { grid-template-columns: minmax(70px, 34%) minmax(30px, 1fr) auto; gap: 8px; } }
 
 /* ---------- Year in review ---------- */
-.wr { max-width: 980px; margin: 0 auto; }
-.wr-top { margin: -4px 0 10px -6px; }
+/* as wide as every other page, so its cards line up with the section links above them */
+.wr { max-width: none; }
 .wr-head { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 18px; margin-bottom: 22px; }
 .wr-head .brand-mark.wr-mark { width: 40px; height: 40px; border-radius: 12px; align-self: flex-start; margin-top: 0; }
 .wr-mark svg { width: 26px; height: 26px; }
@@ -1571,6 +1582,8 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 .ms-when > span:first-child { color: var(--text); font-weight: 600; }
 .ms-next-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 18px; }
 .ms-next { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* the bars of a row line up when one name wraps */
+@media (min-width: 601px) { @supports (grid-template-rows: subgrid) { .ms-next-grid > .ms-next { display: grid; grid-row: span 4; grid-template-rows: subgrid; align-items: start; } } }
 .ms-bar { height: 8px; border-radius: 9px; background: var(--bg2); overflow: hidden; }
 .ms-bar i { display: block; height: 100%; border-radius: 9px; background: var(--mc); }
 .ms-latest .item .sub .badge { margin-left: 6px; }
@@ -1580,6 +1593,7 @@ a.mrow.mlink:hover .ml, a.mrow.mlink:focus-visible .ml { color: var(--accent-ink
 .fr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
 /* Insights' findings: told in a sentence or two each */
 .ins-findings { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.card > .ins-findings { gap: 16px 24px; } /* columns of text with no box around each need more room between them */
 .ins-finding { display: flex; flex-direction: column; gap: 6px; }
 .ins-finding p { margin: 0; font-size: 0.9688rem; line-height: 1.5; }
 .ins-finding p b { font-size: 1.08em; }
@@ -1722,6 +1736,15 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .src-ev .evidence { margin-top: 6px; }
 .fix-card { margin-top: 18px; border-style: dashed; background: color-mix(in srgb, var(--panel) 60%, transparent); }
 .fix-card .card-h h2 { display: flex; align-items: center; gap: 8px; }
+/* a list inside a card is rows with a line between them, not a second box; the rows reach a little
+   past the text, so their hover and focus have room */
+.card > :is(.fix-list, .sd-list) { margin-inline: -10px; border: 0; border-radius: var(--radius-sm); background: none; }
+.card > :is(.fix-list, .sd-list) > :is(.fix-item, .sd-row) { padding-inline: 10px; }
+.card > .fr-parts { padding: 10px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.card .kpis.strip { border: 0; border-radius: 0; }
+.card .kpis.strip .kpi:first-child { padding-left: 0; }
+@media (max-width: 700px) { .card .kpis.k4.strip .kpi:nth-child(odd) { padding-left: 0; } }
+.fix-card .card-h h2 { margin-right: auto; }
 .fix-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
 .fix-row .grow { min-width: min(100%, 260px); flex: 1 1 260px; }
 .fix-row .t { font-weight: 600; }
@@ -1762,6 +1785,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .fixes .attn-card:hover { background: var(--bg2); border-color: var(--line); }
 .near { display: flex; flex-direction: column; gap: 14px; }
 .near-r { display: flex; flex-direction: column; gap: 6px; }
+.near-r > .ms-bar { margin-top: auto; } /* side by side, the bars line up under a name of one line or two */
 .near-t { font-weight: 600; font-size: 0.875rem; line-height: 1.3; min-width: 0; }
 .near .ms-bar i { background: var(--accent-ink); }
 .wk7 { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; height: 120px; align-items: end; }
@@ -2432,6 +2456,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .set-panes { min-width: 0; max-width: 820px; }
 .set-pane:not(.on) { display: none; }
 .set-pane > .card-h h2 { font-size: 1.25rem; }
+#pw-f .field { max-width: 400px; } /* a password box isn't wider than a password */
 .set-back { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 4px -6px; padding: 8px 6px; min-height: 44px; background: none; border: 0; color: var(--accent-ink, var(--accent)); font: inherit; font-weight: 600; cursor: pointer; }
 .set-back[hidden] { display: none; }
 html.in-app .set-back { display: none; }
@@ -2595,8 +2620,8 @@ html.in-app .hs-btn { display: none !important; }
   table.tbl.stack thead { display: none; }
   table.tbl.stack tr { display: grid; padding: 10px 0; border-bottom: 1px solid var(--line); }
   table.tbl.stack tr:last-child { border-bottom: 0; }
-  table.tbl.stack td { display: flow-root; padding: 3px 0 3px 7.5em; border: 0; white-space: normal; }
-  table.tbl.stack td::before { content: attr(data-l); float: left; width: 7em; margin-left: -7.5em; color: var(--muted); font-size: 0.75rem; padding-top: 2px; }
+  table.tbl.stack td { display: flow-root; padding: 3px 0 3px 6.5rem; border: 0; white-space: normal; }
+  table.tbl.stack td::before { content: attr(data-l); float: left; width: 6rem; margin-left: -6.5rem; color: var(--muted); font-size: 0.75rem; padding-top: 2px; }
   table.tbl.stack td:empty { display: none; }
   .scroll-x:has(> table.tbl.stack) { overflow-x: visible; }
 }
@@ -3239,6 +3264,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 }
 
 .lr-filter, .lr-log-filter { margin:12px 0 }
+.lr-log-filter + select.input.sm { display:block; width:auto; min-width:180px; margin:0 0 16px }
 .lr-nav ~ .card .hist-how summary { padding:10px 0 0; cursor:pointer }
 .lr-nav ~ .card .hist-how p { margin-bottom:0 }
 .lr-nav ~ .card .hist-row, .lr-nav ~ .card .fx-log { overflow-wrap:anywhere }
@@ -3503,7 +3529,11 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .hist-tool > summary::-webkit-details-marker { display: none; }
 .hist-tool > summary h2::after { content: " ›"; color: var(--muted); }
 .hist-tool[open] > summary { margin-bottom: 14px; }
+.capture-setup > .btn { margin-top: 10px; }
+.capture-setup > h3 { margin: 20px 0 6px; }
+.capture-setup > h3 + ul { margin-top: 0; }
 .hist-q .chip { min-height: 36px; }
+@media (max-width: 600px) { .hist-q > .grow { flex: 0 0 100%; height: 0; } }
 .dup-fine > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
 .dup-fine > summary::-webkit-details-marker { display: none; }
 .dup-fine[open] > summary { margin-bottom: 14px; }

@@ -1,0 +1,114 @@
+// Vestigo web UI, layout: bars that share one scale, one box at a time, and cards as tall as what they hold.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-layout.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, seed, openPage, waitView, skipReason, HOUR } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+const NOW = Date.now();
+const DESKTOP = { width: 1280, height: 900 };
+const PHONE = { width: 390, height: 844 };
+
+let browser; let guard; let S; let gameId;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  await seed(S.ok, NOW);
+  // hours of different lengths on screen: "25h" is narrower than "7h 35m"
+  for (const [title, minutes] of [['Long One', 1500], ['Middle One', 455], ['Short One', 60]]) {
+    const g = await S.ok('/games', { method: 'POST', body: { title, status: 'playing' } });
+    gameId ||= g.id;
+    for (let left = minutes, k = 0; left > 0; left -= 300, k++) {
+      const end = NOW - (k + 1) * 24 * HOUR; const m = Math.min(left, 300);
+      await S.ok('/sessions', { method: 'POST', body: { game_id: g.id, minutes: m, started_at: end - m * 60_000, ended_at: end } });
+    }
+  }
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+async function visit(path, viewport) {
+  const h = await openPage(browser, S.origin, { viewport });
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  await h.settle();
+  return h;
+}
+
+describe('Vestigo web UI: layout', UI, () => {
+  for (const viewport of [DESKTOP, PHONE]) {
+    test(`top games: every bar has the same track, the hours end on one line (${viewport.width}px)`, async () => {
+      const h = await visit('/stats', viewport);
+      const rows = await h.page.locator('#view .hbar').evaluateAll((els) => els.map((e) => ({
+        track: Math.round(e.querySelector('.track').getBoundingClientRect().width),
+        right: getComputedStyle(e.lastElementChild).textAlign })));
+      assert.ok(rows.length >= 3, `rows: ${rows.length}`);
+      assert.equal(new Set(rows.map((r) => r.track)).size, 1, `tracks: ${rows.map((r) => r.track)}`);
+      assert.ok(rows.every((r) => r.right === 'right'));
+      await h.close();
+    });
+
+    test(`game page: lists inside a card have no box of their own (${viewport.width}px)`, async () => {
+      const h = await visit(`/game/${gameId}`, viewport);
+      const boxes = await h.page.locator('#view .card > :is(.fix-list, .sd-list)').evaluateAll((els) => els.map((e) => ({
+        border: getComputedStyle(e).borderTopWidth,
+        out: e.getBoundingClientRect().right > e.parentElement.getBoundingClientRect().right })));
+      assert.ok(boxes.length >= 2, `lists: ${boxes.length}`);
+      assert.ok(boxes.every((b) => b.border === '0px' && !b.out), JSON.stringify(boxes));
+      await h.close();
+    });
+  }
+
+  test('achievements: a short card beside a long one is not stretched', async () => {
+    const h = await visit('/achievements', DESKTOP);
+    const tall = await h.page.evaluate(() => {
+      const grid = document.createElement('div'); grid.className = 'grid grid-2';
+      grid.innerHTML = '<div class="card" style="height:600px"></div><div class="card">short</div>';
+      document.querySelector('#view').append(grid);
+      return grid.lastElementChild.getBoundingClientRect().height;
+    });
+    assert.ok(tall < 120, `short card: ${tall}px`);
+    await h.close();
+  });
+
+  test('trophies: the bars of what is next line up when one name wraps', async () => {
+    const h = await visit('/milestones', DESKTOP);
+    const tops = await h.page.evaluate(() => {
+      const tile = (name) => `<div class="ms-next"><div>${name}</div><div class="ms-bar"></div><div>1 of 2</div></div>`;
+      const grid = document.createElement('div'); grid.className = 'ms-next-grid'; grid.style.width = '480px';
+      grid.innerHTML = tile('Short') + tile('A name long enough to need a second line in its own column');
+      document.querySelector('#view').append(grid);
+      return [...grid.querySelectorAll('.ms-bar')].map((e) => Math.round(e.getBoundingClientRect().top));
+    });
+    assert.equal(tops[0], tops[1]);
+    await h.close();
+  });
+
+  test('phone: the word Back starts on the page edge', async () => {
+    const h = await visit(`/game/${gameId}`, PHONE);
+    const { icon, edge } = await h.page.evaluate(() => ({
+      icon: document.querySelector('#view .page-back svg').getBoundingClientRect().left,
+      edge: document.querySelector('#view .hero').getBoundingClientRect().left }));
+    assert.ok(Math.abs(icon - edge) <= 2, `icon ${icon}, page ${edge}`);
+    await h.close();
+  });
+
+  test('today: with play on record, finding a game is not a second main button', async () => {
+    const h = await visit('/', DESKTOP);
+    const find = h.page.locator('#view .lo-actions [data-action="palette"]');
+    await find.waitFor();
+    assert.equal(await find.evaluate((e) => e.classList.contains('primary')), false);
+    await h.close();
+  });
+
+  test('recent fixes: the type filter stands clear of the list under it', async () => {
+    const h = await visit('/librarian/fixes', PHONE);
+    const gap = await h.page.evaluate(() => {
+      const s = document.querySelector('.lr-log-filter + select').getBoundingClientRect();
+      return document.querySelector('#fix-log').getBoundingClientRect().top - s.bottom;
+    });
+    assert.ok(gap >= 12, `gap: ${gap}px`);
+    await h.close();
+  });
+});
