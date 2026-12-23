@@ -94,6 +94,29 @@ test('a time is given only when it is known', async (t) => {
   assert.equal(new Set(ev.map((e) => e.UID)).size, 5);
 });
 
+test('a time is given only when it is known: the edges', async (t) => {
+  const s = await start(t);
+  const id = await s.game('Alpha');
+  const noon = new Date(); noon.setHours(12, 0, 0, 0); const base = noon.getTime() - 40 * DAY;
+  await s.ok('/api/v1/sessions', { game_id: id, started_at: base, minutes: 60 });
+  const entry = s.db.prepare('SELECT id FROM entries WHERE game_id = ?').get(id).id;
+  const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+  const utc = (ms) => `${new Date(ms).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  const { path } = await s.link();
+  const one = async (o) => {
+    s.db.prepare('DELETE FROM sessions').run();
+    s.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, window_start, window_end, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?, ?, ?)").run(entry, o.minutes ?? 30, o.at ?? null, o.end ?? null, o.from ?? null, o.to ?? null, base);
+    const [e] = events(await s.feed(path));
+    return e && [e.DTSTART ?? e['DTSTART;VALUE=DATE'], e.DTEND ?? e['DTEND;VALUE=DATE'], e.SUMMARY];
+  };
+  const day = (ms, n = 1) => [ymd(ms), ymd(ms + n * DAY)];
+  assert.deepEqual((await one({ minutes: 130, from: base, to: base + 3 * HOUR })).slice(0, 2), [utc(base + 50 * 60_000), utc(base + 3 * HOUR)], '50 minutes to spare: still about then');
+  assert.deepEqual((await one({ minutes: 100, from: base, to: base + 3 * HOUR })).slice(0, 2), day(base), '80 minutes to spare: only the day');
+  assert.deepEqual((await one({ from: base, to: base + 30 * HOUR })).slice(0, 2), day(base + 15 * HOUR), 'the day most of a day and a quarter lies in');
+  for (const o of [{ end: base }, { at: base }, { at: base, end: base }, { to: base }, { from: base }, { from: base, to: base }]) assert.deepEqual((await one(o)).slice(0, 2), day(base), JSON.stringify(o));
+  for (const [minutes, text] of [[60, '1h'], [59, '59m'], [61, '1h 1m'], [120, '2h']]) assert.equal((await one({ minutes, end: base }))[2], `Alpha (${text})`);
+});
+
 test('titles are escaped, long lines folded by bytes, hidden copies, hidden games and old play left out', async (t) => {
   const s = await start(t);
   const title = `Ys; Memories, of \\ Celceta ${'ポケットモンスター🎮'.repeat(8)}`;
