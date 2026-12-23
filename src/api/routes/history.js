@@ -460,6 +460,8 @@ export function register(r, app, ctx) {
       h.mode = 'auto';
     }
     if (b.reset) { if (isPlaythrough(e)) h.manual=null; else delete h.manual; h.mode = 'auto'; }
+    // new dates for all of it: what was taken out of the charts on the old ones is no longer
+    if ('mode' in b || 'first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset) delete h.left_out;
     if (b.acknowledge) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');
