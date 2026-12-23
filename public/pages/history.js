@@ -1,5 +1,5 @@
 import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
-import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
+import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, rerender } from '../app.js';
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
@@ -275,7 +275,7 @@ export async function historyPage(view, stale) {
     }
     if (e.target.closest('#lic-go')) {
       const text = $('#lic-text').value.trim();
-      if (!text) return toast('Paste the licenses table first', { bad: true });
+      if (!text) return fieldProblem($('#lic-text').closest('.field'), $('#lic-text'), 'Paste the licenses table first');
       invalidateSteam();
       const request = revision;
       const account = $('#lic-acc').value;

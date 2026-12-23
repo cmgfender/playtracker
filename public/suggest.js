@@ -145,7 +145,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           </div>
         </div>
       </div>
-      ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}" aria-label="Show ${esc(a.title)}: ${esc(line(a))}">
+      ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}" >
         ${cover(a).replace('<div class="cover', '<div aria-hidden="true" class="cover')}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(line(a))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
       ${foot}`;
     restoreFocus(keep);
@@ -242,7 +242,7 @@ export async function suggestModal() {
 async function manageModal(onChange) {
   let list;
   try { list = await api('/suggest/feedback'); } catch (e) { return fail(e); }
-  const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Suggest ${esc(f.title)} again">Allow again</button></div>`;
+  const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
   modal({
     title: 'Set aside',
     body: list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>',

@@ -1,6 +1,6 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
+  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
   rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
@@ -575,6 +575,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
       let warned = ''; // the play a warning about logging it twice was shown for: saving again means it
       el.querySelector('#log-form').addEventListener('input', () => { warned = ''; el.querySelector('#log-already').hidden = true; el.querySelector('#log-save').textContent = 'Save session'; });
       el.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
+        fieldProblem(el.querySelector('#log-form'));
         const m = Number(b.dataset.quick);
         el.querySelector('[name=h]').value = Math.floor(m / 60);
         el.querySelector('[name=m]').value = m % 60;
@@ -584,15 +585,14 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         const f = el.querySelector('#log-form');
         const minutes = Number(f.h.value || 0) * 60 + Number(f.m.value || 0);
         if (saving) return;
-        if (!picked) return toast('Pick a game first', { bad: true });
-        if (!minutes) return toast('Enter a duration', { bad: true });
+        if (!picked) return fieldProblem(f, el.querySelector('#gp'), 'Pick a game first');
+        if (!minutes) return fieldProblem(f, f.h, 'Enter a duration');
         if (!f.h.validity.valid || !f.m.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
-          return toast('Use whole hours and 0–59 minutes, up to 7 days.', { bad: true });
+          return fieldProblem(f, f.m.validity.valid ? f.h : f.m, 'Use whole hours and 0–59 minutes, up to 7 days.');
         }
         const ended = new Date(f.ended.value).getTime();
         if (!Number.isFinite(ended) || ended > Date.now() + 60000) {
-          f.ended.focus();
-          return toast('Choose when the session ended, up to now.', { bad: true });
+          return fieldProblem(f, f.ended, 'Choose when the session ended, up to now.');
         }
         const b = ev.currentTarget;
         saving = true;

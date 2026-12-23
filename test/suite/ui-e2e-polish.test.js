@@ -6,7 +6,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, modalReady, toLogForm, invariantViolations, skipReason,
+  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, fieldError, modalReady, toLogForm, invariantViolations, skipReason,
 } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
@@ -245,7 +245,7 @@ describe('Vestigo web UI, polish', UI, () => {
       await m.locator('[name=title]').fill('   ');
       await m.locator('[name=cover_url]').fill('https://cdn.example.invalid/ori.jpg');
       await page.locator('#ge-save').click();
-      await toast(page, 'Enter a title');
+      await fieldError(page, 'title', 'Enter a title');
       assert.equal(await m.count(), 1, 'the dialog is still open');
       assert.equal(await m.locator('[name=cover_url]').inputValue(), 'https://cdn.example.invalid/ori.jpg', 'the cover URL typed is still there');
       assert.equal((await S.ok(`/games/${D.ids.ori}`)).title, 'Ori and the Will of the Wisps', 'nothing was saved');
@@ -366,7 +366,7 @@ describe('Vestigo web UI, polish on a one-game library', UI, () => {
       await page.locator('#lib-add').click();
       await modalReady(page);
       await page.locator('#ag-save').click();
-      await toast(page, 'Enter a title');
+      await fieldError(page, 'title', 'Enter a title');
       assert.equal(await page.locator('.modal').count(), 1, 'the dialog is still open');
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'title', 'focus is in the title field');
       await page.locator('.modal [name=title]').fill('Twice Pressed');

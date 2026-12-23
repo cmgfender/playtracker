@@ -1,5 +1,6 @@
 // Harness for test/suite/ui-e2e.test.js: in-process app, external-network guard, Playwright
 // pages that record page errors / console errors / failed requests, and small polling helpers.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -262,6 +263,15 @@ export async function toast(page, text, timeout = 5000) {
   await markToasts(page);
   return t;
 }
+/** An error said under its field (id or name): the field has focus and names the error to a screen reader. */
+export async function fieldError(page, field, text) {
+  await page.locator('.field-bad', { hasText: text }).waitFor();
+  assert.deepEqual(await page.evaluate(() => {
+    const el = document.activeElement;
+    return { field: [el.id, el.getAttribute('name')], invalid: el.getAttribute('aria-invalid'), says: document.getElementById((el.getAttribute('aria-describedby') || '').split(' ')[0])?.textContent };
+  }).then((x) => ({ ...x, field: x.field.includes(field) })), { field: true, invalid: 'true', says: text });
+}
+
 /**
  * Wait until the newest dialog has taken its initial focus. The app focuses the first field ~50 ms
  * after a dialog opens; typing before that lets the late focus move keystrokes into another field.

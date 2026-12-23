@@ -726,12 +726,20 @@ export const fail = (e) => toast(e?.message || String(e), { bad: true });
  */
 export function fieldProblem(form, field, text) {
   form.querySelectorAll('.field-bad').forEach((el) => el.remove());
-  form.querySelectorAll('[data-field-bad]').forEach((el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); delete el.dataset.fieldBad; });
+  form.querySelectorAll('[data-field-bad]').forEach((el) => {
+    el.removeAttribute('aria-invalid');
+    // (back to the hint it had before, if it had one)
+    if (el.dataset.fieldBad) el.setAttribute('aria-describedby', el.dataset.fieldBad); else el.removeAttribute('aria-describedby');
+    delete el.dataset.fieldBad;
+  });
   if (!field) return;
-  field.insertAdjacentHTML('afterend', `<div class="field-bad" role="alert" id="field-bad">${esc(text)}</div>`);
-  field.dataset.fieldBad = '';
+  // (fields side by side, hours and minutes: under the pair, not between them)
+  (field.closest('.field > .row') || field).insertAdjacentHTML('afterend', `<div class="field-bad" role="alert" id="field-bad">${esc(text)}</div>`);
+  const hint = field.getAttribute('aria-describedby') || '';
+  field.dataset.fieldBad = hint;
   field.setAttribute('aria-invalid', 'true');
-  field.setAttribute('aria-describedby', 'field-bad');
+  field.setAttribute('aria-describedby', `field-bad${hint ? ` ${hint}` : ''}`);
+  form.addEventListener('input', () => fieldProblem(form), { once: true }); // gone as soon as it is being put right
   field.focus({ preventScroll: true });
   field.closest('.field')?.querySelector('.field-bad').scrollIntoView({ block: 'center' });
 }
@@ -1422,7 +1430,7 @@ export async function route({ focus = false } = {}) {
 
 /** The one "not found" page: an unknown address, and a game or item that isn't there. */
 function notFoundState(why) {
-  return `<div class="empty" id="not-found"><div class="em-ic">${icon('info')}</div><h2>Not found</h2><p>${esc(why)}</p><a class="btn" href="/" data-link>Go home</a></div>`;
+  return `<div class="empty" id="not-found"><div class="em-ic">${icon('info')}</div><h1>Not found</h1><p>${esc(why)}</p><a class="btn" href="/" data-link>Go home</a></div>`;
 }
 
 // ---------- stacked tables (P15): on a phone a table.stack shows each row as a block, each cell under its column's name ----------
@@ -1511,17 +1519,67 @@ function afterRender(view) {
   paintSync(view);
   requestAnimationFrame(() => scrollFocus(view));
 }
-// a box that scrolls sideways (code on the API page, a wide table) can take keyboard focus while it is
+// a box that scrolls sideways (code on the API page, a wide table; the console output, up and down) can take keyboard focus while it is
 // wider than the screen, so the arrow keys scroll it; one that fits is no extra Tab stop
 function scrollFocus(root) {
-  for (const el of root.querySelectorAll('pre.code, .scroll-x')) {
-    const over = el.scrollWidth > el.clientWidth + 1;
+  for (const el of root.querySelectorAll('pre.code, .scroll-x, .console')) {
+    const over = el.scrollWidth > el.clientWidth + 1 || (el.matches('.console') && el.scrollHeight > el.clientHeight + 1);
     if (over && !el.hasAttribute('tabindex')) { el.tabIndex = 0; el.dataset.scrollFocus = ''; }
     else if (!over && 'scrollFocus' in el.dataset) { el.removeAttribute('tabindex'); delete el.dataset.scrollFocus; }
   }
 }
 let scrollFocusT = null;
 addEventListener('resize', () => { clearTimeout(scrollFocusT); scrollFocusT = setTimeout(() => { const v = $('#view'); if (v) scrollFocus(v); }, 200); });
+
+/**
+ * Focus is never dropped. A button that redraws its own list, or takes its own row away, is gone after
+ * it is pressed and the browser puts focus on <body>: a keyboard or screen reader then starts again from
+ * the top of the page. It goes to the same control in the redrawn page, else to the row now in its place,
+ * else to the heading of the part it was in. Code that moves focus itself comes first: this only acts on <body>.
+ */
+let held = null;
+let keepT = null;
+const usable = (el) => !!el?.isConnected && visible(el) && !el.closest('[inert]');
+const HEADINGS = 'h1, h2, h3';
+document.addEventListener('focusin', (e) => {
+  const el = e.target instanceof Element && e.target.closest('#view, .timer-bar') ? e.target : null;
+  if (!el || el.matches('main, h1, h2, h3')) { held = null; return; }
+  const trail = [];
+  for (let x = el; x.id !== 'view' && x.parentElement; x = x.parentElement) trail.push([x.parentElement, [...x.parentElement.children].indexOf(x)]);
+  held = { el, key: focusKey(el), trail, path: location.pathname };
+});
+// (focus let go of on purpose stays let go: a click beside everything, or the page putting a phone's keyboard away)
+// (asked once the code that did it is through: Chrome says focusout too for a control about to be taken away)
+document.addEventListener('focusout', (e) => {
+  if (!e.relatedTarget) queueMicrotask(() => { if (held?.el === e.target && usable(held.el) && !held.el.disabled && document.activeElement !== held.el) held = null; });
+});
+document.addEventListener('pointerdown', (e) => { if (held && !held.el.contains(e.target)) held = null; }, true);
+function keepFocus(waited = false) {
+  const at = document.activeElement;
+  if (!held || (at && at !== document.body) || $('.overlay:not(.closing)') || location.pathname !== held.path) return;
+  const view = $('#view');
+  if (!view || view.hidden || view.hasAttribute('aria-busy')) return;
+  // a button that is off while it works gets focus back when it is on again; one that stays off (its row is done) is as good as gone
+  if (usable(held.el) && !held.el.disabled) { held.el.focus({ preventScroll: true }); return; }
+  if (usable(held.el) && !waited) { clearTimeout(keepT); keepT = setTimeout(keepFocus, 1500, true); return; }
+  const { sel, text } = held.key || {};
+  const same = sel && [...view.querySelectorAll(sel)].find((x) => usable(x) && !x.disabled && (text === undefined || x.textContent.trim() === text));
+  if (same) { same.focus({ preventScroll: true }); return; }
+  // (a button or a link: a text field would bring up a phone's keyboard)
+  const trail = held.trail.filter(([x]) => usable(x) && view.contains(x) && x !== view);
+  const press = (x) => x.matches('a[href], button:not([disabled])') && usable(x);
+  for (const [box, i] of trail) {
+    const near = [box.children[i], box.children[i + 1], box.children[i - 1]].flatMap((x) => (x ? [x, ...x.querySelectorAll('a[href], button')] : [])).find(press);
+    if (near) { near.focus({ preventScroll: true }); return; }
+  }
+  let head = null;
+  for (let x = trail[0]?.[0]; x && x !== view && !head; x = x.parentElement) head = [...x.querySelectorAll(HEADINGS)].find(usable);
+  head ||= view.querySelector('h1') || view;
+  if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
+  head.focus({ preventScroll: true });
+}
+const keepSoon = () => { if (held) { clearTimeout(keepT); keepT = setTimeout(keepFocus, 120); } };
+new MutationObserver(keepSoon).observe($('#app'), { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'aria-busy'] });
 
 /** Where focus is in the page, as a selector that finds the same control in a re-rendered page. */
 function focusKey(el) {
@@ -1568,13 +1626,14 @@ function render() {
     $('#app').inert = false;
     document.documentElement.style.overflow = '';
     setTitle('Sign in');
-    $('#app').innerHTML = `<div class="login"><form class="card stack" id="login-form">
-      <div class="login-head">${brand({ stacked: true, link: false })}${state.sessionEnded
+    $('#app').innerHTML = `<main class="login"><form class="card stack" id="login-form">
+      <h1 class="vh">Sign in to ${BRAND.name}</h1><div class="login-head">${brand({ stacked: true, link: false })}${state.sessionEnded
         ? '<p class="tagline" id="session-ended">Your session ended. Sign in again.</p>' : tagline()}</div>
       <div class="field"><label for="login-password">Password</label><input class="input" id="login-password" type="password" name="password" autocomplete="current-password" aria-describedby="${state.sessionEnded ? 'session-ended ' : ''}login-error" required autofocus>
         <div id="login-error" role="alert"></div></div>
-      <button class="btn primary" style="width:100%">Sign in</button></form></div>`;
+      <button class="btn primary" style="width:100%">Sign in</button></form></main>`;
     linkLabels($('#app'));
+    $('#login-password').focus(); // (autofocus works once per page load: not after a session that ended)
     $('#login-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.currentTarget;
@@ -1582,12 +1641,15 @@ function render() {
       if (submit.disabled) return;
       const error = form.querySelector('#login-error');
       error.textContent = '';
+      form.password.removeAttribute('aria-invalid');
       submit.disabled = true;
       try {
         await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
       } catch (err) {
         error.textContent = err.message || 'Could not sign in. Try again.';
         submit.disabled = false;
+        form.password.setAttribute('aria-invalid', 'true');
+        form.password.focus();
         return;
       }
       state.needLogin = false;
