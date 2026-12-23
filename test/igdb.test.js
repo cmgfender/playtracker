@@ -592,6 +592,37 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
     assert.deepEqual(shortSearches('Castlevania LoS'), ['Castlevania']);
     assert.deepEqual(shortSearches('COD: Black Ops II'), ['COD: Black Ops', 'Black Ops II']);
     assert.deepEqual(shortSearches('Enslaved'), []);
+    assert.deepEqual(shortSearches('Halo HD'), ['Halo'], 'four letters are enough to search for, two are not');
+  });
+
+  // Where each rule begins and ends. With one number or comparison of the rules changed at a time,
+  // 44 of 117 changes went unnoticed by the cases above.
+  test('where the rules for a short name begin and end', () => {
+    for (const [title, name, how] of [
+      // a word written with a full stop is two letters or more
+      ['Marvel Ul. Alliance 2', 'Marvel: Ultimate Alliance 2', 'whole'], ['Marvel U. Alliance 2', 'Marvel: Ultimate Alliance 2', null],
+      // initials are two to six capitals, and their number is the name's
+      ['ABCDEF Game', 'Alpha Beta Charlie Delta Echo Foxtrot Game', 'whole'], ['ABCDEFG Game', 'Alpha Beta Charlie Delta Echo Foxtrot Golf Game', null],
+      ['DR3: CASE ZERO', 'Dead Rising 2: Case Zero', null], ['DR2: CASE ZERO', 'Dead Rising: Case Zero', null],
+      ['Castlevania XoS', 'Castlevania: Lords of Shadow', null], ['', 'Enslaved', null], ['Enslaved', '', null], ['...', '...', null],
+      // one whole word of three letters or more must stand for itself
+      ['Saw II', 'Saw 2', 'whole'], ['It II', 'It 2', null],
+      // part of a name takes five letters; the series a name opens with can be left off from its first word on
+      ['Braid', 'Braid: The Game', 'part'], ['Halo', 'Halo: Combat Evolved', null], ['Reach', 'Halo: Reach', 'part'],
+      ['Rainbow Six Vegas', "Tom Clancy's Rainbow Six Vegas", 'part'],
+    ]) assert.equal(shortFor(title, name), how, `${title} for ${name}`);
+    // up to 12 words in a title and 24 in a name
+    const words = (n, w = 'word') => Array.from({ length: n }, (_, i) => `${w}${String.fromCharCode(97 + i)}`).join(' ');
+    assert.deepEqual([shortFor(words(12), words(12)), shortFor(words(13), words(13))], ['whole', null]);
+    assert.deepEqual([shortFor(words(3), `${words(3)}: ${words(21, 'more')}`), shortFor(words(3), `${words(3)}: ${words(22, 'more')}`)], ['part', null]);
+    // words run together: one word of ten letters or more
+    assert.deepEqual([unrun('DeadRising'), unrun('MaxPayne3')], ['Dead Rising', 'MaxPayne3']);
+    // a look-alike letter or two among four Latin letters each, no more
+    assert.deepEqual(withoutLabels('Epi\u0441s'), ['Epics']);
+    assert.deepEqual(withoutLabels('Epi\u0441'), []);
+    assert.deepEqual(withoutLabels('R\u0430ji Epi\u0441 Game'), ['Raji Epic Game']);
+    assert.deepEqual(withoutLabels('R\u0430ji Epi\u0441 G'), []);
+    assert.deepEqual(withoutLabels('R\u0430ji \u0410n Epi\u0441 Ancient Game'), []);
   });
 
   test('the only Xbox 360 main game the short name can be: the whole name before a part of one, and none when two fit', () => {
@@ -606,6 +637,23 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
     assert.equal(matchShort('For Honor', BURIED), null, 'not an Xbox 360 game');
     // two records of one game (an edition IGDB lists apart) are one game
     assert.equal(matchShort('Enslaved', [...BURIED, g(60, 'Enslaved: Odyssey to the West', [X360], { total_rating_count: 500 })]).id, 60);
+    // ... the one more people rated, whichever comes first, by either count IGDB gives
+    const twice = [g(1, 'Alpha Protocol', [X360]), g(2, 'Alpha Protocol', [X360], { total_rating_count: 50 })];
+    assert.deepEqual([matchShort('Alpha Protocol', twice).id, matchShort('Alpha Protocol', [...twice].reverse()).id], [2, 2]);
+    const counted = [g(1, 'Alpha Protocol', [X360], { rating_count: 9 }), g(2, 'Alpha Protocol', [X360], { rating_count: 3 })];
+    assert.deepEqual([matchShort('Alpha Protocol', counted).id, matchShort('Alpha Protocol', [...counted].reverse()).id], [1, 1]);
+    // two games the whole name fits are no match, also when a third fits in part
+    const los = [g(4, 'Castlevania: Lords of Shadow', [X360]), g(70, 'Castlevania: Lament of Sorrow', [X360])];
+    assert.equal(matchShort('Castlevania LoS', los), null);
+    assert.equal(matchShort('Castlevania LoS', [...los, g(5, 'Castlevania: Lords of Shadow - Mirror of Fate HD', [X360])]), null);
+    assert.equal(matchShort('Castlevania LoS', [los[0], g(5, 'Castlevania: Lords of Shadow - Mirror of Fate HD', [X360])]).id, 4, 'the whole name before a part of one');
+    // a name IGDB also lists the game under counts as its name: whole there beats part elsewhere
+    assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [X360], { alternative_names: [{ name: 'Enslaved' }] }), g(71, 'Enslaved: Another Game', [X360])]).id, 6);
+    assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [X360]), g(71, 'Enslaved: Another Game', [X360])]), null);
+    // the Xbox 360 however IGDB writes a platform: its id, bare or in a record, its name, its short name
+    for (const platform of [12, { id: 12 }, { name: 'Xbox 360' }, { abbreviation: 'X360' }]) assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [platform])])?.id, 6, JSON.stringify(platform));
+    for (const platform of [49, { id: 49 }, { name: 'Xbox One' }, { abbreviation: 'XONE' }]) assert.equal(matchShort('Enslaved', [g(6, 'Enslaved: Odyssey to the West', [platform])]), null, JSON.stringify(platform));
+    assert.equal(matchShort('Enslaved', [{ ...g(6, 'Enslaved: Odyssey to the West', [X360]), id: 0 }]), null);
   });
 
   describe('in a library', () => {
@@ -672,6 +720,22 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
       app.db.prepare('UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL').run();
       const again = await igdb.run();
       assert.deepEqual([again.refreshed, again.dropped ?? 0], [11, 0]);
+    });
+
+    test('a short name is searched for again in the order its searches are given, from the first, until one game fits', async () => {
+      const asked = [];
+      const real = igdb.searchMain;
+      // (an IGDB whose search knows only whole names: the game comes back for "Marvel Alliance 2" alone)
+      igdb.searchMain = async (text) => { asked.push(text); return text === 'Marvel Alliance 2' ? [g(80, 'Marvel: Ultimate Alliance 2', [X360])] : []; };
+      try {
+        const found = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: 'xbox', x360: true });
+        assert.equal(found.match?.id, 80);
+        assert.deepEqual(asked.slice(-1), ['Marvel Alliance 2'], 'and no search after the one that found it');
+        asked.length = 0;
+        const none = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: 'xbox', x360: false });
+        assert.equal(none.match, null, 'not an Xbox 360 title: its name is not read as a short one');
+        assert.ok(!asked.includes('Marvel Alliance 2'), asked.join(' | '));
+      } finally { igdb.searchMain = real; }
     });
   });
 });
