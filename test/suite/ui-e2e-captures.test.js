@@ -228,6 +228,21 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await linked.done();
   });
 
+  test('a hidden game\'s captures say where they are from and are not counted for review', async () => {
+    const hide = (hidden) => fetch(`${origin}/api/v1/games/${ids.Celeste}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hidden }) });
+    assert.equal((await hide(true)).status, 200);
+    try {
+      const { page, errors, done } = await open('/captures');
+      await page.waitForSelector('.capture-grid article');
+      assert.match(await page.locator('[data-count]').innerText(), /^7 total · \d games? · 2 to review$/);
+      assert.equal(await page.locator('.capture-grid article', { hasText: 'From a hidden game' }).count(), 1);
+      await page.locator('[data-filter="review"]').click();
+      assert.equal(await page.locator('.capture-grid article', { hasText: 'From a hidden game' }).count(), 0);
+      assert.deepEqual(errors, []);
+      await done();
+    } finally { await hide(false); }
+  });
+
   test('file and game names are shown as text, whatever they hold', async () => {
     const { page, errors, done } = await open('/captures');
     await page.waitForSelector('.capture-grid article');

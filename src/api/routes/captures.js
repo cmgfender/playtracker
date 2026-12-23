@@ -225,12 +225,16 @@ export function registerCaptures(router,app) {
     const valid=new Map(catalog.games.map(g=>[g.id,g]));
     const holders=new Map(); // copy -> the games that hold it
     for (const g of catalog.games) for (const copy of g.copies) holders.set(copy,[...holders.get(copy) || [],g]);
+    // A capture named for a game hidden from the library is not asked about: it is that game's, and
+    // the game is not offered anywhere. Its tile says so; it can still be given to another game.
+    const ofHidden=app.db.prepare('SELECT 1 FROM games WHERE hidden=1 LIMIT 1').get() ? captureMatcher(captureCatalog(app.db,{hidden:true})) : null;
     const items=[];
     for (const f of files.values()) {
       const prediction=match(f.relative,f.mtime);
       const choice=choiceFor(f,saved), game=choice?.game ? chosenGame(choice,valid,holders) : null;
       const assigned=choice ? game?.id ?? null : prediction.automatic;
-      items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,...prediction});
+      const hidden=!choice && assigned==null && ofHidden?.(f.relative,f.mtime).automatic!=null;
+      items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,hidden,...prediction});
     }
     items.sort((a,b)=>b.time-a.time || a.name.localeCompare(b.name));
     return {items,partial,skipped,unsupported,catalog};
