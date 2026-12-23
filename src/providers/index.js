@@ -2,6 +2,17 @@ import { steam } from './steam.js';
 import { xbox } from './xbox.js';
 import { psn } from './psn.js';
 import { nintendo } from './nintendo.js';
+import { retroachievements } from './retroachievements.js';
+import { romm } from './romm.js';
+import { gamevault } from './gamevault.js';
+import { lichess } from './lichess.js';
+import { guildwars2 } from './guildwars2.js';
+import { questarr } from './questarr.js';
+import { chesscom } from './chesscom.js';
+import { activitywatch } from './activitywatch.js';
+import { gamescrobbler } from './gamescrobbler.js';
+import { tetrio } from './tetrio.js';
+import { drop } from './drop.js';
 import { modelFor } from '../services/model.js';
 
 // 'custom' accounts have no remote API: playtime is pushed to
@@ -46,7 +57,7 @@ const custom = {
 };
 
 // (looked up by names a request sends: nothing but these)
-export const providers = { __proto__: null, steam, xbox, psn, nintendo, custom };
+export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, gamevault, lichess, guildwars2, questarr, chesscom, activitywatch, gamescrobbler, tetrio, drop, custom };
 
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null) {

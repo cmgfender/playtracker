@@ -22,6 +22,7 @@ import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
+import { placeExact } from './sync/exact.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -63,6 +64,7 @@ const ACH_PACE = {
   steam: { played: 25, backfill: 150, calls: 400, every: 5000, stale: 5 },
   psn: { played: 10, backfill: 40, calls: 120, every: 15 * MIN, stale: 3 },
   xbox: { played: 5, backfill: 40, calls: 45, hourlyShare: 0.25, stale: 2 },
+  retroachievements: { played: 25, backfill: 100, calls: 150, every: MIN, stale: 5 },
 };
 
 /** Apply the keys that changed between `before` and `after` to the current stored state. */
@@ -252,7 +254,12 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices, extId);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta, extId);
+      if (it.sessions) {
+        if (copy) history(entry, adopt(entry, copy, playtime).rest, it);
+        placeExact(env, getEntry.get(account.id, extId), it, { first: true, joined: !!copy });
+        continue;
+      }
       if (copy) {
         const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap, extId });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -309,6 +316,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     }
 
     seen.push(entry.id);
+    if (it.sessions) { placeExact(env, entry, it, { metaJson }); continue; }
     // totals of presence-tracked titles (no platform playtime) are ours: a report fetched before a
     // presence session was recorded must never take it away
     const unmetered = !!account.state?.unmetered?.[extId];
@@ -765,7 +773,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -887,6 +895,9 @@ export class SyncService {
       leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
+      // is this game in another of your accounts that reads it from where it was played?
+      elsewhere: (title) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
+        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop') LIMIT 1`).get(normalizeTitle(title), account.id)),
       onSteam: (title, gameId) => {
         if (!live()) return false;
         steamTitles ??= steamLaunches(this.db);
@@ -1110,7 +1121,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }

@@ -3,7 +3,7 @@
 // turns a title's new minutes into sessions, and finishRun does what needs every title read first.
 import { providers } from '../../providers/index.js';
 import { normalizeTitle, importedAccount } from '../titles.js';
-import { familyOf, markSamePlay, NO_PLATFORM, beyondRounding } from '../platforms.js';
+import { copyFamily, MANY_CONSOLES, familyOf, markSamePlay, NO_PLATFORM, beyondRounding } from '../platforms.js';
 import { flushRollups } from '../rollup.js';
 import { reinferMany, mergeEvidence } from '../inference.js';
 import { modelFor } from '../model.js';
@@ -60,18 +60,20 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // (a copy TrueAchievements made says which console generation it was played on: an Xbox 360
   // copy is never taken by the One / Series build of the title, nor the other way round)
   const genOf = (devices) => (!Array.isArray(devices) || !devices.length ? null : devices.includes('Xbox360') ? (devices.some((d) => d !== 'Xbox360') ? null : '360') : 'modern');
-  const importedCopy = (title, playtime = 0, devices = null, extId = null) => {
+  const importedCopy = (title, playtime = 0, meta = null, extId = null) => {
+    const devices = meta?.devices;
     if (!importedCopies) {
       importedCopies = new Map();
       const names = new Set();
       // the account's platform family: a PS4 or PS5 row is the PSN account's, a Switch row the
       // Nintendo account's, an Xbox 360 row the Xbox account's
-      const fam = familyOf(account.platform);
+      // (an account for many consoles, such as RetroAchievements: its copies are matched by console below)
+      const fam = MANY_CONSOLES.has(account.platform) ? null : familyOf(account.platform);
       for (const e of db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%'").all()) {
         // (a row that named no platform is a copy of any: taken only when its hours fit, as an
         // import made after the sync would join it - the order they arrive in changes nothing)
         const generic = NO_PLATFORM.has(String(e.platform || '').toLowerCase());
-        if (!generic && familyOf(e.platform) !== fam) continue;
+        if (!generic && fam && familyOf(e.platform) !== fam) continue;
         if (safeJson(e.hist, {})?.separate_play === true) continue;
         // (Vestigo's own export also says which of the platform's titles the copy is)
         const source = safeJson(e.hist, {})?.source;
@@ -97,9 +99,10 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
       takers.set(key, null);
       return copies.splice(copies.indexOf(named), 1)[0].e;
     }
+    const own = MANY_CONSOLES.has(account.platform) ? copyFamily(account.platform, meta) : null;
     const gen = genOf(devices);
     // (on Xbox each build has an id and minutes of its own: another build's copy is never this one's)
-    const rank = (c) => (c.titles.length && (takers.has(key) || c.titles.some((id) => reading.has(id))) ? Infinity : c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
+    const rank = (c) => (own && !c.generic && familyOf(c.e.platform) !== own ? Infinity : c.titles.length && (takers.has(key) || c.titles.some((id) => reading.has(id))) ? Infinity : c.id && c.id !== extId && account.platform === 'xbox' ? Infinity : c.gen && gen && c.gen !== gen ? Infinity : c.generic ? (!c.acc && c.e.playtime_min <= playtime * 1.05 + 60 ? 3 : Infinity)
       : c.acc && c.acc === me ? 0 : !c.acc ? 1 : renamed ? 2 : Infinity);
     const order = (c) => rank(c) - (c.id && c.id === extId ? 0.5 : 0);
     let best = -1;

@@ -2,20 +2,20 @@
 
 None of the platforms expose a play-session history. They only report **lifetime totals** plus a few timestamps. Vestigo gets as much out of each API as it can. The table below shows which signals each platform provides and what Vestigo does with them.
 
-| Signal | Steam | PlayStation | Xbox (OpenXBL) | Nintendo | Custom / API push | Used for |
-|---|---|---|---|---|---|---|
-| Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ | Deltas between syncs → sessions |
-| Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | optional | Pins the end of a session; upper bound for history |
-| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | optional | Lower bound for history (high confidence) |
-| Launch count | ❌ | ✅ `playCount` | ❌ | days played only | optional | Splits one sync's delta into *n* sessions; shapes history |
-| Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
-| Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | optional | Tags each session with the device it was played on; flags offline play |
-| Live "currently playing" | ✅ `GetPlayerSummaries.gameid` | ✅ `basicPresences` | ✅ `/presence` | ❌ | ✅ `POST /accounts/:id/presence` | Exact session start/end; triggers a sync when you stop playing |
-| Activity timestamps | ✅ achievement unlock times; purchase dates via the pasted licenses page | ✅ trophy earned times (plus first/last played) | ✅ achievement unlock times; screenshot / clip dates | — | — | Dates pre-tracking history |
-| Achievements / trophies | ✅ names, icons, hidden flag, rarity | ✅ names, icons, grade, rarity, DLC groups | ✅ names, icons, gamerscore, rarity (modern + Xbox 360) | ❌ | — | Kept per game, attached to sessions by time, achievement stats |
-| Release date | ✅ store `appdetails` | — | — | — | — | History can't start before release |
-| Account creation date | ✅ `timecreated` | — | — | — | — | History can't start before the account existed |
-| Date added / purchased | ❌ | ❌ | ❌ | ❌ | ✅ `date_added` (CSV/JSON) | Lower bound for history |
+| Signal | Steam | PlayStation | Xbox (OpenXBL) | Nintendo | RetroAchievements | RomM | GameVault | Custom / API push | Used for |
+|---|---|---|---|---|---|---|---|---|---|
+| Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ `UserTotalPlaytime` (1 request per game played) | the sum of its sessions | ✅ `minutes_played` | ✅ | Deltas between syncs → sessions |
+| Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | ✅ `LastPlayed` | ✅ end of the latest session | ✅ `last_played_at` | optional | Pins the end of a session; upper bound for history |
+| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
+| Launch count | ❌ | ✅ `playCount` | ❌ | days played only | ❌ | ❌ | ❌ | optional | Splits one sync's delta into *n* sessions; shapes history |
+| Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | ❌ | ❌ | ❌ | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
+| Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | console of each game | console of each game | ❌ | optional | Tags each session with the device it was played on; flags offline play |
+| Live "currently playing" | ✅ `GetPlayerSummaries.gameid` | ✅ `basicPresences` | ✅ `/presence` | ❌ | ✅ `GetUserSummary` | ✅ `/api/activity` | ❌ | ✅ `POST /accounts/:id/presence` | Exact session start/end; triggers a sync when you stop playing |
+| Activity timestamps | ✅ achievement unlock times; purchase dates via the pasted licenses page | ✅ trophy earned times (plus first/last played) | ✅ achievement unlock times; screenshot / clip dates | — | ✅ achievement unlock times | ✅ every session, start and end | ❌ | — | Dates pre-tracking history |
+| Achievements / trophies | ✅ names, icons, hidden flag, rarity | ✅ names, icons, grade, rarity, DLC groups | ✅ names, icons, gamerscore, rarity (modern + Xbox 360) | ❌ | ✅ names, icons, rarity | ❌ | ❌ | — | Kept per game, attached to sessions by time, achievement stats |
+| Release date | ✅ store `appdetails` | — | — | — | — | — | ❌ | — | History can't start before release |
+| Account creation date | ✅ `timecreated` | — | — | — | ✅ `MemberSince` | — | ❌ | — | History can't start before the account existed |
+| Date added / purchased | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ `date_added` (CSV/JSON) | Lower bound for history |
 
 ## Steam (official Web API)
 
@@ -136,6 +136,164 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 - Titles you hid from play history in the app aren't listed.
 - Imported rows for Switch (CSV, JSON, GameTrack) join the synced Nintendo game of the same title instead of making a second copy.
 
+## RetroAchievements (official web API)
+
+**Calls per sync:** 1 request per 50 games you have played (`API_GetUserRecentlyPlayedGames`), then 1 per game played since the last sync (`API_GetGameInfoAndUserProgress`), which gives the time played in seconds.
+
+- **First import:** the time of every game is read one by one, 100 games a sync (30 on the iPhone), with the next sync two minutes later until all are read. Games read later still count as history.
+- **Profile:** 1 call to `API_GetUserProfile` a week, for the day you joined. History can't start before it.
+- **Settling:** a game last played within 2 hours of a read is read once more by the next sync, because the site can add the last minutes after it moves the last played time.
+
+**Presence:** `API_GetUserSummary` every 3 minutes. An emulator reports every 2 minutes while a game runs, so a report under 5 minutes old means you are playing. A sync runs 10 minutes after you stop.
+
+**Consoles:** each game carries its console, so an SNES game counts as SNES play in Legends, and an SNES row of an imported file is the same copy, not a second one.
+
+**Titles:** "Legend of Zelda, The" becomes "The Legend of Zelda", a bonus set joins the game it belongs to, and "~Hack~ Name" becomes "Name (Hack)".
+
+**Limits:** the API documents none. Vestigo keeps to 1,000 requests an hour and spaces them 300 ms apart.
+
+**Limitations:**
+- **Only play in an emulator signed in to RetroAchievements**, in a game the site knows.
+- **Older time is the site's estimate:** play from before it kept sessions is worked out from your unlocks.
+- **RetroArch started from Steam** is counted by Steam too, as the game "RetroArch". Exclude that game to count the time once.
+- **Points** are not shown, because Vestigo adds points up as Xbox gamerscore.
+
+## RomM (your own server)
+
+**Calls per sync:** `GET /api/users/me`, 1 per 1,000 play sessions (`GET /api/play-sessions`), then 1 per game with a new session (`GET /api/roms/{id}/simple`) for its name, console and cover.
+
+- **Sessions, not totals:** RomM keeps the start, end and time played of each session, so nothing is estimated. Every session is written once, at its real times, and a game's total is their sum. Paused time is left out.
+- **Late uploads:** a device that was offline sends its sessions later. They are found by their id and dated when they were played.
+- **Nothing twice:** a session that overlaps one another copy of the game already has is left out.
+- **Your changes stay:** a session you edit or delete in Vestigo is not written again.
+- **A server set up again** starts its ids over. Its games become copies of their own, and a session already read is not repeated.
+- **Consoles:** each game carries its console, as with RetroAchievements.
+
+**Presence:** `GET /api/activity` every 2 minutes, your own play only. A sync runs 1 minute after you stop.
+
+**Token:** a client API token with `me.read`, `roms.read`, `roms.user.read` and `devices.read`. Vestigo only reads.
+
+**Limitations:**
+- **Only play RomM was told about:** its web player, and apps or devices that send it play sessions.
+- **RetroAchievements** can count the same play. Exclude one of the two copies on the game page.
+- A session deleted in RomM after a sync stays in Vestigo.
+
+## GameVault (your own server)
+
+**Calls per sync:** sign in (`GET /api/auth/basic/login`), `GET /api/users/me`, 1 per 500 games you have played (`GET /api/progresses`), sign out (`POST /api/auth/revoke`).
+
+- **Counting:** the GameVault app adds a minute to a game's total for every minute it runs, so a check during play counts what was played so far.
+- **Sign-in:** your username and password there. Each check signs in and out again, so no sessions pile up on your server. Vestigo only reads.
+- **A server set up again** starts its ids over. Its games become copies of their own.
+
+**Limitations:**
+- **Only play started from the GameVault app.**
+- **No live status:** sessions are timed from your syncs, so checking more often gives closer times.
+- An account with single sign-on only has no password to use here.
+
+## Lichess (official API)
+
+**Calls per sync:** `GET /api/user/{name}` for the time you have spent playing (`playTime.total`), and when it moved, `GET /api/games/user/{name}?max=1` for the end of your last game.
+
+- **One game:** Lichess gives one total for all variants and speeds, so all your chess is one game, "Lichess".
+- **No key:** everything read is on your public profile.
+- **History** cannot start before the day you joined.
+
+**Presence:** `GET /api/users/status` every 2 minutes. A sync runs 5 minutes after your last game.
+
+**Limitations:** puzzles, studies and analysis are not in the time Lichess reports.
+
+## Guild Wars 2 (official API)
+
+**Calls per sync:** `GET /v2/account` and `GET /v2/characters?ids=all`.
+
+- **Total:** each character's `age` is the seconds it was played. The game's total is their sum.
+- **Deleted characters** leave the API's list. The time of one deleted after you connected is kept, so the total never drops.
+- **Last played** is the latest change to a character, and history starts when your oldest one was made.
+
+**Limitations:**
+- There is no live "currently playing".
+- A game started through **Steam** is counted by Steam too. Exclude one of the two copies on the game page.
+
+## Questarr (your own server)
+
+**Calls per sync:** `POST /api/auth/login`, `GET /api/integration/library` for names and covers, and `GET /api/stats/play-time/export?format=json` for every play session.
+
+- **Sessions, not totals:** each one has a start and an end, and is written once at those times. Sessions from Questarr's timer, ones added by hand and ones Playnite sent are read.
+- **Left out:** the sessions Questarr works out from Steam's or another store's totals. They are guesses, with no real times.
+- **Nothing twice:** a game that Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account. A sitting that overlaps one the game already has is the same sitting.
+- **Your changes stay:** a session you edit or delete in Vestigo is not written again.
+
+**Sign-in:** your Questarr username and password. Its API keys cannot read play sessions.
+
+**Limitations:**
+- A session changed or deleted in Questarr after a sync stays as it was read.
+- A game that was read from Questarr first, and from another account later, keeps the sessions already here.
+
+## Chess.com
+
+**Calls per sync:** `GET /pub/player/{name}`, `/games/archives`, and `/games/{year}/{month}` for the months since the last game read (all of them the first time, 60 a sync, 12 on the iPhone). One request at a time, no key.
+
+- **Sessions, not totals:** Chess.com gives no time played, but every live game has a start and an end. Games less than 5 minutes apart are one sitting, and its minutes are the time in games alone.
+- **Left out:** daily games, which last days without being play.
+
+**Limitations:**
+- Puzzles, lessons, bots and analysis are not in what Chess.com publishes.
+- Its lists are refreshed every 12 hours or so.
+
+Vestigo is not affiliated with Chess.com.
+
+## ActivityWatch (your own PC)
+
+**Calls per sync:** `GET /api/0/buckets/`, the latest event of each window watcher, and `POST /api/0/query/` for the windows of the programs you named, a year at a time.
+
+- **Your list decides:** only programs you name are asked for. No other window, title or website leaves ActivityWatch.
+- **Sessions, not totals:** the time a game's window was in front. Leaving it for up to 5 minutes does not end the sitting, and the minutes are those in front alone. A sitting is written once it has been over for 10 minutes.
+- **A program added later** brings its whole history with it.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account, and a sitting that overlaps one the game already has is the same sitting.
+
+**Reaching it:** ActivityWatch only answers its own PC until you set its server's address to `0.0.0.0` in its settings file. Anyone on your network can then read it, unless you also give it an API key.
+
+**Limitations:**
+- A game left open in front, paused, counts as played.
+- While the PC is off nothing is read. The next sync catches up.
+
+## GameScrobbler
+
+**Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.
+
+- **Sessions** are written once, with their real start and end. One GameScrobbler marks as not counting is left out.
+- **Time with no session:** what a game's total holds beyond its sessions was played before GameScrobbler watched. It comes in as history without dates. After the first sync, a change to it counts once two daily readings agree.
+- **Estimated times:** a session whose times GameScrobbler estimated counts the same way, without dates.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault or Drop reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- Personal tokens always expire: after 90 days, unless you choose longer.
+- GameScrobbler's API terms are a draft. It says apps cannot send play to it yet, so Vestigo only reads.
+
+Data from GameScrobbler. Vestigo is not affiliated with it.
+
+## TETR.IO
+
+**Calls per sync:** 1. `GET https://ch.tetr.io/api/users/{name}`, the public TETRA CHANNEL API. No key.
+
+- **One game:** `gametime` is the seconds played in all modes, on and offline. A sync compares it with the last one.
+- **Hidden play time** (`-1`) is an error that says so, never 0 minutes.
+- **When it was played:** TETR.IO does not say, so play is placed between two syncs.
+
+Vestigo is not affiliated with TETR.IO.
+
+## Drop (your own server)
+
+**Calls per sync:** 2. `GET /api/v1/user` and `GET /api/v1/collection/default`, your library with the play time of each game.
+
+- **Counting:** the Drop app reports how long a game ran, and the server keeps one total. A sync compares it with the last one.
+- **Token:** one with `read` and `collections:read` is enough. Vestigo only reads.
+
+**Limitations:**
+- **Only play started from the Drop app**, and only games still in your Drop library.
+- An older Drop server that does not share play time says so when you connect.
+
 ## Custom accounts / API push
 
 Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Push lifetime totals to `POST /api/v1/accounts/:id/report`. Optional fields:
@@ -153,7 +311,7 @@ Reports are compared with the previous one exactly like platform syncs. To get e
 The platforms don't just expose different fields. They **report history in functionally different ways**, and those differences decide what a change in the totals means. Each provider declares a `profile.history` (see `src/providers/*.js`). The sync engine interprets every report through that profile (`src/services/model.js`), so there are no platform `if`s in the engine.
 
 | Property | Steam | PlayStation | Xbox | Custom | Why it matters |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|
 | `update`: when totals change | `on-exit` | `delayed` (15 min) | `periodic` (10 min lag) | `on-report` | Determines which real-time window a delta covers. Also whether a running session is already in the total. |
 | `last_played`: what the timestamp marks | **start** (launch) | end | end (latest activity) | configurable | Sessions are pinned from the start on Steam and from the end elsewhere. Pinning Steam by the end would shift every session by its own length. |
 | `recent`: rolling counter | 14 days (strict) | – | – | optional | Minutes beyond the counter can't be recent, so they were offline play uploaded late. The counter also narrows weekly and monthly windows. |
@@ -198,7 +356,7 @@ Steps 1–7 are tried in order; steps 8–11 are checks that apply throughout.
 A simulated platform then reports each history exactly the way the real one does, and the real engine processes the reports. Results over 24 random 3-week histories per scenario:
 
 | Scenario | Tracked minutes | Sessions | Minutes on the wrong day (avg / worst) |
-|---|---|---|---|
+|---|---|---|---|---|---|---|---|
 | Steam, daily sync + presence | exact | 1:1 with real sessions, exact times | 0.06% / 0.11% |
 | PlayStation, daily + presence | exact | 1:1, exact | 0.10% / 0.20% |
 | Xbox, hourly + presence (long sessions split across reports) | exact | 1:1, exact | 0.16% / 0.28% |
@@ -241,7 +399,7 @@ The checks are exact:
 Accuracy over those 6 months:
 
 | | Steam | PlayStation | Xbox (no presence) |
-|---|---|---|---|
+|---|---|---|---|---|---|---|---|
 | Tracked minutes on the wrong day | 0.04% | 0.04% | 0.02% |
 | Pre-tracking history in the wrong **month** | 23% | 14% | 27% |
 | … with the learned play style (only 4 fully tracked games) | 23%¹ | 12% | 27%¹ |
@@ -263,7 +421,7 @@ The biggest error left after the evidence is used up is *how* a player spreads a
 Measured on simulated players (history known from first/last played, month-level error), learning from 30 of the player's games:
 
 | Player | Default shape | Learned style | Best possible² |
-|---|---|---|---|
+|---|---|---|---|---|---|---|---|
 | Burst then taper | 26% | 21% | 17% |
 | Steady sporadic play | 19% | 13% | 13% |
 | Short binges | 24% | 11% | 12% |

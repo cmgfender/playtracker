@@ -16,7 +16,7 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
-- **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
+- **Platforms:** Steam (Web API), Xbox (OpenXBL), PlayStation (NPSSO), Nintendo Switch (Nintendo Account sign-in, the play history the Nintendo Store app shows), RetroAchievements (web API, for retro games in an emulator), RomM (your own server, every session with its real times), GameVault (your own server), Lichess (chess, by username), Guild Wars 2 (its own API), Questarr (your own server, its play sessions), Chess.com (its public games), ActivityWatch (PC games from any store, on your own PC), GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net play it tracks), TETR.IO (by username), Drop (your own server), plus **custom accounts** you push totals to over the API (Epic, GOG, emulators, Playnite…). You can also add games by hand and log sessions manually: **Add a game** looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
 - **Live presence:** Vestigo watches what you're playing right now on Steam, PlayStation and Xbox.
   - Sessions get **exact start and end times**.
   - A sync runs right after you stop playing.
@@ -169,6 +169,17 @@ Switching to the new names later is optional:
 | **Nintendo** | A sign-in link: **Open Nintendo sign-in** in the account form, sign in, then copy the link of "Select this account" (right-click, or long-press on a phone; don't click it: the link opens Nintendo's phone app, so a browser does nothing with it) | It's exchanged for a session token that lasts about 2 years. Covers Switch and Switch 2 play history: total minutes, first/last played, and the last 7 days day by day. No live presence or achievements. |
 | **PlayStation** | An NPSSO token: sign in on playstation.com, then open `https://ca.account.sony.com/api/v1/ssocookie` | It's exchanged for a refresh token, which lasts about 2 months; re-enter the NPSSO when it expires. Covers PS4 and PS5 titles with play duration and first/last played times. |
 | **Xbox** | An [OpenXBL](https://xbl.io) API key (sign in with your Microsoft account) | Reads title history and the `MinutesPlayed` stat for each title. Only titles whose last-played time changed are looked up again, which keeps you under OpenXBL's free rate limits. A large first import can take a couple of syncs. |
+| **RetroAchievements** | Your username and the Web API Key from your [settings page](https://retroachievements.org/settings) | For retro games played in an emulator that is signed in to RetroAchievements. Reads time played, last played, the console and your achievements. A large first import takes a few syncs, two minutes apart. |
+| **RomM** | Your server's address and a client API token (RomM's menu → Client API Tokens) with `me.read`, `roms.read`, `roms.user.read` and `devices.read` | For retro games played through your own [RomM](https://github.com/rommapp/romm) server. Reads every play session with its real start and end, the console, covers and what you are playing now. |
+| **GameVault** | Your server's address and your username and password there | For DRM-free PC games started from the [GameVault](https://gamevau.lt) app. Reads time played, last played and covers. Vestigo signs out after each check. |
+| **Lichess** | Your username | All your chess on [lichess.org](https://lichess.org) as one game: total time playing, your last game and whether you are in one now. No key or password: it is on your public profile. |
+| **Chess.com** | Your username | Every live game on [Chess.com](https://www.chess.com), with its real start and end, as one game. No key or password. Daily games are left out. Vestigo is not affiliated with Chess.com. |
+| **ActivityWatch** | The address of [ActivityWatch](https://activitywatch.net) on your PC, and which program is which game | Play sessions of any PC game, from any store, with their real start and end: the time its window was in front. Games another of your accounts already reads are left out. |
+| **GameScrobbler** | A personal token from [GameScrobbler](https://gamescrobbler.com/dashboard/hub/settings/developer/tokens) (Settings › Developer › Tokens) with the profile, library and activity permissions | Play on Epic, GOG, EA, Ubisoft and Battle.net that it tracks, such as through its Playnite add-on: sessions with their real times, and the total from before it was watching. Games another of your accounts already reads are left out. Its tokens expire, so you paste a new one now and then. |
+| **TETR.IO** | Your username | All of [TETR.IO](https://tetr.io) as one game: the total time you have played, on and offline. Your play time has to be visible on your profile. |
+| **Drop** | Your [Drop](https://droposs.org) server's address and an API token from your account there (read, collections:read) | Time played for each game in your Drop library, started from the Drop app. |
+| **Guild Wars 2** | An API key with `characters` from [your ArenaNet account](https://account.arena.net/applications) | The time played, added up over your characters. A character you delete later keeps its time here. |
+| **Questarr** | Your server's address, username and password | The play sessions of your own [Questarr](https://github.com/Doezer/Questarr) server: its timer, ones added by hand and ones Playnite sent, with their real start and end. Games another of your accounts already reads are left out, so nothing counts twice. |
 | **Custom** | Nothing | Push lifetime totals to `POST /api/v1/accounts/:id/report`. They are compared with the previous report exactly like a platform sync. |
 
 > **Sync frequency vs precision:** you can only see what happened between two snapshots. Daily syncs (the default) give per-day sessions. Hourly syncs give near-exact sessions plus time-of-day stats. Weekly or monthly syncs still work: the minutes are spread across the window, and Steam's 2-week counter or the platform's last-played time narrows it down when available. Each account can override the global schedule.
@@ -460,7 +471,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN and Nintendo clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO and Drop clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
@@ -471,7 +482,7 @@ Vestigo is free and open source. There are no ads, no sign-up and no tracking, a
 
 Why it helps:
 
-- **Platforms change without warning.** Only Steam has an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
+- **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
 - **Testing takes real time.** Each release has to pass about 2,100 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
 - **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
 
@@ -493,7 +504,7 @@ The code is open source under the MIT license, so all of it can be read and chec
 ## FAQ
 
 **What is Vestigo?**
-A free, open-source, self-hosted game playtime tracker. It reads your lifetime playtime from Steam, Xbox, PlayStation and Nintendo Switch on a schedule and turns the difference into dated play sessions, stats and achievements.
+A free, open-source, self-hosted game playtime tracker. It reads your lifetime playtime from Steam, Xbox, PlayStation, Nintendo Switch and RetroAchievements on a schedule and turns the difference into dated play sessions, stats and achievements.
 
 **How do I install Vestigo on Unraid?**
 Open **Apps** in the Unraid web UI, search for **Vestigo** and click **Install** ([Community Apps listing](https://ca.unraid.net/apps/vestigo-07t8p2q1u7vhq6)). No fields need changing. Then open the WebUI on port 7720.

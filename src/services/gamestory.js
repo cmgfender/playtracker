@@ -17,7 +17,7 @@ const when = (k, estimated) => (estimated ? ['around ', { d: k, p: 'month' }] : 
 const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 /** "the Halo series", "The Legend of Zelda series" (no "the The"). */
 const theSeries = (name) => (/^the\s/i.test(name) ? '' : 'the ');
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
 
 /** Every game's place: by lifetime minutes, by the minutes of each year, by the minutes on each platform. */
 function places(db, now) {

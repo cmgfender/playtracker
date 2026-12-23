@@ -51,14 +51,21 @@ describe('API hardening', () => {
     assert.ok(doc.paths['/api/v1/import'].post.requestBody.content['text/csv']);
   });
 
-  test('a backup download cancelled while the copy is made leaves no copy behind', async () => {
-    const before = fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('vestigo-backup-'));
+  test('a backup download cancelled while the copy is made leaves no copy behind', async (t) => {
+    // (a temporary folder of its own: test files run side by side, and another one's backup in
+    // the shared folder is not this one's leftover)
+    const shared = process.env.TMPDIR;
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-hardening-'));
+    process.env.TMPDIR = own;
+    t.after(() => {
+      if (shared === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = shared;
+      fs.rmSync(own, { recursive: true, force: true });
+    });
     const ctl = new AbortController();
     const p = fetch(`${base}/backup`, { signal: ctl.signal }).catch(() => null);
     setTimeout(() => ctl.abort(), 1);
     await p;
     await new Promise((r) => setTimeout(r, 500));
-    const left = fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('vestigo-backup-') && !before.includes(f));
-    assert.deepEqual(left, []);
+    assert.deepEqual(fs.readdirSync(own), []);
   });
 });

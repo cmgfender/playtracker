@@ -10,7 +10,7 @@ import { scanRows, toTime, launchCount, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
-import { familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
+import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { BRAND } from '../brand.js';
@@ -250,7 +250,7 @@ export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API'
 /** A fingerprint of the player an account is signed in as, or null while that is not known. */
 function accountKey({ platform, state }) {
   let s; try { s = JSON.parse(state || '{}'); } catch { return null; }
-  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id }[platform];
+  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id, retroachievements: s.ulid, romm: s.romm_user, gamevault: s.gamevault_user, lichess: s.user_id, guildwars2: s.gw2_id, questarr: s.questarr_user, gamescrobbler: s.gamescrobbler_user, chesscom: s.user_id, tetrio: s.user_id, drop: s.drop_user }[platform];
   return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
 }
 
@@ -315,7 +315,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   let index = null; let synced = null; let byHand = null;
   const build = () => {
     index = new Map(); synced = new Map(); byHand = new Map();
-    for (const e of scanRows(db, "SELECT e.id, e.game_id, e.platform, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, CASE WHEN e.platform = 'manual' AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END played_on, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id")) {
+    for (const e of scanRows(db, `SELECT e.id, e.game_id, e.platform, ${CONSOLE_META}, e.title, e.account_id, e.ext_id, e.playtime_min, e.excluded, CASE WHEN e.platform = 'manual' THEN e.hist END hist, CASE WHEN e.platform = 'manual' AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END played_on, lower(a.name) acc FROM entries e LEFT JOIN accounts a ON a.id = e.account_id`)) {
       // (a playthrough you typed is never a file's or an account's copy)
       if (e.account_id == null && e.ext_id?.startsWith('playthrough:')) continue;
       const norm = normalizeTitle(e.title);
@@ -328,7 +328,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const keys = [`${e.platform}|${e.acc || ''}|${norm}`];
       if (e.account_id == null && e.ext_id?.startsWith('import:')) keys.push(`${e.platform}|${importedAccount(e.ext_id, e.title)}|${norm}`);
       for (const k of keys) if (!index.has(k)) index.set(k, [e]); else if (e.platform === 'manual') index.get(k).push(e);
-      if (e.account_id != null) for (const sk of [`${familyOf(e.platform)}|${norm}`, `*|${norm}`]) {
+      if (e.account_id != null) for (const sk of [`${copyFamily(e.platform, e.meta)}|${norm}`, `*|${norm}`]) {
         if (!synced.has(sk)) synced.set(sk, []);
         synced.get(sk).push(e);
       }

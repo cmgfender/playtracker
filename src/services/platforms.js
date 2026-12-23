@@ -8,7 +8,7 @@
 import { playedOn, PLAYED_ON } from './playedon.js';
 
 const FAMILY = [
-  ['pc', /^(steam|pc|windows|win(dows)?-?1[01]|steam-deck|steamdeck)$/],
+  ['pc', /^(steam|pc|windows|win(dows)?-?1[01]|guildwars2|steam-deck|steamdeck)$/],
   ['xbox', /^(xbox|xone|xbox-?one|xbox-?360|xbox-?series(-?x)?(-?s)?|xbox-?series-?x-?s|xbone|xb1|xsx|x360)$/],
   ['nintendo', /^(nintendo|switch|switch-?2|nintendo-?switch(-?2)?|ns|nsw)$/],
   ['psn', /^(psn|ps3|ps4|ps5|ps-?vita|vita|psvr2?|playstation(-?network)?|playstation-?[345]|playstation-?vita)$/],
@@ -20,6 +20,25 @@ export function familyOf(platform) {
   const s = slug(platform);
   for (const [fam, re] of FAMILY) if (re.test(s)) return fam;
   return s;
+}
+
+/** Accounts that hold games of many consoles, each copy naming its own (meta.device). */
+export const MANY_CONSOLES = new Set(['retroachievements', 'romm']);
+/** SQL: a copy's meta when its platform is one of those (elsewhere it can be large and says nothing here). */
+export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
+
+/** Services other apps (Vestigo too, for RomM and Questarr) report play to: the same sitting can be in another copy here. */
+export const RETELLS = new Set(['romm', 'questarr', 'activitywatch', 'gamescrobbler']);
+
+/**
+ * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game
+ * is the same play as a file's SNES row, so a copy of theirs goes by the console it names.
+ */
+export function copyFamily(platform, meta) {
+  if (!MANY_CONSOLES.has(platform)) return familyOf(platform);
+  let m = meta;
+  if (typeof m === 'string') { try { m = JSON.parse(m); } catch { m = null; } }
+  return m?.device ? familyOf(playedOn(m.device).platform) : platform;
 }
 
 /**

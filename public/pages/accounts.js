@@ -23,11 +23,12 @@ const DAY_MS = 86_400_000;
  */
 export function signInNote(a, now = Date.now()) {
   if (!a?.enabled || a.sign_in?.waiting) return null;
-  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : a.platform === 'steam' ? 'check the Web API key' : 'sign in again';
+  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop'].includes(a.platform);
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : a.platform === 'questarr' ? 'username and password' : 'Web API key'}` : 'sign in again';
   const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
   if (a.sign_in?.problem) {
-    const title = `${a.name} turned down the saved ${a.platform === 'steam' ? 'key' : 'sign-in'}`;
-    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: a.platform === 'steam' ? 'Check the key' : 'Sign in again' };
+    const title = `${a.name} turned down the saved ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : keyed ? 'key' : 'sign-in'}`;
+    return { level: 'bad', title, todo, text: `${title}: ${what} to keep syncing`, act: ['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'Check the token' : keyed ? 'Check the key' : 'Sign in again' };
   }
   const end = a.sign_in?.expires_at;
   if (!end || end - now > 10 * DAY_MS) return null;
@@ -93,6 +94,7 @@ export async function accountModal(platforms, existing = null, label = existing?
           ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`
+            : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
             : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
           ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : f.help)}</div>` : ''}</div>`).join('')}

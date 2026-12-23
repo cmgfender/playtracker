@@ -15,6 +15,7 @@
 
 import { GENS } from './catalog.js';
 import { playedOn } from '../playedon.js';
+import { MANY_CONSOLES } from '../platforms.js';
 
 /** A console's generation (index into GENS), by the key playedon.js gives it. */
 const KEY_GEN = new Map();
@@ -23,9 +24,9 @@ export const keyGeneration = (key) => (key == null ? null : KEY_GEN.get(key) ?? 
 export const isConsole = (key) => KEY_GEN.has(key);
 
 /** Where play is on no console: a computer, a phone (the place is the copy's own platform). */
-const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr']);
+const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio']);
 /** Where the copy says nothing of the console: the game's other copies and IGDB decide. */
-const NO_PLACE = new Set(['manual', 'import', 'custom', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
+const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'gamescrobbler', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
 
 const XBOX_DEVICE = (d) => {
   const s = String(d).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -103,6 +104,12 @@ export function copyConsoles(platform, meta) {
   if (p === 'nintendo') {
     const devs = String(m.device || '').split('+').filter(Boolean);
     return { ...none, keys: devs.length ? devs.map((d) => (/bee|switch ?2|^s2$/i.test(d) ? 'switch2' : 'switch')) : ['switch'] };
+  }
+  if (MANY_CONSOLES.has(p)) {
+    // an emulator plays one console's game; the service names which
+    const { platform: key } = playedOn(m.device);
+    if (KEY_GEN.has(key)) return { ...none, keys: [key] };
+    return { ...none, place: NO_CONSOLE.has(key) ? key : p };
   }
   if (NO_CONSOLE.has(p)) return { ...none, place: p };
   if (NO_PLACE.has(p) || p.startsWith('import')) return { ...none, inherit: true };
