@@ -728,11 +728,11 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
       // (an IGDB whose search knows only whole names: the game comes back for "Marvel Alliance 2" alone)
       igdb.searchMain = async (text) => { asked.push(text); return text === 'Marvel Alliance 2' ? [g(80, 'Marvel: Ultimate Alliance 2', [X360])] : []; };
       try {
-        const found = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: 'xbox', x360: true });
+        const found = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: ['xbox'], x360: true });
         assert.equal(found.match?.id, 80);
         assert.deepEqual(asked.slice(-1), ['Marvel Alliance 2'], 'and no search after the one that found it');
         asked.length = 0;
-        const none = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: 'xbox', x360: false });
+        const none = await igdb.matchDeeper({ title: 'Marvel Ult. Alliance 2', platforms: ['xbox'], x360: false });
         assert.equal(none.match, null, 'not an Xbox 360 title: its name is not read as a short one');
         assert.ok(!asked.includes('Marvel Alliance 2'), asked.join(' | '));
       } finally { igdb.searchMain = real; }
