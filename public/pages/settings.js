@@ -8,6 +8,7 @@ import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js'
 import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { correction, fixSheet } from './fix.js';
+import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
@@ -142,6 +143,53 @@ function appCard() {
 }
 
 /**
+ * Captures: where the pictures come from, what became of them, and the way to all of it. The phone's
+ * album is the app's own: what it holds never reaches this page, so the app puts its buttons in
+ * [data-capture-source] and draws the results itself. A server folder's results are read when the
+ * section is opened (capturesStatus); in the app only on its own page, as there.
+ */
+function capturesPane(onDevice) {
+  const phone = !!window.vestigoApp?.captureAlbum;
+  if (onDevice && !phone) return '';
+  return `<div class="card set-pane" id="captures"><div class="card-h"><h2>Captures</h2></div>
+    <p class="small muted" style="margin-top:-6px">Your screenshots and clips, matched to the games they show. Matching never changes a picture or your playtime.</p>
+    ${phone ? `<h3>Photos on this ${DEVICE}</h3>
+    <p class="small">See every matched game with its pictures, go through the ones that still need a game, or change the album.</p>
+    <div class="row wrap" data-capture-source data-capture-settings></div>
+    <p class="small muted">Included with a subscription. Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
+    ${onDevice ? '' : `<h3>Server folder</h3>
+    <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Free with your server. Anyone who can open your library can see these files.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
+    <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
+      <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
+        <li><b>By name:</b> a file named after its game, as Xbox, PlayStation and most recorders do, is matched for you. So is a Steam screenshot, by its game’s number.</li>
+        <li><b>By time:</b> when only the time is known, the games you were playing then are suggested. You confirm.</li>
+        <li><b>By you:</b> your choice always wins, and you can change it from the picture at any time.</li>
+      </ul></details></div>`;
+}
+
+/** What the server's folder holds: how many matched, to which games, and what is left to do. */
+async function capturesStatus(box, refresh = false) {
+  const gone = () => !box.isConnected;
+  try {
+    const r = await api(`/captures${refresh ? '?refresh=1' : ''}`, { live: true });
+    if (gone()) return;
+    if (!r?.configured) { box.innerHTML = setup; return; }
+    const titles = new Map(r.games.map((g) => [g.id, g.title]));
+    const games = new Map();
+    for (const f of r.items) if (titles.has(f.assigned)) games.set(f.assigned, (games.get(f.assigned) || 0) + 1);
+    const matched = [...games.values()].reduce((a, n) => a + n, 0);
+    const review = r.items.filter((f) => !f.assigned && !f.dismissed && !f.hidden).length;
+    const top = [...games].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    box.innerHTML = !r.items.length ? '<p class="small">The folder is connected and has no pictures or clips yet.</p><button type="button" class="btn sm" data-refresh>Check again</button>'
+      : `<p><b>${matched.toLocaleString()} of ${plural(r.items.length, 'capture')}</b> matched to ${plural(games.size, 'game')}.${review ? ` ${review.toLocaleString()} still ${review === 1 ? 'needs' : 'need'} a game.` : ''}</p>
+        <div class="row wrap"><a class="btn primary" href="/captures?show=games" data-link>See matched games</a>${review ? `<a class="btn" href="/captures?show=review" data-link>Review ${review.toLocaleString()}</a>` : ''}<button type="button" class="btn ghost" data-refresh>Check again</button></div>
+        ${top.length ? `<div class="list" style="margin-top:12px">${top.map(([id, n]) => `<a class="item" href="/captures?game=${id}" data-link><span class="grow ttl">${esc(titles.get(id))}</span><span class="set-val">${plural(n, 'capture')}</span>${icon('chevR', 'ic-16 chev')}</a>`).join('')}</div>` : ''}`;
+  } catch (e) {
+    if (!gone()) box.innerHTML = `<p class="small" role="alert">${esc(e.message)}</p><button type="button" class="btn sm" data-refresh>Try again</button>`;
+  }
+}
+
+/**
  * Help & contact: the two addresses people write to (only the addresses, never a person's name), what to
  * send with a problem, the version, and the privacy policy. Diagnostics are never sent on their own: in the
  * iPhone app they are shown first and go only from the person's own Mail; on a server they are a download.
@@ -199,6 +247,7 @@ export const SETTINGS_INDEX = [
   ['Tracking', [
     ['schedule', 'Sync schedule', 'sync', '#22c55e', 'how often check accounts interval hourly daily weekly automatic'],
     ['detection', 'Sessions', 'clock', '#14b8a6', 'session detection shortest minutes impossible playtime overage steam two weeks recent import learn play pattern group same titles merge'],
+    ['captures', 'Captures', 'captures', '#e11d48', 'screenshots clips pictures photos videos album folder match matches results review gallery'],
     ['assumed', 'Games with no hours', 'history', '#64748b', 'assumed estimate playtime xbox 360 ps3 vita achievements zero'],
   ]],
   ['Your data', [
@@ -466,6 +515,7 @@ export async function settings(view, stale) {
           <p class="small muted" style="margin-top:-6px">${onDevice ? `How often ${BRAND.name} checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.` : `How often ${BRAND.name} checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.`}</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
         </div>
+        ${capturesPane(onDevice)}
         <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
           <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from when you unlocked its achievements, how rare they are and the game’s typical length. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
@@ -1257,6 +1307,18 @@ Celeste,PC,1:30</pre>
     if (input) { input.value = pairCode.replace(/[^A-Za-z0-9-]/g, '').slice(0, 9).toUpperCase(); document.querySelector('#pair-go')?.focus(); }
   }
   view.querySelectorAll('[data-app-settings]').forEach((b) => b.addEventListener('click', () => window.vestigoApp?.openSettings?.()));
+  // the server's captures are listed when their section opens, not with every visit to Settings
+  const capBox = window.vestigoApp ? null : $('#cap-st');
+  if (capBox) {
+    const pane = capBox.closest('.set-pane');
+    const seen = new MutationObserver(() => { if (pane.classList.contains('on')) { seen.disconnect(); capturesStatus(capBox); } });
+    seen.observe(pane, { attributes: true, attributeFilter: ['class'] });
+    capBox.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-refresh]')) return;
+      capBox.innerHTML = '<p class="small muted">Checking the folder…</p>';
+      capturesStatus(capBox, true);
+    });
+  }
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-revoke]');
     if (!b) return;
