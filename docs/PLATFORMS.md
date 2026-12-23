@@ -164,6 +164,7 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 - **Sessions, not totals:** RomM keeps the start, end and time played of each session, so nothing is estimated. Every session is written once, at its real times, and a game's total is their sum. Paused time is left out.
 - **Late uploads:** a device that was offline sends its sessions later. They are found by their id and dated when they were played.
+- **Nothing twice:** a session that overlaps one another copy of the game already has is left out.
 - **Your changes stay:** a session you edit or delete in Vestigo is not written again.
 - **A server set up again** starts its ids over. Its games become copies of their own, and a session already read is not repeated.
 - **Consoles:** each game carries its console, as with RetroAchievements.
