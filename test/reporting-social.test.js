@@ -161,7 +161,7 @@ test('a choice is one of what is offered, and the first one unless picked', asyn
   assert.throws(() => r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: 'everyone' } }));
 });
 
-const HOOK = 'https://hooks.slack.com/services/T000/B000/XXXX';
+const HOOK = `https://hooks.slack.com/services/T${'0'.repeat(8)}/B${'0'.repeat(8)}/${'x'.repeat(24)}`; // (the shape of a link, and nobody's)
 function slackRoom() {
   const s = { said: [], gone: null };
   const plain = (text, status = 200) => new Response(text, { status, headers: { 'content-type': 'text/html' } }); // (as Slack does)
