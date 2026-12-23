@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { dayKey } from '../src/services/stats.js';
+import { monthInReview } from '../src/services/month.js';
+import { flushRollups } from '../src/services/rollup.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
@@ -66,6 +68,27 @@ test('a finish counts in the month of its date; one dated only by its year is in
   assert.deepEqual(m.finished_list.map((x) => x.title).sort(), ['Alpha', 'Beta']);
   assert.equal(m.total_minutes, 0);
   assert.equal((await s.ok('/stats/month/2025-06')).finished, 0);
+});
+
+test('estimated hours stay out of the days, the streak and, when you leave estimates out, the nearest months', async (t) => {
+  const s = await start(t);
+  const a = await s.game('Alpha');
+  await s.play(a, '2025-03-10', 30);
+  await s.play(a, '2025-05-01', 60); await s.play(a, '2025-05-03', 60); await s.play(a, '2025-05-07', 1);
+  const { db } = s.app.app;
+  const guess = (day, minutes) => {
+    const at = new Date(`${day}T14:00:00`).getTime();
+    const { id: entry } = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(a);
+    db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'inferred', 'estimate', ?, ?, ?, ?)").run(entry, minutes, at, at + minutes * 60_000, at);
+  };
+  guess('2025-04-15', 100); guess('2025-05-02', 200);
+  flushRollups(db);
+  const m = await s.ok('/stats/month/2025-05');
+  assert.deepEqual([m.total_minutes, m.estimated_minutes, m.longest_streak], [321, 200, 1], 'a guessed day joins no streak');
+  assert.equal(m.days.find((d) => d.day === '2025-05-02').minutes, 0);
+  assert.equal(m.prev_month, '2025-04');
+  const only = monthInReview(db, '2025-05', { estimates: 'exclude' });
+  assert.deepEqual([only.total_minutes, only.prev_month], [121, '2025-03']);
 });
 
 test('latest is the last month that is over and has play; the running month compares with the same days of the last one', async (t) => {
