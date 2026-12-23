@@ -172,7 +172,7 @@ export async function sessions(view, stale) {
       cursor = null;
       if (selecting) $('#s-bulk-n').textContent = '0 selected';
       list.inert = true;
-      outdated(true, list, $('#s-count'));
+      if (all.length) outdated(true, list, $('#s-count'));
     }
     try { r = initial ?? await fetchPage(reset); }
     catch (err) {

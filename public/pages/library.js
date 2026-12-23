@@ -337,7 +337,7 @@ export async function library(view, stale) {
     earlier.disabled = false;
     const my = ++seq;
     loading = true;
-    outdated(true, box, $('#lib-count'));
+    if (box.childElementCount) outdated(true, box, $('#lib-count'));
     let r, hasVisible = false, inHidden = 0;
     try {
       r = await api(`/games?${params(offset)}`);
