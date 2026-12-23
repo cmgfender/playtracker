@@ -34,7 +34,7 @@ Game covers, achievement icons and platform art load straight from where they ar
 Only if you turn them on in Settings, the server also talks to:
 
 - **Your Yamtrack server**, at the address you give, to send your games and playtime there.
-- **The apps you report to** (Settings › Report to other apps), each at the address or page you give: Ryot, Obsidian and NeoDB get your games with their status, dates and rating, and hours where they have a place for them; Notion and Airtable get the same for the table they keep; Questarr gets your play sessions; Beeminder gets the hours you played on each of the last 30 days; Mastodon, Bluesky and a Discord channel get a post with the title, hours and rating of a game you finish, which others can see.
+- **The apps you report to** (Settings › Report to other apps), each at the address or page you give: Ryot, Obsidian and NeoDB get your games with their status, dates and rating, and hours where they have a place for them; Notion, Airtable and Grist get the same for the table they keep; Questarr gets your play sessions; Beeminder gets the hours you played on each of the last 30 days; Mastodon, Bluesky and a Discord or Slack channel or Matrix room get a post with the title, hours and rating of a game you finish, which others can see.
 - **A webhook address** you choose (for example Discord or Slack), which receives sync results or a weekly summary: game titles and play time, never your sign-ins.
 
 ## Local network
