@@ -45,6 +45,22 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
     } finally { await h.close(); }
   });
 
+  test('a year without play yet, as on January 1: its title stays on one line, on a phone and beside the controls', async () => {
+    for (const viewport of [{ width: 320, height: 640 }, PHONE, { width: 700, height: 900 }, { width: 1280, height: 900 }]) {
+      const h = await openPage(browser, S.origin, { viewport });
+      const { page } = h;
+      try {
+        await page.goto(`${S.origin}/wrapped/2024`);
+        await waitView(page);
+        assert.match(await page.locator('#view .empty').innerText(), /No (dated )?play in 2024/);
+        const lines = await page.locator('#view h1').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+        assert.equal(lines, 1, `at ${viewport.width} wide`);
+        assert.equal((await overflow(page)).culprit ?? null, null);
+        clean(h);
+      } finally { await h.close(); }
+    }
+  });
+
   test('the ways in: a year lists its months, You opens the last full one, a month to come opens the latest', async () => {
     const h = await openPage(browser, S.origin, {});
     const { page } = h;
