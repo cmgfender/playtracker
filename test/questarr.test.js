@@ -7,6 +7,7 @@ import { SyncService, applyItems } from '../src/services/sync.js';
 import { lifetime } from '../src/services/stats.js';
 import { httpJson } from '../src/providers/http.js';
 import { questarr } from '../src/providers/questarr.js';
+import { exactSession } from '../src/services/sync/exact.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -107,4 +108,11 @@ test('what is wrong is said plainly', async () => {
     s.fetch = ((f) => async (u, o) => (String(u).includes('export') ? new Response('{}') : f(u, o)))(s.fetch); globalThis.fetch = s.fetch;
     await assert.rejects(read(), /incomplete list/);
   });
+});
+
+test('a session of more than a week is a mistyped date, not play', () => {
+  const start = Date.UTC(2026, 0, 1);
+  assert.equal(exactSession({ id: 1, start, end: start + 7 * DAY }).minutes, 10_080);
+  assert.equal(exactSession({ id: 1, start, end: start + 7 * DAY + MIN }), null);
+  assert.equal(exactSession({ id: 1, start, end: start + 30 * DAY, ms: 60 * MIN }).minutes, 60);
 });

@@ -73,11 +73,15 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
 /** A session's key as seven characters: enough to tell one game's sessions apart. */
 const markOf = (key) => parseInt(createHash('sha256').update(String(key)).digest('hex').slice(0, 9), 16).toString(36).padStart(7, '0');
 
+const LONGEST = 7 * 24 * 60; // minutes
+
 /** A platform's session as placeExact takes it (named by `id` or `key`), or null when its times make no sense. */
 export function exactSession({ id, key = null, start, end, ms = null, device = null }, now = Date.now()) {
   if ((key == null && (!Number.isSafeInteger(id) || id <= 0)) || !Number.isFinite(start) || !Number.isFinite(end) || start < Date.UTC(1995, 0, 1) || end <= start || end > now + 10 * MIN) return null;
   // (time played can be shorter than the sitting, when it was paused; never longer)
   const played = Number.isFinite(ms) && ms > 0 ? Math.min(ms, end - start) : end - start;
   const minutes = Math.round(played / MIN);
+  // (days on end is a mistyped date or a program left open, not play: the most Add play takes too)
+  if (minutes > LONGEST) return null;
   return minutes > 0 ? { ...(key == null ? { id } : { key: String(key) }), start, end: Math.min(end, now), minutes, device } : null;
 }
