@@ -36,7 +36,7 @@ export const activitywatch = {
     { key: 'programs', label: 'Which program is which game', type: 'textarea', required: true, placeholder: 'Hades.exe = Hades\nwitcher3.exe = The Witcher 3: Wild Hunt', help: 'One on each line: the program as ActivityWatch shows it under Top Applications, an equals sign, then the game.' },
     { key: 'key', label: 'API key', type: 'password', required: false, help: 'Only if you set one in ActivityWatch.' },
   ],
-  need: 'ActivityWatch running on your PC',
+  need: 'A PC that runs ActivityWatch',
   minutes: 5,
   about: 'PC games from any store, or none, on a PC that runs ActivityWatch: every session with its real start and end.',
   notes: 'The time each game’s window was in front. Only the programs you name are read. Games another of your accounts already reads are left out.',
