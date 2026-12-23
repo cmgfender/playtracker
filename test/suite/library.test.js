@@ -1168,12 +1168,10 @@ describe('a live Steam account (mocked Web API) next to other sources', () => {
     const sv = (await t.list('q=stardew')).items[0];
     const flagged = async () => (await t.dupes()).double_counted.find((x) => x.game.id === sv.id);
     assert.equal(await flagged(), undefined);
-    const state = t.db.prepare('SELECT state FROM accounts WHERE id = ?').get(steam2.id).state;
     t.db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(steam2.id);
     const flag = await flagged();
     assert.deepEqual(new Set(flag.entries.map((e) => e.account_id)), new Set([steam1.id, steam2.id]));
     assert.ok(flag.entries.map((e) => e.id).includes(flag.suggest_exclude));
-    t.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(state, steam2.id);
   });
 
   test('excluding each suggested entry counts every game once and clears the flags', async () => {
@@ -1183,8 +1181,8 @@ describe('a live Steam account (mocked Web API) next to other sources', () => {
     }
     const d = await t.dupes();
     assert.equal(d.counts.double_counted, 0);
-    assert.equal((await t.lifetime()).total_minutes, 1800 + 900 + 300 + 300, 'ELDEN RING on two platforms + Hades once + Stardew of two people');
-    const cp = d.cross_platform.find((x) => x.game.title === 'Hades');
+    assert.equal((await t.lifetime()).total_minutes, 1800 + 900 + 300, 'ELDEN RING on two platforms + Hades once + Stardew once');
+    const cp = d.cross_platform.find((x) => x.game.title === 'Stardew Valley');
     assert.ok(cp.entries.some((e) => e.excluded), 'the excluded entry is still shown, marked excluded');
     assertConsistent(t);
   });
