@@ -239,10 +239,10 @@ function sourceBadge(s) {
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
-  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`}`;
+  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge approx" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`}`;
   if (s.source === 'import') return `<span class="badge basis-b" title="${BASIS[0][2]}"><i class="dot basis-imported" aria-hidden="true"></i>imported</span>`;
   if (s.source === 'api') return '<span class="badge">api</span>';
-  return s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`;
+  return s.precise ? '' : `<span class="badge approx" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`;
 }
 
 /**

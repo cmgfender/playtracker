@@ -102,6 +102,22 @@ describe('Vestigo web UI: layout', UI, () => {
     await h.close();
   });
 
+  test('phone sessions: a time spread over a check (~) is not followed by a half-cut mark', async () => {
+    const h = await visit('/sessions', PHONE);
+    // a session known only from two checks, as the page itself writes it
+    const mark = await h.page.evaluate(async (now) => {
+      const { sessionItem } = await import('/pages/shared.js');
+      const list = document.createElement('div'); list.className = 'card list';
+      list.innerHTML = sessionItem({ id: 1, game_id: 1, title: 'Balatro', platform: 'steam', kind: 'session', source: 'sync', confidence: 'medium', minutes: 67, window_start: now - 9 * 3600e3, window_end: now - 5 * 3600e3 });
+      document.querySelector('#view').append(list);
+      const e = list.querySelector('.sub .badge.approx');
+      return { there: !!e, width: e?.getBoundingClientRect().width, time: list.querySelector('.when-c')?.textContent };
+    }, NOW);
+    assert.ok(mark.there && /^(~|time unknown)/.test(mark.time), JSON.stringify(mark));
+    assert.equal(mark.width, 0, 'the "~" already says it');
+    await h.close();
+  });
+
   test('recent fixes: the type filter stands clear of the list under it', async () => {
     const h = await visit('/librarian/fixes', PHONE);
     const gap = await h.page.evaluate(() => {
