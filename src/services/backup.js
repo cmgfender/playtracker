@@ -2,10 +2,16 @@
 // Automatic backups: a consistent copy of the database (VACUUM INTO) in <data>/backups on a
 // schedule, the newest few kept. One more copy is made before an update changes the schema.
 // Only files this module names are ever pruned: anything else in the folder is left alone.
+//
+// Copies are kept compressed (.db.gz, about a third of the size: a library of 43 MB kept 13 times took
+// 556 MB). A download and a restore unpack them. The copy before an upgrade stays a plain .db: it is the
+// one put back by hand for an older version, which may not know the compressed ones.
 
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { pipeline } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { env } from '../env.js';
@@ -22,15 +28,15 @@ const KEEP_BEFORE_IMPORT = 3;
 // every name starts with the app's stem (brand.js): vestigo-2026-01-31-040000.db
 const STEM = BRAND.backupStem.replace(/[^a-z0-9-]/gi, '');
 const named = (rest) => new RegExp(`^${STEM}-${rest}$`);
-const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
+const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?`);
 const BEFORE_UPGRADE = named(String.raw`before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
-const BEFORE_RESTORE = named(String.raw`before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
-const BEFORE_IMPORT = named(String.raw`before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
+const BEFORE_RESTORE = named(String.raw`before-restore-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?`);
+const BEFORE_IMPORT = named(String.raw`before-import-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?`);
 // the iPhone's iCloud sync sets a library aside here when another copy wins (vestigo-ios CloudSync):
 // listed and downloadable like the rest, so "nothing is lost" holds (audit IOS-3). Never pruned here
 const ICLOUD = named(String.raw`(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{4,19})?\.db`);
 // the temporary name of a copy being written (see snapshot); one left behind was interrupted
-const PARTIAL = named(String.raw`(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.[a-f0-9-]{36})?\.partial`);
+const PARTIAL = named(String.raw`(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?(?:\.[a-f0-9-]{36})?\.partial`);
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -93,20 +99,56 @@ try { db.exec(workerData.sql); } finally { db.close(); }
 `;
 
 /**
+ * The finished copy compressed, and read back before it counts: what comes out of the compressed file
+ * must be, byte for byte, what went in. A little at a time, with the compressing on Node's own threads:
+ * the server keeps answering, and it takes no worker (10 MB more memory while it runs).
+ * `started` is told what stops it.
+ */
+async function packBackup(file, dest, started) {
+  const digest = createHash('sha256'); const back = createHash('sha256');
+  const seen = (hash) => async function* (chunks) { for await (const chunk of chunks) { hash.update(chunk); yield chunk; } };
+  const run = (/** @type {any[]} */ ...steps) => new Promise((resolve, reject) => {
+    started?.({ terminate: async () => { steps[0].destroy(new Error('The backup was stopped')); } });
+    /** @type {any} */ (pipeline)(...steps, (err) => (err ? reject(err) : resolve(undefined)));
+  });
+  await run(fs.createReadStream(file), seen(digest), zlib.createGzip(), fs.createWriteStream(dest, { flags: 'wx', flush: true }));
+  await run(fs.createReadStream(dest), zlib.createGunzip(), async (chunks) => { for await (const chunk of chunks) back.update(chunk); });
+  if (digest.digest('hex') !== back.digest('hex')) throw new Error('The compressed backup did not read back as it was written');
+}
+
+/** Is this backup kept compressed? */
+export const isPacked = (file) => file.endsWith('.gz');
+/** Its name once unpacked: vestigo-2026-01-31-040000.db */
+export const unpackedName = (name) => name.replace(/\.gz$/, '');
+
+/** Unpack a compressed backup into a file of its own beside it (removed by the caller), readable by this user only. Returns its path. */
+export function unpackBackup(file) {
+  const dest = `${unpackedName(file)}.${randomUUID()}.partial`;
+  return new Promise((resolve, reject) => {
+    pipeline(fs.createReadStream(file), zlib.createGunzip(), fs.createWriteStream(dest, { flags: 'wx', mode: 0o600 }), (err) => {
+      if (!err) return resolve(dest);
+      fs.unlink(dest, () => reject(err));
+    });
+  });
+}
+
+/**
  * snapshot(), with the copy made in a worker thread: VACUUM INTO of a large database on a slow
- * disk takes seconds, and the server keeps answering meanwhile. `track(worker, part)` is told
- * the worker and the temporary file while it runs. An in-memory database is copied in place.
+ * disk takes seconds, and the server keeps answering meanwhile. `track(worker, parts)` is told
+ * the worker (or what stops the compressing) and the temporary files while it runs. An in-memory database is copied in place.
+ * A `dest` ending in .gz is written compressed.
  */
 export async function snapshotAsync({ db, dbFile, dest, track }) {
   if (!dbFile || dbFile === ':memory:') return snapshot({ db, dbFile, dest });
   const recovery = BEFORE_IMPORT.test(path.basename(dest)) || BEFORE_RESTORE.test(path.basename(dest));
   const scheduled = SCHEDULED.test(path.basename(dest));
-  const part = recovery || scheduled ? `${dest}.${randomUUID()}.partial` : `${dest}.partial`;
+  const whole = unpackedName(dest);
+  let part = recovery || scheduled ? `${whole}.${randomUUID()}.partial` : `${whole}.partial`;
   try {
     await fs.promises.rm(part, { force: true }); // none left over
     await new Promise((resolve, reject) => {
       const w = new Worker(VACUUM_WORKER, { eval: true, workerData: { file: dbFile, sql: `VACUUM INTO '${part.replace(/'/g, "''")}'` } });
-      track?.(w, part);
+      track?.(w, [part]);
       w.once('error', reject);
       w.once('exit', (code) => (code ? reject(new Error(`The backup was stopped (worker exit ${code})`)) : resolve()));
     });
@@ -116,6 +158,12 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
         if (copy.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') throw new Error('Recovery copy failed verification');
       } finally { copy.close(); }
       if (fs.existsSync(dest)) throw new Error('A recovery copy already exists. Preview again.');
+    }
+    if (isPacked(dest)) {
+      const plain = part;
+      part = `${dest}.${randomUUID()}.partial`;
+      try { await packBackup(plain, part, (job) => track?.(job, [plain, part])); }
+      finally { await fs.promises.rm(plain, { force: true }).catch(() => {}); }
     }
     if (scheduled) {
       publishBackup(part, dest);
@@ -238,20 +286,22 @@ export function backupBeforeUpgrade(dbFile, version, log) {
 
 // When rotation has pruned the original, do not reuse an earlier suffix.
 // Identical file timestamps are ordered by name.
-function recoveryName(dir, stem) {
+function recoveryName(dir, stem, packed = false) {
   let highest = -1;
   for (const file of fs.readdirSync(dir)) {
     if (!file.startsWith(stem)) continue;
-    const suffix = file.slice(stem.length);
+    const suffix = unpackedName(file.slice(stem.length));
     if (suffix === '.db') highest = Math.max(highest, 0);
     else if (/^_\d{6}\.db$/.test(suffix)) highest = Math.max(highest, Number(suffix.slice(1,7)));
   }
   if (highest >= 999999) throw new Error('No free recovery filename');
-  return stem + (highest < 0 ? '' : '_' + String(highest + 1).padStart(6, '0')) + '.db';
+  return stem + (highest < 0 ? '' : '_' + String(highest + 1).padStart(6, '0')) + (packed ? '.db.gz' : '.db');
 }
 
 export class Backups {
-  constructor({ db, dbFile, settings, log }) {
+  /** compress: keep the copies as .db.gz (the server; the iPhone's engine has no gzip). */
+  constructor({ db, dbFile, settings, log, compress = false }) {
+    this.compress = compress;
     this.db = db;
     this.dbFile = dbFile;
     this.settings = settings;
@@ -283,7 +333,7 @@ export class Backups {
     return next;
   }
 
-  /** Make a backup now and prune old ones. Returns { name, bytes, removed }. The copy blocks the server meanwhile: see runAsync. */
+  /** Make a backup now and prune old ones. Returns { name, bytes, removed }. The copy (a plain .db) blocks the server meanwhile: see runAsync. */
   run({ reason = 'manual' } = {}) {
     const job = this.begin();
     try {
@@ -300,8 +350,8 @@ export class Backups {
   async runAsync({ reason = 'manual' } = {}) {
     const job = this.begin();
     try {
-      this.prepare(job);
-      const track = (worker, part) => { this.worker = worker; this.partial = part; };
+      this.prepare(job, this.compress);
+      const track = (worker, parts) => { this.worker = worker; this.partials = parts; };
       return this.saved(job, await snapshotAsync({ db: this.db, dbFile: this.dbFile, dest: job.dest, track }), reason);
     } catch (err) {
       throw this.failed(err, reason);
@@ -330,10 +380,10 @@ export class Backups {
     this.running = true;
     try {
       fs.mkdirSync(this.dir, { recursive:true });
-      const name = recoveryName(this.dir, `${STEM}-before-restore-` + stamp(Date.now()));
+      const name = recoveryName(this.dir, `${STEM}-before-restore-` + stamp(Date.now()), this.compress);
       const dest = path.join(this.dir, name);
       if (fs.existsSync(dest)) throw new Error('A recovery copy already exists for this second. Try again.');
-      const track = (worker, part) => { this.worker = worker; this.partial = part; };
+      const track = (worker, parts) => { this.worker = worker; this.partials = parts; };
       await snapshotAsync({ db:this.db, dbFile:this.dbFile, dest, track });
       return name;
     } finally { this.running = false; }
@@ -346,8 +396,8 @@ export class Backups {
     const stem = `${STEM}-before-import-${stamp(t0)}`;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      const name = recoveryName(this.dir, stem);
-      const track = (worker, part) => { this.worker = worker; this.partial = part; };
+      const name = recoveryName(this.dir, stem, this.compress);
+      const track = (worker, parts) => { this.worker = worker; this.partials = parts; };
       const bytes = await snapshotAsync({ db: this.db, dbFile: this.dbFile, dest: path.join(this.dir, name), track });
       prune(this.dir, 'before-import', KEEP_BEFORE_IMPORT, name);
       this.log?.info(`Saved a copy before an import: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)`);
@@ -371,10 +421,10 @@ export class Backups {
    * The folder made, and the backups already beyond Keep removed before the copy: with Keep lowered
    * on a full disk they are the room it needs (only these: the others are kept until a new one exists).
    */
-  prepare(job) {
+  prepare(job, packed = false) {
     fs.mkdirSync(this.dir, { recursive: true });
     // Keep a second copy from the same second distinct, even on a clock rollback.
-    job.name = recoveryName(this.dir, `${STEM}-${stamp(job.t0 ?? Date.now())}`);
+    job.name = recoveryName(this.dir, `${STEM}-${stamp(job.t0 ?? Date.now())}`, packed);
     job.dest = path.join(this.dir, job.name);
     job.removed = prune(this.dir, 'scheduled', this.keep());
   }
@@ -446,6 +496,6 @@ export class Backups {
     clearTimeout(this.first);
     clearInterval(this.timer);
     // a copy still being written is abandoned: never left behind as a .partial file
-    if (this.worker) { this.worker.terminate().catch(() => {}); try { fs.unlinkSync(this.partial); } catch { /* not created yet */ } }
+    if (this.worker) { this.worker.terminate().catch(() => {}); for (const part of this.partials || []) { try { fs.unlinkSync(part); } catch { /* not created yet */ } } }
   }
 }

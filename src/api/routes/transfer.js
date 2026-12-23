@@ -6,6 +6,7 @@ import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
@@ -17,7 +18,7 @@ import { readZip, isZip } from '../../services/zip.js';
 import { gameTrackTables, importGameTrack, isGameTrackTable } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
-import { backupVersion, snapshotAsync, isBackupName } from '../../services/backup.js';
+import { backupVersion, snapshotAsync, isBackupName, isPacked, unpackedName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
@@ -302,7 +303,7 @@ export function register(r, app, ctx) {
     if (!b.dir) throw new HttpError(409, 'Backups need a database file (this instance runs in memory)');
     if (b.running) throw new HttpError(409, 'A backup is already running');
     return b.runAsync({ reason: 'manual' });
-  }, { summary: 'Make a backup now (kept with the scheduled ones)', returns: '{ name, bytes, removed: [names] }' });
+  }, { summary: 'Make a backup now (kept with the scheduled ones), compressed', returns: '{ name, bytes, removed: [names] }' });
   r.get('/api/v1/backups/:name', (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const file = backupFile(c.params.name);
@@ -320,11 +321,17 @@ export function register(r, app, ctx) {
     try {
       const st = fs.fstatSync(fd);
       check(st);
+      // a compressed copy goes out unpacked: the .db a restore by hand, or another tool, wants
+      if (isPacked(file)) {
+        c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${unpackedName(c.params.name)}"` });
+        pipeline(fs.createReadStream(file,{fd}),zlib.createGunzip(),c.res,(err) => { if (err) app.log?.warn(`Backup ${c.params.name} was not sent whole: ${err.message}`); });
+        return undefined;
+      }
       c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': st.size });
       pipeline(fs.createReadStream(file,{fd}),c.res,() => {});
     } catch (err) { fs.closeSync(fd); throw err; }
     return undefined;
-  }, { summary: 'Download one kept backup', query:{ if_version:'read_version from the backup list' } });
+  }, { summary: 'Download one kept backup (as a .db, also when it is kept compressed)', query:{ if_version:'read_version from the backup list' } });
   r.delete('/api/v1/backups/:name', (c) => {
     const file = backupFile(c.params.name);
     if (c.query.if_version !== undefined && c.query.if_version !== backupVersion(c.params.name, fs.statSync(file))) {

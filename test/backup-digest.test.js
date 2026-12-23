@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { SCHEMA_VERSION } from '../src/db.js';
@@ -13,6 +14,7 @@ import { Backups, backupBeforeUpgrade, listBackups, snapshotAsync, isBackupName 
 import { weeklySummary, summaryText, summaryDue, WeeklySummary } from '../src/services/digest.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { httpError, readableBody } from '../src/providers/http.js';
+import { openBackup } from './helpers/backup.js';
 
 const MIN = 60_000;
 const local = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -103,10 +105,10 @@ describe('backups', () => {
       const scheduled = listBackups(path.join(dir, 'backups')).map((b) => b.name);
       for (let i = 0; i < 4; i++) {
         const r = await a.backups.beforeImport();
-        assert.match(r.name, /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db$/);
+        assert.match(r.name, /^vestigo-before-import-\d{4}-\d{2}-\d{2}-\d{6}\.db\.gz$/);
         const f = path.join(dir, 'backups', r.name);
         // distinct names and mtimes: each next one is later
-        const stamped = f.replace(/\d{6}\.db$/, `00000${i}.db`);
+        const stamped = f.replace(/\d{6}\.db\.gz$/, `00000${i}.db.gz`);
         fs.renameSync(f, stamped);
         fs.utimesSync(stamped, new Date(Date.now() - (4 - i) * 3600e3), new Date(Date.now() - (4 - i) * 3600e3));
       }
@@ -141,7 +143,7 @@ describe('backups', () => {
       assert.equal(r.status, 200, JSON.stringify(r.json));
       assert.match(r.json.backup, /^vestigo-before-import-/);
       assert.deepEqual(listBackups(path.join(dir, 'backups')).map((b) => [b.name, b.kind]), [[r.json.backup, 'before-import']]);
-      const copy = new DatabaseSync(path.join(dir, 'backups', r.json.backup), { readOnly: true });
+      const copy = openBackup(path.join(dir, 'backups', r.json.backup));
       assert.equal(copy.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Gone Home'").get().n, 0, 'the copy is from before the import');
       copy.close();
       assert.equal(a.db.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Gone Home'").get().n, 1);
@@ -400,7 +402,7 @@ test('same-second iCloud conflicts and restore safety copies are all discoverabl
   assert.notEqual(one,two);
   assert.equal(listBackups(folder).filter(x=>x.kind==='before-restore').length,2);
   for (const name of [one,two]) {
-    const copy = new DatabaseSync(path.join(folder,name),{readOnly:true});
+    const copy = openBackup(path.join(folder,name));
     try { assert.equal(copy.prepare('PRAGMA quick_check').get().quick_check,'ok'); }
     finally { copy.close(); }
   }
@@ -428,7 +430,7 @@ for (const mode of ['run', 'runAsync', 'before-upgrade']) {
       fs.utimesSync(path.join(dir, 'backups', name), sameTime, sameTime);
     }
     const read = name => {
-      const db = new DatabaseSync(path.join(dir, 'backups', name), { readOnly:true });
+      const db = openBackup(path.join(dir, 'backups', name));
       try { return db.prepare('SELECT n FROM counter').get().n; } finally { db.close(); }
     };
     assert.equal(read(first), 1);
@@ -544,4 +546,127 @@ test('a fast backup disk does not trigger repeated copies every minute', async t
   assert.equal(a.backups.status().last.name, saved.name);
   assert.ok(a.backups.nextAt(now) > now);
   assert.ok(a.backups.nextAt(now) < now + 26 * 3600e3);
+});
+
+describe('compressed backups', () => {
+  const served = async (t) => {
+    const dir = tmpDir();
+    const { server, app: a, close } = createApp({ dbFile: path.join(dir, 'vestigo.db'), password: '', scheduler: false, log: quiet });
+    t.after(async () => { await close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const folder = path.join(dir, 'backups');
+    const at = `http://127.0.0.1:${server.address().port}/api/v1`;
+    const post = async (route, body = {}) => {
+      const r = await fetch(at + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: r.status, json: await r.json() };
+    };
+    const titles = () => a.db.prepare('SELECT title FROM games ORDER BY title').all().map((g) => g.title);
+    for (let i = 0; i < 300; i++) a.db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(`Game ${i}`, `game ${i}`);
+    return { dir, folder, a, at, post, titles };
+  };
+
+  test('a backup is kept compressed, and holds exactly what an uncompressed one does', async (t) => {
+    const { folder, a, at } = await served(t);
+    const plain = a.backups.run();
+    const packed = await a.backups.runAsync();
+    assert.match(packed.name, /\.db\.gz$/);
+    assert.ok(packed.bytes < plain.bytes / 2, `${packed.bytes} of ${plain.bytes} bytes`);
+    assert.equal(packed.bytes, fs.statSync(path.join(folder, packed.name)).size);
+    const inside = zlib.gunzipSync(fs.readFileSync(path.join(folder, packed.name)));
+    assert.deepEqual(inside, fs.readFileSync(path.join(folder, plain.name)));
+    // downloaded, it is the .db a restore by hand wants, whatever the client accepts
+    for (const accept of ['gzip', 'identity']) {
+      const r = await fetch(`${at}/backups/${packed.name}`, { headers: { 'Accept-Encoding': accept } });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get('content-encoding'), null);
+      assert.match(r.headers.get('content-disposition'), /filename="vestigo-[\d-]+(?:_\d+)?\.db"/);
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()), inside);
+    }
+    assert.ok(!fs.readdirSync(folder).some((f) => f.endsWith('.partial')));
+  });
+
+  test('restoring one brings the library back, and leaves nothing unpacked behind', async (t) => {
+    const { folder, a, post, titles } = await served(t);
+    const before = titles();
+    const { name } = await a.backups.runAsync();
+    const bytes = fs.readFileSync(path.join(folder, name));
+    a.db.exec("DELETE FROM games WHERE title LIKE 'Game 1%'; UPDATE games SET title = 'Changed' WHERE title = 'Game 2'");
+    const seen = await post(`/backups/${name}/restore?dry_run=true`);
+    assert.equal(seen.status, 200, JSON.stringify(seen.json));
+    assert.notDeepEqual(titles(), before, 'a preview changes nothing');
+    // two confirmations at once: one restores, the other is told to look again
+    const both = await Promise.all([1, 2].map(() => post(`/backups/${name}/restore`, { token: seen.json.token })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    assert.deepEqual(titles(), before);
+    assert.deepEqual(fs.readFileSync(path.join(folder, name)), bytes);
+    const kept = fs.readdirSync(folder);
+    assert.ok(!kept.some((f) => f.endsWith('.partial')), kept.join());
+    // the copy of just before is compressed too, and undoes the restore
+    const { safety } = both.find((r) => r.status === 200).json;
+    assert.match(safety, /^vestigo-before-restore-.*\.db\.gz$/);
+    const undo = await post(`/backups/${safety}/restore?dry_run=true`);
+    assert.equal((await post(`/backups/${safety}/restore`, { token: undo.json.token })).status, 200);
+    assert.ok(titles().includes('Changed') && titles().length < before.length);
+  });
+
+  test('a damaged or cut-off one is refused, with the library as it was', async (t) => {
+    const { folder, a, at, post, titles } = await served(t);
+    const before = titles();
+    const { name } = await a.backups.runAsync();
+    const good = fs.readFileSync(path.join(folder, name));
+    const flipped = Buffer.from(good); flipped[good.length >> 1] ^= 0xff;
+    for (const bytes of [flipped, good.subarray(0, good.length >> 1), Buffer.from('not gzip'), Buffer.alloc(0)]) {
+      fs.writeFileSync(path.join(folder, name), bytes);
+      const r = await post(`/backups/${name}/restore?dry_run=true`);
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.match(r.json.error, /library is unchanged/);
+      // a download of it breaks off instead of passing for a whole file
+      if (bytes.length) await assert.rejects(fetch(`${at}/backups/${name}`).then((d) => d.arrayBuffer()));
+    }
+    assert.deepEqual(titles(), before);
+    assert.deepEqual(fs.readdirSync(folder), [name]);
+  });
+
+  test('kept, counted and pruned together with the uncompressed ones of before', async (t) => {
+    const { folder, a } = await served(t);
+    a.settings.set({ backup_keep: 2 });
+    fs.mkdirSync(folder, { recursive: true });
+    const old = ['vestigo-2026-01-01-033000.db', 'vestigo-2026-01-02-033000.db'];
+    old.forEach((n, i) => { fs.writeFileSync(path.join(folder, n), 'x'); fs.utimesSync(path.join(folder, n), 1000 + i, 1000 + i); });
+    const made = await a.backups.runAsync();
+    assert.deepEqual(made.removed, [old[0]]);
+    assert.deepEqual(listBackups(folder).map((b) => [b.name, b.kind]), [[made.name, 'scheduled'], [old[1], 'scheduled']]);
+    // the copies before an upgrade stay plain, and one never written to its end is swept away
+    assert.match(backupBeforeUpgrade(a.dbFile, SCHEMA_VERSION + 1, quiet), /^vestigo-before-v\d+-.*\.db$/);
+    const cut = path.join(folder, `${made.name}.0f0e0d0c-1111-2222-3333-444455556666.partial`);
+    fs.writeFileSync(cut, 'x'); fs.utimesSync(cut, 1000, 1000);
+    await a.backups.runAsync();
+    assert.ok(!fs.existsSync(cut));
+  });
+
+  test('when it cannot be compressed nothing half-made is kept, and the older backups stay', async (t) => {
+    const { folder, a } = await served(t);
+    const first = await a.backups.runAsync();
+    t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); });
+    await assert.rejects(a.backups.runAsync(), /disk is full/);
+    assert.deepEqual(fs.readdirSync(folder), [first.name]);
+  });
+
+  test('stopped while one is being compressed, the server leaves no part of it behind', async (t) => {
+    const { folder, a } = await served(t);
+    const first = await a.backups.runAsync();
+    a.db.exec("CREATE TABLE filler(b BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8000) INSERT INTO filler SELECT randomblob(4000) FROM n");
+    const making = assert.rejects(a.backups.runAsync());
+    while (!a.backups.partials?.[1] || !fs.existsSync(a.backups.partials[1])) await new Promise((r) => { setImmediate(r); });
+    a.backups.stop();
+    await making;
+    assert.deepEqual(fs.readdirSync(folder), [first.name]);
+  });
+
+  test('the iPhone app keeps its copies as they were', async (t) => {
+    const dir = tmpDir();
+    const { app: a, close } = createApp({ dbFile: path.join(dir, 'vestigo.db'), password: '', scheduler: false, log: quiet, runtime: 'ios' });
+    t.after(async () => { await close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    for (const name of [(await a.backups.runAsync()).name, (await a.backups.beforeImport()).name, await a.backups.beforeRestore()]) assert.match(name, /\.db$/);
+  });
 });

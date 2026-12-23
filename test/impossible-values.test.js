@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 import { openDb } from '../src/db.js';
@@ -123,7 +124,10 @@ test('a platform called "constructor" or "__proto__" is only a name', async () =
 test('a damaged backup is refused in words, and the library it would have replaced still opens', async () => {
   await ok('POST', '/api/v1/backups');
   const folder = srv.app.backups.dir;
-  const name = fs.readdirSync(folder).filter((f) => f.endsWith('.db')).sort().at(-1);
+  // (unpacked, as it was kept before backups were compressed: the damage is done inside it)
+  const packed = fs.readdirSync(folder).filter((f) => f.endsWith('.db.gz')).sort().at(-1);
+  const name = packed.replace(/\.gz$/, '');
+  fs.writeFileSync(path.join(folder, name), zlib.gunzipSync(fs.readFileSync(path.join(folder, packed))));
   const good = fs.readFileSync(path.join(folder, name));
   const edit = (sql) => () => {
     const d = new DatabaseSync(path.join(folder, name));
