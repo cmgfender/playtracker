@@ -198,7 +198,7 @@ test('xbox: home title skipped, minutes from stats, presence parsed, achievement
 test('xbox: testing credentials only samples; deferred titles are back-filled hourly', async () => {
   const many = Array.from({ length: 40 }, (_, i) => ({ titleId: String(5000 + i), name: `Game ${i}`, type: 'Game', titleHistory: { lastTimePlayed: new Date(NOW - (i + 1) * DAY).toISOString() } }));
   const prev = globalThis.fetch;
-  globalThis.fetch = (url, o) => (new URL(url).pathname === '/api/v2/player/titleHistory' ? Promise.resolve(json({ xuid: '2533', titles: many })) : mockFetch(url, o));
+  globalThis.fetch = (url, o) => (new URL(url).pathname === '/api/v2/player/titleHistory' ? Promise.resolve(json({ xuid: '2534', titles: many })) : mockFetch(url, o));
   try {
     const before_ = state.calls.length;
     const t = await call('/accounts/test', { method: 'POST', body: { platform: 'xbox', config: { api_key: 'k' } } });
@@ -276,7 +276,7 @@ test('xbox PC titles without a playtime stat: sessions from presence, safe fallb
   const prev = globalThis.fetch;
   globalThis.fetch = async (url, o) => {
     const u = new URL(url);
-    if (u.pathname === '/api/v2/player/titleHistory') return json({ xuid: '2533', titles: [{ titleId: '8001', name: 'PC Game', type: 'Game', titleHistory: { lastTimePlayed: new Date(xs.last).toISOString() } }] });
+    if (u.pathname === '/api/v2/player/titleHistory') return json({ xuid: '2535', titles: [{ titleId: '8001', name: 'PC Game', type: 'Game', titleHistory: { lastTimePlayed: new Date(xs.last).toISOString() } }] });
     if (u.pathname === '/api/v2/achievements/stats/8001') return json({ groups: [], statlistscollection: [{ stats: xs.minutes == null ? [] : [{ name: 'MinutesPlayed', value: String(xs.minutes) }] }] });
     return mockFetch(url, o);
   };
@@ -333,7 +333,7 @@ test('xbox PC titles without a playtime stat: sessions from presence, safe fallb
 });
 
 test('test endpoint reports data quality without saving', async () => {
-  const r = await call('/accounts/test', { method: 'POST', body: { platform: 'steam', config: { api_key: 'k', steam_id: '76561197960287930' } } });
+  const r = await call('/accounts/test', { method: 'POST', body: { platform: 'steam', config: { api_key: 'k', steam_id: '76561197960287931' } } });
   assert.equal(r.ok, true);
   assert.equal(r.games, 2);
   assert.equal(r.with_dates, 1);

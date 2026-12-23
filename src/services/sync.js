@@ -1,10 +1,11 @@
-import { background, minutesValue, launchCount, EARLIEST } from '../util.js';
+import { background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
 import { correction } from './changes.js';
 import { tx, libraryLease } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
-import { httpJson } from '../providers/http.js';
+import { httpJson, ProviderError } from '../providers/http.js';
+import { countedBy, connectedTwice } from './accountmerge.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
@@ -85,9 +86,7 @@ export function parseAccount(row) {
   };
 }
 
-export function safeJson(s, fallback) {
-  try { return JSON.parse(s); } catch { return fallback; }
-}
+export { safeJson };
 
 export function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 /** Local midnight of a bare 'YYYY-MM-DD' date (a platform's own day), or null. */
@@ -899,6 +898,8 @@ export class SyncService {
       leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
+      // is another account of this platform connected too?
+      several: () => live() && !!this.db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(account.platform, account.id),
       // is this game in another of your accounts that reads it from where it was played?
       elsewhere: (title) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
         WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous') LIMIT 1`).get(normalizeTitle(title), account.id)),
@@ -987,6 +988,9 @@ export class SyncService {
           const current = this.account(account.id).state.xuid;
           if (current && String(current) !== String(state.xuid)) throw new Error('Xbox returned a different player. No games were changed.');
         }
+        // A fresh token looks like another account until its first reply says who the player is
+        const twin = pushedItems ? null : countedBy(db, { ...account, state: { ...account.state, ...state } });
+        if (twin) throw new ProviderError(connectedTwice(provider, twin));
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
         // Either account may have changed while the provider was waiting on the network.
@@ -1436,7 +1440,7 @@ export class SyncService {
   // ---------- presence ("currently playing") ----------
   presenceEnabled(account) {
     const p = providers[account.platform];
-    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account);
+    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account) && !countedBy(this.db, account);
   }
 
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */

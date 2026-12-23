@@ -1,6 +1,6 @@
 // Platform accounts, syncs and what is being played now.
 import { createHash, randomBytes } from 'node:crypto';
-import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts, signInKeys } from '../../services/accountmerge.js';
+import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts, signInKeys, playerOf, samePlayer, connectedTwice } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { identityOf } from '../../providers/serveruser.js';
@@ -87,10 +87,12 @@ export function register(r, app, ctx) {
     if (p.push) return { ok: true, games: 0 };
     const warnings = [];
     let calls = 0;
+    const mine = c.body.account_id == null ? null : sync.account(routeId(c.body.account_id));
     const ctx = {
       http: (url, opts, cfg = {}) => httpJson(url, opts, { ...cfg, onResult: () => { calls++; } }),
       // a test only samples: never spend an hourly budget (Xbox) before the real import runs
       getEntry: () => null, warn: (m) => warnings.push(m), remainingBudget: (limit) => Math.ceil(limit * 0.15) + 3, stopped: () => false, signIns,
+      several: () => !!db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(platform, mine?.id ?? 0),
     };
     const fake = { id: 0, platform, config, state: {} };
     let res;
@@ -102,6 +104,11 @@ export function register(r, app, ctx) {
       if (!(err instanceof ProviderError)) throw err;
       throw new HttpError(err.auth || err.field ? 422 : 502, err.message, err.field ? { field: err.field } : undefined);
     }
+    // (a fresh token for an account that is here: only its reply says so)
+    const [was, now] = [mine, { platform, state: res.state }].map((a) => a && a.platform === platform ? playerOf(a) : null);
+    if (was && now && was.split(':')[0] !== now.split(':')[0]) throw new HttpError(409, `This sign-in belongs to another ${p.label} account. Connect it as a new account so the two stay separate.`);
+    const [twin] = samePlayer(db, { id: mine?.id, platform, config, state: res.state });
+    if (twin && !mine) throw new HttpError(409, connectedTwice(p, twin));
     let presence = null;
     if (p.presence) {
       try { const pr = await p.presence({ ...fake, state: res.state || {} }, ctx); presence = pr ? (pr.unavailable || `ok (${pr.playing.length ? `playing ${pr.playing.map((x) => x.title || x.extId).join(', ')}` : 'not playing'})`) : 'skipped'; } catch (err) { presence = `unavailable: ${err.message}`; }
@@ -113,7 +120,7 @@ export function register(r, app, ctx) {
       warning: [res.info?.deferred ? `Sampled a few of ${res.info.titles} titles; the full import runs within the hourly API limit after saving` : res.warning, ...warnings].filter(Boolean).join('; ') || null,
       account_created_at: res.state?.account_created_at || null, sample: res.items.slice(0, 5).map((i) => i.title),
     };
-  }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
+  }, { summary: 'Test credentials without saving', body: '{ platform, config, account_id? (the account being edited) }' });
 
   function checkSteam(config,except) {
     const profile=steamProfile(config.steam_id);
@@ -123,6 +130,8 @@ export function register(r, app, ctx) {
         throw new HttpError(409,'This Steam account is already connected as “'+other.name+'”. Update its key under Accounts.');
     }
   }
+
+  const hasGames = (id) => !!db.prepare('SELECT 1 FROM entries WHERE account_id = ? LIMIT 1').get(id);
 
   /** The same account linked a second time would count every hour again. Steam's own check is above. */
   function checkTwice(platform, config, except) {
@@ -205,7 +214,7 @@ export function register(r, app, ctx) {
       throw new HttpError(409, 'Wait for iCloud Keychain before changing connection settings, or enter a new sign-in now. You can still rename or pause this account.');
     }
     // (whose account it is stays known: a new password is the same person, and another name may not be)
-    if (replaced) state = identityOf(providers[a.platform], a.state);
+    if (replaced) state = hasGames(a.id) ? identityOf(providers[a.platform], a.state) : {};
     // a newly declared last-played meaning starts its calibration over (learned votes would override it)
     else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
     let schedule = a.schedule;

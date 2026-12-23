@@ -9,6 +9,7 @@ import { correction } from './changes.js';
 import { pruneEmptyGames } from './library.js';
 import { providers } from '../providers/index.js';
 import { baseUrl } from '../providers/address.js';
+import { safeJson } from '../util.js';
 
 // Keep the high water mark in the database, including across restarts and
 // upgrades where older accounts predate the counter.
@@ -28,6 +29,13 @@ export function steamProfile(value) {
   return raw.match(/steamcommunity\.com\/(?:id|profiles)\/([^/?#]+)/)?.[1] || raw;
 }
 
+const has = (config, k) => String(config?.[k] ?? '').trim();
+/** The address of an account's own server, however it was typed. */
+function place(config) {
+  const url = has(config, 'url');
+  try { return baseUrl(url).toLowerCase(); } catch { return url; }
+}
+
 /**
  * What a typed sign-in is known by, to tell a second one for the same account: the person's name there,
  * or for a service that asks for none, each key or token itself. Any one in common is enough.
@@ -35,13 +43,53 @@ export function steamProfile(value) {
 export function signInKeys(platform, config) {
   const p = providers[platform];
   if (!p || p.push) return [];
-  const has = (k) => String(config?.[k] ?? '').trim();
-  let place = has('url'); try { place = baseUrl(place).toLowerCase(); } catch { /* as typed */ }
+  const typed = (k) => has(config, k);
+  const at = place(config);
   if (platform === 'steam') { const id = steamProfile(config?.steam_id); return id ? [id] : []; }
-  if (has('username')) return [`${place} ${has('username').toLowerCase()}`];
-  if (platform === 'activitywatch') return [`${place} ${has('programs')}`]; // (another list of games is an account of its own)
-  return p.fields.filter((f) => f.type === 'password' && has(f.key)).map((f) => `${place} ${f.key} ${has(f.key)}`);
+  if (typed('username')) return [`${at} ${typed('username').toLowerCase()}`];
+  if (platform === 'activitywatch') return [`${at} ${typed('programs')}`]; // (another list of games is an account of its own)
+  return p.fields.filter((f) => f.type === 'password' && typed(f.key)).map((f) => `${at} ${f.key} ${typed(f.key)}`);
 }
+
+// where each service's first reply says who the player is (kept in the account's state)
+const PLAYER = { xbox: 'xuid', steam: 'steamid64', psn: 'account_id', nintendo: 'nintendo_user', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', chesscom: 'user_id', tetrio: 'user_id', drop: 'drop_user', gaseous: 'gaseous_user' };
+
+/** The player an account is signed in as, as its platform names them, or null while that is not known. */
+export const playerOf = ({ platform, state }) => { const id = state?.[PLAYER[platform]]; return id ? String(id) : null; };
+
+/** The same, to compare accounts here. Each self-hosted server numbers its own users, so its address belongs to it. */
+function playerKey(a) {
+  const id = playerOf(a);
+  if (!id || !has(a.config, 'url')) return id;
+  return `${place(a.config)} ${id.split(':')[0]}`; // (the rest is when the user was made: see serverUser)
+}
+
+/** Other accounts of this platform signed in as the same player, oldest first. */
+export function samePlayer(db, a) {
+  const key = playerKey(a);
+  if (!key) return [];
+  return db.prepare('SELECT * FROM accounts WHERE platform = ? AND id IS NOT ? ORDER BY id').all(a.platform, a.id ?? null)
+    .map((o) => ({ ...o, config: safeJson(o.config, {}), state: safeJson(o.state, {}) }))
+    .filter((o) => playerKey(o) === key);
+}
+
+/**
+ * The account that already counts this one's hours, if any. A new token looks like a new account until
+ * the platform says whose it is. Of two linked before this was checked one goes on: the one with games,
+ * then the one that is not paused, then the oldest.
+ */
+export function countedBy(db, a) {
+  const twins = samePlayer(db, a);
+  if (!twins.length) return null;
+  const games = db.prepare('SELECT 1 FROM entries WHERE account_id = ? LIMIT 1');
+  const rank = (o) => [games.get(o.id) ? 0 : 1, o.enabled ? 0 : 1, o.id];
+  const before = (x, y) => { const k = x.findIndex((v, n) => v !== y[n]); return k >= 0 && x[k] < y[k]; };
+  const mine = rank(a);
+  return twins.find((o) => before(rank(o), mine)) || null;
+}
+
+/** Why an account signed in as a player who is already here is not read. */
+export const connectedTwice = (provider, twin) => `This is the ${provider.label} account already connected as “${twin.name}”, so nothing was added: its hours would count twice. ${twin.enabled ? `To connect another account, sign in to ${provider.label} as that person first.` : `“${twin.name}” is paused. Resume it to go on.`}`;
 
 /** What makes two accounts one: Steam names the account (its SteamID); the others' sign-ins only match when typed twice. */
 function identity(a) {

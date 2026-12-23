@@ -2,6 +2,7 @@ import { minutesValue } from '../util.js';
 import crypto from 'node:crypto';
 import { ProviderError } from './http.js';
 import { BRAND } from '../brand.js';
+import { otherPlayer } from './serveruser.js';
 
 // Play history is what Nintendo's store app shows under "Play Activity" (the Nintendo Store app,
 // called My Nintendo in Japan before 2025). You sign in to your Nintendo Account once as that app's
@@ -113,6 +114,11 @@ async function accessToken(account, ctx) {
   return { access: r.access_token, id: r.id_token || null, session: fresh ? token : null };
 }
 
+/** The Nintendo Account a token belongs to, or null when it doesn't say. */
+function playerIn(token) {
+  try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')).sub || null; } catch { return null; }
+}
+
 const DAY = 86_400_000;
 const time = (v) => { const t = Date.parse(v || ''); return Number.isFinite(t) && t > 0 ? t : null; };
 
@@ -197,6 +203,7 @@ export function parsePlayHistory(data, now = Date.now()) {
 
 export const nintendo = {
   id: 'nintendo',
+  identity: ['nintendo_user'],
   label: 'Nintendo',
   group: 'store',
   fields: [
@@ -258,6 +265,10 @@ export const nintendo = {
 
   async fetchLibrary(account, ctx) {
     const tok = await accessToken(account, ctx);
+    const was = account.state?.nintendo_user;
+    // another person's sign-in: their totals would be taken for play
+    const mine = (id) => { if (was && id && id !== was) throw otherPlayer('Nintendo', 'sign_in_link'); return id; };
+    let who = mine(playerIn(tok.id) || playerIn(tok.access));
     const get = (url, bearer, more = {}) => ctx.http(url, { headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json', 'User-Agent': UA, ...more } }, { retries: 1 });
     const history = (bearer) => get(PLAY_HISTORY, bearer, { 'gentry-locale': LOCALE });
     let data;
@@ -272,13 +283,15 @@ export const nintendo = {
     if (data.playHistories.some(t => typeof t?.titleId !== 'string' || !t.titleId.trim())) {
       throw new ProviderError('Nintendo returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
     }
-    const state = { ...(tok.session ? { session_token: tok.session } : {}) };
+    const state = { ...(tok.session ? { session_token: tok.session } : {}), ...(who ? { nintendo_user: who } : {}) };
     const items = parsePlayHistory(data);
     if (ctx.onDevice?.() && ctx.background?.()) return { items, state };
     try {
       const me = await get(ME, tok.access);
+      if (!who && me?.id) { who = String(me.id); state.nintendo_user = who; }
       if (me?.nickname) Object.assign(state, { persona: me.nickname, avatar: me.mii?.imageUriTemplate ? String(me.mii.imageUriTemplate).replace('{}', 'png?type=face&width=140') : null });
     } catch (err) { ctx.warn?.(`Nintendo profile: ${err.message}`); }
+    mine(who);
     return { items, state };
   },
 };
