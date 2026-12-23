@@ -157,3 +157,7 @@ export function launchCount(v) {
   const n = v == null || v === '' || typeof v === 'object' ? NaN : Math.round(Number(v));
   return n >= 0 && n <= 1_000_000 ? n : null;
 }
+
+export function safeJson(s, fallback) {
+  try { return JSON.parse(s); } catch { return fallback; }
+}

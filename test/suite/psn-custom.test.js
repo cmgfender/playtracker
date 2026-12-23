@@ -1765,6 +1765,7 @@ describe('Account management: CRUD, schedules, enable/disable, delete', () => {
     psn.validNpsso.add(`${NPSSO}2`);
     const own = await linkPsn(t, { npsso: `${NPSSO}2`, name: 'Own', schedule: { schedule_mode: 'weekly', schedule_weekday: 6, schedule_time: '10:00' } });
     assert.equal((await t.syncNow(plain.id)).status, 200);
+    psn.accountId = '7766554433221100999'; // (someone else's)
     assert.equal((await t.syncNow(own.id)).status, 200);
     assert.equal((await accountRow(t, own.id)).next_sync_at, local(2026, 3, 7, 10, 0));
     const s = await t.api('PUT', '/settings', { schedule_mode: 'hourly' });

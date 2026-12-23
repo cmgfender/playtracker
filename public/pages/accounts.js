@@ -238,7 +238,7 @@ export async function accountModal(platforms, existing = null, label = existing?
               out.scrollIntoView({ block:'nearest' });
               return;
             }
-            const r = await api('/accounts/test', { method: 'POST', body });
+            const r = await api('/accounts/test', { method: 'POST', body: { ...body, ...(existing ? { account_id: existing.id } : {}) } });
             if (ticket!==revision || !visible()) return;
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>

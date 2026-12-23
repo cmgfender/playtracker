@@ -6,7 +6,8 @@ import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, givenTitle, importedAccount } from './titles.js';
-import { scanRows, toTime, launchCount, HttpError } from '../util.js';
+import { scanRows, toTime, launchCount, HttpError, safeJson } from '../util.js';
+import { playerOf } from './accountmerge.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
@@ -249,8 +250,7 @@ export const MAX_ROW_MINUTES = 100 * 366 * 1440; // a hundred years, as the API'
 
 /** A fingerprint of the player an account is signed in as, or null while that is not known. */
 function accountKey({ platform, state }) {
-  let s; try { s = JSON.parse(state || '{}'); } catch { return null; }
-  const id = { xbox: s.xuid, steam: s.steamid64, psn: s.account_id, retroachievements: s.ulid, romm: s.romm_user, gamevault: s.gamevault_user, lichess: s.user_id, guildwars2: s.gw2_id, questarr: s.questarr_user, gamescrobbler: s.gamescrobbler_user, chesscom: s.user_id, tetrio: s.user_id, drop: s.drop_user, gaseous: s.gaseous_user }[platform];
+  const id = playerOf({ platform, state: safeJson(state, {}) });
   return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
 }
 
@@ -380,7 +380,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const same = mine.filter((a) => a.name === name && !(key && a.key));
     return same.length || key ? same : samePlay(platform, name);
   };
-  // Nintendo and the accounts that report to Vestigo themselves give no player id. Such an account
+  // The accounts that report to Vestigo themselves give no player id, nor did Nintendo up to 1.1.0. Such an account
   // called something else here is still the same one when its games hold the same minutes: two people
   // do not play the same games for the same number of minutes.
   const played = new Map(); // what the file says of each such account: platform|name -> { title id: minutes }
@@ -397,7 +397,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (samePlayer.has(k)) return samePlayer.get(k);
     const theirs = played.get(k);
     const found = !theirs ? [] : linkedAccounts.filter((a) => {
-      if (a.platform !== platform || a.key || played.has(`${platform}|${a.name}`)) return false;
+      if (a.platform !== platform || (a.key && platform !== 'nintendo') || played.has(`${platform}|${a.name}`)) return false;
       let both = 0; let equal = 0;
       for (const e of db.prepare("SELECT ext_id, playtime_min - COALESCE(json_extract(hist, '$.library_adjustment'), 0) m FROM entries WHERE account_id = ?").all(a.id)) {
         const m = theirs.get(e.ext_id);

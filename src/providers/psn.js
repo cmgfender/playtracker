@@ -1,6 +1,7 @@
 import { ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { otherPlayer } from './serveruser.js';
 
 // Same public client used by the PlayStation App (and the psn-api project).
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
@@ -63,7 +64,23 @@ async function exchangeNpsso(ctx, npsso) {
   return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
 }
 
+/** The player a token signs in, or null when it doesn't say. */
+function playerIn(token) {
+  const claims = jwtClaims(token);
+  const id = String(claims.sub ?? claims.account_id ?? '');
+  return /^\d+$/.test(id) ? id : null;
+}
+
+/** A sign-in for this account. Another person's is refused: their totals would be taken for play. */
 async function getToken(account, ctx) {
+  const tok = await signIn(account, ctx);
+  const was = account.state?.account_id;
+  const now = playerIn(tok.access_token);
+  if (was && now && String(was) !== now) throw otherPlayer('PlayStation', 'npsso');
+  return tok;
+}
+
+async function signIn(account, ctx) {
   const s = account.state || {};
   const now = Date.now();
   // the token fields only: callers return them as the account's new state, and the rest of it may
@@ -145,6 +162,7 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
 
 export const psn = {
   id: 'psn',
+  identity: ['account_id'],
   label: 'PlayStation',
   group: 'store',
   fields: [
@@ -195,8 +213,7 @@ export const psn = {
 
   async fetchLibrary(account, ctx) {
     const tok = await getToken(account, ctx);
-    const claims = jwtClaims(tok.access_token);
-    const state = { ...account.state, ...tok, account_id: account.state.account_id || claims.sub || claims.account_id || null };
+    const state = { ...account.state, ...tok, account_id: account.state.account_id || playerIn(tok.access_token) };
     const items = [];
     const seen = new Set();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');

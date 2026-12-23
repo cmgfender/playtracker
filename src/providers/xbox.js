@@ -426,7 +426,15 @@ export const xbox = {
     // title lists omit the ID, so ask presence once before importing.
     // Also handle libraries saved while an older phone still had verification pending.
     const verify = account.state.verify_xuid;
-    const player = xuidOf(hist) || (verify ? await this.owner(account, ctx.http) : null);
+    // (and with several accounts here, a new one must not be one of the others under another key)
+    const ask = verify || (!account.state.xuid && ctx.several?.());
+    let player = xuidOf(hist);
+    if (!player && ask) {
+      try { player = await this.owner(account, ctx.http); } catch (err) {
+        // (one that was read before goes on without: its games are here already)
+        if (verify || !account.last_sync_at) throw err;
+      }
+    }
     if (player && [verify, account.state.xuid].some(id => id && String(id) !== String(player))) {
       throw new ProviderError('This key belongs to a different Xbox profile. Use the original profile’s key or add the other profile as a separate account.', { auth: true });
     }
