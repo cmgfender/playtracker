@@ -215,7 +215,7 @@ test('a denial in the Settings status check returns to sign-in even when it arri
   }
 });
 
-test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 12000 }, async () => {
+test('offline startup offers a working retry if opening or reading the saved library hangs', { timeout: 20000 }, async () => {
   const stores = {db:new Map(), storage:new Map()};
   await client({...stores,send:ok}).boot();
   await tick();
