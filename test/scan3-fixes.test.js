@@ -259,3 +259,33 @@ describe('values that cannot mean anything are refused', () => {
     assert.equal((await h.call('POST', `/accounts/${acc.id}/report`, { games: [{ id: 42, title: 'Hades', playtime_minutes: 10 }] })).status, 200);
   });
 });
+
+describe('Dated history deleted by hand stays deleted', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  for (const bulk of [false, true]) test(`the minutes do not return when the game is dated again (${bulk ? 'several at once' : 'one session'})`, async () => {
+    const g = (await h.post('/games', { title: bulk ? 'Halo 3' : 'Halo 2', merge: false })).id;
+    await h.post(`/games/${g}/playthroughs`, { platform: 'Xbox', year: 2005, minutes: 1200 });
+    const rows = () => q(h, "SELECT s.id, s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND s.source = 'inferred' ORDER BY s.id", g);
+    const [first, second] = rows();
+    const gone = first.minutes + (bulk ? second.minutes : 0);
+    if (bulk) await h.post('/sessions/bulk', { ids: [first.id, second.id], action: 'delete' });
+    else await h.del(`/sessions/${first.id}`);
+    const deleted = lastChange(h);
+    const total = async () => (await h.get(`/games/${g}`)).summary.total_minutes;
+    assert.equal(await total(), 1200 - gone);
+    // an unrelated fix on the game, undone, dates its history again
+    await h.patch(`/games/${g}/dates`, { beaten_on: '2006' });
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.equal(await total(), 1200 - gone);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 1200 - gone, 'the charts hold what the total says');
+    adds(h);
+    // and undoing the deletion brings all of it back
+    await h.post(`/changes/${deleted}/undo`, {});
+    assert.equal(await total(), 1200);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 1200);
+    adds(h);
+  });
+});
