@@ -53,7 +53,8 @@ scenario('find the original ahead of nine sequels, then sort deliberately',async
   const name=p.locator('#lib-items a .t').first();
   await p.locator('#lib-count').filter({hasText:'10 games'}).waitFor();
   assert.equal(await name.innerText(),'Echo Point');
-  assert.ok(await p.locator('#lib-q').evaluate(el=>el.clientWidth>=140),'Keep room for the typed title');
+  // (the box, less its border: from Chromium 159 on, an input's clientWidth leaves out its padding too)
+  assert.ok(await p.locator('#lib-q').evaluate(el=>el.offsetWidth-2>=140),'Keep room for the typed title');
   assert.equal(await p.locator('#lib-sort').inputValue(),'match');
   await p.locator('#lib-sort').selectOption('playtime');
   await name.filter({hasText:'Echo Point 10'}).waitFor();
