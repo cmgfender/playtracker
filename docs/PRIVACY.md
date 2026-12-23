@@ -15,6 +15,8 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
   - With "On this iPhone", it is stored on the device and saved to your private iCloud database (CloudKit) so it reaches your other devices. Apple holds that copy under your Apple Account. The developer cannot read it.
 - **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key, a Guild Wars 2 API key, a RomM token, or the username and password of your own GameVault or Questarr server, or an ActivityWatch key): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
 - **Screenshots and clips**, only if you turn on Captures. With a server folder, the files stay in the folder you choose and the server only reads them. Anyone who can open your library can see them. With an iPhone album, the photos stay in Photos: their names, times and the games you match them to are kept on the phone and are not sent to your server or to us.
+- **Calendar on your iPhone**, only if you turn it on in App settings. Vestigo makes a calendar of its own, called Vestigo, and keeps your play sessions in it: the game's title, when you started and stopped, and how long you played. It adds, changes and deletes only its own events, and does not read or change your other calendars. iOS keeps the calendar in the account your new events go to, often iCloud, and apps you let read your calendars can see it.
+- **Siri, Shortcuts and Search**: the app gives iOS the titles of your games, so you can say a game's name to Siri or find it in Search. iOS keeps them on the device. They are not sent to us.
 - **App settings**: the mode you chose, your server's address, and whether you've seen the introduction, kept on the device.
 - **On Apple TV**: the TV only reads. It opens your library from your server (with a read-only token you approve) or from your private iCloud, and shows a summary in Top Shelf on the Home screen. It stores the last showcase on the TV so it can show it while the server is unreachable.
 
@@ -43,7 +45,7 @@ Only if you turn them on in Settings, the server also talks to:
 
 ## Local network
 
-The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
+The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. With "On this iPhone", the app also uses your network to reach a server of your own that you connected, such as Home Assistant, at the address you gave. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
 
 ## What the app does not do
 
