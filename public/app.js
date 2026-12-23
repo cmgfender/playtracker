@@ -90,6 +90,7 @@ export const PLATFORMS = {
   // (\u200b: a narrow card breaks the name between its two words)
   retroachievements: { label: 'Retro\u200bAchievements', color: 'var(--retroachievements)', short: 'R' },
   romm: { label: 'RomM', color: 'var(--romm)', short: 'M' },
+  gamevault: { label: 'GameVault', color: 'var(--gamevault)', short: 'G' },
   lichess: { label: 'Lichess', color: 'var(--lichess)', short: 'L' },
   guildwars2: { label: 'Guild Wars 2', color: 'var(--guildwars2)', short: 'G' },
   questarr: { label: 'Questarr', color: 'var(--questarr)', short: 'Q' },
@@ -2126,7 +2127,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm lichess chess.com chess guild wars gw2 questarr activitywatch pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 

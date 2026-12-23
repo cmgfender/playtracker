@@ -2,20 +2,20 @@
 
 None of the platforms expose a play-session history. They only report **lifetime totals** plus a few timestamps. Vestigo gets as much out of each API as it can. The table below shows which signals each platform provides and what Vestigo does with them.
 
-| Signal | Steam | PlayStation | Xbox (OpenXBL) | Nintendo | RetroAchievements | RomM | Custom / API push | Used for |
-|---|---|---|---|---|---|---|---|---|
-| Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ `UserTotalPlaytime` (1 request per game played) | the sum of its sessions | ✅ | Deltas between syncs → sessions |
-| Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | ✅ `LastPlayed` | ✅ end of the latest session | optional | Pins the end of a session; upper bound for history |
-| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | optional | Lower bound for history (high confidence) |
-| Launch count | ❌ | ✅ `playCount` | ❌ | days played only | ❌ | ❌ | optional | Splits one sync's delta into *n* sessions; shapes history |
-| Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | ❌ | ❌ | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
-| Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | console of each game | console of each game | optional | Tags each session with the device it was played on; flags offline play |
-| Live "currently playing" | ✅ `GetPlayerSummaries.gameid` | ✅ `basicPresences` | ✅ `/presence` | ❌ | ✅ `GetUserSummary` | ✅ `/api/activity` | ✅ `POST /accounts/:id/presence` | Exact session start/end; triggers a sync when you stop playing |
-| Activity timestamps | ✅ achievement unlock times; purchase dates via the pasted licenses page | ✅ trophy earned times (plus first/last played) | ✅ achievement unlock times; screenshot / clip dates | — | ✅ achievement unlock times | ✅ every session, start and end | — | Dates pre-tracking history |
-| Achievements / trophies | ✅ names, icons, hidden flag, rarity | ✅ names, icons, grade, rarity, DLC groups | ✅ names, icons, gamerscore, rarity (modern + Xbox 360) | ❌ | ✅ names, icons, rarity | ❌ | — | Kept per game, attached to sessions by time, achievement stats |
-| Release date | ✅ store `appdetails` | — | — | — | — | — | — | History can't start before release |
-| Account creation date | ✅ `timecreated` | — | — | — | ✅ `MemberSince` | — | — | History can't start before the account existed |
-| Date added / purchased | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ `date_added` (CSV/JSON) | Lower bound for history |
+| Signal | Steam | PlayStation | Xbox (OpenXBL) | Nintendo | RetroAchievements | RomM | GameVault | Custom / API push | Used for |
+|---|---|---|---|---|---|---|---|---|---|
+| Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ `UserTotalPlaytime` (1 request per game played) | the sum of its sessions | ✅ `minutes_played` | ✅ | Deltas between syncs → sessions |
+| Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | ✅ `LastPlayed` | ✅ end of the latest session | ✅ `last_played_at` | optional | Pins the end of a session; upper bound for history |
+| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
+| Launch count | ❌ | ✅ `playCount` | ❌ | days played only | ❌ | ❌ | ❌ | optional | Splits one sync's delta into *n* sessions; shapes history |
+| Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | ❌ | ❌ | ❌ | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
+| Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | console of each game | console of each game | ❌ | optional | Tags each session with the device it was played on; flags offline play |
+| Live "currently playing" | ✅ `GetPlayerSummaries.gameid` | ✅ `basicPresences` | ✅ `/presence` | ❌ | ✅ `GetUserSummary` | ✅ `/api/activity` | ❌ | ✅ `POST /accounts/:id/presence` | Exact session start/end; triggers a sync when you stop playing |
+| Activity timestamps | ✅ achievement unlock times; purchase dates via the pasted licenses page | ✅ trophy earned times (plus first/last played) | ✅ achievement unlock times; screenshot / clip dates | — | ✅ achievement unlock times | ✅ every session, start and end | ❌ | — | Dates pre-tracking history |
+| Achievements / trophies | ✅ names, icons, hidden flag, rarity | ✅ names, icons, grade, rarity, DLC groups | ✅ names, icons, gamerscore, rarity (modern + Xbox 360) | ❌ | ✅ names, icons, rarity | ❌ | ❌ | — | Kept per game, attached to sessions by time, achievement stats |
+| Release date | ✅ store `appdetails` | — | — | — | — | — | ❌ | — | History can't start before release |
+| Account creation date | ✅ `timecreated` | — | — | — | ✅ `MemberSince` | — | ❌ | — | History can't start before the account existed |
+| Date added / purchased | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ `date_added` (CSV/JSON) | Lower bound for history |
 
 ## Steam (official Web API)
 
@@ -176,6 +176,19 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 - **Only play RomM was told about:** its web player, and apps or devices that send it play sessions.
 - **RetroAchievements** can count the same play. Exclude one of the two copies on the game page.
 - A session deleted in RomM after a sync stays in Vestigo.
+
+## GameVault (your own server)
+
+**Calls per sync:** sign in (`GET /api/auth/basic/login`), `GET /api/users/me`, 1 per 500 games you have played (`GET /api/progresses`), sign out (`POST /api/auth/revoke`).
+
+- **Counting:** the GameVault app adds a minute to a game's total for every minute it runs, so a check during play counts what was played so far.
+- **Sign-in:** your username and password there. Each check signs in and out again, so no sessions pile up on your server. Vestigo only reads.
+- **A server set up again** starts its ids over. Its games become copies of their own.
+
+**Limitations:**
+- **Only play started from the GameVault app.**
+- **No live status:** sessions are timed from your syncs, so checking more often gives closer times.
+- An account with single sign-on only has no password to use here.
 
 ## Lichess (official API)
 
