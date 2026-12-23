@@ -873,3 +873,30 @@ export function exactPlaytime(minutes) {
   return (m < 0 ? '−' : '') + (h ? h.toLocaleString() + 'h' : '') +
     (h && rest ? ' ' : '') + (rest || !h ? rest + 'm' : '');
 }
+
+// How the engine explains the dates it gave to older hours, in words for the game page. (The notes
+// are saved with each game as the engine wrote them, so they are put into words here, where a
+// library dated long ago reads the same as one dated today.)
+/** @type {[RegExp, (m: RegExpMatchArray) => string][]} */
+const DATE_REASONS = [
+  [/^(\d+) min placed in the last (\d+) days/, (m) => `${exactPlaytime(Number(m[1]))} played in the ${m[2]} days before tracking began`],
+  [/^Charting disabled for this game$/, () => 'You left these hours out of the charts'],
+  [/^No dates available/, () => 'No dates are known, so these hours count only in your lifetime total'],
+  [/^The rest does not fit after the first played date/, () => 'Some hours don’t fit after the first played date, so they count only in your lifetime total'],
+  [/^Window set manually$/, () => 'You set these dates'],
+  [/^Platform reports first and last played dates$/, () => 'The platform gave the first and last day played'],
+  [/^(\d+) achievement\/trophy unlock times$/, (m) => `Dated by ${m[1]} achievements`],
+  [/^Bounded by date added\/first activity and last played$/, () => 'Between the first sign of play and the last day played'],
+  [/^Only the last played date is known$/, () => 'Only the last day played is known'],
+  [/^(\d+) launches reported$/, (m) => `Started ${m[1]} ${m[1] === '1' ? 'time' : 'times'}`],
+  [/^Achievements unlocked after the platform's last played date/, () => 'Achievements came after the platform’s last played date, so play runs to the last one'],
+  [/^An achievement unlocked long after the platform's last played date/, () => 'An achievement came long after the platform’s last played date, so one session is placed there'],
+  [/^Played before the (release|account creation) date/, (m) => (m[1] === 'release' ? 'Played before the release date' : 'Played before the account was made')],
+  [/^Clamped to release date$/, () => 'Not before the release date'],
+];
+
+/** One of the engine's notes on how it dated older hours, in plain words (any other note as it is). */
+export function dateReason(note) {
+  for (const [re, say] of DATE_REASONS) { const m = re.exec(note); if (m) return say(m); }
+  return note;
+}

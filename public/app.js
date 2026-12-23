@@ -2026,7 +2026,7 @@ export function syncMessage(detail, account) {
     return /invalid JSON/.test(detail) ? `${bad[1]} sent a web page instead of an answer. It may be down for maintenance: try again later.`
       : `${bad[1]} refused to answer. Check the name or sign-in, and that your profile there is public.${said}`;
   }
-  if (state.runtime !== 'ios' && remaining == null) return /^Network error talking to /i.test(detail) ? 'Couldn’t reach the service. Check that this server is online, and try again.' : detail;
+  if (state.runtime !== 'ios' && remaining == null) return /^(?:Network error talking to |Request to .+ timed out after )/i.test(detail) ? 'Couldn’t reach the service. Check that this server is online, and try again.' : detail;
   if (remaining != null) {
     const left = `${plural(remaining, 'title')} left.`;
     if (!account) return left; // historical result, not a current instruction

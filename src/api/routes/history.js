@@ -442,20 +442,20 @@ export function register(r, app, ctx) {
       const ts = h.tracking_start || e.first_seen_at;
       const rows = list.map((x, i) => {
         const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
-        if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
-        if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        if (!s0 || !e0) throw new HttpError(400, `Stretch ${i + 1} needs a start and an end (first_played_at and last_played_at)`);
+        if (e0 < s0) throw new HttpError(400, `Stretch ${i + 1} ends before it starts`);
         checkStart(s0);
-        if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
+        if (ts && s0 >= ts) throw new HttpError(400, `Stretch ${i + 1} starts after tracking began. Play from then on is already counted`);
         const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
-        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);
+        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `Stretch ${i + 1} needs hours of 0 or more (minutes: a whole number)`);
         return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
       }).sort((x, y) => x[0] - y[0]);
-      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'stretches overlap');
+      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'Two stretches overlap. Each has to start after the one before it ends');
       const open = rows.filter((r) => r[2] == null);
-      if (open.length > 1) throw new HttpError(400, 'only one stretch can leave its minutes out (it takes the rest)');
+      if (open.length > 1) throw new HttpError(400, 'Only one stretch can leave its hours empty: it takes the rest');
       const given = rows.reduce((a, r) => a + (r[2] ?? 0), 0);
       if (open.length) open[0][2] = total - given;
-      if (open.length ? given > total : given !== total) throw new HttpError(400, `the stretches add up to ${fmtMins(given)}, the history is ${fmtMins(total)}`);
+      if (open.length ? given > total : given !== total) throw new HttpError(400, `The stretches add up to ${fmtMins(given)}, but this history is ${fmtMins(total)}. Change the hours, or leave one empty to take the rest`);
       h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
       h.mode = 'auto';
     }
