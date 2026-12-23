@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, writeFileSync, renameSync, utimesSync, rmSync, symlinkSync, readFileSync, realpathSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, renameSync, utimesSync, rmSync, symlinkSync, readFileSync, realpathSync, statSync, copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Writable} from 'node:stream';
@@ -294,7 +294,7 @@ test('a long estimate is not evidence that a particular day was played',()=>{
   assert.equal(match(stamp).automatic,null);
 });
 
-test('replacing a file while preserving its path, size and modification time cannot inherit a match',async t=>{
+test('another picture with the same name, size and time cannot inherit a match',async t=>{
   const root=folder(t);
   const dest=join(root,'IMG_3456.png'), next=join(root,'next.tmp');
   writeFileSync(dest,'first');
@@ -307,12 +307,12 @@ test('replacing a file while preserving its path, size and modification time can
   writeFileSync(next,'other');
   utimesSync(next,1700000000,1700000000);
   renameSync(next,dest);
-  assert.equal((await h.call('/captures/media/'+item.id)).status,404);
   const fresh=(await h.ok('/captures?refresh=1')).items[0];
   assert.equal(fresh.manual,false);
   assert.equal(fresh.assigned,null);
-  assert.notEqual(fresh.id,item.id);
-  assert.equal((await h.call('/captures/media/'+item.id)).status,404);
+  assert.equal((await h.ok('/captures')).items[0].manual,false,'and stays that way');
+  await h.ok('/captures/assign',{ids:[fresh.id],versions:[fresh.version],game});
+  assert.equal((await h.ok('/captures')).items[0].assigned,game.id,'the new picture can be matched itself');
   assert.equal((await h.call('/captures/media/'+fresh.id)).body,'other');
 });
 
@@ -482,4 +482,117 @@ test('opening the shared folder again reflects removals and new files even insid
   const fresh=await h.ok('/captures');
   assert.deepEqual(fresh.items.map(x=>x.name),['latest.png']);
   assert.equal((await h.call('/captures/media/'+prior.items[0].id)).status,404);
+});
+
+/** Give a file another inode and creation time, as Unraid's mover (and a restart of its user shares) does. */
+function moved(file) {
+  const {atimeMs,mtimeMs}=statSync(file);
+  copyFileSync(file,file+'.part');
+  utimesSync(file+'.part',atimeMs/1000,Math.floor(mtimeMs/1000)); // (some tools drop the fraction)
+  renameSync(file+'.part',file);
+}
+test('a match survives the Unraid mover, a restart and another folder path',async t=>{
+  const root=folder(t), big=join(root,'IMG_1.png'), clip=join(root,'nested','IMG_2.mp4');
+  mkdirSync(join(root,'nested'));
+  writeFileSync(big,Buffer.alloc(200000,7));
+  writeFileSync(clip,'clip');
+  const dir=mkdtempSync(join(tmpdir(),'vestigo-captures-db-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const dbFile=join(dir,'v.db');
+  const h=app(t,root,{dbFile});
+  await h.add('Halo');
+  const {items,games:[game]}=await h.ok('/captures');
+  const before=Object.fromEntries(items.map(i=>[i.name,i]));
+  await h.ok('/captures/assign',{ids:[before['IMG_1.png'].id],versions:[before['IMG_1.png'].version],game});
+  await h.ok('/captures/assign',{ids:[before['IMG_2.mp4'].id],versions:[before['IMG_2.mp4'].version],game:null});
+  const inode=statSync(big).ino;
+  moved(big); moved(clip);
+  assert.notEqual(statSync(big).ino,inode);
+  // a page left open still shows them, with no new listing
+  assert.equal((await h.call('/captures/media/'+before['IMG_2.mp4'].id)).body,'clip');
+  const check=async inst=>{
+    const now=Object.fromEntries((await inst.ok('/captures')).items.map(i=>[i.name,i]));
+    assert.equal(now['IMG_1.png'].assigned,game.id);
+    assert.equal(now['IMG_1.png'].id,before['IMG_1.png'].id);
+    assert.equal(now['IMG_2.mp4'].dismissed,true);
+    return now;
+  };
+  const now=await check(h);
+  // the moved file can be corrected and put back
+  const id=now['IMG_1.png'].id;
+  const cleared=await h.ok('/captures/assign',{ids:[id],versions:[now['IMG_1.png'].version],reset:true});
+  await h.ok('/captures/assign',{ids:[id],versions:cleared.versions,game});
+  moved(big);
+  const elsewhere=join(root,'..','mounted elsewhere');
+  renameSync(root,elsewhere);
+  await check(app(t,elsewhere,{dbFile}));
+});
+test('a picture swapped behind the same name, size and time is refused by an open review',async t=>{
+  const root=folder(t), file=join(root,'IMG_1.png'), next=join(root,'next.tmp');
+  writeFileSync(file,'first'); utimesSync(file,1700000000,1700000000);
+  const h=app(t,root);
+  await h.add('Halo');
+  const {items:[item],games:[game]}=await h.ok('/captures');
+  writeFileSync(next,'other'); utimesSync(next,1700000000,1700000000); renameSync(next,file);
+  assert.equal((await h.call('/captures/assign',{ids:[item.id],versions:[item.version],game})).status,404);
+  assert.equal((await h.ok('/captures')).items[0].manual,false);
+});
+test('a folder named through a link opens, links inside it stay out',async t=>{
+  const root=folder(t), link=join(root,'..','link');
+  writeFileSync(join(root,'Halo.png'),'picture');
+  symlinkSync(join(root,'Halo.png'),join(root,'inside.png'));
+  symlinkSync(root,link);
+  const h=app(t,link);
+  const {items}=await h.ok('/captures');
+  assert.deepEqual(items.map(i=>i.name),['Halo.png']);
+  assert.equal((await h.call('/captures/media/'+items[0].id)).body,'picture');
+});
+test('matches follow a renamed game, one more platform, a merge and a rebuilt library',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'IMG_1.png'),'x');
+  const h=app(t,root);
+  const a=await h.add('Halo'), b=await h.add('Halo Infinite');
+  h.db.prepare("UPDATE entries SET platform='xbox',ext_id='219630713' WHERE game_id=?").run(b);
+  const {items:[item],games}=await h.ok('/captures');
+  await h.ok('/captures/assign',{ids:[item.id],versions:[item.version],game:games.find(g=>g.id===b)});
+  const assigned=async()=>(await h.ok('/captures')).items[0];
+  h.db.prepare("UPDATE games SET title='Halo: Infinite' WHERE id=?").run(b);
+  assert.equal((await assigned()).assigned,b,'renamed');
+  h.db.prepare("INSERT INTO entries(game_id,platform,ext_id,title,first_seen_at) VALUES(?,'steam','1240440','Halo Infinite',1)").run(b);
+  assert.equal((await assigned()).assigned,b,'also on Steam');
+  await h.ok('/games/'+a+'/merge',{source_ids:[b]});
+  assert.equal((await assigned()).assigned,a,'merged into the other');
+  const [undo]=(await h.ok('/changes')).items;
+  await h.ok('/changes/'+undo.id+'/undo',{});
+  assert.equal((await assigned()).assigned,b,'the merge undone');
+  await h.ok('/games/'+a+'/merge',{source_ids:[b]});
+  const c=h.db.prepare("INSERT INTO games(title,norm_title,created_at,updated_at) VALUES('Halo Infinite','halo infinite',5,5)").run().lastInsertRowid;
+  h.db.prepare("UPDATE entries SET game_id=? WHERE platform='xbox'").run(c);
+  assert.equal((await assigned()).assigned,Number(c),'found by its Xbox copy');
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(c);
+  const hidden=await assigned();
+  assert.equal(hidden.assigned,null);
+  assert.equal(hidden.manual,true);
+});
+test('the /captures/library reply for phones carries no copy keys',async t=>{
+  const h=app(t);
+  await h.add('Halo');
+  assert.equal('copies' in (await h.ok('/captures/library')).games[0],false);
+});
+test('NVIDIA, Game Bar and Switch file names',()=>{
+  const match=captureMatcher({games,sessions:[session]});
+  for (const name of ['Risk of Rain 2 2025.03.10 - 14.00.05.03.DVR.mp4','Risk of Rain 2 Screenshot 2025.03.10 - 14.00.05.03.png',
+    'Risk of Rain 2 3_10_2025 2_00_05 PM.png','Risk of Rain 2 3_10_2025 2_00_05\u202fPM.png','Risk of Rain 2_20250310140005.webm','Risk of Rain 2-2025_03_10-14_00_05.png']) {
+    assert.equal(match(name,time).automatic,2,name);
+  }
+  assert.equal(parseCapture('Risk of Rain 2 2025.03.10 - 14.00.05.03.DVR.mp4').time,time);
+  for (const name of ['2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg','2025031014000500_c.jpg','2025031014000500.mp4']) {
+    const parsed=parseCapture(name);
+    assert.equal(parsed.time,time,name);
+    assert.equal(parsed.name,'',name);
+    const found=match('Nintendo/Album/2025/03/10/'+name,1);
+    assert.equal(found.automatic,null,name);
+    assert.equal(found.suggestions[0].reason,'session',name);
+  }
+  assert.equal(parseCapture('2025023014000500_c.jpg').time,null);
 });

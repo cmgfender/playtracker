@@ -11,6 +11,14 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 - Verify the album without a folder first, then with a missing mount and a populated folder. Compare playtime and shared assignments before and after each check.
 - Ship the server first when scheduled. The matching iPhone changes and hardware checks are tracked separately.
 
+## Review on the 1.0.16 base
+
+- Saved matches were tied to a file's inode number and creation time. Unraid's user shares give files new inode numbers after a restart, and its mover changes both. Each would have dropped every correction, and an open page would have lost its pictures. A file is now known by its path inside the folder, size and modified time. When its inode or creation time differ from the saved ones, the first and last 64 KB are compared with those of the matched file, so a different picture with the same name, size and time still asks for review. Only files with a saved choice are read, once per move or restart.
+- A match was dropped when its game was renamed, gained a platform or was merged into another. It now stays with the game. If the game is gone, the copies it held (such as `steam:620`) lead to the game that has them now. A game whose platforms were all replaced still asks again.
+- NVIDIA names, Game Bar names with AM or PM and Nintendo Switch names were not read. The first two now give a title and all three a time.
+- The configured folder may be a link. Links inside it are still skipped.
+- These run in `test/captures.test.js` with temporary files that are copied and renamed to change their inodes. They do not stand in for a real Unraid share.
+
 ## Review on the 1.0.13 base
 
 - Opening any page could stop before sign-in. Captures built its search index while the app was still loading its page registry. It now reads console names when the Captures page opens. The new `test/captures-startup.test.js` imports the real entry point in an isolated process and checks that startup reaches the sign-in status request without fetching captures. It reproduced the initialization error before the fix and passed afterward. The combined host run on Node 26 passed 142 checks including this one.
@@ -46,7 +54,7 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 ## Additional local checks on 21 December
 
 - Two reviews of the same item could overwrite each other. Each listing now includes a version for each choice. The client returns those versions when saving. The server validates the whole selection after checking the files, rejects stale batches with HTTP 409 and returns fresh versions on success. Simultaneous conflicting requests produced one save and one conflict. A 500-item assign and reset succeeded. Selecting 501 changed nothing.
-- A replacement file could inherit a previous assignment when the name, size and time were identical. The folder index now includes inode and creation time in the file identifier and validates them before serving or assigning a capture. An earlier prototype’s folder choices can require review again. Filesystems that change these identifiers on a move can also require a new match. No image or video bytes are needed for matching.
+- A replacement file could inherit a previous assignment when the name, size and time were identical. The folder index now includes inode and creation time in the file identifier and validates them before serving or assigning a capture. An earlier prototype’s folder choices can require review again. The 1.0.16 review above replaces this rule. No image or video bytes are needed for matching.
 - Unknown and conflicting Steam folder IDs no longer silently override other evidence. A number shared by a game title and another game's Steam ID stays in Review. Matching preserves Japanese voicing marks and supports equivalent Unicode spellings. Long playtime estimates stay labeled as estimates.
 - The picker stopped at 25 titles. Search now includes aliases and console nicknames, handles combinations such as “GoldenEye N64”, skips stale suggestions and lets the user see the rest of the results. The supplementary checks use simulated DOM events. Browser layout still needs a visual check.
 

@@ -1,14 +1,14 @@
 import { playedOn } from './playedon.js';
 
 // Captures suggest a game. They never create sessions or change playtime.
-export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false}={}) {
+export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false}={}) {
   const games = new Map();
   const params = gameID===null ? [] : [gameID];
   const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=0' + (params.length ? ' AND id=?' : '');
   // A native SQLite iterator crashed during a large album refresh on Node 23.
   // Read each result synchronously and reuse rows to avoid a second full copy.
   for (const g of db.prepare(selectGames).all(...params)) {
-    games.set(g.id, Object.assign(g, { systems: [], aliases: [], steamIDs: [] }));
+    games.set(g.id, Object.assign(g, { systems: [], aliases: [], steamIDs: [], ...(copies ? { copies: [] } : {}) }));
   }
   const columns = identitiesOnly ? '' : 'title,ext_id,';
   const selectEntries = "SELECT game_id,platform," + columns + "CASE WHEN json_valid(meta) THEN json_extract(meta,'$.played_on') END played FROM entries WHERE excluded=0" +
@@ -24,6 +24,7 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
       : typeof e.played === 'string' && e.played || e.platform;
     if (!g.systems.includes(system)) g.systems.push(system);
     if (identitiesOnly) continue;
+    if (copies) g.copies.push(e.platform+':'+e.ext_id);
     if (e.title && e.title !== g.title && !g.aliases.includes(e.title)) g.aliases.push(e.title);
     if (e.platform === 'steam' && /^[1-9]\d{0,9}$/.test(e.ext_id)) g.steamIDs.push(e.ext_id);
   }
@@ -37,28 +38,38 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   return { games: [...games.values()], sessions, partial };
 }
 
+/** The copies a game holds ("steam:620"): they outlive its row in a merge or a rebuilt library. */
+export function captureCopies(db,gameID) {
+  return db.prepare('SELECT platform,ext_id FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameID).map(e=>e.platform+':'+e.ext_id);
+}
+
 // Ignore Latin accents without deleting phonetic marks in other scripts.
 // Fold width before parsing copy numbers. A broad compatibility fold of the
 // whole title would also change meaningful symbols and Roman numerals.
 const width = text => text.replace(/[\u3000\uff01-\uffef]+/gu, part=>part.normalize('NFKC'));
 const key = text => width(text).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
   .replace(/['’™®©]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
-const tail = /(?:^|[ _.-]+)((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[ T_-]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?:[_.-]\d{1,4})?(?: \(\d+\))?$/;
-const regional = /[ _]+\d{1,2}[-_.]\d{1,2}[-_.](?:\d{2}|\d{4})[ _-]+\d{1,2}[-_.:]\d{2}[-_.:]\d{2}(?:[_.-]\d+)?$/;
+const tail = /(?:^|[ _.-]+)((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})( - |[ T_-])?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?:[_.-]\d{1,4})?(?:\.DVR)?(?: \(\d+\))?$/;
+const regional = /[ _]+\d{1,2}[-_.]\d{1,2}[-_.](?:\d{2}|\d{4})[ _-]+\d{1,2}[-_.:]\d{2}[-_.:]\d{2}(?:[_.-]\d+)?(?:\s?[ap]m)?$/i;
+// A Switch names a capture by its time and a code for the game, never by the title.
+const nintendo = /^(\d{14})\d{2}(?:-[0-9a-f]{32}|_[a-z])?$/i;
 const copyNumber = /(?: *\(\d{1,3}\))+$/;
 const hour = 3600000;
 export function parseCapture(relative) {
   const parts = relative.split('/');
   const original = width(parts.pop()).replace(/\.[^.]+$/, '');
   const stem = original.replace(copyNumber, '');
-  const stamp = tail.exec(stem);
+  const console = nintendo.exec(stem)?.[1];
+  const stamp = tail.exec(console || stem);
   let title = regional.test(stem) ? stem.replace(regional, '') : original, time = null;
   if (stamp) {
-    const [y,m,d,h,min,s] = stamp.slice(1).map(Number);
+    const [y,m,d,h,min,s] = [...stamp.slice(1,4),...stamp.slice(5)].map(Number);
     const t = new Date(y,m-1,d,h,min,s);
     if (t.getFullYear() === y && t.getMonth() === m-1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === min && t.getSeconds() === s) {
       time = t.getTime();
-      title = stem.slice(0,stamp.index);
+      // NVIDIA writes "Title Screenshot 2025.03.10 - 14.00.05.03" and "Title 2025.03.10 - 14.00.05.03.DVR"
+      title = console ? '' : stem.slice(0,stamp.index);
+      if (stamp[4]===' - ') title = title.replace(/ Screenshot$/,'');
     }
   }
   const folder = /(?:^|\/)remote\/([1-9]\d{0,9})\/screenshots$/i.exec(parts.join('/'))?.[1];
