@@ -400,8 +400,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   };
 }
 
-const CAL_SESSIONS = '<p>Your last two years of play. Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can revoke the link here at any time.</p>';
-const CAL_RELEASES = '<p>The day each game on your Steam wishlist, or marked Wishlist here, comes out. Anyone with the link can see those games, but not what you play. You can revoke the link here at any time.</p>';
+const CAL_SESSIONS = '<p>Your last two years of play. Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can turn the link off here at any time.</p>';
+const CAL_RELEASES = '<p>The day each game on your Steam wishlist, or marked Wishlist here, comes out. Anyone with the link can see those games, but not what you play. You can turn the link off here at any time.</p>';
 /** What the link for upcoming releases would show now (GET /releases/upcoming). */
 function upcomingNote(u) {
   const next = u.releases.filter((r) => !r.out);
@@ -1183,7 +1183,7 @@ Celeste,PC,1:30</pre>
   }));
   $('#tok-pair')?.addEventListener('click', () => modal({
     title: 'Pair a TV',
-    body: `<p class="small muted">Open ${BRAND.name} on the TV and choose this server. Type the six letters it shows. The TV gets a read-only token, listed here, that you can revoke at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>`,
+    body: `<p class="small muted">Open ${BRAND.name} on the TV and choose this server. Type the six letters it shows. The TV can show your library but never change it. It is then listed here, where you can turn it off at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pair-go">Pair</button>',
     onMount(el) {
       const go = async () => {
