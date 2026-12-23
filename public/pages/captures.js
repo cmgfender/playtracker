@@ -238,6 +238,10 @@ export async function captures(view, stale) {
           at = (at + by + list.length) % list.length;
           show();
         }
+        stage.addEventListener('error', e => {
+          if (!e.target.matches?.('img, video')) return;
+          stage.innerHTML = `<p class="capture-unshown" role="status">This browser can’t show this ${e.target.matches('video') ? 'clip' : 'picture'}. Save it to open it in another app.</p>`;
+        }, true);
         const keys = e => {
           if (!alive()) { document.removeEventListener('keydown', keys); return; }
           if (e.target.closest?.('video,input,textarea,select') || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -371,6 +375,11 @@ export async function captures(view, stale) {
       },
     });
   }
+  // A picture or clip this browser can't draw says so: a blank tile would look like a fault of the file.
+  folder.addEventListener('error', e => {
+    const shot = e.target.matches?.('img, video') && e.target.closest('.capture-shot');
+    if (shot) shot.dataset.unshown = e.target.matches('video') ? 'clip' : 'picture';
+  }, true);
   folder.addEventListener('change',e=>{
     const id = e.target.dataset.pick;
     if (!id || !data || stale() || !activeSession()) return;

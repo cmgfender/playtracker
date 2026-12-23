@@ -79,6 +79,22 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  test('a picture this browser cannot draw says so, in its tile and in the viewer', async () => {
+    const { page, done } = await open('/captures');
+    await page.route(/\/captures\/(thumb|media)\//, (route) => route.fulfill({ status: 200, contentType: 'image/avif', body: 'not a picture this browser knows' }));
+    await page.waitForSelector('.capture-shot[data-unshown="picture"]');
+    const tile = page.locator('.capture-shot[data-unshown]').first();
+    assert.equal(await tile.evaluate((el) => getComputedStyle(el, '::after').content), '"This browser can’t show this picture"');
+    assert.equal(await tile.locator('img').evaluate((el) => getComputedStyle(el).visibility), 'hidden');
+    await page.locator('.capture-grid article', { hasText: 'Hades' }).first().locator('[data-open]').click();
+    await page.waitForSelector('.capture-unshown');
+    assert.equal(await page.locator('.capture-unshown').innerText(), 'This browser can’t show this picture. Save it to open it in another app.');
+    assert.match(await page.locator('.capture-info a[download]').getAttribute('href'), /\/captures\/media\//);
+    await page.keyboard.press('ArrowRight'); // the next one is tried afresh
+    await page.waitForSelector('.capture-unshown');
+    await done();
+  });
+
   test('tiles ask for small pictures as they come into view, never for the files themselves', async () => {
     const { page, errors, asked, done } = await open('/captures', 390);
     await page.waitForSelector('.capture-grid img[data-thumb][src]');
