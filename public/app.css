@@ -4003,7 +4003,10 @@ html[data-slide=pop]::view-transition-new(root) { animation-name: page-under; an
 html.in-app #view .fade-in { animation: none; } /* (it arrives by sliding, not by fading) */
 /* a page's name at iOS's large title size */
 @media (max-width: 860px) {
-  html.in-app .page-h :is(h1, .sk-title) { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; }
+  html.in-app .page-h h1 { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; }
+}
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  html.in-app .page-h .sk-title { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; } /* (while it loads, the same) */
 }
 /* touch and hold: a game answers with iOS's menu, every other link with nothing (no browser preview) */
 html.game-menus a { -webkit-touch-callout: none; }
