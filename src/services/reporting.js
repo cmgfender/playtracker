@@ -67,13 +67,20 @@ export class Reporting {
     return whole;
   }
 
-  #pending(t, config, { all = false } = {}) {
+  #pending(t, config, { all = false, whole = false } = {}) {
     const sent = new Map(this.db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(t.id).map((r) => [r.key, r.sig]));
-    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, playing: this.playing, runtime: this.runtime });
-    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
+    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, playing: this.playing, runtime: this.runtime, all: whole });
+    // (one that left and never got an answer: what the service has now is not known, so it goes again,
+    // also when it is back to what was sent before)
+    const open = new Set(this.db.prepare('SELECT key FROM reports_sent WHERE target = ?').all(`${t.id}:trying`).map((r) => r.key));
+    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))) };
   }
   /** Forget what a target was sent, and what left without an answer, unless it must stay known (keep). */
   #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
+  /** A target of posts others see starts here: what is finished by now never goes, and neither does an older finish. */
+  #begin(t, config) {
+    this.#mark(t.id, [...this.#pending(t, config, { whole: true }).rows, { key: 'since', sig: String(Date.now()) }], Date.now());
+  }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
     tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
@@ -103,9 +110,11 @@ export class Reporting {
     if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
     const had = this.saved(id);
     const next = this.#config(t, config);
+    const other = !had || JSON.stringify(next) !== JSON.stringify(had.config);
     tx(this.db, () => {
-      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.#forget(t); this.#last(id, null); }
-      if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
+      if (other) { this.#forget(t); this.#last(id, null); }
+      if (t.fromNow) { if ((on ?? had?.on) && (other || !had?.on)) this.#begin(t, next); }
+      else if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
       this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
     });
     this.settings.cache = null; // (a rolled back save must not stay in memory)
@@ -140,15 +149,20 @@ export class Reporting {
   async #run(t, all) {
     await null; // (so the caller has the promise before anything can fail)
     const config = this.#config(t, null);
+    // (no start noted: this library is an older copy, and what was posted since is not known)
+    if (t.fromNow && !this.db.prepare("SELECT 1 FROM reports_sent WHERE target = ? AND key = 'since'").get(t.id)) tx(this.db, () => this.#begin(t, config));
     const { rows } = this.#pending(t, config, { all });
     let sent = 0; let passed = 0; const gone = []; const memo = new Map();
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
         const part = rows.slice(i, i + t.batch);
+        this.#mark(`${t.id}:trying`, part.filter((r) => !r.once), Date.now());
         const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
         if (this.stopped) return null;
         const got = part.filter((r) => settled.has(r.key));
         this.#mark(t.id, got.map((r) => ({ ...r, sig: settled.get(r.key).sig ?? r.sig })), Date.now());
+        const answered = this.db.prepare('DELETE FROM reports_sent WHERE target = ? AND key = ?');
+        tx(this.db, () => { for (const r of got) if (!r.once) unmemoized(this.db, answered.run(`${t.id}:trying`, r.key)); });
         const went = got.filter((r) => !settled.get(r.key).passed);
         sent += went.length; passed += got.length - went.length; gone.push(...went.map((r) => r.title));
       }
@@ -195,6 +209,12 @@ export class Reporting {
       if (t.snapshot && !this.status(t.id).pending) continue; // (the same state again: nothing to note)
       try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
     }
+  }
+
+  /** An older copy of the library was put back: it doesn't know what was posted after it was made. */
+  libraryRestored() {
+    this.settings.cache = null;
+    for (const t of this.targets) if (t.fromNow && this.saved(t.id)?.on) tx(this.db, () => this.#begin(t, this.saved(t.id).config));
   }
 
   start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
