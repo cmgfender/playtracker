@@ -92,6 +92,26 @@ describe('accessibility checklists', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('Tab into the notes box on a phone shows the box, not only a line of it under the tab bar', async () => {
+    const id = S.app.db.prepare("SELECT id FROM games WHERE title = 'Hades'").get().id;
+    const h = await visit(`/game/${id}`, { viewport: PHONE });
+    const { page } = h;
+    try {
+      await waitView(page);
+      await h.settle();
+      await page.evaluate(() => {
+        const notes = document.querySelector('#g-notes');
+        const before = [...document.querySelectorAll('#view :is(a[href], button, input, select, summary)')].filter((x) => x.checkVisibility() && x.tabIndex >= 0 && x.compareDocumentPosition(notes) & 4);
+        before.at(-1).focus();
+        window.scrollBy({ top: notes.getBoundingClientRect().top - innerHeight + 30, behavior: 'instant' });
+      });
+      for (let i = 0; i < 3 && (await focused(page)).tag !== 'TEXTAREA'; i++) await page.keyboard.press('Tab');
+      const gap = await page.evaluate(() => document.querySelector('.tabbar').getBoundingClientRect().top - document.activeElement.getBoundingClientRect().bottom);
+      assert.equal((await focused(page)).tag, 'TEXTAREA');
+      assert.ok(gap >= 0, `the notes box is ${-gap}px under the tab bar`);
+    } finally { await h.close(); }
+  });
+
   test('errors sit under their field, and go once it is being put right', async () => {
     const h = await visit('/legends');
     const { page } = h;

@@ -1555,6 +1555,8 @@ document.addEventListener('focusout', (e) => {
   if (!e.relatedTarget) queueMicrotask(() => { if (held?.el === e.target && usable(held.el) && !held.el.disabled && document.activeElement !== held.el) held = null; });
 });
 document.addEventListener('pointerdown', (e) => { if (held && !held.el.contains(e.target)) held = null; }, true);
+// Tab into a note: browsers bring only the line being typed on into view, which left the box itself under the tab bar
+document.addEventListener('keyup', (e) => { if (e.key === 'Tab' && e.target.matches?.('#view textarea')) e.target.scrollIntoView({ block: 'nearest', behavior: 'instant' }); });
 function keepFocus() {
   const at = document.activeElement;
   if (!held || (at && at !== document.body) || $('.overlay:not(.closing)') || location.pathname !== held.path) return;
