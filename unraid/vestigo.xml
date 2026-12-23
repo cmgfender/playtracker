@@ -43,10 +43,11 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Big series have pages of their own: a map of how the games connect, and what to play next with the reason.&#xD;
 - Month in review, for any month, with a picture to share.&#xD;
 - Notifications through ntfy, Gotify and Telegram, for milestones, games at 100% and a PlayStation sign-in about to end. An existing webhook gets these too. Each has a switch in Settings.&#xD;
-- A private calendar link shows your play sessions in Apple Calendar, Google Calendar or Outlook.&#xD;
+- A private calendar link shows your play sessions in Apple Calendar, Google Calendar or Outlook. A second link shows when games on your Steam or Vestigo wishlist come out.&#xD;
 - If you use Games with no hours, the guesses are worked out again from when you unlocked achievements. Hours for those games can go up or down. Hours a platform reported do not change.&#xD;
 - More games find their cover, genres and release date, including Xbox 360 games with shortened names. This needs IGDB set up.&#xD;
 - Older consoles go by their full names, such as Super Nintendo, Mega Drive and Game Gear, in imports, searches and matching.&#xD;
+- Librarian is now Tidy up, a section of the Library page. Old links to it still work.&#xD;
 - Pages open faster after a sync or an edit, and large libraries need less memory. Manual only now stops every automatic check.&#xD;
 - Importing your own export no longer doubles games you logged by hand, and spreadsheets with a stray comma are read.&#xD;
 - Before this update, Vestigo saves a copy of your library in its backups folder. Version 1.0.16 cannot open the updated library, so to go back, restore that copy.&#xD;
