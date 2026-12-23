@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, MIN, HOUR } from './suite/helpers/sessions-stats-harness.js';
 import { dataVersion } from '../src/services/stats.js';
+import { countedBy, moveTimer, timerPlaying } from '../src/services/timer.js';
 
 const T0 = local(2026, 3, 18, 20);
 
@@ -148,6 +149,43 @@ describe('play timer', () => {
     assert.deepEqual(await ok('GET', '/now-playing'), []);
     await ok('POST', '/timer/resume', {}); clock.advance(13 * HOUR);
     assert.deepEqual(await ok('GET', '/now-playing'), []);
+  });
+
+  test('your own length: the pauses stay in its times, up to when it was stopped', async () => {
+    await start(); clock.advance(20 * MIN); await ok('POST', '/timer/pause', {}); clock.advance(10 * MIN); await ok('POST', '/timer/resume', {}); clock.advance(30 * MIN);
+    const r = await ok('POST', '/timer/stop', { minutes: 40 });
+    assert.deepEqual([r.session.minutes, r.session.ended_at], [40, T0 + 50 * MIN], '20 before the pause, 10 of pause, 20 after');
+    clock.advance(24 * HOUR);
+    const from = Date.now(); await start(); clock.advance(5 * MIN); await ok('POST', '/timer/pause', {}); clock.advance(25 * MIN);
+    const p = await ok('POST', '/timer/stop', { minutes: 25 });
+    assert.deepEqual([p.session.minutes, p.session.started_at, p.session.ended_at], [25, from, from + 25 * MIN], 'longer than it ran, within the time since it started');
+    await start();
+    await refused('POST', '/timer/stop', { minutes: 2 }, 400);
+    assert.equal((await ok('POST', '/timer/stop', { minutes: 1 })).session.minutes, 1, 'a minute can always be saved');
+  });
+
+  test('an account that is off, or a copy left out, does not count the game; one a platform shows as played is shown once', async () => {
+    const acc = Number(h.db.prepare("INSERT INTO accounts(platform, name, created_at, enabled) VALUES ('steam', 'Me', 1, 0)").run().lastInsertRowid);
+    h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'steam', '42', 'Tetris', 900, 1)").run(acc, id);
+    assert.deepEqual(countedBy(h.db, id), []);
+    h.db.prepare('UPDATE accounts SET enabled = 1').run();
+    assert.equal(countedBy(h.db, id).length, 1);
+    await start(id, { anyway: true });
+    assert.equal(timerPlaying(h.db, []).platform, 'steam', 'where most of it was played');
+    assert.equal(timerPlaying(h.db, [{ game_id: id }]), null);
+    assert.equal(timerPlaying(h.db, [{ game_id: id + 1 }]).game_id, id);
+    h.db.prepare("UPDATE entries SET excluded = 1 WHERE platform = 'steam'").run();
+    assert.deepEqual(countedBy(h.db, id), []);
+    assert.equal(timerPlaying(h.db, []).platform, 'manual');
+  });
+
+  test('a merge of other games leaves the timer alone', async () => {
+    const [a, b] = [await addGame(h, 'Alpha'), await addGame(h, 'Beta')];
+    await start();
+    const game = (g) => h.db.prepare('SELECT * FROM games WHERE id = ?').get(g);
+    moveTimer(h.db, game(a), game(b));
+    moveTimer(h.db, { ...game(id), created_at: 1 }, game(b)); // the number of a game that is gone
+    assert.equal((await ok('GET', '/timer')).game.id, id);
   });
 
   test('a clock set back never gives negative time', async () => {
