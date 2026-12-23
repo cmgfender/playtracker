@@ -1,7 +1,7 @@
 // Reporting to Notion, against a stand-in that keeps to its documented shapes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { library } from './reporting-library.mjs';
+import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { notion, pageId } from '../src/reporting/notion.js';
 
@@ -83,4 +83,14 @@ test('what is wrong is said plainly', async () => {
   await assert.rejects(r.send('notion', { all: true }), /lost its “Vestigo ID” column/);
   assert.equal(pageId('https://www.notion.so/01234567-89ab-cdef-0123-456789abcdef'), PAGE);
   assert.equal(pageId(`https://www.notion.so/${PAGE}#abc`), PAGE);
+});
+
+test('whatever Notion answers, no game is added twice and the next send puts it right', async () => {
+  await damaged(async (spoil, what) => {
+    const w = workspace(); const { add, r } = start(w); add('Hades', { igdb: 5 }); add('Celeste', { ext: '2' }); connect(r);
+    const good = w.fetch; r.fetch = spoil(good);
+    await r.send('notion').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    r.fetch = good; await r.send('notion');
+    assert.equal(w.dbs.length, 1, what); assert.deepEqual(w.titles(), ['Celeste', 'Hades'], what);
+  });
 });
