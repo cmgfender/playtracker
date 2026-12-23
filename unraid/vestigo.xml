@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/</Support>
   <Project>https://charleschuckcharlie.com/vestigo</Project>
-  <Overview>Vestigo Play Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus anything you push over the API (Epic, GOG, emulators, Playnite).&#xD;
+  <Overview>Vestigo Play Tracker (formerly PlayTracker): self-hosted playtime and session tracker for Steam, Xbox, PlayStation and Nintendo Switch, plus RetroAchievements, RomM, GameScrobbler (Epic, GOG, EA, Ubisoft, Battle.net) and more, imports from Playnite and emulators, and anything you push over the API.&#xD;
 &#xD;
 Platforms only report lifetime playtime, so Vestigo snapshots it on a schedule (hourly, daily, weekly, monthly or every X days/hours) and turns the difference into play sessions. Live presence (what you're playing right now) pins sessions to exact start/end times and triggers a sync as soon as you stop playing.&#xD;
 &#xD;
@@ -18,7 +18,7 @@ Works out of the box: install, open the WebUI, connect an account. Stats, heatma
 &#xD;
 Already running PlayTracker? Keep its container: it updates to Vestigo by itself. To switch to this template anyway, stop and remove the old container first and point Data at its folder.&#xD;
 &#xD;
-AI disclosure: Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer. Every change passes about 2,100 automated tests before it is published. The code is open source (MIT); see the README for how it is built and tested.</Overview>
+AI disclosure: Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer. Every change passes more than 6,000 automated tests before it is published. The code is open source (MIT); see the README for how it is built and tested.</Overview>
   <Category>MediaApp:Other Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:7720]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml</TemplateURL>
@@ -136,7 +136,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 &#xD;
 ### 1.0.0 (2026-12-18)&#xD;
 - First Community Apps release.</Changes>
-  <Date>2026-12-18</Date>
+  <Date>2026-12-23</Date>
   <MinVer>6.9.0</MinVer>
   <DonateText>Support Vestigo on Patreon</DonateText>
   <DonateLink>https://www.patreon.com/cw/charleschuckcharlie</DonateLink>
@@ -150,7 +150,6 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <Screenshot>https://raw.githubusercontent.com/cmgfender/playtracker/main/docs/screenshots/phone-today.png</Screenshot>
   <ExtraParams/>
   <PostArgs/>
-  <Requires/>
   <Config Name="WebUI Port" Target="7720" Default="7720" Mode="tcp" Description="Web interface and API. Change the host side if 7720 is taken." Type="Port" Display="always" Required="true" Mask="false">7720</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/vestigo" Mode="rw" Description="Database (vestigo.db) and optional log file. Coming from PlayTracker? Use its folder (e.g. /mnt/user/appdata/playtracker): its playtracker.db is used in place." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/vestigo</Config>
   <Config Name="Game captures" Target="/captures" Default="" Mode="ro" Description="Optional. Choose a dedicated folder of screenshots and clips only. Also set Captures folder to /captures to enable viewing for everyone with library access." Type="Path" Display="advanced" Required="false" Mask="false"/>
@@ -162,4 +161,6 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="Secure cookie" Target="VESTIGO_SECURE_COOKIE" Default="false" Mode="" Description="Set to true when served over HTTPS (reverse proxy)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="CORS origin" Target="VESTIGO_CORS_ORIGIN" Default="" Mode="" Description="Allow browser API calls from another origin (e.g. a dashboard)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Allowed hosts" Target="VESTIGO_ALLOWED_HOSTS" Default="" Mode="" Description="Only needed without a password: the names you open Vestigo by through a reverse proxy, comma separated, e.g. vestigo.example.com" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trust proxy" Target="VESTIGO_TRUST_PROXY" Default="false" Mode="" Description="Set to true behind a reverse proxy, so wrong passwords lock out one visitor and not everyone. Leave false without one." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
 </Container>
