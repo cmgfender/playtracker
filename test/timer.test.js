@@ -164,6 +164,13 @@ describe('play timer', () => {
     assert.equal((await ok('POST', '/timer/stop', { minutes: 1 })).session.minutes, 1, 'a minute can always be saved');
   });
 
+  test('two pauses both stay out', async () => {
+    await start();
+    for (const pause of [7, 11]) { clock.advance(10 * MIN); await ok('POST', '/timer/pause', {}); clock.advance(pause * MIN); await ok('POST', '/timer/resume', {}); }
+    clock.advance(10 * MIN);
+    assert.equal((await ok('POST', '/timer/stop', {})).session.minutes, 30);
+  });
+
   test('an account that is off, or a copy left out, does not count the game; one a platform shows as played is shown once', async () => {
     const acc = Number(h.db.prepare("INSERT INTO accounts(platform, name, created_at, enabled) VALUES ('steam', 'Me', 1, 0)").run().lastInsertRowid);
     h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'steam', '42', 'Tetris', 900, 1)").run(acc, id);
