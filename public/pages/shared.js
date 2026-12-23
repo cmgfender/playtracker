@@ -281,8 +281,13 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
   </div>`;
 }
 
+/** An account's name beside its platform's dot: "PlayStation (anna_plays)" is "anna_plays", so a narrow row keeps the part that tells. */
+export const whoShort = (x) => {
+  const name = String(x.account_label || ''); const label = `${plat(x.platform).label} (`;
+  return name.startsWith(label) && /[^\d)]/.test(name.slice(label.length)) && name.endsWith(')') ? name.slice(label.length, -1) : name;
+};
 /** Where a session was played: its account by name when the platform has several (Dad's PlayStation, mine). */
-const playedWhere = (s, showGame, platLabel) => (showGame ? `${platDot(s.platform)}${s.account_label ? `<span class="who ellipsis">${esc(s.account_label)}</span>` : ''}`
+const playedWhere = (s, showGame, platLabel) => (showGame ? `${platDot(s.platform)}${s.account_label ? `<span class="who ellipsis" title="${esc(s.account_label)}">${esc(whoShort(s))}</span>` : ''}`
   : platLabel || s.account_label ? `<b class="who ellipsis" style="color:var(--text)">${esc(s.account_label || plat(s.platform).label)}</b>` : '');
 
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */

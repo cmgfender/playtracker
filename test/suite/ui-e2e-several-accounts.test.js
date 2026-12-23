@@ -37,6 +37,13 @@ describe('Vestigo web UI, several accounts on one platform', { skip: skipReason 
         await h.page.locator('.sess .who').first().waitFor();
         const whose = new Set(await h.page.locator('.sess .who').allInnerTexts());
         assert.deepEqual([...whose].map((x) => x.trim()).sort(), ['Anna', 'Ben with quite a long name']);
+        // (the dot says PlayStation: a name made of both keeps the part that tells, a number stays whole)
+        for (const [name, shown] of [['PlayStation (ben_the_builder)', 'ben_the_builder'], ['PlayStation (2)', 'PlayStation (2)']]) {
+          S.inst.app.db.prepare("UPDATE accounts SET name = ? WHERE id = 2").run(name);
+          await h.page.reload(); await waitView(h.page);
+          await h.page.locator('.sess .who', { hasText: shown }).first().waitFor();
+          assert.deepEqual([...new Set(await h.page.locator('.sess .who').allInnerTexts())].map((x) => x.trim()).sort(), ['Anna', shown].sort());
+        }
         assert.equal((await overflow(h.page, viewport.width)).culprit, null);
         assert.deepEqual(h.rec.pageErrors, []);
       } finally { await h.close(); S.close(); }
