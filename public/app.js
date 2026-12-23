@@ -1285,9 +1285,11 @@ function beginView() {
   const prev = $('#view');
   if (prev?.hidden) prev.remove();
   else if (prev) {
+    // It is on screen for 150ms at most. Making it inert would restyle everything on it, so it gives up its
+    // focus here instead, and the click guard below keeps it from acting.
+    if (prev.contains(document.activeElement)) document.activeElement.blur();
     prev.removeAttribute('id');
     prev.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-    prev.inert = true;
     prev.setAttribute('aria-hidden', 'true');
     prev.classList.add('leaving');
   }
@@ -1300,6 +1302,12 @@ function beginView() {
   $('#app .tabbar').before(view);
   return view;
 }
+// a page being left takes no more taps
+window.addEventListener('click', (e) => {
+  if (!e.target.closest?.('.main.leaving')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 function showView(view) {
   if (!view.isConnected) return;
   $$('#app .main.leaving').forEach((v) => v.remove());
@@ -1554,6 +1562,7 @@ export async function route({ focus = false } = {}) {
     }
     clearTimeout(timer);
     if (stale()) return;
+    toolbarRoom(view);
     swapPage(view, move);
     view.removeAttribute('aria-busy');
     afterRender(view);
@@ -1591,12 +1600,24 @@ if (typeof MutationObserver === 'function') {
 
 // ---------- page chrome: sticky offsets, sideways scrollers ----------
 // day headers and the bulk bar stick below the toolbar: --toolbar-h follows its height
+// (the variable restyles everything on the page, so a page opens with the height it had last time: see toolbarRoom)
+const toolbarHeights = new Map(); // by page; a change of width forgets them
+window.addEventListener('resize', () => toolbarHeights.clear());
+/** Give a page about to be shown the room its toolbar took last time. (Nothing here may ask for a size: the old page is still up.) */
+function toolbarRoom(view) {
+  const h = view.querySelector(':scope > .toolbar') && toolbarHeights.get(state.view);
+  if (h) view.style.setProperty('--toolbar-h', h);
+}
 const toolbarRO = typeof ResizeObserver === 'function'
   ? new ResizeObserver((es) => es.forEach((e) => {
     // a bar that would hold a quarter of the screen (the largest text on a small phone) scrolls away with the page
     const tall = e.target.offsetHeight > window.innerHeight * 0.25;
     e.target.classList.toggle('tall', tall);
-    e.target.closest('.main')?.style.setProperty('--toolbar-h', `${tall ? 0 : e.target.offsetHeight}px`);
+    const view = e.target.closest('.main');
+    const h = `${tall ? 0 : e.target.offsetHeight}px`;
+    if (!view || view.style.getPropertyValue('--toolbar-h') === h) return;
+    if (view.id === 'view') toolbarHeights.set(state.view, h);
+    view.style.setProperty('--toolbar-h', h);
   })) : null;
 /** .more-r fades the right edge of a chip / segment row while more of it is off to the right. */
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
@@ -1619,27 +1640,31 @@ window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(s
 // sideways swipe, so a row that runs past its edge gets a back and a forward button (CSS shows them
 // only where the pointer is fine and hovers). Each moves the row by most of its width.
 const ROW_SEL = '.carousel, .shelf-row, .tc-shelf, .fr-eras';
-function rowEnds(row) {
-  const w = row.parentElement;
-  if (!w?.classList.contains('hs-wrap')) return;
-  const over = row.scrollWidth > row.clientWidth + 4;
-  w.classList.toggle('hs-over', over);
-  const atStart = !over || row.scrollLeft <= 2; const atEnd = !over || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
-  w.querySelector('.hs-prev').disabled = atStart;
-  w.querySelector('.hs-next').disabled = atEnd;
-  // the edge under a button fades, so the cut-off tile it sits on reads as "more this way"
-  w.classList.toggle('hs-more-l', !atStart); w.classList.toggle('hs-more-r', !atEnd);
+function rowEnds(...rows) {
+  // every row is measured before any is changed: a change between two measurements lays the page out again
+  const ends = rows.filter((row) => row.parentElement?.classList.contains('hs-wrap')).map((row) => {
+    const over = row.scrollWidth > row.clientWidth + 4;
+    return { w: row.parentElement, over, atStart: !over || row.scrollLeft <= 2, atEnd: !over || row.scrollLeft + row.clientWidth >= row.scrollWidth - 2 };
+  });
+  for (const { w, over, atStart, atEnd } of ends) {
+    w.classList.toggle('hs-over', over);
+    w.querySelector('.hs-prev').disabled = atStart;
+    w.querySelector('.hs-next').disabled = atEnd;
+    // the edge under a button fades, so the cut-off tile it sits on reads as "more this way"
+    w.classList.toggle('hs-more-l', !atStart); w.classList.toggle('hs-more-r', !atEnd);
+  }
 }
 export function rowArrows(root) {
-  for (const row of root.querySelectorAll(ROW_SEL)) {
-    if (row.parentElement?.classList.contains('hs-wrap')) { rowEnds(row); continue; }
+  const rows = root.querySelectorAll(ROW_SEL);
+  for (const row of rows) {
+    if (row.parentElement?.classList.contains('hs-wrap')) continue;
     const wrap = document.createElement('div');
     wrap.className = 'hs-wrap';
     row.before(wrap);
     wrap.append(row);
     wrap.insertAdjacentHTML('beforeend', `<button type="button" class="hs-btn hs-prev" aria-label="Scroll back" tabindex="-1">${icon('back')}</button><button type="button" class="hs-btn hs-next" aria-label="Scroll forward" tabindex="-1">${icon('chevR')}</button>`);
-    rowEnds(row);
   }
+  rowEnds(...rows);
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('.hs-btn');
@@ -1649,7 +1674,7 @@ document.addEventListener('click', (e) => {
   row.scrollBy({ left: (b.classList.contains('hs-next') ? 1 : -1) * row.clientWidth * 0.8, behavior: reduce ? 'auto' : 'smooth' });
 });
 document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches(ROW_SEL)) rowEnds(e.target); }, true);
-window.addEventListener('resize', () => document.querySelectorAll(`#view ${ROW_SEL}`).forEach(rowEnds));
+window.addEventListener('resize', () => rowEnds(...document.querySelectorAll(`#view ${ROW_SEL}`)));
 
 function afterRender(view) {
   rowArrows(view);

@@ -70,10 +70,10 @@ export function chart(kind, data, opts = {}) {
   return `<div class="chart ${kind}${opts.cls ? ` ${opts.cls}` : ''}" data-chart="${id}" ${attrs}><div class="tip" aria-hidden="true"></div>${live}</div>`;
 }
 
-function draw(c) {
+/** `size`: the box as already measured, when several charts are drawn at once (mountCharts then notes the heights too). */
+function draw(c, size) {
   const { el } = c;
-  const w = el.clientWidth;
-  const h = el.clientHeight;
+  const [w, h] = size || [el.clientWidth, el.clientHeight];
   if (!w) return false; // not laid out yet (hidden view): the observer draws it once it is
   const first = !c.w;
   const out = KINDS[c.kind](c.data, c.opts, { w, h, id: el.dataset.chart });
@@ -83,7 +83,7 @@ function draw(c) {
   // SVG references resolve across the entire page, including hidden charts.
   const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
   el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${graphic}</svg>`);
-  c.w = w; c.h = el.clientHeight; // a drawing that sets its own height has just changed the box's
+  c.w = w; c.h = size ? h : el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
   return true;
 }
@@ -116,14 +116,16 @@ const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) =
 export function mountCharts(root = document) {
   sweep();
   epoch++;
-  root.querySelectorAll('[data-chart]').forEach((el) => {
-    const c = charts.get(el.dataset.chart);
-    if (!c || c.el === el) return;
+  const fresh = [...root.querySelectorAll('[data-chart]')].map((el) => [el, charts.get(el.dataset.chart)]).filter(([el, c]) => c && c.el !== el);
+  // every box is measured before any chart is drawn: a drawing between two measurements lays the page out again
+  const sizes = fresh.map(([el]) => [el.clientWidth, el.clientHeight]);
+  fresh.forEach(([el, c], i) => {
     c.el = el;
-    draw(c);
+    draw(c, sizes[i]);
     ro?.observe(el);
     bindTip(el);
   });
+  for (const [el, c] of fresh) if (c.w) c.h = el.clientHeight;
 }
 export const bindTips = mountCharts;
 /** How many charts are kept alive (drawn or waiting to be): for leak tests. */
