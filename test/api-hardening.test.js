@@ -65,7 +65,9 @@ describe('API hardening', () => {
     const p = fetch(`${base}/backup`, { signal: ctl.signal }).catch(() => null);
     setTimeout(() => ctl.abort(), 1);
     await p;
-    await new Promise((r) => setTimeout(r, 500));
+    // (the copy is finished before it is thrown away, which on a slow disk takes a while)
+    const until = Date.now() + 15_000;
+    do await new Promise((r) => setTimeout(r, 500)); while (fs.readdirSync(own).length && Date.now() < until);
     assert.deepEqual(fs.readdirSync(own), []);
   });
 });
