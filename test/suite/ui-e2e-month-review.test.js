@@ -99,4 +99,18 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
       } finally { await h.close(); }
     });
   }
+
+  test('a month with no play offers to add some', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/wrapped/2025-04`);
+      await waitView(page);
+      await page.getByText('No play in April 2025').waitFor();
+      await page.locator('#wr-add').click();
+      await page.getByRole('dialog').waitFor();
+      assert.match(await page.getByRole('dialog').innerText(), /Add play/);
+      clean(h);
+    } finally { await h.close(); }
+  });
 });
