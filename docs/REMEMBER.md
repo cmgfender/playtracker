@@ -1,6 +1,6 @@
 # Remember old games
 
-Librarian brings together **Check hours**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
+Library › Tidy up brings together **Check hours**, **Remember old games**, **Date old games**, **Duplicates** and **Recent fixes**. The original queue, manual corrections, restore points and undo history remain available. Bookmarks to the original pages still work.
 
 Remember old games has 656 built-in choices across 88 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus around thirty each for NES, SNES, Genesis and Atari 2600, and a few for every other console and home computer, from the Magnavox Odyssey to the Switch 2. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
 

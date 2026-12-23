@@ -666,7 +666,7 @@ Celeste,PC,1:30</pre>
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'game')} with no play left out</span>`)}
       ${(r.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}
       ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
-      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
+      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Library › Tidy up.`)}
       ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
       ${li(r.kept_hours, `<span style="color:var(--warn)">Some corrections don’t match your current library. Your hours stay in place for ${(r.kept_hour_titles || []).map(esc).join(', ')}${r.kept_hours > 5 ? ' and others' : ''}. Open each game to review its hours.</span>`)}
       ${li(r.file_corrections?.length, 'The file includes different totals. Your hours stay in place unless you choose to change them after import.')}
@@ -778,7 +778,7 @@ Celeste,PC,1:30</pre>
         return;
       }
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
-        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
+        ${p.protected_hours?.length ? `<p>Your corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => {

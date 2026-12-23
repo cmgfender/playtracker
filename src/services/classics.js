@@ -71,7 +71,7 @@ export function manualDestination(db,title,system,igdbId,{review=false}={}) {
   // A new edition can be distinct even before the player remembers the console.
   if (review && !scoped && games.length && igdbId) return {title,separate:true};
   if (matches.length>1 || (!scoped && games.length>1))
-    throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Librarian or enter a more specific title and system.');
+    throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Library › Tidy up or enter a more specific title and system.');
   const target=matches[0];
   const separate=!target && games.length>0 && scoped;
   const name=local?.library_title || title;

@@ -107,10 +107,10 @@ describe('Vestigo web UI (no password)', UI, () => {
   // ------------------------------------------------------------------ every route renders
   // [path, highlighted nav entry, browser tab title]
   const ROUTES = () => [
-    ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Librarian', 'Librarian · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
+    ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Library', 'Tidy up · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Check hours · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Library','Recent fixes · Vestigo'], ['/librarian/review','Library','Check hours · Vestigo'], ['/librarian/remember','Library','Remember old games · Vestigo'], ['/duplicates', 'Library', 'Duplicates · Vestigo'], ['/history', 'Library', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
     ['/captures', 'Captures', 'Captures · Vestigo'], ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
     // a game that isn't there (a widget's old link) gets the same page as an unknown address (E-iPhone-4)
@@ -139,7 +139,7 @@ describe('Vestigo web UI (no password)', UI, () => {
           if (!(active.length === 1 && active[0].startsWith(nav))) problems.push(`${path}: sidebar highlights ${JSON.stringify(active)}, expected ${nav}`);
         }
         if (viewport.width < 600) {
-          const expected = ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You'].includes(nav) ? [nav] : [];
+          const expected = ['Today', 'Library', 'Trophies', 'Activity', 'You'].includes(nav) ? [nav] : [];
           const active = (await h.page.locator('.tabbar a.active').allInnerTexts()).map((x) => x.trim());
           if (JSON.stringify(active) !== JSON.stringify(expected)) problems.push(`${path}: tab bar highlights ${JSON.stringify(active)}, expected ${JSON.stringify(expected)}`);
           const gear = await h.page.locator('.topbar .top-more.active').count();
@@ -1590,10 +1590,9 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 11);
+      assert.equal(side.length, 10);
       assert.equal(await h.page.locator('.side-nav a[href="/captures"] svg').count(), 1);
-      assert.equal(await h.page.locator('.side-nav a[href="/librarian"] svg').count(), 1, 'Librarian has its own navigation icon');
-      assert.equal(new Set(side.map((x) => x[0])).size, 11, 'eleven distinct sidebar icons');
+      assert.equal(new Set(side.map((x) => x[0])).size, 10, 'ten distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
@@ -2163,7 +2162,6 @@ describe('Vestigo web UI (no password)', UI, () => {
     const { page } = h;
     const section = (name) => page.locator('.card', { has: page.locator('h2', { hasText: name }) });
     try {
-      assert.equal(await page.locator('#dupe-badge').innerText(), String(d0.counts.suggestions + d0.counts.double_counted), 'sidebar badge counts open items');
       const dbl = section('Possibly counted twice');
       assert.match(await dbl.innerText(), /Mario Kart 8 Deluxe/);
       await dbl.locator('[data-exclude]').click();
@@ -2450,7 +2448,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You, Captures), Setup, Advanced; Year in review in You; the Librarian tab counts duplicates and More counts errors', async () => {
+  test('4.2 grouped navigation: Track (Today, Library, Trophies, Activity, You, Captures), Setup, Advanced; Year in review in You; Tidy up is a section of Library, whose tab counts duplicates and More counts errors', async () => {
     const extra = await S.ok('/games', { method: 'POST', body: { title: 'Hollow Knight Voidheart Edition', merge: false } });
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam said no').lastInsertRowid;
     try {
@@ -2466,11 +2464,14 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
           return [g.getAttribute('role'), label?.textContent.trim(), [...g.querySelectorAll('a.nav-link')].map((a) => [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim())];
         }));
         assert.deepEqual(groups, [
-          ['group', 'Track', ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You', 'Captures']],
+          ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You', 'Captures']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
-        await waitUntil(async () => (await d.page.locator('#dupe-badge').textContent()) === String(dupes) && (await d.page.locator('#err-badge').textContent()) === String(errors), { message: 'sidebar badges' });
+        await waitUntil(async () => (await d.page.locator('#err-badge').textContent()) === String(errors), { message: 'sidebar badge' });
+        await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Library' }), 'Library');
+        await waitUntil(async () => (await d.page.locator('.subnav #dupe-badge').textContent()) === String(dupes), { message: 'Tidy up counts the possible duplicates' });
+        await spa(d, d.page.locator('.subnav a', { hasText: 'Tidy up' }), 'Tidy up');
         await spa(d, d.page.locator('.side a.nav-link', { hasText: 'You' }), 'You');
         await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `${YEAR} in review`);
         assert.equal(new URL(d.page.url()).pathname, `/wrapped/${YEAR}`, 'Year in review opens the latest year');
@@ -2484,12 +2485,12 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         await tab.locator('.pip:not(.hide)').waitFor();
         assert.ok(await tab.locator('.pip').evaluate((e) => e.classList.contains('bad')), 'errors make the dot the error colour');
         assert.equal(await tab.getAttribute('aria-label'), `Settings and more, ${errors} error${errors === 1 ? '' : 's'}`, 'the tab says what the dot means');
-        assert.deepEqual((await p.page.locator('.tabbar a').allInnerTexts()).map((x) => x.trim()), ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You'], 'six tabs, none of them a catch-all');
+        assert.deepEqual((await p.page.locator('.tabbar a').allInnerTexts()).map((x) => x.trim()), ['Today', 'Library', 'Trophies', 'Activity', 'You'], 'five tabs, none of them a catch-all');
         await spa(p, tab, 'More');
         const row = (t) => p.page.locator('#view .more-row', { hasText: t });
-        const badge = p.page.locator('.tabbar [data-nav="/librarian"]');
+        const badge = p.page.locator('.tabbar [data-nav="/library"]');
         await badge.locator('.lr-pip:not(.hide)').waitFor();
-        assert.equal(await badge.getAttribute('aria-label'), `Librarian, ${dupes} possible duplicate${dupes === 1 ? '' : 's'}`);
+        assert.equal(await badge.getAttribute('aria-label'), `Library, ${dupes} possible duplicate${dupes === 1 ? '' : 's'}`);
         assert.equal(await row('System').locator('[data-count="errors"]').textContent(), String(errors));
         assert.match(await row('Accounts').innerText(), new RegExp(`${accounts} accounts?`));
         assert.equal(await row('Settings').locator('.badge').count(), 0, 'rows without anything to count show no number');
@@ -3015,7 +3016,8 @@ describe('Offline: service worker cache and banner', UI, () => {
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
       assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
-      await page.locator('.side a.nav-link', { hasText: 'Librarian' }).click();
+      await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
+      await page.locator('.subnav a', { hasText: 'Tidy up' }).click();
       await page.locator('#lr-duplicates').click();
       await waitView(page);
       assert.match(await page.locator('#view').innerText(), /Can’t reach your Vestigo server[\s\S]*not been saved for offline use/, 'a page never cached says so instead of failing (the device is online: the server is what is out of reach)');

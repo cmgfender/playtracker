@@ -50,7 +50,7 @@ export function showHours(life, { title, copies } = {}) {
       ${undated ? '<p>Hours without dates count toward lifetime play. They stay off the calendar until they have dates.</p>' : ''}
       ${dated ? `<p>${state.settings?.stats_estimates === 'exclude' ? 'Your chart settings hide earlier play with dates.' : 'Charts can include earlier play when it has dates.'}</p>` : ''}
       <p>The weekly total on Today only includes tracked sessions.</p>
-      ${!balanced ? '<p role="alert">These records don’t add up to the lifetime total. Check the sessions in Librarian before editing.</p>' : ''}` : ''}
+      ${!balanced ? '<p role="alert">These records don’t add up to the lifetime total. Check the sessions in Library › Tidy up before editing.</p>' : ''}` : ''}
     `, onMount(el, close) {
       el.querySelector('[data-show-hidden]')?.addEventListener('click', e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;

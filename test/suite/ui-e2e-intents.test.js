@@ -105,7 +105,7 @@ test('First visit with no accounts, no dates and no known playtime', UI, async t
   await page.getByText(/1996 · No hours added/).waitFor();
   assert.equal(app.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
   await page.getByRole('button',{name:'Save 1 game'}).click();
-  await page.getByRole('heading',{name:'Librarian',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Tidy up',exact:true}).waitFor();
   assert.equal(app.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
   assert.equal(app.db.prepare('SELECT SUM(playtime_min) n FROM entries').get().n,0);
 });
@@ -155,11 +155,11 @@ for (const runtime of ['server','ios']) test('Search only offers available setti
 
 const routes = [
   ['Find the collection', 'Library', null, 'Library'],
-  ['Check hours', 'Librarian', 'Check hours', 'Check hours'],
-  ['Revisit a console', 'Librarian', 'Remember old games', 'Remember old games'],
-  ['Check for two copies', 'Librarian', 'Duplicates', 'Duplicates'],
-  ['Place existing hours', 'Librarian', 'Date old games', 'Date old games'],
-  ['Find undo', 'Librarian', 'Recent fixes', 'Recent fixes'],
+  ['Check hours', 'Library', 'Check hours', 'Check hours'],
+  ['Revisit a console', 'Library', 'Remember old games', 'Remember old games'],
+  ['Check for two copies', 'Library', 'Duplicates', 'Duplicates'],
+  ['Place existing hours', 'Library', 'Date old games', 'Date old games'],
+  ['Find undo', 'Library', 'Recent fixes', 'Recent fixes'],
   ['Find individual sessions', 'Activity', 'Sessions', 'Sessions'],
   ['Find unlocks', 'Trophies', 'Achievements', 'Achievements'],
 ];
@@ -199,8 +199,9 @@ for (const [condition,width] of [
     await t.test(goal,async () => {
       await home();
       const tabs = page.getByRole('navigation',{name:'Tabs'});
-      const name = tab === 'Librarian' ? /^Librarian/ : tab;
+      const name = tab === 'Library' ? /^Library/ : tab;
       await tabs.getByRole('link',{name,exact:true}).click();
+      if (tab === 'Library' && section) await page.getByRole('navigation',{name:'Library'}).getByRole('link',{name:/^Tidy up/}).click();
       if (section) await page.getByRole('link',{name:section,exact:true}).first().click();
       await page.getByRole('heading',{level:1,name:heading,exact:true}).waitFor();
       await waitView(page);
@@ -291,7 +292,8 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     await show.waitFor();
     assert.equal((await app.ok('/games')).total,0);
     assert.equal((await app.ok('/games?hidden=only')).items[0].id,id);
-    await page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Librarian',exact:true}).click();
+    await page.getByRole('navigation',{name:'Tabs'}).getByRole('link',{name:'Library',exact:true}).click();
+    await page.getByRole('navigation',{name:'Library'}).getByRole('link',{name:'Tidy up',exact:true}).click();
     await page.getByText('Your games are hidden. Their hours still count.',{exact:true}).waitFor();
     await page.getByRole('link',{name:'Check hours',exact:true}).click();
     const inspect = page.getByRole('link',{name:'View hidden games',exact:true});

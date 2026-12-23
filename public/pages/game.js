@@ -977,7 +977,7 @@ function fixPanel(g) {
     ...(g.meta || g.igdb ? [row('igdb', icon('info'), 'Game details', g.meta?.igdb_id ? `From IGDB${g.meta.name && g.meta.name !== g.title ? ` as “${esc(g.meta.name)}”` : ''}` : 'Not matched on IGDB')] : []),
     row('remove', icon(g.hidden ? 'eyeoff' : 'trash'), 'Hide or delete', g.hidden ? 'Hidden from the library, still counted' : 'Take it out of the library, or out of your hours'),
   ]]);
-  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">Fix this game</h2><a class="btn sm ghost" href="/librarian/review?game=${g.id}" data-link>${icon('book')}Librarian</a><a class="btn sm ghost" href="/librarian/fixes" data-link>${icon('undo')}Recent fixes</a></div>
+  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">Fix this game</h2><a class="btn sm ghost" href="/librarian/review?game=${g.id}" data-link>${icon('book')}Check hours</a><a class="btn sm ghost" href="/librarian/fixes" data-link>${icon('undo')}Recent fixes</a></div>
       <p class="small muted" style="margin-top:-6px">Something wrong above? Pick it here. You see what a fix changes before you make it, and you can undo it after.</p>
       ${groups.map(([h, rows]) => (rows.length ? `<h3 class="fix-h">${h}</h3><div class="fix-list">${rows.join('')}</div>` : '')).join('')}</section>`;
 }

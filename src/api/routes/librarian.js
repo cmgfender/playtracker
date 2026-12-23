@@ -16,7 +16,7 @@ import { transferRepairs } from '../../services/changes.js';
 import { dataVersion, unmarkedMemo, recordedMinutes, countedKinds, longDays } from '../../services/stats.js';
 
 const day = 86400000;
-const conflict = () => { throw new HttpError(409, 'The library changed. Refresh Librarian and review the new totals.'); };
+const conflict = () => { throw new HttpError(409, 'The library changed. Refresh the page and review the new totals.'); };
 
 import { isAssumed } from '../../services/assumed.js';
 export function correctHours(db, entry, minutes, settings) {
@@ -287,7 +287,7 @@ export function register(r, app, ctx) {
     }
     const title = ctx.gameTitle(actions[0].game) +
       (actions.length === 1 && actions[0].type === 'hours' ? hoursHint(actions[0]) : '');
-    const label = actions.length > 1 ? 'Applied ' + actions.length + ' Librarian corrections' :
+    const label = actions.length > 1 ? 'Applied ' + actions.length + ' corrections' :
       actions[0].type === 'merge' ? 'Merged ' + ctx.gameTitle(actions[0].source) + ' into ' + title :
       ({ split:'Separated a release of ', transfer:'Moved earlier play from ', hours:'Corrected hours for ', exclude:'Stopped counting a copy of ' })[actions[0].type] + title;
     const out = fix(c, { kind: 'librarian', label, scope: { games: [...games], deep: actions.some(a => a.type === 'merge') }, extraGames: x => x.created }, () => {

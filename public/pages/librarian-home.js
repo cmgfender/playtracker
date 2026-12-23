@@ -16,8 +16,8 @@ export const sections = [
 // The same routes power the landing page, command palette and section switcher.
 export function sectionNav(view, current) {
   const links = sections.map(([slug,title,ic]) => `<a data-link href="/librarian/${slug}"${slug === current ? ' aria-current="page"' : ''}>${icon(ic)}${title}</a>`).join('');
-  view.insertAdjacentHTML('afterbegin', `<nav class="lr-nav" aria-label="Librarian sections">
-    <a data-link href="/librarian">${icon('book')}Librarian</a>
+  view.insertAdjacentHTML('afterbegin', `<nav class="lr-nav" aria-label="Tidy up sections">
+    <a data-link href="/librarian">${icon('book')}Tidy up</a>
     <details><summary>Sections ${icon('chevR')}</summary><div>${links}</div></details></nav>`);
   const menu = view.querySelector('.lr-nav details');
   menu.addEventListener('keydown', e => {
@@ -84,7 +84,7 @@ export async function librarianHome(view, stale) {
     : summary.dates || summary.date_checks ? dates : summary.duplicates ? dupes
     : summary.checked < 25 && !allHidden ? remember : review;
   const order = [lead, ...[review,remember,dates,dupes,checkup,fixes].filter(x => x !== lead)];
-  view.innerHTML = `<div class="page-h"><div><h1>Librarian</h1>
+  view.innerHTML = `<div class="page-h"><div><h1>Tidy up</h1>
     ${allHidden ? '<p>Your games are hidden. Their hours still count.</p>' : summary?.checked ? `<p>${plural(summary.checked,'game')} checked${summary.total ? ' · '+exactPlaytime(summary.total)+(summary.hidden ? ' lifetime, including hidden games' : ' of play') : ''}</p>` : '<p>Build your play history and keep it accurate.</p>'}</div></div>
     ${saved?.id ? `<section class="card lr-saved" aria-label="Just saved">
       <span>${icon('check','ic-inline')} Saved to your library</span>
@@ -92,14 +92,14 @@ export async function librarianHome(view, stale) {
       <p>${esc(saved.story)} ${esc(saved.time)}</p>
       <a class="btn sm" href="/game/${saved.id}" data-link>View game</a></section>`
       : saved?.count ? `<a class="card lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>` : ''}
-    <div class="lr-lookup" role="search" aria-label="Librarian">
+    <div class="lr-lookup" role="search" aria-label="Tidy up">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>
     </div>
     ${picks && !state.memoryDraft.saving ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?draft=1"><span><b>Continue with ${plural(picks,'unsaved game')}</b><small>Your picks stay here until you close or reload ${BRAND.name}.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some play shows up before the game came out. Check the dates without changing your hours.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
-    <nav class="lr-home" aria-label="Librarian sections">
+    <nav class="lr-home" aria-label="Tidy up sections">
       ${order.map(entry).join('')}
     </nav>`;
   finder(view,stale);

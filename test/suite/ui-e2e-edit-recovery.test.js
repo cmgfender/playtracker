@@ -238,7 +238,7 @@ scenario('filter changes cannot offer a second Undo while waiting for confirmati
   const check=button('Check recent fixes');
   await check.waitFor();
   assert.equal(await target.count(),0);
-  assert.equal(await p.getByRole('navigation',{name:'Librarian sections'}).isVisible(),true);
+  assert.equal(await p.getByRole('navigation',{name:'Tidy up sections'}).isVisible(),true);
   await check.click();
   await p.locator('#fix-log [data-kind=undo]').first().waitFor();
   assert.equal(await time(),754);
