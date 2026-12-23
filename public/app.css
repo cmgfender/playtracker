@@ -4148,3 +4148,61 @@ html.in-app a { -webkit-tap-highlight-color: transparent; }
 .rem { position: absolute; top: 0; left: 0; width: 1rem; height: 0; visibility: hidden; } /* (app.js: the text size, watched) */
 /* iOS draws the pull to refresh */
 html.native-refresh .ptr { display: none; }
+
+/* ---------- phone: small links, sync history, sizes between normal and the largest text ---------- */
+.sh-u { display: none; }
+/* a link that is one line of words answers over a finger's height; the words stay where they were */
+@media (pointer: coarse) {
+  #app .main :is(a.ttl, a.link-plain, a.ellipsis, .play-open) { position: relative; padding-block: 11px; margin-block: -11px; }
+  #app .main :is(.tc-what, .ms-t, .tc-capt, .fr-none) > a.link { position: relative; padding-block: 12px; }
+  #app .main a:is(.tidy-back, .link.tiny, .lr-back) { position: relative; }
+  #app .main a:is(.tidy-back, .link.tiny, .lr-back)::after { content: ""; position: absolute; inset: -13px -8px; }
+  #app .main .linkbtn { position: relative; }
+  #app .main .linkbtn::after { content: ""; position: absolute; inset: -12px -8px; }
+  #app .main details:not(.card) > summary:is(.small, .tiny, .link, :not([class])) { padding-block: 12px; margin-block: -6px; }
+  .st-plat, .hist-q .chip, .input.sm, select.input.sg-sel { min-height: 44px; }
+  .seg.compact button { min-height: 36px; padding-inline: 14px; }
+  .card > summary.card-h { padding-block: 10px; margin-block: -10px 4px; }
+}
+@media (max-width: 600px) {
+  /* a sync in two lines: whose and how long, then when and what came in; a problem's words get a line of their own */
+  table.tbl.sh-tbl tr { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 0; }
+  table.tbl.sh-tbl td { padding: 0; }
+  table.tbl.sh-tbl td::before { content: none; }
+  table.tbl.sh-tbl td:nth-child(1) { grid-area: 2 / 1; color: var(--muted); font-size: .8125rem; }
+  table.tbl.sh-tbl td:nth-child(1) > div { display: inline; font-size: inherit; }
+  table.tbl.sh-tbl td:nth-child(1) > div::before { content: " · "; }
+  table.tbl.sh-tbl td:nth-child(2) { grid-area: 1 / 1; font-weight: 600; }
+  table.tbl.sh-tbl td:nth-child(3) { grid-area: 3 / 1 / auto / -1; }
+  table.tbl.sh-tbl td:nth-child(3) > div { max-width: none !important; margin-top: 4px; }
+  table.tbl.sh-tbl td:nth-child(5) { grid-area: 2 / 2; text-align: right; font-size: .8125rem; }
+  table.tbl.sh-tbl td:nth-child(5) a.link { display: inline-block; min-width: 0; min-height: 0; padding-block: 14px; margin-block: -14px; }
+  table.tbl.sh-tbl td:nth-child(6) { grid-area: 1 / 2; text-align: right; font-weight: 600; }
+  table.tbl.sh-tbl td:nth-child(7) { grid-area: 4 / 1 / auto / -1; font-size: .8125rem; }
+  table.tbl.sh-tbl :is(td:nth-child(4), .sh-ok > td:nth-child(3), .sh-none > td:nth-child(5), .sh-nohist > td:nth-child(7)) { display: none; }
+  .sh-u { display: inline; }
+  /* the name over its two buttons, not one beside it and one below */
+  .fix-card .card-h h2 { flex: 1 1 100%; }
+  .fix-card .card-h .btn { margin: 0; }
+  .fix-card .card-h .btn:first-of-type { margin-left: -14px; }
+  /* the platforms' names and shares keep their room as text grows: the ring goes above them */
+  .donut-wrap { justify-content: center; }
+  .donut-wrap > .col { flex-basis: 9.5rem; }
+  /* games need less room than "1,205h 46m" and "13 hours ago" */
+  html:not(.big-type) .acct .meta { grid-template-columns: minmax(0, .7fr) repeat(2, minmax(0, 1.15fr)); gap: 6px; }
+  .hlc .ttl.ellipsis { white-space: normal; }
+  /* one figure each: two across */
+  html:not(.big-type) .recs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  html:not(.big-type) .rec { padding: 12px; }
+  html:not(.big-type) .rec .rv { font-size: 1.25rem; }
+}
+html.big-type .toolbar select.input { max-width: 100% !important; }
+/* status, then the stars, then the three round buttons together: none is left alone on a line */
+html.big-type .hero-act .stars { order: -1; flex: 1 1 100%; }
+html.big-type .hero-act .pop-wrap { order: 0; margin-left: auto; }
+@media (max-width: 600px) {
+  /* a sitting's day, time and unlocks get the line; how long and the pencil go under them */
+  html.big-type .list > .sess:not(:has(.cover)) { flex-wrap: wrap; row-gap: 0; }
+  html.big-type .list > .sess:not(:has(.cover)) > .grow { flex: 1 1 calc(100% - 48px); }
+  html.big-type .list > .sess:not(:has(.cover)) > .amt { margin-left: auto; }
+}
