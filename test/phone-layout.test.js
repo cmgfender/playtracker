@@ -41,15 +41,17 @@ test('a rejected password followed by success leaves no error on the library', a
   const button = { disabled: false };
   const app = {};
   let submit, attempts = 0, opened = false;
+  const marks = {};
+  const password = { value: 'fixture', focus() {}, setAttribute(name, value) { marks[name] = value; }, removeAttribute(name) { delete marks[name]; } };
   const form = {
-    password: { value: 'fixture' },
+    password,
     addEventListener(type, fn) { if (type === 'submit') submit = fn; },
     querySelector: (sel) => sel === 'button' ? button : error,
   };
-  const nodes = { '#app': app, '#login-form': form, '#login-error': error };
+  const nodes = { '#app': app, '#login-form': form, '#login-error': error, '#login-password': password };
   const deps = {
     state, $: (sel) => nodes[sel], $$: () => [], document: { documentElement: { style: {} } },
-    pollTimer: null, setTitle() {}, brand: () => '', tagline: () => '', linkLabels() {},
+    pollTimer: null, setTitle() {}, BRAND: { name: 'Vestigo' }, brand: () => '', tagline: () => '', linkLabels() {},
     api: async () => { if (!attempts++) throw Error('Wrong password'); },
     fail: (e) => globalErrors.push(e.message), boot: async () => { opened = true; },
   };
@@ -63,12 +65,14 @@ test('a rejected password followed by success leaves no error on the library', a
   const event = { preventDefault() {}, target: form, currentTarget: form };
   await submit(event);
   assert.equal(error.textContent, 'Wrong password');
+  assert.equal(marks['aria-invalid'], 'true');
   assert.match(app.innerHTML, /id="login-error" role="alert"/);
   assert.equal(button.disabled, false);
   await submit(event);
   assert.equal(opened, true);
   assert.equal(state.needLogin, false);
   assert.equal(error.textContent, '');
+  assert.equal(marks['aria-invalid'], undefined);
   assert.deepEqual(globalErrors, []);
 });
 
