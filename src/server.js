@@ -14,6 +14,7 @@ import { Igdb } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
+import { Reporting } from './services/reporting.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
@@ -349,7 +350,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
-  sync.onSynced = (result) => { if (result) yamtrack.kick(); };
+  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => sync.nowPlaying() });
+  sync.onPresence = () => reporting.presence();
+  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
@@ -363,7 +366,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
@@ -566,7 +569,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') yamtrack.start(); }
   let closed = false;
   return {
     server, app,
@@ -581,6 +584,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       alerts.stop();
       igdb.stop();
       yamtrack.stop();
+      reporting.stop();
       server.close();
       log.detachDb();
       if (answers) { keepAnswers(db, null); answers.close(); }

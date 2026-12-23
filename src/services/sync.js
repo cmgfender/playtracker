@@ -876,6 +876,8 @@ export class SyncService {
         return result;
       },
       getEntry: (ext) => live() ? getEntry.get(account.id, String(ext)) : undefined,
+      // what Vestigo itself reported to this service (services/reporting.js), so it isn't read back as new play
+      reported: (target) => new Set(this.db.prepare('SELECT sig FROM reports_sent WHERE target IN (?, ?)').all(target, `${target}:trying`).map((r) => r.sig)),
       // our own count for this hour, tightened by what the API itself reports (it also counts
       // calls made elsewhere with the same key)
       remainingBudget: (limit) => {
@@ -1462,6 +1464,7 @@ export class SyncService {
       this.plog.info(`${account.platform}/${account.name}: session ended, syncing in ${Math.round(delay / 60000)} min`);
     }
     if (!this.presencePaused) this.confirmedPresence?.add(account.id);
+    try { this.onPresence?.(); } catch (e) { this.log.warn(`After-presence hook failed: ${e.message}`); }
     return { open: ids.size, closed };
   }
 

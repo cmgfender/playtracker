@@ -14,7 +14,7 @@ import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 
 /** Settings that are sign-ins (never sent to the browser either: settings.js public()). */
-export const SECRET_SETTINGS = ['igdb_client_secret', 'igdb_token', 'yamtrack_password', 'webhook_url', 'webhook_token', 'nintendo_sign_ins'];
+export const SECRET_SETTINGS = ['igdb_client_secret', 'igdb_token', 'yamtrack_password', 'webhook_url', 'webhook_token', 'nintendo_sign_ins', 'reporting'];
 /** What an account's state holds that signs in (PSN, Nintendo); the rest of it (ids, cursors, a persona) stays. */
 export const SECRET_STATE = ['access_token', 'refresh_token', 'id_token', 'session_token', 'npsso'];
 /** Config fields that sign in whatever the platform says (a platform this build does not know of). */

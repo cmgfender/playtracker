@@ -1,0 +1,228 @@
+// Reporting to other services: what is kept, what goes, and what Ryot gets.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.js';
+import { createApp } from '../src/server.js';
+import { SyncService } from '../src/services/sync.js';
+import { Settings } from '../src/services/settings.js';
+import { Reporting } from '../src/services/reporting.js';
+import { takeSecrets } from '../src/services/secrets.js';
+import { ReportError } from '../src/reporting/common.js';
+import { homeassistant, snapshot } from '../src/reporting/homeassistant.js';
+import { ryot } from '../src/reporting/ryot.js';
+import { dataVersion } from '../src/services/stats.js';
+import { createLogger } from '../src/logger.js';
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {}, scoped() { return quiet; } };
+const LINK = 'https://ryot.test/_i/int_secret';
+
+function library() {
+  const db = openDb(':memory:');
+  const account = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('manual', 'Mine', 1, '{}', '{}')").run().lastInsertRowid);
+  const add = (title, { status = 'playing', igdb = null, minutes = 60, last = null, hidden = 0, ...rest } = {}) => {
+    const id = Number(db.prepare('INSERT INTO games(title, norm_title, status, hidden, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)').run(title, title.toLowerCase(), status, hidden).lastInsertRowid);
+    for (const [k, v] of Object.entries(rest)) db.prepare(`UPDATE games SET ${k} = ? WHERE id = ?`).run(v, id);
+    db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at) VALUES (?, ?, 'manual', ?, ?, ?, ?, 1)").run(account, id, `x${id}`, title, minutes, last);
+    if (igdb) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (?, ?, 'title', 1)").run(id, igdb);
+    return id;
+  };
+  return { db, add, settings: new Settings(db) };
+}
+/** A made-up service that keeps what it gets. */
+function shelf(over = {}) {
+  const t = {
+    id: 'shelf', label: 'Shelf', about: '', site: 'https://shelf.test', onPhone: true, batch: 2, got: [], fail: null,
+    fields: [{ key: 'url', label: 'Address' }, { key: 'token', label: 'Token', secret: true }],
+    check: (c) => ({ url: c.url.replace(/\/+$/, ''), token: c.token }), where: (c) => new URL(c.url).host,
+    rows: ({ db }) => ({ rows: db.prepare('SELECT id, title, status FROM games ORDER BY id').all().map((g) => ({ key: String(g.id), sig: g.status, title: g.title, once: g.status === 'beaten' })) }),
+    async send(rows, { config }) { if (t.fail) throw t.fail; t.got.push(...rows.map((r) => `${r.title}:${r.sig}@${config.token}`)); return rows.map((r) => r.key); },
+    test: async () => 'fine', ...over,
+  };
+  return t;
+}
+const setUp = (r, more = {}) => r.configure('shelf', { config: { url: 'https://shelf.test/', token: 'T' }, on: true, ...more });
+
+test('only what changed goes, and a "once" row never goes twice', async () => {
+  const { db, add, settings } = library(); const t = shelf();
+  const a = add('A'); add('B', { status: 'beaten' }); add('C');
+  const r = new Reporting({ db, settings, targets: [t] });
+  assert.equal(setUp(r).pending, 3);
+  const version = dataVersion(db);
+  assert.equal((await r.send('shelf')).sent, 3, 'in batches of two');
+  assert.equal(dataVersion(db), version, 'answers kept in memory stay: sending changes nothing they read');
+  assert.equal((await r.send('shelf')).sent, 0);
+  db.prepare("UPDATE games SET status = 'paused' WHERE id = ?").run(a);
+  assert.equal(r.status('shelf').pending, 1);
+  t.got = []; await r.tick();
+  assert.deepEqual(t.got, ['A:paused@T']);
+  t.got = []; await r.send('shelf', { all: true });
+  assert.deepEqual(t.got, ['A:paused@T', 'C:playing@T'], 'everything again, without the row it would add twice');
+});
+
+test('starting from now leaves out everything so far', async () => {
+  const { db, add, settings } = library(); const t = shelf(); add('A'); add('B');
+  const r = new Reporting({ db, settings, targets: [t] });
+  assert.equal(setUp(r, { start: 'now' }).pending, 0);
+  add('C'); await r.tick();
+  assert.deepEqual(t.got, ['C:playing@T']);
+});
+
+test('a saved token is kept, hidden, and never goes to another address', async () => {
+  const { db, add, settings } = library(); add('A'); const t = shelf();
+  const r = new Reporting({ db, settings, targets: [t] });
+  setUp(r); await r.send('shelf');
+  assert.ok(!JSON.stringify(r.list()).includes('"T"'));
+  assert.equal(settings.public().reporting, undefined);
+  assert.equal(settings.public().reporting_last, undefined);
+  assert.equal(r.configure('shelf', { config: { url: 'https://shelf.test' } }).pending, 0, 'the same place: still sent');
+  assert.throws(() => r.configure('shelf', { config: { url: 'https://other.test' } }), /Type token again/);
+  await assert.rejects(r.test('shelf', { url: 'https://other.test' }), /Type token again/);
+  assert.equal(r.configure('shelf', { config: { url: 'https://other.test', token: 'U' } }).pending, 1, 'another place has nothing yet');
+  r.remove('shelf');
+  assert.equal(r.status('shelf').configured, false);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM reports_sent').get().n, 0);
+  assert.throws(() => r.configure('shelf', { config: { url: 'https://shelf.test' } }), /Add token/);
+});
+
+test('a failure keeps its place, waits longer each time and says nothing private', async () => {
+  const { db, add, settings } = library(); add('A'); const t = shelf({ fail: new Error('https://shelf.test?token=T blew up') });
+  const r = new Reporting({ db, settings, targets: [t] });
+  setUp(r); const now = Date.now();
+  await r.tick(now);
+  const last = r.status('shelf').last;
+  assert.equal(last.ok, false); assert.ok(!last.error.includes('token'));
+  const first = r.retry.get('shelf').at - now;
+  t.fail = new ReportError('Shelf is closed'); await r.tick(now + 60_000);
+  assert.equal(r.status('shelf').last.error, last.error, 'not tried again yet');
+  await r.tick(now + first + 1000);
+  assert.equal(r.status('shelf').last.error, 'Shelf is closed');
+  assert.ok(r.retry.get('shelf').at - Date.now() > first);
+  t.fail = null; await r.send('shelf');
+  assert.equal(r.status('shelf').last.sent, 1); assert.equal(r.retry.size, 0);
+});
+
+test('two sends at once are one, and a send cut off by closing writes nothing', async () => {
+  const { db, add, settings } = library(); add('A'); let open;
+  const t = shelf({ send: (rows) => new Promise((ok) => { open = () => ok(rows.map((x) => x.key)); }) });
+  const r = new Reporting({ db, settings, targets: [t] }); setUp(r);
+  const one = r.send('shelf'); assert.equal(r.send('shelf'), one);
+  await new Promise((ok) => setImmediate(ok));
+  assert.equal(r.busy, true);
+  assert.throws(() => r.remove('shelf'), /Wait/);
+  assert.throws(() => setUp(r), /Wait/);
+  r.stop(); db.close(); open();
+  assert.equal(await one, null);
+  assert.equal(r.busy, false);
+});
+
+test('sign-ins leave the copy that goes to iCloud', () => {
+  const { db, settings } = library(); const r = new Reporting({ db, settings, targets: [shelf()] }); setUp(r);
+  assert.equal(takeSecrets(db).settings.reporting.shelf.config.token, 'T');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM settings WHERE value LIKE '%shelf.test%'").get().n, 0);
+});
+
+test('Ryot: finished games once with their time, games in play on a list without it', () => {
+  const { db, add } = library(); const last = new Date(2025, 4, 20, 21).getTime();
+  add('Beaten', { status: 'beaten', igdb: 11, minutes: 90, last, beaten_on: '2025-05-02', started_on: '2025-04-01', rating: 9 });
+  add('Month only', { status: 'completed', igdb: 12, minutes: 30, last, completed_on: '2025-05' });
+  add('Another year', { status: 'beaten', igdb: 13, minutes: 30, last, beaten_on: '2004' });
+  add('No dates', { status: 'beaten', igdb: 14 });
+  add('Playing', { igdb: 15, last }); add('Wished', { status: 'wishlist', igdb: 16, minutes: 0 });
+  add('Paused', { status: 'paused', igdb: 17 }); add('No match', { status: 'beaten', last }); add('Hidden', { igdb: 18, hidden: 1 });
+  const { rows, unmatched } = ryot.rows({ db }); const by = Object.fromEntries(rows.map((x) => [x.title, x]));
+  assert.equal(unmatched, 1);
+  assert.deepEqual(Object.keys(by).sort(), ['Another year', 'Beaten', 'Month only', 'No dates', 'Playing', 'Wished']);
+  const b = by.Beaten; const seen = b.item.seen_history[0];
+  assert.equal(b.once, true);
+  assert.deepEqual([b.item.lot, b.item.source, b.item.identifier], ['video_game', 'igdb', '11']);
+  assert.deepEqual(seen, { state: 'completed', progress: '100', ended_on: new Date(2025, 4, 2, 12).toISOString(), started_on: new Date(2025, 3, 1, 12).toISOString(), manual_time_spent: '5400' });
+  assert.equal(b.item.reviews[0].rating, '90');
+  assert.equal(by['Month only'].item.seen_history[0].ended_on, new Date(last).toISOString());
+  for (const [title, list] of [['Another year', 'Completed'], ['No dates', 'Completed'], ['Playing', 'In Progress'], ['Wished', 'Watchlist']]) {
+    assert.equal(by[title].item.seen_history.length, 0, `${title}: no made-up date`);
+    assert.equal(by[title].item.collections[0].collection_name, list);
+  }
+});
+
+test('Ryot over the API: tested, saved, sent, and its link never shown', async () => {
+  const prev = globalThis.fetch; const got = []; let answer = () => new Response('Webhook queued for processing', { status: 202 });
+  const { server, app, close } = createApp({ dbFile: ':memory:', password: '', log: createLogger({ quiet: true, file: '' }), scheduler: false });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  globalThis.fetch = async (url, o) => { if (!String(url).startsWith('https://ryot.test')) return prev(url, o); assert.equal(url, LINK); assert.equal(o.redirect, 'manual'); got.push(JSON.parse(o.body)); return answer(); };
+  const call = async (method, path, body) => { const res = await prev(`http://127.0.0.1:${server.address().port}/api/v1/reporting${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); const text = await res.text(); assert.ok(!text.includes('int_secret'), 'the link is a password'); return { status: res.status, body: JSON.parse(text) }; };
+  try {
+    app.db.prepare("INSERT INTO accounts(id, platform, name, created_at, config, state) VALUES (1, 'manual', 'Mine', 1, '{}', '{}')").run();
+    app.db.prepare("INSERT INTO games(id, title, norm_title, status, beaten_on, created_at, updated_at) VALUES (1, 'Example Quest', 'example quest', 'beaten', '2025-05-02', 1, 1)").run();
+    app.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (1, 1, 'manual', 'x', 'Example Quest', 60, 1)").run();
+    app.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (1, 77, 'title', 1)").run();
+    assert.equal((await call('GET', '')).body.find((t) => t.id === 'ryot').configured, false);
+    assert.equal((await call('POST', '/ryot/test', { config: { url: 'https://ryot.test/' } })).status, 400);
+    assert.equal((await call('POST', '/ryot/test', { config: { url: LINK } })).body.ok, true);
+    assert.equal((await call('GET', '')).body.find((t) => t.id === 'ryot').configured, false, 'a test saves nothing');
+    assert.deepEqual(got.pop(), { metadata: [] });
+    const st = (await call('PUT', '/ryot', { config: { url: LINK } })).body;
+    assert.deepEqual([st.on, st.pending, st.where, st.fields[0].value, st.fields[0].set], [false, 1, 'ryot.test', '', true]);
+    for (const [res, say] of [[new Response('', { status: 302, headers: { location: 'https://x.test' } }), /somewhere else/], [new Response('<html>', { headers: { 'content-type': 'text/html' } }), /web page/], [new Response('', { status: 500 }), /500/]]) {
+      answer = () => res; const bad = await call('POST', '/ryot/send'); assert.equal(bad.status, 502); assert.match(bad.body.error, say);
+    }
+    answer = () => new Response('', { status: 202 }); got.length = 0;
+    assert.equal((await call('POST', '/ryot/send')).body.last.sent, 1);
+    assert.deepEqual(got[0], { metadata: [] }, 'asked for an answer before a game that may go once');
+    assert.equal(got[1].metadata[0].identifier, '77');
+    await call('POST', '/ryot/send?all=true'); assert.equal(got.length, 2);
+    assert.equal((await call('PUT', '/nowhere', {})).status, 404);
+    assert.equal((await call('DELETE', '/ryot')).body.configured, false);
+  } finally { globalThis.fetch = prev; close(); }
+});
+
+test('Home Assistant: what is on now, without hidden games, and again while it lasts', async () => {
+  const { db, add, settings } = library(); const now = Date.now(); const HA = 'http://ha.test:8123/api/webhook/abc';
+  const id = add('Example Quest', { minutes: 120 }); add('Private', { hidden: 1 });
+  const account = db.prepare('SELECT id FROM accounts').get().id;
+  const sync = new SyncService({ db, settings, log: quiet }); const a = sync.account(account);
+  const got = []; let answer = { vestigo: true };
+  const r = new Reporting({ db, settings, targets: [homeassistant], playing: () => sync.nowPlaying(), fetch: async (url, o) => { assert.equal(url, HA); got.push(JSON.parse(o.body)); return Response.json(answer); } });
+  sync.onPresence = () => r.presence();
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 5)); };
+  assert.throws(() => r.configure('homeassistant', { config: { url: 'http://ha.test:8123' } }), /api.webhook/);
+  answer = null; await assert.rejects(r.test('homeassistant', { url: HA }), /not the Vestigo integration/);
+  answer = { vestigo: true }; await r.test('homeassistant', { url: HA });
+  assert.equal(got.pop().test, true); got.length = 0;
+  r.configure('homeassistant', { config: { url: HA }, on: true });
+  await r.tick(); await r.tick();
+  assert.equal(got.length, 1, 'the same state goes once');
+  assert.deepEqual(got[0].playing, []); assert.equal(got[0].total_minutes, 180);
+  sync.applyPresence(a, [{ extId: `x${id}`, title: 'Example Quest' }, { extId: `x${id + 1}`, title: 'Private' }]); await settle();
+  assert.deepEqual(got.at(-1).playing.map((p) => p.title), ['Example Quest']);
+  assert.ok(!JSON.stringify(got).includes('Private'));
+  const n = got.length; sync.applyPresence(a, [{ extId: `x${id}`, title: 'Example Quest' }]); await settle();
+  assert.ok(got.length <= n + 1, 'a poll that finds the same says nothing new');
+  assert.notEqual(homeassistant.rows({ db, playing: () => sync.nowPlaying(), now }).rows[0].sig, homeassistant.rows({ db, playing: () => sync.nowPlaying(), now: now + 11 * 60_000 }).rows[0].sig, 'repeated while it lasts');
+  sync.applyPresence(a, []); await settle();
+  assert.deepEqual(got.at(-1).playing, []);
+  assert.deepEqual(snapshot(openDb(':memory:')).last_played, null, 'an empty library');
+});
+
+test('Ryot: a finished game whose answer is lost is never added twice', async () => {
+  const { db, add, settings } = library();
+  add('Done', { status: 'beaten', igdb: 7, beaten_on: '2025-03-09' });
+  const there = { seen: 0, listed: 0 }; let fault = null;
+  const fetch = async (_url, { body }) => {
+    const { metadata } = JSON.parse(body);
+    const f = metadata.length || fault === 'off' ? fault : null;
+    if (f === 'off') throw new TypeError('fetch failed');
+    if (f === 'refused') return new Response('no', { status: 400 });
+    for (const m of metadata) { there.seen += m.seen_history.length; there.listed += m.collections.filter((c) => c.collection_name === 'Completed').length; }
+    if (f === 'lost') throw new TypeError('fetch failed');
+    return f === 'gateway' ? new Response('', { status: 502 }) : Response.json('ok');
+  };
+  const r = new Reporting({ db, settings, targets: [ryot], fetch });
+  const again = () => { r.remove('ryot'); r.configure('ryot', { config: { url: LINK }, on: true }); Object.assign(there, { seen: 0, listed: 0 }); };
+  for (const [how, sent] of [['off', { seen: 1, listed: 0 }], ['refused', { seen: 1, listed: 0 }], ['lost', { seen: 1, listed: 1 }], ['gateway', { seen: 1, listed: 1 }]]) {
+    again();
+    fault = how; await assert.rejects(r.send('ryot'));
+    fault = null; await r.send('ryot'); await r.send('ryot', { all: true });
+    assert.equal(there.seen, sent.seen, `${how}: added once`);
+    assert.equal(there.listed > 0, sent.listed > 0, how);
+  }
+});

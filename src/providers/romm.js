@@ -27,10 +27,14 @@ export function rommTime(v) {
 // RomM's platform slugs, where Vestigo's own name for the console is not the same word
 const SLUGS = { __proto__: null, dc: 'dreamcast', win: 'pc', dos: 'pc', linux: 'pc', browser: 'pc', sfam: 'snes', famicom: 'nes', fds: 'nes', xbox: 'xbox_og', xboxcloudgaming: 'xbox', 'new-nintendo-3ds': '3ds', 'switch-2': 'switch2', sega32: 'genesis', segacd: 'genesis' };
 /** The console a ROM is for, as Vestigo names it; one it does not know keeps RomM's name. */
+export const rommKey = (slug) => SLUGS[slug] ?? playedOn(slug).platform;
 export function rommConsole(slug, name) {
-  const key = SLUGS[slug] ?? playedOn(slug).platform;
+  const key = rommKey(slug);
   return slug && Object.hasOwn(PLAYED_ON, key) && key !== 'other' ? PLAYED_ON[key] : text(name, 60) ?? text(slug, 60);
 }
+
+/** How a session Vestigo reported to RomM (src/reporting/romm.js) is known when RomM lists it: its ROM and its start, to the second. */
+export const rommEcho = (rom, start) => `${rom}@${Math.floor(start / 1000)}`;
 
 const cover = (v) => { const u = String(v ?? '').replace(/^\/\//, 'https://'); return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null; };
 const metaOf = (e) => { try { return JSON.parse(e?.meta || '{}') || {}; } catch { return {}; } };
@@ -111,6 +115,8 @@ export const romm = {
         throw err;
       }
       if (!Array.isArray(list)) throw new ProviderError('RomM returned no list of play sessions. Your saved games are unchanged. Try syncing again later.');
+      // (looked up after each answer: a report can go out while this one is on its way)
+      const sent = ctx.reported?.('romm') ?? new Set();
       let news = 0;
       for (const s of list) {
         if (seen.has(s?.id)) continue; // (one saved during the read moves the others down a place)
@@ -118,7 +124,7 @@ export const romm = {
         // (a session whose file was removed from the server names no game any more)
         if (!Number.isSafeInteger(s?.rom_id)) continue;
         const one = exactSession({ id: s.id, start: rommTime(s.start_time), end: rommTime(s.end_time), ms: Number(s.duration_ms) }, now);
-        if (!one) continue;
+        if (!one || sent.has(rommEcho(s.rom_id, one.start))) continue; // (ours, coming back)
         if (!byRom.has(s.rom_id)) byRom.set(s.rom_id, []);
         byRom.get(s.rom_id).push(one);
       }

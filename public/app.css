@@ -2011,6 +2011,11 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 .yt-acct > summary:active { transform: scale(.99); transition: transform 100ms ease-out; }
 .yt-acct[open] > summary .btn { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .yt-acct > summary:active { transform: none; } }
+/* Settings › Report to other apps: the services one under another */
+.rep + .rep { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
+.rep h3 { margin: 0; font-size: 1rem; }
+.yt-acct > summary .chev { transition: transform 150ms ease-out; }
+.yt-acct[open] > summary .chev { transform: rotate(90deg); }
 
 /* ---------- fixing data: "Fix this game", the fix sheet (pages/fix.js) and Recent fixes ---------- */
 .fix-card { border-style: solid; background: var(--panel); }
