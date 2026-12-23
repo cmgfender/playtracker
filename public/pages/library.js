@@ -45,7 +45,7 @@ export async function library(view, stale) {
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
-      <div class="row wrap"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select">${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
+      <div class="row wrap"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" autocorrect="off" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
@@ -151,12 +151,13 @@ export async function library(view, stale) {
     $('#lib-bulk').hidden = !on;
     $('#lib-shelves').hidden = on;
     $('#fab-add').hidden = on;
-    $('#lib-select').hidden = on;
+    $('#lib-select').hidden = on || !platforms.games;
     box.classList.toggle('selecting', on);
     tiles().forEach(mark);
     drawBulk();
     (on ? $('#lib-bulk-all') : $('#lib-select')).focus({ preventScroll: true });
   };
+  $('#lib-select').hidden = !platforms.games; // (nothing to select in an empty library)
   $('#lib-select').addEventListener('click', () => setSelecting(true));
   $('#lib-bulk-x').addEventListener('click', () => setSelecting(false));
   // (before the page's own link handler: while selecting, a game is picked, not opened)
