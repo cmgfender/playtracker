@@ -271,6 +271,68 @@ function seriesOf(db, now) {
   return { names, notAGame };
 }
 
+/** Marks of `kind` passed when a running total goes from `before` to `after`. */
+// (estimated history comes in fractions of minutes: 6,000 of them can add up to 99.999... hours)
+// (asked several times a row, and almost always crossing nothing: the marks rise, so the first one
+// `after` falls short of ends the look, and no list is made for none)
+const crossed = (kind, before, after) => {
+  const ms = MARKS[kind];
+  let out = NONE;
+  for (let i = 0; i < ms.length; i++) {
+    const m = ms[i] - 1e-6;
+    if (after < m) break;
+    if (before < m) { if (out === NONE) out = []; out.push(ms[i]); }
+  }
+  return out;
+};
+
+/** Each game's first unlock at a known time: Map game id -> when. */
+const firstUnlocks = (db) => unlockMemo(db, 'unlock-firsts', () => {
+  const unlocks = unlockList(db); const out = new Map();
+  for (let i = 0; i < unlocks.length; i++) if (!out.has(unlocks.game[i])) out.set(unlocks.game[i], unlocks.t[i]);
+  return out;
+});
+
+/**
+ * What the unlocks up to `now` add up to, one by one in the order they came: { unlocked, rare, ultra, score,
+ * games: Set of game ids, marks: [{ kind, value, day, id, game_id, rarity, first? }] (each mark reached, by
+ * which one), ahead: those dated after now }. Gone through once a change of the unlocks, not once a day
+ * of play (and again when one dated ahead has come).
+ */
+function countUnlocks(db, now) {
+  const list = unlockList(db);
+  let end = list.length;
+  while (end > 0 && list.t[end - 1] > now) end--;
+  return unlockMemo(db, `unlock-marks:${end}`, () => {
+    const marks = []; const games = new Set();
+    let unlocked = 0; let rare = 0; let ultra = 0; let score = 0; let perDay = 0; let day = null; let bestDay = 0;
+    let block = -1; let next = MARKS.gamerscore[0] - 1e-6;
+    for (let k = 0; k < end; k++) {
+      const t = list.t[k];
+      if (!realTime(t)) continue;
+      const reach = (kind, value, extra) => marks.push({ kind, value, day, id: list.id[k], game_id: list.game[k], rarity: list.rarity[k], ...extra });
+      // (by quarter hour, as every zone's midnight falls on one)
+      const b = Math.floor(t / 900_000);
+      if (b !== block) { block = b; const d = dayKey(t); if (d !== day) { day = d; perDay = 0; } }
+      unlocked++;
+      if (MARKS.achievements.includes(unlocked)) reach('achievements', unlocked);
+      if (!games.has(list.game[k])) { games.add(list.game[k]); if (MARKS.ach_games.includes(games.size)) reach('ach_games', games.size); }
+      // (NaN when unknown: neither)
+      if (list.rarity[k] <= RARE_PERCENT) { rare++; if (MARKS.rare.includes(rare)) reach('rare', rare); }
+      if (list.rarity[k] <= ULTRA_PERCENT) { ultra++; if (MARKS.ultra_rare.includes(ultra)) reach('ultra_rare', ultra, { first: ultra === 1 }); }
+      const points = list.points[k];
+      if (points) {
+        if (score + points >= next) { for (const m of crossed('gamerscore', score, score + points)) reach('gamerscore', m); next = (nextMark(MARKS.gamerscore, score + points) ?? Infinity) - 1e-6; }
+        score += points;
+      }
+      if (++perDay > bestDay) { const m = topMark('ach_day', bestDay, perDay); if (m && perDay === m) reach('ach_day', m); bestDay = perDay; }
+    }
+    const ahead = [];
+    for (let k = end; k < list.length; k++) ahead.push({ game_id: list.game[k], rarity: Number.isNaN(list.rarity[k]) ? null : list.rarity[k], points: list.points[k] });
+    return { unlocked, rare, ultra, score, games, marks, ahead };
+  });
+}
+
 function career(db, now, today, { names: series, notAGame }, marked) {
   {
     // (a big library asks for the day of the same moments hundreds of thousands of times: each answer is
@@ -298,20 +360,6 @@ function career(db, now, today, { names: series, notAGame }, marked) {
         text: TEXT[kind](target, ['games', 'platforms', 'genres', 'series', 'achievements', 'completions', 'platinums', 'release_decades', 'decades', 'retro', 'day_one'].includes(kind) ? null : subject),
         target, grade: gradeOf(kind, target), current: Math.round(current * 10) / 10, percent: Math.min(99, Math.floor((current / target) * 100)), ...(subject ? { subject } : {}), ...extra,
       });
-    };
-    /** Marks of `kind` passed when a running total goes from `before` to `after`. */
-    // (estimated history comes in fractions of minutes: 6,000 of them can add up to 99.999... hours)
-    // (asked several times a row, and almost always crossing nothing: the marks rise, so the first one
-    // `after` falls short of ends the look, and no list is made for none)
-    const crossed = (kind, before, after) => {
-      const ms = MARKS[kind];
-      let out = NONE;
-      for (let i = 0; i < ms.length; i++) {
-        const m = ms[i] - 1e-6;
-        if (after < m) break;
-        if (before < m) { if (out === NONE) out = []; out.push(ms[i]); }
-      }
-      return out;
     };
     const titles = new Map(db.prepare('SELECT id, title FROM games').all().map((g) => [g.id, g.title]));
     const gameRef = (id) => ({ game_id: id, title: titles.get(id) });
@@ -342,14 +390,7 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     const firstAt = (id, t, w) => { const cur = first.get(id); if (!cur || t < cur.t || (t === cur.t && PREC_RANK[w.precision] < PREC_RANK[cur.precision])) first.set(id, { t, ...w }); };
     const begun = new Uint8Array(rows.games.length);
     for (let i = 0; i < rows.length; i++) if (!begun[rows.game[i]]) { begun[rows.game[i]] = 1; firstAt(rows.games[rows.game[i]], pd(rows.days[rows.day[i]]), when(i)); }
-    const unlocks = unlockList(db);
-    const opened = new Set(); // (a game's first in the list is its earliest)
-    for (let i = 0; i < unlocks.length; i++) {
-      const id = unlocks.game[i]; const t = unlocks.t[i];
-      if (opened.has(id)) continue;
-      opened.add(id);
-      if (titles.has(id) && realTime(t) && t <= now) firstAt(id, t, at(dayKey(t), 'day', 'unlock'));
-    }
+    for (const [id, t] of firstUnlocks(db)) if (titles.has(id) && realTime(t) && t <= now) firstAt(id, t, at(dayKey(t), 'day', 'unlock'));
     for (const p of db.prepare('SELECT game_id, MIN(first_played_at) t FROM entries WHERE excluded = 0 AND first_played_at IS NOT NULL GROUP BY game_id').all()) {
       if (titles.has(p.game_id) && realTime(p.t) && p.t <= now) firstAt(p.game_id, p.t, at(dayKey(p.t), 'day', 'platform'));
     }
@@ -464,21 +505,23 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     // (each game's groups looked up once, not once a day of play)
     const groupsOf = rows.games.map((id) => ['genre', 'series'].flatMap((k) => (of[k].get(id) || NONE).map((name) => ({ k, name, s: groups[k].get(name) }))).filter((x) => x.s));
     for (const k of ['genre', 'series']) for (const s of groups[k].values()) s.t = meter(`${k}_hours`);
+    for (const s of groups.series.values()) s.longer = s.first.t + MARKS.series_years[0] * YEAR; // when it has lasted to its next mark
+    on = -1; let day = ''; let noon = 0;
     for (let i = 0; i < rows.length; i++) {
       const mine = groupsOf[rows.game[i]];
       if (!mine.length) continue;
-      const day = rows.days[rows.day[i]];
+      if (rows.day[i] !== on) { on = rows.day[i]; day = rows.days[on]; noon = pd(day); }
       for (const { k, name, s } of mine) {
         for (const h of pass(s.t, rows.m[i])) hit(`${k}_hours`, h, when(i), name);
-        s.minutes = s.t.m; s.last = later(s.last, day);
-        if (k === 'series') {
-          // years of a series: from its first play to this one
-          const years = (pd(day) - s.first.t) / YEAR;
-          const m = topMark('series_years', s.years || 0, years);
-          if (m) { hit('series_years', m, when(i), name); s.years = m; }
-        }
+        s.on = on;
+        if (k !== 'series' || noon < s.longer) continue;
+        // years of a series: from its first play to this one
+        const m = topMark('series_years', s.years || 0, (noon - s.first.t) / YEAR);
+        if (m) { hit('series_years', m, when(i), name); s.years = m; }
+        s.longer = s.first.t + (nextMark(MARKS.series_years, (noon - s.first.t) / YEAR) ?? Infinity) * YEAR;
       }
     }
+    for (const k of ['genre', 'series']) for (const s of groups[k].values()) if (s.on !== undefined) { s.minutes = s.t.m; s.last = later(s.last, rows.days[s.on]); }
     ahead('genres', groups.genre.size);
     ahead('series', groups.series.size);
 
@@ -493,24 +536,13 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     }
 
     // ---- achievements, in the order they were unlocked
-    let rare = 0; let ultra = 0; let score = 0; let perDay = 0; let dayOf = null; let bestDay = 0;
-    const achGames = new Set();
+    const { unlocked, rare, ultra, score, games: achGames, marks: unlockMarks, ahead: unlocksToCome } = countUnlocks(db, now);
     const nameOf = (id) => db.prepare('SELECT name FROM achievements WHERE id = ?').get(id).name; // (two of them are named)
-    let unlocked = 0;
-    const unlocksToCome = []; // unlocks dated after now
-    for (let k = 0; k < unlocks.length; k++) {
-      const u = { t: unlocks.t[k], id: unlocks.id[k], game_id: unlocks.game[k], rarity: Number.isNaN(unlocks.rarity[k]) ? null : unlocks.rarity[k], points: unlocks.points[k] };
-      if (u.t > now) unlocksToCome.push(u);
-      if (!(realTime(u.t) && u.t <= now && titles.has(u.game_id))) continue;
-      const i = unlocked++;
-      const w = at(dk(u.t), 'day', 'unlock');
-      if (MARKS.achievements.includes(i + 1)) hit('achievements', i + 1, w, i === 0 ? `${nameOf(u.id) || 'an achievement'} in ${titles.get(u.game_id)}` : null, i === 0 ? gameRef(u.game_id) : {});
-      if (!achGames.has(u.game_id)) { achGames.add(u.game_id); if (MARKS.ach_games.includes(achGames.size)) hit('ach_games', achGames.size, w); }
-      if (u.rarity != null && u.rarity <= RARE_PERCENT) { rare++; if (MARKS.rare.includes(rare)) hit('rare', rare, w); }
-      if (u.rarity != null && u.rarity <= ULTRA_PERCENT) { ultra++; if (MARKS.ultra_rare.includes(ultra)) hit('ultra_rare', ultra, w, null, ultra === 1 ? { detail: `${nameOf(u.id)} in ${titles.get(u.game_id)} (${u.rarity}%)`, ...gameRef(u.game_id) } : {}); }
-      if (u.points) { for (const m of crossed('gamerscore', score, score + u.points)) hit('gamerscore', m, w); score += u.points; }
-      perDay = w.day === dayOf ? perDay + 1 : 1; dayOf = w.day;
-      if (perDay > bestDay) { const m = topMark('ach_day', bestDay, perDay); if (m && perDay === m) hit('ach_day', m, w); bestDay = perDay; }
+    for (const u of unlockMarks) {
+      const w = at(u.day, 'day', 'unlock');
+      if (u.kind === 'achievements' && u.value === 1) hit(u.kind, 1, w, `${nameOf(u.id) || 'an achievement'} in ${titles.get(u.game_id)}`, gameRef(u.game_id));
+      else if (u.kind === 'ultra_rare' && u.first) hit(u.kind, u.value, w, null, { detail: `${nameOf(u.id)} in ${titles.get(u.game_id)} (${u.rarity}%)`, ...gameRef(u.game_id) });
+      else hit(u.kind, u.value, w);
     }
     // unlocks with no time (an Xbox 360 played offline, a Steam game from before unlock times): they
     // count toward what is ahead, as the platform's own totals count them, and mark no day
@@ -618,9 +650,10 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     // without play lately; this year's must fall in the year)
     const since = dayKey(parseDay(today) - 29 * DAY);
     const paceAll = { m: 0 }; const paceGame = new Map(); const pacePlat = new Map();
-    for (let i = 0; i < rows.length; i++) {
-      const day = rows.days[rows.day[i]];
-      if (day < since || day > today || rows.basis[i] !== 0) continue;
+    let recentFrom = rows.length; // (they are in order: the last days are at the end)
+    while (recentFrom > 0 && rows.days[rows.day[recentFrom - 1]] >= since) recentFrom--;
+    for (let i = recentFrom; i < rows.length; i++) {
+      if (rows.days[rows.day[i]] > today || rows.basis[i] !== 0) continue;
       const id = rows.games[rows.game[i]]; const m = rows.m[i];
       paceAll.m += m;
       paceGame.set(id, (paceGame.get(id) || 0) + m);
