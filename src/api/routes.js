@@ -80,8 +80,9 @@ function context(app) {
   // step as part of the fix itself: a copy left out, moved, split off or merged takes its estimate
   // along at once, the preview counts it, and Undo puts it back. (Left to the next sync, a copy you
   // had stopped counting kept its assumed hours in every total until then.) True when it changed any.
-  const assumeInStep = () => {
-    try { const n = reconcileAssumed(db, settings, { log: app.log }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
+  // `game`: only one game's, when just its status or dates changed.
+  const assumeInStep = (game = null) => {
+    try { const n = reconcileAssumed(db, settings, { log: app.log, game }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
   };
   /** Run a fix: a preview with dry_run, else made and kept. shape(result, change) is the answer. */
   const fix = (c, spec, fn, shape = (res, change) => (res && typeof res === 'object' && !Array.isArray(res) ? { ...res, change } : { ok: true, result: res, change })) => {
