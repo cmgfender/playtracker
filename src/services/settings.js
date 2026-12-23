@@ -129,6 +129,7 @@ export class Settings {
     delete s.yamtrack_salt;
     delete s.reporting; // sign-ins of other services: GET /reporting says what may be said
     delete s.reporting_last;
+    delete s.reporting_library; // names this library in what it sends (reporting/library.js)
     delete s.igdb_token;
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;
