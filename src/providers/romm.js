@@ -1,5 +1,6 @@
 import { ProviderError, spacer } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
+import { serverUser } from './serveruser.js';
 import { exactSession } from '../services/sync/exact.js';
 import { PLAYED_ON, playedOn } from '../services/playedon.js';
 import { text } from '../services/achievements.js';
@@ -133,8 +134,8 @@ export const romm = {
     if (!Number.isSafeInteger(me?.id)) throw new ProviderError('RomM did not say whose token this is. Create a new one in RomM and paste it here.', { auth: true, field: 'token' });
     // A server set up again starts its ids over: its rom 12 is not the old rom 12. Its games are
     // copies of their own then, beside the ones already read.
-    const who = `${me.id}:${rommTime(me.created_at) ?? ''}`;
-    if (state.romm_user && state.romm_user !== who) state.epoch = (state.epoch || 0) + 1;
+    const { who, fresh } = serverUser(state.romm_user, me.id, rommTime(me.created_at));
+    if (fresh) state.epoch = (state.epoch || 0) + 1;
     Object.assign(state, { romm_user: who, user_id: me.id, persona: text(me.username, 80) });
     const ext = (rom) => (state.epoch ? `${state.epoch}-${rom}` : String(rom));
 

@@ -66,6 +66,10 @@ test('totals become history first, then sessions; every sign-in is ended', async
     const play = db.prepare("SELECT * FROM sessions WHERE kind = 'play'").all();
     assert.deepEqual(play.map((p) => [p.minutes, Math.round((now - p.ended_at) / MIN)]), [[90, 60]]);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM entries WHERE missing_since IS NOT NULL').get().n, 0, 'a game removed from the server keeps its play');
+    // an answer without a readable date is no new server
+    const born = s.born;
+    for (const b of [null, born]) { s.born = b; await svc.sync(id); }
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM entries').get().n, 601);
     // set up again: game 1 is another game
     s.born = '2026-06-01T00:00:00.000Z'; s.rows = [s.game(1, 'Example Puzzle', 30, now - HOUR)];
     await svc.sync(id);
