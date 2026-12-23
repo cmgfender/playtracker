@@ -1,7 +1,7 @@
 // Reporting to NeoDB, against a stand-in written from its source.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { library } from './reporting-library.mjs';
+import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { neodb } from '../src/reporting/neodb.js';
 
@@ -54,4 +54,19 @@ test('a game NeoDB is still looking up waits, and is not asked for again at once
   s.known.set('https://www.igdb.com/games/obscure', uuid(3)); t.mock.timers.tick(61_000);
   assert.equal((await r.send('neodb')).sent, 1);
   assert.equal(s.marks.get(uuid(3)).shelf_type, 'progress');
+});
+
+test('whatever NeoDB answers, your comment stays and a later send puts it right', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await damaged(async (spoil, what) => {
+    const s = site(); const { db, add, settings } = library(); add('Hades', { status: 'beaten', rating: 9, igdb: 5 }); add('Celeste', { igdb: 6 });
+    s.known.set('https://www.igdb.com/games/hades', uuid(1)); s.known.set('https://www.igdb.com/games/celeste', uuid(2));
+    const mine = { shelf_type: 'progress', visibility: 0, comment_text: 'So good', tags: ['roguelike'], rating_grade: 7, created_time: '2025-01-01T00:00:00Z' }; s.marks.set(uuid(1), mine);
+    const r = new Reporting({ db, settings, fetch: spoil(s.fetch), targets: [neodb] }); connect(r);
+    await r.send('neodb').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    t.mock.timers.tick(25 * 3_600_000); r.fetch = s.fetch; await r.send('neodb');
+    const { comment_text: words, tags, visibility, shelf_type: shelf } = s.marks.get(uuid(1));
+    assert.deepEqual([words, tags, visibility, shelf], ['So good', ['roguelike'], 0, 'complete'], what);
+    assert.equal(s.marks.get(uuid(2)).visibility, 2, what);
+  });
 });
