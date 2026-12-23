@@ -1998,6 +1998,19 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 .dash-foot .btn { color: var(--muted); }
 /* the game page on a phone: the cover lines up with the title, not with the bottom of a tall column */
 @media (max-width: 600px) { .hero > .in { align-items: flex-start; } }
+/* ...with its name and standing beside it, and its hours, badges and bar across the card below: in the narrow
+   column they stacked one per line and left an empty strip under the cover */
+@media (max-width: 600px) {
+  .hero > .in { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px 14px; }
+  .hero > .in > .grow { display: contents; }
+  .hero .cover { width: 112px; }
+  .hero-id { min-width: 0; align-self: center; }
+  .hero-id .verdict { margin-bottom: 0; }
+  .hero-figs { grid-column: 1 / -1; min-width: 0; }
+  .hero-life { margin-top: 0; }
+  .hero .big { font-size: 2.125rem; line-height: 1.1; }
+  .hero-split { max-width: none; }
+}
 /* records fill their rows: a lone last card grows across instead of leaving a hole beside it */
 .tc-recs { display: flex; flex-wrap: wrap; }
 .tc-recs > .tc-rec { flex: 1 1 150px; }
@@ -2055,7 +2068,7 @@ html.big-type .main { overflow-x: clip; }
 /* the library's search takes a line of its own; a game's cover stands above its title */
 html.big-type .lib-row1 { flex-wrap: wrap; }
 html.big-type .lib-row1 .search { flex: 1 1 100%; }
-html.big-type .hero > .in { flex-direction: column; align-items: flex-start; }
+html.big-type .hero > .in { display: flex; flex-direction: column; align-items: flex-start; }
 /* a heading or a count beside other things may shrink to the column, so a word too long for it breaks
    (Achievements, Duplicates, a studio's name) and "198h" or "92 of 167" goes to the next line */
 html.big-type :is(.page-h, .page-h > div, .row, .card-h, .ins-sh, .lg-h, .sg-why li, .sg-body, .sg-main, .sg-info, .fr-body) > * { min-width: 0; }
@@ -2446,8 +2459,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
   .sess .sub .badge { flex: none; max-width: 100%; text-overflow: ellipsis; }
 }
 @container (max-width: 15em) {
-  .hero > .in { flex-wrap: wrap; }
-  .hero > .in > .grow { flex-basis: 100%; }
+  .hero > .in { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- Your progress: started, beaten, completed (100%), dropped (pages/statusdates.js) ---------- */

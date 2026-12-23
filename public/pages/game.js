@@ -385,11 +385,14 @@ export async function game(view, id, stale) {
       <div class="in">
         ${cover(g)}
         <div class="grow">
+          <div class="hero-id">
           <div class="row wrap" style="margin-bottom:8px">${g.manual_system ? `<span class="plat">${esc(g.manual_system)}</span>` : g.platforms.map(platTag).join('')}</div>
           <h1>${esc(g.title)}</h1>
           ${!relLine && releaseHint(g) ? `<div class="hero-rel small">${esc(releaseHint(g))}</div>` : ''}
           ${relLine ? `<div class="hero-rel small" id="g-release">${relLine}</div>` : ''}
           ${addedOnly && (keptPlaying || unknownHours) ? '' : (() => { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); return v ? `<p class="verdict" id="g-verdict">${v}</p>` : ''; })()}
+          </div>
+          <div class="hero-figs">
           <div class="hero-life">${unknownHours ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { precise:true })}</span><span class="muted">${g.entries.length > 1 ? 'total' : 'lifetime'}</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
           <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? 'Played in '+recalled : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${!s.total_minutes && excludedTime ? exactPlaytime(excludedTime) + ' excluded from totals' : addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked sessions yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'no play recorded'}</div>
@@ -397,8 +400,9 @@ export async function game(view, id, stale) {
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
           ${s.total_minutes ? `<div class="hero-split">
             <div class="split-bar">${parts.map(([m, , st, cls]) => `<i ${st ? `style="width:${pct(m)}%;${st}"` : `class="${cls === 'hatch' ? 'hatch-bg' : cls}" style="width:${pct(m)}%"`}></i>`).join('')}</div>
-            <div class="legend">${parts.length > 1 ? `<span><b>${fmtMin(s.total_minutes, { precise:true })}</b> =</span>` : ''}${parts.map(([m, l, st, cls], i) => `<span>${i ? '+ ' : ''}<i class="dot${st ? '' : cls === 'hatch' ? ' hatch-dot' : ` ${cls}`}" ${st ? `style="${st}"` : ''}></i>${fmtMin(m, { precise:true })} ${l}</span>`).join('')}</div>
+            <div class="legend">${parts.map(([m, l, st, cls]) => `<span><i class="dot${st ? '' : cls === 'hatch' ? ' hatch-dot' : ` ${cls}`}" ${st ? `style="${st}"` : ''}></i><b>${fmtMin(m, { precise:true })}</b> ${l}</span>`).join('')}</div>
           </div>` : ''}
+          </div>
         </div>
       </div>
       <div class="hero-act">
