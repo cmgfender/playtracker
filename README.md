@@ -510,7 +510,7 @@ Not able to give? A GitHub star, a bug report or telling a friend helps too.
 
 ## How Vestigo is made (AI disclosure)
 
-Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer, who decides what ships. Commits made with an assistant say so in their `Co-Authored-By` line.
+Vestigo is written with the help of AI coding assistants (Anthropic's Claude), directed and reviewed by its maintainer, who decides what ships.
 
 Nothing reaches the published image without passing the checks:
 
