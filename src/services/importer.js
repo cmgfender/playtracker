@@ -262,9 +262,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     setConsole: db.prepare("UPDATE entries SET meta=json_set(COALESCE(NULLIF(meta,''),'{}'),'$.played_on',?) WHERE id=?"),
     findEntry: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id = ?'),
     linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
-    importedById: db.prepare(`SELECT * FROM entries WHERE account_id IS NULL AND platform = ? AND ext_id LIKE 'import:%'
-      AND json_extract(hist, '$.source.id') = ? AND json_extract(hist, '$.source.account') = ? ORDER BY id`),
-    findImported: db.prepare('SELECT * FROM entries WHERE account_id IS NULL AND ext_id = ? ORDER BY id'),
+    sourced: db.prepare(`SELECT id, platform, json_extract(hist, '$.source.id') source, json_extract(hist, '$.source.account') account
+      FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' AND json_extract(hist, '$.source.id') IS NOT NULL ORDER BY id`),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
     getEntry: db.prepare('SELECT * FROM entries WHERE id = ?'),
@@ -313,6 +312,19 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
   };
   const indexed = () => { if (!index) build(); return index; };
+  // Imported copies by the platform's title id and the account they came with, and the platforms that hold
+  // a copy of no account: read once, then kept up with what this file adds. Asked of the table for every
+  // row, each read every imported copy: twice the file took four times as long.
+  let bySource = null;
+  const sourceKey = (platform, id, account) => JSON.stringify([platform, id, account]);
+  const addSource = (platform, id, account, entryId) => { const k = sourceKey(platform, id, account); if (!bySource.has(k)) bySource.set(k, []); bySource.get(k).push(entryId); };
+  const importedById = (platform, id, account) => {
+    if (!bySource) { bySource = new Map(); for (const e of st.sourced.all()) addSource(e.platform, e.source, e.account, e.id); }
+    return (bySource.get(sourceKey(platform, id, account)) || []).map((entryId) => st.getEntry.get(entryId)).filter(Boolean);
+  };
+  const localPlatforms = new Set(db.prepare('SELECT DISTINCT platform FROM entries WHERE account_id IS NULL').all().map((e) => e.platform));
+  const importedInFamily = (platform, extId) => [...localPlatforms].filter((p) => familyOf(p) === familyOf(platform))
+    .map((p) => st.findEntry.get(p, extId)).filter(Boolean).sort((a, b) => a.id - b.id);
   // Vestigo's own export names each synced copy by its platform's title id, and the account by a
   // fingerprint of its player id: the same copy is recognised whatever the account is called here
   // and however many copies share a title.
@@ -758,7 +770,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
-        : st.findImported.all(extId).find((e) => familyOf(e.platform) === familyOf(platform) && (!usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded)))) ?? null);
+        : importedInFamily(platform, extId).find((e) => !usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded))) ?? null);
       // The title id settles which copy this is. On Xbox an id that is not here is another build of
       // the game with minutes of its own, never the build that happens to share its title.
       // (two accounts with one name can hold the same title: each row takes the next one)
@@ -769,8 +781,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       else if (titleId) {
         const sourceId = (e) => JSON.parse(e?.hist || '{}').source?.id;
         if (entry && ![undefined, titleId].includes(sourceId(entry))) entry = null;
-        if (sourceId(entry) !== titleId) entry = st.importedById.all(platform, titleId, accName).find((e) => !usedHere.has(e.id)) ?? entry;
-        if (!entry && st.findEntry.get(platform, extId)) extId = `import:${accName} (${titleId}):${norm}`;
+        if (sourceId(entry) !== titleId) entry = importedById(platform, titleId, accName).find((e) => !usedHere.has(e.id)) ?? entry;
+        if (!entry && st.findEntry.get(platform, extId)) {
+          // (named by its title id then; a file that lists that id once more means the same copy, as it
+          // does for a copy with the plain name - it was added a second time and the import failed)
+          extId = `import:${acc} (${titleId}):${norm}`;
+          entry = st.findEntry.get(platform, extId) ?? null;
+        }
       }
       // Two manually added games both say "manual". Resolve the actual
       // console before considering the title index or a file's copy number.
@@ -890,10 +907,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry) { usedHere.add(entry.id); reviewCorrection(entry); }
       if (!entry) {
         const r = st.insEntry.run(gameId, platform, extId, title, lastPlayed, now, now);
+        localPlatforms.add(platform);
         if (label) st.setConsole.run(label,r.lastInsertRowid);
         if (separate || hasReading || titleId) {
           const history = { ...(titleId && !separate ? { source: { id: titleId, account: accName } } : {}), ...(separate ? { separate_play: true } : {}), ...(hasReading && reported !== reading ? { library_adjustment: reported - reading } : {}) };
           st.setHist.run(JSON.stringify(history), r.lastInsertRowid);
+          if (history.source && bySource) addSource(platform, titleId, accName, Number(r.lastInsertRowid));
         }
         entry = st.getEntry.get(r.lastInsertRowid);
         usedHere.add(entry.id);

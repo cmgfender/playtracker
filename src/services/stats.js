@@ -40,6 +40,20 @@ export function nextDay(t) {
   return d.getTime();
 }
 
+/**
+ * The local days of one piece of work (a sync, an import, a rebuild), each worked out once: the same few
+ * thousand days are asked for by every game of a library. `next` and `name` take the start of a day. Made
+ * for that work and dropped with it, never kept: the time zone can change while the app runs.
+ */
+export function dayCalendar() {
+  const nexts = new Map(); const names = new Map();
+  return {
+    next(d) { let n = nexts.get(d); if (n === undefined) nexts.set(d, n = nextDay(d)); return n; },
+    name(d) { let k = names.get(d); if (k === undefined) names.set(d, k = dayKey(d)); return k; },
+  };
+}
+const NO_CALENDAR = { next: nextDay, name: dayKey };
+
 export function sessionInterval(s) {
   if (s.started_at && s.ended_at && s.ended_at > s.started_at) return [s.started_at, s.ended_at];
   if (s.ended_at) return [s.ended_at - s.minutes * MIN, s.ended_at];
@@ -49,18 +63,19 @@ export function sessionInterval(s) {
 }
 
 /** Split a session's minutes across local calendar days, proportionally to overlap. */
-export function spreadByDay(s, from = -Infinity, to = Infinity) {
+export function spreadByDay(s, from = -Infinity, to = Infinity, calendar = NO_CALENDAR) {
   const [a, b] = sessionInterval(s);
   const len = Math.max(1, b - a);
   const out = [];
-  for (let d = startOfDay(a); d < b; d = nextDay(d)) {
+  for (let d = startOfDay(a), after; d < b; d = after) {
+    after = calendar.next(d);
     const lo = Math.max(a, d);
-    const hi = Math.min(b, nextDay(d));
+    const hi = Math.min(b, after);
     if (hi <= lo) continue;
     if (hi <= from || lo >= to) continue;
     const clippedLo = Math.max(lo, from);
     const clippedHi = Math.min(hi, to);
-    out.push([dayKey(d), (s.minutes * (clippedHi - clippedLo)) / len, d]);
+    out.push([calendar.name(d), (s.minutes * (clippedHi - clippedLo)) / len, d]);
   }
   if (!out.length && b > from && a < to) out.push([dayKey(b), s.minutes, startOfDay(b)]);
   return out;

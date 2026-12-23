@@ -638,42 +638,67 @@ function trackPlay(db) {
   const since = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`;
   // (a sitting that may reach back past it, whatever the time zone)
   const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
-  const both = (now, before) => (old) => `BEGIN UPDATE play_state SET ${now} = hex(randomblob(8)); UPDATE play_state SET ${before} = hex(randomblob(8)) WHERE ${old}; END`;
-  const played = both('play', 'past'); const dated = both('days', 'pastdays'); const counted = both('counted', 'pastcounted');
-  const changed = (what) => `BEGIN UPDATE play_state SET ${what} = hex(randomblob(8)); END`;
-  const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
+  const sat = `${early('OLD')} OR ${early('NEW')}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
-  const count = ['session_id', 'entry_id', 'platform', 'excluded', 'day', 'minutes', 'ends', 'estimated', 'basis'];
+  const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
-  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, days TEXT NOT NULL, pastdays TEXT NOT NULL, counted TEXT NOT NULL, pastcounted TEXT NOT NULL, counting TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL, ${others.map((k) => `${k} TEXT NOT NULL`).join(', ')});
-    INSERT INTO temp.play_state VALUES (${Array(7).fill('hex(randomblob(8))').join(', ')}, '${since}', hex(randomblob(8)), hex(randomblob(8)), ${others.map(() => 'hex(randomblob(8))').join(', ')});
-    CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${played(`NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${played(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${played(`OLD.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_day_insert AFTER INSERT ON main.play_days ${dated(`NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_day_update AFTER UPDATE OF entry_id, day, minutes, estimated ON main.play_days ${dated(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_day_delete AFTER DELETE ON main.play_days ${dated(`OLD.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_count_insert AFTER INSERT ON main.play_days ${counted(`NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_count_update AFTER UPDATE OF ${count.join(', ')} ON main.play_days ${differs(count)} ${counted(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_count_delete AFTER DELETE ON main.play_days ${counted(`OLD.day < '${since}'`)};
-    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${played(`${early('OLD')} OR ${early('NEW')}`)};
-    CREATE TEMP TRIGGER play_state_count_session AFTER UPDATE OF entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${counted(`${early('OLD')} OR ${early('NEW')}`)};
-    CREATE TEMP TRIGGER play_state_count_copy AFTER INSERT ON main.entries ${changed('counting')};
-    CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${changed('counting')};
-    CREATE TEMP TRIGGER play_state_count_uncopy AFTER DELETE ON main.entries ${changed('counting')};
-    CREATE TEMP TRIGGER play_state_unlock AFTER INSERT ON main.achievements ${changed('unlocks')};
-    CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${changed('unlocks')};
-    CREATE TEMP TRIGGER play_state_relock AFTER DELETE ON main.achievements ${changed('unlocks')};
-    CREATE TEMP TRIGGER play_state_copy AFTER INSERT ON main.entries ${changed('copies')};
-    CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${changed('copies')};
-    CREATE TEMP TRIGGER play_state_uncopy AFTER DELETE ON main.entries ${changed('copies')};
+  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', ...others];
+  // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
+  // import and a restore write rows by the thousand.
+  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'] };
+  for (const k of others) (rows[LIBRARY_READS[k].table] ||= []).push(k);
+  db.exec(`CREATE TEMP TABLE play_state(since TEXT NOT NULL, ${tokens.map((k) => `${k} TEXT NOT NULL`).join(', ')});
+    INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
+    ${dayTriggers(since)}
+    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF ${times} ON main.sessions ${renew(['play', 'counted'], ['past', 'pastcounted'], sat)};
+    CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
+    CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
+    CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};
+    ${Object.entries(rows).map(([table, all]) => `CREATE TEMP TRIGGER play_state_${table}_new AFTER INSERT ON main.${table} ${renew(all)};
+    CREATE TEMP TRIGGER play_state_${table}_gone AFTER DELETE ON main.${table} ${renew(all)};`).join('\n')}
     ${others.map((k) => {
-      const { table, columns } = LIBRARY_READS[k];
-      return `CREATE TEMP TRIGGER play_state_${k}_new AFTER INSERT ON main.${table} ${changed(k)};
-        CREATE TEMP TRIGGER play_state_${k}_set AFTER UPDATE OF ${columns.join(', ')} ON main.${table} ${differs(columns)} ${changed(k)};
-        CREATE TEMP TRIGGER play_state_${k}_gone AFTER DELETE ON main.${table} ${changed(k)};`;
-    }).join('\n')}`);
+    const { table, columns } = LIBRARY_READS[k];
+    return `CREATE TEMP TRIGGER play_state_${k}_set AFTER UPDATE OF ${columns.join(', ')} ON main.${table} ${differs(columns)} ${renew([k])};`;
+  }).join('\n')}`);
+}
+
+const TOKEN = 'hex(randomblob(8))';
+const DAY_TOKENS = ['play', 'past', 'days', 'pastdays', 'counted', 'pastcounted'];
+const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
+/**
+ * A trigger's body: new tokens for `now`, and for `before` when the row is one of the past.
+ * @param {string[]} now @param {string[]} [before] @param {string} [past]
+ */
+const renew = (now, before = [], past = '') => `BEGIN UPDATE play_state SET ${now.map((k) => `${k} = ${TOKEN}`).join(', ')};${
+  before.length ? ` UPDATE play_state SET ${before.map((k) => `${k} = ${TOKEN}`).join(', ')} WHERE ${past};` : ''} END`;
+
+/** The triggers on the days of play (trackPlay), by name: what untracked() puts away and back. */
+function dayTriggers(since) {
+  const count = ['session_id', 'entry_id', 'platform', 'excluded', 'day', 'minutes', 'ends', 'estimated', 'basis'];
+  const all = ['play', 'days', 'counted']; const before = ['past', 'pastdays', 'pastcounted'];
+  const either = `OLD.day < '${since}' OR NEW.day < '${since}'`;
+  return `CREATE TEMP TRIGGER play_state_day_insert AFTER INSERT ON main.play_days ${renew(all, before, `NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_day_delete AFTER DELETE ON main.play_days ${renew(all, before, `OLD.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${renew(['play'], ['past'], either)};
+    CREATE TEMP TRIGGER play_state_day_update AFTER UPDATE OF entry_id, day, minutes, estimated ON main.play_days ${renew(['days'], ['pastdays'], either)};
+    CREATE TEMP TRIGGER play_state_count_update AFTER UPDATE OF ${count.join(', ')} ON main.play_days ${differs(count)} ${renew(['counted'], ['pastcounted'], either)};`;
+}
+
+/**
+ * Write a great many days of play (rollup.js: a rebuild, a first sync) with the triggers on them put away:
+ * they would run once a row, so the tokens are renewed once instead, before the write, those of the past too. Inside the caller's
+ * transaction: a rollback puts the triggers and the tokens back with the days.
+ */
+export function untracked(db, write) {
+  let since = null;
+  try { since = db.prepare('SELECT since FROM temp.play_state').get()?.since; } catch { /* a database opened without trackPlay */ }
+  if (!since || !inTx(db)) return write();
+  for (const name of dayTriggers(since).match(/play_state_\w+(?= AFTER)/g)) db.exec(`DROP TRIGGER temp.${name}`);
+  db.exec(`UPDATE temp.play_state SET ${DAY_TOKENS.map((k) => `${k} = ${TOKEN}`).join(', ')}`);
+  const out = write();
+  db.exec(dayTriggers(since));
+  return out;
 }
 
 /**

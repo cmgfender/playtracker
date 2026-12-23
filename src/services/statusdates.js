@@ -20,6 +20,7 @@
 // A date is history: it stays when the status moves on (a beaten game you replay was still
 // beaten that year), until you clear it.
 // =====================================================================
+import { prepared } from '../util.js';
 import { originalPlay } from './release-evidence.js';
 import { lastPlayOf } from './status.js';
 import { entrySummaries, combineSummaries } from './achievements.js';
@@ -215,7 +216,7 @@ export const EVER_FINISHED_SQL = (a = 'g') => `(${a}.status IN ('beaten', 'compl
 
 /** An import knows these dates ({ started_on?, ... }): each fills only a date the game has none of. Returns how many it filled. */
 export function fillDates(db, gameId, given, { now = Date.now() } = {}) {
-  const g = db.prepare(`SELECT ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
+  const g = prepared(db, `SELECT ${DATE_FIELDS.join(', ')} FROM games WHERE id = ?`).get(gameId);
   if (!g) return 0;
   const set = {};
   for (const col of DATE_FIELDS) {
@@ -230,7 +231,7 @@ export function fillDates(db, gameId, given, { now = Date.now() } = {}) {
     g[col] = set[col];
   }
   if (!Object.keys(set).length) return 0;
-  db.prepare(`UPDATE games SET ${Object.keys(set).map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(set), gameId);
+  prepared(db, `UPDATE games SET ${Object.keys(set).map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(set), gameId);
   return Object.keys(set).length;
 }
 

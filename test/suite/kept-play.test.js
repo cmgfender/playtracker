@@ -167,6 +167,38 @@ describe('answers kept while play stays the same', () => {
     assert.ok(!kept(), 'days worked out again');
   });
 
+  test('a rebuild, and thousands of days at once, are written without a token for each - and seen all the same', () => {
+    const { db } = h;
+    const triggers = () => db.prepare("SELECT name, sql FROM sqlite_temp_master WHERE type = 'trigger' ORDER BY name").all().map((t) => `${t.name} ${t.sql}`);
+    const state = () => ({ ...db.prepare('SELECT * FROM temp.play_state').get() });
+    const DAYS = ['play', 'past', 'days', 'pastdays', 'counted', 'pastcounted'];
+    const changed = (a, b) => Object.keys(a).filter((k) => a[k] !== b[k]);
+    const was = triggers(); const rows = () => db.prepare('SELECT session_id, entry_id, day, minutes, ends FROM play_days ORDER BY session_id, day').all();
+    const before = rows(); let at = state();
+    rebuildRollups(db);
+    assert.deepEqual(rows(), before);
+    assert.deepEqual(DAYS.filter((k) => !changed(at, state()).includes(k)), [], 'every token of the days is new');
+    assert.deepEqual(triggers(), was, 'the triggers are back');
+    // a first sync's worth of sittings, all of the past
+    db.exec('SAVEPOINT many');
+    const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, kind, source, created_at) VALUES (1, 30, ?, ?, 'play', 'sync', 1)");
+    const noon = new Date(2024, 2, 1, 12).getTime();
+    for (let i = 0; i < 1500; i++) add.run(noon + i * HOUR, noon + (i + 1) * HOUR);
+    const sum = () => db.prepare('SELECT SUM(minutes) m FROM play_days WHERE entry_id = 1').get().m; const had = sum();
+    at = state(); assert.equal(flushRollups(db), 1500);
+    assert.ok(Math.abs(sum() - had - 1500 * 30) < 1e-6);
+    assert.deepEqual(DAYS.filter((k) => !changed(at, state()).includes(k)), []);
+    assert.deepEqual(triggers(), was);
+    db.exec('ROLLBACK TO many; RELEASE many');
+    assert.deepEqual(triggers(), was, 'and after the whole is taken back');
+    assert.deepEqual(rows(), before);
+    // one day changed after all that still moves its token
+    play(); at = state();
+    db.exec('SAVEPOINT one'); db.exec("UPDATE play_days SET minutes = minutes + 1 WHERE rowid = (SELECT rowid FROM play_days WHERE day < '2026-09-01' LIMIT 1)");
+    assert.ok(changed(at, state()).includes('past') && !kept());
+    db.exec('ROLLBACK TO one; RELEASE one');
+  });
+
   test('unlocks, copies and play each drop only what reads them', () => {
     const { db } = h;
     const probe = (memo) => () => { let ran = 0; memo(db, 'probe', () => { ran++; return 1; }); return !ran; };
@@ -249,6 +281,33 @@ describe('answers kept while play stays the same', () => {
       try { for (const [i, p] of PAGES.entries()) assert.equal(steady(warm[i]), steady(await fresh.get(p)), `${p} after ${what}`); } finally { await fresh.close(); }
     }
   });
+});
+
+test('most of a library written at once has the days it has a few at a time', () => {
+  const db = openDb(':memory:');
+  try {
+    db.exec(`INSERT INTO games(id, title, norm_title, created_at, updated_at) VALUES (1, 'A', 'a', 1, 1), (2, 'B', 'b', 1, 1);
+      INSERT INTO entries(id, game_id, platform, ext_id, title, excluded, first_seen_at) VALUES (1, 1, 'steam', 'x', 'A', 0, 1), (2, 2, 'xbox', 'y', 'B', 1, 1);`);
+    const r = seeded(4); const t0 = new Date(2023, 0, 1).getTime();
+    const add = db.prepare('INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)');
+    db.exec('BEGIN');
+    for (let i = 0; i < 10_500; i++) {
+      const a = t0 + r.int(900 * 24 * 60) * MIN; const m = r.int(400); const b = a + (m + r.int(2000)) * MIN; const timed = i % 3 === 0;
+      add.run(1 + (i % 2), m, a, b, timed ? a : null, timed ? b : null, ['play', 'play', 'estimate', 'baseline'][i % 4], i % 5 ? 'sync' : 'import');
+    }
+    const rows = () => [db.prepare('SELECT * FROM play_days ORDER BY session_id, day').all(), db.prepare('SELECT * FROM play_hours ORDER BY session_id, day, hour').all(), db.prepare('SELECT id, last_session_at FROM entries ORDER BY id').all()];
+    db.exec('SAVEPOINT s');
+    assert.equal(flushRollups(db), 10_500);
+    const whole = rows(); const indexes = () => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name").all().length;
+    const had = indexes();
+    db.exec('ROLLBACK TO s; RELEASE s');
+    assert.equal(indexes(), had);
+    // (more sessions already there than waiting: written a session at a time)
+    db.exec('CREATE TEMP TABLE waiting AS SELECT session_id FROM rollup_queue; DELETE FROM rollup_queue');
+    for (let i = 0; i < 6; i++) { db.exec(`INSERT INTO rollup_queue SELECT session_id FROM temp.waiting WHERE session_id % 6 = ${i}`); flushRollups(db, { batch: 700 }); }
+    assert.deepEqual(rows(), whole);
+    db.exec('COMMIT');
+  } finally { db.close(); }
 });
 
 test('the years before stand while recent play changes: 120 changes on either side of the line, each like the library read afresh', async () => {
