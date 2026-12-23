@@ -443,7 +443,7 @@ export async function dashboard(view, stale) {
     ${lead ? libraryOverview(d.lifetime, true) : ''}
     <div class="page-h dash-h${lead ? ' lo-head' : ''}">${lead ? '' : `<div>${briefHead(brief, greeting, d, wk)}</div>`}
       <div class="row wrap dash-act">${['good', 'progress'].includes(health?.level) ? `<a class="health h-${health.level}" href="/accounts" data-link><span class="hdot" aria-hidden="true"></span><span>${esc(health.text)}${health.action ? ` · <u>${health.action}</u>` : ''}</span></a>` : ''}
-        <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize home" title="Customize home">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
+        <button class="btn ghost sm desk-only" id="dash-custom" aria-label="Customize Today" title="Customize Today">${icon('sliders')}<span>Customize</span></button><button class="btn desk-only" id="dash-log">${icon('plus')}Add play</button></div></div>
     <div class="dash">
     ${overview && !lead ? libraryOverview(d.lifetime, false) : ''}
     ${ck ? `<div class="card checklist-card" id="checklist">${ck}</div>` : ''}
@@ -451,7 +451,7 @@ export async function dashboard(view, stale) {
     ${attentionPanel(attention.filter(x => !isNotice(x)), sample, false)}
     ${blocks.join('\n') || `<div class="card muted">Every section is hidden. <a href="#" id="dash-custom2" class="link">Customize</a> to bring some back.</div>`}
     </div>
-    <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize home</button></div>
+    <div class="dash-foot mob-only"><button class="btn ghost sm" id="dash-custom3">${icon('sliders')}Customize Today</button></div>
     ${overview ? '' : `<button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`}`;
   mountCharts(view);
   // the slow sections not drawn yet: each fills its place when it answers (or leaves none)
@@ -569,7 +569,7 @@ export function layoutEditor(host, layout, onChange) {
 export function layoutModal() {
   let next = null;
   modal({
-    title: 'Customize home',
+    title: 'Customize Today',
     body: '<div id="lay-ed"></div>',
     foot: '<button class="btn ghost" id="lay-reset">Reset</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="lay-save">Save</button>',
     onMount(el, close) {

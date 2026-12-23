@@ -171,4 +171,49 @@ describe('Vestigo web UI: layout', UI, () => {
     assert.ok(gap >= 12, `gap: ${gap}px`);
     await h.close();
   });
+
+  test('activity: Platforms stands as tall as its content fills, with hours beside each share', async () => {
+    const h = await visit('/stats', DESKTOP);
+    const { ring, row, text } = await h.page.locator('.st-trio .donut-wrap').evaluate((e) => ({
+      ring: e.querySelector('svg').getBoundingClientRect().bottom,
+      row: e.querySelector('.st-plat').getBoundingClientRect().top,
+      text: e.querySelector('.st-plat').innerText }));
+    assert.ok(row >= ring, `the list starts at ${row}, the ring ends at ${ring}`);
+    assert.match(text, /\dh?\s*\d+%/);
+    await h.close();
+  });
+
+  test('trophies: the firsts run across a wide page and down a phone', async () => {
+    for (const [viewport, across] of [[DESKTOP, true], [PHONE, false]]) {
+      const h = await visit('/milestones', viewport);
+      const same = await h.page.evaluate(() => {
+        const list = document.createElement('ol'); list.className = 'tc-firsts';
+        list.innerHTML = '<li><span class="tc-dot"></span><div>One</div></li><li><span class="tc-dot"></span><div>Two</div></li>';
+        document.querySelector('#view').append(list);
+        const [a, b] = [...list.children].map((e) => e.getBoundingClientRect().top);
+        return a === b;
+      });
+      assert.equal(same, across);
+      await h.close();
+    }
+  });
+
+  test('you: the two reviews stand side by side on a wide page', async () => {
+    const h = await visit('/you', DESKTOP);
+    const tops = await h.page.locator('.you-reviews > a').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    assert.equal(tops.length, 2);
+    assert.equal(tops[0], tops[1]);
+    await h.close();
+  });
+
+  test('the count on the chosen section tab reads against its own background', async () => {
+    const h = await visit('/librarian', DESKTOP);
+    const same = await h.page.locator('.subnav .chip.on').first().evaluate((chip) => {
+      const badge = chip.querySelector('.badge') || chip.appendChild(Object.assign(document.createElement('span'), { className: 'badge accent' }));
+      badge.classList.remove('hide');
+      return { ink: getComputedStyle(badge).color === getComputedStyle(chip).backgroundColor, paper: getComputedStyle(badge).backgroundColor === getComputedStyle(chip).color };
+    });
+    assert.deepEqual(same, { ink: true, paper: true });
+    await h.close();
+  });
 });

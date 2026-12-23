@@ -56,7 +56,7 @@ export async function insights(view, stale) {
   const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
-    <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
+    <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Activity</a></div>`;
   if (!lt.games) {
     const pending = await checkFirstImport();
     if (stale()) return;
@@ -114,7 +114,7 @@ export async function insights(view, stale) {
     const r = await api(`/stats/findings?${params()}`);
     if (!r.findings.length) return none('Nothing stands out yet in this range: findings need a few games and some weeks of play.');
     return `<div class="ins-findings">${r.findings.map((x) => `<div class="card ins-finding" data-finding="${x.id}"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div>
-      ${note(`From ${esc(r.range.label.toLowerCase())}. The stories of your series, makers and eras are in <a class="link" href="/legends" data-link>Legends</a>; the round numbers you passed, in <a class="link" href="/milestones" data-link>Milestones</a>.`)}`;
+      ${note(`From ${esc(r.range.label.toLowerCase())}. The stories of your series, makers and eras are in <a class="link" href="/legends" data-link>Legends</a>; the round numbers you passed, in <a class="link" href="/milestones" data-link>your Trophy case</a>.`)}`;
   }
 
   async function when() {

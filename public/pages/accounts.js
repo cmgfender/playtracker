@@ -415,7 +415,7 @@ export async function accounts(view, stale) {
   const checks = pausedWords(scheduled) || clockWords(scheduleWords(state.settings?.schedule_label));
   const schedule = accs.length && !scheduled.length
     ? (accs.length === 1 ? 'Your tracker sends reports here.' : 'Your trackers send reports here.') + ' There’s no scheduled import.'
-    : `${!accs.length ? 'After you connect · ' : ''}${esc(mixed ? checks.replace('Checks every account','Checks linked platforms') : checks)}${mixed ? ' · Trackers send their own reports' : ''} · <a href="/settings" data-link class="link">change</a>`;
+    : `${!accs.length ? 'After you connect · ' : ''}${esc(mixed ? checks.replace('Checks every account','Checks linked platforms') : checks)}${mixed ? ' · Trackers send their own reports' : ''} · <a href="/settings#schedule" data-link class="link">Change schedule</a>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Accounts</h1><p>${schedule}</p></div>
       <div class="row">${canSyncAll ? `<button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button>` : ''}<button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
@@ -452,7 +452,7 @@ export async function accounts(view, stale) {
         <a class="btn sm ghost" href="/library?account_id=${a.id}&amp;played=" data-link>${icon('library')}Games</a>
       </div></div>`).join('')}</div>`
     : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox, PlayStation, Nintendo or another service you play on. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
-    <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">— and how ${BRAND.name} uses it</span></summary>
+    <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted">and how ${BRAND.name} uses it</span></summary>
       <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
     <div class="card${syncs.length ? '' : ' hide'}" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>

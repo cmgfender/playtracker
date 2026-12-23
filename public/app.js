@@ -2383,7 +2383,7 @@ const ACTIONS = () => [
   { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
   { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
   { label: 'Sync all', kw: 'refresh reload update check now accounts new games play', icon: 'sync', run: () => syncAll() },
-  { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
+  { label: 'Customize Today', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
   { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
@@ -2398,7 +2398,7 @@ const PAGES = () => [
   ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Tidy up', kw })),
   { label: 'Tidy up', icon: 'book', href: '/librarian', sub: 'Library', kw: 'librarian repair fix clean' },
   // the pages inside Activity and You
-  ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
+  ...[['Activity', 'stats', '/stats', 'Activity', 'stats charts'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Trophy case', 'trophy', '/milestones', 'Trophies', 'milestones'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends'],
     ['Month in review', 'trail', '/wrapped/month', 'You', 'wrapped recap replay monthly last month share picture friends calendar']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
   // a status word opens the library on those games ("backlog", "wishlist", "finished")

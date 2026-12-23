@@ -126,7 +126,7 @@ export async function sessions(view, stale) {
       : f.period !== 'all' || f.q || f.platform || f.source || f.game_id
         ? emptyState('sessions', 'No sessions in this view', 'Nothing matches these filters. Try a different period or clear the filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
         : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.', '<button class="btn" data-s-reset>Show all sessions</button>')
-          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
+          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime. You can also add one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
     drawFoot();
   };
   // the next page is appended, not redrawn: the cost stays flat at thousands of rows

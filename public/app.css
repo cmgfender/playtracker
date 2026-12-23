@@ -459,6 +459,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chip.on { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
 .chip.on .dot { box-shadow: 0 0 0 1.5px var(--on-accent); }
 /* a count inside the chosen chip is the chip's own colour, a little quieter: grey on the accent could not be read */
+html:not(.in-app) .chip.on .badge { color: var(--accent); background: var(--on-accent); border-color: transparent; }
 .chip.on .dim, .chip.on .muted { color: inherit; } /* (full strength: faded, a count on the accent fell under 4.5:1) */
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .badge { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 600; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
@@ -1236,7 +1237,7 @@ kbd svg { width: 11px; height: 11px; }
 .pill svg { color: var(--muted); }
 .pill:hover svg { color: var(--text); }
 .pill-clear { border: 0; background: none; padding: 4px 6px; color: var(--accent-ink); font-size: 0.8125rem; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.fmenu { position: absolute; z-index: 30; min-width: 230px; max-height: 320px; overflow: auto; padding: 6px; box-shadow: var(--shadow); }
+.fmenu { position: absolute; z-index: 30; min-width: 230px; max-height: min(480px, 60vh); overflow: auto; padding: 6px; box-shadow: var(--shadow); }
 .fmenu.sheet { position: static; max-height: none; min-width: 0; padding: 0; box-shadow: none; }
 .fmenu fieldset { border: 0; margin: 0; padding: 0; }
 .fmenu fieldset + fieldset { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
@@ -1590,6 +1591,7 @@ a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); 
 .seg.compact button { padding: 3px 10px; font-size: 0.75rem; min-height: 26px; }
 .st-plat { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; cursor: pointer; }
 .st-plat:hover { background: var(--bg2); }
+.st-plat > b { min-width: 2.6em; text-align: right; }
 .st-plat.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .hl-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .hlc { min-width: 0; }
@@ -1875,6 +1877,9 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .subnav .chips::-webkit-scrollbar { display: none; }
 .subnav .chip { flex: none; text-decoration: none; }
 .you-year { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 16px 18px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+/* the two reviews stand side by side where there is room */
+.you-reviews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; margin-bottom: 16px; }
+.you-reviews > .you-year { margin-bottom: 0; }
 .you-year .grow { display: flex; flex-direction: column; }
 .you-year b { font-size: 1.0625rem; }
 .you-year > svg:last-child, .you-door .mi { color: var(--accent-ink); }
@@ -1984,6 +1989,12 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .tc-firsts { list-style: none; margin: 0; padding: 4px 0 0; display: grid; gap: 0; }
 .tc-firsts li { position: relative; display: flex; gap: 14px; padding: 0 0 16px; }
 .tc-firsts li:not(:last-child)::before { content: ""; position: absolute; left: 5px; top: 14px; bottom: 0; width: 2px; background: color-mix(in srgb, var(--gold) 30%, var(--line)); }
+/* with the room, the firsts run across the page, three to a row, instead of down one edge of it */
+@media (min-width: 701px) {
+  .tc-firsts { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .tc-firsts li { flex-direction: column; gap: 10px; padding: 0 20px 20px 0; }
+  .tc-firsts li:not(:last-child)::before { left: 12px; right: 0; top: 10px; bottom: auto; width: auto; height: 2px; }
+}
 .tc-dot { flex: none; width: 12px; height: 12px; margin-top: 5px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 18%, transparent); }
 @media (max-width: 560px) {
   .tc-plaque { padding: 22px 18px 18px; }
@@ -2056,7 +2067,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 @media (prefers-reduced-motion: reduce) { a.card, a.card:hover { transition: none; transform: none; } }
 
 /* ---------- UI scan fixes (2026-12) ---------- */
-/* Customize home sits at the foot of Home on a phone: a gear beside the brief read as a second Settings */
+/* Customize Today sits at the foot of Home on a phone: a gear beside the brief read as a second Settings */
 .dash-foot { display: flex; justify-content: center; padding: 8px 0 4px; }
 .dash-foot .btn { color: var(--muted); }
 /* the game page on a phone: the cover lines up with the title, not with the bottom of a tall column */
@@ -2492,6 +2503,12 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .st-trio { align-items: stretch; }
 .st-trio > .stack { display: flex; flex-direction: column; }
 .st-trio > .stack > .card:last-child { flex: 1; }
+/* three in a row, Platforms is as tall as its neighbours: the ring stands over its list, so the card isn't half empty */
+@media (min-width: 1101px) {
+  .st-trio .donut-wrap { flex-flow: column; align-items: stretch; gap: 20px; }
+  .st-trio .donut-wrap svg { width: 168px; height: 168px; align-self: center; }
+  .st-trio .donut-wrap > .col { flex: none; }
+}
 
 /* the largest text sizes (Dynamic Type on a small iPhone): rows wrap instead of running off the
    screen or being cut by their card */

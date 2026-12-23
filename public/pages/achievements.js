@@ -14,7 +14,7 @@ export async function achievementsPage(view, stale) {
   const t = o.totals;
   const head = `<div class="page-h"><div><h1>Achievements</h1><p>Every achievement and trophy from your platforms, across all your games</p></div></div>`;
   if (!t.total) {
-    view.innerHTML = `${head}<div class="card">${emptyState('trophy', 'No achievements yet', 'Once an account with achievements or trophies (Steam, Xbox, PlayStation) has synced, they all show up here.', '<a class="btn primary" href="/accounts" data-link>Accounts</a>')}</div>`;
+    view.innerHTML = `${head}<div class="card">${emptyState('trophy', 'No achievements yet', 'Once an account with achievements or trophies (Steam, Xbox, PlayStation) has synced, they all show up here.', '<a class="btn primary" href="/accounts" data-link>Connect an account</a>')}</div>`;
     return;
   }
   const bar = (p) => `<div class="ms-bar" role="img" aria-label="${p}% unlocked"><i style="width:${Math.min(100, p)}%"></i></div>`;
