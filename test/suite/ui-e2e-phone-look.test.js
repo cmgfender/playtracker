@@ -137,6 +137,20 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a sitting\'s launches are read in full, and nothing waits in sight above the page', async () => {
+    const h = await inApp('/sessions');
+    try {
+      await h.page.addStyleTag({ content: '.sess { content-visibility: visible !important; }' });
+      const cut = await h.page.locator('.sess .sub:has(.launches)').evaluateAll((all) => [all.length, all.filter((e) => e.scrollWidth > e.clientWidth + 1).length]);
+      assert.ok(cut[0] > 0, 'the demo has some');
+      assert.equal(cut[1], 0);
+      const skip = h.page.locator('.skip');
+      assert.equal(await skip.evaluate((e) => getComputedStyle(e).clipPath), 'inset(50%)');
+      await skip.focus();
+      assert.equal(await skip.evaluate((e) => getComputedStyle(e).clipPath), 'none', 'there for a keyboard');
+    } finally { await h.close(); }
+  });
+
   test('a chosen button keeps its own ink on the accent', async () => {
     const h = await inApp('/librarian/duplicates');
     try {

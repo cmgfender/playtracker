@@ -3614,5 +3614,13 @@ html.in-app .overlay { backdrop-filter: none; -webkit-backdrop-filter: none; bac
 html.in-app .list > .sess.swiping { position: relative; overflow: visible; content-visibility: visible; }
 html.in-app .sess-act { position: absolute; top: 0; bottom: 0; left: 100%; width: 100vw; display: flex; align-items: center; padding-left: 20px; border: 0; background: var(--accent); color: var(--on-accent); font-size: .9375rem; font-weight: 600; }
 html.in-app .card:has(> .list > .sess.swiping) { overflow: clip; }
+/* a page pulled down past its top shows what waits above it: the keyboard's link stays unseen until it has the focus */
+html.in-app .skip:not(:focus) { clip-path: inset(50%); }
+/* iOS makes a date field as wide as its longest date, past the edge of a sheet */
+html.in-app .field { min-width: 0; }
+html.in-app .input:is([type="date"], [type="time"], [type="datetime-local"]) { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
+html.in-app .input::-webkit-date-and-time-value { text-align: left; }
+/* a sitting's launches go below its time before they are cut */
+html.in-app:not(.big-type) .sess .sub:has(.badge.launches) { flex-wrap: wrap; row-gap: 2px; }
 /* iOS draws the pull to refresh */
 html.native-refresh .ptr { display: none; }
