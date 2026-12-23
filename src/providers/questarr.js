@@ -93,12 +93,14 @@ export const questarr = {
     for (const g of library.games) if (g?.id != null && g.title && !known.has(g.title)) known.set(g.title, g);
     const games = new Map();
     let left = 0;
+    // (what Vestigo sent there itself, by its start: one you deleted here must not come back)
+    const sent = ctx.reported?.('questarr') ?? new Set();
     for (const s of log.sessions) {
       // (a session names its game by title; one whose game was deleted names none)
       const g = known.get(s?.game);
       if (!g || !REAL.has(s.source)) continue;
       const one = exactSession({ key: s.startedAt, start: time(s.startedAt), end: time(s.endedAt) }, now);
-      if (!one) continue;
+      if (!one || sent.has(String(one.start))) continue;
       const extId = String(g.id);
       if (!games.has(extId)) games.set(extId, { extId, title: text(g.title, 300), coverUrl: cover(g.coverUrl), sessions: [] });
       games.get(extId).sessions.push(one);
