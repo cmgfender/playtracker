@@ -1,4 +1,5 @@
 import { ProviderError } from './http.js';
+import { otherPlayer } from './serveruser.js';
 import { exactSession, sittings } from '../services/sync/exact.js';
 import { text } from '../services/achievements.js';
 
@@ -31,6 +32,7 @@ export function liveGame(g) {
 
 export const chesscom = {
   id: 'chesscom',
+  identity: ['user_id', 'read_until'],
   label: 'Chess.com',
   group: 'game',
   exact: true, // every session comes with its own start and end
@@ -87,6 +89,7 @@ export const chesscom = {
     if (!me?.player_id) throw new ProviderError('Chess.com gave an answer Vestigo does not know. Your saved games are unchanged. Try syncing again later.');
     // (a name given to another player starts over: the games read so far were somebody else's place in the list)
     const same = account.state?.user_id === String(me.player_id);
+    if (account.state?.user_id && !same && ctx.getEntry(GAME)) throw otherPlayer('Chess.com', 'username');
     const state = { ...account.state, user_id: String(me.player_id), persona: text(String(me.url || '').split('/').pop() || me.username, 50), read_until: same ? account.state.read_until || 0 : 0 };
 
     const list = await read('/games/archives');

@@ -1,5 +1,6 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
+import { otherPlayer } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // Guild Wars 2's official API (wiki.guildwars2.com/wiki/API:Main), with a key you make on your
@@ -16,6 +17,7 @@ const keyOf = (c) => `${c.name}|${c.created ?? ''}`;
 
 export const guildwars2 = {
   id: 'guildwars2',
+  identity: ['gw2_id', 'characters'],
   label: 'Guild Wars 2',
   group: 'game',
   fields: [
@@ -74,6 +76,7 @@ export const guildwars2 = {
       throw new ProviderError('Guild Wars 2 returned an incomplete list of characters. Your saved time is unchanged. Try syncing again later.');
     }
     const old = account.state || {};
+    if (old.gw2_id && old.gw2_id !== String(me.id) && ctx.getEntry(GAME)) throw otherPlayer('Guild Wars 2', 'api_key');
     // a key of another account is another player's characters: the ones kept are not theirs
     const kept = old.gw2_id === me.id ? { ...old.characters } : {};
     // (a deleted character leaves the list, and its time stays yours; one that is here says its own)

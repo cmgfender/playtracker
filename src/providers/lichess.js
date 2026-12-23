@@ -1,5 +1,6 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
+import { otherPlayer } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // Lichess' official API (lichess.org/api). A profile gives the time you have spent playing since you
@@ -16,6 +17,7 @@ const time = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 
 export const lichess = {
   id: 'lichess',
+  identity: ['user_id'],
   label: 'Lichess',
   group: 'game',
   fields: [
@@ -77,6 +79,8 @@ export const lichess = {
     // (a profile without its time is an incomplete answer, never "0 minutes")
     if (!Number.isFinite(seconds) || seconds < 0) throw new ProviderError('Lichess did not say how long you have played. Your saved time is unchanged. Try syncing again later.');
     const existing = ctx.getEntry(GAME);
+    const was = account.state?.user_id;
+    if (existing && was && was !== state.user_id) throw otherPlayer('Lichess', 'username');
     const playtimeMin = minutesValue(Math.floor(seconds / 60));
     let last = existing?.last_played_at ?? null;
     if (!existing || existing.playtime_min !== playtimeMin) {
