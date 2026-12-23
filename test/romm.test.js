@@ -28,7 +28,7 @@ function server({ token = 'rmm_good', born = Date.UTC(2024, 0, 1) } = {}) {
     s.asked.push(path);
     const f = s.fail?.(path); if (f) return reply({ detail: 'no' }, f, f === 301 ? { location: 'https://elsewhere.test/' } : {});
     if (opts.headers.Authorization !== `Bearer ${token}`) return reply({ detail: 'Not authenticated' }, 401);
-    if (path === '/users/me') return reply({ id: 7, username: 'player', created_at: iso(s.born) });
+    if (path === '/users/me') return reply({ id: 7, username: 'player', created_at: s.born ? iso(s.born) : 'soon' });
     if (path === '/play-sessions') {
       const o = Number(u.searchParams.get('offset')); const l = Number(u.searchParams.get('limit'));
       return reply([...s.sessions].sort((a, b) => Date.parse(b.start_time) - Date.parse(a.start_time)).slice(o, o + l));
@@ -207,4 +207,20 @@ test('what is wrong is said plainly', async () => {
 
 test('a copy counts as play on the console it names', () => {
   assert.deepEqual(copyConsoles('romm', { device: 'SNES' }).keys, ['snes']);
+});
+
+test('an answer without a readable date never copies every game again', async () => {
+  const s = server(); const now = Date.now(); const w = service();
+  s.play(12, now - 30 * HOUR, 60);
+  await withServer(s, async () => {
+    await w.svc.sync(w.id);
+    const born = s.born; const before = lifetime(w.db).total_minutes;
+    for (const b of [null, born, null, born]) { s.born = b; await w.svc.sync(w.id); }
+    assert.equal(lifetime(w.db).total_minutes, before);
+    assert.equal(w.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 1);
+    // set up again while its date could not be read, then readable: a new server after all
+    s.born = null; await w.svc.sync(w.id);
+    s.born = Date.UTC(2026, 0, 1); await w.svc.sync(w.id);
+    assert.equal(w.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 2);
+  });
 });
