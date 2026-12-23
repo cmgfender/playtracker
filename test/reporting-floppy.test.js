@@ -48,9 +48,10 @@ test('one entry a game, which follows the library and keeps what you change ther
 test('a game you track there gets no second entry, and only gains', async () => {
   const s = net(); const { add, r } = start(s); add('Hades', { minutes: 600, rating: 9, status: 'dropped' }); add('Celeste', { minutes: 60, rating: 9 }); add('Braid', { minutes: 600 }); add('Doom', { igdb: 5 });
   s.add({ title: 'HADES' }, { progress: 100 }); s.add({ title: 'Celeste' }, { progress: 900, score: 5, status: 3 }); s.add({ title: 'Braid' }, { progress: 10 }); s.add({ title: 'Braid', media_id: 'm4' }, { progress: 20 }); s.entries[3].item = s.entries[2].item; s.add({ source: 'igdb', media_id: '6', title: 'Doom' });
+  add('Tunic', { minutes: 60 }); s.add({ title: 'Tunic' }, { progress: 90, status: 1, source: 'vestigo' }); // (one Floppy read from Vestigo itself)
   await r.send('floppy');
   assert.deepEqual([s.game('HADES'), s.game('Celeste'), s.game('Braid').map((x) => x[2])], [[['Dropped', 9, 600, null, null, '']], [['Completed', 5, 900, null, null, '']], [10, 20]]);
-  assert.equal(s.game('IGDB 5').length, 1); assert.equal(s.entries.length, 6); // (two games called Doom, which IGDB tells apart)
+  assert.equal(s.game('IGDB 5').length, 1); assert.equal(s.entries.length, 7); assert.deepEqual(s.game('Tunic'), [['In progress', null, 60, null, null, 'vestigo']]); // (two games called Doom, which IGDB tells apart)
 });
 
 test('a game it can’t look up waits, and the others go', async () => {
@@ -76,8 +77,8 @@ test('whatever it answers, every game is there once', async () => {
 
 test('its CSV export comes in: your status, not the one of the game, and nothing you only own', () => {
   const { db, settings } = library();
-  const csv = ['"row_type","media_id","source","media_type","title","image","status","score","status","notes","start_date","end_date","progress"',
-    '"media","11","igdb","game","Hades","","Released","8.0","Paused","","2024-03-01 00:00:00+00:00","","3h 05min"', '"collection","9","manual","game","On the shelf","","","","","","","",""', '"list","","","","","","","","","","","",""', '"media","3","tmdb","movie","Heat","","","","Completed","","","",""'].join('\r\n');
+  const csv = ['"row_type","media_id","source","media_type","title","image","status","score","status","notes","start_date","end_date","entry_source","progress"',
+    '"media","11","igdb","game","Hades","","Released","8.0","Paused","","2024-03-01 00:00:00+00:00","","","3h 05min"', '"media","11","igdb","game","Hades","","Released","8.0","Paused","","","","Vestigo","3h 05min"', '"collection","9","manual","game","On the shelf","","","","","","","","",""', '"list","","","","","","","","","","","","",""', '"media","3","tmdb","movie","Heat","","","","Completed","","","","",""'].join('\r\n');
   const res = importYamtrack(db, csv, { settings }); assert.deepEqual([res.yamtrack_app, res.yamtrack_games, res.other_media], ['Floppy', 1, 1]);
   assert.deepEqual({ ...db.prepare('SELECT g.title, g.status, g.rating, g.started_on, e.playtime_min m, x.igdb_id FROM games g JOIN entries e ON e.game_id = g.id JOIN game_meta x ON x.game_id = g.id').get() }, { title: 'Hades', status: 'paused', rating: 8, started_on: '2024-03-01', m: 185, igdb_id: 11 });
   assert.equal(db.prepare('SELECT COUNT(*) n FROM games').get().n, 1);

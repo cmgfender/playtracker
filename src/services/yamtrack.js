@@ -98,7 +98,8 @@ export function yamtrackGames(text) {
     const id = String(r.media_id || '').trim();
     const key = id ? `${source}:${id}` : `title:${title.toLowerCase()}`;
     const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null, ends: {} };
-    const duration = readProgress(r.progress);
+    // (hours Vestigo sent to Floppy, or Floppy read from Vestigo, are here already and would add to your own)
+    const duration = floppy && /^vestigo$/i.test(String(r.entry_source || '').trim()) ? 0 : readProgress(r.progress);
     if (duration === null) noteInvalidPlaytime(warnings, title);
     else g.minutes += duration;
     const st = FROM_YAMTRACK[String(r.status || '').trim().toLowerCase()];
