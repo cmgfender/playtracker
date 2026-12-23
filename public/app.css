@@ -471,13 +471,25 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 
 /* ---------- covers / library ---------- */
 /* placeholder tints from the title's hue (--ph-h, set by cover()): dark and muted, light tints in the light theme */
-.cover { --ph-a: hsl(var(--ph-h, 230) 32% 30%); --ph-b: hsl(calc(var(--ph-h, 230) + 50) 34% 17%); --ph-ink: rgba(255, 255, 255, .92); position: relative; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden; background: linear-gradient(150deg, var(--ph-a), var(--ph-b)); flex: none; }
-:root[data-theme="light"] .cover { --ph-a: hsl(var(--ph-h, 230) 38% 88%); --ph-b: hsl(calc(var(--ph-h, 230) + 50) 30% 78%); --ph-ink: hsl(var(--ph-h, 230) 40% 25%); }
+.cover { --ph-a: hsl(var(--ph-h, 230) 42% 31%); --ph-b: hsl(calc(var(--ph-h, 230) + 50) 46% 14%); --ph-ink: rgba(255, 255, 255, .94); --ph-light: rgba(255, 255, 255, .16); --ph-band: rgba(255, 255, 255, .055); --ph-foot: rgba(0, 0, 0, .3); position: relative; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden; background: linear-gradient(150deg, var(--ph-a), var(--ph-b)); flex: none; }
+/* a game with no art gets a cover of its own: light from the top corner, two bands across it, a darker foot
+   (only under the placeholder's letters, so nothing shows round the edges of real art) */
+.cover .ph { background:
+  radial-gradient(130% 75% at 12% 0%, var(--ph-light), transparent 62%),
+  linear-gradient(118deg, transparent 56%, var(--ph-band) 56% 70%, transparent 70% 76%, var(--ph-band) 76% 82%, transparent 82%),
+  linear-gradient(180deg, transparent 58%, var(--ph-foot)); }
+/* a hairline inside every cover's edge, as on a printed case: dark art keeps its shape on a dark page */
+.cover::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); pointer-events: none; }
+:root[data-theme="light"] .cover::after { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .09); }
+.mem-card .cover::after { content: none; }
+:root[data-theme="light"] .cover { --ph-a: hsl(var(--ph-h, 230) 38% 88%); --ph-b: hsl(calc(var(--ph-h, 230) + 50) 30% 78%); --ph-ink: hsl(var(--ph-h, 230) 40% 25%); --ph-light: rgba(255, 255, 255, .6); --ph-band: rgba(255, 255, 255, .22); --ph-foot: rgba(20, 24, 36, .07); }
 .cover img { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .3s; }
 .cover img.ok { opacity: 1; }
 .cover .ph .ini { display: none; }
 .item .cover .ph .full, .hbar .cover .ph .full, .lib-list .cover .ph .full, .row > .cover .ph .full { display: none; }
-.item .cover .ph .ini, .hbar .cover .ph .ini, .lib-list .cover .ph .ini, .row > .cover .ph .ini { display: block; font-size: clamp(0.625rem, 34cqi, 0.8125rem); }
+/* (a thumbnail gives its letters the whole width: with the padding of a full cover they had none left and vanished) */
+:is(.item, .hbar, .lib-list, .sg-alt, .pal-opt) .cover .ph, :is(.row, .era-row) > .cover .ph { padding: 0; }
+.item .cover .ph .ini, .hbar .cover .ph .ini, .lib-list .cover .ph .ini, .row > .cover .ph .ini { display: block; font-size: clamp(0.625rem, 40cqi, 0.8125rem); }
 .cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: min(0.875rem, 15cqi); line-height: 1.15; overflow-wrap: anywhere; container-type: size; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
 :root[data-theme="light"] .cover .ph { text-shadow: none; }
 /* a title breaks between words, hyphenated where it must ("Bal-dur's", never "Bald / ur's") */
@@ -486,8 +498,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 @container (max-width: 22px) { .cover .ph .ini { display: none !important; } }
 /* grid and carousel tiles name the game in their caption, so the cover shows a monogram, not the title again */
 /* a cover with its title written under it shows the monogram, the same on a shelf, a grid, a row and the cabinet */
-.lib-grid .tile .cover .ph .full, .carousel .tile .cover .ph .full, .shelf-tile .cover .ph .full, .tc-set .cover .ph .full, .wcard .cover .ph .full, .tc-rec .cover .ph .full { display: none; }
-.lib-grid .tile .cover .ph .ini, .carousel .tile .cover .ph .ini, .shelf-tile .cover .ph .ini, .tc-set .cover .ph .ini, .wcard .cover .ph .ini, .tc-rec .cover .ph .ini { display: block; font-size: clamp(22px, 3.2vw, 34px); font-weight: 800; letter-spacing: -.02em; }
+.lib-grid .tile .cover .ph .full, .carousel .tile .cover .ph .full, .shelf-tile .cover .ph .full, .tc-set .cover .ph .full, .wcard .cover .ph .full, .tc-rec .cover .ph .full, .hero .cover .ph .full, .sg-cover .cover .ph .full { display: none; }
+.lib-grid .tile .cover .ph .ini, .carousel .tile .cover .ph .ini, .shelf-tile .cover .ph .ini, .tc-set .cover .ph .ini, .wcard .cover .ph .ini, .tc-rec .cover .ph .ini, .hero .cover .ph .ini, .sg-cover .cover .ph .ini { display: block; font-size: clamp(22px, 46cqi, 64px); font-weight: 800; line-height: 1; letter-spacing: -.055em; }
 .cover.square { aspect-ratio: 1; }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
 @media (max-width: 600px) { .lib-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; } }
@@ -578,7 +590,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .list.dated > .day-h { display: none; }
   .list.dated > .day-h:first-child + .item { border-top: 0; }
   .sess .cover { width: 30px; }
-  .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
+  .sess .cover .ph .ini { font-size: min(0.75rem, 40cqi); }
   .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
   .sess .sub > * { flex: none; }
   .sess .sub .when, .sess .sub .note { display: none; }
@@ -1005,7 +1017,7 @@ select.input.sm { padding-right: 26px; }
 .sg-alt:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); }
 .sg-alt .cover { width: 34px; border-radius: 7px; }
 .sg-alt .cover .ph .full { display: none; }
-.sg-alt .cover .ph .ini { display: block; font-size: min(0.75rem, 34cqi); }
+.sg-alt .cover .ph .ini { display: block; font-size: min(0.75rem, 40cqi); }
 .sg-alt .ttl { display: block; font-weight: 600; font-size: 0.875rem; }
 .sg-alt .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.7812rem; color: var(--muted); line-height: 1.3; margin-top: 2px; }
 .sg-alt > svg { color: var(--muted); }
