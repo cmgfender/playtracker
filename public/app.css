@@ -818,8 +818,10 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 
 /* wrapped */
 .wrapped { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-/* two to a row: a last card on its own fills the row */
-@media (min-width: 601px) and (max-width: 840px), (min-width: 861px) and (max-width: 1100px) { .wrapped > .wcard:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+/* room for two to a row (two of 260px, not three): a last card on its own fills the row. By the room
+   the cards have, not the window's width: a phone on its side has no sidebar beside them */
+.wr { container: wr / inline-size; }
+@container wr (min-width: 536px) and (max-width: 811.98px) { .wrapped > .wcard:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 .wcard { border-radius: 22px; padding: 22px; min-height: 160px; position: relative; overflow: hidden; border: 1px solid var(--line); background: var(--panel); }
 .wcard .big { font-size: 2.75rem; font-weight: 800; letter-spacing: -.04em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
 /* the end mixes in pink at 55%: the accent's own ink still reaches 4.5:1 there for every preset */
