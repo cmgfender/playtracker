@@ -40,7 +40,7 @@ export function words(g, tags = [], as = (s) => s) {
  * its title and its copies, so a rename, a merge into another copy or a number used again changes nothing.
  * all: every finished game, to mark what is there when posting is turned on.
  */
-const finished = (target) => ({ db, all = false }) => {
+export const finished = (target) => ({ db, all = false }) => {
   const from = new Date(); from.setDate(from.getDate() - DAYS);
   const today = dayKey(Date.now());
   const since = Number(db.prepare("SELECT sig FROM reports_sent WHERE target = ? AND key = 'since'").get(target)?.sig) || null;
