@@ -590,7 +590,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .list.dated > .day-h { display: none; }
   .list.dated > .day-h:first-child + .item { border-top: 0; }
   .sess .cover { width: 30px; }
-  .sess .cover .ph .ini { font-size: min(0.75rem, 40cqi); }
+  .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
   .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
   .sess .sub > * { flex: none; }
   .sess .sub .when, .sess .sub .note { display: none; }
