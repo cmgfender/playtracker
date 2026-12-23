@@ -19,7 +19,7 @@ import { playedOn, readPlaythrough, checkPlaythrough, insertPlaythrough, isPlayt
 import { originalOf, originalBefore } from '../../services/originals.js';
 import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
-import { sendSummary } from '../../services/webhook.js';
+import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
@@ -45,8 +45,8 @@ export function register(r, app, ctx) {
       + 'achievements: { unlocked, points, rarest, platinums }, longest_session, busiest_day, streak_days, text }',
   });
   r.post('/api/v1/summary/week/send', async () => {
-    const url = settings.get('webhook_url');
-    if (!url) throw new HttpError(400, 'Set a webhook URL first');
+    const url = destination(settings.all());
+    if (!url) throw new HttpError(400, 'Choose where to send notifications first');
     const s = weeklySummary(db, { weeksAgo: 1, weekStartsOn: settings.get('week_starts_on') });
     const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
     try { await sendSummary(url, f.summary, f.text); } catch (err) { throw new HttpError(502, err.message); }

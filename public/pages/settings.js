@@ -30,6 +30,25 @@ function assumedInfo(a, ig) {
     : `<p class="small" style="margin:10px 0 0"><span class="badge">Off</span> These games count 0 hours. Turning it on would add about <b>${h(a.minutes)}</b> across <b>${plural(a.games, 'game')}</b>${where ? ` (${where})` : ''}${top ? `, the most for ${top}` : ''}.${none}${tuned}</p>`;
 }
 
+// where notifications can go besides a plain webhook: what each needs, and where to find it
+const CHANNEL = {
+  ntfy: { name: 'ntfy', url: ['Topic address', 'https://ntfy.sh/your-topic', 'Subscribe to the same topic in the ntfy app. Anyone who knows its name can read it, so pick one that is hard to guess.'], token: ['Access token', 'Only if the topic needs one.'], optional: true },
+  gotify: { name: 'Gotify', url: ['Server address', 'http://gotify.local:8080', ''], token: ['App token', 'In Gotify, open Apps and create an application.'] },
+  telegram: { name: 'Telegram', token: ['Bot token', 'Message @BotFather in Telegram, send /newbot and copy the token.'], chat: ['Chat ID', '123456789', 'Send your new bot a message first. A bot such as @userinfobot tells you your ID.'] },
+};
+function channelForm(kind, s) {
+  const c = CHANNEL[kind];
+  if (!c) return `<div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with Home Assistant, n8n…</div></div>`;
+  const saved = s.webhook_kind === kind;
+  const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
+  return `<form class="stack" autocomplete="off">
+    ${c.url ? field('nt-url', c.url, saved ? s.webhook_url : '') : ''}
+    <div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>
+    ${c.chat ? field('nt-chat', c.chat, saved ? s.webhook_chat : '') : ''}
+    <div class="row wrap"><button class="btn primary" id="nt-save">${icon('check')}Save &amp; send a test</button>${saved && s.webhook_ready ? '<button type="button" class="btn ghost danger" id="nt-off">Turn off</button>' : ''}</div>
+  </form>`;
+}
+
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 
@@ -178,7 +197,7 @@ export const SETTINGS_INDEX = [
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
   ]],
   ['Alerts & access', [
-    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
+    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
     ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
@@ -218,7 +237,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
     metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
-    notifications: st.webhook_url ? (st.weekly_summary ? 'Webhook · weekly' : 'Webhook') : 'Off',
+    notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
     tokens: tokens.length ? plural(tokens.length, 'token') : 'None',
     help: version ? `Version ${esc(version)}` : '',
@@ -533,9 +552,13 @@ Celeste,PC,1:30</pre>
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link, sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
-          <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
+          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or webhook'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
+          ${sw('alert_completed', 'Games at 100%', 'When you unlock the last achievement, or earn the platinum')}
+          ${sw('alert_milestones', 'Milestones', 'When you reach one, such as 1,000 hours or your 100th game')}
+          ${sw('alert_sign_in', 'Sign-ins about to end', 'A week before a PlayStation sign-in runs out, so syncing never stops')}
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}
           <div class="setting"><div><div class="t">Summary time</div></div><input class="input" type="time" data-str="weekly_summary_time" value="${esc(s.weekly_summary_time)}" style="width:auto" aria-label="Weekly summary time"></div>
           <div class="row wrap" style="margin-top:8px"><button class="btn sm" id="wk-preview">${icon('eye')}Preview</button><button class="btn sm" id="wk-send">${icon('external')}Send last week’s now</button></div>
@@ -577,7 +600,7 @@ Celeste,PC,1:30</pre>
     if (a && $('#as-info')) $('#as-info').innerHTML = assumedInfo(a, ig);
   });
   $$('[data-num]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.num]: Number(el.value) }, el)));
-  $$('[data-str]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.str]: el.value }, el)));
+  $$('[data-str]', view).filter((el) => !el.closest('#nt-to')).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.str]: el.value }, el)));
   $$('[data-seg]', view).forEach((g) => g.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
@@ -980,10 +1003,33 @@ Celeste,PC,1:30</pre>
     if (!e.target.closest('#ig-run')) return;
     try { igShow(await api('/igdb/run', { method: 'POST' })); } catch (err) { fail(err); }
   });
+  const channelBox = $('#nt-to');
+  let channel = s; // as last saved
+  $('#nt-kind').addEventListener('change', (e) => { channelBox.innerHTML = channelForm(e.target.value, channel); });
+  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]')) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
+  channelBox.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const kind = $('#nt-kind').value;
+    const b = $('#nt-save');
+    const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
+    if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
+    b.disabled = true;
+    try {
+      // sent first, saved only once it went through
+      await api('/notifications/test', { method: 'POST', body });
+      await api('/settings', { method: 'PUT', body });
+      toast(`Test message sent through ${CHANNEL[kind].name}`);
+      rerender();
+    } catch (err) { fail(err); b.disabled = false; }
+  });
+  channelBox.addEventListener('click', async (e) => {
+    if (!e.target.closest('#nt-off')) return;
+    try { await api('/settings', { method: 'PUT', body: { webhook_kind: 'webhook', webhook_url: '', webhook_token: '', webhook_chat: '' } }); toast('Notifications are off'); rerender(); } catch (err) { fail(err); }
+  });
   $('#wk-preview').addEventListener('click', async () => {
     try {
       const w = await api('/summary/week?weeks_ago=1');
-      modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What the webhook gets on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_url ? '' : ' (once a webhook URL is set)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
+      modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
     } catch (e) { fail(e); }
   });
   $('#wk-send').addEventListener('click', async (e) => {

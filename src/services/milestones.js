@@ -209,7 +209,7 @@ export const TEXT = {
   days: (v) => `${n(v)} days with tracked play`,
   streak: (v) => `${n(v)} days in a row`,
   sessions: (v) => `${n(v)} sessions`,
-  long_session: (v) => `A ${n(v)}-hour session`,
+  long_session: (v) => `${v === 8 ? 'An' : 'A'} ${n(v)}-hour session`,
   night: (v) => (v === 1 ? 'Still playing at 3 am' : `${n(v)} nights still playing at 3 am`),
 };
 

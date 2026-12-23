@@ -11,6 +11,7 @@ import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
+import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
@@ -344,6 +345,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
+  const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
   sync.onSynced = (result) => { if (result) yamtrack.kick(); };
@@ -360,7 +362,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
@@ -552,7 +554,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); igdb.start(); prepare.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); if (runtime === 'server') yamtrack.start(); }
   let closed = false;
   return {
     server, app,
@@ -564,6 +566,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       prepare.stop();
       backups.stop();
       weekly.stop();
+      alerts.stop();
       igdb.stop();
       yamtrack.stop();
       server.close();

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
+import { destination, sendTest } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -26,6 +27,8 @@ export function register(r, app, ctx) {
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
     // address or user drops it unless a password comes with the change, so it is never sent elsewhere.
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('yamtrack_password' in v.values)) v.values.yamtrack_password = '';
+    // and so does a notification token: another service, address or chat drops it unless it comes along
+    if (['webhook_kind', 'webhook_url', 'webhook_chat'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('webhook_token' in v.values)) v.values.webhook_token = '';
     settings.set(v.values);
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
@@ -47,6 +50,18 @@ export function register(r, app, ctx) {
     const s = settings.public();
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
+  r.post('/api/v1/notifications/test', async (c) => {
+    const v = validateSettings(Object.fromEntries(Object.entries(c.body || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+    const saved = settings.all();
+    const s = { ...saved, ...v.values };
+    // (the saved token goes only where it was saved for)
+    if (!v.values.webhook_token && ['webhook_kind', 'webhook_url', 'webhook_chat'].some((k) => s[k] !== saved[k])) s.webhook_token = '';
+    const to = destination(s);
+    if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
+    try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
+    return { ok: true };
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
