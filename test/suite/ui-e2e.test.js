@@ -1746,11 +1746,19 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(burst.every((t) => HOME_H1.test(t) || t === 'Activity') && burst.includes('Activity'), `only the page being left and the last target are shown: ${burst}`);
       clean(h);
 
-      // a slow server: the page being left stays (inert) for 150ms, then a skeleton in the new page's shape
+      // a slow server: the page being left stays (taking no taps) for 150ms, then a skeleton in the new page's shape
       await page.route('**/api/v1/**', async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue().catch(() => {}); });
       await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
       assert.equal(await page.evaluate(viewReady), false, 'ready is false the moment a navigation starts, although the old page is still on screen');
-      assert.ok(await page.locator('main.leaving').count() === 1 && await page.locator('main.leaving').evaluate((m) => m.inert && !m.querySelector('[id]')), 'the page being left is inert and has given up its ids');
+      const left = await page.evaluate(() => {
+        const m = document.querySelector('main.leaving');
+        if (!m) return null;
+        // a tap on it does nothing: not the page's own handlers, not a link
+        let reached = false; m.addEventListener('click', () => { reached = true; });
+        const link = m.querySelector('a[data-link]'); const at = location.pathname; link.click();
+        return { hidden: m.getAttribute('aria-hidden'), ids: !!m.querySelector('[id]') || !!m.id, focus: m.contains(document.activeElement), reached, moved: location.pathname !== at };
+      });
+      assert.deepEqual(left, { hidden: 'true', ids: false, focus: false, reached: false, moved: false }, 'the page being left takes no taps or focus and has given up its ids');
       await page.locator('#view .lib-grid .skel').first().waitFor({ timeout: 3000 });
       const sk = await page.evaluate(() => ({
         tiles: document.querySelectorAll('#view .lib-grid .skel').length, kpis: document.querySelectorAll('#view .kpis .skel').length, busy: document.querySelector('#view').getAttribute('aria-busy'),
