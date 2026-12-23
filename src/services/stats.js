@@ -650,7 +650,7 @@ export function lifetime(db) {
     tot.played = playedGameIds(db).size;
     const k = countedKinds(db);
     const status = db.prepare('SELECT status, COUNT(*) n FROM games GROUP BY status').all();
-    const byPlatform = db.prepare('SELECT platform, COALESCE(SUM(playtime_min),0) minutes, COUNT(DISTINCT game_id) games FROM entries WHERE excluded = 0 GROUP BY platform ORDER BY minutes DESC').all();
+    const byPlatform = db.prepare('SELECT platform, COALESCE(SUM(playtime_min),0) minutes, COUNT(DISTINCT game_id) games FROM entries WHERE excluded = 0 GROUP BY platform ORDER BY minutes DESC, platform').all();
     // hours assumed for games a platform reports no time for (services/assumed.js): part of the total, and told apart
     const assumed = db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m, COUNT(*) n FROM entries WHERE excluded = 0 AND account_id IS NULL AND ext_id LIKE 'assumed:%'").get();
     return {

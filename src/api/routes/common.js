@@ -279,3 +279,10 @@ export function clientAddress(req) {
   const fwd = env('TRUST_PROXY') === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
   return fwd || req.socket?.remoteAddress || '?';
 }
+
+/**
+ * ?platform=, or null for every platform. A script with nothing chosen sends the word "null" or
+ * "undefined": taken as a platform, its empty answer was kept under the name of the one for all of
+ * them, and everybody was shown it until something changed.
+ */
+export const platformParam = (query) => (['null', 'undefined'].includes(query.platform) ? null : query.platform || null);

@@ -18,7 +18,7 @@ import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/play
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED } from '../services/stats.js';
-import { signInStore, gameRow, recentFromDay, editionInfo } from './routes/common.js';
+import { signInStore, gameRow, recentFromDay, platformParam, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
@@ -183,7 +183,7 @@ function context(app) {
     if (g != null && g !== '' && !allowed.includes(g)) throw new HttpError(400, `group must be ${allowed.join(', ')}`);
     return g || undefined;
   };
-  const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on') });
+  const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on') });
   const SESSION_REF_DOC = '{ session_id, minutes, game_id, title, cover_url, platform, started_at (null unless exact), ended_at, day (local, of the end), precise }';
 
   // what is being played now: seen by a platform, or timed with the play timer

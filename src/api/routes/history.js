@@ -22,7 +22,7 @@ import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
-import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
+import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -535,7 +535,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/history/review', (c) => {
     const limit = clamp(c.query.limit, 30, 1, 200);
     const offset = clamp(c.query.offset, 0, 0, 1e9);
-    const platform = c.query.platform || null;
+    const platform = platformParam(c.query);
     return memo(db, `hist-review:${limit}:${offset}:${platform}`, () => {
       const where = `e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NULL
         AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
