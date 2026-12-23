@@ -72,7 +72,7 @@ export const romm = {
 
   check(config) {
     const url = address(config.url);
-    if (!/^\S+$/.test(config.token)) throw new ReportError('Check the token: it has no spaces in it', { status: 400 });
+    if (!/^\S+$/.test(config.token)) throw new ReportError('Check the token: it has no spaces in it', { status: 400, field: 'token' });
     return { url, token: config.token };
   },
   where: (config) => { const u = new URL(config.url); return `${u.host}${u.pathname.replace(/\/$/, '')}`; },
