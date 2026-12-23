@@ -3,6 +3,7 @@
 // Run: node --test test/suite/ui-e2e-back-place.test.js
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { seedDemo } from '../../src/demo.js';
 import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
@@ -203,10 +204,12 @@ for (const app of [true, false]) {
 }
 
 test('Back in a browser • a page that fills in late is still at its place, once', UI, async () => {
-  const h = await openPage(browser, lib.origin, { viewport: { width: 1000, height: 600 }, reducedMotion: 'reduce' });
+  const played = await startApp();
+  seedDemo(played.app.db);
+  const h = await openPage(browser, played.origin, { viewport: { width: 1000, height: 600 }, reducedMotion: 'reduce' });
   const { page } = h;
   try {
-    await page.goto(`${lib.origin}/stats`);
+    await page.goto(`${played.origin}/stats`);
     await waitView(page);
     await page.waitForTimeout(400);
     await page.evaluate(() => window.scrollTo(0, 700));
@@ -223,5 +226,5 @@ test('Back in a browser • a page that fills in late is still at its place, onc
     await page.waitForTimeout(200);
     near(await page.evaluate(() => Math.round(scrollY)), y, 'the place');
     assert.equal(await page.evaluate(() => history.state?.viewY), undefined, 'used once');
-  } finally { await h.close(); }
+  } finally { await h.close(); await played.close(); }
 });
