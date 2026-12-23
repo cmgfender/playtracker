@@ -131,7 +131,7 @@ export async function insights(view, stale) {
         ${kpi('Median', fmtMin(sl.median_minutes), plural(sl.sessions, 'session'))}
         ${kpi('90% under', fmtMin(sl.p90_minutes), `mean ${fmtMin(sl.mean_minutes)}`)}
         ${kpi('Longest', L ? fmtMin(L.minutes) : '—', L ? `<a class="link" href="/game/${L.game_id}" data-link>${esc(L.title)}</a>` : '')}
-        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} of ${sl.sessions} sessions timed exactly` : 'all exact')}
+        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions.toLocaleString()} of ${sl.sessions.toLocaleString()} sessions timed exactly` : 'all exact')}
       </div>${histogram({ buckets: sl.buckets, median: sl.median_minutes, p90: sl.p90_minutes }, { keys: 'Sessions by length; arrow keys read each bar' })}`
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">
@@ -189,7 +189,7 @@ export async function insights(view, stale) {
     const starts = st.count ? `<p class="ins-lead">Since tracking began you started <b>${plural(st.count, 'game')}</b>${st.outcomes.finished ? `, finished ${st.outcomes.finished}` : ''}${st.outcomes.tried ? `, only tried ${st.outcomes.tried}` : ''}. A typical start gets ${fmtMin(st.median_minutes)} over ${plural(Math.round(st.median_days), 'day')}.</p>
       ${OUT.filter(([k]) => st.outcomes[k]).map(([k, l, color]) => meterRow(esc(l), st.outcomes[k], maxO, plural(st.outcomes[k], 'game'), color)).join('')}
       <div class="list" style="margin-top:8px">${st.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">since ${fmtDate(day(x.first_day))} · ${plural(x.days, 'day')} played${x.early_share >= 0.5 && x.days > 1 ? ` · ${pct(x.early_share)} in the first week` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}<div><span class="badge ${outLabel[x.outcome][1]}">${outLabel[x.outcome][0]}</span></div></div></a>`).join('')}</div>
-      ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count} starts.`) : ''}`
+      ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count.toLocaleString()} starts.`) : ''}`
       : none('No new games started in this range (a start is the first play of a game, tracked as it happened).');
     const sp = s.staying_power;
     const staying = sp ? `<div class="kpis k2 strip">${kpi('First week', `${Math.round(sp.median_early_share * 100)}<small>%</small>`, `of a game’s hours, at the median`)}${kpi('Played over', plural(Math.round(sp.median_span_days), 'day'), 'first to last session, at the median')}</div>
@@ -197,7 +197,7 @@ export async function insights(view, stale) {
       : none(['7d', '30d', '90d'].includes(f.range) ? `Needs games started at least ${s.rules.settled} days ago: try a longer range.`
         : `Needs games started at least ${s.rules.settled} days ago: none started in this range is that old yet (games are started by tracked play).`);
     const cb = s.comebacks;
-    const comebacks = cb.count ? `<div class="list">${cb.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">back on ${fmtDate(day(x.returned_on))} after ${x.gap_days >= 61 ? plural(Math.round(x.gap_days / 30.4), 'month') : plural(x.gap_days, 'day')}</div></div><div class="amt">${fmtMin(x.minutes_since, { short: x.minutes_since >= 600 })}<div class="tiny muted">since</div></div></a>`).join('')}</div>${cb.count > cb.items.length ? note(`The latest ${cb.items.length} of ${cb.count}.`) : ''}`
+    const comebacks = cb.count ? `<div class="list">${cb.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">back on ${fmtDate(day(x.returned_on))} after ${x.gap_days >= 61 ? plural(Math.round(x.gap_days / 30.4), 'month') : plural(x.gap_days, 'day')}</div></div><div class="amt">${fmtMin(x.minutes_since, { short: x.minutes_since >= 600 })}<div class="tiny muted">since</div></div></a>`).join('')}</div>${cb.count > cb.items.length ? note(`The latest ${cb.items.length} of ${cb.count.toLocaleString()}.`) : ''}`
       : none(`No comebacks in this range: a return to a game after ${s.rules.gap}+ days without it.`);
     return cols([
       `<div class="card"><div class="card-h"><h3>Focus</h3><span class="tiny muted">${esc(s.range.label)} · games per week</span></div>${focus}</div>`,
@@ -345,7 +345,7 @@ export async function insights(view, stale) {
         <div class="seg" id="in-yoy" aria-label="Show"><button data-yoy="month" class="${f.yoy === 'month' ? 'on' : ''}">Per month</button><button data-yoy="total" class="${f.yoy === 'total' ? 'on' : ''}">Running total</button></div></div>
       ${lead}${chart}
       <div class="scroll-x" style="margin-top:12px"><table class="tbl"><thead><tr><th>Year</th><th>Played</th><th>So far${through ? ` (to ${esc(through)})` : ''}</th><th>Sessions</th><th>Games</th><th>New</th><th>Top game</th></tr></thead><tbody>
-        ${list.slice().reverse().map((yr) => `<tr><td><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played}</td><td>${yr.new_games}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
+        ${list.slice().reverse().map((yr) => `<tr><td><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played.toLocaleString()}</td><td>${yr.new_games.toLocaleString()}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
 
@@ -604,7 +604,7 @@ export function eraStrip(tl, { through } = {}) {
   return `${chart('erastrip', { eras, from: range.from, to: range.to, through: through && through > range.to ? through : null }, { keys: 'Reigns on a timeline; arrow keys read each one' })}
     ${legend.length ? `<div class="legend era-legend">${legend.join('')}</div>` : ''}
     <div class="era-years">${earlier.length ? `<details class="era-earlier"><summary class="small">${earlier[0][0]}–${earlier.at(-1)[0]}: ${plural(earlier.reduce((n, [, list]) => n + list.length, 0), 'earlier reign')}</summary>${earlier.map(yearSection).join('')}</details>` : ''}${recent.map(yearSection).join('')}</div>
-    ${note(`${plural(games.length, 'reign')} of ${plural(new Set(games.map((e) => e.game_id)).size, 'game')}${returns ? `, ${plural(returns, 'return')}` : ''}. A reign is a run of months one game led; a narrow one-month detour does not split it.`)}`;
+    ${note(!games.length ? 'No game led a month. A reign is a run of months one game led.' : `${plural(games.length, 'reign')} of ${plural(new Set(games.map((e) => e.game_id)).size, 'game')}${returns ? `, ${plural(returns, 'return')}` : ''}. A reign is a run of months one game led; a narrow one-month detour does not split it.`)}`;
 }
 
 /** A pattern of GET /stats/records as a line, the number first (its own text otherwise). Also used by the game page. */

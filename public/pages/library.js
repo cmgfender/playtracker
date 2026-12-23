@@ -489,7 +489,7 @@ export async function library(view, stale) {
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
       if (items.length < (small ? 1 : min)) return '';
-      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
+      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total.toLocaleString()}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span>${system(g)}<span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
     host.innerHTML = html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';

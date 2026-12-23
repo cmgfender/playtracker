@@ -13,7 +13,7 @@ import { reinferEntry } from '../../services/inference.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough, playthroughQuestions } from '../../services/playthroughs.js';
 import { historyContext } from '../../services/histcontext.js';
 import { transferRepairs } from '../../services/changes.js';
-import { dataVersion, unmarkedMemo, recordedMinutes, countedKinds, longDays } from '../../services/stats.js';
+import { dataVersion, unmarkedMemo, recordedMinutes, countedKinds, longDays, parseDay } from '../../services/stats.js';
 
 const day = 86400000;
 const conflict = () => { throw new HttpError(409, 'The library changed. Refresh the page and review the new totals.'); };
@@ -108,7 +108,7 @@ function review(db, include) {
   const onDay = db.prepare(`SELECT COALESCE(MIN(CASE WHEN g.hidden=0 THEN p.game_id END), MIN(p.game_id)) game
     FROM play_days p JOIN games g ON g.id=p.game_id WHERE p.excluded=0 AND p.estimated IN (0, 1) AND p.day=?`);
   for (const row of unmarkedMemo(db, 'librarian-days', () => longDays(db).map(d => ({ ...d, ...onDay.get(d.day) })))) {
-    add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + row.day + '.', { date: row.day });
+    add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + new Date(parseDay(row.day)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '.', { date: row.day });
   }
   const accepted = new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:before-release:%'").all().map(x=>x.key));
   const shared = {};
