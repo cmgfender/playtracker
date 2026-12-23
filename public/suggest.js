@@ -116,7 +116,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''}</p>`;
     if (!picks.length) {
       const ex = d.excluded_counts;
-      const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`].filter(Boolean);
+      const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`,
+        ex.just_played && 'the game you are in the middle of', ex.wishlist && `${plural(ex.wishlist, 'game')} on your wishlist`, ex.hidden && plural(ex.hidden, 'hidden game')].filter(Boolean);
       body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b>${why.length ? ` Left out: ${why.join(', ')}.` : ' Add games or connect an account, and picks appear here.'}</p></div>${foot}`;
       return;
     }

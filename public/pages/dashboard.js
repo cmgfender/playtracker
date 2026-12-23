@@ -374,7 +374,7 @@ export async function dashboard(view, stale) {
       : (nDupes === 1 ? 'A possible duplicate' : `${nDupes} possible duplicates`), dupes.counts.double_counted ? 'Compare hours before excluding a copy' : 'Merge copies of one game, or keep them apart'],
     nRough && ['/librarian/dates', 'history', `${plural(nRough, 'entry', 'entries')} with uncertain dates`, 'These hours already count. Add dates to improve your charts.'],
     same?.items?.length && [`/game/${same.items[0].game_id}`, 'dupes', (() => { const n = new Set(same.items.map((x) => x.game_id)).size; return n === 1 ? `${esc(same.items[0].title)}: the same play twice?` : `${n} games may count the same play twice`; })(), 'Both count until you say if it was one play or two'],
-    gaps?.items?.length && ['#which-days', 'clock', gaps.items.length === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${gaps.items.length} games played over days without a sync`, `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
+    gaps?.items?.length && ['#which-days', 'clock', (() => { const n = new Set(gaps.items.map((x) => x.game_id)).size; return n === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${n} games played over days without a sync`; })(), `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
     sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', ...suggestPrompt(sugg)]
       // (on any library: a Backlog or On hold game you have taken up again, in the same list)
@@ -660,7 +660,8 @@ function briefText(parts) {
 function briefHead(b, greeting, d, wk) {
   const streak = d.month.streaks.current;
   const t = d.today;
-  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
+  // (the brief names no hidden game: played most today, it is not named here either)
+  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] && t.top_games[0].game_id === b?.today?.game_id ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
   if (!b?.text && !d.lifetime.sessions && d.lifetime.games) {
     return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${d.lifetime.total_minutes ? `${fmtMin(d.lifetime.total_minutes, { precise:true })} total` : 'No hours yet'} · Weekly totals start with your first tracked session${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
