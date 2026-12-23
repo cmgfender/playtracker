@@ -177,6 +177,10 @@ export const countedSittingMemo = (db, key, fn) => keptWhile(db, 'countedSitting
 export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
 /** The same for sessions' own columns alone, those of no minutes too. */
 export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
+/** The same for sessions' own columns and which copies count, on what platform: nothing of the games they are of. */
+export const countedSessionMemo = (db, key, fn) => keptWhile(db, 'countedSessions', key, fn);
+/** The same for copies, every column of their sessions and their unlocks: what removing them would remove. */
+export const holdingMemo = (db, key, fn) => keptWhile(db, 'holdings', key, fn);
 /** The same for games' titles and their tags. */
 export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
 /** The same for copies, their play and their unlocks: nothing of the games they are of. */
@@ -266,7 +270,7 @@ function keptWhile(db, part, key, fn) {
   return v;
 }
 const PARTS = { play: (r) => r.play, past: (r) => r.past, days: (r) => r.days, pastdays: (r) => r.pastdays, counted: (r) => r.counted, pastcounted: (r) => r.pastcounted, earlyCounted: (r) => `${r.pastcounted}|${r.counting}`, countedSittings: (r) => `${r.counted}|${r.counting}`, countedSessions: (r) => `${r.sittings}|${r.counting}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
-  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
+  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`, holdings: (r) => `${r.sittings}|${r.unlocks}|${r.owned}`,
   unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
   library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
 function partOf(db, part) {

@@ -19,6 +19,8 @@ import { mergeGames, splitEntry } from '../../src/services/library.js';
 import { milestones } from '../../src/services/milestones.js';
 import { facts } from '../../src/services/facts.js';
 import { findings } from '../../src/services/findings.js';
+import { launchProof } from '../../src/services/franchises/launch.js';
+import { suggest } from '../../src/services/suggest.js';
 import { punchcard, weekdayMinutes } from '../../src/services/insights.js';
 import { membership, unitGame } from '../../src/services/legends/members.js';
 import { yearRace, timeMachine } from '../../src/services/showcase.js';
@@ -99,6 +101,9 @@ function plainStreakDays(db, { gameId, platform } = {}) {
   }
   return out;
 }
+/** The usual session length suggestions give each game, and what series pages take as proof of launch day. */
+const lengths = (db) => { const seen = {}; for (const minutes of [30, 90, 240]) for (const x of suggest(db, { minutes, count: 10, seed: 3 }).picks) seen[x.game_id] = x.typical_session_minutes; return seen; };
+const proof = (db) => [...launchProof(db, db.prepare('SELECT id FROM games ORDER BY id').all().map((g) => g.id))].map(([id, x]) => [id, x.igdb, x.store, x.unlock, x.tracked]);
 const rounded = (m) => [...m].map(([d, v]) => [d, Math.round(v * 1000) / 1000]).filter(([, v]) => v > 0).sort();
 /** The same days with the same minutes (sums in another order differ in the last digits), and the same of them count. */
 function sameDays(got, want, msg = '') {
@@ -107,7 +112,7 @@ function sameDays(got, want, msg = '') {
 }
 
 const PAGES = ['/summary', '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings', '/stats/timeline?range=all', '/stats/punchcard',
-  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime', '/stats/style', '/stats/style?range=all', '/stats/style?range=all&platform=steam', '/history/review', '/librarian', '/duplicates'];
+  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime', '/stats/style', '/stats/style?range=all', '/stats/style?range=all&platform=steam', '/history/review', '/history/summary', '/librarian', '/duplicates'];
 const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|scanned_at|now|as_of|server_time)$/.test(k) ? undefined : x));
 
 describe('streak days', () => {
@@ -324,7 +329,7 @@ test('the years before stand while recent play changes: 120 changes on either si
     const pages = (d) => [
       years(d), [...gameDays(d)].sort((x, y) => x[0] - y[0]).map(([id, x]) => [id, x.first, x.last]), to3(milestones(d, { all: true, limit: 1000 })), to3(facts(d, { limit: 50 })),
       to3(punchcard(d, { range: 'all' })), to3(punchcard(d, { range: '365d' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-12-22' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-08-31' })),
-      to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 })), legendary(d)];
+      to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(findings(d, { range: '180d', platform: 'steam', limit: 50 })), to3(findings(d, { range: 'year:2026', estimates: 'exclude', limit: 50 })), lengths(d), proof(d), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 })), legendary(d)];
     const legendary = (d) => { const m = membership(d); return to3([m.genUnits, m.placeUnits, m.places, m.genEnds, m.sets.generation, m.sets.place].map((x) => [...x].map(([k, v]) => [k, v instanceof Map ? [...v] : v?.u ? { ...unitGame(v), plat: [...v.u.plat], consoles: [...(v.u.consoles || [])] } : v]))); };
     const read = (d, i = 0) => JSON.stringify(i % 3 ? days(d) : [...days(d), ...pages(d)]);
     const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
@@ -361,7 +366,7 @@ test('copies hidden, moved, merged and split among changes of play: 120 of them,
     const { db } = h; const r = seeded(14); const now = Date.now();
     const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
     const read = (d) => { const { length, ...cols } = unlockList(d); return to3([
-      rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), rounded(dailyTotals(d, { platform: 'xbox' })), rounded(dailyTotals(d, { gameId: 3 })), longDays(d),
+      rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), rounded(dailyTotals(d, { platform: 'xbox' })), rounded(dailyTotals(d, { gameId: 3 })), longDays(d), lengths(d), proof(d), findings(d, { range: '180d', limit: 50 }), findings(d, { range: '365d', platform: 'xbox', limit: 50 }),
       [...copyDays(d)].sort((a, b) => a[0] - b[0]), [...gameDays(d)], length, Object.values(cols).map((c) => [...c]), lifetime(d), countedKinds(d), milestones(d, { all: true, limit: 1000 })]); };
     const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
     const did = {};

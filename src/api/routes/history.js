@@ -7,7 +7,7 @@ import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js'
 import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
-import { memo } from '../../services/stats.js';
+import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
@@ -541,8 +541,10 @@ export function register(r, app, ctx) {
         AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
       const args = platform ? [platform] : [];
       // (how uncertain each copy is, summed once: for the count, the total and which ones this page shows)
-      const unsure = db.prepare(`SELECT * FROM (SELECT e.id, (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0 ORDER BY unc DESC, id`).all(...args);
+      const doubt = sessionMemo(db, 'hist-doubt', () => new Map(db.prepare(`SELECT s.entry_id id, SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END) unc
+          FROM sessions s WHERE s.source = 'inferred' GROUP BY s.entry_id HAVING unc > 0`).all().map((x) => [x.id, x.unc])));
+      const unsure = db.prepare(`SELECT e.id FROM entries e WHERE ${where}`).all(...args).filter((x) => doubt.has(x.id))
+        .map((x) => ({ id: x.id, unc: doubt.get(x.id) })).sort((a, b) => b.unc - a.unc || a.id - b.id);
       const total = { n: unsure.length, m: unsure.reduce((t, x) => t + x.unc, 0) };
       const copy = db.prepare(`SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name
         FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?`);
@@ -588,8 +590,8 @@ export function register(r, app, ctx) {
   });
 
   r.get('/api/v1/history/summary', () => memo(db, 'hist-summary', () => {
-    const rows = db.prepare(`SELECT s.kind, s.confidence, COUNT(DISTINCT s.entry_id) entries, SUM(s.minutes) minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY s.kind, s.confidence`).all();
+    const rows = countedSessionMemo(db, 'hist-kinds', () => db.prepare(`SELECT s.kind, s.confidence, COUNT(DISTINCT s.entry_id) entries, SUM(s.minutes) minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY s.kind, s.confidence`).all());
     const style = styleOf(db);
     // only titles that can still be enriched (as on /system): custom accounts never are
     const enrichable = db.prepare('SELECT id, platform FROM accounts').all().filter((a) => providers[a.platform]?.enrich).map((a) => a.id);

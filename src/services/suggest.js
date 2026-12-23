@@ -29,8 +29,9 @@ import { catalogConflicts } from './catalog-conflicts.js';
 //
 // The aggregates come from indexed SQL (entries, the per-day rollup, achievements, session-length
 // frequencies) and are memoized until the next write.
-import { HttpError, fmtMinutes } from '../util.js';
-import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
+import { HttpError, fmtMinutes, scanRows } from '../util.js';
+import { Columns } from './columns.js';
+import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, sittingParts, ownedMemo } from './stats.js';
 import { achievementTotals } from './ach-totals.js';
 import { gameDays } from './play-months.js';
 import { forecasts } from './enjoyment.js';
@@ -114,6 +115,34 @@ function hash01(seed, n) {
 }
 
 // ---------------------------------------------------------------- per-game aggregates (SQL)
+/**
+ * Each game's usual session length, and the library's: { lengths: Map game id -> { median, n }, overall }.
+ * Counted by copy, those of before the last few months once (stats.js sittingParts): a new session adds to them.
+ * (The recent ones found by time: SQLite would go through every session by copy, to group them.)
+ */
+function sessionLengths(db) {
+  const LENGTH = { entry_id: 'int', m: 'num', n: 'int' };
+  const parts = sittingParts(db, 'suggest-lengths', (from, to) => new Columns(LENGTH, scanRows(db, `SELECT s.entry_id, s.minutes m, COUNT(*) n FROM sessions s ${from == null ? '' : 'INDEXED BY sessions_kind_time'} JOIN entries e ON e.id = s.entry_id
+    WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
+      AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ${30 * HOUR})
+      ${from == null ? '' : `AND s.sort_time >= ${from}`} ${to == null ? '' : `AND s.sort_time < ${to}`}
+    GROUP BY s.entry_id, s.minutes`)));
+  const gameOf = new Map(db.prepare('SELECT id, game_id FROM entries WHERE excluded = 0').all().map((e) => [e.id, e.game_id]));
+  const byGame = new Map(); const all = new Map(); // -> Map minutes -> how many sessions of that length
+  for (const part of parts) {
+    const [entry, minutes, count] = ['entry_id', 'm', 'n'].map((k) => part.field(k));
+    for (let i = 0; i < part.length; i++) {
+      const id = gameOf.get(entry(i)); const m = minutes(i); const n = count(i);
+      let l = byGame.get(id);
+      if (!l) byGame.set(id, l = new Map());
+      l.set(m, (l.get(m) || 0) + n);
+      all.set(m, (all.get(m) || 0) + n);
+    }
+  }
+  const usual = (l) => median([...l].sort((a, b) => a[0] - b[0]));
+  return { lengths: new Map([...byGame].map(([id, l]) => [id, { median: usual(l), n: [...l.values()].reduce((a, c) => a + c, 0) }])), overall: usual(all) };
+}
+
 function libraryRows(db, now) {
   return memo(db, `suggest-rows:${dayKey(now)}`, () => {
     const d60 = dayKey(addDays(now, -59)); const d14 = dayKey(addDays(now, -13)); const d3 = dayKey(addDays(now, -2));
@@ -146,22 +175,7 @@ function libraryRows(db, now) {
       .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
     // (a weekly sync's delta is a week of play, not a session), one row per distinct length
-    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => {
-      const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
-        WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
-          AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
-        GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
-      const byGame = new Map(); const all = new Map();
-      for (const f of freq) {
-        let l = byGame.get(f.game_id);
-        if (!l) byGame.set(f.game_id, l = []);
-        l.push([f.m, f.n]);
-        all.set(f.m, (all.get(f.m) || 0) + f.n);
-      }
-      const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
-      const overall = median([...all].sort((a, b) => a[0] - b[0]));
-      return { lengths, overall };
-    });
+    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => sessionLengths(db));
     const played = playedGameIds(db);
     const conflicts=catalogConflicts(db);
     // the game you know under each name: rated, finished or dropped, or played two hours
