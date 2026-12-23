@@ -87,6 +87,29 @@ describe('Undo of a tracked session split into days', () => {
   });
 });
 
+describe('a status date still follows play that arrives late', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 20, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+  const beaten = (g) => q(h, 'SELECT beaten_on d FROM games WHERE id = ?', g)[0]?.d;
+
+  test('after an Undo and the Undo of it, and after a deleted game comes back', async () => {
+    for (const how of ['twice', 'deleted']) {
+      const g = (await h.post('/games', { title: `Hades ${how}`, merge: false })).id;
+      await h.post('/sessions', { game_id: g, minutes: 60, started_at: clock.now - 3 * DAY, status: 'beaten' });
+      assert.equal(beaten(g), '2025-01-17');
+      if (how === 'deleted') await h.del(`/games/${g}?force=true`);
+      const { change } = await h.post(`/changes/${lastChange(h)}/undo`, {});
+      if (how === 'twice') await h.post(`/changes/${change.id}/undo`, {});
+      assert.equal(beaten(g), '2025-01-17');
+      // yesterday's play, known only now: it had ended before the game was marked
+      await h.post('/sessions', { game_id: g, minutes: 30, started_at: clock.now - DAY });
+      assert.equal(beaten(g), '2025-01-19', how);
+      adds(h);
+    }
+  });
+});
+
 describe('Undo never removes a row that took an old id', () => {
   let h;
   before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });

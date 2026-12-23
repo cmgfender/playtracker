@@ -102,7 +102,9 @@ function resolveScope(db, scope) {
 function capture(db, scope) {
   const gameIds = [...scope.games];
   const entryIds = gameIds.length ? db.prepare(`SELECT id FROM entries WHERE game_id IN (${inList(gameIds.length)})`).all(...gameIds).map((r) => r.id) : [];
-  const ids = { games: gameIds, entries: entryIds, keys: [...scope.keys], accounts: [...(scope.accounts || [])] };
+  // (a status date set lately is remembered with its game, see rememberStamp: it goes and comes back with that date)
+  const stamps = gameIds.length ? db.prepare("SELECT key FROM dismissed_duplicates WHERE key >= 'stamp:' AND key < 'stamp;'").all().map((r) => r.key).filter((k) => scope.games.has(Number(k.split(':')[1]))) : [];
+  const ids = { games: gameIds, entries: entryIds, keys: [...new Set([...scope.keys, ...stamps])], accounts: [...(scope.accounts || [])] };
   const out = {};
   for (const t of TABLES) {
     if (t.deep && !scope.deep) continue;
