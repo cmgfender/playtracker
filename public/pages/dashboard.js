@@ -117,7 +117,7 @@ function firstActions(accounts, platforms) {
     <div class="first-actions">
       ${pending
         ? `<a class="btn first-connect" href="/accounts" data-link aria-label="Check accounts" aria-describedby="first-accounts">${label('Check accounts',pending.text,'accounts')}</a>`
-        : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms) || 'Import games and hours'),'accounts')}</button>`}
+        : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms.length > 5 ? [...platforms.slice(0, 4), `${platforms.length - 4} more`] : platforms) || 'Import games and hours'),'accounts')}</button>`}
       <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Say what you played, like “2 hours of Hades”','plus')}</button>
       <a class="btn" href="/librarian/remember" data-link aria-label="Remember old games" aria-describedby="first-book">${label('Remember old games','Pick a console. Dates and hours are optional.','book')}</a>
       <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','Review a file before saving','upload')}</a>
