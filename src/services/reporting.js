@@ -152,15 +152,15 @@ export class Reporting {
   }
 
   /** Send what changed (all: everything that may go twice). One at a time per target. */
-  send(id, { all = false } = {}) {
+  send(id, { all = false, quiet = false } = {}) {
     const under = this.sending.get(id);
     if (under) return under;
-    const run = this.#run(this.target(id), all).finally(() => this.sending.delete(id));
+    const run = this.#run(this.target(id), all, quiet).finally(() => this.sending.delete(id));
     this.sending.set(id, run);
     return run;
   }
 
-  async #run(t, all) {
+  async #run(t, all, quiet) {
     await null; // (so the caller has the promise before anything can fail)
     const config = this.#config(t, null);
     // (no start noted: this library is an older copy, and what was posted since is not known)
@@ -193,9 +193,17 @@ export class Reporting {
     }
     this.retry.delete(t.id);
     const last = { at: Date.now(), ok: true, sent, ...(passed ? { passed } : {}), titles: [...new Set(gone.filter(Boolean))].slice(0, 5) };
-    this.#last(t.id, last);
+    if (sent || !quiet) this.#last(t.id, last);
+    if (memo.has('again')) this.#again(t.id, memo.get('again'));
     if (sent && !t.snapshot) this.log?.info(`Reported ${sent} ${t.unit || 'game'}${sent === 1 ? '' : 's'} to ${t.label}`);
     return last;
+  }
+
+  /** A service that takes some rows one at a time asked for another go soon. One that sends nothing isn't noted. */
+  #again(id, delay) {
+    clearTimeout(this.againTimer);
+    this.againTimer = setTimeout(() => { if (!this.stopped && this.saved(id)?.on) this.send(id, { quiet: true }).catch(() => {}); }, delay);
+    this.againTimer.unref?.();
   }
 
   /** After a sync that changed something. */
@@ -234,5 +242,5 @@ export class Reporting {
   }
 
   start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
-  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); clearTimeout(this.againTimer); }
 }
