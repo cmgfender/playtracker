@@ -82,7 +82,7 @@ const LIFE = [
 
 // the consoles and home computers beyond the best-known ones: the first and the last year with new games
 const MORE = {
-  odyssey: [1972, 1975], channelf: [1976, 1983], astrocade: [1978, 1983], odyssey2: [1979, 1984], intellivision: [1980, 1990], gamewatch: [1980, 1991],
+  odyssey: [1972, 1975], channelf: [1976, 1983], astrocade: [1978, 1983], odyssey2: [1979, 1984], intellivision: [1979, 1990], gamewatch: [1980, 1991],
   arcadia2001: [1982, 1984], colecovision: [1982, 1985], vectrex: [1982, 1984], atari5200: [1982, 1986], sg1000: [1983, 1987], atari7800: [1986, 1992], tg16: [1989, 1995],
   lynx: [1989, 1995], neogeo: [1990, 2004], gamegear: [1991, 1998], cdi: [1991, 1999], segacd: [1992, 1996], supervision: [1992, 1996], pico: [1994, 1998],
   cd32: [1993, 1995], '3do': [1993, 1996], jaguar: [1993, 1998], sega32x: [1994, 1996], pcfx: [1994, 1998], virtualboy: [1995, 1996], pippin: [1996, 1997],
