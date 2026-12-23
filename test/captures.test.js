@@ -596,3 +596,49 @@ test('NVIDIA, Game Bar and Switch file names',()=>{
   }
   assert.equal(parseCapture('2025023014000500_c.jpg').time,null);
 });
+
+test('a game page gets its own newest captures, and nothing for a hidden or unknown game',async t=>{
+  const root=folder(t);
+  for (let i=0;i<14;i++) {
+    const file=join(root,`Halo 2026-03-${String(i+1).padStart(2,'0')} 20-00-00.png`);
+    writeFileSync(file,'x'.repeat(i+1));
+  }
+  writeFileSync(join(root,'Halo 2026-04-01 20-00-00.mp4'),'clip');
+  writeFileSync(join(root,'IMG_0001.png'),'loose');
+  const h=app(t,root);
+  const halo=await h.add('Halo'), forza=await h.add('Forza');
+  const mine=await h.ok('/captures/game/'+halo);
+  assert.equal(mine.configured,true);
+  assert.equal(mine.total,15);
+  assert.equal(mine.items.length,12);
+  assert.deepEqual(Object.keys(mine.items[0]).sort(),['id','name','time','video']);
+  assert.equal(mine.items[0].name,'Halo 2026-04-01 20-00-00.mp4');
+  assert.equal(mine.items[0].video,true);
+  assert.ok(mine.items.every((f,i,all)=>!i || all[i-1].time>=f.time),'newest first');
+  assert.equal((await h.call('/captures/media/'+mine.items[1].id)).status,200);
+  assert.deepEqual(await h.ok('/captures/game/'+forza),{configured:true,total:0,items:[]});
+  // a choice made on the Captures page shows on the game's page at once
+  const page=await h.ok('/captures');
+  assert.equal(page.games.find(g=>g.id===halo).cover,null);
+  const loose=page.items.find(f=>f.name==='IMG_0001.png');
+  await h.ok('/captures/assign',{ids:[loose.id],versions:[loose.version],game:page.games.find(g=>g.id===forza)});
+  assert.deepEqual((await h.ok('/captures/game/'+forza)).items.map(f=>f.name),['IMG_0001.png']);
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(forza);
+  assert.equal((await h.call('/captures/game/'+forza)).status,404);
+  for (const bad of ['0','999999','abc','1.5','-1',String(2**60)]) assert.equal((await h.call('/captures/game/'+bad)).status,404,bad);
+});
+
+test('a game page asks quietly when no folder is set or the folder has gone',async t=>{
+  const none=app(t,'');
+  const id=await none.add('Halo');
+  assert.deepEqual(await none.ok('/captures/game/'+id),{configured:false});
+  const root=folder(t);
+  writeFileSync(join(root,'Halo.png'),'x');
+  const h=app(t,root);
+  const halo=await h.add('Halo');
+  assert.equal((await h.ok('/captures/game/'+halo)).total,1);
+  rmSync(root,{recursive:true,force:true});
+  const gone=await h.call('/captures/game/'+halo);
+  assert.equal(gone.status,200);
+  assert.equal(gone.body.configured,true);
+});

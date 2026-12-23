@@ -412,6 +412,7 @@ export async function game(view, id, stale) {
       </div>
     </div>
     ${strip}
+    <div id="g-captures" hidden></div>
     <div class="grid grid-main game-cols">${columns()}</div>
     ${fixPanel(g)}`;
   /** The two columns and where each one's last card ends; null where they are stacked (a narrow screen). */
@@ -498,6 +499,19 @@ export async function game(view, id, stale) {
   // (a phone opens on the story's first three chapters; the button is hidden where there is room for all)
   $('#g-story-more')?.addEventListener('click', (e) => { $('#g-story').classList.add('all'); e.currentTarget.remove(); });
   balance();
+  // Its newest captures, when the server has a captures folder: drawn once they are known, under the summary.
+  if (state.runtime !== 'ios') {
+    api(`/captures/game/${g.id}`, { live: true }).then((r) => {
+      const box = $('#g-captures', view);
+      if (stale() || !box || !r?.configured || !r.items?.length) return;
+      const src = (f) => `/api/v1/captures/media/${encodeURIComponent(f.id)}`;
+      box.innerHTML = `<div class="card capture-shelf"><div class="card-h"><h2>Captures</h2><a class="btn ghost sm" href="/captures?game=${g.id}" data-link>See all ${r.total}</a></div>
+        <div class="capture-strip">${r.items.map((f) => `<a href="/captures?game=${g.id}&open=${f.id}" data-link aria-label="${esc(`Open ${f.name}`)}"><span class="capture-shot">${f.video
+          ? `<video muted playsinline preload="metadata" tabindex="-1" src="${src(f)}#t=0.1"></video><span class="capture-video">${icon('play')} Clip</span>`
+          : `<img loading="lazy" decoding="async" alt="" src="${src(f)}">`}</span></a>`).join('')}</div></div>`;
+      box.hidden = false;
+    }).catch(() => {});
+  }
   bindSessionEdits(view);
   $('#g-meta-fix')?.addEventListener('click', () => metaModal(g));
   bindDates(view, g);
