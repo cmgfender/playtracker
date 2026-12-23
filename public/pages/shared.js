@@ -273,7 +273,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
@@ -281,13 +281,17 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
   </div>`;
 }
 
+/** Where a session was played: its account by name when the platform has several (Dad's PlayStation, mine). */
+const playedWhere = (s, showGame, platLabel) => (showGame ? `${platDot(s.platform)}${s.account_label ? `<span class="who ellipsis">${esc(s.account_label)}</span>` : ''}`
+  : platLabel || s.account_label ? `<b class="who ellipsis" style="color:var(--text)">${esc(s.account_label || plat(s.platform).label)}</b>` : '');
+
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
-export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
+export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.account_id === b.account_id && !a.precise && !b.precise && !a.started_at && !b.started_at
   && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
 const startOf = (s) => s.started_at || s.window_start;
 const endOf = (s) => s.ended_at || s.window_end;
 /** Back to back (newest first: b ends within 2 minutes of a's start), same game and platform, tracked play: one sitting. */
-export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.kind === 'play' && b.kind === 'play'
+export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.account_id === b.account_id && a.kind === 'play' && b.kind === 'play'
   && !a.day_confirmed && !b.day_confirmed && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
@@ -315,12 +319,12 @@ function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
     </div>
     <div class="amt">${fmtMin(total)}</div>
     <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} ${sitting ? 'parts' : 'launches'}`)}">${icon('chevD')}</button>
   </div>
-  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem(sitting ? x : { ...x, note: `Launch ${k + 1} of ${parts.length}` }, { showGame: false, platLabel: false })).join('')}</div>`;
+  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem({ ...x, account_label: null, ...(sitting ? {} : { note: `Launch ${k + 1} of ${parts.length}` }) }, { showGame: false, platLabel: false })).join('')}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-launches]');

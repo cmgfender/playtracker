@@ -562,6 +562,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 @media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }
 /* a long "sometime between…" wraps beside its platform dot in a narrow card, never under it */
 .sess .sub .when { flex: 0 1 auto; min-width: 0; }
+/* whose account it was on, where a platform has several: it gives way before the time does */
+.sess .sub .who { flex: 0 1 auto; min-width: 3em; max-width: 14em; }
 /* a split sync's launches, folded under one row; its "2 of 3 launches" wraps under the time, never cut to a stub */
 .sess .sub .badge.launches { flex: none; }
 .sess-group .sub, .list.dated > .sess-group .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
@@ -581,6 +583,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
   .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
   .sess .sub > * { flex: none; }
+  .sess .sub .who { flex: 0 1 auto; max-width: 9em; }
   .sess .sub .when, .sess .sub .note { display: none; }
   /* the time is what the row is for: it keeps its room, and a badge gives way (shrinks to its end) */
   .sess .sub .when-c { display: inline; flex: none; }

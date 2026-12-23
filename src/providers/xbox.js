@@ -983,6 +983,14 @@ export const xbox = {
       .filter(Boolean).join(' ') || null;
     // Complete means the library list can be checked for removals. A
     // failed stat for a listed title still has its prior entry in items.
+    if (!state.persona && budget > 0 && ctx.several?.() && !ctx.background?.()) {
+      // with several accounts here, the gamertag tells them apart (nice to have: a sync never fails on it)
+      try {
+        const me = unwrap(await ctx.http(`${API}/account`, { headers }, { retries: 0, bodyStatus: envelopeCode }));
+        const tag = me?.profileUsers?.[0]?.settings?.find((s) => s?.id === 'Gamertag')?.value;
+        if (typeof tag === 'string' && tag.trim()) state.persona = tag.trim().slice(0, 40);
+      } catch { /* it is asked again at the next sync */ }
+    }
     const complete = deferred === 0 && !capped && [...unconfirmed].every(id => onPage.has(id));
     return { items, state, warning, complete, capped, steamEchoes: echoes, info: { titles: pageSize, ...(unresolved ? { unresolved } : {}), missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },

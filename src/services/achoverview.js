@@ -5,16 +5,17 @@
 // not out of what you earned.
 import { entrySummaries, itemOf } from './achievements.js';
 import { unlockMemo } from './stats.js';
+import { accountLabelSql } from './accountnames.js';
 
 /**
  * { totals: { unlocked, total, percent, points, points_total, platinum, games (with a list), games_unlocked (with an unlock), completed },
  *   platforms: [{ platform, unlocked, total, percent, points, points_total, platinum, games }],
- *   recent: [item + { game_id, title, cover_url }], rarest: [...], closest: [{ game_id, title, cover_url, platform, unlocked, total, percent, left }],
+ *   recent: [item + { account_label (whose, where the platform has several accounts), game_id, title, cover_url }], rarest: [...], closest: [{ game_id, title, cover_url, platform, account_label, unlocked, total, percent, left }],
  *   completed: [{ game_id, title, cover_url, platform (the first completed), platforms, total, platinum, completed_at }] one a game }
  */
 export function achievementOverview(db, { limit = 12 } = {}) {
-  const entries = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ach_v, e.ach_at, e.ach_total, e.meta, g.title, g.cover_url
-    FROM entries e JOIN games g ON g.id = e.game_id WHERE e.excluded = 0`).all();
+  const entries = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ach_v, e.ach_at, e.ach_total, e.meta, ${accountLabelSql('ac')} account_label, g.title, g.cover_url
+    FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts ac ON ac.id = e.account_id WHERE e.excluded = 0`).all();
   const sums = entrySummaries(db, entries);
   const plats = new Map();
   const closest = [];
@@ -34,7 +35,7 @@ export function achievementOverview(db, { limit = 12 } = {}) {
       p.completed++;
       completed.push({ game_id: e.game_id, title: e.title, cover_url: e.cover_url, platform: e.platform, total: s.total, platinum: !!s.grades?.platinum, completed_at: s.completed_at });
     } else if (s.unlocked > 0) {
-      closest.push({ game_id: e.game_id, title: e.title, cover_url: e.cover_url, platform: e.platform, unlocked: s.unlocked, total: s.total, percent: s.percent, left: s.total - s.unlocked });
+      closest.push({ game_id: e.game_id, title: e.title, cover_url: e.cover_url, platform: e.platform, account_label: e.account_label, unlocked: s.unlocked, total: s.total, percent: s.percent, left: s.total - s.unlocked });
     }
     plats.set(e.platform, p);
   }
@@ -62,10 +63,10 @@ export function achievementOverview(db, { limit = 12 } = {}) {
   completed.length = 0;
   completed.push(...byGame.values());
   completed.sort((a, b) => (b.completed_at || 0) - (a.completed_at || 0));
-  const rows = (where, order, ...args) => db.prepare(`SELECT a.*, e.platform, e.game_id, g.title, g.cover_url FROM achievements a
-    JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
+  const rows = (where, order, ...args) => db.prepare(`SELECT a.*, e.platform, e.game_id, ${accountLabelSql('ac')} account_label, g.title, g.cover_url FROM achievements a
+    JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts ac ON ac.id = e.account_id
     WHERE e.excluded = 0 AND a.unlocked = 1 ${where} ORDER BY ${order} LIMIT ?`).all(...args, limit)
-    .map((r) => ({ ...itemOf(r), game_id: r.game_id, title: r.title, cover_url: r.cover_url }));
+    .map((r) => ({ ...itemOf(r), account_label: r.account_label, game_id: r.game_id, title: r.title, cover_url: r.cover_url }));
   return {
     totals,
     platforms,

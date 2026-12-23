@@ -9,6 +9,7 @@ import { modelFor } from '../../services/model.js';
 import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
+import { accountLabelSql } from '../../services/accountnames.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
 export const SUGGESTED = ['completed', 'playing', 'backlog'];
@@ -68,7 +69,7 @@ export const ACH_ITEM_DOC = '{ id (platform id: Steam apiname, Xbox achievement 
   + 'icon_url, icon_locked_url, unlocked, unlocked_at (null: locked, or the platform has no time), rarity (% of players), points (Xbox gamerscore), '
   + 'grade (PlayStation bronze|silver|gold|platinum), hidden, group (PlayStation trophy group) }';
 export const SESSION_ACH_DOC = 'achievements: { count, items: [{ id, entry_id, name, icon_url, rarity, points, grade, unlocked_at }] } - the unlocks that belong to the session (by time; see GET /games/{id}/achievements)';
-export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform, account_id, account_name, source, kind, minutes, window_start, window_end, started_at, ended_at, precise, confidence, device, note, sync_id, created_at, basis (tracked|imported|confirmed|anchored|estimated; null for undated history), '
+export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform, account_id, account_name, account_label (the name where the platform has several accounts, else null), source, kind, minutes, window_start, window_end, started_at, ended_at, precise, confidence, device, note, sync_id, created_at, basis (tracked|imported|confirmed|anchored|estimated; null for undated history), '
   + `${SESSION_ACH_DOC} }`;
 
 export const ESTIMATES = new Set(['include', 'exclude', 'only']);
@@ -202,7 +203,7 @@ export const GAME_SORTS = {
 export function sessionRow(s) {
   return {
     id: s.id, game_id: s.game_id, entry_id: s.entry_id, title: s.title, cover_url: s.cover_url, platform: s.platform,
-    account_id: s.account_id, account_name: s.account_name, source: s.source, kind: s.kind, minutes: s.minutes,
+    account_id: s.account_id, account_name: s.account_name, account_label: s.account_label ?? null, source: s.source, kind: s.kind, minutes: s.minutes,
     window_start: s.window_start, window_end: s.window_end, started_at: s.started_at, ended_at: s.ended_at,
     ...(s.basis === 'steam-day' && !s.started_at ? { day_confirmed: true } : {}),
     precise: !!(s.started_at && s.ended_at), confidence: s.confidence || (s.started_at && s.ended_at ? 'pinned' : s.kind === 'play' ? 'window' : null),
@@ -212,7 +213,7 @@ export function sessionRow(s) {
   };
 }
 
-export const SESSION_SELECT = `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, g.title, g.cover_url
+export const SESSION_SELECT = `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, ${accountLabelSql('a')} account_label, g.title, g.cover_url
   FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id`;
 
 /** tag=a|b: the items, with "\\|" and "\\\\" inside a name standing for | and \\ (names are free text). */
