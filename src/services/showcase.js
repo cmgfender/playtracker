@@ -16,7 +16,7 @@ import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
 import { eraName } from './legends/eras.js';
-import { dayKey, keptLibraryMemo, filter, playRows, playRange, playParts, playMemo, unlockMemo, unmarkedMemo, keptUnmarkedMemo, hiddenGames } from './stats.js';
+import { dayKey, isKept, keptLibraryMemo, filter, playRows, playRange, playParts, playMemo, unlockMemo, unmarkedMemo, keptUnmarkedMemo, hiddenGames } from './stats.js';
 import { gameMonthsTo, playMonthsTo } from './play-months.js';
 
 const STEAM = 'https://cdn.cloudflare.steamstatic.com/steam/apps';
@@ -69,13 +69,16 @@ export function gameArt(db, ids) {
   return out;
 }
 
+const extrasKey = (now, weekStartsOn) => `showcase-extras:${dayKey(now)}:${weekStartsOn}`;
+/** Are the TV's extra parts there already (isKept)? */
+export const extrasKept = (db, { weekStartsOn = 1, now = Date.now() } = {}) => isKept(db, extrasKey(now, weekStartsOn));
 /**
  * What the TV shows is seen by the whole room: hidden games count in its figures and are never named.
  * The TV's extra parts: { trophy_case, records, series, comparisons }. Worked out once a day (or
  * after a write), like the trophy case and the records it reads.
  */
 export function showcaseExtras(db, { weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptLibraryMemo(db, `showcase-extras:${dayKey(now)}:${weekStartsOn}`, () => {
+  return keptLibraryMemo(db, extrasKey(now, weekStartsOn), () => {
     const tc = trophyCase(db, { now, named: true });
     const rec = recordBasics(db, { range: 'all', estimates: 'exclude', weekStartsOn, now, named: true });
     const fr = franchiseList(db, { now, limit: 3, named: true }).items.filter((f) => f.minutes > 0).map((f) => ({
@@ -152,7 +155,7 @@ const monthKeys = (fromKey, toKey) => {
  */
 export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now() } = {}) {
   const today = dayKey(now);
-  return unmarkedMemo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
+  return keptUnmarkedMemo(db, `showcase-race:${today}:${estimates}:${limit}`, () => {
     const year = today.slice(0, 4);
     const range = { fromDay: `${year}-01-01`, toDay: today, estimates };
     const f = filter('p', range);
@@ -182,7 +185,7 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
       games: ids.map((id) => ({ game_id: id, title: games.get(id)?.title || '', cover: bigCover(games.get(id)?.cover_url) || null, minutes: per.get(id).map(round1) })),
       leaders,
     };
-  }, { keep: true });
+  });
 }
 
 /**
@@ -191,7 +194,7 @@ export function yearRace(db, { estimates = 'include', limit = 6, now = Date.now(
  * than two years have play.
  */
 export function platformYears(db, { estimates = 'include', now = Date.now() } = {}) {
-  return unmarkedMemo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
+  return keptUnmarkedMemo(db, `showcase-platform-years:${dayKey(now)}:${estimates}`, () => {
     const f = filter('p', { toDay: dayKey(now), estimates });
     const months = estimates === 'include' ? playMonthsTo(db, dayKey(now)) : null;
     const rows = months ? yearsOf(months) : db.prepare(`SELECT CAST(substr(p.day, 1, 4) AS INTEGER) y, COALESCE(p.platform, 'custom') pl, SUM(p.minutes) m ${f.sql} GROUP BY y, pl HAVING m > 0 ORDER BY y, m DESC`).all(...f.args);
@@ -202,7 +205,7 @@ export function platformYears(db, { estimates = 'include', now = Date.now() } = 
     }
     const out = [...years.entries()].map(([year, platforms]) => ({ year, platforms }));
     return out.length >= 2 ? out : [];
-  }, { keep: true });
+  });
 }
 
 /** Minutes per year and platform, from the months of play: [{ y, pl, m }] by year, most played first. */
@@ -305,7 +308,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   const today = dayKey(now);
   // Apply the same calendar rule before ranking games and choosing a platform.
   // The date modifier normalizes impossible dates such as 2025-02-29.
-  return unmarkedMemo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
+  return keptUnmarkedMemo(db, `showcase-time-machine:${today}:${minMinutes}:${limit}`, () => {
     // (asked once a day on record, not once a row of play: almost always no day is impossible)
     const bad = playMemo(db, 'impossible-days', () => playParts(db, 'impossible-days', (where) => db.prepare(`SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND ${where('play_days')})
       WHERE date(day, '+0 days') IS NOT day LIMIT 1`).all()).flat().length > 0);

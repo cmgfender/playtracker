@@ -5,14 +5,14 @@ import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime, memo } fro
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { destination } from '../../services/webhook.js';
-import { milestones } from '../../services/milestones.js';
+import { milestones, milestonesKept } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex } from '../../services/franchises.js';
-import { legends, topSeries } from '../../services/legends.js';
+import { legends, legendsKept, topSeries } from '../../services/legends.js';
 import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
-import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
+import { showcaseExtras, extrasKept, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
 import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
@@ -104,10 +104,13 @@ export function register(r, app, ctx) {
     // seconds on a big library after a change: its slow parts first, one at a time, so a page opened
     // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
     const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
+    // (what only leads up to a part that is there already, as after a restart, is not worked out again: half a second)
+    const known = legendsKept(db, settings, { named: true });
+    const series = !known || !milestonesKept(db) || !extrasKept(db, { weekStartsOn: warm.weekStartsOn });
     await inTurns([
       () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude', named: true }),
       () => computeStats(db, { range: 'year', group: 'month', ...warm, named: true }),
-      () => franchiseIndex(db),
+      ...(series ? [() => franchiseIndex(db)] : []),
       () => milestones(db, { limit: 5, named: true }),
       () => trophyCase(db, { named: true }),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
@@ -117,10 +120,12 @@ export function register(r, app, ctx) {
       () => timeMachine(db),
       () => lookback(db),
       // (Legends last, and its games only now: the parts above are worked out with that much more room)
-      () => careerGames(db),
-      () => topSeries(db),
-      () => letGo(db, 'franchises:'),
-      () => membership(db),
+      ...(known ? [] : [
+        () => careerGames(db),
+        () => topSeries(db),
+        () => letGo(db, 'franchises:'),
+        () => membership(db),
+      ]),
       () => legends(db, settings, { named: true }),
       () => legendsShowcase(db, settings),
       // (every part above keeps its own answer: what they were worked from is most of a small server's memory)

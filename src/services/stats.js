@@ -288,6 +288,16 @@ function partOf(db, part) {
   return p.map;
 }
 
+/**
+ * Is a kept answer (keptMemo and its like) there, in memory or from an earlier launch? Then what it was
+ * worked out from need not be prepared for it.
+ */
+export function isKept(db, key) {
+  const c = cacheOf(db);
+  if (c.ver === dataVersion(db) && c.map.has(key)) return true;
+  return !!c.answers?.ok && c.answers.has(key, c.answers.state());
+}
+
 /** memo(), the answer also kept between launches: for the slow answers of a whole library. */
 export const keptMemo = (db, key, fn) => memo(db, key, fn, { keep: true });
 
@@ -491,7 +501,7 @@ export function computeStats(db, opts = {}) {
   // named: top_games and longest_session leave out hidden games (their minutes still count in every figure)
   const unnamed = unnamedGames(db, named);
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}${namedKey(unnamed)}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : range === 'all' ? keptLibraryMemo : keptUnmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}${namedKey(unnamed)}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
