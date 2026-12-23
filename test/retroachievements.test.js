@@ -219,3 +219,28 @@ test('playing now: while the emulator still reports', async () => {
     assert.deepEqual((await ra.presence(svc.account(id), ctx)).playing, []);
   });
 });
+
+test('an answer without its time is asked for again, never saved as 0', async () => {
+  const now = Date.now();
+  const s = site([{ id: 1, title: 'Tetris', console: 'Game Boy', last: now - 40 * DAY, sec: null }, { id: 2, title: 'Kirby', console: 'Game Boy', last: now - 40 * DAY, sec: 6000 }]);
+  const { db, svc, id, entry } = service();
+  await withSite(s, async () => {
+    for (let i = 0; i < 3; i++) await svc.sync(id);
+    assert.equal(entry(1).playtime_min, 0, 'listed after three tries, so it is not lost');
+    s.games[0].sec = 3600; s.asked = [];
+    await svc.sync(id);
+    assert.ok(!s.asked.includes('GetGameInfoAndUserProgress:1'), 'not at every sync');
+    const m = JSON.parse(entry(1).meta); m.ra.at -= 2 * DAY;
+    db.prepare('UPDATE entries SET meta = ? WHERE id = ?').run(JSON.stringify(m), entry(1).id);
+    await svc.sync(id);
+    assert.equal(entry(1).playtime_min, 60);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play'").get().n, 0, 'history, not new play');
+    // a known total stays through a blank one, and what was played meanwhile still arrives
+    s.games[1].last = now - HOUR; s.games[1].sec = '';
+    await svc.sync(id);
+    assert.equal(entry(2).playtime_min, 100);
+    s.games[1].sec = 7200;
+    await svc.sync(id);
+    assert.equal(entry(2).playtime_min, 120);
+  });
+});
