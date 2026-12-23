@@ -71,6 +71,19 @@ const SPAN_PER_DAY = 240;
 const SPAN_UNLOCKS = 5; // fewer dated unlocks do not show when play began
 // more unlocks than this in one minute were not earned then: a console coming online stamps them all
 const BATCH = 5;
+// The numbers above are one library's. Another player's sittings run longer or shorter, and their
+// own games say by how much: the games a platform does report time for get the same guess, and the
+// usual ratio of the real hours to it (the median) scales the guesses on that platform. It needs 40
+// such games, counts for n / (n + 30) of what they say, stays between a half and twice, and moves
+// only when it would differ by 15% from the scale in use: under that, a library's own halves
+// disagree as much. On a library the numbers were not fitted to (198 Steam games, where the guess
+// ran 1.4x high) it took the games within a factor of two from 52% to 60%, measured on the half
+// held back; on the library they were fitted to it changes nothing.
+const OWN_FEWEST = 40;
+const OWN_WEIGHT = 30;
+const OWN_MOST = 2;
+const OWN_STEP = 0.15;
+const OWN_GAMES = 300; // at most: past that every 2nd, 4th, 8th... of them
 // Two games in three with real hours fall inside these factors of the guess, by its sittings
 const RANGE = [[1, 0.35, 2.7], [4, 0.45, 2], [Infinity, 0.65, 1.85]];
 
@@ -96,15 +109,31 @@ export function unlockPlay(times, lastPlayedAt = null) {
 const round5 = (m) => Math.max(MIN_MINUTES, Math.round(m / 5) * 5);
 
 /**
+ * The scale a library's own games give its guesses: `ratios` are real minutes / guessed minutes of
+ * the games with both, `inUse` the scale the guesses have now (1: none). Returns the scale to use,
+ * in steps of 0.05.
+ */
+export function ownScale(ratios, inUse = 1) {
+  const r = ratios.filter((x) => x > 0 && Number.isFinite(x)).map(Math.log).sort((a, b) => a - b);
+  const kept = inUse > 0 && Number.isFinite(inUse) ? inUse : 1;
+  if (r.length < OWN_FEWEST) return 1;
+  const median = r.length % 2 ? r[(r.length - 1) / 2] : (r[r.length / 2 - 1] + r[r.length / 2]) / 2;
+  const says = Math.min(OWN_MOST, Math.max(1 / OWN_MOST, Math.exp(median * r.length / (r.length + OWN_WEIGHT))));
+  if (Math.abs(Math.log(says / kept)) < Math.log(1 + OWN_STEP)) return kept;
+  const step = Math.round(says * 20) / 20;
+  return Math.abs(Math.log(step)) < Math.log(1 + OWN_STEP) ? 1 : step;
+}
+
+/**
  * The hours assumed for one game: { minutes, low, high (the range they likely fall in), typical_minutes,
  * typical ('complete' | 'extra' | 'main'; both null when IGDB has no time for the game: the guess rests
  * on the unlocks alone), share, floor, unlock_days, sittings, capped }. dated, days, sittings,
  * sitting_minutes and span_days are unlockPlay()'s; rarest is the rarest unlocked achievement's % of
- * players; genres are IGDB's (genre: the factor they gave, when not 1). floor: raised for a game you finished;
- * capped: held to what its days can hold.
+ * players; genres are IGDB's (genre: the factor they gave, when not 1); scale is ownScale()'s (own: the
+ * scale, when not 1). floor: raised for a game you finished; capped: held to what its days can hold.
  */
 export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_complete: complete, finished = false,
-  dated = 0, days = 0, sittings = 0, sitting_minutes: run = 0, span_days: spanDays = 0, rarest = null, genres = [] }) {
+  dated = 0, days = 0, sittings = 0, sitting_minutes: run = 0, span_days: spanDays = 0, rarest = null, genres = [], scale = 1 }) {
   if (!(unlocked > 0) || !(total > 0)) return null;
   const share = Math.min(1, unlocked / total);
   const rare = Math.min(50, Math.max(1, rarest > 0 ? rarest : RARE_UNKNOWN));
@@ -121,6 +150,9 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
     const weight = Math.min(SHARE_WEIGHT_MOST, SHARE_WEIGHT * share);
     minutes = minutes ** (1 - weight) * (share * Math.min(MAX_TYPICAL, t * WHOLE[typical])) ** weight;
   }
+  // what this library's own games say of its sittings
+  const own = scale > 0 && Number.isFinite(scale) ? scale : 1;
+  minutes *= own;
   // the unlocks themselves show this much play
   const shown = dated > 0 ? run : 0;
   minutes = Math.max(minutes, shown);
@@ -135,7 +167,7 @@ export function assume({ unlocked, total, ttb_main: main, ttb_extra: extra, ttb_
   const out = round5(minutes);
   return { minutes: out, low: Math.min(out, round5(Math.max(minutes * lo, shown))), high: Math.max(out, round5(Math.min(minutes * hi, room, MAX_TYPICAL))),
     typical_minutes: t, typical, share: Math.round(share * 1000) / 1000, floor: floor && !capped, unlock_days: days, sittings, capped,
-    ...(kind !== 1 ? { genre: Math.round(kind * 100) / 100 } : {}) };
+    ...(kind !== 1 ? { genre: Math.round(kind * 100) / 100 } : {}), ...(own !== 1 ? { own } : {}) };
 }
 
 // The day an Xbox One could first run Xbox 360 games (its preview, 15 June 2015): no play of a 360
@@ -148,7 +180,8 @@ export const XBOX_COUNTS_FROM = Date.UTC(2015, 5, 15);
  * game past Xbox's 1000-title list) is a platform entry here: it has the platform's achievements
  * and, like the platform, no time. An Xbox 360 game Xbox does report time for gets one for its years
  * on the 360 (calc.before). Returns { items, no_typical (those IGDB has no time for: guessed from the
- * unlocks alone) }.
+ * unlocks alone), tuned: [{ platform, scale, games }] (the platforms whose guesses the library's own
+ * games scale: see ownScale) }.
  */
 // An Xbox title's console generation: '360' (an Xbox 360 title, which a One or Series plays too),
 // 'modern' (One, Series, PC), null when unknown. A TrueAchievements copy says it in its account.
@@ -186,6 +219,11 @@ export function planAssumed(db) {
   const genresOf = db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind = 'genre' ORDER BY name");
   const timed = db.prepare(OTHER_BUILDS);
   const rarestBefore = db.prepare('SELECT MIN(rarity) r FROM achievements WHERE entry_id = ? AND unlocked = 1 AND rarity > 0 AND unlocked_at < ?');
+  const scales = new Map();
+  const scaleOf = (platform) => {
+    if (!scales.has(platform)) scales.set(platform, ownHours(db, platform, { times, genresOf }));
+    return scales.get(platform);
+  };
   const items = [];
   let noTypical = 0;
   const now = Date.now();
@@ -209,14 +247,55 @@ export function planAssumed(db) {
     const anchors = unlocks.slice(-500);
     const last = earlier ? anchors.at(-1) : realTime(r.last_played_at) ?? anchors.at(-1) ?? null;
     if (earlier) Object.assign(r, { unlocked: unlocks.length, rarest: rarestBefore.get(r.id, XBOX_COUNTS_FROM).r, ever_finished: 0 });
-    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, genres: genresOf.all(r.game_id).map((x) => x.name), ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
+    const a = assume({ ...r, finished: !!r.ever_finished && r.game_minutes === 0, genres: genresOf.all(r.game_id).map((x) => x.name), scale: scaleOf(r.platform).scale,
+      ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
     if (!a) continue;
     if (!a.typical) noTypical++;
     items.push({ source: r.id, game_id: r.game_id, platform: r.platform, title: r.title, icon_url: r.icon_url, cover_url: r.cover_url, first_seen_at: r.first_seen_at,
       minutes: a.minutes, anchors, last_played_at: last, release_at: realTime(r.release_date) ?? null,
       calc: { source_entry: r.id, unlocked: r.unlocked, total: r.total, ...a, ...(earlier ? { before: XBOX_COUNTS_FROM } : {}) } });
   }
-  return { items, no_typical: noTypical };
+  const tuned = [...scales].filter(([, x]) => x.scale !== 1).map(([platform, x]) => ({ platform, ...x }));
+  return { items, no_typical: noTypical, tuned };
+}
+
+/**
+ * What a platform's games with real hours say of the guess: { scale (ownScale()), games (those it
+ * rests on) }. The platform's entries with reported time and unlocks are guessed as if they had no
+ * time, and compared: all of them up to 300, past that every 2nd (4th, 8th...) in the order the
+ * library was added. Spread over the whole of it, because the games last played alone run up to
+ * 15% off the rest (in one library, by the year); and the same games sync after sync, because
+ * another draw of 300 each time would be another answer each time, and now and then one 15% away.
+ * An Xbox 360 title is left out: its time is its play on a newer console only. The scale in use
+ * is read off the assumptions the library holds.
+ */
+function ownHours(db, platform, { times, genresOf }) {
+  const all = db.prepare(`SELECT e.id, e.ext_id, ${platform === 'xbox' ? 'e.meta' : 'NULL meta'} FROM entries e
+    WHERE e.platform = ? AND e.account_id IS NOT NULL AND e.excluded = 0 AND e.playtime_min > 0
+      AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
+    ORDER BY e.id`).all(platform).filter((r) => platform !== 'xbox' || xboxGen(r) !== '360');
+  let every = 1;
+  while (all.length / every > OWN_GAMES) every *= 2;
+  const some = all.filter((_, i) => i % every === 0);
+  const row = db.prepare(`SELECT e.id, e.game_id, e.playtime_min, e.last_played_at, m.ttb_main, m.ttb_extra, m.ttb_complete,
+      (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
+      (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1) unlocked,
+      (SELECT MIN(a.rarity) FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1 AND a.rarity > 0) rarest
+    FROM entries e LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL WHERE e.id = ?`);
+  const now = Date.now();
+  const ratios = [];
+  for (const { id } of some) {
+    const r = row.get(id);
+    const unlocks = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
+    const last = realTime(r.last_played_at) ?? unlocks.at(-1) ?? null;
+    const a = assume({ ...r, genres: genresOf.all(r.game_id).map((x) => x.name), ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
+    if (a) ratios.push(r.playtime_min / a.minutes);
+  }
+  let inUse = 1;
+  for (const e of db.prepare(`SELECT e.meta FROM entries e WHERE ${assumedSql('e')} AND e.platform = ? ORDER BY e.id LIMIT 1`).all(platform)) {
+    try { inUse = JSON.parse(e.meta || '{}')?.assumed?.own ?? 1; } catch { /* none */ }
+  }
+  return { scale: ownScale(ratios, inUse), games: ratios.length };
 }
 
 /** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
@@ -233,15 +312,15 @@ function scaled(stretches, minutes) {
   });
 }
 
-/** What turning it on would add (or adds now): { enabled, games, minutes, no_typical, by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. */
+/** What turning it on would add (or adds now): { enabled, games, minutes, no_typical, tuned: [{ platform, scale, games }] (see ownScale), by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. */
 export function assumedSummary(db, settings) {
-  const { items, no_typical: noTypical } = planAssumed(db);
+  const { items, no_typical: noTypical, tuned } = planAssumed(db);
   const by = new Map();
   for (const it of items) { const x = by.get(it.platform) || { platform: it.platform, games: 0, minutes: 0 }; x.games++; x.minutes += it.minutes; by.set(it.platform, x); }
   const counted = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(playtime_min), 0) m FROM entries e WHERE ${assumedSql('e')} AND e.excluded = 0`).get();
   return {
     enabled: settings.get('assumed_hours') === true,
-    games: items.length, minutes: items.reduce((a, x) => a + x.minutes, 0), no_typical: noTypical,
+    games: items.length, minutes: items.reduce((a, x) => a + x.minutes, 0), no_typical: noTypical, tuned,
     counted_games: counted.n, counted_minutes: counted.m,
     by_platform: [...by.values()].sort((a, b) => b.minutes - a.minutes),
     top: [...items].sort((a, b) => b.minutes - a.minutes).slice(0, 5).map((x) => ({ game_id: x.game_id, title: x.title, minutes: x.minutes })),

@@ -4,7 +4,7 @@
 // as 'assumed' everywhere. Off (the default) leaves nothing behind.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { assume, unlockPlay, MAX_TYPICAL, XBOX_COUNTS_FROM, OTHER_BUILDS } from '../src/services/assumed.js';
+import { assume, unlockPlay, ownScale, MAX_TYPICAL, XBOX_COUNTS_FROM, OTHER_BUILDS } from '../src/services/assumed.js';
 import { paceStats } from '../src/services/insights.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession, assertInvariants } from './suite/helpers/sessions-stats-harness.js';
 
@@ -167,6 +167,73 @@ describe('the hours assumed for one game', () => {
       const b = assume({ ...o, unlocked: o.unlocked + 1, total: o.total + 1, ...unlockPlay([...times, later], last) });
       if (!a.floor && !a.capped && !b.capped) assert.ok(b.minutes >= a.minutes, JSON.stringify([o, a, b]));
     }
+  });
+});
+
+describe('the scale a library\'s own games give its guesses', () => {
+  const of = (n, ratio) => Array.from({ length: n }, () => ratio);
+
+  test('forty games with real hours, part of what they say, between a half and twice, and nothing within 15%', () => {
+    assert.equal(ownScale([]), 1);
+    assert.equal(ownScale(of(39, 0.5)), 1, 'too few games to say');
+    assert.equal(ownScale(of(40, 0.5)), 0.65, 'forty count for 40 / 70 of what they say');
+    assert.equal(ownScale(of(300, 0.5)), 0.55);
+    assert.equal(ownScale(of(300, 0.1)), 0.5);
+    assert.equal(ownScale(of(300, 9)), 2);
+    assert.equal(ownScale(of(300, 2.05), NaN), 1.9, 'a damaged scale in use is none, not the most');
+    assert.equal(ownScale([...of(19, 0.2), ...of(21, 1.6)]), 1.3, 'the middle of an even count is its two middle games');
+    assert.equal(ownScale(of(300, 1.5)), 1.45);
+    assert.deepEqual([0.88, 0.95, 1, 1.05, 1.15].map((r) => ownScale(of(300, r))), [1, 1, 1, 1, 1], 'a library\'s own halves disagree this much');
+    assert.equal(ownScale(of(300, 0.8)), 0.8);
+    assert.equal(ownScale(of(300, 1.3)), 1.25);
+    assert.deepEqual([ownScale(of(300, 1.2)), ownScale(of(300, 0.74), 0.65)], [1.2, 0.75], 'a sixth off, from none or from the scale in use, is past the 15%');
+  });
+
+  test('the usual game decides, not the few played for a thousand hours, and nonsense is no game', () => {
+    assert.equal(ownScale([...of(70, 1), ...of(30, 80)]), 1);
+    assert.equal(ownScale([...of(70, 0.5), ...of(30, 80)]), ownScale([...of(70, 0.5), ...of(30, 3)]));
+    assert.equal(ownScale([...of(39, 0.5), NaN, 0, -3, Infinity, null, undefined]), 1);
+    assert.equal(ownScale([...of(60, 0.5), NaN, 0, -3, Infinity]), ownScale(of(60, 0.5)));
+    assert.equal(ownScale([0.25, 4, ...of(60, 1)].sort(() => 0)), 1, 'in any order');
+    assert.equal(ownScale(of(60, 0.5).concat(of(60, 2))), 1, 'half one way, half the other: the middle');
+  });
+
+  test('a scale in use stays until the games say 15% other than it', () => {
+    assert.equal(ownScale(of(300, 0.72), 0.65), 0.65);
+    assert.equal(ownScale(of(300, 0.6), 0.65), 0.65);
+    assert.equal(ownScale(of(300, 0.8), 0.65), 0.8, 'moved to what they say now');
+    assert.equal(ownScale(of(300, 1), 0.65), 1, 'and back to none');
+    assert.equal(ownScale(of(300, 1.1), 1.25), 1.25);
+    assert.equal(ownScale(of(300, 0.9), 0.75), 1, 'never to a scale within 15% of none');
+    assert.equal(ownScale(of(20, 0.5), 0.65), 1, 'too few games left: none');
+    assert.deepEqual([0, -1, NaN, null, undefined, Infinity].map((x) => ownScale(of(300, 0.5), x)), [0.55, 0.55, 0.55, 0.55, 0.55, 0.55], 'a damaged scale in use counts as none');
+    // worked out again and again on the same games, it stays where it is
+    let s = 1; const seen = new Set();
+    for (let i = 0; i < 5; i++) { s = ownScale(of(100, 0.6), s); seen.add(s); }
+    assert.deepEqual([...seen], [0.7]);
+  });
+
+  test('the guess is scaled, with its range, inside what the unlocks show and the days can hold', () => {
+    const t = (day, hour = 12, min = 0) => local(2012, 5, day, hour, min);
+    const evenings = Array.from({ length: 5 }, (_, d) => [0, 20, 40].map((m) => t(1 + d, 20, m))).flat();
+    const from = (times, o = {}) => assume({ unlocked: times.length, total: 50, ...o, ...unlockPlay(times) });
+    const plain = from(evenings);
+    assert.deepEqual([plain.minutes, plain.own], [445, undefined]);
+    const less = from(evenings, { scale: 0.65 });
+    assert.deepEqual([less.minutes, less.low, less.high, less.own], [290, 200, 535, 0.65]);
+    assert.ok(Math.abs(less.high / less.minutes - plain.high / plain.minutes) < 0.03, 'the same range above it');
+    assert.equal(less.low, unlockPlay(evenings).sitting_minutes, 'and below it, down to what the unlocks show');
+    assert.equal(from(evenings, { scale: 2 }).minutes, 890);
+    for (const bad of [0, -2, NaN, Infinity, null, undefined, '']) assert.deepEqual(from(evenings, { scale: bad }), plain, `scale ${bad} is none`);
+    // one sitting that ran four hours is never under four hours of play
+    const long = [t(1, 18), t(1, 20), t(1, 22)];
+    assert.ok(from(long, { scale: 0.5 }).minutes >= 240);
+    // twelve dated unlocks in one evening still hold at most that day's hours
+    const packed = Array.from({ length: 12 }, (_, i) => t(1, 20, i * 10));
+    assert.ok(from(packed, { scale: 2, total: 12, ttb_complete: 60000 }).minutes <= 480 + 240 * unlockPlay(packed).span_days + 5);
+    assert.ok(from(evenings, { scale: 2, total: 15, ttb_complete: 1e7 }).minutes <= MAX_TYPICAL);
+    // a game you finished still took a good part of its main story
+    assert.ok(from(evenings, { scale: 0.5, finished: true, ttb_main: 600 }).minutes >= 360);
   });
 });
 
@@ -558,5 +625,176 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
   test('an estimate made from the typical time does not teach your pace against the typical time', () => {
     assert.ok(JSON.parse(of('beaten 0').meta).assumed.typical, 'IGDB\'s time weighed in');
     assert.equal(paceStats(db).games, 0);
+  });
+});
+
+// The fit behind the guess is one library's. A library whose own games with real hours usually
+// took far less (or more) than the guess says of them has its guesses on that platform scaled.
+describe('assumed hours tuned to the library\'s own games', () => {
+  let h; let acc; let psn; let target; let n = 0;
+  const evenings = Array.from({ length: 5 }, (_, d) => [0, 20, 40].map((m) => local(2012, 5, 1 + d, 20, m))).flat();
+  const add = (title, { minutes = 0, devices = ['XboxOne'], account = acc, platform = 'xbox', times = evenings, last = null } = {}) => {
+    const { db } = h; const seen = local(2026, 1, 1);
+    const g = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(title, title.toLowerCase(), seen, seen).lastInsertRowid);
+    const e = Number(db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(account, g, platform, `t${++n}`, title, minutes, 0, seen, last, JSON.stringify({ devices })).lastInsertRowid);
+    const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)');
+    for (let i = 0; i < 50; i++) ach.run(e, `a${i}`, `A${i}`, i < times.length ? 1 : 0, times[i] ?? null);
+    if (minutes) db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)").run(e, minutes, NOW - minutes * 60000, NOW, NOW);
+    return e;
+  };
+  const assumed = () => h.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%' ORDER BY id").all();
+  const calc = (e) => JSON.parse(e.meta).assumed;
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    acc = Number(h.db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+    psn = Number(h.db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('psn', 'PSN', 0, 0)").run().lastInsertRowid);
+    // an Xbox 360 game with no time: five evenings of three unlocks, 445 minutes by the guess
+    target = add('Old 360 Game', { devices: ['Xbox360'] });
+    // 39 Xbox One games with the same unlocks that took half of that
+    for (let i = 0; i < 39; i++) add(`Short Game ${i}`, { minutes: 222 });
+    await h.put('/settings', { assumed_hours: true });
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('under forty games with real hours: the guess stands', async () => {
+    const [e] = assumed();
+    assert.deepEqual([e.ext_id, e.playtime_min, calc(e).own], [`assumed:${target}`, 445, undefined]);
+    assert.deepEqual((await h.get('/history/assumed')).tuned, []);
+  });
+
+  test('games that say nothing of it: an Xbox 360 title\'s time, another platform, a copy left out, a game with no unlocks', () => {
+    // (Xbox counts a 360 title's time on a newer console only, so its ratio is no ratio)
+    for (let i = 0; i < 30; i++) add(`360 With Time ${i}`, { minutes: 20, devices: ['Xbox360', 'XboxOne'], times: evenings.map((t) => t + 5 * 365 * 86_400_000) });
+    for (let i = 0; i < 30; i++) add(`PlayStation Game ${i}`, { minutes: 222, account: psn, platform: 'psn' });
+    for (let i = 0; i < 5; i++) h.db.prepare('UPDATE entries SET excluded = 1 WHERE id = ?').run(add(`Left Out ${i}`, { minutes: 222 }));
+    for (let i = 0; i < 5; i++) add(`No Unlocks ${i}`, { minutes: 222, times: [] });
+    h.inst.app.sync.assume();
+    assert.deepEqual(assumed().map((e) => [e.ext_id, e.playtime_min]), [[`assumed:${target}`, 445]]);
+  });
+
+  test('forty or more that usually took half the guess: the guesses come down, and say so', async () => {
+    for (let i = 0; i < 6; i++) add(`Short Game ${39 + i}`, { minutes: 222 });
+    // a few played for a thousand hours do not move the usual game
+    for (let i = 0; i < 5; i++) add(`Forever Game ${i}`, { minutes: 60000 });
+    h.inst.app.sync.assume();
+    const [e] = assumed();
+    const c = calc(e);
+    assert.deepEqual([e.playtime_min, c.minutes, c.own], [290, 290, 0.65], '50 games count for 5 / 8 of what they say');
+    assert.ok(c.low < 290 && c.high > 290);
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 0.65, games: 50 }]);
+    assert.equal(h.db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ?').get(e.id).m, 290, 'its dated history adds up to the new hours');
+    assertInvariants(h);
+    // PlayStation has under forty such games of its own, and Xbox's say nothing of it
+    const ps3 = add('Old PS3 Game', { account: psn, platform: 'psn', devices: undefined });
+    h.inst.app.sync.assume();
+    assert.deepEqual(assumed().map((x) => [x.ext_id, x.playtime_min, calc(x).own]), [[`assumed:${target}`, 290, 0.65], [`assumed:${ps3}`, 445, undefined]]);
+  });
+
+  test('worked out again it stays put, and a few more games do not move it', () => {
+    const before = assumed().map((e) => [e.id, e.playtime_min, e.meta]);
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    for (let i = 0; i < 8; i++) add(`Longer Game ${i}`, { minutes: 445 });
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    assert.deepEqual(assumed().map((e) => [e.id, e.playtime_min, e.meta]), before);
+  });
+
+  test('the games change their mind: the scale follows, and goes when they agree with the guess', async () => {
+    for (let i = 0; i < 70; i++) add(`As Guessed ${i}`, { minutes: 445 });
+    h.inst.app.sync.assume();
+    const e = assumed().find((x) => x.ext_id === `assumed:${target}`);
+    assert.deepEqual([e.playtime_min, calc(e).own], [445, undefined]);
+    assert.deepEqual((await h.get('/history/assumed')).tuned, []);
+    assertInvariants(h);
+  });
+
+  test('an Xbox 360 game\'s years on the 360 are scaled like any other guess', () => {
+    for (let i = 0; i < 150; i++) add(`Long Game ${i}`, { minutes: 890 });
+    const both = add('360 Then Series', { minutes: 31, devices: ['Xbox360', 'XboxSeries'], times: [...evenings, local(2021, 2, 3, 21)], last: local(2021, 2, 3, 22) });
+    h.inst.app.sync.assume();
+    const by = new Map(assumed().map((x) => [x.ext_id, calc(x)]));
+    assert.ok(by.get(`assumed:${target}`).own > 1.3, `${by.get(`assumed:${target}`).own}`);
+    assert.deepEqual([by.get(`assumed:${both}`).own, by.get(`assumed:${both}`).before], [by.get(`assumed:${target}`).own, XBOX_COUNTS_FROM]);
+    assert.equal(by.get(`assumed:${both}`).minutes, by.get(`assumed:${target}`).minutes);
+  });
+
+  test('off: nothing is left', async () => {
+    await h.put('/settings', { assumed_hours: false });
+    assert.deepEqual(assumed(), []);
+    assertInvariants(h);
+  });
+});
+
+// Past 300 games with real hours the scale reads every 2nd, 4th, 8th... of them. Which ones matters:
+// in the library the guess was fitted to, the games last played ran 6% to 18% under the rest, enough
+// to move a scale; and a different draw on every sync would move it now and then by chance.
+describe('assumed hours tuned to a large library: the whole of it speaks, not its newest games', () => {
+  let h;
+  before(async () => {
+    guardNetwork();
+    clock.install(NOW);
+    h = await startApp();
+    const { db } = h; const seen = local(2026, 1, 1);
+    const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+    const game = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)');
+    const entry = db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, meta) VALUES (?, ?, 'xbox', ?, ?, ?, 0, ?, ?)");
+    const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 0, 0)');
+    const played = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)");
+    const evenings = Array.from({ length: 5 }, (_, d) => [0, 20, 40].map((m) => local(2012, 5, 1 + d, 20, m))).flat();
+    const add = (title, minutes, devices) => {
+      const g = Number(game.run(title, title.toLowerCase(), seen, seen).lastInsertRowid);
+      const e = Number(entry.run(acc, g, title, title, minutes, seen, JSON.stringify({ devices })).lastInsertRowid);
+      evenings.forEach((t, i) => ach.run(e, `a${i}`, `A${i}`, t));
+      if (minutes) played.run(e, minutes, NOW - minutes * 60000, NOW, NOW);
+    };
+    db.exec('BEGIN');
+    add('Old 360 Game', 0, ['Xbox360']);
+    // 500 games added first that took twice the guess, then 300 added lately that took half of it
+    for (let i = 0; i < 500; i++) add(`Long Ago ${i}`, 890, ['XboxOne']);
+    for (let i = 0; i < 300; i++) add(`Lately ${i}`, 222, ['XboxSeries']);
+    db.exec('COMMIT');
+    await h.put('/settings', { assumed_hours: true });
+  });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('five in eight of the library took twice the guess: so do five in eight of the games read', async () => {
+    const [e] = h.db.prepare("SELECT * FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%'").all();
+    assert.deepEqual([e.playtime_min, JSON.parse(e.meta).assumed.own], [825, 1.85]);
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 200 }], 'every fourth of 800');
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    assertInvariants(h);
+  });
+
+  test('one more game leaves the games read as they were, but for itself', async () => {
+    const { db } = h;
+    const g = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('One More', 'one more', 0, 0)").run().lastInsertRowid);
+    const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, meta) VALUES (1, ?, 'xbox', 'one more', 'One More', 9000, 9000, 0, '{\"devices\":[\"XboxSeries\"]}')").run(g).lastInsertRowid);
+    db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, 0, 0)').run(e, 'a0', 'A0', local(2025, 5, 1, 20));
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 201 }]);
+  });
+
+  test('up to 300 games are all read; 350 are too many, so every second one is', async () => {
+    h.db.prepare("UPDATE entries SET excluded = 1 WHERE account_id IS NOT NULL AND (title LIKE 'Lately %' OR title = 'One More' OR (title LIKE 'Long Ago %' AND CAST(substr(title, 10) AS INTEGER) >= 350))").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 175 }]);
+    h.db.prepare("UPDATE entries SET excluded = 1 WHERE account_id IS NOT NULL AND title LIKE 'Long Ago %' AND CAST(substr(title, 10) AS INTEGER) >= 300").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.85, games: 300 }]);
+  });
+
+  test('an estimate from before there was a scale counts as none in use; the games read are guessed by their own rarest achievement', async () => {
+    const { db } = h;
+    const old = db.prepare("SELECT id, meta FROM entries WHERE account_id IS NULL AND ext_id LIKE 'assumed:%'").get();
+    const meta = JSON.parse(old.meta); delete meta.assumed.own;
+    db.prepare('UPDATE entries SET meta = ? WHERE id = ?').run(JSON.stringify(meta), old.id);
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.9, games: 300 }], '300 games at twice the guess say 1.9; from 1.85 that was no move, from none it is');
+    // rare achievements in the games read: each is guessed longer, so they ran less over the guess
+    db.prepare("UPDATE achievements SET rarity = 5 WHERE entry_id IN (SELECT id FROM entries WHERE account_id IS NOT NULL AND excluded = 0 AND playtime_min > 0)").run();
+    h.inst.app.sync.assume();
+    assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.5, games: 300 }]);
   });
 });
