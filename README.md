@@ -67,6 +67,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com), [Grist](https://www.getgrist.com) or [Baserow](https://baserow.io) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only) or [Trilium](https://triliumnotes.org). What you write in a note is left alone.
   - **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
   - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
+  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here.
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
   - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
@@ -353,7 +354,7 @@ Other sources, also under **Settings → Import**:
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
 - **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
 - **Savepoint:** its JSON export, with your statuses, ratings, hours, dates and what you wrote. Hours Vestigo sent there stay out.
-- **Yamtrack:** its CSV export (see *Ops* above).
+- **Yamtrack** and **Floppy:** their CSV export (see *Ops* above).
 
 Importing a newer copy of any of these files adds only the new time.
 

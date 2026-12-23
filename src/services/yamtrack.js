@@ -81,7 +81,11 @@ const isoOf = (t) => (t ? new Date(t).toISOString() : '');
  * add up), with the IGDB id where Yamtrack has one. Other media are counted, not imported.
  */
 export function yamtrackGames(text) {
-  const rows = parseCsv(text, { commaOnly: true });
+  // Floppy, which grew out of Yamtrack, says what kind each row is, and has a "status" of the game itself
+  // (released, in early access) in front of yours
+  const floppy = /^\uFEFF?"?row_type"?,/i.test(text);
+  const rows = parseCsv(floppy ? text.replace(/,("?)status\1(?=,)/i, ',$1release_status$1') : text, { commaOnly: true })
+    .filter((r) => !floppy || String(r.row_type).toLowerCase() === 'media'); // (not its lists, nor what you own)
   const games = new Map();
   const warnings = {};
   let otherMedia = 0;
@@ -134,7 +138,7 @@ export function yamtrackGames(text) {
     cover_url: g.image,
     igdb_id: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : null,
   }));
-  return { games: list, otherMedia, rows: rows.length, warnings };
+  return { games: list, otherMedia, rows: rows.length, warnings, app: floppy ? 'Floppy' : 'Yamtrack' };
 }
 
 /**
@@ -144,9 +148,10 @@ export function yamtrackGames(text) {
  */
 export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   if (!isYamtrackCsv(text)) throw new HttpError(400, 'That is not a Yamtrack CSV: export it in Yamtrack under Settings › Import / Export › Export CSV');
-  const { games, otherMedia, rows, warnings } = yamtrackGames(text);
+  const { games, otherMedia, rows, warnings, app } = yamtrackGames(text);
   const res = importRows(db, games.map(({ igdb_id: _, ...g }) => g), { settings, now });
   Object.assign(res, warnings);
+  res.yamtrack_app = app;
   res.yamtrack_rows = rows;
   res.yamtrack_games = games.length;
   res.other_media = otherMedia;
