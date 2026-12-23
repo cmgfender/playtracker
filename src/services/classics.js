@@ -6,7 +6,7 @@ import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
 import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
-import { PLAYED_ON, playedOn } from './playedon.js';
+import { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
 import { MORE_CONSOLES } from '../data/consoles.js';
 import { saneTimes } from './igdb.js';
 import { findOrCreateGame } from './library.js';
@@ -31,8 +31,11 @@ for (const c of MORE_CONSOLES) families[c.family][c.key] = c.igdb;
 /** IGDB's platform ids of each console a copy can be on. */
 export const systemIds = Object.assign({}, ...Object.values(families));
 const ids = systemIds;
+const namesOf = Object.fromEntries(playedOnList().map(p => [p.platform,p.aliases]));
 export const systems = Object.entries(families).flatMap(([family, members]) =>
   Object.keys(members).map(key => ({ key, label: key === 'ps1' ? 'PlayStation (PS1)' : PLAYED_ON[key], family,
+    // every name a search box should know it by: "super nintendo", "mega drive"
+    aliases: namesOf[key] || [],
     start: LAUNCH[key] || ({ pc:1981, arcade:1971, mobile:2007 })[key], end: END[key] || null })));
 
 // A hand-entered title can describe several games. Use the copy the user

@@ -180,8 +180,31 @@ describe('the search', () => {
   });
 });
 
+test('old games are found by every name of their console', () => {
+  const lost = [];
+  for (const s of systems) {
+    const game = classics.find((g) => g.platform === s.key);
+    for (const name of [s.label, ...s.aliases]) for (const q of [name, `${game.title} on ${name}`]) {
+      const key = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (key.endsWith('on64') || key === '64') continue; // (a 64 is the title's)
+      if (!classics.filter(memorySearch(q, systems).test).some((g) => g.platform === s.key)) lost.push(`${s.key}: ${q}`);
+    }
+  }
+  assert.deepEqual(lost, []);
+  const first = (q) => classics.filter(memorySearch(q, systems).test).map((g) => `${g.platform}:${g.title}`);
+  for (const q of ['super metroid super nintendo', 'super famicom super metroid', 'super metroid on my snes', 'nintendo snes super metroid']) assert.deepEqual(first(q), ['snes:Super Metroid'], q);
+  for (const q of ['combat 2600', 'combat on 2600', 'atari combat']) assert.ok(first(q).includes('atari2600:Combat'), q);
+  assert.ok(first('altered beast mega drive').includes('genesis:Altered Beast'));
+  assert.ok(first('xbox halo').includes('xbox_og:Halo: Combat Evolved'));
+  assert.ok(first('halo xbox').every((g) => g.startsWith('xbox_og:')));
+  assert.ok(first('atari coll').includes('evercade:Atari Collection 1'));
+  // words of titles stay the title's
+  for (const t of ['Nintendo World Cup', 'PlayStation All-Stars Battle Royale', 'DC Universe Online', 'Xbox Fitness', 'Mario 64', 'Skate 360', 'Next Gen']) assert.equal(memorySearch(t, systems).platform, '', t);
+  assert.ok(!first('mario 64').includes('n64:Mario Party'));
+});
+
 test('the web finds a console’s shelf, and RetroAchievements’ names', () => {
-  for (const [q, k] of [['atari', 'atari2600'], ['super nintendo games', 'snes'], ['my sega genesis', 'genesis'], ['game gear', 'gamegear'], ['turbografx-16', 'tg16'], ['nintendo', 'nes'], ['commodore 64', 'c64']]) assert.equal(consoleQuery(q), k, q);
+  for (const [q, k] of [['atari', 'atari2600'], ['super nintendo games', 'snes'], ['my sega genesis', 'genesis'], ['game gear', 'gamegear'], ['turbografx-16', 'tg16'], ['nintendo', 'nes'], ['commodore 64', 'c64'], ['game & watch', 'gamewatch'], ['sfc', 'snes'], ['gb games', 'gb']]) assert.equal(consoleQuery(q), k, q);
   assert.equal(consoleQuery('dragon quest'), null);
   const labels = Object.fromEntries(systems.map((s) => [s.key, s.label]));
   const got = retroClues({ Results: [{ ConsoleName: 'PC Engine/TurboGrafx-16', Title: 'R-Type', NumAwarded: 3 }, { ConsoleName: 'Atari 2600', Title: 'Pitfall!', NumAwarded: 1 }, { ConsoleName: 'Game Gear', Title: 'Columns', NumAwarded: 1 }] }, classics, labels);

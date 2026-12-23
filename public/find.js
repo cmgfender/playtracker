@@ -39,16 +39,18 @@ const consoles = {
   amstradgx4000:'amstradcpc', atarist:'atarist', ataristste:'atarist', ataristsettfalcon:'atarist', ataristttfalcon:'atarist', amiga:'amiga', commodoreamiga:'amiga',
   amiga500:'amiga', amiga1200:'amiga', commodorecdtv:'amiga', sharpx68000:'x68000', sharpx68k:'x68000', x68k:'x68000', fmtowns:'fmtowns', fujitsufmtowns:'fmtowns',
   fmtownsmarty:'fmtowns', metaquest:'quest', oculusquest:'quest', oculusquest2:'quest', metaquest2:'quest', metaquest3:'quest', quest2:'quest', quest3:'quest',
-  metaquest3s:'quest',
+  metaquest3s:'quest', gb:'gb', gcn:'gamecube', ngc:'gamecube', sfc:'snes', playstationps1:'ps1', xboxoriginal:'xbox_og', xboxseriesxs:'xsx', genesismegadrive:'genesis',
+  gamecom:'gamecom', coleco:'colecovision', pce:'tg16', gamewatch:'gamewatch',
 };
 
 export function consoleQuery(query) {
   const name = query.toLowerCase().trim().replace(/[?!]+$/, '').trim()
     .replace(/^(?:i (?:had|owned|used to (?:have|own)) (?:an? )?|what (?:games )?did i play on (?:an? )?)/, '')
     .replace(/^my (.+) collection$/, '$1')
-    .replace(/\bgame[\s-]+(boy|cube|gear)\b/g,'game$1')
+    .replace(/\bgame(?:\s+and\s+|[\s&.-]+)(boy|cube|gear|watch|com)\b/g,'game$1')
     .replace(/\b(?:my|old|remember|games?|played|for|on|the|from|i)\b/g,'').replace(/[\s-]/g,'');
-  return Object.hasOwn(consoles, name) ? consoles[name] : null;
+  const plain = name.replace(/[&/.()|]/g,'');
+  return Object.hasOwn(consoles, name) ? consoles[name] : Object.hasOwn(consoles, plain) ? consoles[plain] : null;
 }
 
 const terms = s => s.toLowerCase().replace(/['’]/g,'').replace(/[^\p{Letter}\p{Number}%]+/gu,' ').trim();

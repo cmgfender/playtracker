@@ -390,7 +390,7 @@ export function copyPlatforms(copies, devices = []) {
   return sure.length && known.every((p) => sure.includes(p) || ['manual', 'import', 'custom', 'retroachievements', 'romm'].includes(p)) ? sure : known;
 }
 
-const TITLE_WORDS = /^(?:quest|odyssey|pico|lynx|jaguar|spectrum|supervision)\b/i;
+const TITLE_WORDS = /^(?:quest|odyssey|pico|lynx|jaguar|spectrum|supervision|gen|nomad|windows|computer|phone|android)\b/i;
 /**
  * A console typed with a title in a search: "super metroid snes", "Sonic on Genesis", "Pitfall (Atari
  * 2600)": { title, key }, or null. A number alone is the title's ("Super Mario 64").
