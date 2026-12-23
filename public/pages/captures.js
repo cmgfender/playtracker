@@ -111,7 +111,7 @@ export async function captures(view, stale) {
     const now = new Date(), year = now.getFullYear();
     const near = days => data.items.filter(f => {
       const d = new Date(f.time);
-      if (d.getFullYear() >= year || f.dismissed) return false;
+      if (d.getFullYear() >= year || f.dismissed || f.hidden) return false;
       const here = new Date(d.getFullYear(), now.getMonth(), now.getDate());
       return Math.abs(d - here) < (days + 1) * 86400000 && (days || (d.getMonth() === now.getMonth() && d.getDate() === now.getDate()));
     });
@@ -124,19 +124,19 @@ export async function captures(view, stale) {
   function tile(f) {
     const game = games.get(f.assigned);
     return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
-      <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>
+      <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>
       ${game && played(game) ? `<small>${esc(played(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
       <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
     </article>`;
   }
   /** The captures on screen, in the order the viewer steps through them. */
   function shown() {
-    const review = data.items.filter(f => !f.assigned && !f.dismissed);
+    const review = data.items.filter(f => !f.assigned && !f.dismissed && !f.hidden);
     return filter === 'game' ? data.items.filter(f => f.assigned === album ||
-      (!f.assigned && !f.dismissed && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
+      (!f.assigned && !f.dismissed && !f.hidden && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
   }
   function draw() {
-    const review = data.items.filter(f => !f.assigned && !f.dismissed);
+    const review = data.items.filter(f => !f.assigned && !f.dismissed && !f.hidden);
     if (filter === 'game' && !games.has(album)) filter = 'all';
     const list = shown();
     const albums = new Map();
@@ -226,7 +226,7 @@ export async function captures(view, stale) {
           const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
           stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
           info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${played(game) ? `<small>${esc(played(game))}</small>` : ''}`
-              : `<strong>${f.dismissed ? 'Left unassigned' : 'Needs review'}</strong>`}
+              : `<strong>${f.dismissed ? 'Left unassigned' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>`}
             <small>${esc(when(f.time))}${f.timeSource === 'filename' ? '' : ' · file date'}${sitting ? ` · during a ${esc(fmtMin((sitting.end - sitting.start) / 60000))} session` : ''}</small>
             <small>${esc(f.name)} · ${at + 1} of ${list.length}</small></div>
             <div class="capture-bar"><button type="button" class="btn ${game ? 'ghost' : 'primary'}" data-change>${game ? 'Change game' : 'Choose game'}</button>
@@ -349,7 +349,7 @@ export async function captures(view, stale) {
             for (const [i,f] of items.entries()) {
               f.version = saved.versions[i];
               f.manual = !reset;
-              f.dismissed = !reset && !game;
+              f.dismissed = !reset && !game; if (!reset) f.hidden = false;
               f.assigned = reset ? f.automatic : game?.id || null;
             }
             picks.clear(); close(); draw();
@@ -401,7 +401,7 @@ export async function captures(view, stale) {
       const f = data.items.find(f => f.id === attr.open);
       if (!f) return;
       // what still needs a game goes straight to choosing one
-      if (!f.assigned && !f.dismissed) return open([f]);
+      if (!f.assigned && !f.dismissed && !f.hidden) return open([f]);
       return look(f, attr.from === 'memory' ? memories().items.slice(0,12) : shown());
     }
     if (attr.album) { album = Number(attr.album); filter = 'game'; limit = 60; picks.clear(); draw(); return; }
