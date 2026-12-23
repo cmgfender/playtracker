@@ -184,7 +184,9 @@ test('Everything on the shelf can be found by title, by system and by common par
     const label=systems.find(s=>s.key===game.platform).label;
     for (const name of [game.title,...game.aliases]) {
       assert.ok(memorySearch(name,systems).test(game),name);
-      for(const query of [game.platform+' '+name,name+' '+label]) {
+      // ("Quest" and "Odyssey" begin and end titles: only their full names are taken for the console)
+      const typed=['quest','odyssey','odyssey2','pico','lynx','jaguar'].includes(game.platform) ? label : game.platform;
+      for(const query of [typed+' '+name,name+' '+label]) {
         const found=shelf.filter(memorySearch(query,systems).test);
         assert.ok(found.includes(game),query);
         assert.ok(found.every(g=>g.platform===game.platform),query);

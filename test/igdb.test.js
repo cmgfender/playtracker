@@ -239,7 +239,7 @@ describe('IGDB metadata', () => {
     const c = await igdb.run();
     assert.equal(c.matched, 1);
     assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.wolf).igdb_id, 25076);
-    assert.equal(app.settings.get('igdb_match_v'), 5);
+    assert.equal(app.settings.get('igdb_match_v'), 6);
     assert.equal(app.db.prepare("SELECT matched_by FROM game_meta WHERE game_id = ?").get(ids.home).matched_by, 'none', 'nothing to find there');
   });
 

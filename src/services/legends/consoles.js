@@ -13,6 +13,7 @@
 //                                                       there is no telling: no generation)
 // No database here: legends/members.js reads the rows and asks.
 
+import { MORE_OUT, MORE_TO, isMore } from '../../data/consoles.js';
 import { GENS } from './catalog.js';
 import { playedOn } from '../playedon.js';
 
@@ -39,6 +40,7 @@ const LAUNCH = {
   gamecube: '2001-09-14', xbox_og: '2001-11-15', nds: '2004-11-21', psp: '2004-12-12',
   x360: '2005-11-22', ps3: '2006-11-11', wii: '2006-11-19', '3ds': '2011-02-26', vita: '2011-12-17', wiiu: '2012-11-18', ps4: '2013-11-15', xone: '2013-11-22', switch: '2017-03-03',
   xsx: '2020-11-10', ps5: '2020-11-12', switch2: '2025-06-05',
+  ...MORE_OUT,
 };
 const launchOf = (k) => LAUNCH[k] || GENS[KEY_GEN.get(k)].fromDay;
 /** The console you would move on to from each one, in its own line (the Switch follows both the Wii U and the 3DS). */
@@ -48,9 +50,10 @@ const NEXT = {
   sms: 'genesis', genesis: 'saturn', saturn: 'dreamcast',
   ps1: 'ps2', ps2: 'ps3', ps3: 'ps4', ps4: 'ps5', psp: 'vita',
   xbox_og: 'x360', x360: 'xone', xone: 'xsx',
+  sg1000: 'sms', segacd: 'saturn', sega32x: 'saturn', atari5200: 'atari7800', gamewatch: 'gb',
 };
 /** The end of a line: the day the console was retired, with nothing of its own to move on to. */
-const RETIRED = { atari2600: '1992-01-01', dreamcast: '2001-03-31', vita: '2019-03-01' };
+const RETIRED = { ...Object.fromEntries(Object.entries(MORE_TO).map(([k, y]) => [k, `${y + 1}-01-01`])), atari2600: '1992-01-01', dreamcast: '2001-03-31', vita: '2019-03-01' };
 
 /** The day a console came out. */
 export const consoleLaunch = (k) => (KEY_GEN.has(k) ? launchOf(k) : null);
@@ -132,7 +135,9 @@ export function gameConsoles(igdbPlatforms, copies = []) {
     const k = igdbConsole(name);
     if (k) keys.add(k);
   }
-  return { keys: [...keys], pc, copies: [...new Set(copies.filter(Boolean))] };
+  // (Sonic came out on the Genesis and the Game Gear: with nothing said, it was the better-known one)
+  const known = [...keys].filter((k) => !isMore(k));
+  return { keys: known.length ? known : [...keys], pc, copies: [...new Set(copies.filter(Boolean))] };
 }
 
 /**

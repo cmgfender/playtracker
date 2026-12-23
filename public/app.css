@@ -2859,7 +2859,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   .memories .input { font-size:16px }
   .mem-tools { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:12px }
   .mem-tools label:last-child { grid-column:1/-1 }
-  .mem-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .mem-quick { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px }
   .mem-quick .btn { padding-inline:2px; font-size:.81rem }
   .mem-retro summary { padding-block:12px }
   .mem-tray-row { gap:6px }
@@ -3021,8 +3021,8 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 @media(max-width:860px) {
   .mem-controls.card { background:none; border:none; padding:0; box-shadow:none }
   .mem-tools { gap:8px }
-  .mem-quick { margin:9px 0 0; display:flex; gap:4px }
-  .memories .mem-quick .btn { flex:1 0 auto; padding-inline:4px; font-size:.8rem; background:var(--panel) }
+  .mem-quick { margin:9px 0 0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px }
+  .memories .mem-quick .btn { padding-inline:4px; font-size:.8rem; background:var(--panel) }
   .memories .mem-quick [aria-pressed=true] { color:var(--on-accent); background:var(--accent) }
   .mem-quick button { max-width:100% }
   .mem-heading { margin-top:0 }
@@ -3030,7 +3030,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   .memories .mem-choices .btn { padding-inline:6px }
 }
 @media(max-width:395px) {
-  .memories .mem-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .memories .mem-quick .btn { font-size:.76rem; padding-inline:2px }
 }
 /* Covers load over these decorative cases, using the game's own title hue. */
 .mem-card .cover { box-shadow:0 3px 7px #0002 }

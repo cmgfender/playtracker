@@ -16,15 +16,19 @@ function words(text) {
 }
 export function memorySearch(raw,systems=[]) {
   const labels=new Map([['playstation1','ps1'],['psx','ps1'],['ngc','gamecube'],['gcn','gamecube'],['nintendogamecube','gamecube']]);
-  for (const s of systems) for (const name of [s.label,s.key]) labels.set(memoryKey(name),s.key);
+  for (const s of systems) for (const name of [s.label,s.key,...(s.aliases || [])]) labels.set(memoryKey(name),s.key);
+  // Some short names are words of titles too: Dragon Quest, Super Mario Odyssey. Those need the whole box.
+  const common=new Set(['quest','odyssey','pico','lynx','jaguar','spectrum','other']);
   let parts=raw.trim().split(/\s+/), platform='';
   // Only strip a complete console name at either end. "64" is part of
   // Mario 64. A console at the start of a title can also be a filter.
   for (let n=Math.min(4,parts.length);n>0 && !platform;n--) {
-    for (const start of [parts.length-n,0]) {
+    // ("32X Star Wars Arcade": the console is the one in front)
+    const ends=memoryKey(parts.slice(-n).join(''))==='arcade' ? [0,parts.length-n] : [parts.length-n,0];
+    for (const start of ends) {
       const name=memoryKey(parts.slice(start,start+n).join(''));
       const k=labels.get(name);
-      if (!k) continue;
+      if (!k || (n<parts.length && (common.has(name) || (/^odyssey2$/.test(name) && start)))) continue;
       platform=k;
       parts.splice(start,n);
       break;
@@ -34,8 +38,8 @@ export function memorySearch(raw,systems=[]) {
   const needle=memoryKey(title);
   const terms=words(title.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
   const test=g=>{
+    if (memoryKey(raw)===memoryKey(g.title)) return true; // ("Star Wars Arcade" is a title)
     if (platform && g.platform!==platform) return false;
-    if (memoryKey(raw)===memoryKey(g.title)) return true;
     if (!needle) return !!platform && !title;
     return [g.title,...(g.aliases || [])].some(s=>{
       const name=memoryKey(s);
@@ -62,7 +66,7 @@ export function retroClues(input, games, labels = null) {
     throw new Error('Choose a RetroAchievements User Completion Progress JSON file.');
   }
   const consoles = new Map(Object.entries(labels || {}).flatMap(([k,v])=>[[memoryKey(v),k],[memoryKey(k),k]]));
-  Object.entries({ nintendo64:'n64', nintendogamecube:'gamecube', gamecube:'gamecube', n64:'n64', playstation:'ps1', playstationportable:'psp', megadrive:'genesis', segagenesis:'genesis', genesismegadrive:'genesis', mastersystem:'sms', 'supernintendoentertainmentsystem':'snes', nintendoentertainmentsystem:'nes', xbox:'xbox_og' }).forEach(([k,v]) => consoles.set(k,v));
+  Object.entries({ nintendo64:'n64', nintendogamecube:'gamecube', gamecube:'gamecube', n64:'n64', playstation:'ps1', playstationportable:'psp', megadrive:'genesis', segagenesis:'genesis', genesismegadrive:'genesis', mastersystem:'sms', segasaturn:'saturn', segadreamcast:'dreamcast', famicom:'nes', superfamicom:'snes', atari2600:'atari2600', pcengine:'tg16', turbografx16:'tg16', pcenginecd:'tg16', turbografxcd:'tg16', pcenginecdturbografxcd:'tg16', pcengineturbografx16:'tg16', atarijaguarcd:'jaguar', neogeocd:'neogeo', neogeopocketcolor:'ngp', '32x':'sega32x', sega32x:'sega32x', '3dointeractivemultiplayer':'3do', magnavoxodyssey2:'odyssey2', nintendodsi:'nds', wonderswancolor:'wonderswan', msx2:'msx', 'supernintendoentertainmentsystem':'snes', nintendoentertainmentsystem:'nes', xbox:'xbox_og' }).forEach(([k,v]) => consoles.set(k,v));
   const names = new Map();
   for (const game of games) for (const name of [game.title, ...game.aliases]) {
     const normalized = memoryKey(name);
