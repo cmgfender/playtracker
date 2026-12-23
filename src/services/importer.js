@@ -558,7 +558,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
   const titleOf = row => {
     for (const value of [row.title, row.name, row.game]) {
-      if (typeof value === 'string' && value.trim()) return value.trim();
+      // (a damaged file can hold a NUL, and SQLite ends a text there: the title would be cut or empty)
+      const text = typeof value === 'string' ? value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim() : ''; // eslint-disable-line no-control-regex
+      if (text) return text;
       if (Number.isFinite(value)) return String(value);
     }
     return '';
