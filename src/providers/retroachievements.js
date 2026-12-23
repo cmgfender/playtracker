@@ -210,7 +210,8 @@ export const retroachievements = {
         extId: id, title: g.title, lastPlayedAt: g.last, iconUrl: g.icon, coverUrl: g.cover,
         // (a bonus set is its own game on the site: its title groups it with the game it belongs to)
       };
-      const known = existing && ra.last === g.last && !(id in waiting) && !(g.last && ra.at - g.last < SETTLES);
+      const known = existing && ra.last === g.last && !(id in waiting) && !(g.last && ra.at - g.last < SETTLES)
+        && !(ra.read === false && now - ra.at > DAY); // (never read yet: asked again once a day)
       if (known) {
         items.push({ ...base, playtimeMin: existing.playtime_min, cachedPlaytime: true, meta });
         continue;
@@ -222,8 +223,11 @@ export const retroachievements = {
       try {
         r = await this.ask(me, ctx, 'GetGameInfoAndUserProgress', { g: id }, { retries: 1, leftMs: ctx.leftMs });
         if (String(r?.ID ?? '') !== id) throw new ProviderError(`RetroAchievements returned no details for ${g.title}`);
+        // (the site says 0 when it has none: a blank is a broken answer, never "0 minutes")
+        if (!Number.isFinite(minutesValue(r.UserTotalPlaytime) ?? NaN)) throw new ProviderError(`RetroAchievements returned no time for ${g.title}`);
         delete failed[id];
       } catch (err) {
+        r = null;
         if (err.auth) throw err;
         if (err.rateLimited) { budget = 0; quota = true; deferred.push(id); continue; }
         if (err.outOfTime) { untried++; deferred.push(id); continue; }
@@ -232,8 +236,7 @@ export const retroachievements = {
         ctx.warn?.(`${g.title}: ${err.message}`);
         delete failed[id];
       }
-      const seconds = r ? Number(r.UserTotalPlaytime) : NaN;
-      const minutes = Number.isFinite(seconds) && seconds >= 0 ? minutesValue(Math.floor(seconds / 60)) : null;
+      const minutes = r ? minutesValue(Math.floor(Number(r.UserTotalPlaytime) / 60)) : null;
       // a game started today whose time the site has not added up yet: ask again, never "0 minutes"
       if (r && !minutes && g.last && now - g.last < DAY && !existing) { unsettled[id] = from(id); continue; }
       const read = minutes != null || !!ra.read;
