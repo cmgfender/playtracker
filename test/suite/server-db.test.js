@@ -792,6 +792,7 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.match(docker, /^\s+PLAYTRACKER_DATA=\/data \\$/m, 'the baked data default keeps the old name (a baked VESTIGO_DATA would beat a user\'s PLAYTRACKER_DATA)');
     assert.doesNotMatch(docker, /VESTIGO_DATA=/);
     for (const re of [/PORT=7720/, /^VOLUME \["\/data"\]$/m, /^EXPOSE 7720$/m, /^STOPSIGNAL SIGTERM$/m, /^HEALTHCHECK /m, /PUID=99/, /PGID=100/]) assert.match(docker, re);
+    assert.match(docker, /^HEALTHCHECK [^\n]*\\\n\s*CMD wget [^\n]*\/api\/v1\/health/m, 'the health check starts no second node');
     const ci = read('.github/workflows/docker.yml');
     // the image existing installs pull is built and pushed on its own; the new name is a copy
     // that can never fail that build
