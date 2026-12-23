@@ -417,11 +417,16 @@ describe('assumed hours for the Xbox 360 years of a game Xbox reports time for',
     assert.equal(XBOX_COUNTS_FROM, Date.UTC(2015, 5, 15));
     const eve = [Date.UTC(2015, 5, 14, 18), Date.UTC(2015, 5, 14, 19), Date.UTC(2015, 5, 14, 23, 59)];
     add('the evening before', ['Xbox360', 'XboxOne'], 200, [...eve, Date.UTC(2015, 5, 15), Date.UTC(2015, 5, 16, 20)]);
+    // (its rarest achievement of those years is the third, at 38% of players; the two since are rarer)
+    h.db.prepare("UPDATE achievements SET rarity = 1 WHERE entry_id = ? AND ach_id IN ('a3', 'a4')").run(entry['the evening before']);
     add('that day on', ['Xbox360', 'XboxOne'], 200, [Date.UTC(2015, 5, 15), Date.UTC(2015, 5, 16, 20), Date.UTC(2015, 5, 20, 20), Date.UTC(2015, 7, 1, 20)]);
     await h.put('/settings', { assumed_hours: true });
     const made = new Map(assumed().map((e) => [e.ext_id, JSON.parse(e.meta).assumed]));
     assert.deepEqual([...made.keys()].sort(), [`assumed:${entry['max payne 3']}`, `assumed:${entry['the evening before']}`].sort());
     assert.equal(made.get(`assumed:${entry['the evening before']}`).unlocked, 3);
+    const want = (rarest) => assume({ unlocked: 3, total: 50, rarest, ...unlockPlay(eve, eve.at(-1)) }).minutes;
+    assert.equal(made.get(`assumed:${entry['the evening before']}`).minutes, want(38));
+    assert.ok(want(38) < want(20) && want(20) < want(1), `${want(38)}, ${want(20)}, ${want(1)}`);
     await h.put('/settings', { assumed_hours: false });
   });
 });
@@ -452,6 +457,8 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
     xbox('stretched', { last: local(2012, 6, 1), unlocked: 20, times: [1, 5, 9, 20].map((d) => local(2012, 5, d, 20)) });
     xbox('excluded hand', { last: local(2013, 5, 1), unlocked: 5, times: [local(2013, 4, 20, 20)] });
     for (let i = 0; i < 6; i++) xbox(`beaten ${i}`, { last: local(2014, 1 + i, 9), unlocked: 1, times: [local(2014, 1 + i, 8)], status: 'beaten' });
+    // never launched by Xbox's count; one unlock stamped 1970 and one next week (a console's clock)
+    xbox('clock', { unlocked: 4, times: [local(2014, 1, 1, 20), local(2014, 1, 3, 20), 86_400_000, NOW + 7 * 86_400_000] });
     await h.post('/games', { title: 'excluded hand', history: { minutes: 300 } });
     await h.put('/settings', { assumed_hours: true });
   });
@@ -491,6 +498,61 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
     db.prepare('UPDATE entries SET excluded = 1 WHERE game_id = ? AND account_id IS NULL').run(id['excluded hand']);
     h.inst.app.sync.assume();
     assert.ok(of('excluded hand'), 'with them left out, the game is not left at 0 hours');
+  });
+
+  test('what the library hands the estimate: a finish where the status says so, the rarest of the unlocked, and only real unlock times', () => {
+    const calc = (key) => JSON.parse(of(key).meta).assumed;
+    assert.deepEqual([calc('beaten 0').floor, calc('evening').floor], [true, false], 'a game not finished is not raised to its story');
+    // a finish that hours counted on another copy may explain raises nothing
+    const steam = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('steam', 'Steam', 0, 0)").run().lastInsertRowid);
+    const pc = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'steam', 'pc', 'beaten 1', 500, ?)").run(steam, id['beaten 1'], NOW).lastInsertRowid);
+    db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', 500, ?, ?, ?)").run(pc, NOW - 500 * 60000, NOW, NOW);
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 1, removed: 0 });
+    assert.deepEqual([calc('beaten 1').floor, calc('beaten 2').floor], [false, true]);
+    // locked achievements are not yours, and a rarity of 0 is no rarity
+    const e = entry.evening;
+    db.prepare('UPDATE achievements SET rarity = 0.5 WHERE entry_id = ? AND unlocked = 0').run(e);
+    [[5, 'a0'], [30, 'a1'], [0, 'a2'], [40, 'a3']].forEach(([r, a]) => db.prepare('UPDATE achievements SET rarity = ? WHERE entry_id = ? AND ach_id = ?').run(r, e, a));
+    assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 1, removed: 0 });
+    const evening = [0, 1, 2, 3].map((i) => local(2011, 5, 2, 21) + i * 60000);
+    const want = (rarest) => assume({ unlocked: 4, total: 50, ttb_main: 2000, ttb_extra: 4000, ttb_complete: 9000, rarest, ...unlockPlay(evening, local(2011, 5, 2, 21) + 30 * 60000) }).minutes;
+    assert.equal(of('evening').playtime_min, want(5));
+    assert.ok(want(5) < want(1) && want(5) > want(20), `${want(1)}, ${want(5)}, ${want(20)}`);
+    // a stamp of 1970 or of next week dates nothing; with no last played date, play ended at the last real unlock
+    const c = of('clock'); const hist = JSON.parse(c.hist);
+    const real = [local(2014, 1, 1, 20), local(2014, 1, 3, 20) + 60000];
+    assert.deepEqual([hist.anchors, c.last_played_at, calc('clock').unlocked, calc('clock').sittings], [real, real[1], 4, 2]);
+    assert.equal(c.playtime_min, assume({ unlocked: 4, total: 50, ttb_main: 600, ttb_extra: 900, ttb_complete: 1500, ...unlockPlay(real, real[1]) }).minutes);
+  });
+
+  test('an estimate is put right when any part of it is off, and left alone when none is', async () => {
+    const still = () => assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 0, removed: 0 });
+    still();
+    const was = of('early last');
+    for (const [column, value] of [['baseline_min', was.baseline_min + 5], ['last_played_at', was.last_played_at - 86_400_000], ['meta', JSON.stringify({ assumed: { minutes: was.playtime_min } })]]) {
+      db.prepare(`UPDATE entries SET ${column} = ? WHERE id = ?`).run(value, was.id);
+      assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 1, removed: 0 }, column);
+      assert.equal(of('early last')[column], was[column], column);
+      still();
+    }
+    // an estimate you confirmed keeps its rows while its hours stand, whatever else is rewritten
+    await h.patch(`/entries/${was.id}/history`, { confirm: true });
+    const rows = () => db.prepare('SELECT minutes, window_start, window_end, basis FROM sessions WHERE entry_id = ? ORDER BY window_start').all(was.id);
+    const kept = rows();
+    for (let i = 0; i < 2; i++) {
+      db.prepare('UPDATE entries SET meta = ? WHERE id = ?').run(JSON.stringify({ assumed: { minutes: was.playtime_min } }), was.id);
+      assert.deepEqual(h.inst.app.sync.assume(), { created: 0, updated: 1, removed: 0 });
+      assert.deepEqual(rows(), kept);
+      assert.equal(JSON.parse(of('early last').hist).manual.chunks.length, kept.length);
+    }
+    assertInvariants(h);
+  });
+
+  test('the summary names the five largest estimates, largest first', async () => {
+    const { top, games } = await h.get('/history/assumed');
+    assert.ok(games > 5, `${games} estimates`);
+    assert.equal(top.length, 5);
+    assert.deepEqual(top.map((x) => x.minutes), top.map((x) => x.minutes).sort((a, b) => b - a));
   });
 
   test('an estimate made from the typical time does not teach your pace against the typical time', () => {
