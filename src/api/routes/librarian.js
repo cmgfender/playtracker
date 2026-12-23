@@ -18,8 +18,11 @@ import { dataVersion, unmarkedMemo, recordedMinutes, countedKinds, longDays } fr
 const day = 86400000;
 const conflict = () => { throw new HttpError(409, 'The library changed. Refresh Librarian and review the new totals.'); };
 
+import { isAssumed } from '../../services/assumed.js';
 export function correctHours(db, entry, minutes, settings) {
   if (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > 10000000) throw new HttpError(400, 'Enter a valid total in whole minutes.');
+  // hours assumed from achievements are worked out, and worked out again with every sync: a total typed over one was put back by the next
+  if (isAssumed(entry)) throw new HttpError(400, 'These hours are a guess from the achievements, so they can’t be set. Stop counting the guess and add a play with your own hours instead.');
   const delta = minutes - entry.playtime_min;
   if (entry.baseline_min + delta < 0) throw new HttpError(409, 'That is less than the recorded sessions. Review those sessions first.');
   const hist = JSON.parse(entry.hist || '{}');

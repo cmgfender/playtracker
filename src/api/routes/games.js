@@ -241,7 +241,10 @@ export function register(r, app, ctx) {
     const repair = transferRepairs(db,id)[0];
     if (!repair) {
       if (c.body?.repair || dry(c)) throw new HttpError(409,'Refresh Recent fixes before continuing.');
-      return undoChange(db,id,{settings:settings.all()});
+      // (the estimates the fix took along come back with it; any other left out of step follow)
+      const undone = undoChange(db,id,{settings:settings.all()});
+      ctx.assumeInStep();
+      return undone;
     }
     if (repair.blocked) throw new HttpError(409,'Later changes affect this transfer. Compare restore points first.');
     const total = db.prepare('SELECT COALESCE(SUM(playtime_min),0) m FROM entries WHERE excluded=0').get().m;
