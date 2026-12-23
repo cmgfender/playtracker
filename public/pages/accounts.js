@@ -79,6 +79,24 @@ function capabilityTable(info) {
     ${(c.limitations || []).length ? `<div class="small" style="margin-top:8px"><b>Limitations</b><ul style="margin:6px 0 0;padding-left:18px" class="muted">${c.limitations.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>` : ''}`;
 }
 
+// The stores most people play on come first. The rest say what they are for: their names alone may
+// mean nothing to someone new.
+const STORES = ['steam', 'xbox', 'psn', 'nintendo'];
+const OWN_SERVER = ['romm', 'gamevault', 'drop', 'questarr', 'activitywatch'];
+const FOR = {
+  retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
+  gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', questarr: 'Any game',
+  activitywatch: 'Any PC game, by the program that runs',
+};
+export function pickGroups(list) {
+  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
+  const stores = list.filter((p) => STORES.includes(p.id));
+  const own = list.filter((p) => OWN_SERVER.includes(p.id));
+  const more = list.filter((p) => !stores.includes(p) && !own.includes(p));
+  return stores.map(row).join('') + (more.length ? `<h3 class="plat-for">Other places you play</h3>${more.map(row).join('')}` : '')
+    + (own.length ? `<details class="plat-own"><summary>Servers and tools you run yourself <span class="muted">(${own.length})</span></summary><div>${own.map(row).join('')}</div></details>` : '');
+}
+
 export async function accountModal(platforms, existing = null, label = existing?.name) {
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
@@ -309,7 +327,7 @@ export async function accountModal(platforms, existing = null, label = existing?
   modal({
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
-      <div class="plat-pick">${platforms.filter((p) => !p.push).map((p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${esc(p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`).join('')}</div>
+      <div class="plat-pick">${pickGroups(platforms.filter((p) => !p.push))}</div>
       ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Epic, GOG or emulators? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
