@@ -85,6 +85,49 @@ describe('Vestigo web UI: layout', UI, () => {
     await h.close();
   });
 
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 820, height: 1180 }]) {
+    test(`tablet: controls stay on one line and no figure is cut (${viewport.width}px)`, async () => {
+      const h = await visit('/stats', viewport);
+      const middles = (sel) => h.page.locator(sel).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }));
+      const bar = await middles('#st-range, #st-year, #st-plat');
+      assert.equal(bar.length, 3);
+      assert.ok(Math.max(...bar) - Math.min(...bar) <= 2, `Activity's filters: ${bar}`);
+      // five figures fill both of their rows
+      const ends = await h.page.locator('#st-body .kpis > .kpi').evaluateAll((els) => {
+        const rows = {}; for (const e of els) { const r = e.getBoundingClientRect(); rows[Math.round(r.top)] = Math.round(r.right); } return Object.values(rows); });
+      assert.equal(ends.length, 2);
+      assert.ok(Math.abs(ends[0] - ends[1]) <= 1, `row ends: ${ends}`);
+
+      await h.page.goto(`${S.origin}/game/${gameId}`); await waitView(h.page); await h.settle();
+      const pair = await middles('.hero-play > *');
+      assert.equal(pair.length, 2);
+      assert.ok(Math.abs(pair[0] - pair[1]) <= 2, `Captures and Add play: ${pair}`);
+
+      await h.page.goto(`${S.origin}/insights`); await waitView(h.page);
+      await h.page.locator('.strip-box .kpi').first().waitFor();
+      const cut = await h.page.locator('.strip-box .kpi').evaluateAll((els) => els.filter((e) => {
+        const label = e.querySelector('.label'); const value = e.querySelector('.value');
+        return value.scrollWidth > value.clientWidth + 1 || label.scrollWidth > label.clientWidth + 1
+          || label.getBoundingClientRect().height > 24;
+      }).map((e) => e.textContent));
+      assert.deepEqual(cut, []);
+      await h.close();
+    });
+  }
+
+  test('a session with a long time keeps it beside its platform dot in a narrow card', async () => {
+    const h = await visit('/sessions', DESKTOP);
+    const row = await h.page.evaluate(() => {
+      const box = document.createElement('div'); box.className = 'list'; box.style.width = '330px';
+      box.innerHTML = '<div class="item sess"><div class="grow"><div class="ttl">Game</div><div class="sub"><span class="dot"></span><span class="when has-b">sometime between 10:30 PM and 8 PM the next day</span><span class="badge">≈</span></div></div><b>1h 24m</b></div>';
+      document.querySelector('#view').append(box);
+      const [dot, when, badge] = [...box.querySelector('.sub').children].map((e) => e.getBoundingClientRect());
+      return { beside: dot.top >= when.top && dot.bottom <= when.bottom, badge: badge.top < when.bottom };
+    });
+    assert.deepEqual(row, { beside: true, badge: true });
+    await h.close();
+  });
+
   test('phone: the word Back starts on the page edge', async () => {
     const h = await visit(`/game/${gameId}`, PHONE);
     const { icon, edge } = await h.page.evaluate(() => ({
