@@ -2746,6 +2746,12 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
 /* Achievements: every unlock across games */
 .ao-total { --mc: var(--accent); }
 .ao-grid { --mc: var(--accent); margin-top: 16px; }
+/* a last card with no neighbour takes the row, its games two by two */
+@media (min-width: 701px) {
+  .ao-grid > .card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ao-grid > .card:last-child:nth-child(odd) > .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+  .ao-grid > .card:last-child:nth-child(odd) .item:nth-child(2) { border-top: 0; }
+}
 .ao-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .ao-big b { font-size: 2.5rem; line-height: 1; letter-spacing: -0.02em; }
 .ao-big span { color: var(--muted); }

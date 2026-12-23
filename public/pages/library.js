@@ -548,7 +548,7 @@ export async function library(view, stale) {
         return `<section class="shelf shelf-line" data-shelf="${k}" aria-label="${title}"><span class="shelf-line-c" aria-hidden="true">${items.slice(0, 3).map((g) => cover(g)).join('')}</span>
           <div class="grow"><h2><button type="button" data-shelf-all="${k}">${title}</button></h2><div class="small muted ellipsis">${n === 1 ? esc(items[0].title) : `${n.toLocaleString()} games`}</div></div>${icon('chevR', 'ic-16')}</section>`;
       }
-      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
+      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total.toLocaleString()}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span>${system(g)}<span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
     // lines alone are short enough to need no way past them

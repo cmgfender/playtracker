@@ -84,7 +84,7 @@ export async function wrapped(view, year, stale) {
       <div class="wcard g1"><div class="muted">You played</div><div class="big">${bigTime(fmtMin(w.total_minutes,{precise:true}))}</div><div class="muted">${w.sessions ? `${w.estimated_minutes ? `${fmtMin(w.tracked_minutes,{precise:true})} ` : ''}in ${plural(w.sessions, 'tracked session')} on ${plural(w.days_played, 'day')}` : 'before tracking began'}${w.estimated_minutes && w.sessions ? ` + ${fmtMin(w.estimated_minutes,{precise:true})} from before tracking` : ''}</div></div>
       ${top ? `<a class="wcard g2 wr-top" href="/game/${top.game_id}" data-link style="--ph-h:${coverHue(top.title)}">${artGlow(top)}${cover(top)}<div style="min-width:0"><div class="muted">Game of the year</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · ${plural(top.sessions, 'session')}` : ''}</div></div></a>` : ''}
       ${w.tracked_minutes ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${fmtDate(new Date(`${w.busiest_day.day}T12:00`).getTime(), { month: 'long', day: 'numeric' })} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
-      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${[`${w.new_games} started fresh this year`, (w.finished ?? w.completed) ? `${w.finished ?? w.completed} finished` : ''].filter(Boolean).join(' · ')}</div></div>
+      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played.toLocaleString()}</div><div class="muted">${[`${w.new_games ? w.new_games.toLocaleString() : 'none'} started fresh this year`, (w.finished ?? w.completed) ? `${w.finished ?? w.completed} finished` : ''].filter(Boolean).join(' · ')}</div></div>
       <div class="wcard"><div class="muted">${byTracked ? 'Best tracked month' : 'Best month'}</div><div class="big">${w.best_month ? L1(w.best_month.month).toLocaleDateString(undefined, { month: 'long' }) : '—'}</div><div class="muted">${w.best_month ? fmtMin(w.best_month.minutes) : ''}</div>
         <div class="wr-months" aria-hidden="true">${months12.map((m) => `<div title="${m.month}: ${fmtMin(m.minutes)}"><i style="height:${m.minutes ? Math.max(4, (m.minutes / maxM) * 46) : 0}px" class="${m.month === w.best_month?.month ? 'best' : ''}"></i><span>${L1(m.month).toLocaleDateString(undefined, { month: 'narrow' })}</span></div>`).join('')}</div></div>
       ${favDay ? `<div class="wcard"><div class="muted">Favorite time</div><div class="big wr-mid">${dayName(favDay.weekday, 'long')}${favDay.nights ? ' night' : ''}s</div><div class="muted">${tod ? `${tod.value}% of timed play in the ${esc(tod.part)} (${hourLabel(tod.from_hour)}–${hourLabel(tod.to_hour % 24)})` : pc?.busiest_hour ? `Busiest hour ${hourLabel(pc.busiest_hour.hour)}–${hourLabel((pc.busiest_hour.hour + 1) % 24)}` : 'No sessions with exact times this year'}</div></div>` : ''}
@@ -101,7 +101,7 @@ export async function wrapped(view, year, stale) {
     ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><div class="card-h"><h2>Top 10</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>
-      <div class="card"><div class="card-h"><h2>New this year</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">—</p>'}</div></div>
+      <div class="card"><div class="card-h"><h2>New this year</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">No game was new to you this year.</p>'}</div></div>
     </div></div>`;
   mountCharts(view);
   bindWrapped();
@@ -147,7 +147,7 @@ function shareCardOf(w, y, top) {
     titleLabel: top ? 'Game of the year' : '',
     title: top ? top.title : '',
     rows: [
-      ['Games played', String(w.games_played || 0)],
+      ['Games played', (w.games_played || 0).toLocaleString()],
       fin ? ['Finished', String(fin)] : null,
       w.longest_streak > 1 ? ['Longest streak', `${w.longest_streak} days`] : null,
       w.platforms?.length ? ['Mostly on', plat(w.platforms[0].platform).label] : null,

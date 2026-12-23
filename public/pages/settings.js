@@ -310,7 +310,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     reporting: reportValue(reports),
     notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
-    tokens: tokens.length ? plural(tokens.length, 'token') : 'None',
+    tokens: tokens.length ? plural(tokens.length, 'token') : '', // (its name leaves no room for "None")
     help: version ? `Version ${esc(version)}` : '',
   });
   const row = ({ id, name, ic, c }, v) => `<button type="button" class="item set-row" data-open="${id}"><span class="mi set-ic" style="--c:${c}">${icon(ic, 'ic-16')}</span><span class="grow ttl">${esc(name)}</span><span class="set-val" data-val="${id}">${v[id] || ''}</span>${icon('chevR', 'ic-16 chev')}</button>`;
