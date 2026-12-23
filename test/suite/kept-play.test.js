@@ -18,6 +18,7 @@ import { milestones } from '../../src/services/milestones.js';
 import { facts } from '../../src/services/facts.js';
 import { findings } from '../../src/services/findings.js';
 import { punchcard, weekdayMinutes } from '../../src/services/insights.js';
+import { membership } from '../../src/services/legends/members.js';
 import { yearRace, timeMachine } from '../../src/services/showcase.js';
 import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
 import { historyContext } from '../../src/services/histcontext.js';
@@ -261,7 +262,8 @@ test('the years before stand while recent play changes: 120 changes on either si
     const pages = (d) => [
       years(d), [...gameDays(d)].sort((x, y) => x[0] - y[0]).map(([id, x]) => [id, x.first, x.last]), to3(milestones(d, { all: true, limit: 1000 })), to3(facts(d, { limit: 50 })),
       to3(punchcard(d, { range: 'all' })), to3(punchcard(d, { range: '365d' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-12-22' })), to3(weekdayMinutes(d, { fromDay: '2025-03-01', toDay: '2026-08-31' })),
-      to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 }))];
+      to3(findings(d, { range: '365d', limit: 50 })), to3(findings(d, { range: 'all', limit: 50 })), to3(computeStats(d, { range: 'all', group: 'month' }).hours), to3(yearRace(d)), to3(timeMachine(d, { minMinutes: 1 })), legendary(d)];
+    const legendary = (d) => { const m = membership(d); return to3([m.genUnits, m.placeUnits, m.places, m.genEnds, m.sets.generation, m.sets.place].map((x) => [...x].map(([k, v]) => [k, v instanceof Map ? [...v] : v?.plat ? { ...v, plat: [...v.plat], consoles: [...(v.consoles || [])] } : v]))); };
     const read = (d, i = 0) => JSON.stringify(i % 3 ? days(d) : [...days(d), ...pages(d)]);
     const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
     const years = (d) => { const by = {}; for (const part of gameYears(d)) for (const x of part) { const y = (by[`${x.game_id} ${x.y}`] ??= { m: 0, d: 0, f: x.f }); y.m += x.m; y.d += x.d; y.l = x.l; } return to3(by); };
@@ -277,6 +279,9 @@ test('the years before stand while recent play changes: 120 changes on either si
       else if (how < 0.7) db.prepare('UPDATE sessions SET minutes = ? WHERE id = ?').run(m, some.id);
       else if (how < 0.85) db.prepare('UPDATE sessions SET window_start = window_start - ?, window_end = window_end - ?, started_at = started_at - ?, ended_at = ended_at - ? WHERE id = ?').run(...Array(4).fill(Math.round((r.next() - 0.5) * 3 * DAY)), some.id);
       else db.prepare('DELETE FROM sessions WHERE id = ?').run(some.id);
+      // (and a mark on a game, wishes and copies never played among them: what only play is behind stands)
+      if (i % 3 === 2) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(r.pick(['wishlist', 'beaten', 'playing', 'unset']), 1 + r.int(24));
+      if (i === 30 || i === 60) db.prepare('UPDATE entries SET playtime_min = 0, last_played_at = NULL WHERE id = ?').run(i / 30);
       flushRollups(db);
       if (near < 0.5) { kept.all++; if (past() === was) kept.recent++; }
       const got = read(db, i);
