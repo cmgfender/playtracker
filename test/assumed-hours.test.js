@@ -115,6 +115,41 @@ describe('the hours assumed for one game', () => {
     assert.ok(from(marathon, { genres: ['Racing'] }).minutes >= 540);
   });
 
+  // Each number the guess is made of, held by a case that moves when it does: with a number changed
+  // by a third, 23 of 52 went unnoticed by every test above (the kinds of game, the range, what
+  // the whole of a game is to its main story, when a day is too full).
+  test('the numbers themselves: each kind of game, the whole of a game, the range by sittings, and where a rule begins', () => {
+    assert.equal(MAX_TYPICAL, 12000, '200 hours');
+    const five = evenings(5);
+    assert.equal(from(five).minutes, 445);
+    const kinds = { Racing: 265, Arcade: 265, Platform: 355, Indie: 380, Sport: 380, 'Role-playing (RPG)': 510, 'Turn-based strategy (TBS)': 510, Tactical: 580, "Hack and slash/Beat 'em up": 490, Adventure: 445 };
+    for (const [genre, minutes] of Object.entries(kinds)) assert.equal(from(five, { genres: [genre] }).minutes, minutes, genre);
+    assert.equal(from(five, { genres: ['Racing', 'Adventure'] }).minutes, 345, 'the mean of its kinds');
+    // 15 of 16 achievements over five evenings, last played two months on (so no day is too full):
+    // all of a 50-hour game, however IGDB knows it, weighs in by a half and no more
+    const whole = (o) => from(five, { total: 16, ...o }, t(60));
+    assert.equal(whole({}).minutes, 630);
+    assert.deepEqual([whole({ ttb_complete: 3000 }), whole({ ttb_extra: 1818 }), whole({ ttb_main: 1200 })].map((a) => [a.minutes, a.capped]), [[1330, false], [1330, false], [1330, false]]);
+    assert.deepEqual([whole({ ttb_extra: 3000 }).minutes, whole({ ttb_main: 3000 }).minutes], [1710, 2105], '1.65 and 2.5 times as long');
+    assert.equal(from(five, { ttb_complete: 3000 }, t(60)).minutes, 680, 'a third of the achievements weighs in by less');
+    // the range: wide for one sitting, narrower for two to four, narrowest from five
+    assert.deepEqual([1, 2, 4, 5, 9].map((n) => { const a = from(evenings(n, 1)); return [a.minutes, a.low, a.high]; }),
+      [[45, 15, 125], [105, 45, 210], [230, 105, 460], [295, 190, 545], [580, 375, 1070]]);
+    // five dated unlocks say when play began, so one evening holds eight hours of a long game; four do not
+    const evening = (n) => from(Array.from({ length: n }, (_, i) => t(1, 20, i * 10)), { total: n, ttb_complete: 60000 });
+    assert.deepEqual([4, 5, 6].map((n) => { const a = evening(n); return [a.minutes, a.capped]; }), [[810, false], [485, true], [490, true]]);
+    // five unlocks in one minute are an ending; six are a console coming online
+    assert.deepEqual([5, 6].map((n) => unlockPlay(Array.from({ length: n }, () => t(1))).dated), [5, 0]);
+    // and three in four of the unlocks must be dated for them to say so: 9 of 12 and 8 of 10 do, 5 of 7 and 7 of 10 do not
+    const partly = (d, n) => { const a = assume({ unlocked: n, total: n, ttb_complete: 60000, ...unlockPlay(Array.from({ length: d }, (_, i) => t(1, 20, i * 10))) }); return [a.minutes, a.capped]; };
+    assert.deepEqual([partly(9, 12), partly(8, 10), partly(5, 7), partly(7, 10)], [[495, true], [490, true], [970, false], [1005, false]]);
+    // the rarest achievement counts from 1% to 50% of players, and as 20% when no one says
+    assert.deepEqual([0.5, 1, 2, 20, null, 50, 80].map((rarest) => from(five, { rarest }).minutes), [765, 765, 675, 445, 445, 375, 375]);
+    // more unlocked than the list holds (a list that shrank) is all of the game, not more
+    const over = (unlocked, total) => assume({ unlocked, total, ttb_complete: 3000, ...unlockPlay(five) });
+    assert.deepEqual([over(60, 50).share, over(60, 50).minutes], [1, over(60, 60).minutes]);
+  });
+
   test('any evidence: 15 minutes to 200 hours, the range around the guess, and never fewer hours for one more sitting', () => {
     let seed = 7; const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < 3000; i++) {
@@ -307,7 +342,7 @@ describe('assumed hours in a library', () => {
 // Xbox One game. An estimate beside it counted that play twice (59 h more). A 360 build beside a
 // modern one with time is another play (a 360 game played again on a One), and keeps its estimate.
 describe('assumed hours beside another build of the same game', () => {
-  let h; let play; const entry = {};
+  let h; let play; let g; let build; const entry = {};
   before(async () => {
     guardNetwork();
     clock.install(NOW);
@@ -320,8 +355,8 @@ describe('assumed hours beside another build of the same game', () => {
     const meta = db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, ?, 'title', ?, ?, ?, ?, ?, 1)");
     const seen = local(2026, 1, 1);
     play = (e, minutes) => db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', ?, ?, ?, ?)").run(e, minutes, NOW - minutes * 60000, NOW, NOW);
-    const g = (title) => { const id = Number(game.run(title, title.toLowerCase(), seen, seen).lastInsertRowid); meta.run(id, id, title, Date.UTC(2015, 8, 1), 2800, 5000, 9000); return id; };
-    const build = (key, gid, devices, minutes, unlocked, total, last) => {
+    g = (title) => { const id = Number(game.run(title, title.toLowerCase(), seen, seen).lastInsertRowid); meta.run(id, id, title, Date.UTC(2015, 8, 1), 2800, 5000, 9000); return id; };
+    build = (key, gid, devices, minutes, unlocked, total, last) => {
       const e = Number(ins.run(acc, gid, key, key, minutes, seen, last, JSON.stringify({ devices })).lastInsertRowid);
       for (let i = 0; i < total; i++) ach.run(e, `a${i}`, `A${i}`, i < unlocked ? 1 : 0, i < unlocked ? local(2015, 9, 1 + (i % 28), 21) : null);
       if (minutes) play(e, minutes);
@@ -360,13 +395,27 @@ describe('assumed hours beside another build of the same game', () => {
     assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
     assertInvariants(h);
   });
+
+  test('another build you left out of the totals counts no time: the estimate stands until it is counted again', () => {
+    const halo = g('Halo 5: Guardians');
+    build('halo-one', halo, ['XboxOne', 'XboxSeries'], 0, 20, 60, local(2016, 2, 1));
+    build('halo-other', halo, ['XboxOne'], 1, 0, 0, local(2016, 3, 1));
+    h.inst.app.sync.assume();
+    assert.deepEqual(sources(), [`assumed:${entry['re-360']}`], 'its time counts, a minute of it too: no estimate');
+    h.db.prepare('UPDATE entries SET excluded = 1 WHERE id = ?').run(entry['halo-other']);
+    h.inst.app.sync.assume();
+    assert.deepEqual(sources(), [`assumed:${entry['halo-one']}`, `assumed:${entry['re-360']}`].sort());
+    h.db.prepare('UPDATE entries SET excluded = 0 WHERE id = ?').run(entry['halo-other']);
+    h.inst.app.sync.assume();
+    assert.deepEqual(sources(), [`assumed:${entry['re-360']}`]);
+  });
 });
 
 // The time Xbox reports for an Xbox 360 game is its play on a newer console only (a 360 never
 // reported any). On a real server Max Payne 3 had 15 achievements earned over six evenings in 2012
 // and "31 minutes played"; Ninja Gaiden II 41 achievements and 1.4 hours.
 describe('assumed hours for the Xbox 360 years of a game Xbox reports time for', () => {
-  let h; const entry = {}; const game = {};
+  let h; let add; const entry = {}; const game = {};
   before(async () => {
     guardNetwork();
     clock.install(NOW);
@@ -375,7 +424,7 @@ describe('assumed hours for the Xbox 360 years of a game Xbox reports time for',
     const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
     const seen = local(2026, 1, 1);
     const ach = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0)');
-    const add = (key, devices, minutes, times, total = 50) => {
+    add = (key, devices, minutes, times, total = 50) => {
       const g = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(key, key, seen, seen).lastInsertRowid);
       const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at, meta) VALUES (?, ?, 'xbox', ?, ?, ?, ?, ?, ?, ?)")
         .run(acc, g, key, key, minutes, 0, seen, local(2021, 2, 3, 22), JSON.stringify({ devices })).lastInsertRowid);
@@ -426,6 +475,18 @@ describe('assumed hours for the Xbox 360 years of a game Xbox reports time for',
     assert.equal(assumed().length, 1);
     await h.put('/settings', { assumed_hours: false });
     assert.deepEqual(assumed(), []);
+  });
+
+  test('the day Xbox counts from is June 15, 2015: an unlock the evening before is from the 360 years, one that day is not', async () => {
+    assert.equal(XBOX_COUNTS_FROM, Date.UTC(2015, 5, 15));
+    const eve = [Date.UTC(2015, 5, 14, 18), Date.UTC(2015, 5, 14, 19), Date.UTC(2015, 5, 14, 23, 59)];
+    add('the evening before', ['Xbox360', 'XboxOne'], 200, [...eve, Date.UTC(2015, 5, 15), Date.UTC(2015, 5, 16, 20)]);
+    add('that day on', ['Xbox360', 'XboxOne'], 200, [Date.UTC(2015, 5, 15), Date.UTC(2015, 5, 16, 20), Date.UTC(2015, 5, 20, 20), Date.UTC(2015, 7, 1, 20)]);
+    await h.put('/settings', { assumed_hours: true });
+    const made = new Map(assumed().map((e) => [e.ext_id, JSON.parse(e.meta).assumed]));
+    assert.deepEqual([...made.keys()].sort(), [`assumed:${entry['max payne 3']}`, `assumed:${entry['the evening before']}`].sort());
+    assert.equal(made.get(`assumed:${entry['the evening before']}`).unlocked, 3);
+    await h.put('/settings', { assumed_hours: false });
   });
 });
 

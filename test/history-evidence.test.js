@@ -181,4 +181,23 @@ test('play is on the days of the unlocks: they draw most of a game they can expl
   assert.ok(onDays(big, 1) <= 0.3 * 18000, `${Math.round(onDays(big, 1))} of 18000`);
   // no unlock: nothing changes
   assert.equal(dated(inferHistory({ ...e, anchors: [] })), 840);
+  // how much they draw: nine tenths at most (the rest keeps the curve), and four hours for each
+  // unlock day - 56 hours over the same seven days leaves half of it to the curve
+  assert.ok(onDays(res) >= 490 && onDays(res) <= 530 && onDays(res, 1) >= 760 && onDays(res, 1) <= 815, `${Math.round(onDays(res))} and ${Math.round(onDays(res, 1))} of 840 (it is 511 and 789)`);
+  const half = inferHistory({ ...e, minutes: 3360 });
+  assert.equal(dated(half), 3360);
+  assert.ok(onDays(half) >= 1250 && onDays(half) <= 1470 && onDays(half, 1) >= 2150 && onDays(half, 1) <= 2480, `${Math.round(onDays(half))} and ${Math.round(onDays(half, 1))} of 3360 (it is 1361 and 2318)`);
+});
+
+test('where a first unlock stops being the start: over 8 hours and 4 more for each day to the end, with fewer than five unlocks', () => {
+  const e = { trackingStart: T, lastPlayedAt: at(2021, 6, 12, 22), releaseAt: at(2019, 1, 25) };
+  const first = (res) => Math.min(...res.chunks.map((c) => c.start));
+  // one unlock five days before the end: those days hold 28 hours, so 25 began there and 33 did not
+  const five = [at(2021, 6, 7, 20)];
+  assert.ok(first(inferHistory({ ...e, minutes: 1500, anchors: five })) >= at(2021, 6, 7, 0));
+  assert.ok(first(inferHistory({ ...e, minutes: 2000, anchors: five })) < at(2021, 6, 1));
+  // 17.6 hours and the unlocks of one evening, the day before the end: five of them are a long day, four are not
+  const evening = (n) => Array.from({ length: n }, (_, i) => at(2021, 6, 11, 20) + i * 600_000);
+  assert.ok(first(inferHistory({ ...e, minutes: 1056, anchors: evening(5) })) >= at(2021, 6, 11, 0));
+  assert.ok(first(inferHistory({ ...e, minutes: 1056, anchors: evening(4) })) < at(2021, 6, 1));
 });
