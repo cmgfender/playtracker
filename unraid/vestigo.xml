@@ -33,6 +33,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Connect your own RomM, GameVault or Questarr server to bring in the time you play there.&#xD;
 - Connect Lichess or Chess.com with only your username, or Guild Wars 2 with a key from ArenaNet.&#xD;
 - Connect ActivityWatch on your PC to bring in play sessions for any PC game you name.&#xD;
+- Connect GameScrobbler to bring in play from Epic, GOG, EA, Ubisoft and Battle.net, for games no other account of yours tracks.&#xD;
 - Report to other apps, off until you set it up: Ryot, Notion, NeoDB and Obsidian get your games, and RomM and Questarr get your play sessions.&#xD;
 - Ready-made widgets for the Homarr and Homepage dashboards.&#xD;
 - Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
@@ -44,6 +45,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - A private calendar link shows your play sessions in Apple Calendar, Google Calendar or Outlook.&#xD;
 - If you use Games with no hours, the guesses are worked out again from when you unlocked achievements. Hours for those games can go up or down. Hours a platform reported do not change.&#xD;
 - More games find their cover, genres and release date, including Xbox 360 games with shortened names. This needs IGDB set up.&#xD;
+- Older consoles go by their full names, such as Super Nintendo, Mega Drive and Game Gear, in imports, searches and matching.&#xD;
 - Pages open faster after a sync or an edit, and large libraries need less memory. Manual only now stops every automatic check.&#xD;
 - Importing your own export no longer doubles games you logged by hand, and spreadsheets with a stray comma are read.&#xD;
 - Before this update, Vestigo saves a copy of your library in its backups folder. Version 1.0.16 cannot open the updated library, so to go back, restore that copy.&#xD;
