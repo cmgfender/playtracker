@@ -1,7 +1,7 @@
-import { $, esc, state, fmtMin, bigTime, fmtDate, plat, cover, icon, api, navigate, plural, setTitle, MARK } from '../app.js';
+import { $, esc, state, fmtMin, bigTime, fmtDate, plat, cover, coverHue, icon, api, navigate, plural, setTitle, MARK } from '../app.js';
 import { topList, mountCharts } from '../charts.js';
 import { dateWords } from './statusdates.js';
-import { emptyState, fmtRarity, shareButton, bindShare, addPlaySheet } from './shared.js';
+import { emptyState, fmtRarity, shareButton, bindShare, artGlow, addPlaySheet } from './shared.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -55,7 +55,7 @@ export async function month(view, asked, stale) {
   view.innerHTML = `<div class="wr">${head}
     <div class="wrapped fade-in">
       <div class="wcard g1"><div class="muted">You played</div><div class="big">${bigTime(time(w.total_minutes))}</div><div class="muted">${w.sessions ? `${plural(w.sessions, 'tracked session')} on ${plural(w.days_played, 'day')}` : 'before tracking began'}</div></div>
-      ${top ? `<a class="wcard g2" href="/game/${top.game_id}" data-link style="display:flex;gap:16px;align-items:center">${cover(top, '', 'width:90px;')}<div style="min-width:0"><div class="muted">Game of the month</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · ${plural(top.sessions, 'session')}` : ''}</div></div></a>` : ''}
+      ${top ? `<a class="wcard g2" href="/game/${top.game_id}" data-link style="--ph-h:${coverHue(top.title)}">${artGlow(top)}${cover(top)}<div style="min-width:0"><div class="muted">Game of the month</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · ${plural(top.sessions, 'session')}` : ''}</div></div></a>` : ''}
       ${w.longest_streak ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayWords(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
       ${w.tracked_minutes ? `<div class="wcard wr-cal-card"><div class="muted">Day by day</div>${calendar(w)}</div>` : ''}
       <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${[`${w.new_games} for the first time`, w.finished ? `${w.finished} finished` : ''].filter(Boolean).join(' · ')}</div></div>

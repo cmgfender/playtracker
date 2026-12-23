@@ -814,8 +814,11 @@ pre.code { padding: 12px; overflow-x: auto; white-space: pre; display: block; }
 :is(.hero .big, .wcard .big, .kpi .value, .rv, .tc-fig) small.u { font-size: .62em; font-weight: 600; letter-spacing: 0; margin-left: 1px; color: color-mix(in srgb, currentColor 72%, transparent); }
 /* the end mixes in pink at 55%: the accent's own ink still reaches 4.5:1 there for every preset */
 .wcard.g1 { background: linear-gradient(140deg in oklab, var(--accent), color-mix(in oklab, var(--accent) 55%, #db2777)); border: 0; color: var(--on-accent); }
-.wcard.g2 { background: linear-gradient(140deg, #0e7490, #15803d); border: 0; color: #fff; }
-.wcard.g3 { background: linear-gradient(140deg, #c2410c, #a16207); border: 0; color: #fff; }
+/* the game of the year in the colours of its own cover; the streak lit by an ember. Dark in every theme, so white reads on both */
+.wcard.g2 { display: flex; gap: 18px; align-items: center; isolation: isolate; background: linear-gradient(140deg, hsl(var(--ph-h, 230) 42% 26%), hsl(calc(var(--ph-h, 230) + 50) 46% 12%)); border: 0; color: #fff; }
+.wcard.g2 .cover { width: 96px; box-shadow: 0 14px 30px -10px rgba(0, 0, 0, .7); }
+.art-glow { position: absolute; z-index: -1; inset: -40px; background-size: cover; background-position: center; filter: blur(34px) saturate(1.5) brightness(.42); }
+.wcard.g3 { background: radial-gradient(110% 130% at 100% 0%, rgba(234, 88, 12, .62), rgba(154, 52, 18, .3) 45%, transparent 75%), #1d1412; border: 0; color: #fff; }
 /* secondary lines keep the card's full ink: any transparency drops them below 4.5:1 */
 .wcard.g1 .muted, .wcard.g2 .muted, .wcard.g3 .muted { color: inherit; }
 
@@ -4067,7 +4070,7 @@ html.big-type .memories .mem-quick { display: grid; grid-template-columns: repea
 html.in-app .hero .badge { background: var(--panel2); }
 /* cards are plain filled groups; the page behind them is what separates them */
 @media not (prefers-contrast: more) {
-  html.in-app :is(.card, .kpi, .hero, .kpis.strip, .more-feature, .chip, .fbtn, .pill, .btn:not(.ghost), .modal, .badge) { border-color: transparent; }
+  html.in-app :is(.card, .kpi, .wcard, .hero, .kpis.strip, .more-feature, .chip, .fbtn, .pill, .btn:not(.ghost), .modal, .badge) { border-color: transparent; }
   html.in-app :is(.input, select.input, textarea.input):not(:focus) { border-color: transparent; }
 }
 :root.in-app :is(.card, .kpi) { box-shadow: none; }
