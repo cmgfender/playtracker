@@ -92,6 +92,20 @@ describe('nothing moves once it is on screen', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('Library with a filter on: the buttons and tabs stand still when the games are counted', async () => {
+    const h = await open('/');
+    try {
+      const release = await hold(h.page, /\/games\?.*offset=/);
+      await h.page.goto(`${S.origin}/library?sort=title`, { waitUntil: 'domcontentloaded' });
+      await h.page.locator('#view .subnav').waitFor();
+      const parts = ['#view .page-h h1', '#view .page-h .row', '#view .subnav', '#lib-items'];
+      const before = []; for (const s of parts) before.push(await top(h.page, s));
+      release(); await waitView(h.page); await h.page.locator('#lib-items a').first().waitFor();
+      const after = []; for (const s of parts) after.push(await top(h.page, s));
+      assert.deepEqual(after, before);
+    } finally { await h.close(); }
+  });
+
   test('Library: shelves that never answer do not keep the games away', async () => {
     const h = await open('/');
     try {

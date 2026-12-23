@@ -309,6 +309,7 @@ html.has-timer { --under-bars: 100px; }
 .shell > * { min-width: 0; }
 .page-h { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
 .page-h p { margin: 4px 0 0; color: var(--muted); }
+#lib-count { min-width: 11em; } /* (its room before the games are counted: on a phone the buttons then start on their own row, where they end up) */
 /* a line you can read back from: about 85 letters, however wide the window */
 .main :is(.page-h p, .card > p, .ins-note, .shelf-h p, .lg-off, .wr > p, p.muted:not(.center, .center *)) { max-width: 72ch; }
 
