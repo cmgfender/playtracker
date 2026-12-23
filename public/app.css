@@ -148,6 +148,8 @@ body { min-height: 100dvh; overscroll-behavior-y: none; }
 @media (prefers-reduced-motion: no-preference) { .app-opening::before { animation: spin 900ms linear infinite; } }
 @media (scripting: none) { .app-opening { display: none; } }
 a { color: inherit; text-decoration: none; }
+/* a game named in Hebrew or Arabic, in the middle of a line, keeps to itself: a number beside it was drawn as part of the name */
+a, b, strong, bdi, .ttl, .ellipsis { unicode-bidi: isolate; }
 button, input, select, textarea { font: inherit; color: inherit; }
 img { display: block; }
 h1, h2, h3 { margin: 0; letter-spacing: -.02em; }
