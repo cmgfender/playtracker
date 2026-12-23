@@ -24,11 +24,14 @@ async function shrink(id) {
   const res = await fetch(original(id), { credentials: 'same-origin' });
   if (!res.ok) throw new Error('gone');
   const blob = await res.blob();
-  // (a small file is its own thumbnail)
-  if (blob.size < 200_000 || typeof createImageBitmap !== 'function') return URL.createObjectURL(blob);
+  // (the file's size says little about the picture's: a dark 4K screenshot can be a 10 KB WebP, and
+  // a grid of those, decoded, is gigabytes. So every picture is measured, and one already about the
+  // tile's width is shown as it is)
+  if (typeof createImageBitmap !== 'function') return URL.createObjectURL(blob);
   let bitmap;
   try {
     bitmap = await createImageBitmap(blob);
+    if (bitmap.width <= WIDTH * 2 && bitmap.height <= WIDTH * 2) return URL.createObjectURL(blob);
     const scale = Math.min(1, WIDTH / bitmap.width);
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
