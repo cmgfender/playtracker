@@ -34,14 +34,16 @@ export const questarr = {
   where: (config) => new URL(config.url).host,
 
   rows({ db }) {
-    const all = db.prepare(`SELECT s.id, s.started_at, s.ended_at, s.minutes, g.id game_id, g.title,
+    const all = db.prepare(`SELECT s.id, s.created_at, s.started_at, s.ended_at, s.minutes, g.id game_id, g.title,
         (SELECT x.ext_id FROM entries x WHERE x.game_id = g.id AND x.platform = 'steam' AND x.ext_id GLOB '[1-9]*' LIMIT 1) steam_id
       FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
       WHERE s.kind = 'play' AND s.source <> 'inferred' AND s.started_at IS NOT NULL AND s.ended_at > s.started_at AND s.minutes >= 1
         AND e.excluded = 0 AND g.hidden = 0 AND e.platform NOT IN (${OWN.map(() => '?').join(', ')})
       ORDER BY s.started_at`).all(...OWN);
     return { rows: all.filter((s) => s.ended_at <= Date.now()).map((s) => ({
-      key: String(s.id), sig: 'sent', once: true, title: s.title, steam: Number(s.steam_id) || null,
+      // (the id of a deleted session is used again, so its id alone is not enough; the start tells our
+      // own sessions apart when a Questarr account is read)
+      key: `${s.id}:${s.created_at}`, sig: String(s.started_at), once: true, title: s.title, steam: Number(s.steam_id) || null,
       // (played minutes, not the whole span: a pause in the middle is no play)
       start: s.started_at, end: Math.min(s.ended_at, s.started_at + Math.min(DAY, Math.round(s.minutes * 60_000))),
     })) };

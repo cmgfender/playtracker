@@ -8,7 +8,7 @@ import { questarr } from '../src/reporting/questarr.js';
 const MIN = 60_000; const T = Date.UTC(2026, 4, 1, 20);
 questarr.gap = 0;
 function server() {
-  const s = { games: [{ id: 'u1', title: 'Hades' }, { id: 'u2', title: 'Something Else', steamAppId: 77 }], got: [], scope: 'library:write', down: 0 };
+  const s = { games: [{ id: 'u1', title: 'Hades' }, { id: 'u2', title: 'Something Else', steamAppId: 77 }], got: [], scope: 'library:write', down: 0, lose: 0 };
   s.fetch = async (url, o) => {
     const path = new URL(url).pathname.replace('/api/integration', '');
     if (o.headers.Authorization !== 'Bearer KEY') return Response.json({}, { status: 401 });
@@ -18,7 +18,7 @@ function server() {
     const b = JSON.parse(o.body);
     if (!s.games.some((g) => g.id === b.gameId)) return Response.json({ code: 'GAME_NOT_FOUND' }, { status: 404 });
     if (s.got.some((x) => x.gameId === b.gameId && x.startedAt === b.startedAt)) return Response.json({ duplicate: true });
-    s.got.push(b); return Response.json({ duplicate: false }, { status: 201 });
+    s.got.push(b); if (s.lose-- > 0) return Response.json({}, { status: 502 }); return Response.json({ duplicate: false }, { status: 201 });
   };
   return s;
 }
@@ -49,4 +49,14 @@ test('a server that stops halfway gets the rest later, and a key that can’t wr
   s.down = 0; await r.send('questarr'); assert.equal(s.got.length, 4);
   assert.match((await r.test('questarr')).message, /Sessions can be sent/);
   s.scope = 'read'; await assert.rejects(r.test('questarr'), /can’t add sessions/);
+});
+
+test('a new session with the id of a removed one is sent, and a lost answer does not send one twice', async () => {
+  const s = server(); const { db, add, play, r } = start(s); const g = add('Hades', { platform: 'xbox' });
+  const first = Number(play(g, T, 30).lastInsertRowid); connect(r); await r.send('questarr');
+  db.prepare('UPDATE sessions SET created_at = 2, started_at = ?, ended_at = ? WHERE id = ?').run(T + 300 * MIN, T + 320 * MIN, first);
+  await r.send('questarr'); assert.equal(s.got.length, 2);
+  // (Questarr saved it, but its answer never came)
+  play(g, T + 600 * MIN, 20); s.lose = 1; await assert.rejects(r.send('questarr')); assert.equal(s.got.length, 3);
+  await r.send('questarr'); assert.equal(s.got.length, 3); assert.equal(r.status('questarr').pending, 0);
 });
