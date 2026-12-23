@@ -44,7 +44,7 @@ Only if you turn them on in Settings, the server also talks to:
 
 ## Local network
 
-The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. With "On this iPhone", the app also uses your network to reach a server of your own that you connected, such as RomM or Home Assistant, at the address you gave. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
+The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. With "On this iPhone", the app also uses your network to reach a server of your own that you connected, such as Home Assistant, at the address you gave. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
 
 ## What the app does not do
 
