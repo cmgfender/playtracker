@@ -13,7 +13,7 @@ import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LE
 import { findings } from '../../services/findings.js';
 import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
-import { estimatesParam } from './common.js';
+import { estimatesParam, platformParam } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -22,7 +22,7 @@ export function register(r, app, ctx) {
 
   // ---------- stats ----------
   r.get('/api/v1/stats', (c) => {
-    const opts = { range: c.query.range, group: c.query.group, gameId: toInt(c.query.game_id), platform: c.query.platform, weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) };
+    const opts = { range: c.query.range, group: c.query.group, gameId: toInt(c.query.game_id), platform: platformParam(c.query) ?? undefined, weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) };
     const s = computeStats(db, opts);
     if (c.query.compare !== 'true' && c.query.highlights !== 'true') return s;
     // no explicit `now`: like the stats themselves, both are kept until the next write
@@ -39,7 +39,7 @@ export function register(r, app, ctx) {
       + 'highlights?: { new_games: { count, items: [{ game_id, title, cover_url, first_day }] }, achievements: { unlocked, points, games, rarest }, most_varied_day: { day, games } | null } }',
   });
   r.get('/api/v1/stats/lifetime', () => lifetime(db), { summary: 'Lifetime totals (including imported history)' });
-  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, platform: c.query.platform, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', platform: '', estimates: 'include|exclude|only' } });
+  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, platform: platformParam(c.query) ?? undefined, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', platform: '', estimates: 'include|exclude|only' } });
   r.get('/api/v1/stats/year/:year', (c) => {
     if (!/^\d{4}$/.test(c.params.year)) throw new HttpError(400, 'year must be YYYY');
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
@@ -71,7 +71,7 @@ export function register(r, app, ctx) {
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
-    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });
+    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });
   }, {
     summary: 'Achievement / trophy stats for a range: unlocks per period, rarest unlocks, games completed, totals, completion of played games',
     query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)' },
@@ -168,14 +168,14 @@ export function register(r, app, ctx) {
       + 'sessions, games_played, days_played (tracked), new_games (first ever play in that year), top_game: { game_id, title, cover_url, minutes, estimated_minutes } | null, '
       + 'months: [{ month (1-12), key (YYYY-MM), minutes, tracked, estimated, sessions }] }] (oldest first) }',
   });
-  r.get('/api/v1/stats/style', (c) => playStyle(db, { range: c.query.range || '365d', platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 50) }), {
+  r.get('/api/v1/stats/style', (c) => playStyle(db, { range: c.query.range || '365d', platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 50) }), {
     summary: 'How you play: focus per week, what became of the games started, staying power, comebacks (tracked play only)',
     query: { range: '7d|30d|90d|365d|year:2026|all (default 365d)', platform: '', limit: 'games listed per part (default 10)' },
     returns: '{ range, rules, focus: { weeks, games_per_week, median_top_share, style: focused|balanced|varied, series: [{ key, games, minutes, top_share, partial? (the week under way: not in the medians) }] } | null, '
       + 'starts: { count, outcomes: { finished, playing, invested, faded, tried, dropped }, median_minutes, median_days, items: [{ game_id, title, first_day, last_day, minutes, days, span_days, outcome, early_share }] }, '
       + 'staying_power: { games, median_early_share, median_span_days } | null, comebacks: { count, items: [{ game_id, title, returned_on, gap_days, minutes_since }] } }',
   });
-  r.get('/api/v1/stats/tags', (c) => tagStats(db, { kind: c.query.kind || 'genre', range: c.query.range || '365d', group: c.query.group, platform: c.query.platform || null, estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 12, 1, 50) }), {
+  r.get('/api/v1/stats/tags', (c) => tagStats(db, { kind: c.query.kind || 'genre', range: c.query.range || '365d', group: c.query.group, platform: platformParam(c.query), estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 12, 1, 50) }), {
     summary: 'Play by IGDB tag (genre, theme, mode, perspective, franchise, developer, publisher): a game counts fully in each of its tags',
     query: { kind: TAG_KIND_NAMES.join('|'), range: '7d|30d|90d|365d|year:2026|all (default 365d)', group: 'day|week|month|year', platform: '', estimates: 'include|exclude|only', limit: 'tags listed and charted (default 12)' },
     returns: '{ kind, range, estimates, coverage: { games, matched_games, minutes, matched_minutes, untagged_minutes }, tags (how many in the range), items: [{ name, minutes, estimated_minutes, games, sessions, finished, share }], keys, series: [{ name, values }] }',
@@ -255,7 +255,7 @@ export function register(r, app, ctx) {
       + 'look: [colour, colour] | null, map: { kind: tree|lanes|rail|grid|numbers, title, note, cols?, rows: [{ name | number, note, role?, key?, cells: [{ key, label? }], played, total }] } | null (how its games fit together, by item keys), '
       + 'picks: [{ key, title, year, why: carry_on|line|yours|newest|recent|order|start|finish, state, game_id, via?, play_as?, line?, played?, total?, minutes? }] (what to play next, up to three)',
   });
-  r.get('/api/v1/stats/findings', (c) => findings(db, { range: c.query.range || '365d', platform: c.query.platform || null, estimates: c.query.estimates === 'exclude' ? 'exclude' : 'include',
+  r.get('/api/v1/stats/findings', (c) => findings(db, { range: c.query.range || '365d', platform: platformParam(c.query), estimates: c.query.estimates === 'exclude' ? 'exclude' : 'include',
     weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 8, 1, 20) }), {
     summary: 'Findings: what stands out in a range that you would not think to look for (how long after release you play games, how much one game or series takes, the day that carries your week, play after midnight, what you start and finish, rare unlocks, engines)',
     tag: 'stats',

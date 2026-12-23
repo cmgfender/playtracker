@@ -137,7 +137,7 @@ export function register(r, app, ctx) {
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
-    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
     const ms = milestones(db, { limit: 5 });
     const playing = ctx.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
@@ -211,7 +211,7 @@ export function register(r, app, ctx) {
     // today / this week use tracked play only, like the dashboard KPIs
     const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude', named: true });
     const t = computeStats(db, { range: '1d', estimates: 'exclude' });
-    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 ORDER BY s.sort_time DESC LIMIT 1`).get();
+    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 ORDER BY s.sort_time DESC, s.id DESC LIMIT 1`).get();
     return {
       today_hours: +(t.total_minutes / 60).toFixed(1), week_hours: +(w.total_minutes / 60).toFixed(1), lifetime_hours: Math.round(l.total_minutes / 60),
       games: l.games, sessions: l.sessions, streak_days: w.streaks.current, top_game_week: w.top_games[0]?.title || null, last_played: last?.title || null,
