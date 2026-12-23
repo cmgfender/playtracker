@@ -627,6 +627,9 @@ export const LIBRARY_READS = {
  * back, a count would come by the same number again. A sync that writes a list as it was changes none.
  * `past` is the play of before `since`, the first of a month a while ago: a sync brings play of the last
  * days, so what the years before add up to stands, and only the days since are added again.
+ * `days` and `pastdays` are the same for each copy's own days, whatever game it is of and whether it counts:
+ * hiding, merging or moving a copy changes `play` and `past`, and leaves these. `counted`, `pastcounted` and
+ * `counting` (for the copies) are the same for what counts, whatever game it is of: merging or moving leaves them.
  * The rest of what the library-wide answers read has its tokens too (LIBRARY_READS, stats.js libraryMemo and,
  * for what your marks on games have no part in, unmarkedMemo).
  */
@@ -635,18 +638,30 @@ function trackPlay(db) {
   const since = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`;
   // (a sitting that may reach back past it, whatever the time zone)
   const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
-  const played = (old) => `BEGIN UPDATE play_state SET play = hex(randomblob(8)); UPDATE play_state SET past = hex(randomblob(8)) WHERE ${old}; END`;
+  const both = (now, before) => (old) => `BEGIN UPDATE play_state SET ${now} = hex(randomblob(8)); UPDATE play_state SET ${before} = hex(randomblob(8)) WHERE ${old}; END`;
+  const played = both('play', 'past'); const dated = both('days', 'pastdays'); const counted = both('counted', 'pastcounted');
   const changed = (what) => `BEGIN UPDATE play_state SET ${what} = hex(randomblob(8)); END`;
   const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
+  const count = ['session_id', 'entry_id', 'platform', 'excluded', 'day', 'minutes', 'ends', 'estimated', 'basis'];
   const others = Object.keys(LIBRARY_READS);
-  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL, ${others.map((k) => `${k} TEXT NOT NULL`).join(', ')});
-    INSERT INTO temp.play_state VALUES (hex(randomblob(8)), hex(randomblob(8)), '${since}', hex(randomblob(8)), hex(randomblob(8)), ${others.map(() => 'hex(randomblob(8))').join(', ')});
+  db.exec(`CREATE TEMP TABLE play_state(play TEXT NOT NULL, past TEXT NOT NULL, days TEXT NOT NULL, pastdays TEXT NOT NULL, counted TEXT NOT NULL, pastcounted TEXT NOT NULL, counting TEXT NOT NULL, since TEXT NOT NULL, unlocks TEXT NOT NULL, copies TEXT NOT NULL, ${others.map((k) => `${k} TEXT NOT NULL`).join(', ')});
+    INSERT INTO temp.play_state VALUES (${Array(7).fill('hex(randomblob(8))').join(', ')}, '${since}', hex(randomblob(8)), hex(randomblob(8)), ${others.map(() => 'hex(randomblob(8))').join(', ')});
     CREATE TEMP TRIGGER play_state_insert AFTER INSERT ON main.play_days ${played(`NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${played(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_delete AFTER DELETE ON main.play_days ${played(`OLD.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_day_insert AFTER INSERT ON main.play_days ${dated(`NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_day_update AFTER UPDATE OF entry_id, day, minutes, estimated ON main.play_days ${dated(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_day_delete AFTER DELETE ON main.play_days ${dated(`OLD.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_count_insert AFTER INSERT ON main.play_days ${counted(`NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_count_update AFTER UPDATE OF ${count.join(', ')} ON main.play_days ${differs(count)} ${counted(`OLD.day < '${since}' OR NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_count_delete AFTER DELETE ON main.play_days ${counted(`OLD.day < '${since}'`)};
     CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${played(`${early('OLD')} OR ${early('NEW')}`)};
+    CREATE TEMP TRIGGER play_state_count_session AFTER UPDATE OF entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at ON main.sessions ${counted(`${early('OLD')} OR ${early('NEW')}`)};
+    CREATE TEMP TRIGGER play_state_count_copy AFTER INSERT ON main.entries ${changed('counting')};
+    CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${changed('counting')};
+    CREATE TEMP TRIGGER play_state_count_uncopy AFTER DELETE ON main.entries ${changed('counting')};
     CREATE TEMP TRIGGER play_state_unlock AFTER INSERT ON main.achievements ${changed('unlocks')};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${changed('unlocks')};
     CREATE TEMP TRIGGER play_state_relock AFTER DELETE ON main.achievements ${changed('unlocks')};

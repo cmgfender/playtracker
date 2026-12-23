@@ -12,8 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../src/server.js';
 import { openDb } from '../../src/db.js';
-import { playMemo, playRows, unlockMemo, sittingMemo, dailyTotals, streakDays, computeStats } from '../../src/services/stats.js';
-import { playMonths, playMonthsTo, gameMonthsTo, gameYears, gameDays } from '../../src/services/play-months.js';
+import { playMemo, daysMemo, playRows, unlockMemo, sittingMemo, countedSittingMemo, dailyTotals, streakDays, computeStats, lifetime, longDays, countedKinds } from '../../src/services/stats.js';
+import { playMonths, playMonthsTo, gameMonthsTo, gameYears, gameDays, copyDays } from '../../src/services/play-months.js';
+import { unlockList } from '../../src/services/ach-totals.js';
+import { mergeGames, splitEntry } from '../../src/services/library.js';
 import { milestones } from '../../src/services/milestones.js';
 import { facts } from '../../src/services/facts.js';
 import { findings } from '../../src/services/findings.js';
@@ -105,8 +107,8 @@ function sameDays(got, want, msg = '') {
 }
 
 const PAGES = ['/summary', '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings', '/stats/timeline?range=all', '/stats/punchcard',
-  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime', '/stats/style', '/stats/style?range=all', '/stats/style?range=all&platform=steam', '/history/review'];
-const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|now|as_of|server_time)$/.test(k) ? undefined : x));
+  '/stats/years', '/legends', '/franchises', '/stats/trophy-case', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/games/1', '/stats/lifetime', '/stats/style', '/stats/style?range=all', '/stats/style?range=all&platform=steam', '/history/review', '/librarian', '/duplicates'];
+const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|scanned_at|now|as_of|server_time)$/.test(k) ? undefined : x));
 
 describe('streak days', () => {
   for (const seed of [11, 12, 13]) test(`agree with the plain rule (library ${seed})`, async () => {
@@ -168,7 +170,7 @@ describe('answers kept while play stays the same', () => {
   test('unlocks, copies and play each drop only what reads them', () => {
     const { db } = h;
     const probe = (memo) => () => { let ran = 0; memo(db, 'probe', () => { ran++; return 1; }); return !ran; };
-    const parts = { play: probe(playMemo), unlocks: probe(unlockMemo), sittings: probe(sittingMemo) };
+    const parts = { play: probe(playMemo), unlocks: probe(unlockMemo), sittings: probe(sittingMemo), days: probe(daysMemo), countedSittings: probe(countedSittingMemo) };
     const dropped = (sql) => {
       for (const p of Object.values(parts)) p();
       db.exec('SAVEPOINT s'); db.exec(sql);
@@ -182,9 +184,10 @@ describe('answers kept while play stays the same', () => {
     for (const set of ['unlocked = 1 - unlocked', 'unlocked_at = 5', 'rarity = 101', 'points = points + 1', "grade = 'silver'"]) assert.deepEqual(dropped(`UPDATE achievements SET ${set} WHERE id = 4`), ['unlocks'], set);
     assert.deepEqual(dropped('DELETE FROM achievements WHERE id = 4'), ['unlocks']);
     assert.deepEqual(dropped("INSERT INTO achievements(entry_id, ach_id, unlocked, first_seen_at, updated_at) VALUES (1, 'new', 1, 1, 1)"), ['unlocks']);
-    assert.deepEqual(dropped('UPDATE play_days SET minutes = minutes + 1 WHERE rowid = (SELECT MIN(rowid) FROM play_days)'), ['play', 'sittings']);
+    assert.deepEqual(dropped('UPDATE play_days SET minutes = minutes + 1 WHERE rowid = (SELECT MIN(rowid) FROM play_days)'), ['play', 'sittings', 'days', 'countedSittings']);
     const idle = db.prepare('SELECT id FROM entries WHERE id IN (SELECT entry_id FROM play_days) LIMIT 1').get().id;
-    assert.deepEqual(dropped(`UPDATE entries SET excluded = 1 WHERE id = ${idle}`), ['play', 'unlocks', 'sittings'], "(a copy's days of play carry the flag too)");
+    assert.deepEqual(dropped(`UPDATE entries SET excluded = 1 WHERE id = ${idle}`), ['play', 'unlocks', 'sittings', 'countedSittings'], "(a copy's days of play carry the flag too)");
+    assert.deepEqual(dropped(`UPDATE entries SET game_id = 9 WHERE id = ${idle}`), ['play', 'unlocks', 'sittings'], 'what is of no one game stands when a copy moves');
     assert.deepEqual(dropped(`UPDATE entries SET playtime_min = playtime_min + 1, excluded = excluded WHERE id = ${idle}`), []);
   });
 
@@ -289,6 +292,44 @@ test('the years before stand while recent play changes: 120 changes on either si
       try { assert.equal(got, read(fresh, i), `change ${i}`); } finally { fresh.close(); }
     }
     assert.ok(kept.recent > kept.all * 0.9, `recent play leaves the past alone: ${JSON.stringify(kept)}`);
+  } finally { await h.close(); }
+});
+
+test('copies hidden, moved, merged and split among changes of play: 120 of them, each like the library read afresh', async () => {
+  const h = await serve(path.join(dir, 'copies-moved.db'));
+  try {
+    await fill(h, 41);
+    const { db } = h; const r = seeded(14); const now = Date.now();
+    const to3 = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x));
+    const read = (d) => { const { length, ...cols } = unlockList(d); return to3([
+      rounded(streakDays(d)), rounded(streakDays(d, { platform: 'steam' })), rounded(dailyTotals(d)), rounded(dailyTotals(d, { platform: 'xbox' })), rounded(dailyTotals(d, { gameId: 3 })), longDays(d),
+      [...copyDays(d)].sort((a, b) => a[0] - b[0]), [...gameDays(d)], length, Object.values(cols).map((c) => [...c]), lifetime(d), countedKinds(d), milestones(d, { all: true, limit: 1000 })]); };
+    const add = db.prepare("INSERT INTO sessions(entry_id, minutes, window_start, window_end, started_at, ended_at, kind, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'play', 'sync', ?)");
+    const did = {};
+    read(db);
+    for (let i = 0; i < 120; i++) {
+      const copy = r.pick(db.prepare('SELECT id, game_id FROM entries').all()); const games = db.prepare('SELECT id FROM games').all().map((g) => g.id);
+      const what = r.pick(['hide', 'hide', 'move', 'merge', 'split', 'platform', 'play', 'long', 'gone', 'sitting moved', 'relock']); did[what] = (did[what] || 0) + 1;
+      const end = now - r.int(700 * 24 * 60) * MIN; const m = 5 + r.int(400);
+      if (what === 'hide') db.prepare('UPDATE entries SET excluded = 1 - excluded WHERE id = ?').run(copy.id);
+      else if (what === 'move') db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(r.pick(games), copy.id);
+      else if (what === 'merge' && games.length > 12) { const [a, b] = [r.pick(games), r.pick(games)]; if (a !== b) mergeGames(db, a, [b]); }
+      else if (what === 'split') { if (db.prepare('SELECT COUNT(*) n FROM entries WHERE game_id = ?').get(copy.game_id).n > 1) splitEntry(db, copy.id); }
+      else if (what === 'platform') db.prepare('UPDATE entries SET platform = ? WHERE id = ?').run(r.pick(['steam', 'xbox', 'psn']), copy.id);
+      else if (what === 'play') add.run(copy.id, m, end - 2 * m * MIN, end, null, null, end);
+      else if (what === 'long') for (let k = 0; k < 4; k++) add.run(copy.id, 700, end - 700 * MIN, end, end - 700 * MIN, end, end);
+      else if (what === 'gone') db.exec(`DELETE FROM sessions WHERE id = (SELECT id FROM sessions WHERE kind = 'play' ORDER BY ABS(id - ${r.int(700)}) LIMIT 1)`);
+      else if (what === 'sitting moved') db.prepare("UPDATE sessions SET entry_id = ? WHERE id = (SELECT id FROM sessions WHERE kind = 'play' ORDER BY ABS(id - ?) LIMIT 1)").run(copy.id, r.int(700));
+      else db.prepare('UPDATE achievements SET unlocked = 1 - unlocked, unlocked_at = CASE unlocked WHEN 0 THEN ? END WHERE id = ?').run(end, 1 + r.int(900));
+      flushRollups(db);
+      const got = read(db);
+      const list = unlockList(db);
+      assert.deepEqual(Array.from({ length: list.length }, (_, k) => ({ id: list.id[k], t: list.t[k], game: list.game[k], points: list.points[k] })),
+        db.prepare('SELECT a.id, a.unlocked_at t, e.game_id game, COALESCE(a.points, 0) points FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE a.unlocked = 1 AND a.unlocked_at IS NOT NULL AND e.excluded = 0 ORDER BY t, a.id').all().map((x) => ({ ...x })), `unlocks after change ${i}: ${what}`);
+      const fresh = openDb(file31(db, `c${i}`));
+      try { assert.equal(got, read(fresh), `change ${i}: ${what}`); } finally { fresh.close(); }
+    }
+    assert.ok(Object.keys(did).length === 10, JSON.stringify(did));
   } finally { await h.close(); }
 });
 const file31 = (db, i) => { const f = path.join(dir, `parts-${i}.db`); db.exec(`VACUUM INTO '${f}'`); return f; };

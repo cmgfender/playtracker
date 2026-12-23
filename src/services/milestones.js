@@ -18,7 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, sittingMemo, sittingParts, unlockMemo } from './stats.js';
+import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
 import { achievementTotals, unlockList } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
@@ -594,7 +594,7 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     // (only the sessions a mark can fall on are read: a big library has hundreds of thousands)
     const counted = `FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0`;
     const inOrder = 'ORDER BY s.sort_time, s.id';
-    const sittings = sittingMemo(db, 'milestone-sittings', () => {
+    const sittings = countedSittingMemo(db, 'milestone-sittings', () => {
       const parts = sittingParts(db, 'milestone-sittings', (from, to, past) => {
         const some = `${counted}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`}`;
         const count = db.prepare(`SELECT COUNT(*) n ${some}`).get().n;

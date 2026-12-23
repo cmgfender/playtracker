@@ -2,7 +2,7 @@
 // and the TV's look back each want the days of play summed some way by month or year. Each summed the
 // whole table for itself (40,000 rows and more on a big library); they add up from this one instead.
 
-import { playMemo, playParts } from './stats.js';
+import { playMemo, daysMemo, sittingMemo, playParts } from './stats.js';
 import { Columns } from './columns.js';
 import { scanRows } from '../util.js';
 
@@ -47,11 +47,25 @@ const YEAR = { game_id: 'int', y: 'text', m: 'num', e: 'num', f: 'text', l: 'tex
 export const gameYears = (db) => playMemo(db, 'game-years', () => playParts(db, 'game-years', (where) => new Columns(YEAR, scanRows(db, `SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
   FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id, y ORDER BY game_id, y`))));
 
+/** Each copy's first and last day of play, and its first tracked one, whether it counts or not: Map entry id -> { f, l, tf }. */
+export const copyDays = (db) => daysMemo(db, 'copy-days', () => {
+  const out = new Map();
+  const parts = playParts(db, 'copy-days', (where) => db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
+    FROM play_days WHERE excluded IN (0, 1) AND ${where('play_days')} GROUP BY entry_id`).all(), 'pastdays');
+  // (the parts come in order of time: the first says when it began, the last when it ended)
+  for (const r of parts.flat()) { const x = out.get(r.entry_id); out.set(r.entry_id, x ? { f: x.f, l: r.l, tf: x.tf ?? r.tf } : { f: r.f, l: r.l, tf: r.tf }); }
+  return out;
+});
+
 /** Each game's first and last day of play that counts: Map game id -> { first, last }. */
-export const gameDays = (db) => playMemo(db, 'game-days', () => {
-  const [past, late = []] = playParts(db, 'game-days', (where) => db.prepare(`SELECT game_id, MIN(day) first, MAX(day) last FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id`).all());
-  const out = new Map(past.map((r) => [r.game_id, r]));
-  for (const r of late) out.set(r.game_id, { first: out.get(r.game_id)?.first ?? r.first, last: r.last });
+export const gameDays = (db) => sittingMemo(db, 'game-days', () => {
+  const days = copyDays(db); const out = new Map();
+  for (const e of db.prepare('SELECT id, game_id FROM entries WHERE excluded = 0 ORDER BY game_id').all()) {
+    const d = days.get(e.id); const x = out.get(e.game_id);
+    if (!d) continue;
+    if (!x) out.set(e.game_id, { first: d.f, last: d.l });
+    else { if (d.f < x.first) x.first = d.f; if (d.l > x.last) x.last = d.l; }
+  }
   return out;
 });
 

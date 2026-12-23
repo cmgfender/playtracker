@@ -3,9 +3,9 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, libraryMemo, ownedMemo, playMemo, playParts, SMALL } from '../stats.js';
+import { dayKey, libraryMemo, ownedMemo, SMALL } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
-import { gameDays } from '../play-months.js';
+import { gameDays, copyDays } from '../play-months.js';
 
 const DAY = 86_400_000;
 // finished: marked Beaten or Completed, or with a date you beat or completed it (a replay, or a game
@@ -46,18 +46,6 @@ function summaries({ games, meta, store, ids, days, ownFirst, sets, tags, entrie
       igdb_name: m?.name || null, franchises: [...(tags.get(g.id) || [])], complete, state, ids: [...(ids.get(g.id) || [])],
       ...(entriesOf.has(g.id) ? { entries: entriesOf.get(g.id).map((e) => ({ ...e })) } : {}),
     };
-  });
-}
-
-/** Each copy's first and last day of play, and its first tracked one: Map entry id -> { f, l, tf }. */
-function copyDays(db) {
-  return playMemo(db, 'copy-days', () => {
-    const out = new Map();
-    const parts = playParts(db, 'copy-days', (where) => db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
-      FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id`).all());
-    // (the parts come in order of time: the first says when it began, the last when it ended)
-    for (const r of parts.flat()) { const x = out.get(r.entry_id); out.set(r.entry_id, x ? { f: x.f, l: r.l, tf: x.tf ?? r.tf } : { f: r.f, l: r.l, tf: r.tf }); }
-    return out;
   });
 }
 
