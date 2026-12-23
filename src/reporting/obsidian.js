@@ -100,7 +100,7 @@ export const obsidian = {
       headers: { 'Content-Type': 'application/vnd.olrapi.jsonlogic+json' },
       body: { or: [{ var: 'frontmatter.vestigo_id' }, { var: 'frontmatter.vestigo_link' }, { '==': [{ substr: [{ var: 'path' }, 0, inside.length] }, inside] }] },
     });
-    if (!Array.isArray(found)) throw new ReportError('Obsidian gave an answer Vestigo does not know. Update the Local REST API plugin');
+    if (!Array.isArray(found) || !found.every((f) => typeof f?.filename === 'string')) throw new ReportError('Obsidian gave an answer Vestigo does not know. Update the Local REST API plugin');
     const byId = new Map(); const free = new Map(); const taken = new Set();
     for (const { filename, result } of found) {
       taken.add(filename.toLowerCase());
@@ -111,17 +111,27 @@ export const obsidian = {
       const name = noteName(r.title);
       let path = byId.get(String(r.id));
       if (!path && free.has(fold(name))) { path = free.get(fold(name)); free.delete(fold(name)); }
-      let text = null; let mine = false;
-      if (path) {
-        // (with its size: a note is written over only when all of it was read)
-        const note = await ask(noteUrl(config, path), { method: 'GET', headers: { Accept: 'application/vnd.olrapi.note+json' } });
+      // (with its size: a note is written over only when all of it was read)
+      const read = async (p) => {
+        const { status, data: note } = await ask(noteUrl(config, p), { method: 'GET', also: [404], headers: { Accept: 'application/vnd.olrapi.note+json' } });
+        if (status === 404) return null;
         if (typeof note?.content !== 'string' || (!note.content && note.stat?.size !== 0)) throw new ReportError('Obsidian did not send all of a note, so it was left as it is');
-        text = note.content;
-        mine = property(text, 'vestigo_id') !== String(r.id);
-      } else {
+        return note.content;
+      };
+      let text = path ? await read(path) : null;
+      if (text === null) {
+        // (a vault that just opened may not list every note yet, so a new note's place is looked at too)
         path = `${inside}${name}.md`;
-        for (let n = 0; taken.has(path.toLowerCase()); n++) path = `${inside}${name} (${n ? `${r.id}-${n}` : r.props.released || r.id}).md`;
+        for (let n = 0; ; n++) {
+          if (!taken.has(path.toLowerCase())) {
+            text = await read(path);
+            const of = text === null ? null : property(text, 'vestigo_id') || property(text, 'vestigo_link');
+            if (!of || of === String(r.id)) break;
+          }
+          path = `${inside}${name} (${n ? `${r.id}-${n}` : r.props.released || r.id}).md`;
+        }
       }
+      const mine = text !== null && property(text, 'vestigo_id') !== String(r.id);
       taken.add(path.toLowerCase());
       const next = withProperties(text ?? (r.props.cover ? `![|260](${r.props.cover})\n` : ''), { ...r.props, [mine ? 'vestigo_link' : 'vestigo_id']: r.id }, { mine });
       if (next !== text) await ask(noteUrl(config, path), { method: 'PUT', headers: { 'Content-Type': 'text/markdown' }, raw: true, body: next });
