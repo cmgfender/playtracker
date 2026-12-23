@@ -1,4 +1,5 @@
 // Your games as the places that keep a page or a row per game want them: one plain object each.
+import { randomUUID } from 'node:crypto';
 import { widgetCover } from '../services/glance.js';
 
 const PLATFORMS = { steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com' };
@@ -33,4 +34,22 @@ export function libraryGames(db, { wishlist = true } = {}) {
     released: g.release_date ? new Date(g.release_date).getUTCFullYear() : null,
     cover: widgetCover(g.cover_url, g.cover_image), igdb_id: g.igdb_id || null, igdb_url: g.igdb_url || null, steam_id: g.steam_id || null,
   }));
+}
+
+/**
+ * Names for games that hold outside this library: which library, the game's number, and when it was
+ * added. The number alone is used again after a game is deleted, and a second library (the iPhone's own
+ * beside a server's) has a game 1 of its own. The library's part is made once and moves with a backup.
+ * @param {{ db: import('node:sqlite').DatabaseSync, settings: import('../services/settings.js').Settings }} app
+ */
+export function gameNames({ db, settings }) {
+  let lib = settings.get('reporting_library');
+  if (!/^[0-9a-f]{6}$/.test(lib || '')) { lib = randomUUID().slice(0, 6); settings.set({ reporting_library: lib }); }
+  const names = new Map(db.prepare('SELECT id, created_at FROM games').all().map((g) => [g.id, `${lib}-${g.id}-${Math.trunc(g.created_at).toString(36)}`]));
+  const live = new Set(names.values());
+  return {
+    of: (id) => names.get(id),
+    /** 'here': a game in this library; 'gone': one that was; 'elsewhere': another library's. */
+    where: (name) => (live.has(name) ? 'here' : String(name).startsWith(`${lib}-`) ? 'gone' : 'elsewhere'),
+  };
 }
