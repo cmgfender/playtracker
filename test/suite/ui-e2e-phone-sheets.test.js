@@ -41,7 +41,8 @@ describe('sheets on a phone', UI, () => {
         await rows.first().waitFor();
         assert.ok(await rows.count() >= 2);
         for (const row of await rows.all()) {
-          const [cover, words, right] = [await box(row.locator('.fr-thumb')), await box(row.locator('.grow').first()), await box(row.locator('.fr-right'))];
+          // (measured in one go: a cover that can't load is swapped for its placeholder, and the old one measures nothing)
+          const [cover, words, right] = await row.evaluate((e) => ['.fr-thumb', '.grow', '.fr-right'].map((q) => { const r = e.querySelector(q).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
           assert.ok(words.left >= cover.right && words.top < cover.bottom, 'the words are beside the cover, not below it');
           assert.ok(Math.abs(right.left - words.left) < 1, 'what is under the words starts where they do');
         }
