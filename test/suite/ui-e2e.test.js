@@ -110,7 +110,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
     ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Librarian','Recent fixes · Vestigo'], ['/librarian/review','Librarian','Library review · Vestigo'], ['/librarian/remember','Librarian','Remember old games · Vestigo'], ['/duplicates', 'Librarian', 'Duplicates · Vestigo'], ['/history', 'Librarian', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
-    ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
+    ['/captures', 'Captures', 'Captures · Vestigo'], ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
     // a game that isn't there (a widget's old link) gets the same page as an unknown address (E-iPhone-4)
     ['/game/999999', 'Library', 'Not found · Vestigo'],
@@ -237,8 +237,12 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(new URL(p.page.url()).pathname, '/library');
       await spa(p, p.page.locator('.topbar .top-more'), 'More');
       const links = (await p.page.locator('#view .more-feature .ttl, #view .more-row .ttl').allInnerTexts()).map((x) => x.trim());
-      assert.deepEqual(links, ['Accounts', 'Settings', 'System', 'API']);
-      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
+      assert.deepEqual(links, ['Captures', 'Accounts', 'Settings', 'System', 'API']);
+      assert.deepEqual((await p.page.locator('#view .more-sec h2').allInnerTexts()).map((x) => x.trim().toLowerCase()), ['track', 'setup', 'advanced'], 'the sidebar\'s groups, minus the tabs');
+      await spa(p, p.page.locator('#view .more-row[href="/captures"]'), 'Captures');
+      assert.equal(await p.page.title(), 'Captures · Vestigo');
+      await p.page.goBack();
+      await waitH1(p.page, 'More');
       await spa(p, p.page.locator('#view .item', { hasText: 'Accounts' }), 'Accounts');
       assert.equal(await p.page.title(), 'Accounts · Vestigo');
       await p.page.goBack();
@@ -1574,17 +1578,18 @@ describe('Vestigo web UI (no password)', UI, () => {
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
       const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 10);
+      assert.equal(side.length, 11);
+      assert.equal(await h.page.locator('.side-nav a[href="/captures"] svg').count(), 1);
       assert.equal(await h.page.locator('.side-nav a[href="/librarian"] svg').count(), 1, 'Librarian has its own navigation icon');
-      assert.equal(new Set(side.map((x) => x[0])).size, 10, 'ten distinct sidebar icons');
+      assert.equal(new Set(side.map((x) => x[0])).size, 11, 'eleven distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
     const p = await visit('/more', { viewport: PHONE });
     try {
       const more = await p.page.locator('#view .mi svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width'), e.getBoundingClientRect().width]));
-      assert.equal(more.length, 4);
-      assert.equal(new Set(more.map((x) => x[0])).size, 4, 'four distinct icons');
+      assert.equal(more.length, 5);
+      assert.equal(new Set(more.map((x) => x[0])).size, 5, 'five distinct icons');
       assert.ok(more.every((x) => x[1] === '2' && x[2] === 18), 'stroke 2 at 18px (.ic-18)');
       clean(p);
     } finally { await p.close(); }
@@ -2420,7 +2425,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You), Setup, Advanced; Year in review in You; the Librarian tab counts duplicates and More counts errors', async () => {
+  test('4.2 grouped navigation: Track (Today, Library, Librarian, Trophies, Activity, You, Captures), Setup, Advanced; Year in review in You; the Librarian tab counts duplicates and More counts errors', async () => {
     const extra = await S.ok('/games', { method: 'POST', body: { title: 'Hollow Knight Voidheart Edition', merge: false } });
     const log = S.db.prepare('INSERT INTO logs(time, level, source, message) VALUES (?, ?, ?, ?)').run(Date.now(), 'error', 'sync', 'e2e: Steam said no').lastInsertRowid;
     try {
@@ -2436,7 +2441,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
           return [g.getAttribute('role'), label?.textContent.trim(), [...g.querySelectorAll('a.nav-link')].map((a) => [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim())];
         }));
         assert.deepEqual(groups, [
-          ['group', 'Track', ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You']],
+          ['group', 'Track', ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You', 'Captures']],
           ['group', 'Setup', ['Accounts', 'Settings']],
           ['group', 'Advanced', ['System', 'API']],
         ]);
@@ -3178,6 +3183,10 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       await page.goto(`${S.origin}/game/${first.id}`);
       await waitView(page);
       await h.settle();
+      const captures = page.locator('.hero-act a[data-link][href^="/captures?game="]');
+      assert.equal(await captures.getAttribute('href'), `/captures?game=${first.id}`);
+      const [clip, log] = await Promise.all([captures.boundingBox(), page.locator('#g-log').boundingBox()]);
+      assert.ok(clip && log && Math.abs(clip.y - log.y) < 1 && clip.x + clip.width <= log.x, 'Captures and Add play share a row without overlapping');
       assert.equal(await page.locator('#g-sessions .item').count(), 10);
       const rows = await page.locator('#g-sessions .item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
       assert.ok(Math.max(...rows) <= 64.5, `rows ${Math.max(...rows)}px`);
