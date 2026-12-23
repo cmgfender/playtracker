@@ -242,7 +242,9 @@ html.has-timer { --under-bars: 100px; }
 .tabbar { display: none; }
 .topbar { display: none; }
 /* the page being left stays until the next one has rendered; it only dims if that takes a moment */
-.main.leaving { opacity: .6; transition: opacity .2s 80ms; }
+.main.leaving { position: relative; opacity: .6; transition: opacity .2s 80ms; }
+/* (one cover over it takes the taps: inert would do that by restyling everything on it) */
+.main.leaving::after { content: ""; position: absolute; inset: 0; z-index: 999; }
 :root.is-offline { --offline-h: 40px; }
 :root.is-offline .main { padding-top: calc(28px + var(--offline-h)); }
 .offline-bar { position: fixed; z-index: 21; top: 0; left: 240px; right: 0; height: var(--offline-h); display: flex; align-items: center; gap: 10px; padding: 0 clamp(16px, 3vw, 40px); font-size: 0.8125rem; font-weight: 600; background: color-mix(in srgb, var(--warn) 16%, var(--bg2)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); }
