@@ -46,3 +46,70 @@ describe('while a page loads', UI, () => {
     } finally { await h.close(); }
   });
 });
+
+describe('nothing moves once it is on screen', UI, () => {
+  const top = (page, sel) => page.locator(sel).first().evaluate((e) => Math.round(e.getBoundingClientRect().top + scrollY));
+  const SHELF = /\/games\?.*limit=12&/; // what a Library shelf asks for; the games below ask for more at a time
+  /** Hold the answers whose address matches until the returned function is called. */
+  const hold = async (page, address) => {
+    let release; const held = new Promise((r) => { release = r; });
+    await page.route((u) => u.pathname.startsWith('/api/v1/') && address.test(u.pathname + u.search), async (r) => { await held; await r.continue().catch(() => {}); });
+    return release;
+  };
+
+  for (const app of [true, false]) test(`Activity: tabs and controls stand still when the charts come (${app ? 'in the app' : 'browser'})`, async () => {
+    const h = await open('/', app ? {} : { app, viewport: { width: 1280, height: 900 } });
+    try {
+      const release = await hold(h.page, /^\/api\/v1\/stats\?/);
+      await h.page.goto(`${S.origin}/stats`, { waitUntil: 'domcontentloaded' });
+      await h.page.locator('#st-body > .sk').waitFor();
+      assert.equal(await h.page.locator('#view .subnav').count(), 1, 'the tabs are there before the charts');
+      const parts = ['#view .page-h h1', '#view .subnav', '#st-plat', '#st-body'];
+      const before = []; for (const s of parts) before.push(await top(h.page, s));
+      release(); await waitView(h.page); await h.page.locator('#st-body .kpis:not(.sk .kpis)').waitFor();
+      const after = []; for (const s of parts) after.push(await top(h.page, s));
+      assert.deepEqual(after, before);
+      assert.equal(await h.page.locator('#view .subnav').count(), 1);
+      assert.equal(await h.page.locator('#view .sk').count(), 0);
+    } finally { await h.close(); }
+  });
+
+  test('Library: the games wait for the shelves above them', async () => {
+    const h = await open('/');
+    try {
+      const release = await hold(h.page, SHELF);
+      const answered = h.page.waitForResponse((r) => /\/games\?.*offset=/.test(r.url()) && !SHELF.test(r.url()));
+      await h.page.goto(`${S.origin}/library`, { waitUntil: 'domcontentloaded' });
+      await answered;
+      await h.page.waitForTimeout(200);
+      assert.equal(await h.page.locator('#lib-items [data-id], #lib-items a').count(), 0, 'no games under shelves that are still coming');
+      assert.match(await h.page.locator('#lib-count').innerText(), /^[\d,]+ games · /, 'the count is said at once');
+      const head = await top(h.page, '#lib-shelves');
+      release(); await waitView(h.page);
+      await h.page.locator('#lib-items a').first().waitFor();
+      assert.equal(await top(h.page, '#lib-shelves'), head);
+      assert.ok(await h.page.locator('#lib-shelves .shelf').count(), 'the shelves came');
+    } finally { await h.close(); }
+  });
+
+  test('Library: shelves that never answer do not keep the games away', async () => {
+    const h = await open('/');
+    try {
+      const release = await hold(h.page, SHELF);
+      await h.page.goto(`${S.origin}/library`, { waitUntil: 'domcontentloaded' });
+      await h.page.locator('#lib-items a').first().waitFor({ timeout: 5000 });
+      release();
+    } finally { await h.close(); }
+  });
+
+  test('Library: when the games cannot load there is nothing to skip to', async () => {
+    const h = await open('/');
+    try {
+      await h.page.route((u) => u.pathname === '/api/v1/games' && u.searchParams.has('offset'), (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }));
+      await h.page.goto(`${S.origin}/library`);
+      await h.page.locator('#lib-items [data-retry]').waitFor();
+      assert.equal(await h.page.locator('#lib-count').innerText(), 'Library unavailable');
+      assert.equal(await h.page.locator('#lib-jump:visible').count(), 0);
+    } finally { await h.close(); }
+  });
+});
