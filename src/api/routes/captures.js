@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
 import { captureCatalog, captureMatcher, captureCopies } from '../../services/capture-match.js';
+import { pngThumbnail } from '../../services/png-thumb.js';
 
 const types = new Map(Object.entries({
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp',
@@ -240,6 +241,53 @@ export function registerCaptures(router,app) {
     if (!file) throw missing();
     await media(c,folder.root,file);
   },{summary:'View a capture from the current folder'});
+  // A grid of captures asks for small pictures. A PNG screenshot (the heavy kind: 5 to 20 MB at 4K)
+  // is cut down here, one at a time, and the last few megabytes of them are kept; anything else,
+  // and any PNG this can't read, goes out as the file itself for the page to cut down.
+  const small=new Map(); // file id -> Buffer
+  let smallBytes=0, making=Promise.resolve();
+  async function thumbnail(folder,file) {
+    const kept=small.get(file.id);
+    if (kept) {
+      // (not of a file that has since gone or changed)
+      const stat=await fs.promises.lstat(file.filename).catch(()=>null);
+      small.delete(file.id);
+      if (!stat || !sameFile(file,stat)) { smallBytes-=kept.length; return null; }
+      small.set(file.id,kept);
+      return kept;
+    }
+    const turn=making.catch(()=>{}).then(async()=>{
+      if (small.has(file.id)) return small.get(file.id);
+      let handle;
+      try {
+        if (await fs.promises.realpath(file.filename)!==file.filename || !file.filename.startsWith(folder.root+path.sep)) return null;
+        handle=await fs.promises.open(file.filename,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+        if (!sameFile(file,await handle.stat())) return null;
+        const made=await pngThumbnail(handle.createReadStream({autoClose:false}));
+        if (!made) return null;
+        small.set(file.id,made);
+        smallBytes+=made.length;
+        for (const [id,old] of small) {
+          if (smallBytes<=8*1048576 || id===file.id) break;
+          small.delete(id); smallBytes-=old.length;
+        }
+        return made;
+      } catch { return null; }
+      finally { await handle?.close().catch(()=>{}); }
+    });
+    making=turn;
+    return turn;
+  }
+  router.get('/api/v1/captures/thumb/:id',async c=>{
+    allowed(c);
+    const folder=await current(), file=folder.files.get(c.params.id);
+    if (!file) throw missing();
+    const made=file.type==='image/png' && !c.req.headers.range ? await thumbnail(folder,file) : null;
+    if (!made) return media(c,folder.root,file);
+    c.stream(200,'image/png',{'Content-Length':made.length,'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin',
+      'Content-Security-Policy':"default-src 'none'; sandbox"});
+    c.res.end(made);
+  },{summary:'A small picture of a capture, for a grid'});
   router.post('/api/v1/captures/assign',async c=>{
     allowed(c);
     const {ids,game,reset,versions}=c.body||{};

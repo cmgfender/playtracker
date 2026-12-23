@@ -3320,6 +3320,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .capture-grid article { padding:0; overflow:hidden; min-width:0 }
 .capture-grid button { width:100%; text-align:start; display:grid; gap:4px; background:none; color:inherit; border:0; padding:0; cursor:pointer }
 .capture-grid button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
+img[data-thumb]:not([src]) { visibility:hidden }
 .capture-shot { position:relative; display:block; width:100%; aspect-ratio:16/9; background:var(--panel2); overflow:hidden; margin-bottom:6px }
 .capture-shot :is(img, video) { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; transition:transform .25s ease }
 .capture-grid button:is(:hover, :focus-visible) .capture-shot :is(img, video), .capture-strip button:is(:hover, :focus-visible) .capture-shot :is(img, video) { transform:scale(1.04) }

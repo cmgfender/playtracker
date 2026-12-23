@@ -1,4 +1,5 @@
 import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard, fmtMin } from '../app.js';
+import { thumb, watchThumbs } from './capture-thumbs.js';
 
 const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
   estimate:'Estimated playtime', day:'Played that day' };
@@ -63,6 +64,7 @@ export async function captures(view, stale) {
     album = queryGame;
     wanted = null;
     clips?.disconnect();
+    stills?.();
     busy = false;
     count.textContent = '';
     folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your iPhone album.</p>
@@ -112,7 +114,7 @@ export async function captures(view, stale) {
   }
   const shot = f => f.video
     ? `<span class="capture-shot"><video muted playsinline preload="none" tabindex="-1" data-clip="${media(f)}"></video><span class="capture-video">${icon('play')} Clip</span></span>`
-    : `<span class="capture-shot"><img loading="lazy" decoding="async" alt="" src="${media(f)}"></span>`;
+    : `<span class="capture-shot">${thumb(f.id)}</span>`;
   function tile(f) {
     const game = games.get(f.assigned);
     return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
@@ -146,7 +148,7 @@ export async function captures(view, stale) {
       body = `<div class="capture-grid capture-albums">${[...albums].map(([id,files]) => {
         const game = games.get(id), stills = files.filter(f => !f.video).slice(0,4);
         return `<article class="card"><button type="button" data-album="${id}">
-          <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => `<img loading="lazy" decoding="async" alt="" src="${media(f)}">`).join('')
+          <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => thumb(f.id)).join('')
             || `<span class="capture-video">${icon('play')} ${files.length === 1 ? 'Clip' : 'Clips'}</span>`}</span>
           <strong>${esc(game.title)}</strong>${played(game) ? `<small>${esc(played(game))}</small>` : ''}
           <small>${files.length} ${files.length === 1 ? 'capture' : 'captures'} · ${esc(day(files[0].time))}</small></button></article>`;
@@ -183,9 +185,11 @@ export async function captures(view, stale) {
     watchClips();
   }
   // A clip shows its first frame once it scrolls into view: nothing of it is asked for before.
-  let clips = null;
+  let clips = null, stills = null;
   function watchClips() {
     clips?.disconnect();
+    stills?.();
+    stills = watchThumbs(folder);
     if (typeof IntersectionObserver !== 'function') return;
     clips = new IntersectionObserver(seen => {
       for (const e of seen) {

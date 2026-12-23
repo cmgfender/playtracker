@@ -46,7 +46,7 @@ function app(t, root='', options={}, legacy='') {
     assert.ok(r.status>=200 && r.status<300,path+' '+r.status+' '+JSON.stringify(r.body));
     return r.body;
   }
-  return {call,ok,db:inst.app.db,add:async title=>(await ok('/games',{title,merge:false})).id};
+  return {call,ok,handler:inst.handler,db:inst.app.db,add:async title=>(await ok('/games',{title,merge:false})).id};
 }
 function folder(t) {
   const base=realpathSync(mkdtempSync(join(tmpdir(),'vestigo-captures-')));
@@ -691,4 +691,54 @@ test('a name dated past tomorrow keeps its title and gives up its time',()=>{
   const soon=new Date(Date.now()+3600000), pad=n=>String(n).padStart(2,'0');
   const near=match(`Risk of Rain 2 ${soon.getFullYear()}-${pad(soon.getMonth()+1)}-${pad(soon.getDate())} ${pad(soon.getHours())}-${pad(soon.getMinutes())}-${pad(soon.getSeconds())}.png`,modified);
   assert.equal(near.timeSource,'filename'); // (a clock an hour ahead, or another time zone, is still believed)
+});
+
+test('a grid gets a PNG screenshot cut down by the server, and any other file as it is',async t=>{
+  const root=folder(t);
+  // a 1000 x 600 PNG of plain rows (filter 0), and files that are not PNGs whatever they say
+  const w=1000,h=600,raw=Buffer.alloc(h*(w*3+1));
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) raw.set([x&255,y&255,(x+y)&255],y*(w*3+1)+1+x*3);
+  const {deflateSync,crc32}=await import('node:zlib');
+  const part=(type,data)=>{ const b=Buffer.alloc(data.length+12); b.writeUInt32BE(data.length,0); b.write(type,4,'latin1'); data.copy(b,8); b.writeUInt32BE(crc32(b.subarray(4,8+data.length)),8+data.length); return b; };
+  const head=Buffer.alloc(13); head.writeUInt32BE(w,0); head.writeUInt32BE(h,4); head[8]=8; head[9]=2;
+  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),part('IHDR',head),part('IDAT',deflateSync(raw)),part('IEND',Buffer.alloc(0))]);
+  writeFileSync(join(root,'Halo big.png'),png);
+  writeFileSync(join(root,'Halo fake.png'),'this is not a picture at all');
+  writeFileSync(join(root,'Halo photo.jpg'),'jpeg bytes');
+  writeFileSync(join(root,'Halo clip.mp4'),'clip bytes');
+  const h1=app(t,root);
+  const {items}=await h1.ok('/captures');
+  const of=name=>items.find(f=>f.name===name).id;
+  const raw1=async(path,headers={})=>{
+    const req={url:'/api/v1'+path,method:'GET',socket:{remoteAddress:'127.0.0.1'},headers:{host:'localhost',...headers},async *[Symbol.asyncIterator]() {}};
+    let status; const chunks=[], out={};
+    const res=new Writable({write(chunk,enc,cb){chunks.push(chunk);cb();}});
+    res.setHeader=(k,v)=>{out[k.toLowerCase()]=v;}; res.getHeader=k=>out[k.toLowerCase()];
+    res.writeHead=(s,hd={})=>{status=s; for (const [k,v] of Object.entries(hd)) res.setHeader(k,v);};
+    await h1.handler(req,res); await finished(res);
+    return {status,body:Buffer.concat(chunks),headers:out};
+  };
+  const small=await raw1('/captures/thumb/'+of('Halo big.png'));
+  assert.equal(small.status,200);
+  assert.equal(small.headers['content-type'],'image/png');
+  assert.equal(small.headers['x-content-type-options'],'nosniff');
+  assert.deepEqual([small.body.readUInt32BE(16),small.body.readUInt32BE(20)],[480,288]);
+  assert.ok(small.body.length<png.length/2);
+  assert.equal(Number(small.headers['content-length']),small.body.length);
+  assert.ok(small.body.equals((await raw1('/captures/thumb/'+of('Halo big.png'))).body),'the same picture the second time');
+  assert.ok(png.equals((await raw1('/captures/media/'+of('Halo big.png'))).body),'the viewer still gets the file');
+  assert.equal((await raw1('/captures/thumb/'+of('Halo fake.png'))).body.toString(),'this is not a picture at all');
+  assert.equal((await raw1('/captures/thumb/'+of('Halo photo.jpg'))).body.toString(),'jpeg bytes');
+  assert.equal((await raw1('/captures/thumb/'+of('Halo photo.jpg'))).headers['content-type'],'image/jpeg');
+  const clip=await raw1('/captures/thumb/'+of('Halo clip.mp4'),{range:'bytes=0-3'});
+  assert.equal(clip.status,206);
+  assert.equal(clip.body.toString(),'clip');
+  assert.equal((await raw1('/captures/thumb/'+'0'.repeat(64))).status,404);
+  assert.equal((await raw1('/captures/thumb/'+of('Halo big.png'),{'sec-fetch-site':'cross-site'})).status,403);
+  // the file changes behind the list: no stale small picture of what was there
+  writeFileSync(join(root,'Halo big.png'),Buffer.concat([png,Buffer.from('x')]));
+  const h2=app(t,root);
+  assert.ok((await h2.ok('/captures')).items.every(f=>f.id!==of('Halo big.png')));
+  rmSync(join(root,'Halo big.png'));
+  assert.equal((await raw1('/captures/thumb/'+of('Halo big.png'))).status,404,'gone with its file');
 });
