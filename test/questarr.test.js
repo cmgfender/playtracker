@@ -116,3 +116,10 @@ test('a session of more than a week is a mistyped date, not play', () => {
   assert.equal(exactSession({ id: 1, start, end: start + 7 * DAY + MIN }), null);
   assert.equal(exactSession({ id: 1, start, end: start + 30 * DAY, ms: 60 * MIN }).minutes, 60);
 });
+
+test('a session Vestigo sent there is not read back', async () => {
+  const s = server(); const now = Date.now(); s.play('Hades', now - DAY, 30); s.play('Hades', now - 2 * DAY, 40);
+  const { items } = await questarr.fetchLibrary({ id: 1, config: { url: 'questarr.test:5000/q', username: 'me', password: 'right' }, state: {} },
+    { http: (u, o, h) => on(s, () => httpJson(u, o, h)), getEntry: () => undefined, reported: (t) => new Set(t === 'questarr' ? [String(now - DAY)] : []) });
+  assert.deepEqual(items.map((i) => i.playtimeMin), [40]);
+});
