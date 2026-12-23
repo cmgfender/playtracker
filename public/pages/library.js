@@ -1,9 +1,9 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags } from '../app.js';
+import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
-import { statusSuggestSheet } from './fix.js';
+import { statusSuggestSheet, changeToast } from './fix.js';
 
 // =====================================================================
 // Library
@@ -45,7 +45,7 @@ export async function library(view, stale) {
   const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
-      <div class="row wrap"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
+      <div class="row wrap"><a class="btn" href="/librarian" data-link>${icon('book')}Librarian</a><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select">${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" autocorrect="off" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
@@ -63,6 +63,10 @@ export async function library(view, stale) {
         <span class="pills" id="lib-pills"></span>
       </div>
     </div>
+    <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
+      <b id="lib-bulk-n" role="status">0 selected</b><button class="link linkbtn small" id="lib-bulk-all">Select all</button><span class="grow"></span>
+      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button></div>
+      <button class="btn sm primary" id="lib-bulk-x">Done</button></div></div>
     <div id="lib-shelves"></div>
     <button class="btn sm" id="lib-earlier" hidden>Load earlier games</button>
     <div id="lib-items"></div>
@@ -114,16 +118,147 @@ export async function library(view, stale) {
     : `<span class="lib-platform"><span aria-hidden="true">${platDot(g.platforms.find((p) => p !== 'manual') || 'manual')}</span><span>${esc(platformNames(g))}${edition(g)}</span></span>`;
   const displayTime = g => g.minutes ? fmtMin(g.minutes, { precise:true })
     : g.excluded_minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded';
+  // ---- several games at once. A pick lasts while you search and filter, until Done
+  const BULK_MAX = 1000;
+  let selecting = false; let lastPick = null; let bulkBusy = false;
+  const picked = new Map(); // id -> the game as listed
+  const listed = new Map(); // every game drawn since the page opened
+  const tiles = () => [...(box.firstElementChild?.querySelectorAll(':scope > [data-game]') || [])];
+  const mark = (a) => {
+    if (!selecting) { a.removeAttribute('role'); a.removeAttribute('aria-checked'); return; }
+    a.setAttribute('role', 'checkbox');
+    a.setAttribute('aria-checked', String(picked.has(Number(a.dataset.game))));
+  };
+  const drawBulk = () => {
+    const n = picked.size;
+    $('#lib-bulk-n').textContent = `${n.toLocaleString()} selected`;
+    const reach = Math.min(total, BULK_MAX);
+    const all = $('#lib-bulk-all');
+    all.hidden = !total;
+    all.textContent = n ? 'Clear' : total > BULK_MAX ? `Select the first ${reach.toLocaleString()}` : `Select all ${reach.toLocaleString()}`;
+    const games = [...picked.values()];
+    $('[data-bulk="favorite"]', view).textContent = n && games.every((g) => g.favorite) ? 'Unfavorite' : 'Favorite';
+    $('[data-bulk="hidden"]', view).textContent = n && games.every((g) => g.hidden) ? 'Show in library' : 'Hide';
+    $$('[data-bulk]', view).forEach((b) => { b.disabled = !n || bulkBusy; });
+  };
+  const pick = (id, on) => {
+    if (!on) picked.delete(id);
+    else if (picked.size < BULK_MAX || picked.has(id)) picked.set(id, listed.get(id));
+    else toast(`You can change up to ${BULK_MAX.toLocaleString()} games at a time.`);
+  };
+  const setSelecting = (on) => {
+    selecting = on; picked.clear(); lastPick = null;
+    $('#lib-bulk').hidden = !on;
+    $('#lib-shelves').hidden = on;
+    $('#fab-add').hidden = on;
+    $('#lib-select').hidden = on;
+    box.classList.toggle('selecting', on);
+    tiles().forEach(mark);
+    drawBulk();
+    (on ? $('#lib-bulk-all') : $('#lib-select')).focus({ preventScroll: true });
+  };
+  $('#lib-select').addEventListener('click', () => setSelecting(true));
+  $('#lib-bulk-x').addEventListener('click', () => setSelecting(false));
+  // (before the page's own link handler: while selecting, a game is picked, not opened)
+  box.addEventListener('click', (e) => {
+    const a = selecting && e.target.closest('[data-game]');
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    if (bulkBusy) return;
+    const id = Number(a.dataset.game);
+    const on = !picked.has(id);
+    const row = tiles();
+    const from = e.shiftKey && lastPick != null ? row.findIndex((x) => Number(x.dataset.game) === lastPick) : -1;
+    const to = row.indexOf(a);
+    for (const x of from < 0 ? [a] : row.slice(Math.min(from, to), Math.max(from, to) + 1)) { pick(Number(x.dataset.game), on); mark(x); }
+    lastPick = id;
+    haptic('selection');
+    drawBulk();
+  }, true);
+  view.addEventListener('keydown', (e) => {
+    if (!selecting) return;
+    if (e.key === ' ' && e.target.matches('#lib-items [data-game]')) { e.preventDefault(); e.target.click(); }
+    else if (e.key === 'Escape' && !e.defaultPrevented && !e.target.matches('input, select')) { e.preventDefault(); setSelecting(false); }
+  });
+  $('#lib-bulk-all').addEventListener('click', async (e) => {
+    if (bulkBusy) return;
+    if (picked.size) picked.clear();
+    else {
+      const b = e.currentTarget;
+      b.disabled = true;
+      const my = seq;
+      try {
+        const p = params(0); p.set('limit', String(BULK_MAX));
+        const r = await api(`/games?${p}`);
+        if (my !== seq || stale() || !selecting) return;
+        for (const g of r.items) { listed.set(g.id, g); picked.set(g.id, g); }
+      } catch (err) { fail(err); } finally { b.disabled = false; }
+    }
+    tiles().forEach(mark);
+    drawBulk();
+  });
+  /** The page after a change to games on it: the counts, the shelves and the games, where you were. */
+  const refresh = async () => {
+    if (stale()) return rerender();
+    const fresh = await api('/stats/lifetime').catch(() => null);
+    if (stale()) return undefined;
+    if (fresh) Object.assign(platforms, fresh);
+    drawFilters();
+    shelves().catch(fail);
+    const y = window.scrollY;
+    await load(first, loaded);
+    if (!stale()) window.scrollTo({ top: y });
+    return undefined;
+  };
+  const applyBulk = async (set, said) => {
+    if (bulkBusy || !picked.size) return;
+    bulkBusy = true;
+    drawBulk();
+    try {
+      const r = await api('/games/bulk', { method: 'POST', body: { games: [...picked.values()].map((g) => ({ id: g.id, created_at: g.created_at })), set } });
+      const left = [
+        r.played ? `${plural(r.played, 'game')} with play can’t be a wish, so ${r.played === 1 ? 'it was' : 'they were'} left as ${r.played === 1 ? 'it is' : 'they are'}.` : '',
+        r.gone ? `${plural(r.gone, 'game')} changed or ${r.gone === 1 ? 'was' : 'were'} removed meanwhile.` : '',
+      ].filter(Boolean).join(' ');
+      if (stale()) return;
+      bulkBusy = false;
+      setSelecting(false);
+      changeToast(r.change, () => { refresh().catch(fail); }, `${r.count ? said(plural(r.count, 'game')) : 'Nothing to change'}${left ? `. ${left}` : ''}`);
+      await refresh();
+    } catch (err) { fail(err); } finally { bulkBusy = false; if (!stale()) drawBulk(); }
+  };
+  const bulkSheet = (title, body, onPick) => modal({
+    title, body, onMount(el, close) {
+      el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { close(); onPick(b.dataset.v); } });
+    },
+  });
+  $('#lib-bulk').addEventListener('click', (e) => {
+    const kind = e.target.closest('[data-bulk]')?.dataset.bulk;
+    if (!kind || !picked.size) return;
+    const games = [...picked.values()]; const n = plural(games.length, 'game');
+    if (kind === 'favorite') { const on = !games.every((g) => g.favorite); applyBulk({ favorite: on }, (x) => `${x} ${on ? 'added to' : 'removed from'} favorites`); }
+    if (kind === 'hidden') { const on = !games.every((g) => g.hidden); applyBulk({ hidden: on }, (x) => (on ? `${x} hidden. Their hours still count` : `${x} shown in the library`)); }
+    if (kind === 'status') {
+      bulkSheet(`Status for ${n}`, `<div class="lib-bulk-list">${Object.entries(STATUSES).map(([k, v]) => `<button class="btn" data-v="${k}">${esc(v.long || v.label)}</button>`).join('')}</div>`,
+        (v) => applyBulk({ status: v }, (x) => `${x} set to ${STATUSES[v].label}`));
+    }
+    if (kind === 'rating') {
+      bulkSheet(`Rate ${n}`, `<div class="lib-bulk-list">${[5, 4, 3, 2, 1].map((i) => `<button class="btn" data-v="${i * 2}" aria-label="${i} of 5"><span class="lib-bulk-stars" aria-hidden="true">${icon('star').repeat(i)}</span></button>`).join('')}<button class="btn ghost" data-v="">Clear rating</button></div>`,
+        (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
+    }
+  });
   const render = (items, where = 'beforeend') => {
     const host = box.firstElementChild;
+    for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
-      ? `<a class="tile" href="/game/${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
+      ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
           <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-link>${cover(g)}
+      : `<a class="li" href="/game/${g.id}" data-game="${g.id}" data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
           <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
           <div class="amt">${g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
+    if (selecting) tiles().forEach(mark);
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
   const filterParams = () => {
@@ -228,6 +363,7 @@ export async function library(view, stale) {
     first = offset; earlier.hidden = !first;
     total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     syncShelfJump();
+    if (selecting) drawBulk();
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} total`;
     if (st.account || st.platform.length) {
       const label = st.account ? 'for ' + accName(st.account)

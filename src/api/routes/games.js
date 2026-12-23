@@ -503,6 +503,57 @@ export function register(r, app, ctx) {
     });
   }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / On hold for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
 
+  // ---------- several games at once (Library › Select) ----------
+  const BULK_MAX = 1000;
+  r.post('/api/v1/games/bulk', (c) => {
+    const picked = new Map();
+    for (const g of arr(c.body.games, 'games')) picked.set(recordId(g && typeof g === 'object' ? g.id : g), g?.created_at);
+    if (!picked.size) throw new HttpError(400, 'games must name at least one game');
+    if (picked.size > BULK_MAX) throw new HttpError(400, `Change up to ${BULK_MAX.toLocaleString('en-US')} games at a time.`);
+    const b = c.body.set && typeof c.body.set === 'object' && !Array.isArray(c.body.set) ? c.body.set : {};
+    const keys = Object.keys(b);
+    if (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0])) throw new HttpError(400, 'set must hold one of status, rating, favorite or hidden');
+    const [field] = keys;
+    let value;
+    if (field === 'status') {
+      if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
+      value = b.status;
+    } else if (field === 'rating') {
+      const typed = typeof b.rating === 'string' ? b.rating.trim() : b.rating;
+      // (blank clears it, as for one game; true or a list is no number)
+      value = typed == null || typed === '' ? null : typeof typed === 'object' || typeof typed === 'boolean' ? NaN : Number(typed);
+      if (value !== null && !(value >= 0 && value <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10, or null');
+    } else value = flag(b[field]);
+    // gone since they were picked (merged, deleted, or the id is another game's now): left alone
+    const rows = db.prepare(`SELECT id, created_at, ${field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
+      .filter((g) => picked.get(g.id) === undefined || picked.get(g.id) === g.created_at);
+    if (!rows.length) throw new HttpError(409, 'These games changed or were removed. Pick them again.');
+    // a game with play is never a wish (as PATCH /games/{id}): it is left as it is, the rest go on
+    const played = value === 'wishlist' ? rows.filter((g) => hasPlay(db, g.id)) : [];
+    const skip = new Set(played.map((g) => g.id));
+    const ids = rows.filter((g) => g.v !== value && !skip.has(g.id)).map((g) => g.id);
+    const n = `${ids.length} game${ids.length === 1 ? '' : 's'}`;
+    const label = field === 'status' ? `Set the status of ${n}` : field === 'rating' ? (value == null ? `Cleared the rating of ${n}` : `Rated ${n}`)
+      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites` : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
+    const rest = { count: ids.length, unchanged: rows.length - ids.length - played.length, played: played.length, gone: picked.size - rows.length };
+    if (!ids.length) return { ok: true, ...rest, change: null };
+    return fix(c, { kind: 'bulk_games', label, scope: { games: ids } }, () => {
+      const now = Date.now();
+      const set = db.prepare(`UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
+      for (const id of ids) {
+        set.run(value, now, id);
+        if (field !== 'status') continue;
+        if (value === 'playing') markPlayingNow(db, id, now);
+        else stampStatusDate(db, id, value, { now });
+      }
+      return { ok: true, ...rest };
+    });
+  }, {
+    summary: `Set the status, rating, favorite or hidden of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
+    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } }', query: FIX_Q,
+    returns: `{ ok, count (changed), unchanged, played (not made a wish: they have play), gone }.${FIX_RET} change is null when nothing changed.`,
+  });
+
   r.delete('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     if (c.query.if_version !== undefined && c.query.if_version !== deleteVersion(id)) {
