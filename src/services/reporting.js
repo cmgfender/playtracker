@@ -72,6 +72,8 @@ export class Reporting {
     const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config });
     return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
   }
+  /** Forget what a target was sent, and what left without an answer. */
+  #forget(t) { this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
     tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
@@ -102,7 +104,7 @@ export class Reporting {
     const had = this.saved(id);
     const next = this.#config(t, config);
     tx(this.db, () => {
-      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); this.#last(id, null); }
+      if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.#forget(t); this.#last(id, null); }
       if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
       this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
     });
@@ -115,7 +117,7 @@ export class Reporting {
   remove(id) {
     const t = this.target(id);
     if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
-    tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); });
+    tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.#forget(t); });
     this.retry.delete(id);
   }
 
@@ -143,7 +145,7 @@ export class Reporting {
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
         const part = rows.slice(i, i + t.batch);
-        const arrived = new Set(await t.send(part, { config, fetch: this.fetch }));
+        const arrived = new Set(await t.send(part, { config, fetch: this.fetch, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) }));
         if (this.stopped) return null;
         const got = part.filter((r) => arrived.has(r.key));
         this.#mark(t.id, got, Date.now());
