@@ -92,6 +92,21 @@ export class Auth {
     return { id: Number(r.lastInsertRowid), token, scope };
   }
 
+  // A calendar link's secret is no API token: its hash is kept with a word in front, which no hash
+  // identify() looks up can equal, so it opens the calendar and nothing else, in this version or an older one.
+  createCalendarLink() {
+    const token = crypto.randomBytes(24).toString('base64url');
+    const r = this.db.prepare("INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES ('Calendar link', ?, ?, ?, 'calendar')").run(`calendar:${sha(token)}`, token.slice(0, 4), Date.now());
+    return { id: Number(r.lastInsertRowid), token, scope: 'calendar', path: `/calendar/${token}.ics` };
+  }
+
+  /** Is this the secret of a calendar link that has not been revoked? */
+  calendarLink(token) {
+    const row = this.db.prepare("SELECT id FROM api_tokens WHERE token_hash = ? AND scope = 'calendar'").get(`calendar:${sha(token)}`);
+    if (row) unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
+    return !!row;
+  }
+
   /** Returns { ok, via } for a request. */
   identify(req, cookies, url) {
     const header = req.headers.authorization || '';

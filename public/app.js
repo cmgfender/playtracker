@@ -768,7 +768,7 @@ let modalSeq = 0;
 // where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
 let lastFocus = null;
 document.addEventListener('focusin', (e) => { if (e.target instanceof Element && !e.target.closest('.overlay')) lastFocus = e.target; });
-export function modal({ title, body, foot = '', onMount, wide = false, autofocus = false, cls = '' }) {
+export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '' }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
   // (a sheet opened by a shortcut has no opener: focus goes back to where it was before, not to the page's top)
@@ -799,6 +799,7 @@ export function modal({ title, body, foot = '', onMount, wide = false, autofocus
     const back = opener?.isConnected && opener !== document.body ? opener : ($('.overlay:not(.closing) .modal') || $('#view h1'));
     back?.focus({ preventScroll: true });
     if ((document.activeElement === document.body || ov.contains(document.activeElement)) && !$('.overlay:not(.closing)')) $('#view')?.focus({ preventScroll: true }); // never lost on <body>
+    onClose?.(); // (however it was closed: a button, Escape, a tap beside it)
   };
   const onKey = (e) => {
     if (!top()) return;
