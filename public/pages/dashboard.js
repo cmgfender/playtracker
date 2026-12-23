@@ -8,6 +8,7 @@ import { firstImport, showHours, arrow, stackedSeries, estimatedLegend, kpi, hou
 import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
 import { BRAND } from '../brand.js';
+import { PHONE_LAYOUT } from '../device.js';
 
 // =====================================================================
 // Dashboard
@@ -285,7 +286,7 @@ function attentionPanel(attention, sample, notice) {
         ? `<button type="button" class="attn-card ${cls}" data-attn="${href.slice(1)}">${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</button>`
         : `<a class="attn-card ${cls}" href="${href}" data-link>${icon(ic)}<span class="grow"><b>${what}</b><span class="small muted">${act}</span></span>${icon('chevR', 'ic-16')}</a>`)).join('')}</div>`;
   if (notice && attention.length === 1) return `<section class="card fixes dash-alert${bad ? ' bad' : ''}">${items}</section>`;
-  return `<details class="card fixes${bad ? ' bad' : ''}"${notice || attention.length === 1 || window.innerWidth > 860 ? ' open' : ''}>
+  return `<details class="card fixes${bad ? ' bad' : ''}"${notice || attention.length === 1 || !matchMedia(PHONE_LAYOUT).matches ? ' open' : ''}>
     <summary>${notice ? '<span class="fx-dot" aria-hidden="true"></span>' : icon('book','ic-16')}
       <b>${title}</b><span class="small muted grow">${sample ? '' : attention.length}</span>${icon('chevD','ic-16 fx-chev')}</summary>
     ${items}</details>`;

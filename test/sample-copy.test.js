@@ -8,7 +8,7 @@ function pageFunction(page, name) {
   const start = src.indexOf('function ' + name + '(');
   const end = src.indexOf('\n}', start);
   assert.ok(start >= 0 && end > start);
-  return new Function('window', 'plural', 'icon', 'esc', "DEVICE = 'iPhone'", 'return ' + src.slice(start, end + 2));
+  return new Function('window', 'plural', 'icon', 'esc', "DEVICE = 'iPhone'", 'PHONE_LAYOUT', 'matchMedia = () => ({ matches: true })', 'return ' + src.slice(start, end + 2));
 }
 
 test('paused sample accounts are intentional, real paused and failing accounts still need attention', () => {
@@ -34,7 +34,7 @@ test('sample and personal storage messages never assume iCloud is connected', ()
 });
 
 test('sample suggestions have no warning marker or truncated account preview', () => {
-  const render = pageFunction('dashboard', 'attentionPanel')({innerWidth:375}, String, () => '', String);
+  const render = pageFunction('dashboard', 'attentionPanel')({}, String, () => '', String);
   const suggestions = [['/duplicates', 'dupes', 'Review duplicates', 'Compare games'], ['/library', 'book', 'Find a game', 'Open Library']];
   const sample = render(suggestions, true, false);
   assert.match(sample, /Try these features/);

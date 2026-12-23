@@ -109,7 +109,7 @@ html.in-app .top-back { width: auto; min-width: 44px; max-width: 42%; gap: 2px; 
 html.in-app .top-back svg { width: 24px; height: 24px; stroke-width: 2.4; flex: none; }
 html.in-app .top-back .bl { display: block; font-size: 1.0625rem; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.in-app .top-title { text-align: center; }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   html.in-app .topbar:not(.under) { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom-color: transparent; }
   html.in-app .topbar { transition: background-color .2s ease, border-color .2s ease; }
   /* the tab you're on is tinted, label and all, as a UITabBar has it */
@@ -195,7 +195,7 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outli
    (:where: a control with room of its own keeps it) */
 :root { --under-bars: 14px; }
 html.has-timer { --under-bars: 100px; }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   :root { --under-bars: calc(var(--nav-h) + var(--safe-b) + 14px); }
   html.has-timer { --under-bars: calc(var(--nav-h) + var(--safe-b) + 92px); }
   html:has(.main .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
@@ -236,7 +236,7 @@ html.has-timer { --under-bars: 100px; }
 /* "Syncing Steam, Xbox…" fits the sidebar */
 .side-foot .btn { min-width: 0; }
 .logout-warning { margin-top: 8px; color: var(--bad); font-size: 0.9375rem; line-height: 1.4; overflow-wrap: anywhere; }
-@media (max-width: 860px) { .logout-warning { scroll-margin-bottom: calc(var(--nav-h) + var(--safe-b) + 12px); } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .logout-warning { scroll-margin-bottom: calc(var(--nav-h) + var(--safe-b) + 12px); } }
 .side-foot .btn .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .main { min-width: 0; padding: 28px clamp(16px, 3vw, 40px) 60px; max-width: 1400px; width: 100%; margin-inline: auto; }
 .tabbar { display: none; }
@@ -249,7 +249,7 @@ html.has-timer { --under-bars: 100px; }
 .offline-bar:empty { display: none; }
 .offline-bar svg { width: 17px; height: 17px; flex: none; color: var(--warn-ink); }
 
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   /* align-content: the grid's min-height must not stretch the sticky top bar on short pages */
   .shell { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .side { display: none; }
@@ -358,7 +358,7 @@ html.has-timer { --under-bars: 100px; }
 .imp-guide pre { font-size:0.8125rem; white-space:pre-wrap; padding:12px; border-radius:10px; background:var(--bg2); }
 .imp-guide p { margin:0 0 14px; }
 #imp-r:not(:empty) { margin:6px 0 16px; scroll-margin-top:85px; }
-@media (max-width:860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   #imp-r:not(:empty), #imp-r .btn, #imp-text, #imp-go {
     scroll-margin-block:calc(var(--chrome-top) + 12px) calc(var(--nav-h) + var(--safe-b) + 12px);
   }
@@ -397,20 +397,20 @@ html.has-timer { --under-bars: 100px; }
 .tm-sub { font-size: 0.8125rem; color: var(--muted); white-space: nowrap; }
 .tm-time { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
 html.has-timer .main { padding-bottom: 108px; }
-@media (min-width: 861px) { html.has-timer .toasts { bottom: 100px; } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { html.has-timer .toasts { bottom: 100px; } }
 /* out of the way while you read down a page (it covered buttons and figures); back on the way up */
 .fab { transition: transform .25s ease, opacity .25s ease; }
 body.fab-away .fab:not(:focus-visible) { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .fab { transition: none; } }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .timer-bar { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); width: auto; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); }
   html.has-timer .main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 96px); }
   html.has-timer .main:has(.fab) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 164px); }
   html.has-timer .fab { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }
   html.has-timer .toasts, html.in-app.has-timer body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }
 }
-@media (max-width: 860px) { .fab { display: grid; } .desk-only { display: none !important; } }
-@media (min-width: 861px) { .mob-only { display: none !important; } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .fab { display: grid; } .desk-only { display: none !important; } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .mob-only { display: none !important; } }
 
 .input, select.input, textarea.input { width: 100%; height: 40px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg2); transition: border-color .15s; }
 textarea.input { height: auto; min-height: 90px; padding: 10px 12px; resize: vertical; }
@@ -448,7 +448,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 /* the padding keeps the chips' focus rings inside the scroller */
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px -4px -2px; }
 .chips::-webkit-scrollbar { display: none; }
-@media (min-width: 861px) { .chips { flex-wrap: wrap; overflow: visible; } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .chips { flex-wrap: wrap; overflow: visible; } }
 /* a row that scrolls on fades out at the right while there is more of it */
 .chips.more-r, .seg.more-r, .lib-row2.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .seg .sm { display: none; }
@@ -557,7 +557,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .lib-list .cover { width: 40px; border-radius: 8px; }
 .toolbar { position: sticky; top: 0; z-index: 10; padding: 10px 0; margin: -10px 0 12px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .toolbar { top: var(--chrome-top); }
-@media (max-width: 860px) { .tabbar a:active { background: var(--panel2); } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .tabbar a:active { background: var(--panel2); } }
 
 /* carousel: the padding leaves room for the tiles' focus rings inside the scroller */
 .carousel { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 5px; padding: 5px 5px 6px; scrollbar-width: none; margin: -5px -7px -2px; }
@@ -751,9 +751,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .modal:not(.dragging) { transition: transform .25s cubic-bezier(.2, .9, .3, 1); }
 }
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--safe-b) + 16px); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; width: max-content; max-width: calc(100vw - 32px); }
-@media (min-width: 861px) { .toasts { bottom: 24px; } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .toasts { bottom: 24px; } }
 /* on a phone page with the floating button, toasts sit above it instead of covering it */
-@media (max-width: 860px) { body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); } }
 .toast { pointer-events: auto; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: 0.875rem; box-shadow: var(--shadow); animation: up .2s ease-out; display: flex; gap: 10px; align-items: center; transition: opacity .3s; }
 .toast.out { opacity: 0; }
 /* A previous save should not cover the next time preview or its controls. */
@@ -1130,14 +1130,14 @@ select.input.sm { padding-right: 26px; }
 .health.h-progress .hdot { background:var(--accent-ink) }
 .dash-act .health { min-height:44px; overflow-wrap:anywhere }
 .dash-act .health span:last-child { min-width:0 }
-@media (min-width: 861px) { .library-overview { padding-right:52px } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .library-overview { padding-right:52px } }
 
 .lo-head { margin:12px 0; justify-content:flex-end }
 .lo-head .dash-act { flex:1 }
 .lo-head #dash-custom { margin-left:auto }
-@media (max-width:860px) { .lo-head:not(:has(.health)) { display:none } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .lo-head:not(:has(.health)) { display:none } }
 .dash-act { align-items: center; }
-@media (max-width: 860px) { .dash-act { flex-wrap: nowrap; width: 100%; } .dash-act .health { flex: 0 1 auto; min-width: 0; } .dash-act #dash-custom { margin-left: auto; } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .dash-act { flex-wrap: nowrap; width: 100%; } .dash-act .health { flex: 0 1 auto; min-width: 0; } .dash-act #dash-custom { margin-left: auto; } }
 .health { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 13px; border-radius: 16px; font-size: 0.8125rem; font-weight: 600; color: var(--text); border: 1px solid var(--line); background: var(--panel); }
 .health .hdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--good); }
 .health.h-warn { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
@@ -1894,7 +1894,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .fixes.dash-alert .attn { display:block; padding:2px }
 .fixes.dash-alert .attn-card:not(.bad) > svg:first-child { color:var(--warn) }
 .lo-actions .lo-add { display:none }
-@media (max-width:860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .lo-head:not(:has(.health)) + .dash { margin-top:14px }
   html:not(.in-app):not(.read-only) .lo-actions .lo-add { display:inline-flex }
   html:not(.in-app):not(.read-only) .lo-actions .primary { flex-basis:100% }
@@ -2104,7 +2104,7 @@ html.in-app .shelf-line { border-color: transparent; }
 .shelf-tile .t { margin-top: 6px; font-weight: 600; font-size: 0.875rem; }
 .shelf-tile .m { font-size: 0.8125rem; color: var(--muted); }
 /* every shelf the same cover size as the grid under it: one library, not three sizes of it */
-@media (min-width: 861px) { .shelf-row { grid-auto-columns: 164px; } }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .shelf-row { grid-auto-columns: 164px; } }
 @media (prefers-reduced-motion: reduce) { .shelf-tile .shelf-cover { transition: none; } .shelf-tile:hover .shelf-cover { transform: none; } }
 
 /* ---------- premium polish: light, depth and response ---------- */
@@ -2165,7 +2165,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 @media (max-width: 600px) { .hero-act #g-status-sel { order: -2; } .hero-act .pop-wrap { order: -1; margin-left: auto; } }
 /* Dynamic Type: page text grows with the reader's size, the chrome doesn't (as in iOS's own tab and
    navigation bars), so at the largest sizes the tab labels stay apart and the wordmark stays clear of the buttons */
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .tabbar a { font-size: min(0.6875rem, 13px); }
   .tabbar a > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar .brand-word { font-size: min(1.0625rem, 22px); }
@@ -2179,7 +2179,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 .dash-h h1.brief { font-size: clamp(1.375rem, 1.1rem + 1.2vw, 1.875rem); }
 /* at the largest Dynamic Type sizes nothing may push the page sideways (iOS then zooms the whole page
    out): buttons and badges wrap their words, the pick's buttons wrap to a second row */
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .btn, .badge { white-space: normal; text-align: center; }
   .sg-act-go, .sg-act-more { flex-wrap: wrap; }
   .ms-fig { overflow-wrap: anywhere; }
@@ -2660,7 +2660,7 @@ html.in-app .set-back { display: none; }
 @keyframes set-flash { 0%, 35% { background: color-mix(in srgb, var(--accent) 22%, transparent); } 100% { background: transparent; } }
 .set-flash { animation: set-flash 1.8s ease-out; border-radius: 8px; }
 @media (prefers-reduced-motion: reduce) { .set-flash { animation: none; outline: 2px solid var(--accent); outline-offset: 2px; } }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .set-split { display: block; }
   .set-nav { position: static; max-height: none; overflow: visible; }
   .set-split.in .set-nav, .set-split:not(.in) .set-panes { display: none; }
@@ -2828,7 +2828,7 @@ html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:n
 /* P11: no mouse arrows on sideways rows inside the app (an iPad with a trackpad reports a fine pointer) */
 html.in-app .hs-btn { display: none !important; }
 /* P12: Activity's links to Insights and Year in review are the You tab's own sections on a phone */
-@media (max-width: 860px) { .st-links { display: none; } }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) { .st-links { display: none; } }
 /* P13: Year in review on a phone: no app icon squeezing the heading into a narrow column */
 @media (max-width: 600px) { .wr-head .wr-mark { display: none; } }
 /* P14: an era found in your play, on a phone: the text gets the row's width; Add sits under it, × stays at the end */
@@ -3458,7 +3458,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   .lr-destination, .lr-destination:first-child { padding:18px; min-height:0 }
   .lr-destination p { max-width:55ch }
 }
-@media(max-width:860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .lr-nav ~ .lr-grid .lr-side { position:static }
   .lr-nav ~ .lr-grid .lr-actions, .lr-nav ~ .lr-grid .lr-states { flex-wrap:wrap }
   .lr-nav ~ .lr-grid .lr-item .btn, .lr-switches .btn, .memories .btn, .lr-nav ~ .card .btn, .lr-nav ~ .stack .btn { min-height:44px }
@@ -3525,7 +3525,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .lib-sort-control { display: contents; }
 .lib-sort-control > svg, #lib-favorites { display: none; }
 #lib-more:not(:empty) { min-height: 68px; height: auto !important; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; align-items: center; }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   html.in-app .lib-row1 { gap: 4px; margin-bottom: 6px; }
   html.in-app .lib-row1 .search { min-width: 0; margin-right: 3px; }
   html.in-app .lib-row1 .search input { border-radius: 13px; min-height: 44px; }
@@ -3628,7 +3628,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .mem-when { display:grid }
 .mem-when button { justify-self:start }
 .memories .mem-card p, .memories .mem-meta, .memories .mem-tray-row button { overflow-wrap:anywhere }
-@media(max-width:860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .mem-controls.card { background:none; border:none; padding:0; box-shadow:none }
   .mem-tools { gap:8px }
   .mem-quick { margin:9px 0 0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px }
@@ -3748,7 +3748,7 @@ html.read-only .start-memories { display:none }
 html.big-type .tidy-marks li { flex-wrap: wrap; }
 html.big-type .tidy-marks li span { white-space: normal; flex-basis: 100%; }
 html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .tidy-gcols { grid-template-columns: minmax(0, 1fr); }
   .tidy-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tidy-gh > .btn { display: none; }
@@ -4063,7 +4063,7 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
 #lib-count, #lib-private { overflow-wrap:anywhere }
 #lib-private .hours-link { display:block; text-align:left; margin-top:4px; }
 #lib-pills .active-filters { display:contents }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   #lib-filters:has(#lib-pills:not(:empty)) { flex-wrap:wrap; mask-image:none; overflow:visible }
   #lib-pills:not(:empty) { display:flex; width:100%; gap:8px; align-items:flex-start }
   #lib-pills .active-filters { display:flex; flex:0 1 auto; flex-wrap:wrap; min-width:0; gap:6px; padding:2px; max-height:102px; overflow-y:auto; overscroll-behavior-y:contain }
@@ -4139,7 +4139,7 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
   /* a link in a stacked table keeps its tap height without pushing its row apart */
   table.tbl.stack td a.link { margin-block: -12px; }
 }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .set-search { margin-bottom: 12px; }
   .set-row .set-val { white-space: normal; overflow: visible; text-align: right; }
 }
@@ -4160,7 +4160,7 @@ html[data-slide=pop]::view-transition-new(root) { animation-name: page-under; an
 @keyframes page-under { to { transform: translateX(-30%); filter: brightness(.85); } }
 html.in-app .main .fade-in { animation: none; } /* (it arrives by sliding, not by fading) */
 /* a page's name at iOS's large title size */
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   html.in-app .page-h h1 { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; }
 }
 @media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
@@ -4172,7 +4172,7 @@ html.game-menus a[href^="/game/"] { -webkit-touch-callout: default; }
 /* iOS draws the bars over the page (nativebars.js): the page's keep their place, unseen */
 html.native-bars { --topbar-h: 44px; --nav-h: 49px; }
 html.native-bars :is(.topbar, .tabbar) { visibility: hidden; }
-@media (max-width: 860px) {
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   /* a sheet never reaches under what the app keeps at the top (the sample library's bar) */
   html.native-bars .modal { max-height: calc(var(--vvh, 100dvh) - max(env(safe-area-inset-top, 0px), var(--app-cover, 0px)) - 8px); }
   html.native-bars .modal.palette { max-height: none; }
@@ -4325,7 +4325,7 @@ html.in-app:not(.big-type) .sess .sub:has(.badge.launches) { flex-wrap: wrap; ro
 html.in-app body { -webkit-user-select: none; user-select: none; }
 html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-user-select: text; user-select: text; }
 /* on its side, an iPhone's camera and rounded corners stay clear of the menu and the page */
-@media (min-width: 861px) {
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) {
   html.in-app .shell { grid-template-columns: calc(240px + env(safe-area-inset-left, 0px)) minmax(0, 1fr); }
   html.in-app .side { padding-left: max(14px, env(safe-area-inset-left)); }
   html.in-app .main { padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }

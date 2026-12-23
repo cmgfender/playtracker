@@ -12,7 +12,7 @@ import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
 import { appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
-import { DEVICE } from '../device.js';
+import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { startTimerSheet } from './timer.js';
 
 // =====================================================================
@@ -289,7 +289,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   const q = view.querySelector('#set-q');
   const h1 = view.querySelector('#set-h1');
   const backBtn = view.querySelector('.set-back');
-  const narrow = matchMedia('(max-width: 860px)');
+  const narrow = matchMedia(PHONE_LAYOUT);
   const panes = [...view.querySelectorAll('.set-pane')];
   const has = (id) => panes.some((p) => p.id === id);
   const groups = SETTINGS_INDEX.map(([g, rows]) => [g, rows.filter(([id]) => has(id))]).filter(([, rows]) => rows.length);
