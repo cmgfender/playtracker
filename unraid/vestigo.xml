@@ -35,7 +35,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Connect ActivityWatch on your PC to bring in play sessions for any PC game you name.&#xD;
 - Once you have rated 40 games, "What should I play?" can put unplayed games you are likely to enjoy first, and says why.&#xD;
 - Connect GameScrobbler to bring in play from Epic, GOG, EA, Ubisoft and Battle.net, for games no other account of yours tracks.&#xD;
-- Report to other apps, off until you set it up: Ryot, Notion, NeoDB and Obsidian get your games, RomM and Questarr get your play sessions, and a Beeminder goal gets your hours a day. Mastodon or Bluesky can post when you finish a game.&#xD;
+- Report to other apps, off until you set it up: Ryot, Notion, Airtable, NeoDB and Obsidian get your games, RomM and Questarr get your play sessions, and a Beeminder goal gets your hours a day. Mastodon, Bluesky or a Discord channel can get a post when you finish a game.&#xD;
 - Ready-made widgets for the Homarr and Homepage dashboards.&#xD;
 - Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
 - A GameTrack export now comes in whole: every game, played or not, with each platform's hours, statuses, notes, reviews and diary sessions.&#xD;
