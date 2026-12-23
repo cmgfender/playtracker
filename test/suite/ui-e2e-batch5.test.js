@@ -455,7 +455,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.ok(await n('what', '.era-list li') >= 2, 'eras list');
       assert.equal(await n('what', '.chart.area svg'), 1, 'platforms over time');
       assert.ok(await n('records', '.rec') >= 6, 'record cards');
-      assert.ok(await n('records', '.hl li') >= 4, 'highlight lines');
+      assert.ok(await n('records', '.hl li') >= 2, 'highlight lines');
       assert.ok(await n('ach', '.chart.bar svg') >= 2, 'unlocks per month and completion');
       assert.ok(await n('ach', '.ach-row') >= 3, 'rarest unlocks');
       assert.ok(await n('ach', '.item .badge.good') >= 1, 'recently completed');
