@@ -1,7 +1,7 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
@@ -259,14 +259,17 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
     found = res;
     hits.innerHTML = res.length
       ? `<div class="card pad-0">${res.map((x, i) => `<button type="button" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
-      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p>`;
+      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p><button type="button" class="btn" data-search-all>${icon('search')}Search all of ${BRAND.name}</button>`;
     $('#set-st').textContent = res.length ? `${plural(res.length, 'result')}` : 'No results';
   };
   q.addEventListener('input', search);
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; search(); }
     if (e.key === 'Enter' && found.length && !hits.hidden) { e.preventDefault(); hits.querySelector('.set-hit')?.click(); }
+    else if (e.key === 'Enter' && !hits.hidden) { e.preventDefault(); palette(q.value.trim()); }
   });
+  // (an account, a page or a game is no setting: the search of everything knows those)
+  hits.addEventListener('click', (e) => { if (e.target.closest('[data-search-all]')) palette(q.value.trim()); });
 
   // ---- opening and closing a section
   const defaultId = secFirst ? 'security' : has('ios-app') ? 'ios-app' : 'appearance';

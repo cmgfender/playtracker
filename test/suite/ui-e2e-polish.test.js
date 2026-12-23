@@ -144,6 +144,13 @@ describe('Vestigo web UI, polish', UI, () => {
       await page.goBack();
       await page.locator('#set-q').fill('zzzz nothing');
       assert.match(await page.locator('#set-hits').innerText(), /No setting matches/);
+      // what is no setting is looked for everywhere, with the same words
+      await page.locator('#set-q').fill('disconnect');
+      await page.locator('[data-search-all]').click();
+      assert.equal(await page.locator('#pal-q').inputValue(), 'disconnect');
+      await page.locator('.pal-opt', { hasText: 'Accounts' }).first().waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.palette').waitFor({ state: 'detached' });
       await page.locator('#set-q').press('Escape');
       assert.ok(await page.locator('#set-list').isVisible(), 'Escape clears the search');
       clean(h);
