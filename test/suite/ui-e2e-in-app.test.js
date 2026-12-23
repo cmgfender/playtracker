@@ -342,7 +342,7 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
           await waitView(page);
           const t = await page.evaluate(() => document.querySelector('#view').textContent);
           assert.match(t, /iPad/, path);
-          assert.doesNotMatch(t, /iPhone/, path);
+          assert.doesNotMatch(t, /(this|your) iPhone|iPhone app/, path); // (a service's own notes may name the iPhone)
         }
       } finally { await close(); }
     });
