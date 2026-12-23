@@ -223,6 +223,8 @@ export function sized(url, w = 360) {
   if (w <= 256 && /^https:\/\/atum-img-lp1\.cdn\.nintendo\.net\/.+_512$/.test(u)) return u.replace(/_512$/, '_256');
   return u;
 }
+// a URL safe inside CSS url('...'): quotes, parentheses, backslashes and newlines percent-encoded
+export const cssUrl = (u) => String(u).replace(/['"()\\\s]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 /** `src` (and where it was scaled, the address as it was: the image falls back to it if the scaled one fails). */
 export const imgSrc = (url, w = 360) => { const s = sized(url, w); return `src="${esc(s)}"${s !== url ? ` data-full="${esc(url)}"` : ''}`; };
 // a scaled image its host refuses: once more as it was, before whatever the image does when it fails

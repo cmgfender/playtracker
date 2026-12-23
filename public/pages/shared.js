@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized, cssUrl,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
@@ -1342,6 +1342,9 @@ export function prose(parts) {
     return '';
   }).join('');
 }
+
+/** A game's own cover, large and out of focus, as the light behind a card about it (none without art: the card is tinted by --ph-h). */
+export const artGlow = (g) => (g.cover_url ? `<span class="art-glow" aria-hidden="true" style="background-image:url('${esc(cssUrl(sized(g.cover_url)))}')"></span>` : '');
 
 /**
  * A Share button for one part of a page (the trophy case plaque, Year in review): inside the iOS app
