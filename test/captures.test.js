@@ -804,6 +804,31 @@ test('files no browser shows are counted by kind, and a hard-linked file is repo
   assert.equal(page.skipped,2); // (both names of the linked picture)
 });
 
+test('a capture named for a hidden game is not asked about, and is asked about again once the game is shown',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'Zelda 2025-03-10 14-00-05.png'),'zelda picture');
+  writeFileSync(join(root,'Mario 2025-03-10 14-00-05.png'),'mario picture!');
+  writeFileSync(join(root,'IMG_0001.png'),'nobody knows');
+  const h=app(t,root);
+  const zelda=await h.add('Zelda'), mario=await h.add('Mario');
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(zelda);
+  let page=await h.ok('/captures?refresh=1');
+  const at=name=>page.items.find(f=>f.name===name);
+  // (the hidden game is offered nowhere: not as the match, not as a suggestion, not in the list of games)
+  assert.deepEqual([at('Zelda 2025-03-10 14-00-05.png').assigned,at('Zelda 2025-03-10 14-00-05.png').hidden,at('Zelda 2025-03-10 14-00-05.png').suggestions],[null,true,[]]);
+  assert.deepEqual(page.games.map(g=>g.id),[mario]);
+  assert.deepEqual([at('Mario 2025-03-10 14-00-05.png').assigned,at('Mario 2025-03-10 14-00-05.png').hidden],[mario,false]);
+  assert.equal(at('IMG_0001.png').hidden,false); // (a name that says nothing still needs a look)
+  // it can still be given to a game that is shown, and is then that game's
+  await h.ok('/captures/assign',{ids:[at('Zelda 2025-03-10 14-00-05.png').id],versions:[at('Zelda 2025-03-10 14-00-05.png').version],game:page.games[0]});
+  page=await h.ok('/captures');
+  assert.deepEqual([at('Zelda 2025-03-10 14-00-05.png').assigned,at('Zelda 2025-03-10 14-00-05.png').hidden],[mario,false]);
+  await h.ok('/captures/assign',{ids:[at('Zelda 2025-03-10 14-00-05.png').id],versions:[at('Zelda 2025-03-10 14-00-05.png').version],reset:true});
+  h.db.prepare('UPDATE games SET hidden=0 WHERE id=?').run(zelda);
+  page=await h.ok('/captures?refresh=1');
+  assert.deepEqual([at('Zelda 2025-03-10 14-00-05.png').assigned,at('Zelda 2025-03-10 14-00-05.png').hidden],[zelda,false]);
+});
+
 test('RetroArch, Ubisoft Connect and AMD file names give their title and their time',()=>{
   const list=[...games,{id:4,title:'DOOM (2016)',aliases:[],steamIDs:[]},{id:5,title:'DOOM',aliases:[],steamIDs:[]},{id:6,title:'Anno 1800',aliases:[],steamIDs:[]},{id:7,title:'2048',aliases:[],steamIDs:[]}];
   const match=captureMatcher({games:list,sessions:[]});

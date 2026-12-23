@@ -3349,6 +3349,8 @@ img[data-thumb]:not([src]) { visibility:hidden }
 .modal.capture-viewer { width:min(1180px,100%) !important; max-height:min(94dvh,1000px); background:#0b0d12; color:#e8ebf3; border-color:#262c3d }
 .modal.capture-viewer .mh { background:#0b0d12 }
 .modal.capture-viewer .mh .btn { color:#e8ebf3 }
+/* (the app gives a sheet's close button the page's own pale circle: on this dark bar it needs a dark one) */
+html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.14); color:#e8ebf3 }
 .capture-view { position:relative; display:grid; gap:12px; min-width:0 }
 .capture-stage { display:grid; place-items:center; min-height:min(40dvh,320px); background:#000; border-radius:12px; overflow:hidden; touch-action:pan-y }
 .capture-stage :is(img, video) { display:block; max-width:100%; max-height:min(68dvh,760px); object-fit:contain }

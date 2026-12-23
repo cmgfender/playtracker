@@ -3,10 +3,11 @@ import { playedOn } from './playedon.js';
 // Captures suggest a game. They never create sessions or change playtime.
 const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day";
 const fromSessions = " FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC";
-export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false}={}) {
+export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false,hidden=false}={}) {
   const games = new Map();
   const params = gameID===null ? [] : [gameID];
-  const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=0' + (params.length ? ' AND id=?' : '');
+  // (hidden: the games hidden from the library and no others, by their names alone, to tell their captures apart)
+  const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=' + (hidden ? 1 : 0) + (params.length ? ' AND id=?' : '');
   // A native SQLite iterator crashed during a large album refresh on Node 23.
   // Read each result synchronously and reuse rows to avoid a second full copy.
   for (const g of db.prepare(selectGames).all(...params)) {
@@ -33,6 +34,7 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   // A private album checks every visible identity in one read. No selected
   // title, game ID, file or choice has to be sent back to the server.
   if (identitiesOnly) return {games:[...games.values()],sessions:[],partial:false};
+  if (hidden) return {games:[...games.values()],spans:[],partial:false};
   if (spans) {
     // The server's own folder needs only when each play was and how sure that is: four numbers a
     // play, worked out by SQLite, so a large library's history fits a small container.
