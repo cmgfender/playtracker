@@ -286,6 +286,19 @@ Vestigo is not affiliated with Online-Go.com.
 - Every state of a sensor listed alone is taken for a game, except ones like idle, off and unavailable. A sensor that shows any window or program does not fit: use ActivityWatch for that.
 - A spell of over a day without a break is taken for a stuck sensor and left out.
 
+## RescueTime
+
+**Calls per sync:** `GET /anapi/data` once for each program you named (up to 40), or three times each on the first sync, which reads three months.
+
+- **Only what you name:** each program is asked for by its own name (`restrict_thing`), so nothing else RescueTime logged is read.
+- **Five-minute parts:** RescueTime answers with the seconds each program was used in every five minutes. Parts next to each other become one sitting, whose minutes are the time used.
+- **Late data:** a computer sends its log every 3 to 30 minutes, so a sitting is written once it has been over for an hour. One that was offline for up to a week is still read in full.
+
+**Limitations:**
+- RescueTime gives times without a time zone. They are taken for the server's own, so set the server (`TZ`) to the time zone RescueTime uses.
+- A game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account.
+- RescueTime does not publish a rate limit.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.

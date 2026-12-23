@@ -100,6 +100,7 @@ const FOR = {
   retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
   gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
+  rescuetime: 'PC games, by the program that runs',
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
 };

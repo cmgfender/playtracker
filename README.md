@@ -20,7 +20,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **Consoles and stores:** Steam, Xbox, PlayStation and Nintendo Switch.
   - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous and Questarr.
   - **Single games:** Lichess, Chess.com, Online-Go, TETR.IO and Guild Wars 2.
-  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch (any game on your own PC). Home Assistant adds any game one of its sensors sees.
+  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
   - **Anything else:** a **custom account** you push totals to over the API.
 - **Add a game by hand:** Vestigo looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
 - **Imports:** bring in what other apps know, from Playnite, GOG Galaxy, RetroArch, Batocera, LaunchBox, Heroic, Lutris, HowLongToBeat, GameTrack and more, or from any spreadsheet. A preview shows the hours before anything is saved ([the full list](#importing-history)).
@@ -194,6 +194,7 @@ Switching to the new names later is optional:
 | **Online-Go** | Your username | Every live game of Go on [Online-Go.com](https://online-go.com), with its real start and end, as one game. No key or password. Correspondence games are left out. |
 | **ActivityWatch** | The address of [ActivityWatch](https://activitywatch.net) on your PC, and which program is which game | Play sessions of any PC game, from any store, with their real start and end: the time its window was in front. Games another of your accounts already reads are left out. From a server only, not the iPhone app. |
 | **Home Assistant** | Its address, a long-lived access token, and the sensors to read | Any game a sensor there sees, from any store, with real start and end times: a sensor that says which game is on, or one that is on while a game runs. Games another of your accounts already reads are left out. |
+| **RescueTime** | An API key from [RescueTime](https://www.rescuetime.com), and which program is which game | Play sessions of any PC or Mac game, to within five minutes, from the last three months on. Games another of your accounts already reads are left out. From a server only, not the iPhone app. |
 | **GameScrobbler** | A personal token from [GameScrobbler](https://gamescrobbler.com/dashboard/hub/settings/developer/tokens) (Settings › Developer › Tokens) with the profile, library and activity permissions | Play on Epic, GOG, EA, Ubisoft and Battle.net that it tracks, such as through its Playnite add-on: sessions with their real times, and the total from before it was watching. Games another of your accounts already reads are left out. Its tokens expire, so you paste a new one now and then. |
 | **TETR.IO** | Your username | All of [TETR.IO](https://tetr.io) as one game: the total time you have played, on and offline. Your play time has to be visible on your profile. |
 | **Drop** | Your [Drop](https://droposs.org) server's address and an API token from your account there (read, collections:read) | Time played for each game in your Drop library, started from the Drop app. |
@@ -493,7 +494,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go and Home Assistant clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant and RescueTime clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
