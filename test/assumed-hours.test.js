@@ -6,6 +6,9 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { assume, unlockPlay, ownScale, MAX_TYPICAL, XBOX_COUNTS_FROM, OTHER_BUILDS } from '../src/services/assumed.js';
 import { paceStats } from '../src/services/insights.js';
+import { dayKey } from '../src/services/stats.js';
+import { launchOf, launchProof } from '../src/services/franchises/launch.js';
+import { libraryGames } from '../src/services/franchises/library.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession, assertInvariants } from './suite/helpers/sessions-stats-harness.js';
 
 const NOW = local(2026, 3, 18, 15);
@@ -797,4 +800,39 @@ describe('assumed hours tuned to a large library: the whole of it speaks, not it
     h.inst.app.sync.assume();
     assert.deepEqual((await h.get('/history/assumed')).tuned, [{ platform: 'xbox', scale: 1.5, games: 300 }]);
   });
+});
+
+// IGDB's release is a calendar day kept at midnight UTC: 8 pm the evening before in New York
+test('the release date of a game with assumed hours is its own day in the Americas: on its series page, its launch star, its year and its history', async (t) => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  guardNetwork(); clock.install(local(2026, 3, 18, 15));
+  let h;
+  t.after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  h = await startApp();
+  const { db } = h;
+  const seen = local(2026, 1, 1);
+  const acc = Number(db.prepare("INSERT INTO accounts(platform, name, enabled, created_at) VALUES ('xbox', 'Xbox', 0, 0)").run().lastInsertRowid);
+  const add = (title, out, unlocked) => {
+    const g = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(title, title.toLowerCase(), seen, seen).lastInsertRowid);
+    const e = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_played_at) VALUES (?, ?, 'xbox', ?, ?, 0, ?, ?)").run(acc, g, `x${g}`, title, seen, unlocked + 6 * 86_400_000).lastInsertRowid);
+    for (let i = 0; i < 20; i++) db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0)').run(e, `a${i}`, `A${i}`, i < 8 ? 1 : 0, i < 8 ? unlocked + i * 86_400_000 / 2 : null);
+    db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, ?, 'title', ?, ?, 600, 900, 1200, 1)").run(g, g, title, out);
+    return g;
+  };
+  // out Sep 25; the first achievement the evening after (a day from its release, two from Sep 24)
+  const halo = add('Halo 3', Date.UTC(2007, 8, 25), local(2007, 9, 26, 20));
+  const newYear = add('Out On New Year', Date.UTC(2010, 0, 1), local(2010, 1, 20, 20));
+  await h.put('/settings', { assumed_hours: true });
+  const made = db.prepare("SELECT id, game_id, hist FROM entries WHERE ext_id LIKE 'assumed:%' ORDER BY id").all();
+  assert.deepEqual(made.map((e) => [e.game_id, JSON.parse(e.hist).release_at]), [[halo, Date.UTC(2007, 8, 25)], [newYear, Date.UTC(2010, 0, 1)]]);
+
+  const proof = launchProof(db, [halo]);
+  assert.deepEqual(launchOf(proof, { id: halo, uid: String(halo), year: 2007 }), { released: '2007-09-25', launch: true });
+  const games = new Map(libraryGames(db, Date.now()).map((g) => [g.id, g]));
+  assert.equal(dayKey(games.get(halo).release_at), '2007-09-25');
+  assert.deepEqual([dayKey(games.get(newYear).release_at), games.get(newYear).release_year], ['2010-01-01', 2010]);
+
+  const { marks } = await h.get(`/entries/${made[0].id}/history/context`);
+  assert.deepEqual(marks.filter((m) => m.label === 'Released').map((m) => [dayKey(m.at), m.source]), [['2007-09-25', 'IGDB: Halo 3']], 'IGDB\'s date, not a store\'s');
 });

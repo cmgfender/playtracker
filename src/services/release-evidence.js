@@ -15,6 +15,12 @@ export const localDay = day => {
   const [y,m,d] = day.split('-').map(Number);
   return new Date(y,m-1,d).getTime();
 };
+/**
+ * When a copy's release_at says it came out. Hours worked out from achievements carry IGDB's date, a
+ * calendar day at midnight UTC: read as a local time it is the evening before in the Americas, and a
+ * game out on New Year's Day is a year early. It is that day at noon here; a store's date stays as it is.
+ */
+export const releasedAt = stamp => stamp % 86400000 === 0 ? localDay(calendarDay(stamp)) + 43200000 : stamp;
 export const originalPlay = m => m?.release === 'original' || typeof m?.release?.title === 'string';
 const networks = {psn:'PlayStation Network',nintendo:'Nintendo Switch family'};
 export function copyLabel(platform) {
