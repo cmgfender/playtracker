@@ -202,7 +202,7 @@ export const SETTINGS_INDEX = [
     ['assumed', 'Games with no hours', 'history', '#64748b', 'assumed estimate playtime xbox 360 ps3 vita achievements zero'],
   ]],
   ['Your data', [
-    ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack switch spreadsheet paste file zip'],
+    ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack floppy savepoint switch spreadsheet paste file zip'],
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
@@ -527,6 +527,7 @@ Celeste,PC,1:30</pre>
             <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
             <p><b>Savepoint</b> · On its Agents page, choose Export JSON and select the file here. Status, ratings, hours and what you wrote come in.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
+            <p><b>Floppy</b> · Choose Settings › Data Management, export a CSV and select it here. Vestigo reads your games, time, status, scores, dates and notes.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
           </details>
@@ -779,7 +780,7 @@ Celeste,PC,1:30</pre>
         return;
       }
       if (!p[count]) {
-        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>${p.other_media ? 'Only games transfer from Yamtrack. Choose an export with games to continue.' : 'Check that the file contains games and each game has a title, then preview again.'}</p></div>`;
+        out.innerHTML = `<div class="card"><b>No games to import</b>${summary(p)}<p>${p.other_media ? `Only games transfer from ${esc(p.yamtrack_app || 'Yamtrack')}. Choose an export with games to continue.` : 'Check that the file contains games and each game has a title, then preview again.'}</p></div>`;
         return;
       }
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
@@ -866,9 +867,9 @@ Celeste,PC,1:30</pre>
   // a Yamtrack export names media_type and media_id in its header
   const isYamtrack = (text) => { const h = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0].toLowerCase(); return /\bmedia_type\b/.test(h) && /\bmedia_id\b/.test(h); };
   const yamtrackSummary = (r) => `<ul class="small" style="margin:6px 0 0;padding-left:18px">
-      ${li(true, `${plural(r.yamtrack_games, 'game')} in this Yamtrack export${r.other_media ? ` <span class="muted">(${plural(r.other_media, 'other entry', 'other entries')}, films, shows and books, left out)</span>` : ''}`)}
+      ${li(true, `${plural(r.yamtrack_games, 'game')} in this ${esc(r.yamtrack_app || 'Yamtrack')} export${r.other_media ? ` <span class="muted">(${plural(r.other_media, 'other entry', 'other entries')}, films, shows and books, left out)</span>` : ''}`)}
     </ul>${fileSummary(r)}
-    ${r.matches ? `<p class="small muted" style="margin:6px 0 0">${plural(r.matches, 'game')} ${r.matches === 1 ? 'takes' : 'take'} the IGDB entry Yamtrack has (details arrive with the next IGDB lookup).</p>` : ''}
+    ${r.matches ? `<p class="small muted" style="margin:6px 0 0">${plural(r.matches, 'game')} ${r.matches === 1 ? 'takes' : 'take'} the IGDB entry ${esc(r.yamtrack_app || 'Yamtrack')} has (details arrive with the next IGDB lookup).</p>` : ''}
     ${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below).</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)}.</div>` : ''}`;
   const doYamtrack = (text, name) => previewThenApply({
     fromPaste: !name, label: name || 'pasted data', summary: yamtrackSummary, count: 'yamtrack_games',
