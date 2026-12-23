@@ -54,6 +54,11 @@ test('a game you track there gets no second entry, and only gains', async () => 
   assert.equal(s.game('IGDB 5').length, 1); assert.equal(s.entries.length, 7); assert.deepEqual(s.game('Tunic'), [['In progress', null, 60, null, null, 'vestigo']]); // (two games called Doom, which IGDB tells apart)
 });
 
+test('a game without a status is in progress while you play it, and paused after two weeks', async () => {
+  const s = net(); const { add, r } = start(s); add('New', { status: 'unset', last: Date.now() - 86400_000 }); add('Old', { status: 'unset' });
+  await r.send('floppy'); assert.deepEqual([s.game('New')[0][0], s.game('Old')[0][0]], ['In progress', 'Paused']);
+});
+
 test('a game it can’t look up waits, and the others go', async () => {
   const s = net(); const { add, r } = start(s); add('A', { igdb: 666 }); add('B', { igdb: 2 }); add('C');
   assert.equal((await r.send('floppy')).sent, 2); assert.equal(r.status('floppy').pending, 1); assert.equal(s.entries.length, 2);
