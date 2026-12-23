@@ -312,7 +312,7 @@ export async function dashboard(view, stale) {
     api('/still-playing').catch(() => null),
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
-    api('/statuses/suggestions').catch(() => null),
+    api('/statuses/suggestions?summary=true').catch(() => null), // (a big library's whole list was most of what this page downloaded)
   ]);
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
@@ -468,7 +468,7 @@ export async function dashboard(view, stale) {
     });
   }
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
-  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => statusSuggestSheet(sugg));
+  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => api('/statuses/suggestions').then((all) => statusSuggestSheet(all), fail));
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
