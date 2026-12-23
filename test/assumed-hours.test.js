@@ -140,6 +140,14 @@ describe('the hours assumed for one game', () => {
     assert.deepEqual([4, 5, 6].map((n) => { const a = evening(n); return [a.minutes, a.capped]; }), [[810, false], [485, true], [490, true]]);
     // five unlocks in one minute are an ending; six are a console coming online
     assert.deepEqual([5, 6].map((n) => unlockPlay(Array.from({ length: n }, () => t(1))).dated), [5, 0]);
+    // and three in four of the unlocks must be dated for them to say so: 9 of 12 and 8 of 10 do, 5 of 7 and 7 of 10 do not
+    const partly = (d, n) => { const a = assume({ unlocked: n, total: n, ttb_complete: 60000, ...unlockPlay(Array.from({ length: d }, (_, i) => t(1, 20, i * 10))) }); return [a.minutes, a.capped]; };
+    assert.deepEqual([partly(9, 12), partly(8, 10), partly(5, 7), partly(7, 10)], [[495, true], [490, true], [970, false], [1005, false]]);
+    // the rarest achievement counts from 1% to 50% of players, and as 20% when no one says
+    assert.deepEqual([0.5, 1, 2, 20, null, 50, 80].map((rarest) => from(five, { rarest }).minutes), [765, 765, 675, 445, 445, 375, 375]);
+    // more unlocked than the list holds (a list that shrank) is all of the game, not more
+    const over = (unlocked, total) => assume({ unlocked, total, ttb_complete: 3000, ...unlockPlay(five) });
+    assert.deepEqual([over(60, 50).share, over(60, 50).minutes], [1, over(60, 60).minutes]);
   });
 
   test('any evidence: 15 minutes to 200 hours, the range around the guess, and never fewer hours for one more sitting', () => {
