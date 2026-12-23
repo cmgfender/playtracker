@@ -224,3 +224,17 @@ test('an answer without a readable date never copies every game again', async ()
     assert.equal(w.db.prepare('SELECT COUNT(*) n FROM entries').get().n, 2);
   });
 });
+
+test('a session another copy here already has (sent to RomM from Vestigo) is not counted again', async () => {
+  const s = server(); const now = Date.now(); const { db, svc, id, entry } = service();
+  const manual = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('manual', 'Mine', 1, '{}', '{}')").run().lastInsertRowid);
+  const game = Number(db.prepare("INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES ('Super Metroid', 'super metroid', 'playing', 1, 1)").run().lastInsertRowid);
+  const start = now - 5 * HOUR + 123;
+  const mine = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'manual', 'm', 'Super Metroid', 60, 1)").run(manual, game).lastInsertRowid);
+  db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, created_at) VALUES (?, 'manual', 'play', 60, ?, ?, ?, ?, 1)").run(mine, start, start + HOUR, start, start + HOUR);
+  s.play(12, start - 123, 60); s.play(12, now - 2 * HOUR, 30); // (RomM keeps whole seconds)
+  await withServer(s, async () => {
+    for (let i = 0; i < 2; i++) { await svc.sync(id); assert.equal(entry(12).playtime_min, 30); assert.equal(lifetime(db).total_minutes, 90); }
+    adds(db);
+  });
+});

@@ -41,6 +41,7 @@ test('hidden time, a missing player and an odd answer change nothing and say why
     [() => new Response('{}', { status: 404 }), /no player called/],
     [() => Response.json({ success: true, data: { _id: 'a1' } }), /did not say how long/],
     [() => Response.json({ success: true, data: null }), /did not answer with your profile/],
+    [() => Response.json({ success: true, data: { ...s.user, _id: 'A'.repeat(200_000) } }), /did not answer with your profile/],
     [() => new Response('<html>', { status: 200 }), /invalid JSON/],
   ]) { s.answer = answer(); await sync(); assert.match(error(), says); assert.equal(entries()[0].m, 600); }
 });

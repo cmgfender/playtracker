@@ -17,6 +17,8 @@ const WORTH = 5; // minutes: less than this between a total and its sessions is 
 const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) ? t : null; };
 const cleanToken = (v) => String(v ?? '').trim().replace(/^Bearer\s+/i, '');
 
+const named = (id) => id != null && String(id).length <= 100;
+
 export const gamescrobbler = {
   id: 'gamescrobbler',
   label: 'GameScrobbler',
@@ -113,7 +115,7 @@ export const gamescrobbler = {
     const ids = new Set();
     for (const s of log) {
       const start = time(s?.startedAt);
-      if (s?.id == null || s.gameId == null || !start || start < from || ids.has(s.id)) continue;
+      if (s?.id == null || !named(s.gameId) || !start || start < from || ids.has(s.id)) continue;
       ids.add(s.id);
       const g = game(s.gameId, s.gameTitle);
       if (s.isActive || !s.endedAt) { g.open = true; continue; }
@@ -127,7 +129,7 @@ export const gamescrobbler = {
       g.sessions.push(one);
     }
     for (const t of library || []) {
-      if (t?.gameId == null) continue;
+      if (!named(t?.gameId)) continue;
       const g = game(t.gameId, t.title);
       if (t.title) g.title = text(t.title, 300);
       const total = Number(t.playtimeSeconds);
