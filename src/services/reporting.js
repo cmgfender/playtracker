@@ -67,9 +67,9 @@ export class Reporting {
     return whole;
   }
 
-  #pending(t, config, { all = false } = {}) {
+  #pending(t, config, { all = false, whole = false } = {}) {
     const sent = new Map(this.db.prepare('SELECT key, sig FROM reports_sent WHERE target = ?').all(t.id).map((r) => [r.key, r.sig]));
-    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config });
+    const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, all: whole });
     return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
   }
   #mark(id, rows, at) {
@@ -103,7 +103,7 @@ export class Reporting {
     const next = this.#config(t, config);
     tx(this.db, () => {
       if (!had || JSON.stringify(next) !== JSON.stringify(had.config)) { this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(id); this.#last(id, null); }
-      if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
+      if (start === 'now' || (t.fromNow && on && !had?.on)) this.#mark(id, this.#pending(t, next, { whole: true }).rows, Date.now());
       this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
     });
     this.settings.cache = null; // (a rolled back save must not stay in memory)
