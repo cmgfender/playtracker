@@ -46,6 +46,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - More games find their cover, genres and release date, including Xbox 360 games with shortened names. This needs IGDB set up.&#xD;
 - Pages open faster after a sync or an edit, and large libraries need less memory. Manual only now stops every automatic check.&#xD;
 - Importing your own export no longer doubles games you logged by hand, and spreadsheets with a stray comma are read.&#xD;
+- Before this update, Vestigo saves a copy of your library in its backups folder. Version 1.0.16 cannot open the updated library, so to go back, restore that copy.&#xD;
 &#xD;
 ### 1.0.16 (2026-12-22)&#xD;
 - Release notes are now in System, linked from the version in Settings. Check for updates tells you when a newer version is out.&#xD;

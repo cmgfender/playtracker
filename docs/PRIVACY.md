@@ -24,6 +24,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
 - **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Chess.com and ArenaNet (Guild Wars 2). Each has its own privacy policy. A RomM, GameVault or Questarr server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
+- **Wikidata** (by the Wikimedia Foundation), only if you turn it on, to look for games IGDB has no match for: their titles and Steam app ids.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
 
 ### Images
