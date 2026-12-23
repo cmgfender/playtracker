@@ -14,6 +14,7 @@ const cleanToken = (v) => String(v ?? '').trim().replace(/^Bearer\s+/i, '');
 export const drop = {
   id: 'drop',
   label: 'Drop',
+  group: 'server',
   fields: [
     { key: 'url', label: 'Your Drop address', type: 'text', required: true, placeholder: 'http://192.168.1.20:3000', help: 'The address you open Drop at.' },
     { key: 'token', label: 'API token', type: 'password', required: true, help: 'In Drop, open your account settings and make an API token that can read your account (read) and your collections (collections:read).' },

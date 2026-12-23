@@ -150,3 +150,15 @@ test('Sync all explains a Keychain wait and only confirms accounts actually chec
     for (const note of notices) assert.match(note, /Keychain/);
   }
 });
+
+test('a service that failed is explained in words, with what it said for itself', () => {
+  const say = view()([]).syncMessage;
+  assert.match(say('Network error talking to 192.168.1.9:8080: ECONNREFUSED'), /^Couldn’t reach 192\.168\.1\.9:8080\. Check the address/);
+  assert.match(say('Request to nas timed out after 20s'), /^Couldn’t reach nas\./);
+  assert.match(say('Network error talking to lichess.org: ENOTFOUND'), /Check your internet connection/);
+  assert.equal(say('xbl.io responded 503: Maintenance until 5 PM'), 'xbl.io is having trouble (it answered 503). Try again later. It said: Maintenance until 5 PM');
+  assert.equal(say('api.chess.com responded 500: {}'), 'api.chess.com is having trouble (it answered 500). Try again later.');
+  assert.match(say('lichess.org returned invalid JSON: login'), /sent a web page/);
+  assert.match(say('lichess.org responded 401 (check credentials / privacy settings): no'), /refused to answer.*It said: no$/);
+  assert.equal(say('xbl.io responded 429 (rate limited)'), 'xbl.io responded 429 (rate limited)');
+});

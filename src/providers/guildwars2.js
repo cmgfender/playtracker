@@ -17,6 +17,7 @@ const keyOf = (c) => `${c.name}|${c.created ?? ''}`;
 export const guildwars2 = {
   id: 'guildwars2',
   label: 'Guild Wars 2',
+  group: 'game',
   fields: [
     { key: 'api_key', label: 'API key', type: 'password', required: true,
       steps: [

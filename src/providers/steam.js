@@ -58,6 +58,7 @@ function schemaAchievements(r) {
 export const steam = {
   id: 'steam',
   label: 'Steam',
+  group: 'store',
   fields: [
     { key: 'api_key', label: 'Steam Web API key', type: 'password', required: true,
       steps: [

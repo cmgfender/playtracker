@@ -181,7 +181,7 @@ for (const order of ['file first', 'account first']) {
 test('its console is where the game was played', () => {
   assert.deepEqual(copyConsoles('retroachievements', { device: 'SNES' }).keys, ['snes']);
   assert.equal(copyConsoles('retroachievements', { device: 'Arcade' }).place, 'arcade');
-  assert.equal(copyConsoles('retroachievements', { device: 'Atari Lynx' }).place, 'retroachievements');
+  assert.equal(copyConsoles('retroachievements', { device: 'Zorblax 9' }).place, 'retroachievements');
 });
 
 test('achievements: the earlier unlock, the share of players, no gamerscore', async () => {

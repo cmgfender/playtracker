@@ -43,8 +43,10 @@ const histOf = (e) => { try { return JSON.parse(e?.hist || '{}') || {}; } catch 
 export const romm = {
   id: 'romm',
   label: 'RomM',
+  group: 'server',
+  exact: true, // every session comes with its own start and end
   fields: [
-    { key: 'url', label: 'Your RomM address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The address you open RomM at, as this app can reach it.' },
+    { key: 'url', label: 'Your RomM address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The address you open RomM at.' },
     { key: 'token', label: 'Client API token', type: 'password', required: true, placeholder: 'rmm_…',
       steps: [
         'In RomM, open the menu and choose Client API Tokens.',
@@ -97,7 +99,7 @@ export const romm = {
       if (err.status === 401) throw new ProviderError('RomM turned down the token. Create a new one in RomM and paste it here.', { status: 401, auth: true, field: 'token' });
       if (err.status === 403) throw new ProviderError('The RomM token is not allowed to read your play. Create one with me.read, roms.read, roms.user.read and devices.read.', { status: 403, auth: true, field: 'token' });
       if (err.status >= 300 && err.status < 400) throw new ProviderError(`${base} sends visitors to another address. Use that one instead (https instead of http, for example).`, { status: err.status, field: 'url' });
-      if (/invalid JSON/.test(err.message)) throw new ProviderError(`${base} answered, but not as RomM does. Check the address.`, { status: err.status, field: 'url' });
+      if (/invalid JSON/.test(err.message) || (err.status === 404 && path === '/users/me')) throw new ProviderError(`${base} answered, but not as RomM does. Check the address.`, { status: err.status, field: 'url' });
       throw err;
     }
   },

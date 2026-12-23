@@ -16,8 +16,10 @@ const cover = (v) => (/^https:\/\/[^\s"'<>]+$/.test(String(v ?? '')) ? v : null)
 export const questarr = {
   id: 'questarr',
   label: 'Questarr',
+  group: 'server',
+  exact: true, // every session comes with its own start and end
   fields: [
-    { key: 'url', label: 'Your Questarr address', type: 'text', required: true, placeholder: 'http://192.168.1.20:5000', help: 'The address you open Questarr at, as this app can reach it.' },
+    { key: 'url', label: 'Your Questarr address', type: 'text', required: true, placeholder: 'http://192.168.1.20:5000', help: 'The address you open Questarr at.' },
     { key: 'username', label: 'Questarr username', type: 'text', required: true },
     { key: 'password', label: 'Questarr password', type: 'password', required: true, help: 'Questarr’s API keys cannot read play sessions, so your sign-in is needed.' },
   ],

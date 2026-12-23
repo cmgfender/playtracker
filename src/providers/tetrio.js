@@ -14,6 +14,7 @@ const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFin
 export const tetrio = {
   id: 'tetrio',
   label: 'TETR.IO',
+  group: 'game',
   fields: [
     { key: 'username', label: 'Your TETR.IO username', type: 'text', required: true, placeholder: 'yourname', help: 'The name on your TETRA CHANNEL page. Its link works too. No password or key is needed.' },
   ],

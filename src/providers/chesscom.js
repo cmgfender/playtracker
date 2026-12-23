@@ -32,6 +32,8 @@ export function liveGame(g) {
 export const chesscom = {
   id: 'chesscom',
   label: 'Chess.com',
+  group: 'game',
+  exact: true, // every session comes with its own start and end
   fields: [
     { key: 'username', label: 'Your Chess.com username', type: 'text', required: true, placeholder: 'yourname', help: 'The name on your profile page. Its link works too. No password or key is needed.' },
   ],

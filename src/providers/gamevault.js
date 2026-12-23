@@ -15,8 +15,9 @@ const cover = (v) => (/^https:\/\/[^\s"'<>]+$/.test(String(v ?? '')) ? String(v)
 export const gamevault = {
   id: 'gamevault',
   label: 'GameVault',
+  group: 'server',
   fields: [
-    { key: 'url', label: 'Your GameVault address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The server address the GameVault app uses, as this app can reach it.' },
+    { key: 'url', label: 'Your GameVault address', type: 'text', required: true, placeholder: 'http://192.168.1.20:8080', help: 'The server address the GameVault app uses.' },
     { key: 'username', label: 'GameVault username', type: 'text', required: true, placeholder: 'yourname' },
     { key: 'password', label: 'GameVault password', type: 'password', required: true, help: 'Vestigo signs in for each check and signs out again. It only reads.' },
   ],
