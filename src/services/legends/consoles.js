@@ -25,7 +25,7 @@ export const keyGeneration = (key) => (key == null ? null : KEY_GEN.get(key) ?? 
 export const isConsole = (key) => KEY_GEN.has(key);
 
 /** Where play is on no console: a computer, a phone (the place is the copy's own platform). */
-const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio']);
+const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio', 'onlinego']);
 /** Where the copy says nothing of the console: the game's other copies and IGDB decide. */
 const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'gamescrobbler', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
 

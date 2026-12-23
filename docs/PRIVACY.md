@@ -24,7 +24,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 
 - **GitHub**, only when you choose **Check for updates** in System. Your server requests the public release notes. GitHub sees the server’s IP address. Vestigo sends no library data, account details or installed version.
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
-- **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Chess.com, GameScrobbler, TETR.IO and ArenaNet (Guild Wars 2). Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous or Questarr server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name.
+- **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Chess.com, GameScrobbler, TETR.IO, Online-Go.com and ArenaNet (Guild Wars 2). Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous or Questarr server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Wikidata** (by the Wikimedia Foundation), only if you turn it on, to look for games IGDB has no match for: their titles and Steam app ids.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).

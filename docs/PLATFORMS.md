@@ -243,6 +243,19 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 Vestigo is not affiliated with Chess.com.
 
+## Online-Go
+
+**Calls per sync:** 2 or more. `GET https://online-go.com/api/v1/players/?username={name}`, then `GET /players/{id}/games/`, 50 finished games a page, oldest first. No key.
+
+- **Sessions, not totals:** each live game has a start and an end. Games within 5 minutes of each other are one sitting, written once.
+- **The first sync** reads up to 40 pages (10 on the iPhone), and the next ones go on from there. After that only the newest pages are read.
+- **Left out:** correspondence games, game files (SGF) added to a library, and games said to have lasted over 12 hours.
+
+**Limitations:**
+- Puzzles, reviews, demo boards and watching games are not in what it lists.
+
+Vestigo is not affiliated with Online-Go.com.
+
 ## ActivityWatch (your own PC)
 
 **Calls per sync:** `GET /api/0/buckets/`, the latest event of each window watcher, and `POST /api/0/query/` for the windows of the programs you named, a year at a time.

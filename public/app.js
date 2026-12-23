@@ -103,6 +103,7 @@ export const PLATFORMS = {
   tetrio: { label: 'TETR.IO', color: 'var(--tetrio)', short: 'T' },
   drop: { label: 'Drop', color: 'var(--drop)', short: 'D' },
   gaseous: { label: 'Gaseous', color: 'var(--gaseous)', short: 'Ga' },
+  onlinego: { label: 'Online-Go', color: 'var(--onlinego)', short: 'G' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -2357,7 +2358,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
