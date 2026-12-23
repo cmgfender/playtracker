@@ -1,0 +1,492 @@
+// =====================================================================
+// Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
+// Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
+// Grouvee, Gamery and HowLongToBeat. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
+// total, time only grows, and importing a newer copy of the file adds only what is new.
+//
+// A front end lists every ROM and every game you own. Only games with something to say come in
+// (play, a status, a favourite); the rest are counted in `left_out`.
+// =====================================================================
+import { HttpError } from '../util.js';
+import { parseCsv, numberOf, readDuration, MAX_IMPORT_ROWS } from './importer.js';
+import { normalizeTitle } from './titles.js';
+import { playedOn, PLAYED_ON } from './playedon.js';
+
+const MAX_FILES = 20_000;
+const MAX_TEXT = 64 * 1024 * 1024;
+const minutes = (seconds) => Math.round(Math.max(0, Number(seconds) || 0) / 60);
+const lower = (v) => String(v ?? '').trim().toLowerCase();
+const yes = (v) => ['true', '1', 'yes'].includes(lower(v));
+
+// ---------- names ----------
+
+/** The name of a game from its ROM's file name: "Legend of Zelda, The (USA) (Rev 1) [!]" is "The Legend of Zelda". */
+export function romTitle(name) {
+  const bare = String(name).replace(/\s*[([][^()[\]]*[)\]]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = bare || String(name).trim();
+  const m = /^(.+?), (The|A|An)( - .+|: .+)?$/i.exec(s);
+  return m ? `${m[2]} ${m[1]}${m[3] || ''}` : s;
+}
+
+// the system a RetroArch core plays, for the cores that play one (a core that plays several says
+// nothing about which: Dolphin is GameCube and Wii)
+const CORES = [
+  [/^(snes9x|bsnes|mesen-s|beetle (super|snes))/, 'snes'], [/^(nestopia|fceumm|mesen$|quicknes)/, 'nes'],
+  [/^(mupen64|parallel n64)/, 'n64'], [/^(mgba|vba|gpsp|beetle gba|meteor)/, 'gba'], [/^(gambatte|sameboy|gearboy|tgb dual)/, 'gb'],
+  [/^(desmume|melonds|noods)/, 'nds'], [/^(citra|azahar|panda3ds)/, '3ds'], [/^(pcsx rearmed|pcsx-rearmed|pcsx_rearmed|beetle psx|swanstation|duckstation)/, 'ps1'],
+  [/^(lrps2|pcsx2|play!)/, 'ps2'], [/^ppsspp/, 'psp'], [/^(beetle saturn|kronos|yabause|yabasanshiro)/, 'saturn'], [/^flycast/, 'dreamcast'],
+  [/^(picodrive|blastem)/, 'genesis'], [/^stella/, 'atari2600'], [/^(mame|fbneo|finalburn|fb alpha|final burn)/, 'arcade'],
+];
+const coreSystem = (core) => CORES.find(([re]) => re.test(lower(core)))?.[1] || 'retroarch';
+
+// a front end's folder for a system, where it is not already a name Vestigo reads
+const FOLDERS = { gc: 'gamecube', megadrive: 'genesis', 'genesis-wide': 'genesis', psx: 'ps1', famicom: 'nes', sfc: 'snes', mastersystem: 'sms', gamegear: 'Game Gear',
+  pcengine: 'PC Engine', pcenginecd: 'PC Engine CD', tg16: 'TurboGrafx-16', neogeo: 'Neo Geo', neogeocd: 'Neo Geo CD', ngp: 'Neo Geo Pocket', ngpc: 'Neo Geo Pocket Color',
+  mame: 'arcade', fbneo: 'arcade', fba: 'arcade', cps1: 'arcade', cps2: 'arcade', cps3: 'arcade', naomi: 'arcade', atomiswave: 'arcade', n3ds: '3ds', psvita: 'vita', sega32x: 'Sega 32X',
+  segacd: 'Sega CD', megacd: 'Sega CD', dos: 'pc', windows: 'pc', ports: 'pc', steam: 'steam', atari7800: 'Atari 7800', atari5200: 'Atari 5200', lynx: 'Atari Lynx', jaguar: 'Atari Jaguar',
+  wswan: 'WonderSwan', wswanc: 'WonderSwan Color', virtualboy: 'Virtual Boy', msx1: 'MSX', msx2: 'MSX2', c64: 'Commodore 64', amiga500: 'Amiga', amiga1200: 'Amiga', scummvm: 'pc' };
+
+/** A platform as a row's: one Vestigo knows by its key, a store by its own, anything else as written. */
+export function platformKey(name) {
+  const s = lower(name);
+  if (!s) return '';
+  const store = [[/^steam\b/, 'steam'], [/^gog\b/, 'gog'], [/^epic\b/, 'epic'], [/^(ea app|ea play|ea|origin)$/, 'ea'], [/^(ubisoft|uplay)/, 'ubisoft'],
+    [/^(battle\.?net|blizzard)/, 'battlenet'], [/^amazon/, 'amazon'], [/^itch/, 'itch'], [/^(xbox|xbox live|microsoft store|xbox game pass)$/, 'xbox'],
+    [/^(playstation|playstation network|psn)$/, 'psn'], [/^nintendo$/, 'nintendo']].find(([re]) => re.test(s));
+  if (store) return store[1];
+  // "Nintendo Super Nintendo Entertainment System", "Sony Playstation 2", "PC (Windows)": the maker's name in front
+  for (const t of [s, s.replace(/\(.*\)/g, '').trim(), s.replace(/^(sony|microsoft|nintendo|sega|atari)\s+/, '')]) {
+    const key = playedOn(t).platform;
+    if (key !== 'other' && PLAYED_ON[key]) return key;
+  }
+  return String(name).trim().slice(0, 32);
+}
+
+// ---------- reading the files ----------
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unescapeXml = (s) => s.replace(/&(#x?[0-9a-f]+|\w+);/gi, (all, e) => {
+  if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? all;
+  const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+  return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : '';
+});
+/** Every <tag> element of a flat XML list as { child: text }, keys in lower case. Nothing in the file is expanded or fetched. */
+export function xmlItems(text, tag) {
+  const out = [];
+  const close = `</${tag}>`;
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf(`<${tag}`, at);
+    if (start < 0) break;
+    const open = start + tag.length + 1;
+    if (!/[\s>]/.test(text[open] || '')) { at = open; continue; } // <gameList>, <GameController>
+    const end = text.indexOf(close, open);
+    if (end < 0) throw new HttpError(400, 'This XML file is cut short. Copy it again, then import it.');
+    const item = {};
+    const body = text.slice(open, end);
+    // where each name is closed last: a tag that is never closed is passed over without a search, so
+    // a damaged file with thousands of them takes no longer than a good one
+    const closed = new Map();
+    for (const m of body.matchAll(/<\/([\w:-]+)>/g)) closed.set(m[1], m.index);
+    let p = body.indexOf('>') + 1;
+    while (p > 0) {
+      const a = body.indexOf('<', p);
+      if (a < 0) break;
+      const b = body.indexOf('>', a);
+      if (b < 0) break;
+      const name = /^[\w:-]+/.exec(body.slice(a + 1, Math.min(b, a + 80)))?.[0];
+      p = b + 1;
+      if (!name || body[b - 1] === '/' || !(closed.get(name) >= p)) continue; // a comment, an empty element, one never closed
+      const stop = body.indexOf(`</${name}>`, p);
+      item[name.toLowerCase()] ??= unescapeXml(body.slice(p, stop).replace(/^\s*<!\[CDATA\[([\s\S]*)\]\]>\s*$/, '$1')).trim();
+      p = stop + name.length + 3;
+    }
+    out.push(item);
+    if (out.length > 500_000) throw new HttpError(400, 'This file lists too many games to import at once.');
+    at = end + close.length;
+  }
+  return out;
+}
+
+const parts = (name) => String(name).replace(/\\/g, '/').split('/').filter(Boolean);
+const readJson = (f) => { try { return JSON.parse(f.text.replace(/^\uFEFF/, '')); } catch { return null; } };
+/** 20240115T203000, the way EmulationStation writes a moment (local time). */
+const esTime = (v) => {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)$/.exec(String(v || '').trim());
+  return m && Number(m[1]) > 1971 ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` : undefined;
+};
+
+/**
+ * Dates as a PC writes them ("3/4/2024 8:15 PM", "31.12.2023"), read for the whole file: one day
+ * over 12 says which side the day is on. When none does, a slash date is left out, never guessed.
+ */
+export function dateReader(values) {
+  const re = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})/;
+  let day = null;
+  for (const v of values) {
+    const m = re.exec(String(v || '').trim());
+    if (!m) continue;
+    if (m[2] === '.' || Number(m[1]) > 12) { day = 1; break; }
+    if (Number(m[3]) > 12) { day = 3; break; }
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  return (v) => {
+    const s = String(v || '').trim();
+    const m = re.exec(s);
+    if (!m) return /^\d{4}-\d\d-\d\d/.test(s) ? s : undefined;
+    return day ? `${m[4]}-${pad(day === 1 ? m[3] : m[1])}-${pad(day === 1 ? m[1] : m[3])}` : undefined;
+  };
+}
+
+/** One row a game and platform: two discs, two regions or two cores of one game are one copy, their time together. */
+function together(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    // ("Pokémon" and "Pokemon" are one game to the importer too, which would keep only the longer time)
+    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}`;
+    const had = by.get(k);
+    if (!had) { by.set(k, { ...r }); continue; }
+    if (had.playtime_minutes != null || r.playtime_minutes != null) had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
+    had.play_count = (had.play_count || 0) + (r.play_count || 0) || undefined;
+    if (r.last_played && (!had.last_played || r.last_played > had.last_played)) had.last_played = r.last_played;
+    if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
+    had.favorite ||= r.favorite;
+    had.status ||= r.status;
+  }
+  return [...by.values()];
+}
+const worth = (r) => r.playtime_minutes > 0 || r.play_count > 0 || !!r.last_played || !!r.status || !!r.favorite;
+
+// ---------- one reader an app ----------
+
+function retroarch(files) {
+  // logs/<core>/<game>.lrtl for each core; logs/<game>.lrtl adds the cores up (off unless turned on)
+  const games = new Map(); let unread = 0; let brief = 0;
+  for (const f of files) {
+    const j = readJson(f);
+    const t = /^(\d+):([0-5]?\d):([0-5]?\d)$/.exec(String(j?.runtime || '').trim());
+    if (!t) { unread++; continue; }
+    const path = parts(f.name);
+    const file = path.at(-1).replace(/\.lrtl$/i, '');
+    const dir = path.at(-2);
+    const core = dir && !/^(logs|runtime|playlists)$/i.test(dir) ? dir : null;
+    const seconds = Number(t[1]) * 3600 + Number(t[2]) * 60 + Number(t[3]);
+    const last = /^[12]\d{3}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(String(j.last_played || '')) ? j.last_played.replace(' ', 'T') : undefined;
+    const g = games.get(file) || { cores: [], all: null };
+    const row = { seconds, last, count: Number(j.play_count) || 0, core };
+    if (core) g.cores.push(row); else g.all = row;
+    games.set(file, g);
+  }
+  const rows = [];
+  for (const [file, g] of games) {
+    const sum = g.cores.reduce((a, x) => a + x.seconds, 0);
+    const main = [...g.cores].sort((a, b) => b.seconds - a.seconds)[0];
+    const use = g.all && g.all.seconds >= sum ? [{ ...g.all, core: main?.core }] : g.cores;
+    for (const x of use) {
+      if (x.seconds < 60) { brief++; continue; } // opened and closed again
+      rows.push({ title: romTitle(file), platform: coreSystem(x.core), playtime_minutes: minutes(x.seconds), last_played: x.last, play_count: x.count || undefined });
+    }
+  }
+  return { rows, left_out: brief, unread,
+    notes: rows.some((r) => r.platform === 'arcade') ? ['Arcade games are listed by their file name, such as mslug. You can rename them after importing.'] : [] };
+}
+
+function gamelists(files) {
+  const rows = []; let left = 0; let nameless = false;
+  for (const f of files) {
+    const path = parts(f.name);
+    const folder = lower(path.at(-2));
+    const named = folder && !/^(gamelists|roms|\.emulationstation|es-de|userdata)$/.test(folder);
+    if (!named) nameless = true;
+    const platform = named ? FOLDERS[folder] || platformKey(folder) : 'import';
+    for (const g of xmlItems(f.text, 'game')) {
+      const file = parts(g.path || '').at(-1)?.replace(/\.[a-z0-9]{1,5}$/i, '');
+      const row = {
+        title: romTitle(g.name || file || ''), platform,
+        // Batocera and its relatives write gametime, ES-DE playtime: both seconds
+        playtime_minutes: minutes(g.gametime || g.playtime), play_count: Number(g.playcount) || undefined, last_played: esTime(g.lastplayed),
+        favorite: yes(g.favorite) || undefined, status: yes(g.completed) ? 'beaten' : undefined,
+      };
+      // (rating is what a scraper found, not yours: it stays out)
+      if (row.title && worth(row)) rows.push(row); else left++;
+    }
+  }
+  return { rows, left_out: left, notes: nameless ? ['Choose the whole roms or gamelists folder to include which console each game is on.'] : [] };
+}
+
+function launchbox(files) {
+  const rows = []; let left = 0;
+  for (const f of files) for (const g of xmlItems(f.text, 'Game')) {
+    const source = platformKey(g.source);
+    const pc = platformKey(g.platform) === 'pc';
+    const stars = Number(g.starratingfloat || g.starrating) || 0;
+    const row = {
+      title: g.title || '', platform: pc && ['steam', 'gog', 'epic', 'ea', 'ubisoft', 'battlenet', 'amazon', 'itch', 'xbox'].includes(source) ? source : platformKey(g.platform) || 'import',
+      playtime_minutes: minutes(g.playtime), play_count: Number(g.playcount) || undefined, last_played: g.lastplayeddate || undefined, date_added: g.dateadded || undefined,
+      favorite: yes(g.favorite) || undefined, status: yes(g.completed) ? 'beaten' : undefined, rating: stars > 0 && stars <= 5 ? stars * 2 : undefined,
+    };
+    if (row.title && worth(row)) rows.push(row); else left++;
+  }
+  return { rows, left_out: left };
+}
+
+function heroic(files) {
+  const names = new Map(); let times = null;
+  const STORE = { legendary: 'epic', gog: 'gog', nile: 'amazon', sideload: 'pc' };
+  for (const f of files) {
+    const j = readJson(f);
+    if (!j || typeof j !== 'object') continue;
+    const file = lower(parts(f.name).at(-1));
+    if (file === 'timestamp.json') { times = j; continue; }
+    const list = [j, ...Object.values(j)].filter(Array.isArray).flat();
+    for (const g of list) {
+      if (!g || typeof g !== 'object' || !g.app_name || typeof g.title !== 'string') continue;
+      const store = STORE[g.runner] || STORE[Object.keys(STORE).find((k) => file.startsWith(k))] || 'pc';
+      names.set(String(g.app_name), { title: g.title, platform: store });
+    }
+  }
+  if (!times) throw new HttpError(400, 'Heroic keeps play time in store/timestamp.json. Choose the whole heroic folder so it is included.');
+  const rows = []; let unnamed = 0;
+  for (const [id, t] of Object.entries(times)) {
+    if (!t || typeof t !== 'object' || !(t.totalPlayed > 0 || t.lastPlayed)) continue;
+    const g = names.get(id);
+    if (!g) { unnamed++; continue; }
+    rows.push({ ...g, playtime_minutes: Math.round(Number(t.totalPlayed) || 0), first_played: t.firstPlayed, last_played: t.lastPlayed });
+  }
+  if (!rows.length && unnamed) throw new HttpError(400, 'Heroic keeps the names of your games in its store_cache folder. Choose the whole heroic folder so it is included.');
+  return { rows, left_out: 0, notes: unnamed ? [`${unnamed} played game${unnamed === 1 ? ' is' : 's are'} no longer in Heroic’s library, so ${unnamed === 1 ? 'its name is' : 'their names are'} unknown and ${unnamed === 1 ? 'it was' : 'they were'} left out.`] : [] };
+}
+
+const PLAYNITE_STATUS = { playing: 'playing', beaten: 'beaten', completed: 'completed', abandoned: 'dropped', 'on hold': 'paused', 'plan to play': 'backlog' };
+function playnite(csv) {
+  const rows = []; let left = 0;
+  const date = dateReader(csv.flatMap((r) => [r.last_played, r.added]));
+  for (const g of csv) {
+    const time = String(g.time_played || g.playtime || '').trim();
+    // Playnite counts in seconds ("72,000" and "7200.5" too); a time written out ("12h 30m", "4:05") is read as it says
+    const seconds = numberOf(time);
+    const played = seconds >= 0 ? minutes(seconds) : readDuration(time);
+    // the store, unless the game is on a console (an emulated game has no store worth naming)
+    const on = String(g.platforms || g.platform || '').split(/[,;|]/)[0];
+    const system = platformKey(on);
+    const store = platformKey(String(g.sources || g.source || '').split(/[,;|]/)[0]);
+    const row = {
+      title: g.name || '', platform: (store && (!system || ['pc', 'mac'].includes(system)) ? store : system || store) || 'pc',
+      // (one that can't be read goes on as it is, for the importer to name)
+      ...(played != null || !time ? { playtime_minutes: played ?? 0 } : { playtime: time }),
+      last_played: date(g.last_played), date_added: date(g.added), status: PLAYNITE_STATUS[lower(g.completion_status)],
+      favorite: yes(g.favorite) || undefined, hidden: yes(g.hidden) || undefined, play_count: Number(g.play_count) || undefined,
+      rating: Number(g.user_score) > 0 && Number(g.user_score) <= 100 ? Number(g.user_score) / 10 : undefined,
+    };
+    if (row.title && (worth(row) || row.playtime)) rows.push(row); else left++;
+  }
+  return { rows, left_out: left };
+}
+
+function gogGalaxy(csv) {
+  const rows = []; let left = 0;
+  for (const g of csv) {
+    const list = String(g.platformlist || '').replace(/^\[|\]$/g, '').split(/[\t,;]/).map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
+    const stars = Number(g.myrating) || 0;
+    const row = {
+      // the time is all the stores' together: with several, the row stands for the whole game
+      title: g.title || '', platform: list.length === 1 ? platformKey(list[0]) : 'import',
+      playtime_minutes: Math.round(Number(g.gamemins) || 0), last_played: g.lastplayed || undefined,
+      hidden: yes(g.ishidden) || undefined, rating: stars > 0 && stars <= 5 ? stars * 2 : undefined,
+    };
+    if (row.title && worth(row)) rows.push(row); else left++;
+  }
+  return { rows, left_out: left };
+}
+
+function grouvee(csv) {
+  const json = (v) => { try { return JSON.parse(v); } catch { return null; } };
+  const rows = [];
+  for (const g of csv) {
+    const shelves = Object.keys(json(g.shelves) || {}).map(lower);
+    const on = Object.keys(json(g.platforms) || {});
+    const plays = [json(g.dates)].flat().filter((x) => x && typeof x === 'object');
+    const day = (v) => (/^\d{4}-\d\d-\d\d/.test(String(v || '')) ? String(v).slice(0, 10) : undefined);
+    const started = plays.map((p) => day(p.date_started)).filter(Boolean).sort();
+    const finished = plays.map((p) => day(p.date_finished)).filter(Boolean).sort();
+    const full = plays.some((p) => /100|completionist/i.test(String(p.level_of_completion || '')));
+    const status = shelves.includes('playing') ? 'playing' : finished.length ? (full ? 'completed' : 'beaten')
+      : shelves.includes('backlog') ? 'backlog' : shelves.some((s) => /^wish ?list$/.test(s)) ? 'wishlist' : undefined;
+    rows.push({
+      title: g.name || '', platform: on.length === 1 ? platformKey(on[0]) : 'import', status,
+      playtime_minutes: minutes(plays.reduce((a, p) => a + (Number(p.seconds_played) || 0), 0)),
+      rating: Number(g.rating) > 0 && Number(g.rating) <= 5 ? Number(g.rating) * 2 : undefined, notes: g.review || undefined,
+      first_played: started[0], started_on: started[0], last_played: finished.at(-1), ...(finished.length ? { [full ? 'completed_on' : 'beaten_on']: finished.at(-1) } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out: 0 };
+}
+
+/** "34:28:00" or Python's "2 days, 3:04:05" as minutes; "--" and anything else is no time. */
+const clockTime = (v) => {
+  const m = /^(?:(\d+) days?, )?(\d+):([0-5]?\d):([0-5]?\d)(?:\.\d+)?$/.exec(String(v ?? '').trim());
+  return m ? minutes(Number(m[1] || 0) * 86_400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4])) : 0;
+};
+/** Unix seconds as a moment; 0 is never. */
+const unixTime = (v) => (Number(v) > 0 && Number(v) < 1e11 ? new Date(Number(v) * 1000).toISOString() : undefined);
+
+function lutris(list) {
+  // lutris -lj: play time as H:MM:SS, the last play in local time, null (once 0:00:00 and 1970) for never
+  const rows = []; let left = 0;
+  for (const g of list) {
+    const last = /^(\d{4})-\d\d-\d\d \d\d:\d\d:\d\d/.exec(String(g?.lastplayed || ''));
+    const on = lower(g?.runner) === 'steam' ? 'steam' : platformKey(g?.platform);
+    const row = {
+      title: typeof g?.name === 'string' ? g.name.trim() : '', platform: !on || /^(linux|macos|web|flatpak|ms-dos|browser)$/i.test(on) ? 'pc' : on,
+      playtime_minutes: clockTime(g?.playtime), last_played: last && Number(last[1]) > 1971 ? last[0].replace(' ', 'T') : undefined, hidden: g?.hidden === true || undefined,
+    };
+    if (row.title && worth(row)) rows.push(row); else left++;
+  }
+  return { rows, left_out: left };
+}
+
+function switchLog(users) {
+  // one console, several people: only the one who played most comes in, never a family's hours as one
+  const people = users.map((u) => {
+    const titles = Array.isArray(u?.titles) ? u.titles : [];
+    return { name: String(u?.name || 'one user').slice(0, 40), titles, seconds: titles.reduce((a, t) => a + (Number(t?.summary?.playtime) || 0), 0) };
+  }).sort((a, b) => b.seconds - a.seconds);
+  const me = people[0];
+  const others = people.slice(1).filter((p) => p.seconds > 0);
+  const rows = []; let left = 0;
+  for (const t of me?.titles || []) {
+    const s = t?.summary || {};
+    const row = { title: typeof t?.name === 'string' ? t.name.trim() : '', platform: 'switch', playtime_minutes: minutes(s.playtime), play_count: Number(s.launches) || undefined,
+      first_played: unixTime(s.firstPlayed), last_played: unixTime(s.lastPlayed) };
+    if (row.title && worth(row)) rows.push(row); else left++;
+  }
+  return { rows, left_out: left, notes: others.length ? [`Only ${me.name}’s games are included, the most played on this Switch. ${others.map((p) => p.name).join(', ')} ${others.length === 1 ? 'was' : 'were'} left out.`] : [] };
+}
+
+function cemu(files) {
+  const rows = []; let left = 0;
+  for (const f of files) {
+    const cache = /<GameCache>([\s\S]*?)<\/GameCache>/.exec(f.text)?.[1] || '';
+    for (const g of xmlItems(cache, 'Entry')) {
+      const row = { title: (g.custom_name || g.name || '').replace(/\s+/g, ' '), platform: 'wiiu', playtime_minutes: minutes(g.time_played), last_played: unixTime(g.last_played), favorite: yes(g.favorite) || undefined };
+      if (row.title && worth(row)) rows.push(row); else left++;
+    }
+  }
+  return { rows, left_out: left };
+}
+
+function minecraft(files) {
+  // an instance is a copy of Minecraft with its own mods: their time together is the game's
+  const rows = [];
+  for (const f of files) {
+    const value = (k) => Number(new RegExp(`^${k}=(\\d+)\\s*$`, 'm').exec(f.text)?.[1]) || 0;
+    const row = { title: 'Minecraft: Java Edition', platform: 'pc', playtime_minutes: value('totalTimePlayed') / 60, last_played: unixTime(value('lastLaunchTime') / 1000) };
+    if (row.playtime_minutes > 0) rows.push(row);
+  }
+  const [all] = together(rows);
+  return { rows: all ? [{ ...all, playtime_minutes: Math.round(all.playtime_minutes) }] : [], left_out: 0,
+    notes: rows.length > 1 ? [`${rows.length} Minecraft instances were added up as one game.`] : [] };
+}
+
+/** HowLongToBeat names two columns Completed, a tick and then a date: the second gets a name of its own. */
+export function appHeader(text) {
+  const s = String(text).replace(/^\uFEFF/, '');
+  const end = s.search(/[\r\n]/);
+  const head = end < 0 ? s : s.slice(0, end);
+  if (!/\bmain story\b/i.test(head) || !/\bcompletionist\b/i.test(head)) return text;
+  let seen = 0;
+  return head.replace(/(^|[,;\t])("?)completed\2(?=[,;\t]|$)/gi, (all, sep, q) => (++seen === 2 ? `${sep}${q}Completed Date${q}` : all)) + s.slice(head.length);
+}
+function howLongToBeat(csv) {
+  const rows = [];
+  for (const g of csv) {
+    const system = { playstation: 'ps1', xbox: 'xbox_og' }[lower(g.platform)] || platformKey(g.platform); // (the consoles, not the stores)
+    const store = platformKey(g.storefront);
+    const full = clockTime(g.completionist);
+    const ticked = (k) => !!g[k] && !/^(-+|no|false|0)$/i.test(g[k]);
+    const day = /^\d{4}-\d\d-\d\d$/.test(g.completed_date || '') ? g.completed_date : undefined;
+    const done = ticked('completed') || !!day;
+    const review = Number(g.review) || 0;
+    rows.push({
+      title: g.title || '', platform: (!system || system === 'pc') && ['steam', 'gog', 'epic', 'ea', 'ubisoft', 'battlenet', 'amazon', 'itch'].includes(store) ? store : system || 'import',
+      // Progress is the time so far; a finished game can carry only the time it took
+      playtime_minutes: Math.max(clockTime(g.progress), clockTime(g.main_story), clockTime(g.main_extras), full),
+      status: ticked('playing') ? 'playing' : done ? (full ? 'completed' : 'beaten') : ticked('retired') ? 'dropped' : ticked('stalled') ? 'paused' : ticked('backlog') ? 'backlog' : undefined,
+      rating: review > 0 && review <= 100 ? review / 10 : undefined, notes: [g.general_notes, g.review_notes].filter(Boolean).join('\n\n') || undefined,
+      ...(day ? { [full ? 'completed_on' : 'beaten_on']: day } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out: 0 };
+}
+
+function gamery(csv) {
+  // progress runs to 100, never hours: a finish without a date still counts, and a start is playing
+  const rows = csv.map((g) => {
+    const story = Number(g.story_progress_1_100) || 0; const all = Number(g.overall_progress_1_100) || 0; const stars = Number(g.user_rating_1_5) || 0;
+    const day = /^\d{4}-\d\d-\d\d/.exec(g.completed_date || '')?.[0];
+    const systems = String(g.library_platforms || '').split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
+    return {
+      title: g.name || '', platform: systems.length === 1 ? platformKey(systems[0]) : 'import',
+      status: all >= 100 ? 'completed' : story >= 100 || day ? 'beaten' : story > 0 || all > 0 ? 'playing' : undefined,
+      rating: stars > 0 && stars <= 5 ? stars * 2 : undefined, notes: g.user_review || undefined, date_added: /^\d{4}-\d\d-\d\d/.test(g.added_date || '') ? g.added_date : undefined,
+      ...(day ? { [all >= 100 ? 'completed_on' : 'beaten_on']: day } : {}),
+    };
+  });
+  return { rows: rows.filter((r) => r.title), left_out: 0 };
+}
+
+// ---------- which app a file is from ----------
+
+const has = (row, ...keys) => keys.every((k) => k in row);
+/** Rows of a CSV another app wrote, or null when it is an ordinary spreadsheet. */
+export function appCsv(csv) {
+  const r = csv?.[0];
+  if (!r) return null;
+  if (has(r, 'title') && (has(r, 'gamemins') || has(r, 'platformlist'))) return finish('GOG Galaxy', gogGalaxy(csv));
+  if (has(r, 'name', 'shelves') && (has(r, 'giantbomb_id') || has(r, 'dates'))) return finish('Grouvee', grouvee(csv));
+  if (has(r, 'name', 'igdb_id', 'library_platforms', 'overall_progress_1_100')) return finish('Gamery', gamery(csv));
+  if (has(r, 'title', 'platform', 'main_story', 'completionist', 'progress')) return finish('HowLongToBeat', howLongToBeat(csv));
+  if (has(r, 'name') && (has(r, 'completion_status') || has(r, 'sources')) && (has(r, 'time_played') || has(r, 'playtime') || has(r, 'last_played'))) return finish('Playnite', playnite(csv));
+  return null;
+}
+/** JSON another app wrote (lutris -lj, NX Activity Log's export), or null. */
+export function appJson(j) {
+  const g = Array.isArray(j) ? j[0] : null;
+  if (g && typeof g === 'object' && has(g, 'name', 'slug', 'runner', 'playtime', 'lastplayed')) return finish('Lutris', lutris(j));
+  if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
+  return null;
+}
+function finish(source_app, out) {
+  // (a name with nothing to see in it, only spaces or control characters, is no game's)
+  const read = out.rows.filter((r) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(r.title));
+  const rows = together(read);
+  if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This library has ${rows.length.toLocaleString('en-US')} played games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}.`);
+  return { notes: [], ...out, left_out: (out.left_out || 0) + out.rows.length - read.length, source_app, rows };
+}
+
+/** The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }. */
+export function appFiles(files) {
+  if (files.length > MAX_FILES) throw new HttpError(400, 'Too many files. Choose only the folder this app keeps its play time in.');
+  if (files.reduce((a, f) => a + f.text.length, 0) > MAX_TEXT) throw new HttpError(413, 'These files are too large to import at once.');
+  const named = (re) => files.filter((f) => re.test(parts(f.name).at(-1) || ''));
+  const lrtl = named(/\.lrtl$/i);
+  const lists = named(/^gamelist.*\.xml$/i);
+  const boxes = named(/\.xml$/i).filter((f) => /<LaunchBox[\s>]/.test(f.text.slice(0, 2000)));
+  const wiiu = named(/^settings\.xml$/i).filter((f) => f.text.includes('<GameCache>'));
+  const instances = named(/^instance\.cfg$/i);
+  const found = [
+    lrtl.length && ['RetroArch', () => retroarch(lrtl)],
+    lists.length && ['Batocera or EmulationStation', () => gamelists(lists)],
+    boxes.length && ['LaunchBox', () => launchbox(boxes)],
+    named(/^timestamp\.json$/i).length && ['Heroic', () => heroic(files)],
+    wiiu.length && ['Cemu', () => cemu(wiiu)],
+    instances.length && ['Prism Launcher or MultiMC', () => minecraft(instances)],
+  ].filter(Boolean);
+  if (found.length > 1) throw new HttpError(400, `This folder has files from ${found.map((x) => x[0]).join(' and ')}. Import one app at a time.`);
+  if (found.length) return finish(found[0][0], found[0][1]());
+  const csv = named(/\.(csv|tsv|txt)$/i);
+  const json = named(/\.json$/i);
+  const out = csv.length === 1 ? appCsv(parseCsv(appHeader(csv[0].text))) : json.length === 1 ? appJson(readJson(json[0])) : null;
+  if (!out) throw new HttpError(400, 'No play time from an app Vestigo reads was found here. See “Moving from another app” for the file or folder to choose.');
+  return out;
+}

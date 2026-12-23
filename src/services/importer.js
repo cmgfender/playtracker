@@ -138,7 +138,8 @@ export function noteInvalidPlaytime(report, title) {
   if (examples.length < 5) examples.push(title.slice(0, 80));
 }
 
-function readDuration(value, minutesColumn) {
+/** A time as text ("12h 30m", "4:05", "12.5" hours) in minutes; null when it is none. */
+export function readDuration(value, minutesColumn = false) {
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   const text = String(value).trim();
   if (!minutesColumn) {
@@ -264,6 +265,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
     sourced: db.prepare(`SELECT id, json_extract(hist, '$.source.id') source, json_extract(hist, '$.source.account') account
       FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' AND json_extract(hist, '$.source.id') IS NOT NULL ORDER BY id`),
+    namePlatform: db.prepare('UPDATE entries SET platform = ? WHERE id = ?'),
     raiseTotal: db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, baseline_min = baseline_min + ? WHERE id = ?'),
     insEntry: db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, last_synced_at) VALUES (NULL, ?, ?, ?, ?, 0, ?, ?, ?)'),
     getEntry: db.prepare('SELECT * FROM entries WHERE id = ?'),
@@ -362,6 +364,28 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       }
     }
     return null;
+  };
+  // The copy an earlier file made of this title when only one of the two says where it was played.
+  // A synced copy is asked first (syncedFor), and an unclear match stays a copy of its own.
+  const fileCopyFor = (platform, extId, norm, minutes) => {
+    if (!synced) build();
+    const unnamed = NO_PLATFORM.has(platform) || GENERIC.has(platform);
+    if (synced.has(unnamed ? `*|${norm}` : `${familyOf(platform)}|${norm}`)) return null;
+    const fits = (part, whole) => part <= whole * 1.05 + 60;
+    const files = importedNamed(extId).filter((e) => !e.excluded && !usedHere.has(e.id) && !JSON.parse(e.hist || '{}').separate_play);
+    if (!unnamed) {
+      const e = files.length === 1 && NO_PLATFORM.has(files[0].platform) ? files[0] : null;
+      if (!e || !minutes || !fits(e.playtime_min, minutes)) return null;
+      st.namePlatform.run(platform, e.id); localPlatforms.add(platform); // now it is known where
+      if (index) index.set(`${platform}||${norm}`, { ...e, platform });
+      return { entry: st.getEntry.get(e.id) };
+    }
+    const named = files.filter((e) => !NO_PLATFORM.has(e.platform));
+    if (!named.length || named.length < files.length) return null;
+    const most = named.reduce((a, e) => (e.playtime_min > a.playtime_min ? e : a));
+    if (named.length === 1) return !minutes || fits(minutes, most.playtime_min) ? { entry: most } : null;
+    // (a row for the whole game: the copies together already hold its hours, so it adds none)
+    return !minutes || fits(minutes, named.reduce((n, e) => n + e.playtime_min, 0)) ? { entry: most, within: true } : null;
   };
   // A row that names no platform at all, nor an account, for a game you only log by hand, joins it
   // when its hours fit what you logged (an older count of the same play) - the same rule as for
@@ -545,7 +569,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
   const titleOf = row => {
     for (const value of [row.title, row.name, row.game]) {
-      if (typeof value === 'string' && value.trim()) return value.trim();
+      // (a damaged file can hold a NUL, and SQLite ends a text there: the title would be cut or empty)
+      const text = typeof value === 'string' ? value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim() : ''; // eslint-disable-line no-control-regex
+      if (text) return text;
       if (Number.isFinite(value)) return String(value);
     }
     return '';
@@ -581,7 +607,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const duration = minutesOf(row, res, title);
       if (duration === null) noteInvalidPlaytime(res, title);
       // Keep usable sessions, metadata and previous hours even if the total is broken.
-      const reported = duration ?? 0;
+      let reported = duration ?? 0;
       if (reported > MAX_ROW_MINUTES) {
         (res.warnings ||= []).push(`${title.slice(0, 80)}: ${Math.round(reported / 60).toLocaleString('en-US')} hours is more than a hundred years, so this row was left out`);
         res.skipped++; continue;
@@ -770,6 +796,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
         : importedNamed(extId, [...localPlatforms].filter((p) => familyOf(p) === familyOf(platform))).find((e) => !usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded))) ?? null);
+      // One file says where you played, another does not (a spreadsheet beside Playnite, a game two
+      // stores share): the same play when the hours fit, in either order, as for synced copies.
+      if (!entry && !key && !acc && !separate && !titleId && !fromVestigo && platform !== 'manual') {
+        const other = fileCopyFor(platform, extId, norm, reported);
+        if (other?.within) reported = Math.min(reported, other.entry.playtime_min);
+        entry = other?.entry ?? null;
+      }
       // The title id settles which copy this is. On Xbox an id that is not here is another build of
       // the game with minutes of its own, never the build that happens to share its title.
       // (two accounts with one name can hold the same title: each row takes the next one)
