@@ -22,7 +22,7 @@ const leftOut = kinds => {
   return `<p role="status">${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} listed: a browser can’t show ${esc(kinds.slice(0,6).map(k => `${k.ext} (${k.count})`).join(', '))}. MP4, WebM, MOV, PNG, JPEG, WebP, AVIF and GIF are shown.</p>`;
 };
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
-const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
+export const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
   <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
   <h3>Connect the folder</h3>
   <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
@@ -52,7 +52,9 @@ export async function captures(view, stale) {
   const picks = new Set();
   let revision = 0;
   const closeButton = phone ? '<button type="button" class="btn ghost" data-folder-close>Close server folder</button>' : '';
-  let data, games, filter = queryGame ? 'game' : 'all', album = queryGame, limit = 60, busy = false;
+  // (Settings › Captures links straight to the games, or to what still needs one)
+  const asked = ['games','review'].find(k => k === new URLSearchParams(location.search).get('show'));
+  let data, games, filter = queryGame ? 'game' : asked || 'all', album = queryGame, limit = 60, busy = false;
   view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
     ${phone ? `<section class="card capture-setup"><h2>This ${DEVICE}</h2>
       <p>Keep your games on the server and use a Photos album on this ${DEVICE}. Included with a subscription. No folder setup or uploads.</p>
@@ -424,7 +426,7 @@ export async function captures(view, stale) {
   });
   if (phone) {
     // (a game page already showed these captures: its link opens the folder; the tab alone does not)
-    if (queryGame || wanted) await load(false); else hideFolder();
+    if (queryGame || wanted || asked) await load(false); else hideFolder();
     view.querySelector('[data-capture-source]').addEventListener('click',e=>{
       if (e.target.closest('[data-open-album]')) hideFolder();
     });

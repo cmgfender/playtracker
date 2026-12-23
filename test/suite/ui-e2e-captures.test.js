@@ -79,6 +79,41 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  for (const width of [1280, 390]) test(`Settings has a page for Captures that says what was matched, at ${width} px`, async () => {
+    const { page, errors, done } = await open('/settings', width);
+    await page.waitForSelector('#captures', { state: 'attached' });
+    const reads = [];
+    page.on('request', (r) => { if (/\/api\/v1\/captures(\?|$)/.test(r.url())) reads.push(r.url()); });
+    await page.goto(`${origin}/settings#captures`);
+    const box = page.locator('#cap-st');
+    await box.locator('a[href="/captures?show=games"]').waitFor();
+    assert.equal(reads.length, 1, 'the folder is read once, when the page opens');
+    assert.match(await box.innerText(), /^5 of 7 captures matched to 2 games\. 2 still need a game\./);
+    assert.deepEqual((await box.locator('.list a').allInnerTexts()).map((t) => t.split(/\s*\n\s*/).filter(Boolean)), [['Hades', '4 captures'], ['Celeste', '1 capture']]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await box.locator('a[href="/captures?show=review"]').click();
+    await page.waitForSelector('.capture-grid article');
+    assert.equal(await page.locator('.capture-grid article').count(), 2);
+    await page.goBack();
+    await box.locator('a[href="/captures?show=games"]').click();
+    await page.waitForSelector('.capture-albums article');
+    assert.equal(await page.locator('.capture-albums article').count(), 2);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('in the iPhone app the Captures settings leave room for the app’s own buttons and read no folder', async () => {
+    const { page, errors, done } = await open('/settings#captures', 390, { inApp: true, touch: true });
+    const reads = [];
+    page.on('request', (r) => { if (/\/api\/v1\/captures(\?|$)/.test(r.url())) reads.push(r.url()); });
+    await page.waitForSelector('#captures.on [data-capture-source][data-capture-settings]', { state: 'attached' });
+    await page.locator('#captures a[href="/captures?show=games"]').click();
+    await page.waitForSelector('.capture-albums article');
+    assert.equal(reads.length, 1, 'only the page itself asks for the folder');
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
   test('a picture this browser cannot draw says so, in its tile and in the viewer', async () => {
     const { page, done } = await open('/captures');
     await page.route(/\/captures\/(thumb|media)\//, (route) => route.fulfill({ status: 200, contentType: 'image/avif', body: 'not a picture this browser knows' }));
@@ -285,6 +320,8 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
       const card = page.locator('.capture-setup');
       await card.waitFor();
       assert.match(await card.innerText(), /^Your screenshots and clips, sorted by game[\s\S]*Connect the folder[\s\S]*Check again$/);
+      await page.goto(`http://127.0.0.1:${made.server.address().port}/settings#captures`);
+      await page.locator('#cap-st', { hasText: 'Connect the folder' }).waitFor();
     } finally { await ctx.close(); made.close(); }
   });
 });
