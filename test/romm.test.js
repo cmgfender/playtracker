@@ -69,7 +69,7 @@ test('times, consoles and sessions are read as they are', () => {
   assert.equal(rommConsole('ngc', 'x'), 'GameCube');
   assert.equal(rommConsole('psx', 'x'), 'PlayStation');
   assert.equal(rommConsole('xbox', 'x'), 'Xbox (original)');
-  assert.equal(rommConsole('neogeoaes', 'Neo Geo AES'), 'Neo Geo AES');
+  assert.equal(rommConsole('neogeoaes', 'Neo Geo AES'), 'Neo Geo');
   const now = Date.UTC(2026, 5, 1);
   assert.equal(exactSession({ id: 1, start: now - 90 * MIN, end: now, ms: 60 * MIN }, now).minutes, 60, 'paused time is not play');
   assert.equal(exactSession({ id: 1, start: now - 10 * MIN, end: now, ms: 900 * MIN }, now).minutes, 10, 'never longer than it lasted');

@@ -41,8 +41,8 @@ describe('the iPhone app feels native', UI, () => {
   test('a game slides in at its top, and Back slides it away to where you were', async () => {
     const { page, close } = await inApp('/library');
     try {
-      await page.evaluate(() => window.scrollTo(0, 420));
-      await page.waitForFunction(() => window.scrollY === 420);
+      await page.evaluate(() => window.scrollTo(0, 520));
+      await page.waitForFunction(() => window.scrollY === 520);
       const link = page.locator('#lib-items a[href^="/game/"]').nth(4);
       await link.tap();
       await page.waitForURL('**/game/*');
@@ -51,7 +51,7 @@ describe('the iPhone app feels native', UI, () => {
       await page.locator('.top-back').tap();
       await page.waitForURL('**/library');
       await still(page);
-      await waitUntil(() => page.evaluate(() => Math.abs(window.scrollY - 420) < 3), { message: 'back where the library was left' });
+      await waitUntil(() => page.evaluate(() => Math.abs(window.scrollY - 520) < 3), { message: 'back where the library was left' });
       assert.deepEqual(await page.evaluate(() => window.moves), ['push', 'pop']);
       assert.equal(await page.locator('.main').count(), 1, 'the page left is gone');
     } finally { await close(); }
@@ -60,8 +60,8 @@ describe('the iPhone app feels native', UI, () => {
   test('Back to a page that loads slowly still ends where you were', async () => {
     const { page, close } = await inApp('/library');
     try {
-      await page.evaluate(() => window.scrollTo(0, 420));
-      await page.waitForFunction(() => window.scrollY === 420);
+      await page.evaluate(() => window.scrollTo(0, 520));
+      await page.waitForFunction(() => window.scrollY === 520);
       await page.locator('#lib-items a[href^="/game/"]').nth(4).tap();
       await page.waitForURL('**/game/*');
       await still(page);
@@ -70,7 +70,7 @@ describe('the iPhone app feels native', UI, () => {
       await page.waitForURL('**/library');
       await page.waitForSelector('#lib-items a');
       await still(page);
-      await waitUntil(() => page.evaluate(() => Math.abs(window.scrollY - 420) < 3), { message: 'back where the library was left' });
+      await waitUntil(() => page.evaluate(() => Math.abs(window.scrollY - 520) < 3), { message: 'back where the library was left' });
     } finally { await page.unrouteAll({ behavior: 'ignoreErrors' }); await close(); }
   });
 

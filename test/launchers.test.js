@@ -39,7 +39,7 @@ describe('reading names, dates and XML', () => {
   });
   test('platforms: consoles, stores and names Vestigo does not know', () => {
     for (const [name, key] of [['Super Nintendo Entertainment System', 'snes'], ['Sony Playstation 2', 'ps2'], ['Nintendo 64', 'n64'], ['Sega Genesis', 'genesis'], ['PC (Windows)', 'pc'], ['Windows', 'pc'],
-      ['Steam', 'steam'], ['Epic', 'epic'], ['Epic Games Store', 'epic'], ['EA app', 'ea'], ['Neo Geo', 'Neo Geo'], ['', '']]) assert.equal(platformKey(name), key, name);
+      ['Steam', 'steam'], ['Epic', 'epic'], ['Epic Games Store', 'epic'], ['EA app', 'ea'], ['Neo Geo', 'neogeo'], ['', '']]) assert.equal(platformKey(name), key, name);
   });
   test('slash dates: one day over 12 settles the file, and an unsettled file gives none', () => {
     assert.equal(dateReader(['3/4/2024', '25/12/2023'])('3/4/2024'), '2024-04-03');

@@ -1,5 +1,6 @@
 import { api, esc, icon, modal, toast, state, plat, CONSOLE_NAMES, sessionGuard, fmtMin } from '../app.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
+import { DEVICE } from '../device.js';
 
 const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'Session overlap',
   estimate:'Estimated playtime', day:'Played that day' };
@@ -53,8 +54,8 @@ export async function captures(view, stale) {
   const closeButton = phone ? '<button type="button" class="btn ghost" data-folder-close>Close server folder</button>' : '';
   let data, games, filter = queryGame ? 'game' : 'all', album = queryGame, limit = 60, busy = false;
   view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
-    ${phone ? `<section class="card capture-setup"><h2>This iPhone</h2>
-      <p>Keep your games on the server and use a Photos album on this iPhone. Included with a subscription. No folder setup or uploads.</p>
+    ${phone ? `<section class="card capture-setup"><h2>This ${DEVICE}</h2>
+      <p>Keep your games on the server and use a Photos album on this ${DEVICE}. Included with a subscription. No folder setup or uploads.</p>
       <div data-capture-source></div></section>` : ''}
     <section class="capture-server">
     <div class="capture-bar"><h2>Server folder</h2><span data-count role="status"></span></div>
