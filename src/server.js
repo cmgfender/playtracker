@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { calendarFeed, releasesFeed } from './services/calendar.js';
+import { gamesSheet, playsSheet } from './services/sheet.js';
 import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
@@ -358,6 +359,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
     if (pathname === '/metrics') return metrics(req, res, url, wrongHost);
     if (pathname.startsWith('/calendar/')) return calendar(req, res, pathname);
+    if (pathname.startsWith('/sheet/')) return sheet(req, res, pathname);
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
@@ -480,6 +482,16 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
     return res.end(shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db));
+  }
+
+  // the private spreadsheet link, on the same terms
+  function sheet(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
+    const token = /^\/sheet\/([\w-]{32})\.csv$/.exec(pathname)?.[1];
+    const shows = token && auth.sheetLink(token);
+    if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.csv"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    return res.end(shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db));
   }
 
   function corsHeaders() {

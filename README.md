@@ -55,6 +55,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
   - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → API tokens, TV & calendar**). A second link shows when the games on your Steam and Vestigo wishlists come out.
+  - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date (**Settings → API tokens, TV & calendar**).
   - API tokens, a `/api/v1/widget` endpoint for Homepage, Homarr and Home Assistant, and Prometheus `/metrics`.
   - Webhooks (Discord and Slack formatted).
 - **Ops:**
