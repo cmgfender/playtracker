@@ -334,6 +334,10 @@ export const SAVE_MS = 4_000;
 // its requests spent for nothing (launch check DIAG-4). So on the phone each sync reads a minute's
 // worth and saves it; the rest wait as deferred titles, read by a back-fill sync two minutes later.
 export const DEVICE_READS = 24;
+// a one-title read that takes this long is waiting on Xbox, not on our clock: the title goes
+// behind the others next time. Left at the front, it used up one background refresh after another
+// and nothing else was read (177 titles stood still on a live phone, Dec 23 2026)
+export const SLOW_READ_MS = 5_000;
 // Batch requests on the phone: ten titles each, so this many settle 800 titles, a whole library
 // but the largest, in one sync a person started (several minutes, the import banner showing).
 // Spread over back-fills of DEVICE_READS requests, a live 721-title back-fill took hours (Dec 18
@@ -420,7 +424,9 @@ export const xbox = {
     const headers = this.headers(account);
     const phone = !!ctx.onDevice?.();
     const startedVisible = phone && !ctx.background?.();
-    const hist = await ctx.http(`${API}/player/titleHistory`, { headers }, { bodyStatus: envelopeCode });
+    // the list is several megabytes: a background refresh it outlasts is given up a second before
+    // iOS stops the app, so the sync ends and is recorded instead of being cut off
+    const hist = await ctx.http(`${API}/player/titleHistory`, { headers }, { bodyStatus: envelopeCode, leftMs: () => (ctx.leftMs?.() ?? Infinity) - 1_000 });
     const page = unwrap(hist)?.titles ?? hist?.titles;
     // A replacement key must belong to the same Xbox profile. Some
     // title lists omit the ID, so ask presence once before importing.
@@ -537,6 +543,12 @@ export const xbox = {
     // Finish the normal queue first, then rotate through unconfirmed titles
     // across passes. Both batch and individual reads follow this same order.
     let nextRetry;
+    // titles Xbox was slow to answer for wait behind the rest, the longest waiting first
+    const slowReads = { ...(account.state.slow_reads || {}) };
+    if (Object.keys(slowReads).length) {
+      const slow = titles.filter(t => slowReads[t.titleId]).sort((a, b) => slowReads[a.titleId] - slowReads[b.titleId]);
+      titles = [...titles.filter(t => !slowReads[t.titleId]), ...slow];
+    }
     if (Object.keys(statFailures).length) {
       const retry = titles.filter(t => statFailures[t.titleId] >= 3);
       const start = retry.findIndex(t => String(t.titleId) === account.state.next_stat_retry);
@@ -757,6 +769,7 @@ export const xbox = {
       if (recheckOnly) rechecks++;
       let minutes = null;
       let stats = null;
+      const asked = Date.now();
       try {
         if (inBatch) minutes = batched.get(extId);
         else {
@@ -767,18 +780,22 @@ export const xbox = {
       } catch (err) {
         if (err.auth) throw err;
         // our time ran out, not Xbox's answer: read next time, not counted as a failure
-        if (err.outOfTime) { deferredIds.push(extId); pause(); continue; }
+        if (err.outOfTime) {
+          if (Date.now() - asked >= SLOW_READ_MS) slowReads[extId] = Date.now();
+          deferredIds.push(extId); pause(); continue;
+        }
         if (err.rateLimited) { deferredIds.push(extId); quotaReached(); continue; }
         // A rejected request is not evidence of zero hours. Retry transient
         // errors hourly up to three times. For a refused request wait for
         // the next normal sync without blocking other games' back-fill.
         const transient = !err.status || err.status >= 500 || err.status === 408;
         statFailures[extId] = transient ? Math.min(3, (statFailures[extId] || 0) + 1) : 3;
-        if (statFailures[extId] < 3) { deferredIds.push(extId); continue; }
+        if (statFailures[extId] < 3) { slowReads[extId] = Date.now(); deferredIds.push(extId); continue; }
         keepUnconfirmed(extId, existing, base);
         continue;
       }
       delete statFailures[extId];
+      delete slowReads[extId];
       if (minutes == null) {
         missing++;
         zeroChecked[extId] = Date.now();
@@ -956,6 +973,8 @@ export const xbox = {
     state.zero_fix = ZERO_FIX;
     state.read_soon = readSoon;
     state.stat_failures = statFailures;
+    // (only while a title still waits: once answered, it takes its usual place again)
+    state.slow_reads = Object.fromEntries(state.deferred_titles.filter(id => slowReads[id]).map(id => [id, slowReads[id]]));
     if (nextRetry || account.state.next_stat_retry) state.next_stat_retry = nextRetry;
     state.unmetered = unmetered;
     state.echoed = Object.fromEntries(Object.entries(echoedAt).slice(-5000));
