@@ -2,7 +2,9 @@
 // rating of each game, as a mark on its shelf.
 //
 //  - NeoDB finds a game by its IGDB or Steam page. One it has not met yet is fetched in the
-//    background there, so its mark follows on a later send.
+//    background there, so its mark follows on a later send. It looks up one at a time, 15 seconds
+//    apart for everybody on the server together, and answers 429 in between: such a game waits its
+//    turn, and holds up none that NeoDB already has.
 //  - A mark is written whole: what you wrote there, its tags, who sees it and its day are read first
 //    and sent back as they were. A new mark is only for you, and nothing is posted for others.
 import { ReportError, address, each, request } from './common.js';
@@ -15,8 +17,12 @@ const itemId = (url) => /\/([A-Za-z0-9]{16,30})\/?$/.exec(String(url || ''))?.[1
 const noon = (day) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d, 12).toISOString(); };
 
 // games NeoDB is still looking up, and when to ask again: soon at first, then once a day
+// (turn: it was told to wait its turn, so it is known to be new there)
 const looking = new Map();
 const MIN = 60_000;
+const TURN = 20_000;  // between two turns
+const MISSES = 5;     // turns lost to others in a row, before it is left to the next ordinary send
+let missed = 0;
 
 function client(config, fetch) {
   return (method, path, { body, also } = {}) => request(`${config.url}/api${path}`, { name: 'NeoDB', method, body, also, fetch, timeout: 30_000, headers: { Authorization: `Bearer ${config.token}` } });
@@ -54,12 +60,21 @@ export const neodb = {
   },
 
   batch: 10,
-  async send(rows, { config, fetch }) {
+  async send(rows, { config, fetch, memo = new Map() }) {
     const ask = client(config, fetch);
+    const later = () => { if (missed < MISSES) memo.set('again', TURN); return false; };
     return each(rows, async (r) => {
       const spot = `${config.url} ${r.link}`; const wait = looking.get(spot);
+      if (wait?.turn && memo.has('turn taken')) return later();
       if (wait && Date.now() < wait.at) return false;
-      const at = await ask('GET', `/catalog/fetch?url=${encodeURIComponent(r.link)}`, { also: [302, 404, 422] });
+      const at = await ask('GET', `/catalog/fetch?url=${encodeURIComponent(r.link)}`, { also: [302, 404, 422, 429] });
+      if (at.status === 429) {
+        if (!memo.has('turn taken')) missed++;
+        memo.set('turn taken', true);
+        looking.set(spot, { gap: wait?.gap, at: 0, turn: true });
+        return later();
+      }
+      if (at.status === 202) { missed = 0; memo.set('turn taken', true); }
       const id = at.status === 302 ? itemId(at.data?.url) : null;
       if (!id) { // (202: NeoDB is looking it up; 404 and 422: it can't, this time)
         const gap = Math.min(1440, (wait?.gap || 0.25) * 4);
@@ -84,6 +99,9 @@ export const neodb = {
   async test({ config, fetch }) {
     const me = await client(config, fetch)('GET', '/me');
     if (!me?.username && !me?.display_name) throw new ReportError('That address answered, but not as NeoDB does');
+    // an empty mark for no game: NeoDB refuses it, but only after it has checked that the token may write
+    const { status } = await client(config, fetch)('POST', `/me/shelf/item/${'0'.repeat(22)}`, { body: {}, also: [400, 401, 403, 404, 422] });
+    if (status === 401 || status === 403) throw new ReportError('That token can only read. Create a personal token that can write', { field: 'token' });
     return 'NeoDB answered, and knows you.';
   },
 };
