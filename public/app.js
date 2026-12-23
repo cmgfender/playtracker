@@ -78,7 +78,7 @@ export function dateText(t, opts) {
   const now = new Date().getTimezoneOffset();
   if (now !== zone) { formatters.clear(); zone = now; }
   const key = JSON.stringify(opts);
-  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, opts));
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(LOCALE, opts));
   const d = new Date(t);
   return Number.isNaN(d.getTime()) ? String(d) : formatters.get(key).format(d);
 }
