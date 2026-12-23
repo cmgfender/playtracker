@@ -1,6 +1,7 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
+import { serverUser } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // GameVault (gamevau.lt), a self-hosted server for DRM-free PC games. Its app adds a minute to a
@@ -91,8 +92,8 @@ export const gamevault = {
       const me = await this.ask(account, ctx, '/users/me', auth);
       if (!Number.isSafeInteger(me?.id)) throw new ProviderError('GameVault did not say who is signed in. Try again later.');
       // a server set up again starts its ids over: its game 12 is not the old game 12
-      const who = `${me.id}:${time(me.created_at) ?? ''}`;
-      if (state.gamevault_user && state.gamevault_user !== who) state.epoch = (state.epoch || 0) + 1;
+      const { who, fresh } = serverUser(state.gamevault_user, me.id, time(me.created_at));
+      if (fresh) state.epoch = (state.epoch || 0) + 1;
       Object.assign(state, { gamevault_user: who, persona: text(me.username, 80) });
 
       const rows = new Map();
