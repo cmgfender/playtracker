@@ -211,6 +211,8 @@ export function monogram(title) {
   return (sig.length ? sig : words).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 }
 
+// a URL safe inside CSS url('...'): quotes, parentheses, backslashes and newlines percent-encoded
+export const cssUrl = (u) => String(u).replace(/['"()\\\s]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 /**
  * An image address at about the width it is drawn at, where its host can scale it. Xbox sends its art
  * as it was uploaded - a cover of 1.5 MB, an achievement icon of 3 MB - and a library of 600 such
@@ -226,8 +228,6 @@ export function sized(url, w = 360) {
   if (w <= 256 && /^https:\/\/atum-img-lp1\.cdn\.nintendo\.net\/.+_512$/.test(u)) return u.replace(/_512$/, '_256');
   return u;
 }
-// a URL safe inside CSS url('...'): quotes, parentheses, backslashes and newlines percent-encoded
-export const cssUrl = (u) => String(u).replace(/['"()\\\s]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 /** `src` (and where it was scaled, the address as it was: the image falls back to it if the scaled one fails). */
 export const imgSrc = (url, w = 360) => { const s = sized(url, w); return `src="${esc(s)}"${s !== url ? ` data-full="${esc(url)}"` : ''}`; };
 // a scaled image its host refuses: once more as it was, before whatever the image does when it fails
