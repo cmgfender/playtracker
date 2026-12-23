@@ -368,6 +368,47 @@ describe('an export carries what you changed on history from before tracking', (
     });
   }
 
+  test('a session taken out of the charts is still out of them, and can be put back', async () => {
+    const x = await startApp();
+    const id = (await x.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    const report = (minutes) => x.post(`/accounts/${id}/report`, { games: [{ id: 'd', title: 'Doom', playtime_minutes: minutes, last_played_at: clock.now }] });
+    await report(1000);
+    for (const n of [1120, 1300]) { clock.advance(12 * HOUR); await report(n); clock.advance(12 * HOUR); await report(n); }
+    const play = q(x, "SELECT id, minutes FROM sessions WHERE kind = 'play' ORDER BY id");
+    assert.deepEqual(play.map((s) => s.minutes), [120, 180]);
+    await x.patch(`/sessions/${play[0].id}`, { kind: 'baseline', note: 'Left running' });
+    const file = await x.get('/export');
+    const game = file.games.find((g) => g.title === 'Doom');
+    assert.equal(game.uncharted_sessions.length, 1);
+    assert.equal(game.sessions.length, 1, '(older versions read only these as play)');
+    fresh = await startApp();
+    await fresh.post('/import', file);
+    assert.equal(charted(fresh), 1180);
+    const back = q(fresh, "SELECT * FROM sessions WHERE kind = 'baseline'");
+    assert.deepEqual(back.map((s) => [s.minutes, s.note, s.source]), [[120, 'Left running', 'import']]);
+    adds(fresh);
+    const again = await fresh.post('/import', file);
+    assert.equal(again.entries_updated || 0, 0);
+    assert.equal(q(fresh, "SELECT COUNT(*) n FROM sessions WHERE kind = 'baseline'")[0].n, 1);
+    await fresh.patch(`/sessions/${back[0].id}`, { kind: 'play' });
+    assert.equal(charted(fresh), 1300);
+    adds(fresh);
+    // a file whose sessions make no sense: the hours stay history
+    for (const bad of [[null, 5, {}, { started_at: '2090-01-01', minutes: 5 }, { started_at: '2024-01-01', minutes: 5000 }, { started_at: '2024-01-01', minutes: -1 }], 'x', { a: 1 }]) {
+      const y = await startApp();
+      await y.post('/import', [{ title: 'Doom', platform: 'steam', playtime_minutes: 100, last_played: '2024-02-01', uncharted_sessions: bad }]);
+      assert.equal(charted(y), 100); adds(y);
+      await y.close();
+    }
+    // the account already filled the new library: its play before then is one lump of history
+    clock.advance(DAY);
+    synced = await startApp();
+    const b = (await synced.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    await synced.post(`/accounts/${b}/report`, { games: [{ id: 'd', title: 'Doom', playtime_minutes: 1300, last_played_at: clock.now - DAY }] });
+    for (let i = 0; i < 2; i++) { await synced.post('/import', file); assert.equal(charted(synced), 1180); adds(synced); }
+    await x.close(); await fresh.close(); await synced.close(); fresh = synced = null;
+  });
+
   test('rows that make no sense are left out, and dates chosen here stand', async () => {
     fresh = await startApp();
     const row = (history_rows, more = {}) => [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 1800, first_played: '2021-02-01', last_played: '2022-08-01', history_rows, ...more }];
