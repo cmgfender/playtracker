@@ -15,10 +15,18 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // A mode (preset) weighs them; the score is the weighted mean. Modes with a primary signal rank
 // the games that have it above the ones that do not. A small seeded jitter breaks near-ties, so a
 // pick is deterministic for the same inputs and seed; "Surprise me" draws from the best matches
-// with seeded weights instead. The aggregates come from indexed SQL (entries, the per-day rollup,
-// achievements, session-length frequencies) and are memoized until the next write.
+// with seeded weights instead.
+//
+// A game new to you says little by itself: hundreds of them tie. Where your own ratings can forecast
+// how much you would enjoy one (services/enjoyment.js, which checks that first), the forecast orders
+// games that are otherwise close. It is capped, so what you have time for and what you marked still
+// decide, and it is said as a forecast, apart from the 0-100 score.
+//
+// The aggregates come from indexed SQL (entries, the per-day rollup, achievements, session-length
+// frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
 import { memo, dayKey, parseDay, addDays, playedGameIds } from './stats.js';
+import { forecasts } from './enjoyment.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -35,11 +43,18 @@ export const MODES = {
   rediscover: { label: 'Rediscover', primary: ['dusty'], weights: { fit: 1, dusty: 4, pref: 1.5, finish: 0.3 } },
   surprise: { label: 'Surprise me', weights: { fit: 2, recent: 1, momentum: 1.5, finish: 1.2, dusty: 0.8, fresh: 0.8, pref: 1, status: 1 } },
 };
+// the modes a forecast may order, by at most this much of the 0..1 score, reached three quarters of a
+// star from the usual rating. (As large as the lift a year in the library gives in "new": that says
+// when a copy was added, not whether you would like it.)
+const FORECAST_MODES = new Set(['auto', 'new', 'surprise']);
+const FORECAST_CAP = 0.12;
+const FORECAST_FULL = 1.5; // out of 10
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
 const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', paused: 'Marked Paused' };
 export const FEEDBACK_ACTIONS = ['snooze', 'never', 'reset'];
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const round1 = (x) => Math.round(x * 10) / 10;
 const fmt = (m) => fmtMinutes(m);
 const plural = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
 /** "9 days", "5 months", "2 years" (whole units, rounded down). */
@@ -239,6 +254,18 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, lastAt: lastAt || null };
 }
 
+/** What a forecast says, when it is a reason to play: only clearly above the usual rating (a quarter star). */
+function forecastWhy(f, all) {
+  if (f.value < all.usual + 0.5) return null;
+  const stars = Math.round(f.value) / 2; // to the half star: it is no closer than that
+  const [key, gain] = f.by.reduce((a, b) => (b[1] > a[1] ? b : a));
+  const name = key.slice(key.indexOf('|') + 1);
+  const from = gain <= 0 || (key === 'score' && f.score < 75) ? `, going by the ${all.ratings} games you rated`
+    : key === 'score' ? `: IGDB has it at ${Math.round(f.score)}, and you often agree`
+      : `: you tend to rate ${name} games above your usual`;
+  return { text: `You might give it about ${stars} of 5${from}`, value: Math.round(f.value * 10) / 10, first: 2 };
+}
+
 // ---------------------------------------------------------------- the picker
 /**
  * Picks for the given time and mode.
@@ -283,7 +310,19 @@ export function suggest(db, opts = {}) {
     let score = weights.reduce((a, [k, w]) => a + w * (x.s[k] || 0), 0) / wsum;
     const hasPrimary = !def.primary || def.primary.some((k) => (k === 'fit' ? (x.s.fit ?? 0) >= 0.75 : x.s[k] > 0));
     if (!hasPrimary) score *= 0.5;
-    scored.push({ g, x, score, match: hasPrimary, rank: score + (mode === 'surprise' ? 0 : (hash01(seed, g.id) - 0.5) * 0.04) });
+    scored.push({ g, x, score, match: hasPrimary, rank: 0 });
+  }
+  // games new to you and not rated: how much you might enjoy them
+  const isNew = (c) => c.x.s.fresh > 0 && c.g.rating == null;
+  const ahead = FORECAST_MODES.has(mode) ? forecasts(db, scored.filter(isNew).map((c) => c.g.id)) : null;
+  for (const c of scored) {
+    c.forecast = ahead?.of.get(c.g.id) ?? null;
+    if (c.forecast) {
+      if (ahead.ranks) c.score = clamp01(c.score + Math.max(-1, Math.min(1, (c.forecast.value - ahead.usual) / FORECAST_FULL)) * FORECAST_CAP);
+      const why = forecastWhy(c.forecast, ahead);
+      if (why) c.x.why.forecast = why;
+    }
+    c.rank = c.score + (mode === 'surprise' ? 0 : (hash01(seed, c.g.id) - 0.5) * 0.04);
   }
   scored.sort((a, b) => b.rank - a.rank || a.g.id - b.g.id);
 
@@ -314,14 +353,15 @@ export function suggest(db, opts = {}) {
     picks: picks.map((c) => pickOut(c, def)),
     considered: scored.length,
     excluded_counts: excluded,
+    forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
     note: `${BRAND.name} cannot see what is installed: picks come from every game you own on the chosen platforms.`,
   };
 }
 
-function pickOut({ g, x, score, match }, def) {
+function pickOut({ g, x, score, match, forecast }, def) {
   // reasons: the mode's own signal first, then by how much each adds to the score
   const order = Object.entries(x.why).filter(([, r]) => !r.negative && !r.fallback)
-    .map(([k, r]) => ({ k, r, c: (def.weights[k] || 0.2) * (x.s[k] || 0) * (r.weak ? 0.3 : 1) + (def.primary?.includes(k) ? 10 : 0) }))
+    .map(([k, r]) => ({ k, r, c: r.first ?? (def.weights[k] || 0.2) * (x.s[k] || 0) * (r.weak ? 0.3 : 1) + (def.primary?.includes(k) ? 10 : 0) }))
     .sort((a, b) => b.c - a.c);
   const reasons = order.slice(0, 3).map(({ k, r }) => ({ id: r.id || k, text: r.text, value: r.value }));
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
@@ -334,6 +374,7 @@ function pickOut({ g, x, score, match }, def) {
     status: g.status,
     rating: g.rating ?? null,
     favorite: !!g.favorite,
+    forecast: forecast ? round1(forecast.value) : null, // never the rating: a guess at it
     minutes: g.minutes,
     score: Math.round(score * 100),
     // false: nothing in the library has what the mode looks for (e.g. no unplayed game): the closest match

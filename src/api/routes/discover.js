@@ -101,8 +101,8 @@ export function register(r, app, ctx) {
   });
 
   // ---------- what should I play? ----------
-  const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, minutes (lifetime), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long), '
+  const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/suggest', (c) => {
@@ -124,10 +124,11 @@ export function register(r, app, ctx) {
       chase: 'true = also beaten games that have achievements left (chasing completion)',
     },
     returns: `{ mode, mode_label, minutes (the time used for the fit, null = any), long, platform, chase, seed, count, typical_session_minutes (the player's median tracked session) | null, picks: [${PICK_DOC}], `
-      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), never, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode) }, note }. '
+      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), never, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode) }, '
+      + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
       + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed or marked never (POST /suggest/feedback). '
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
-      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). What is installed is unknown.',
+      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100. What is installed is unknown.',
   });
   r.get('/api/v1/suggest/feedback', () => feedbackList(db), {
     summary: 'Games snoozed ("Not now") or never to be suggested, to list and undo',
