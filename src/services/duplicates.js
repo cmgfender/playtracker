@@ -1,5 +1,5 @@
-import { matchScore, normalizeTitle, numbers, similarity } from './titles.js';
-import { BY_KEY, yearless } from './franchises/catalog.js';
+import { matches, matchScore, normalizeTitle, numbers, similarity } from './titles.js';
+import { catalog, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { editionLabel } from './release-evidence.js';
 import { RULES, entryOf } from './franchises/match.js';
@@ -89,7 +89,7 @@ export function sameGame(a, b) {
 import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../util.js';
-import { memo, unmarkedMemo } from './stats.js';
+import { memo, keptUnmarkedMemo } from './stats.js';
 import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
@@ -186,7 +186,7 @@ function compatibleTitles(a, b) {
   // never expand initials for a series that reused the full title.
   const acronym = (full, short) => {
     const m = /^([a-z]{3,}) (\d+)$/.exec(short);
-    if (!m || BY_KEY.get(full)?.length > 1) return false;
+    if (!m || catalog().byKey.get(full)?.length > 1) return false;
     const words = full.split(' ');
     return words.pop() === m[2] && words.map(w=>w[0]).join('') === m[1];
   };
@@ -202,7 +202,7 @@ export function canSuggestMerge(db, a, b) {
   const key = normalizeTitle(yearless(left.name));
   const sameName = key === normalizeTitle(yearless(right.name));
   if (editionLabel(a.title) !== editionLabel(b.title)) return false;
-  const versions = BY_KEY.get(key);
+  const versions = catalog().byKey.get(key);
   if (!sameName || !(versions?.length > 1)) {
     const dateTag = name => /\(((?:19|20)\d{2})\)$/.exec(name)?.[1];
     if (sameName && dateTag(left.name) !== dateTag(right.name)) return false;
@@ -283,10 +283,10 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     }
   }
   // (which titles are alike is most of the work, and stands while no title or copy changes)
-  const alike = unmarkedMemo(db, `alike:${threshold}`, () => {
+  const alike = keptUnmarkedMemo(db, `alike:${threshold}`, () => {
     const out = [];
     const consider = (a, b) => {
-      if (a.id !== b.id && (matchScore(a.norm_title, b.norm_title) >= threshold || a.base === b.base)) out.push([a.id, b.id]);
+      if (a.id !== b.id && (a.base === b.base || matches(a.norm_title, b.norm_title, threshold))) out.push([a.id, b.id]);
     };
     const sweep = (list) => {
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);

@@ -164,6 +164,12 @@ export function matchScore(a, b) {
   return sim;
 }
 
+/** Whether matchScore(a, b) is `least` or more, without working out a score that cannot be. */
+export function matches(a, b, least) {
+  if (a !== b && least > 0.5 && numbers(a) !== numbers(b)) return false;
+  return matchScore(a, b) >= least;
+}
+
 // ---------------------------------------------------------------------------------------------
 // close names: what a search that found nothing may have meant
 // ---------------------------------------------------------------------------------------------

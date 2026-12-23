@@ -266,7 +266,7 @@ function placePlay(db, tags, without) {
   const keys = new Array(months.length).fill(null);
   const spans = new Map(); // entry id -> [its first month's place, the place after its last]
   for (let n = 0; n < months.length; n++) {
-    const id = months.at(n).entry_id; const s = spans.get(id);
+    const id = months.get(n, 'entry_id'); const s = spans.get(id);
     if (s) s[1] = n + 1; else spans.set(id, [n, n + 1]);
   }
   const unlocks = new Map(achievementTotals(db).map((r) => [r.entry_id, r.unlocked || 0]));
@@ -274,7 +274,7 @@ function placePlay(db, tags, without) {
   for (const e of db.prepare('SELECT id, game_id, platform, meta, playtime_min, last_played_at FROM entries WHERE excluded = 0').all()) {
     if (without.includes(e.game_id)) continue;
     const [from, to] = spans.get(e.id) || [0, 0];
-    const last = (to > from && months.at(to - 1).l) || dayOf(e.last_played_at);
+    const last = (to > from && months.get(to - 1, 'l')) || dayOf(e.last_played_at);
     const c = { platform: e.platform, minutes: e.playtime_min, lastPlayed: e.last_played_at, from, to, last, consoles: copyConsoles(e.platform, e.meta), unlocked: unlocks.get(e.id) || 0, rest: null };
     if (!byGame.has(e.game_id)) byGame.set(e.game_id, []);
     byGame.get(e.game_id).push(c);

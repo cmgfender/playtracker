@@ -7,7 +7,7 @@ import { computeStats, lifetime, spreadByDay } from '../src/services/stats.js';
 import { findDuplicates } from '../src/services/duplicates.js';
 import { importRows, parseCsv } from '../src/services/importer.js';
 import { nextRun } from '../src/services/schedule.js';
-import { normalizeTitle, matchScore } from '../src/services/titles.js';
+import { normalizeTitle, matchScore, matches } from '../src/services/titles.js';
 import { parseDuration } from '../src/providers/psn.js';
 import { findMinutesPlayed } from '../src/providers/xbox.js';
 
@@ -222,6 +222,9 @@ test('title normalisation and matching', () => {
   // the same number written two ways is still the same game
   assert.equal(matchScore(normalizeTitle('Borderlands 4'), normalizeTitle('Borderlands4')), 1);
   assert.ok(matchScore(normalizeTitle('Final Fantasy XV'), normalizeTitle('FINAL FANTASY XV WINDOWS EDITION')) >= 0.95);
+  // the quick answer is the score's
+  const titles = ['Hades', 'Hades II', 'Hollow Knight', 'Hollow Knight: Voidheart Edition', 'Borderlands 4', 'Borderlands4', 'Borderlands', 'Final Fantasy XV', 'FINAL FANTASY XVI', 'Civilization V', "Sid Meier's Civilization V"].map(normalizeTitle);
+  for (const a of titles) for (const b of titles) for (const least of [0.3, 0.5, 0.51, 0.82, 1]) assert.equal(matches(a, b, least), matchScore(a, b) >= least, `${a} / ${b} ${least}`);
 });
 
 test('provider parsers', () => {
