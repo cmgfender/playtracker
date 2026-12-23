@@ -873,3 +873,25 @@ export function exactPlaytime(minutes) {
   return (m < 0 ? '−' : '') + (h ? h.toLocaleString() + 'h' : '') +
     (h && rest ? ' ' : '') + (rest || !h ? rest + 'm' : '');
 }
+
+// How a copy's older hours were dated (services/inference.js keeps its reasons with the copy, so
+// libraries hold them as they were written) in words that need no knowledge of how Vestigo works.
+const REASONS = [
+  [/^(\d+) min placed in the last (\d+) days \(.*\)$/, (m) => `${exactPlaytime(Number(m[1]))} of it in the last ${m[2]} days, which the platform counts by itself`],
+  [/^Charting disabled for this game$/, () => 'Left out of charts, as you asked'],
+  [/^An achievement unlocked long after the platform's last played date: .*$/, () => 'An achievement came long after the platform’s last played date, so one session is placed there'],
+  [/^No dates available - .*$/, () => 'No dates known: counts in your total, not in charts'],
+  [/^The rest does not fit after the first played date - .*$/, () => 'The rest does not fit after the first played date: counts in your total, not in charts'],
+  [/^Window set manually$/, () => 'Between the dates you set'],
+  [/^Platform reports first and last played dates$/, () => 'The platform gives the first and last day played'],
+  [/^(\d+) achievement\/trophy unlock times$/, (m) => `Dated by ${m[1]} achievements`],
+  [/^Bounded by date added\/first activity and last played$/, () => 'Between the first sign of it in your library and the last day played'],
+  [/^(\d+) launches reported$/, (m) => `Started ${m[1] === '1' ? 'once' : `${m[1]} times`}`],
+  [/^Achievements unlocked after the platform's last played date - .*$/, () => 'Achievements came after the platform’s last played date, so it runs to the last of them'],
+  [/^Played before the (release|account creation) date - .*$/, (m) => (m[1] === 'release' ? 'Played before its release date' : 'Played before the account was made')],
+  [/^Clamped to release date$/, () => 'Not before its release'],
+];
+export function plainReason(text) {
+  for (const [re, say] of REASONS) { const m = re.exec(text); if (m) return say(m); }
+  return text;
+}

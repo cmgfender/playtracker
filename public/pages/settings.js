@@ -11,6 +11,7 @@ import { correction, fixSheet } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
+import { startTimerSheet } from './timer.js';
 
 // =====================================================================
 // Settings
@@ -217,6 +218,13 @@ export const SETTINGS_INDEX = [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
   ]],
 ];
+/** What people look for in Settings that lives elsewhere: found here too, and opened where it is. */
+const ELSEWHERE = [
+  { id: 'captures', title: 'Captures', sub: 'Its own page', ic: 'captures', c: '#06b6d4', kw: 'capture captures screenshot screenshots clips videos photos pictures album folder match', when: () => state.runtime !== 'ios', go: () => navigate('/captures') },
+  { id: 'timer', title: 'Start a timer', sub: 'Times a game while you play it', ic: 'clock', c: '#14b8a6', kw: 'play timer stopwatch live now playing', when: () => !window.vestigoApp?.readOnly, go: () => startTimerSheet() },
+];
+/** Asked for often and not a setting at all: said, not "nothing found". */
+const NO_SETTING = [[/^(lang|locale|translat)/i, `${BRAND.name} is in English. Dates and numbers follow your ${window.vestigoApp ? DEVICE : 'browser'}’s language.`]];
 const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' };
 
 /**
@@ -278,6 +286,10 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     p.querySelectorAll('.field').forEach((el) => add(p, el, el.querySelector('label')?.textContent || '', el.querySelector('.help')?.textContent || ''));
     p.querySelectorAll('h3, [data-rep] h2, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
   }
+  for (const x of ELSEWHERE) {
+    if (meta[x.id] || !x.when()) continue; // (a section of its own answers for it)
+    index.push({ pane: '', el: null, go: x.go, ic: x.ic, c: x.c, title: x.title, sec: x.sub, text: `${x.title} ${x.kw}`.toLowerCase(), own: `${x.title} ${x.kw}`.toLowerCase() });
+  }
   const find = (text) => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return null;
@@ -292,8 +304,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     if (!res) return;
     found = res;
     hits.innerHTML = res.length
-      ? `<div class="card pad-0">${res.map((x, i) => `<button type="button" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
-      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p><button type="button" class="btn" data-search-all>${icon('search')}Search all of ${BRAND.name}</button>`;
+      ? `<div class="card pad-0">${res.map((x, i) => `<button type="button" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${x.c || meta[x.pane].c}">${icon(x.ic || meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el || x.go ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
+      : `<p class="small muted set-none">${NO_SETTING.find(([re]) => re.test(q.value.trim()))?.[1] || `No setting matches “${esc(q.value.trim())}”.`}</p><button type="button" class="btn" data-search-all>${icon('search')}Search all of ${BRAND.name}</button>`;
     $('#set-st').textContent = res.length ? `${plural(res.length, 'result')}` : 'No results';
   };
   q.addEventListener('input', search);
@@ -370,7 +382,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   hits.addEventListener('click', (e) => {
     const b = e.target.closest('[data-hit]');
     const x = b && found[b.dataset.hit];
-    if (x) open(x.pane, x.el);
+    if (x) x.go ? x.go() : open(x.pane, x.el);
   });
   backBtn.addEventListener('click', back);
   // a link within the page to another section (#metadata) opens it in place

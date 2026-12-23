@@ -150,6 +150,17 @@ describe('Vestigo web UI, polish', UI, () => {
       await page.goBack();
       await page.locator('#set-q').fill('zzzz nothing');
       assert.match(await page.locator('#set-hits').innerText(), /No setting matches/);
+      // what lives elsewhere is found too, and opens where it is
+      for (const word of ['language', 'capture', 'screenshots']) {
+        await page.locator('#set-q').fill(word);
+        if (word === 'language') { await page.locator('.set-none', { hasText: /is in English/ }).waitFor(); continue; }
+        await page.locator('.set-hit', { hasText: /^Captures/ }).first().waitFor();
+      }
+      await page.locator('#set-q').fill('timer');
+      await page.locator('.set-hit', { hasText: 'Start a timer' }).click();
+      await page.locator('.modal #tm-pick').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.modal').waitFor({ state: 'detached' });
       // what is no setting is looked for everywhere, with the same words
       await page.locator('#set-q').fill('disconnect');
       await page.locator('[data-search-all]').click();
