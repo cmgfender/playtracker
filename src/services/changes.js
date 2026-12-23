@@ -46,6 +46,8 @@ const IDENTITY = {
   achievements: ['ach_id'],
   snapshots: ['taken_at'],
 };
+// Nothing else points at these rows by id, so one put back can take a new id when its own is taken.
+const RENUMBERED = new Set(['sessions', 'achievements', 'snapshots']);
 // A matching id establishes identity, not permission to erase edits made
 // after an addition. Ignore bookkeeping and derived history, including
 // updated_at, so reversing an edit makes the original Undo usable again.
@@ -415,6 +417,8 @@ export function undoChange(db, id, { settings = null } = {}) {
             now = null;
           }
         }
+        // Another row has its number now: it comes back under a new one, and that row stays.
+        if (now && RENUMBERED.has(t.name) && !sameThing(t, row, now)) { row.id = null; now = null; }
         if (now) {
           if (t.name === 'entries' && (now.game_id !== row.game_id || now.first_seen_at !== row.first_seen_at || now.account_id !== row.account_id || now.ext_id !== row.ext_id)) { blocked.entries.add(row.id); redate.delete(row.id); kept++; }
           if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
