@@ -21,7 +21,8 @@ import { notion } from './notion.js';
 import { neodb } from './neodb.js';
 import { questarr } from './questarr.js';
 import { beeminder } from './beeminder.js';
-import { mastodon, bluesky, discord } from './social.js';
+import { mastodon, bluesky, discord, slack, matrix } from './social.js';
 import { airtable } from './airtable.js';
+import { grist } from './grist.js';
 
-export const targets = [ryot, obsidian, notion, airtable, neodb, questarr, beeminder, mastodon, bluesky, discord];
+export const targets = [ryot, obsidian, notion, airtable, grist, neodb, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];

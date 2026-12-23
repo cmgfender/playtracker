@@ -7,7 +7,7 @@
 //  - The free plan allows 1,000 requests a month. A hundred games take at most twelve, and it is sent to
 //    no more than every six hours by itself.
 import { ReportError, each, request } from './common.js';
-import { gameNames, libraryGames } from './library.js';
+import { gameNames, libraryGames, pairUp } from './library.js';
 
 const API = 'https://api.airtable.com/v0';
 const TITLE = 'Vestigo games';
@@ -121,29 +121,15 @@ export const airtable = {
     const ask = client(config, fetch);
     const { id, columns } = await table(ask, config);
     const path = `/${config.base}/${id}`;
-    const mine = new Map(); const gone = new Map(); const theirs = new Set();
-    for (const p of await existing(ask, path, rows)) {
-      const name = p?.fields?.[ID]; const called = p?.fields?.Name;
-      if (typeof p?.id !== 'string' || !name) continue; // (a row of your own)
-      const where = rows[0].names.where(name);
-      if (where === 'here') mine.set(name, p.id); else if (where === 'gone') gone.set(called, p.id); else theirs.add(called);
-    }
-    const done = []; const update = []; const create = [];
-    for (const r of rows) {
-      const v = values(r.game); const called = titleOf(r.game);
-      let row = mine.get(r.game.name);
-      if (!row && gone.has(called)) { row = gone.get(called); gone.delete(called); }
-      if (!row && theirs.has(called)) { done.push(r.key); continue; }
-      const one = { key: r.key, record: { ...(row ? { id: row } : {}), fields: Object.fromEntries(columns.map((n) => [n, v[n]])) } };
-      (row ? update : create).push(one);
-    }
+    const { done, update, create } = pairUp(rows, (await existing(ask, path, rows)).map((p) => ({ id: typeof p?.id === 'string' ? p.id : null, name: p?.fields?.[ID], called: p?.fields?.Name })), titleOf);
+    const record = ({ row, r }) => { const v = values(r.game); return { ...(row ? { id: row } : {}), fields: Object.fromEntries(columns.map((n) => [n, v[n]])) }; };
     const parts = [...tens(update).map((list) => ({ key: 'PATCH', list })), ...tens(create).map((list) => ({ key: 'POST', list }))];
     let no = null;
     await each(parts, async ({ key: method, list }) => {
-      const { status, data } = await ask(method, path, { records: list.map((x) => x.record), typecast: true }, [422]);
+      const { status, data } = await ask(method, path, { records: list.map(record), typecast: true }, [422]);
       if (status === 422) { no = String(data?.error?.message || data?.error?.type || '').slice(0, 200); return false; } // (ten it won't take hold up no others)
       if (!Array.isArray(data?.records)) throw unknown();
-      done.push(...list.map((x) => x.key));
+      done.push(...list.map(({ r }) => r.key));
       return true;
     }).catch((err) => { if (!done.length) throw err; });
     if (no != null && !done.length) throw new ReportError(`Airtable did not accept these games${no ? `: ${no.replace(/[.\s]+$/, '')}` : ''}`);
