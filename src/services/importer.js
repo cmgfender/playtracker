@@ -10,6 +10,7 @@ import { scanRows, toTime, launchCount, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
+import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
@@ -254,7 +255,8 @@ function accountKey({ platform, state }) {
   return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
 }
 
-export function importRows(db, rows, { settings, now = Date.now(), ownExport = false } = {}) {
+// app: the app whose own count of each game these rows are (launchers.js), so that a newer copy of its file adds play since the last one
+export function importRows(db, rows, { settings, now = Date.now(), ownExport = false, app = null } = {}) {
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
   let sessionRows = 0;
   for (const r of rows) if (Array.isArray(r?.sessions)) sessionRows += r.sessions.length;
@@ -300,6 +302,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     updEntry: db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = NULLIF(MAX(COALESCE(last_played_at, 0), COALESCE(?, 0)), 0) WHERE id = ?'),
     exclude: db.prepare('UPDATE entries SET excluded = 1 WHERE id = ?'),
     setHist: db.prepare('UPDATE entries SET hist = ? WHERE id = ?'),
+    setFile: db.prepare("UPDATE entries SET hist = json_set(COALESCE(NULLIF(hist, ''), '{}'), '$.file', json(?)) WHERE id = ?"),
+    insNewDay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, 'window', 'gap', ?)"),
     hasEntries: db.prepare('SELECT 1 FROM entries WHERE game_id = ? LIMIT 1'),
     hide: db.prepare('UPDATE games SET hidden = 1 WHERE id = ?'),
     lock: db.prepare('UPDATE games SET merge_locked = 1 WHERE id = ?'),
@@ -1073,13 +1077,27 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (latestNew && !lastPlayed && lp) lastPlayed = latestNew;
       const adjustment = history.library_adjustment || 0;
       const raw = sourceMinutes(entry, adjustment);
-      const adjusted = reported > 0 ? Math.max(0, raw - (replay?.adjustment || 0) + adjustment) : reported;
+      // An app's own count, read before: what it has more now was played since, and play you logged in
+      // those days is part of it (newer-file.js).
+      const counts = app && reported > 0 && !sessions.length && entry.platform !== 'manual';
+      const was = counts && existed && history.file?.app === app ? history.file : null;
+      const lastKnown = lastPlayed ?? now;
+      const logged = was ? Math.max(0, Math.min(loggedSince(db, entry, was.from, lastKnown), reported - was.base)) : 0;
+      if (logged > (was?.logged || 0)) res.logged_minutes = (res.logged_minutes || 0) + logged - (was.logged || 0);
+      const adjusted = reported > 0 ? Math.max(0, raw - logged - (replay?.adjustment || 0) + adjustment) : reported;
       const newTotal = adjusted >= tracked ? Math.max(adjusted, entry.playtime_min) : entry.playtime_min + sessionMinutes;
       if (adjustment && !hasReading && reported > 0 && reported !== entry.playtime_min) {
         (res.protected_hours ||= []).push({ entry_id: entry.id, title, reported, counted: newTotal });
       }
-      const baseline = newTotal - tracked - entry.baseline_min; // change of the history
+      let baseline = newTotal - tracked - entry.baseline_min; // change of the history
       let changed = sessionMinutes > 0 || details || newTotal !== entry.playtime_min || (lastPlayed != null && lastPlayed > (entry.last_played_at || 0));
+      if (was && baseline > 0) {
+        const since = lastKnown > (entry.last_played_at || 0) ? Math.max(entry.last_played_at || 0, lastKnown > was.at ? was.at : 0) : was.from;
+        for (const d of newDays(baseline, since, lastKnown, now)) {
+          st.insNewDay.run(entry.id, d.minutes, d.start, d.end, now);
+          baseline -= d.minutes; res.sessions++; res.tracked_minutes += d.minutes;
+        }
+      }
       if (baseline > 0) {
         // Totals not covered by explicit sessions are history: date them from whatever the
         // file tells us (first played / date added / last played / play count).
@@ -1103,6 +1121,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (fillEvidence(entry.id, evidenceOf(row))) { changed = true; if (entry.baseline_min > 0) toInfer.add(entry.id); }
       }
       st.updEntry.run(newTotal, lastPlayed, entry.id);
+      if (counts && !(was && was.minutes === reported && was.logged === logged)) {
+        st.setFile.run(JSON.stringify({ app, at: now, minutes: reported, from: was?.from ?? lastKnown, base: was?.base ?? reported, logged }), entry.id);
+      } else if (ownExport && !history.file) {
+        const kept = savedFile(row.app_file);
+        if (kept) st.setFile.run(JSON.stringify(kept), entry.id);
+      }
       // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
       // Vestigo's own export: no platform reads them again. Only for copies no account reads
       if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
@@ -1215,6 +1239,7 @@ export function* exportChunks(db, format = 'json') {
     return {
       ...(r.account_id == null && r.ext_id?.startsWith('import:') && h.separate_play === true ? { separate_play: true } : {}),
       ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
+      ...(h.file ? { app_file: h.file } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)
