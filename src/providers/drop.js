@@ -7,7 +7,7 @@ import { text } from '../services/achievements.js';
 // Drop (droposs.org), a self-hosted server for DRM-free games. Its app reports the seconds a game ran,
 // and the server keeps one total per game. The library list has every total in one answer.
 // (a date before there was such a thing is a clock that was not set)
-const time = (v) => { const t = Date.parse(String(v ?? '')); return t > Date.UTC(1995, 0, 1) ? t : null; };
+const time = (v) => { const t = /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : NaN; return t > Date.UTC(1995, 0, 1) ? t : null; };
 const named = (id) => typeof id === 'string' && /^[\w-]{1,100}$/.test(id);
 const cleanToken = (v) => String(v ?? '').trim().replace(/^Bearer\s+/i, '');
 
