@@ -240,10 +240,10 @@ export function tell(L) {
     const m = L.series.mainline;
     const era = L.series.your_era;
     const eraStats = era && L.series.eras?.[era.index];
-    chapter('place', 'Where you stand', `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
+    chapter('place', 'Where you stand', m.total === 1 ? (m.played ? 'You have played its only main game' : 'You have not played its only main game') : `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
       m.in_played ? [`. ${m.in_played} more are in `, m.played_in?.length === 1 ? B(m.played_in[0]) : 'collections', ', which you played (it does not say which of them).'] : '.',
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
-      L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
+      L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : m.played >= m.total ? ' You have no main game left to start.' : '');
   }
   // (a generation holds only play in its own years: nothing came after - but your play went somewhere)
   if (L.kind === 'generation' && L.next) {

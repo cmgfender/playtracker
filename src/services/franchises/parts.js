@@ -109,7 +109,9 @@ export function entryYear(en, gameYear) {
   const lo = hw?.[0] ?? null;
   let hi = [hw?.[1], playedYear].filter((x) => x != null).reduce((a, b) => Math.min(a, b), Infinity);
   if (hi === Infinity || (lo != null && hi < lo)) hi = hw?.[1] ?? null; // (a first play before the hardware existed: the dates are wrong)
-  let y = gameYear ?? hi ?? lo;
+  // (the day tracking began says when it was out by, not which release it is: with nothing else known, the title and that day decide)
+  const onlyTracked = gameYear == null && !hw && !(en.first_played_at > 0) && !(en.manual_start > 0);
+  let y = onlyTracked ? null : gameYear ?? hi ?? lo;
   if (y != null && lo != null && y < lo) y = lo;
   if (y != null && hi != null && y > hi) y = hi;
   return y;
@@ -125,7 +127,7 @@ export function partsOf(g, now = Date.now()) {
   if (!g.entries || g.entries.length < 2) return null;
   const keyOf = (h) => `${h.f.id}#${h.e.i}`;
   const placed = g.entries.map((en) => {
-    const hit = entryOf({ title: en.title || g.title, igdb_name: null, release_year: entryYear(en, g.release_year), ids: [`${en.platform}:${en.ext_id}`] });
+    const hit = entryOf({ title: en.title || g.title, igdb_name: null, release_year: entryYear(en, g.release_year), played_from: en.first_tracked_at > 0 ? new Date(en.first_tracked_at).getFullYear() : null, ids: [`${en.platform}:${en.ext_id}`] });
     // (only an entry of the series itself: a beta, bonus content or a launcher is no release of it)
     return { en, hit: hit?.e && (hit.how === 'title' || hit.how === 'version') ? hit : null };
   });
