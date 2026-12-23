@@ -113,7 +113,10 @@ export const obsidian = {
       if (!path && free.has(fold(name))) { path = free.get(fold(name)); free.delete(fold(name)); }
       let text = null; let mine = false;
       if (path) {
-        text = String(await ask(noteUrl(config, path), { method: 'GET', headers: { Accept: 'text/markdown' }, raw: true }) ?? '');
+        // (with its size: a note is written over only when all of it was read)
+        const note = await ask(noteUrl(config, path), { method: 'GET', headers: { Accept: 'application/vnd.olrapi.note+json' } });
+        if (typeof note?.content !== 'string' || (!note.content && note.stat?.size !== 0)) throw new ReportError('Obsidian did not send all of a note, so it was left as it is');
+        text = note.content;
         mine = property(text, 'vestigo_id') !== String(r.id);
       } else {
         path = `${inside}${name}.md`;
