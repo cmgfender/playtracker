@@ -1,4 +1,4 @@
-// Mastodon and Bluesky: a short post when you finish a game.
+// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game.
 //
 //  - Posts are public, so nothing from before it was turned on ever goes (fromNow), whatever is imported,
 //    shown again or dated later. A finish older than a week doesn't either, and three posts a day is
@@ -90,6 +90,8 @@ const NOTES = [
   'Hidden games are never posted. To take a post back, delete it there.',
   'If you use Vestigo on your phone and on a server, turn this on in only one of them.',
 ];
+
+const CHAT_NOTES = [...NOTES.slice(0, -1), 'Messages about syncs and milestones are something else: those are under Notifications.', NOTES.at(-1)];
 
 export const mastodon = {
   id: 'mastodon',
@@ -206,6 +208,16 @@ export const bluesky = {
   async test({ config, fetch }) { await signIn(config, fetch); return 'Bluesky answered. The next game you finish is posted.'; },
 };
 
+/** One post per row to a place that can't be asked what it already has: one left in doubt is never sent again. */
+const onceEach = (rows, trying, post) => each(rows, async (r) => {
+  if (r.left) return;
+  trying?.([{ key: r.key, sig: r.sig }]);
+  try { await post(r); } catch (err) {
+    if (!err.unsure && !err.page) trying?.([{ key: r.key, sig: '{"no":1}' }]);
+    throw err;
+  }
+});
+
 /** Text that Discord shows as it is: a title is no bold, link or mention. */
 const plainText = (s) => s.replace(/[\\*_~`|>#@:[\]()<-]/g, '\\$&');
 
@@ -219,7 +231,7 @@ export const discord = {
   fields: [
     { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://discord.com/api/webhooks/...', help: 'In a server you manage, open the channel’s settings, choose Integrations › Webhooks, make one and copy its link. Anyone with the link can post there.' },
   ],
-  notes: [...NOTES.slice(0, -1), 'Messages about syncs and milestones are something else: those are under Notifications.', NOTES.at(-1)],
+  notes: CHAT_NOTES,
 
   check(config) {
     const m = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{5,25})\/([\w-]{20,200})\/?(?:\?.*)?$/.exec(String(config.link || '').trim());
@@ -232,16 +244,7 @@ export const discord = {
   batch: 3,
   async send(rows, { config, fetch, trying }) {
     await hook(config, fetch); // (asked first: a server that is off leaves no post in doubt)
-    return each(rows, async (r) => {
-      if (r.left) return; // (it may be there: Discord can't be asked)
-      trying?.([{ key: r.key, sig: r.sig }]);
-      try {
-        await request(`${config.link}?wait=true`, { name: 'Discord', fetch, body: { content: words(r.game, [], plainText), allowed_mentions: { parse: [] } } });
-      } catch (err) {
-        if (!err.unsure && !err.page) trying?.([{ key: r.key, sig: '{"no":1}' }]);
-        throw err;
-      }
-    });
+    return onceEach(rows, trying, (r) => request(`${config.link}?wait=true`, { name: 'Discord', fetch, body: { content: words(r.game, [], plainText), allowed_mentions: { parse: [] } } }));
   },
   async test({ config, fetch }) {
     const { name } = await hook(config, fetch);
@@ -254,3 +257,115 @@ async function hook(config, fetch) {
   if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Discord does');
   return data;
 }
+
+/** Slack answers in plain words ("ok", "no_text"), also when it says no. */
+async function slackHook(config, fetch, body) {
+  const { status, data } = await request(config.link, { name: 'Slack', fetch, body, also: [200, 400, 403, 404, 410] });
+  if (status === 200 && data === 'ok') return true;
+  if (status === 400 && /^(no_text|invalid_payload|missing_text_or_fallback_or_attachments)$/.test(data)) return false;
+  if (status === 200) throw new ReportError('That address answered, but not as Slack does', { page: true });
+  throw new ReportError(/^(channel_is_archived|channel_not_found)$/.test(data) ? 'The Slack channel is gone or archived. Make a webhook for another one'
+    : data === 'action_prohibited' || data === 'posting_to_general_channel_denied' ? 'Slack does not let this webhook post in that channel' : 'Slack no longer knows that webhook. Make a new one and paste its link');
+}
+
+export const slack = {
+  id: 'slack',
+  label: 'Slack',
+  about: 'A short message in a Slack channel when you finish a game.',
+  site: 'https://api.slack.com/messaging/webhooks',
+  onPhone: true, fromNow: true,
+  unit: 'post',
+  fields: [
+    { key: 'link', label: 'Webhook link', secret: true, placeholder: 'https://hooks.slack.com/services/...', help: 'At api.slack.com/apps, make an app for your workspace, turn on Incoming Webhooks, add one to a channel and copy its link. Anyone with the link can post there.' },
+  ],
+  notes: CHAT_NOTES,
+
+  check(config) {
+    const m = /^https:\/\/hooks\.slack\.com\/services\/(T[A-Z0-9]{5,20})\/(B[A-Z0-9]{5,20})\/([A-Za-z0-9]{16,64})\/?$/.exec(String(config.link || '').trim());
+    if (!m) throw new ReportError('That is not a Slack webhook link. It starts with https://hooks.slack.com/services/', { status: 400 });
+    return { link: `https://hooks.slack.com/services/${m[1]}/${m[2]}/${m[3]}` };
+  },
+  where: (config) => `webhook ${config.link.split('/').at(-2)}`,
+  rows: finished('slack'),
+
+  batch: 3,
+  async send(rows, { config, fetch, trying }) {
+    await slackHook(config, fetch, {}); // (an empty message posts nothing, and says if the link still works)
+    // (only these three mean anything to Slack once its own formatting is off)
+    const plain = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return onceEach(rows, trying, async (r) => {
+      if (!await slackHook(config, fetch, { text: words(r.game, [], plain), mrkdwn: false, unfurl_links: false })) throw new ReportError('Slack did not accept the message');
+    });
+  },
+  async test({ config, fetch }) { await slackHook(config, fetch, {}); return 'Slack answered. The next game you finish is posted.'; },
+};
+
+/** Asks a Matrix server something; its own refusals in plain words. */
+async function matrixAsk(config, fetch, method, path, body, also = []) {
+  const { status, data } = await request(`${config.url}/_matrix/client/v3${path}`, { name: 'Matrix', method, fetch, body, also: [401, 403, 404, ...also], headers: { Authorization: `Bearer ${config.token}` } });
+  if (status === 401) throw new ReportError('Matrix turned down the access token. Signing out of that session ends it: copy a new one');
+  if (status === 403 && !also.includes(403)) throw new ReportError('That Matrix account can’t post in this room. Join it with the account first');
+  return { status, data };
+}
+/** The room's own id, once it is known that a message there would be seen. */
+async function matrixRoom(config, fetch) {
+  const me = await matrixAsk(config, fetch, 'GET', '/account/whoami');
+  if (typeof me.data?.user_id !== 'string') throw new ReportError('That address answered, but not as Matrix does. It may be under another name, such as matrix.example.com');
+  let room = config.room;
+  if (room.startsWith('#')) {
+    const { status, data } = await matrixAsk(config, fetch, 'GET', `/directory/room/${encodeURIComponent(room)}`);
+    if (status === 404 || typeof data?.room_id !== 'string') throw new ReportError(`Matrix knows no room called ${room}`);
+    room = data.room_id;
+  }
+  const { data } = await matrixAsk(config, fetch, 'GET', '/joined_rooms');
+  if (!Array.isArray(data?.joined_rooms)) throw new ReportError('Matrix gave an answer Vestigo does not know');
+  if (!data.joined_rooms.includes(room)) throw new ReportError(`${me.data.user_id} is not in that room. Join it with the account first`);
+  // SEC: a plain message in an encrypted room would be readable by the server, and look out of place
+  const lock = await matrixAsk(config, fetch, 'GET', `/rooms/${encodeURIComponent(room)}/state/m.room.encryption`);
+  if (lock.status !== 404) throw new ReportError('That room is encrypted, and Vestigo can’t write encrypted messages. Use a room without encryption');
+  return room;
+}
+
+export const matrix = {
+  id: 'matrix',
+  label: 'Matrix',
+  about: 'A short message in a Matrix room when you finish a game.',
+  site: 'https://matrix.org',
+  onPhone: true, fromNow: true,
+  unit: 'post',
+  fields: [
+    { key: 'url', label: 'Your Matrix server', placeholder: 'https://matrix.org', help: 'In Element: Settings › Help & About, under Homeserver.' },
+    { key: 'room', label: 'Room', placeholder: '#games:matrix.org', help: 'Its address or its internal ID (starts with !), from the room’s settings. It can’t be an encrypted room.' },
+    { key: 'token', label: 'Access token', secret: true, placeholder: '', help: 'In Element: Settings › Help & About › Access Token. It opens the whole account, so an account made for this is best.' },
+  ],
+  notes: CHAT_NOTES,
+
+  check(config) {
+    const room = String(config.room || '').trim().replace(/^https:\/\/matrix\.to\/#\//, '').replace(/\?.*$/, '');
+    let name = room; try { name = decodeURIComponent(room); } catch { /* as typed */ }
+    if (!/^[#!][^\s/?]{1,250}$/.test(name)) throw new ReportError('A room looks like #games:matrix.org, or its ID, which starts with !', { status: 400 });
+    return { url: address(config.url), room: name, token: String(config.token || '').replace(/^Bearer\s+/i, '') };
+  },
+  where: (config) => `${config.room} on ${new URL(config.url).host}`,
+  rows: finished('matrix'),
+
+  batch: 3,
+  async send(rows, { config, fetch, trying }) {
+    const room = await matrixRoom(config, fetch);
+    return each(rows, async (r) => {
+      if (r.left && Date.now() - r.left.at > KNOWS_KEY) return; // (it may be there, and asking again could post it twice)
+      if (!r.left) trying?.([{ key: r.key, sig: r.sig }]);
+      // (a message sent again under the same name is the same message)
+      const name = createHash('sha256').update(`vestigo ${room} ${r.key}`).digest('hex').slice(0, 32);
+      try {
+        const { status, data } = await matrixAsk(config, fetch, 'PUT', `/rooms/${encodeURIComponent(room)}/send/m.room.message/${name}`, { msgtype: 'm.text', body: words(r.game) });
+        if (status === 404) throw new ReportError('Matrix no longer knows that room');
+        if (typeof data?.event_id !== 'string') throw new ReportError('Matrix gave an answer Vestigo does not know', { unsure: true });
+      } catch (err) {
+        if (!err.unsure && !err.page && !r.left) trying?.([{ key: r.key, sig: '{"no":1}' }]);
+        throw err;
+      }
+    });
+  },
+  async test({ config, fetch }) { await matrixRoom(config, fetch); return 'Matrix answered. The next game you finish is posted.'; },
+};

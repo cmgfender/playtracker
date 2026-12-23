@@ -276,7 +276,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     add(p, null, meta[p.id].name);
     p.querySelectorAll('.setting').forEach((el) => add(p, el, el.querySelector('.t')?.textContent || '', el.querySelector('.d')?.textContent || ''));
     p.querySelectorAll('.field').forEach((el) => add(p, el, el.querySelector('label')?.textContent || '', el.querySelector('.help')?.textContent || ''));
-    p.querySelectorAll('h3, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
+    p.querySelectorAll('h3, [data-rep] h2, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
   }
   const find = (text) => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);

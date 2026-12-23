@@ -55,11 +55,11 @@ function card(st) {
   const link = `<a class="link" href="${esc(st.site)}" target="_blank" rel="noopener">About ${esc(st.label)}</a>`;
   // one not in use is a line that opens: its name and what it does
   if (!st.configured) {
-    return `<details class="rep rep-off" data-rep="${esc(st.id)}"><summary><span class="grow"><h3>${esc(st.label)}</h3><span class="small muted">${esc(st.about)}</span></span><span data-rep-badge></span>${icon('chevR', 'ic-16 chev')}</summary>
+    return `<details class="rep rep-off" data-rep="${esc(st.id)}"><summary><span class="grow"><h2>${esc(st.label)}</h2><span class="small muted">${esc(st.about)}</span></span><span data-rep-badge></span>${icon('chevR', 'ic-16 chev')}</summary>
       <div class="rep-set">${form(st)}${notes}<p class="small" style="margin:12px 0 0">${link}</p></div></details>`;
   }
   return `<section class="rep" data-rep="${esc(st.id)}" aria-labelledby="rep-h-${esc(st.id)}">
-    <div class="card-h"><h3 id="rep-h-${esc(st.id)}">${esc(st.label)}</h3><span data-rep-badge>${reportBadge(st)}</span></div>
+    <div class="card-h"><h2 id="rep-h-${esc(st.id)}">${esc(st.label)}</h2><span data-rep-badge>${reportBadge(st)}</span></div>
     <p class="small muted" style="margin-top:-6px">${esc(st.about)} ${link}</p>
     <details class="yt-acct"><summary><span class="grow"><span class="t">Connected</span><span class="d mono">${esc(st.where)}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary><div style="margin-top:12px">${form(st)}</div></details>
       <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
@@ -70,8 +70,8 @@ function card(st) {
 
 // What the ones not in use are for, so a long list can be read at a glance. One not named here goes last.
 const GROUPS = [
-  ['Keep a list of your games', ['notion', 'airtable', 'obsidian', 'neodb', 'ryot']],
-  ['Post when you finish a game', ['mastodon', 'bluesky', 'discord']],
+  ['Keep a list of your games', ['notion', 'airtable', 'grist', 'obsidian', 'neodb', 'ryot']],
+  ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'slack', 'matrix']],
   ['Goals, smart home and your own servers', ['beeminder', 'homeassistant', 'romm', 'questarr']],
 ];
 /** The ones you use first, then the rest by what they are for. */

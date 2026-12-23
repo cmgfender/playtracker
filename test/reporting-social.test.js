@@ -1,9 +1,9 @@
-// Posting a finished game to Mastodon and Bluesky, against stand-ins that keep to their documented APIs.
+// Posting a finished game to Mastodon, Bluesky, Discord, Slack and Matrix, against stand-ins that keep to their documented APIs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
-import { mastodon, bluesky, discord, words } from '../src/reporting/social.js';
+import { mastodon, bluesky, discord, slack, matrix, words } from '../src/reporting/social.js';
 import { dayKey } from '../src/services/stats.js';
 import { importRows } from '../src/services/importer.js';
 
@@ -159,4 +159,67 @@ test('a choice is one of what is offered, and the first one unless picked', asyn
   assert.equal(field().options[0][0], 'public'); r.configure('mastodon', { config: CONFIG.mastodon }); assert.equal(field().value, 'public');
   for (const [v] of field().options) { r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: v } }); assert.equal(field().value, v); }
   assert.throws(() => r.configure('mastodon', { config: { ...CONFIG.mastodon, visibility: 'everyone' } }));
+});
+
+const HOOK = `https://hooks.slack.com/services/T${'0'.repeat(8)}/B${'0'.repeat(8)}/${'x'.repeat(24)}`; // (the shape of a link, and nobody's)
+function slackRoom() {
+  const s = { said: [], gone: null };
+  const plain = (text, status = 200) => new Response(text, { status, headers: { 'content-type': 'text/html' } }); // (as Slack does)
+  s.fetch = async (url, o) => {
+    if (url !== HOOK) return plain('invalid_token', 403); if (s.gone) return plain(s.gone, s.gone === 'no_service' ? 404 : 410);
+    const b = JSON.parse(o.body); if (!b.text) return plain('no_text', 400);
+    assert.equal(b.mrkdwn, false); s.said.push(b.text); return plain('ok');
+  };
+  return s;
+}
+const SERVER = 'https://matrix.test'; const ROOM = '!abc:matrix.test';
+function matrixServer() {
+  const s = { said: new Map(), joined: [ROOM], locked: false };
+  s.fetch = async (url, o) => {
+    const u = new URL(url); const path = decodeURIComponent(u.pathname).replace('/_matrix/client/v3', '');
+    if (o.headers.Authorization !== 'Bearer TOK') return Response.json({ errcode: 'M_UNKNOWN_TOKEN' }, { status: 401 });
+    if (path === '/account/whoami') return Response.json({ user_id: '@me:matrix.test' });
+    if (path === '/directory/room/#games:matrix.test') return Response.json({ room_id: ROOM });
+    if (path === '/joined_rooms') return Response.json({ joined_rooms: s.joined });
+    if (path === `/rooms/${ROOM}/state/m.room.encryption`) return s.locked ? Response.json({ algorithm: 'm.megolm.v1.aes-sha2' }) : Response.json({ errcode: 'M_NOT_FOUND' }, { status: 404 });
+    const name = path.match(/^\/rooms\/!abc:matrix\.test\/send\/m\.room\.message\/([0-9a-f]{32})$/)?.[1];
+    if (!name) return Response.json({ errcode: 'M_NOT_FOUND' }, { status: 404 });
+    assert.equal(o.method, 'PUT'); s.said.set(name, JSON.parse(o.body).body); return Response.json({ event_id: '$1' });
+  };
+  return s;
+}
+const CHATS = {
+  slack: { target: slack, make: slackRoom, config: { link: HOOK }, said: (s) => s.said },
+  matrix: { target: matrix, make: matrixServer, config: { url: SERVER, room: '#games:matrix.test', token: 'TOK' }, said: (s) => [...s.said.values()] },
+};
+for (const [id, { target, make, config, said }] of Object.entries(CHATS)) {
+  const world = () => { const s = make(); const l = library(); return { ...l, s, r: new Reporting({ db: l.db, settings: l.settings, fetch: s.fetch, targets: [target] }) }; };
+  test(`${id}: one message per finished game, and nothing from before`, async () => {
+    const { s, db, add, r } = world(); add('Before', { status: 'beaten', beaten_on: ago(0) }); const a = add('Tom & <Jerry>', { minutes: 120 });
+    assert.match((await r.test(id, config)).message, /answered/); assert.equal(said(s).length, 0, 'the test posts nothing');
+    r.configure(id, { config, on: true }); beat(db, a); await r.send(id); await r.send(id);
+    assert.deepEqual(said(s), [`I finished ${id === 'slack' ? 'Tom &amp; &lt;Jerry&gt;' : 'Tom & <Jerry>'} after 2 hours.`]);
+    assert.ok(!/abcdefghijklmnop|TOK/.test(JSON.stringify(r.status(id))));
+  });
+  test(`${id}: whatever it answers, a game is never told twice`, async () => {
+    await damaged(async (spoil, what) => {
+      const { s, db, add, r } = world(); r.configure(id, { config, on: true }); beat(db, add('A')); beat(db, add('B'));
+      r.fetch = spoil(s.fetch); await r.send(id).catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+      r.fetch = s.fetch; await r.send(id); await r.send(id);
+      assert.equal(new Set(said(s)).size, said(s).length, what); assert.ok(said(s).length >= 1, what);
+    });
+  });
+}
+
+test('slack and matrix say what is wrong', async () => {
+  const s = slackRoom(); let l = library(); let r = new Reporting({ db: l.db, settings: l.settings, fetch: s.fetch, targets: [slack] });
+  assert.throws(() => r.configure('slack', { config: { link: HOOK.replace('slack.com', 'slack.com.evil.test') } }), /not a Slack webhook link/);
+  await assert.rejects(r.test('slack', { link: HOOK.replace('xxx', 'yyy') }), /no longer knows that webhook/);
+  s.gone = 'channel_is_archived'; await assert.rejects(r.test('slack', { link: HOOK }), /gone or archived/);
+  const m = matrixServer(); l = library(); r = new Reporting({ db: l.db, settings: l.settings, fetch: m.fetch, targets: [matrix] }); const ok = CHATS.matrix.config;
+  await assert.rejects(r.test('matrix', { ...ok, token: 'no' }), /turned down the access token/);
+  await assert.rejects(r.test('matrix', { ...ok, room: '#other:matrix.test' }), /knows no room called #other/);
+  assert.throws(() => r.configure('matrix', { config: { ...ok, room: 'games' } }), /looks like #games/);
+  await r.test('matrix', { ...ok, room: `https://matrix.to/#/${encodeURIComponent('#games:matrix.test')}?via=x` });
+  m.locked = true; await assert.rejects(r.test('matrix', ok), /encrypted/); m.joined = []; await assert.rejects(r.test('matrix', ok), /@me:matrix\.test is not in that room/);
 });

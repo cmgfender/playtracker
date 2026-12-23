@@ -53,3 +53,28 @@ export function gameNames({ db, settings }) {
     where: (name) => (live.has(name) ? 'here' : String(name).startsWith(`${lib}-`) ? 'gone' : 'elsewhere'),
   };
 }
+
+/**
+ * Which row of a table elsewhere each game has: found by its name (gameNames), or the row a deleted copy
+ * of the same title left behind. A title another library of yours keeps there is left to it (done).
+ * @param {{ key: string, game: any, names: ReturnType<typeof gameNames> }[]} rows
+ * @param {{ id: any, name: any, called: any }[]} found the rows there; one with no name is your own
+ * @param {(g: any) => string} titleOf the title as it is written there
+ */
+export function pairUp(rows, found, titleOf) {
+  const mine = new Map(); const gone = new Map(); const theirs = new Set();
+  for (const p of found) {
+    if (p.id == null || !p.name) continue;
+    const where = rows[0].names.where(p.name);
+    if (where === 'here') mine.set(p.name, p.id); else if (where === 'gone') gone.set(p.called, p.id); else theirs.add(p.called);
+  }
+  const done = []; const update = []; const create = [];
+  for (const r of rows) {
+    const called = titleOf(r.game);
+    let row = mine.get(r.game.name);
+    if (row == null && gone.has(called)) { row = gone.get(called); gone.delete(called); }
+    if (row == null && theirs.has(called)) { done.push(r.key); continue; }
+    (row != null ? update : create).push({ row, r });
+  }
+  return { done, update, create };
+}
