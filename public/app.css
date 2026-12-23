@@ -1345,7 +1345,8 @@ kbd svg { width: 11px; height: 11px; }
 .first-guide { margin-top: 14px; border-top: 1px solid var(--line); }
 .first-guide > summary { color: var(--accent-ink); cursor: pointer; padding-top: 14px; min-height: 44px; }
 @media (max-width: 650px) {
-  .first-actions { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  /* (not a grid of one column: turned sideways and back, an iPhone kept every row as tall as the tallest) */
+  .first-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
   .first-actions .btn { padding: 9px 10px; gap: 8px; }
 }
 .hiw ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
