@@ -186,7 +186,7 @@ describe('Vestigo web UI, polish', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('Customize home dialog: moving a section keeps focus in the dialog, on that section', async () => {
+  test('Customize Today dialog: moving a section keeps focus in the dialog, on that section', async () => {
     const h = await visit(S, '/');
     const { page } = h;
     try {

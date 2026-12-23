@@ -873,7 +873,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(h0.indexOf('Top this month') < h0.indexOf('Recent sessions'));
       assert.ok(!h0.some((x) => /at a glance/.test(x)), 'heatmap is off by default');
       await page.locator('#dash-custom').click();
-      await page.locator('.modal', { hasText: 'Customize home' }).waitFor();
+      await page.locator('.modal', { hasText: 'Customize Today' }).waitFor();
       await row('Recent sessions').locator('label.switch span').click();
       await row('Accounts').locator('label.switch span').click();
       for (let i = 0; i < 4; i++) await row('Accounts').locator('[data-up]').click();
@@ -900,7 +900,7 @@ describe('Vestigo web UI (no password)', UI, () => {
 
       // hide everything -> explanatory message with a way back
       await page.locator('#dash-custom').click();
-      await page.locator('.modal', { hasText: 'Customize home' }).waitFor();
+      await page.locator('.modal', { hasText: 'Customize Today' }).waitFor();
       const rows = page.locator('.modal .layout-row');
       const n = await rows.count();
       assert.equal(n, 14, 'all fourteen home sections are listed');
@@ -2551,7 +2551,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await fake.start([]);
       fake.running = false;
       await toast(page, 'Sync complete · no new play');
-      assert.ok(await page.locator('.modal', { hasText: 'Customize home' }).isVisible(), 'the dialog is still open');
+      assert.ok(await page.locator('.modal', { hasText: 'Customize Today' }).isVisible(), 'the dialog is still open');
       assert.ok(await page.evaluate((v) => v === document.querySelector('#view'), view), 'Home was not re-rendered under it');
       await page.keyboard.press('Escape');
       await fake.start([{ sessions_created: 1, minutes_added: 30 }]);
@@ -2754,7 +2754,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       const dialogs = [
         ['/sessions', '#s-log', 'What did you play?', async () => { await toLogForm(page); await page.locator('#gp').fill('ce'); await page.locator('#gp-list [role=option]').first().waitFor(); }],
         ['/sessions', '#s-log', 'What did you play?', async () => { await page.locator('#add-say').fill('2 hours of Celeste'); await page.locator('.say-play').first().waitFor(); }],
-        ['/sessions', '[data-edit-session]', null], ['/library', '#lib-add', 'Add a game'], ['/', '#dash-custom', 'Customize home'],
+        ['/sessions', '[data-edit-session]', null], ['/library', '#lib-add', 'Add a game'], ['/', '#dash-custom', 'Customize Today'],
         [`/game/${D.ids.celeste}`, ['#g-more', '#g-edit'], 'Name and cover'], [`/game/${D.ids.celeste}`, '[data-fx^="copy:"]', null, () => h.settle()], [`/game/${D.ids.celeste}`, ['#g-more', '#g-merge'], 'Same game as', () => h.settle()],
         ['/library', '#lib-add', 'Add a game'], ['/', '[data-action="palette"]', 'Search', async () => { await page.keyboard.type('ce'); await page.locator('#pal-list [role=option]').first().waitFor(); }],
         ['/insights', '[data-action="palette"]', 'Search'],

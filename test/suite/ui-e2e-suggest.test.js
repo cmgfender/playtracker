@@ -275,7 +275,7 @@ describe('What should I play?', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a Home section: hidden and shown again from Customize home', async () => {
+  test('a Home section: hidden and shown again from Customize Today', async () => {
     const h = await home();
     const { page } = h;
     try {
