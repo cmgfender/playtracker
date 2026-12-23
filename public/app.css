@@ -1979,7 +1979,8 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .shelf-line button:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shelf-line .cover { width: 30px; height: 44px; border-radius: 6px; }
 .shelf-line .cover .ph .full { display: none; }
-.shelf-line .cover .ph .ini { display: block; }
+.shelf-line .cover .ph { padding: 0; } /* (a full cover's padding leaves its letters no room here) */
+.shelf-line .cover .ph .ini { display: block; font-size: min(0.75rem, 40cqi); }
 .shelf-line-c { display: flex; }
 .shelf-line-c > * + * { margin-left: -14px; box-shadow: 0 0 0 2px var(--panel); }
 .shelf-line > .ic-16 { flex: none; color: var(--muted); }

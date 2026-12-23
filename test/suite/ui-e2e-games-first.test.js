@@ -37,6 +37,13 @@ describe('what you came for comes first', UI, () => {
         const line = page.locator('.shelf-line[data-shelf="backlog"]');
         assert.ok((await line.boundingBox()).height <= 80);
         assert.equal(await page.locator('#lib-jump').count(), 0);
+        const ini = await line.locator('.cover').first().evaluate((c) => {
+          const i = c.querySelector('.ph .ini'); if (!i) return null; // (it has art)
+          const r = document.createRange(); r.selectNodeContents(i);
+          const [a, b] = [c.getBoundingClientRect(), r.getBoundingClientRect()];
+          return { shown: b.width > 0, inside: b.left >= a.left - 1 && b.right <= a.right + 1, size: parseFloat(getComputedStyle(i).fontSize) };
+        });
+        assert.ok(ini && ini.shown && ini.inside && ini.size >= 10, `the small cover shows its initials: ${JSON.stringify(ini)}`);
         assert.ok(await top(page, '#lib-items .tile') < vp.height * 0.6, 'the first game is on the first screen');
         await line.getByRole('button', { name: 'Waiting in the backlog' }).press('Enter');
         await page.waitForURL(/status=backlog/);
