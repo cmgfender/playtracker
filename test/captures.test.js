@@ -76,15 +76,21 @@ test('Xbox title, Steam folder, preserved ID, generic timestamp, aliases and a s
   assert.equal(parseCapture('20250230140005_1.jpg').time,null);
   assert.equal(match('IMG_2013.png',time).timeSource,'modified');
 });
-test('multiple releases, session conflicts, estimates and a daily record all need confirmation',()=>{
+test('multiple releases, session conflicts, estimates and a daily record need confirmation; one tracked session does not',()=>{
   const duplicate=captureMatcher({games:[...games,{...games[0],id:45}],sessions:[]});
   assert.equal(duplicate('Risk of Rain.jpg').automatic,null);
   const match=captureMatcher({games,sessions:[session]});
   assert.equal(match('Risk of Rain.jpg',time).automatic,null);
   assert.equal(match('Risk of Rain 2.jpg',time).automatic,2);
   assert.equal(match(stamp).suggestions[0].reason,'session');
-  assert.equal(match(stamp).automatic,null);
-  assert.equal(match('IMG.jpg',session.end).suggestions.length,0);
+  assert.equal(match(stamp).automatic,2);
+  const both=captureMatcher({games,sessions:[session,{...session,game:1}]});
+  assert.equal(both(stamp).automatic,null);
+  assert.equal(both(stamp).likely,null);
+  // a modified time is when the file was copied: it suggests, and never decides
+  assert.equal(match('IMG.jpg',time).suggestions[0].reason,'session');
+  assert.equal(match('IMG.jpg',time).automatic,null);
+  assert.equal(match('IMG.jpg',session.end).suggestions[0].reason,'near');
   for (const [kind,day,reason] of [['estimate',false,'estimate'],['play',true,'day']]) {
     const m=captureMatcher({games,sessions:[{...session,kind,day,start:null,end:null,from:time-100,to:time+100}]});
     assert.equal(m(stamp).automatic,null);
@@ -591,7 +597,7 @@ test('NVIDIA, Game Bar and Switch file names',()=>{
     assert.equal(parsed.time,time,name);
     assert.equal(parsed.name,'',name);
     const found=match('Nintendo/Album/2025/03/10/'+name,1);
-    assert.equal(found.automatic,null,name);
+    assert.equal(found.automatic,2,name);
     assert.equal(found.suggestions[0].reason,'session',name);
   }
   assert.equal(parseCapture('2025023014000500_c.jpg').time,null);
@@ -655,7 +661,7 @@ test('the compact history gives the same suggestions as the full one, play for p
   for (let i=0;i<600;i++) {
     const start=base+rnd(24*60)*hourMs/6, long=[1,2,5,25,27,0][rnd(6)]*hourMs+rnd(3)*60000, end=start+long;
     const shape=rnd(5);
-    put.run(entry.get(ids[rnd(ids.length)]).id,['play','play','estimate'][rnd(3)],['manual','sync','sync'][rnd(3)],['exact','window','low'][rnd(3)],
+    put.run(entry.get(ids[rnd(ids.length)]).id,['play','play','estimate'][rnd(3)],['manual','sync','sync'][rnd(3)],['exact','window','pinned'][rnd(3)],
       shape<3 ? start : shape===3 ? null : 0, shape<3 ? end : null, shape<2 ? null : start, shape<2 ? null : end,
       [0,5,60][rnd(3)],['steam-day',null,'x'][rnd(3)]);
   }
@@ -674,7 +680,10 @@ test('the compact history gives the same suggestions as the full one, play for p
     const time=base-2*hourMs+rnd(24*60+300)*hourMs/6+rnd(2);
     const one=a('IMG_'+i+'.png',time), two=b('IMG_'+i+'.png',time);
     assert.deepEqual(two,one);
-    assert.deepEqual(new Set(one.suggestions.map(s=>s.id)),new Set(plain(time)));
+    // (a game played near the moment but not at it comes besides, and says so)
+    const held=new Set(plain(time)), given=new Set(one.suggestions.map(s=>s.id));
+    for (const id of held) assert.ok(given.has(id));
+    for (const s of one.suggestions) assert.ok(held.has(s.id) || s.reason==='near');
     seen+=one.suggestions.length;
   }
   assert.ok(seen>1000,'the moments fell inside plays: '+seen);
@@ -854,4 +863,57 @@ test('RetroArch, Ubisoft Connect and AMD file names give their title and their t
   // a copy of one still asks, as any copy does
   assert.equal(match('Risk of Rain 2 (USA)-250310-140005 (1).png',1).automatic,2);
   assert.equal(match('Risk of Rain (2)-250310-140005.png',1).automatic,null);
+});
+
+const at=(iso)=>new Date(iso).getTime();
+const named=ms=>{ const d=new Date(ms), n=x=>String(x).padStart(2,'0');
+  return `${d.getFullYear()}${n(d.getMonth()+1)}${n(d.getDate())}${n(d.getHours())}${n(d.getMinutes())}${n(d.getSeconds())}_1.png`; };
+test('an achievement earned within five minutes names a capture without a name, unless another game was near',()=>{
+  const t=at('2024-05-04T20:11:07');
+  const one=captureMatcher({games,sessions:[],moments:[{game:2,at:String(t)},{game:1,at:String(t-9*3600000)}]});
+  assert.equal(one(named(t+4*60000)).automatic,2);
+  assert.equal(one(named(t+6*60000)).automatic,null);
+  assert.equal(one(named(t+6*60000)).likely,2);
+  assert.equal(one(named(t+4*3600000)).likely,null);
+  assert.deepEqual(one(named(t+4*3600000)).suggestions.map(s=>[s.id,s.reason]),[[2,'near']]);
+  assert.equal(one(named(t+13*3600000)).suggestions.length,0);
+  assert.equal(one('IMG_1.png',t).automatic,null);
+  assert.equal(one('IMG_1.png',t).likely,null);
+  const two=captureMatcher({games,sessions:[],moments:[{game:2,at:String(t)},{game:1,at:String(t+50*60000)}]});
+  assert.equal(two(named(t+60000)).automatic,null);
+  assert.equal(two(named(t+60000)).likely,2);
+  // a sign of play that may be only when an app looked suggests, and never decides
+  const loose=captureMatcher({games,sessions:[],moments:[{game:2,about:String(t)}]});
+  assert.equal(loose(named(t)).automatic,null);
+  assert.equal(loose(named(t)).likely,2);
+  // a date without a time is no moment
+  const noon=at('2024-05-04T12:00:00');
+  assert.equal(captureMatcher({games,sessions:[],moments:[{game:2,at:String(noon)}]})(named(noon)).suggestions.length,0);
+});
+test('the time settles a title two games share, and an edition the library names more simply',()=>{
+  const t=at('2024-05-04T20:11:07'), twin={...games[0],id:45,title:'Risk of Rain'};
+  const file=name=>name+' '+named(t+60000).replace('_1','');
+  const match=captureMatcher({games:[...games,twin],sessions:[],moments:[{game:45,at:String(t)}]});
+  assert.equal(match(file('Risk of Rain')).automatic,45);
+  assert.equal(match('Risk of Rain.png',t).automatic,null);
+  const deluxe=match(file('Risk of Rain 2 Deluxe Edition'));
+  assert.equal(deluxe.automatic,null);
+  assert.deepEqual(deluxe.suggestions.map(s=>[s.id,s.reason]),[[45,'near'],[2,'similar']]);
+  const right=captureMatcher({games,sessions:[],moments:[{game:2,at:String(t)}]});
+  assert.equal(right(file('Risk of Rain 2 Deluxe Edition')).automatic,2);
+  assert.equal(right('Risk of Rain 2 Deluxe Edition.png',1).automatic,null);
+  assert.equal(right('Risk of Rain 2 Deluxe Edition.png',1).likely,2);
+  assert.equal(right('Some Other Game '+named(t)).automatic,null);
+});
+test('achievement times and dated captures reach the matcher, without excluded copies or hidden games',async t=>{
+  const h=app(t), seen=await h.add('Halo'), hidden=await h.add('Secret');
+  const entry=id=>h.db.prepare('SELECT id FROM entries WHERE game_id=?').get(id).id;
+  const put=h.db.prepare("INSERT INTO achievements(entry_id,ach_id,name,unlocked,unlocked_at,first_seen_at,updated_at) VALUES(?,?,'x',1,?,1,1)");
+  put.run(entry(seen),'a',1700000001000); put.run(entry(seen),'b',1700000001000); put.run(entry(hidden),'a',1700000002000);
+  h.db.prepare("UPDATE entries SET hist=? WHERE id=?").run(JSON.stringify({anchors:[1700000001000,1700000003000]}),entry(seen));
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(hidden);
+  const all=(await h.ok('/captures/library')).moments;
+  assert.deepEqual(all,[{game:seen,at:'1700000001000'},{game:seen,about:'1700000003000'}]);
+  assert.equal((await h.ok('/captures/library?scope=games')).moments,undefined);
+  assert.deepEqual(captureCatalog(h.db,{spans:true}).moments,all);
 });

@@ -14,13 +14,13 @@ const pad = (n) => String(n).padStart(2, '0');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 describe('Captures in the browser', { timeout: 120_000, skip: skipReason || false }, () => {
-  let browser; let close; let origin; let ids; let dir;
+  let browser; let close; let origin; let ids; let dir; let root; let made;
   const now = new Date();
   const stamp = (d, n) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 20-15-${pad(n)}`;
   before(async () => {
     if (skipReason) return;
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'captures-ui-')));
-    const root = path.join(dir, 'captures');
+    root = path.join(dir, 'captures');
     fs.mkdirSync(root);
     const lastYear = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
     const old = new Date(now.getFullYear() - 2, (now.getMonth() + 6) % 12, 5);
@@ -36,7 +36,6 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     fs.writeFileSync(path.join(root, 'Halo.jxr'), 'x');
     const { VESTIGO_CAPTURES_DIR: was } = process.env;
     process.env.VESTIGO_CAPTURES_DIR = root;
-    let made;
     try { made = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false }); } finally { if (was === undefined) delete process.env.VESTIGO_CAPTURES_DIR; else process.env.VESTIGO_CAPTURES_DIR = was; }
     close = made.close;
     await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
@@ -323,5 +322,37 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
       await page.goto(`http://127.0.0.1:${made.server.address().port}/settings#captures`);
       await page.locator('#cap-st', { hasText: 'Connect the folder' }).waitFor();
     } finally { await ctx.close(); made.close(); }
+  });
+
+  test('captures without a name show their probable game, and a group is given it in one go', async () => {
+    const t = new Date(now.getFullYear() - 3, 4, 9, 20, 11, 7).getTime();
+    const db = made.app.db;
+    const res = await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Cocoon', merge: false }) });
+    const { id } = await res.json();
+    const entry = db.prepare('SELECT id FROM entries WHERE game_id=?').get(id).id;
+    db.prepare("INSERT INTO achievements(entry_id,ach_id,name,unlocked,unlocked_at,first_seen_at,updated_at) VALUES(?,'a','A',1,?,1,1)").run(entry, t);
+    const file = (min) => { const d = new Date(t + min * 60000); return path.join(root, `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}07_1.png`); };
+    const added = [2, 20, 40, 60].map(file);
+    added.forEach((f, i) => fs.writeFileSync(f, Buffer.concat([PNG, Buffer.alloc(200 + i)])));
+    const { page, errors, done } = await open('/captures', 390, { touch: true });
+    try {
+      await page.waitForSelector('.capture-grid article');
+      assert.equal(await page.locator('.capture-grid article strong', { hasText: /^Cocoon$/ }).count(), 1, 'two minutes after an achievement: matched');
+      assert.equal(await page.locator('.capture-grid article strong', { hasText: /^Maybe Cocoon$/ }).count(), 3);
+      await page.locator('[data-filter=review]').click();
+      assert.equal(await page.locator('[data-guess]').innerText(), 'Cocoon · 3');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator('[data-guess]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.capture-detail .capture-strip img').length === 3 && document.querySelector('.capture-detail .capture-strip img[src]'));
+      await page.locator('.capture-detail [data-game]', { hasText: 'Yes, all 3' }).click();
+      await page.waitForFunction(() => !document.querySelector('[data-guess]'));
+      await page.locator('[data-filter=games]').click();
+      assert.match(await page.locator('.capture-albums article', { hasText: 'Cocoon' }).innerText(), /4 captures/);
+      assert.deepEqual(errors, []);
+    } finally {
+      added.forEach((f) => fs.rmSync(f));
+      db.prepare('DELETE FROM achievements').run();
+      await done();
+    }
   });
 });
