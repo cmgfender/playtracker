@@ -64,4 +64,26 @@ describe('the brief', () => {
       assert.equal(b.text, 'Nothing played in the last 7 days. The last time was Borealis, 14 days ago.');
     } finally { clock.set(NOW); }
   });
+
+  test('years later: months and years, not 1905 days', async () => {
+    try {
+      for (const [y, said] of [[2026, '3 months ago'], [2027, '15 months ago'], [2031, 'about 5 years ago']]) {
+        clock.set(local(y, 6, 20, 15));
+        assert.equal((await h.get('/summary/brief')).text, `Nothing played in the last 7 days. The last time was Borealis, ${said}.`);
+      }
+    } finally { clock.set(NOW); }
+  });
+
+  test('two games on the last day: the one played last, as Sessions and /widget say', async () => {
+    clock.set(local(2026, 4, 1, 15));
+    try {
+      await logSession(h, g.c, local(2026, 3, 20, 21), 30);
+      await logSession(h, g.a, local(2026, 3, 20, 9), 30);
+      assert.equal((await h.get('/summary/brief')).last_played.title, 'Cinder');
+      assert.equal((await h.get('/widget')).last_played, 'Cinder');
+      await logSession(h, g.b, local(2026, 3, 20, 23), 20);
+      assert.equal((await h.get('/summary/brief')).last_played.title, 'Borealis');
+      assert.equal((await h.get('/widget')).last_played, 'Borealis');
+    } finally { clock.set(NOW); }
+  });
 });

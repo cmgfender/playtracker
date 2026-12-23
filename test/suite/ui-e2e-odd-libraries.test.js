@@ -1,0 +1,64 @@
+// Today with libraries of unusual kinds: one game only, only wishes, a hidden game played most, one game's many gaps.
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView } from './helpers/ui-e2e-harness.js';
+
+describe('Vestigo web UI, unusual libraries', { skip: skipReason || false }, () => {
+  let browser; let guard;
+  before(async () => { guard = installFetchGuard(); browser = await chromium.launch(); });
+  after(async () => { await browser?.close(); guard?.restore(); });
+
+  /** Today, for the library `fill` makes; `gaps`: what the server asks about days without a sync. */
+  const today = async (fill, check, gaps = null) => {
+    const S = await startApp();
+    const add = async (title, body = {}) => { const g = await S.ok('/games', { method: 'POST', body: { title, ...body } }); return g.id ?? g.game?.id; };
+    const play = (id, minutes, ago = 0) => S.ok('/sessions', { method: 'POST', body: { game_id: id, started_at: Date.now() - (minutes + ago) * 60_000, minutes } });
+    let h;
+    try {
+      await fill({ S, add, play });
+      h = await openPage(browser, S.origin, {});
+      if (gaps) await h.page.route('**/api/v1/which-days*', (r) => r.fulfill({ json: { items: gaps } }));
+      await h.page.goto(`${S.origin}/`);
+      await waitView(h.page);
+      await h.settle();
+      await check(h.page);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h?.close(); S.close(); }
+  };
+  const nothing = (page) => page.locator('#dash-suggest .sg-empty p').first().innerText();
+
+  test('one game, played now: what was left out, not "connect an account"', async () => {
+    await today(async ({ add, play }) => play(await add('Dota 2'), 45), async (page) => {
+      assert.equal(await nothing(page), 'Nothing to suggest with these choices. Left out: the game you are in the middle of.');
+    });
+  });
+
+  test('only wishes: they are what was left out', async () => {
+    await today(async ({ add }) => { for (const t of ['Silksong', 'Light No Fire']) await add(t, { status: 'wishlist' }); }, async (page) => {
+      assert.equal(await nothing(page), 'Nothing to suggest with these choices. Left out: 2 games on your wishlist.');
+    });
+  });
+
+  test('a hidden game played most today is not named under the headline', async () => {
+    let secret;
+    const line = (page) => page.locator('#view h1 + p').innerText();
+    // (the two sittings may straddle midnight: whatever is of today, the hidden game is the most of it)
+    await today(async ({ S, add, play }) => {
+      secret = await add('Secret One'); const other = await add('Open Book');
+      await play(other, 5, 40); await play(secret, 30);
+      await S.ok(`/games/${secret}`, { method: 'PATCH', body: { hidden: true } });
+    }, async (page) => {
+      assert.match(await line(page), /today/);
+      assert.doesNotMatch(await line(page), /Secret|mostly/);
+    });
+    await today(async ({ add, play }) => play(await add('Open Book'), 30), async (page) => assert.match(await line(page), /today, mostly Open Book/));
+  });
+
+  test('gaps are counted by game', async () => {
+    const gap = (game_id, title, n) => ({ key: `gap:${game_id}:${n}`, entry_id: game_id, game_id, title, platform: 'steam', minutes: 300, from: Date.now() - 9e8, to: Date.now() - 1e8 * n, days: [] });
+    const card = (page) => page.locator('[href="#which-days"], [data-attn="#which-days"], .attn-card').filter({ hasText: /days/i }).first().innerText();
+    const fill = async ({ add }) => { await add('Alpha'); await add('Beta'); };
+    await today(fill, async (page) => assert.match(await card(page), /^Which days did you play Alpha\?/m), [gap(1, 'Alpha', 1), gap(1, 'Alpha', 2), gap(1, 'Alpha', 3)]);
+    await today(fill, async (page) => assert.match(await card(page), /^2 games played over days without a sync/m), [gap(1, 'Alpha', 1), gap(2, 'Beta', 2), gap(1, 'Alpha', 3)]);
+  });
+});

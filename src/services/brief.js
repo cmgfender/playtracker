@@ -74,6 +74,7 @@ export function brief(db, { now = Date.now() } = {}) {
 
     const fl = filter('p', { estimates: 'exclude' });
     const lp = db.prepare(`SELECT p.game_id, g.title, p.day ${fl.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 ORDER BY p.day DESC LIMIT 1`).get(...fl.args);
+    if (lp) Object.assign(lp, lastOf(db, lp.day) || {});
     const lastPlayed = lp ? { game_id: lp.game_id, title: lp.title, day: lp.day } : null;
 
     const parts = sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, today, todayMinutes: todayOut.minutes });
@@ -86,6 +87,17 @@ export function brief(db, { now = Date.now() } = {}) {
       last_year: lastYear,
     };
   });
+}
+
+/** Of the games played that day, the one played last: the game Sessions, /widget and the widgets put first. */
+const lastOf = (db, day) => db.prepare(`SELECT g.id game_id, g.title FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
+  WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 AND s.sort_time >= ? AND s.sort_time < ? ORDER BY s.sort_time DESC, s.id DESC LIMIT 1`)
+  .get(parseDay(day), startOfDay(parseDay(day) + 1.5 * DAY));
+
+/** "45 days ago", "14 months ago", "about 5 years ago" */
+function agoText(days) {
+  if (days < 60) return `${days} days ago`;
+  return days < 730 ? `${Math.floor(days / 30.44)} months ago` : `about ${Math.floor(days / 365.25)} years ago`;
 }
 
 /**
@@ -115,7 +127,7 @@ function sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, toda
   if (!minutes) {
     if (!lastPlayed) return ['Nothing played in the last 7 days.']; // (only hidden games were, before)
     const ago = Math.round((parseDay(today) - parseDay(lastPlayed.day)) / DAY);
-    return ['Nothing played in the last 7 days. The last time was ', { g: lastPlayed.game_id, t: lastPlayed.title }, `, ${ago} days ago.`];
+    return ['Nothing played in the last 7 days. The last time was ', { g: lastPlayed.game_id, t: lastPlayed.title }, `, ${agoText(ago)}.`];
   }
   const out = [{ b: hoursText(minutes) }, ' in the last 7 days'];
   out.push(compare ? `, ${COMPARE_TEXT[compare](usualWeek)}. ` : '. ');
