@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import { exactPlaytime } from '../public/playtext.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter } from '../public/chosenfile.js';
+import { buildZip } from './suite/helpers/import-export-harness.js';
 
-// Use the actual Settings listeners. Control the order of File.text(), the
+// Use the actual Settings listeners. Control the order of the file read, the
 // preview and the final request independently, without timers or a network.
 const source = readFileSync(new URL('../public/pages/settings.js', import.meta.url), 'utf8');
 const code = source.slice(source.indexOf('  // Imports preview first'), source.indexOf("  $('#pw-f')?."));
@@ -31,15 +33,22 @@ function settings(send = async path => path.includes('?') ? preview() : report()
     return send(path, options);
   };
   let sheet, destination;
-  const bind = new Function('document','$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',code);
+  const bind = new Function('document','$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',
+    'appFile','gameTrackFiles','readText','unzip','zipEntries','zipImporter',code);
   bind(document, $, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
-    exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; });
+    exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; },
+    appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter);
   const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
   return {
     $, calls, edit, focused: () => document.activeElement, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
     html: () => $('#imp-r').innerHTML,
     paste(text) { edit(text); return $('#imp-go').fire('click'); },
-    file(name, text) { $('#imp-file').files = [{ name, text }]; return $('#imp-file').fire('change'); },
+    file(name, read) {
+      // a File of the words or bytes `read` gives
+      const arrayBuffer = async () => { const b = Buffer.from(await read()); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
+      $('#imp-file').files = [{ name, arrayBuffer }];
+      return $('#imp-file').fire('change');
+    },
     apply() { return $('#imp-apply').fire('click'); },
   };
 }
@@ -155,8 +164,9 @@ test('every supported source previews and confirms through the same endpoint', a
   const yam = 'media_type,media_id,title,progress\ngame,1,Meadow,0:45';
   const ta = JSON.stringify({source:'trueachievements',games:[{title:'Meadow'}]});
   for (const [name, text, path, result] of [
-    ['GameTrack.ZIP','', '/import/gametrack', {gametrack_games:1,imported_titles:1}],
+    ['GameTrack.ZIP',buildZip({'GT/games.csv':'uuid,title\nA,Meadow','GT/diary.csv':'uuid,game_uuid'}), '/import/gametrack', {gametrack_games:1,imported_titles:1}],
     ['Collection.JSON',ta,'/import/trueachievements',{games:1,matched:1}],
+    ['Yamtrack.zip',buildZip({'yamtrack.csv':yam}),'/import/yamtrack',{...report(),yamtrack_games:1}],
     ['library.csv',yam,'/import/yamtrack',{...report(),yamtrack_games:1}],
     ['',yam,'/import/yamtrack',{...report(),yamtrack_games:1}],
     ['My Games.JSON','\uFEFF[{"title":"Meadow"}]','/import',report()],

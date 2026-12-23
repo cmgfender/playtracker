@@ -105,6 +105,31 @@ test('GameTrack ZIP: dates synced games, imports untracked hours once, fills det
   assert.equal((await fetch(`${base}/import/gametrack`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: 'hello' })).status, 400);
 });
 
+test('an unpacked export is read like its ZIP, and one of its tables alone is no spreadsheet', async () => {
+  const files = {
+    'GameTrack_Export/games.csv': csv([['uuid', 'igdb_id', 'title', 'owned_platform', 'hours_played'], ['U1', '1', 'Unpacked Game', 'Nintendo Switch', '2']]),
+    'GameTrack_Export/playthroughs.csv': csv([['uuid', 'game_uuid', 'play_hours'], ['P1', 'U1', '2']]),
+  };
+  const send = async (path, type, body) => { const r = await fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': type }, body }); return { status: r.status, body: await r.json() }; };
+  const named = Object.entries(files).map(([name, text]) => ({ name, text }));
+  const zipped = await send('/import/gametrack?dry_run=true', 'application/zip', zip(files));
+  const loose = await send('/import/gametrack?dry_run=true', 'application/json', JSON.stringify({ files: named }));
+  assert.equal(loose.status, 200, JSON.stringify(loose.body));
+  assert.deepEqual({ ...loose.body, preview_id: 0 }, { ...zipped.body, preview_id: 0 });
+  assert.deepEqual(loose.body.hours_added, [{ title: 'Unpacked Game', platform: 'switch', minutes: 120 }]);
+  const windows = await send('/import/gametrack?dry_run=true', 'application/zip', zip({ 'GT\\games.csv': files['GameTrack_Export/games.csv'] }));
+  assert.equal(windows.body.gametrack_games, 1);
+  for (const body of ['{}', '{"files":[]}', '{"files":[{"name":"games.csv"}]}', '{"files":', '[]']) assert.equal((await send('/import/gametrack', 'application/json', body)).status, 400, body);
+  // a table's "name" column would otherwise make a game of every achievement
+  for (const text of [files['GameTrack_Export/games.csv'], 'steam_game_appid,name,achieved\n620,Won,true', 'xbox_game_title_id,id,name\n1,1,Won', 'game_uuid,title_id,name\nA,1,Game']) {
+    for (const [type, body] of [['text/csv', text], ['application/json', JSON.stringify({ csv: text })]]) {
+      const r = await send('/import', type, body);
+      assert.equal(r.status, 400);
+      assert.match(r.body.error, /one table of a GameTrack export/);
+    }
+  }
+});
+
 // =====================================================================================
 // GameTrack's achievements / trophies: stored with what the platforms read, never twice
 // =====================================================================================
