@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as V from '../src/embedded.js';
-import { SAVE_MS, ZERO_FIX } from '../src/providers/xbox.js';
+import { SAVE_MS, SLOW_READ_MS, ZERO_FIX } from '../src/providers/xbox.js';
 
 const realFetch = globalThis.fetch;
 let tmp;
@@ -18,7 +18,7 @@ const COUNT = 30;
 const json = (x) => Response.json(x);
 
 /** A phone library with one Xbox account. `answer(id, n)` is the delay in ms of the nth read (null: never answers). */
-async function phone({ answer, batch = false, count = COUNT }) {
+async function phone({ answer, list = () => 0, batch = false, count = COUNT }) {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-bg-'));
   const dbFile = path.join(tmp, 'v.db');
   const titles = Array.from({ length: count }, (_, i) => ({
@@ -26,6 +26,7 @@ async function phone({ answer, batch = false, count = COUNT }) {
     titleHistory: { lastTimePlayed: new Date(Date.UTC(2024, 0, 1) - 60_000 * i).toISOString() },
   }));
   const reads = [];
+  let lists = 0;
   const wait = (ms, signal) => new Promise((resolve, reject) => {
     const abort = () => { clearTimeout(timer); reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })); };
     const timer = ms == null ? null : setTimeout(resolve, ms);
@@ -33,7 +34,10 @@ async function phone({ answer, batch = false, count = COUNT }) {
   });
   globalThis.fetch = async (url, opts = {}) => {
     const p = new URL(String(url)).pathname;
-    if (p.endsWith('/player/titleHistory')) return json({ ...(batch ? { xuid: '123' } : {}), titles });
+    if (p.endsWith('/player/titleHistory')) {
+      await wait(list(++lists), opts.signal);
+      return json({ ...(batch ? { xuid: '123' } : {}), titles });
+    }
     if (p.endsWith('/player/stats')) {
       const ids = JSON.parse(opts.body).stats.map((s) => s.titleId);
       reads.push(ids);
@@ -133,4 +137,40 @@ test('without a limit, or on screen, the read is as before', async () => {
   await V.syncDue({ seconds: 1 });
   assert.equal(p.saved().length, COUNT);
   right(p.saved());
+});
+
+test('a title Xbox never answers for does not hold up the ones behind it, refresh after refresh', async () => {
+  const p = await phone({ answer: (id) => (['1', '2'].includes(id) ? null : 10) });
+  const refresh = async () => { p.due(); await V.syncDue({ seconds: (SAVE_MS + SLOW_READ_MS) / 1000 + 0.5 }); };
+  await refresh();
+  assert.equal(p.saved().length, 0, 'the first title in line took the whole refresh');
+  await refresh(); // the second one does the same
+  assert.equal(p.saved().length, 0);
+  await refresh();
+  assert.equal(p.saved().length, 12, 'both now wait behind the others');
+  right(p.saved());
+  const a = p.account();
+  assert.ok(['1', '2'].every((id) => a.state.deferred_titles.includes(id)));
+  assert.deepEqual(Object.keys(a.state.slow_reads), ['1', '2']);
+  assert.deepEqual(a.state.stat_failures, {});
+});
+
+test('a title list slower than the refresh ends the sync in time, with nothing held against the account', async () => {
+  const p = await phone({ answer: () => 5, list: (n) => (n === 2 ? null : 5) });
+  await V.syncDue();
+  const before = p.account();
+  p.due();
+  const began = Date.now();
+  await V.syncDue({ seconds: 2.5 });
+  assert.ok(Date.now() - began < 2500, 'over before iOS stops the app');
+  const db = new DatabaseSync(path.join(tmp, 'v.db'));
+  const last = db.prepare('SELECT status, error, finished_at FROM syncs ORDER BY id DESC LIMIT 1').get();
+  db.close();
+  assert.equal(last.status, 'warning');
+  assert.match(last.error, /Out of time/);
+  assert.ok(last.finished_at);
+  assert.equal(p.account().last_status, before.last_status);
+  assert.deepEqual(p.account().state.deferred_titles, before.state.deferred_titles);
+  await V.syncDue(); // still due: no back-off
+  assert.ok(p.saved().length > 12);
 });

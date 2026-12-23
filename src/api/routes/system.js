@@ -1,6 +1,6 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
-import { parseAccount } from '../../services/sync.js';
+import { INTERRUPTED, parseAccount } from '../../services/sync.js';
 import { computeStats, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
@@ -58,7 +58,8 @@ export function register(r, app, ctx) {
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => {
       const day = db.prepare('SELECT COALESCE(SUM(calls),0) calls, COALESCE(SUM(errors),0) errors, COALESCE(SUM(rate_limited),0) rate_limited FROM api_usage WHERE account_id = ? AND hour > ?').get(a.id, hour - 24);
       const last = db.prepare('SELECT status, error, duration_ms, started_at, trigger FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
-      const fails = count("SELECT COUNT(*) n FROM syncs WHERE account_id = ? AND status = 'error' AND started_at > ?", a.id, Date.now() - 7 * 86_400_000);
+      // (one a restart cut off, or iOS closing the app, is no failure of the account)
+      const fails = count("SELECT COUNT(*) n FROM syncs WHERE account_id = ? AND status = 'error' AND COALESCE(error, '') != ? AND started_at > ?", a.id, INTERRUPTED, Date.now() - 7 * 86_400_000);
       return {
         ...publicAccount(a, sync), api_usage_24h: day, last_sync: last || null, failed_syncs_7d: fails,
         can_enrich: !!providers[a.platform]?.enrich,

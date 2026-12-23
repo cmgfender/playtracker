@@ -129,7 +129,7 @@ export function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n
 export const retryDelay = (failures) => (failures > 0 ? Math.min(6 * HOUR, 30 * MIN * 2 ** (failures - 1)) : 0);
 
 // a sync a restart cut off (a container update mid-sync) is no failure of the account
-const INTERRUPTED = 'Interrupted by a restart';
+export const INTERRUPTED = 'Interrupted by a restart';
 
 /** The account's failed syncs in a row, newest first: { failures, last (started_at of the newest) }. */
 export function failureStreak(db, accountId, now = Date.now()) {
@@ -718,8 +718,10 @@ export class SyncService {
       : nextRun(this.scheduleFor(account), account.last_sync_at, now);
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
-      // (held back only because the iOS app was in the background, not by the hour's budget: soon)
-      const backfill = account.last_sync_at + (['background', 'device'].includes(account.state.deferred_by) ? 2 * MIN : HOUR + 2 * MIN);
+      // (held back only because the iOS app was in the background or reads a little at a time, not by
+      // the hour's budget: soon. On screen the next pass follows at the scheduler's next look, so an
+      // import moves on while someone has the app open, which is rarely for long)
+      const backfill = account.last_sync_at + ({ background: 2 * MIN, device: MIN / 2 }[account.state.deferred_by] ?? HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account, now);
@@ -1086,6 +1088,15 @@ export class SyncService {
         this.refreshNext(account.id);
         this.log.warn(`${label}: ${note}`, { account_id: account.id, trigger });
         throw Object.assign(err, { syncId, status: 429, logged: true });
+      }
+      if (err?.outOfTime) {
+        // the phone's background refresh ended before the platform's list arrived: nothing is wrong
+        // with the account, so it keeps its status and is tried at the next refresh, not backed off
+        unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'warning', error = ?, duration_ms = ?, details = ? WHERE id = ?")
+          .run(Date.now(), 'Out of time in the background. Continues at the next check.', Date.now() - startedAt, JSON.stringify({ api: counters, warnings }), syncId));
+        this.refreshNext(account.id);
+        this.log.info(`${label}: out of time in the background`, { account_id: account.id, trigger });
+        throw Object.assign(err, { syncId, status: 503, logged: true });
       }
       const status = err?.auth ? 'auth' : 'error';
       unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'error', error = ?, duration_ms = ?, details = ? WHERE id = ?")
