@@ -99,4 +99,15 @@ describe('Vestigo web UI, selecting games in Library', { skip: skipReason || fal
       } finally { await h.close(); }
     });
   }
+
+  test('an empty library has no Select button', async () => {
+    const empty = await startApp();
+    const h = await openPage(browser, empty.origin, {});
+    try {
+      await h.page.goto(`${empty.origin}/library`); await waitView(h.page);
+      await h.page.getByText('Your library is empty').waitFor();
+      assert.equal(await h.page.getByRole('button', { name: 'Select', exact: true }).count(), 0);
+      fine(h);
+    } finally { await h.close(); empty.close(); }
+  });
 });
