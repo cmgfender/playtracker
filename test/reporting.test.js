@@ -78,7 +78,7 @@ test('a saved token is kept, hidden, and never goes to another address', async (
   r.remove('shelf');
   assert.equal(r.status('shelf').configured, false);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM reports_sent').get().n, 0);
-  assert.throws(() => r.configure('shelf', { config: { url: 'https://shelf.test' } }), /Add token/);
+  assert.throws(() => r.configure('shelf', { config: { url: 'https://shelf.test' } }), /Add the token/);
 });
 
 test('a failure keeps its place, waits longer each time and says nothing private', async () => {
