@@ -566,6 +566,14 @@ export function computeStats(db, opts = {}) {
     const busiest = [...dayTotals.entries()].sort((a, b) => b[1] - a[1])[0];
     const sessions = sessionCount;
     const tracked = total - estTotal;
+    // the tracked daily average of all time is over the days since tracked play began: all time
+    // starts with the first play of any kind, and estimated play reaches back years before anything
+    // was tracked (a library tracked for a year with hours estimated for 2010 showed 1 minute a day)
+    let trackedSpan = span;
+    if (allTime && estTotal > 0 && tracked > 0) {
+      const first = firstPlayDay(db, { gameId, platform, estimates: 'exclude' });
+      if (first) trackedSpan = Math.max(1, Math.min(span, 1 + (Date.parse(toDay) - Date.parse(first)) / DAY));
+    }
     return {
       range: { from, to, fromDay, toDay, label, group: g },
       weekday_counts: weekdayCounts,
@@ -579,7 +587,7 @@ export function computeStats(db, opts = {}) {
       estimated_minutes: r(estTotal),
       estimates,
       avg_session_minutes: sessions ? r(tracked / sessions) : 0,
-      avg_per_day_minutes: r(tracked / Math.max(1, Math.ceil(span))),
+      avg_per_day_minutes: r(tracked / Math.max(1, Math.ceil(trackedSpan))),
       days_played: [...dayTotals.values()].filter((m) => m >= 1).length,
       longest_session: longest,
       busiest_day: busiest ? { day: busiest[0], minutes: r(busiest[1]) } : null,
