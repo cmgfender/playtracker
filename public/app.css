@@ -4153,13 +4153,13 @@ html.native-refresh .ptr { display: none; }
 .sh-u { display: none; }
 /* a link that is one line of words answers over a finger's height; the words stay where they were */
 @media (pointer: coarse) {
-  #view :is(a.ttl, a.link-plain, a.ellipsis, .play-open) { position: relative; padding-block: 11px; margin-block: -11px; }
-  #view :is(.tc-what, .ms-t, .tc-capt, .fr-none) > a.link { position: relative; padding-block: 12px; }
-  #view a:is(.tidy-back, .link.tiny, .lr-back) { position: relative; }
-  #view a:is(.tidy-back, .link.tiny, .lr-back)::after { content: ""; position: absolute; inset: -13px -8px; }
-  #view .linkbtn { position: relative; }
-  #view .linkbtn::after { content: ""; position: absolute; inset: -12px -8px; }
-  #view details:not(.card) > summary:is(.small, .tiny, .link, :not([class])) { padding-block: 12px; margin-block: -6px; }
+  #app .main :is(a.ttl, a.link-plain, a.ellipsis, .play-open) { position: relative; padding-block: 11px; margin-block: -11px; }
+  #app .main :is(.tc-what, .ms-t, .tc-capt, .fr-none) > a.link { position: relative; padding-block: 12px; }
+  #app .main a:is(.tidy-back, .link.tiny, .lr-back) { position: relative; }
+  #app .main a:is(.tidy-back, .link.tiny, .lr-back)::after { content: ""; position: absolute; inset: -13px -8px; }
+  #app .main .linkbtn { position: relative; }
+  #app .main .linkbtn::after { content: ""; position: absolute; inset: -12px -8px; }
+  #app .main details:not(.card) > summary:is(.small, .tiny, .link, :not([class])) { padding-block: 12px; margin-block: -6px; }
   .st-plat, .hist-q .chip, .input.sm, select.input.sg-sel { min-height: 44px; }
   .seg.compact button { min-height: 36px; padding-inline: 14px; }
   .card > summary.card-h { padding-block: 10px; margin-block: -10px 4px; }
