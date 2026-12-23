@@ -781,10 +781,11 @@ export const sayField = (id, { label = 'Say it in your words', how = `Say where,
     </details>
     <div class="say-read" id="${id}-say-read" aria-live="polite"></div>
   </div>`;
-export const addSayField = (id) => sayField(id, {
+/** `game`: it is already chosen, so only how long and when are asked. */
+export const addSayField = (id, game) => sayField(id, {
   label: 'What did you play?',
-  how: 'Name the game, how long and when, like you’d tell a friend: “2 hours of Hades last night”. Hours with no day are today’s. Play from long ago works too: “Banjo-Kazooie at release, summer, 100 hours”.',
-  placeholder: '2 hours of Hades last night',
+  how: game ? 'How long and when, like you’d tell a friend: “2 hours last night”. Hours with no day are today’s. Play from long ago works too: “at release, summer, 100 hours”.' : 'Name the game, how long and when, like you’d tell a friend: “2 hours of Hades last night”. Hours with no day are today’s. Play from long ago works too: “Banjo-Kazooie at release, summer, 100 hours”.',
+  placeholder: game ? '2 hours last night' : '2 hours of Hades last night',
   help: ADD_HELP,
   quick: ['30 minutes', 'an hour', '2 hours', 'today', 'last night', 'yesterday'],
 });

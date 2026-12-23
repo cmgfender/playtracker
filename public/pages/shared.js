@@ -798,12 +798,12 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{
       id: 'add', label: '', cta: () => { const t = newGame(); return !t ? 'Add play' : t.length <= 18 ? `Add ${t} and play` : 'Add game and play'; },
-      input: `<p class="small muted add-draft" hidden>What you typed is still here. <button type="button" class="link" data-fresh-start>Start over</button></p>${addSayField(id)}
+      input: `<p class="small muted add-draft" hidden>What you typed is still here. <button type="button" class="link" data-fresh-start>Start over</button></p>${addSayField(id, game)}
         ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" tabindex="-1" aria-live="polite" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
       ready: () => !!(picked || newGame()) && !!say?.ready(),
       get waiting() {
-        if (!say?.active()) return 'Say what you played: the game, how long and when.';
+        if (!say?.active()) return game ? 'Say how long you played, and when.' : 'Say what you played: the game, how long and when.';
         if (!picked && !newGame()) {
           if (!byHand && (found?.choices || found?.longer)) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return state.runtime === 'ios'
