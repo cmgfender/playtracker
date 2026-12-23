@@ -32,6 +32,8 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     put(`Celeste ${stamp(old, 1)}.png`);
     put('IMG_0001.png');
     put('<img src=x onerror=window.__hit=1>.png');
+    fs.writeFileSync(path.join(root, 'Replay 2025-03-10 14-00-05.mkv'), 'x');
+    fs.writeFileSync(path.join(root, 'Halo.jxr'), 'x');
     const { VESTIGO_CAPTURES_DIR: was } = process.env;
     process.env.VESTIGO_CAPTURES_DIR = root;
     let made;
@@ -70,6 +72,8 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     assert.equal(months.length, new Set(months).size, 'a month is headed once');
     assert.ok(months.length >= 3);
     assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 2);
+    // (an OBS recording and an Xbox HDR screenshot are left out, and the page says so)
+    assert.match(await page.locator('[role=status]', { hasText: 'listed' }).innerText(), /^2 files aren’t listed: a browser can’t show \.jxr \(1\), \.mkv \(1\)\./);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.deepEqual(errors, []);
     await done();

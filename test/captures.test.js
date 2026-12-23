@@ -742,3 +742,91 @@ test('a grid gets a PNG screenshot cut down by the server, and any other file as
   rmSync(join(root,'Halo big.png'));
   assert.equal((await raw1('/captures/thumb/'+of('Halo big.png'))).status,404,'gone with its file');
 });
+
+test('a choice made by hand follows its capture when the file is moved or renamed in the folder',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg'),'zelda picture');
+  writeFileSync(join(root,'IMG_0001.jpg'),'other picture');
+  writeFileSync(join(root,'IMG_0002.jpg'),'a third one!!'); // (the first picture's size, another picture)
+  const h=app(t,root);
+  const zelda=await h.add('Zelda'), mario=await h.add('Mario');
+  let page=await h.ok('/captures');
+  const at=name=>page.items.find(f=>f.name===name);
+  const pick=async(name,id)=>h.ok('/captures/assign',{ids:[at(name).id],versions:[at(name).version],game:page.games.find(g=>g.id===id)});
+  await pick('2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg',zelda);
+  await pick('IMG_0001.jpg',mario);
+  // into an album of its own, under another name
+  mkdirSync(join(root,'Switch','2025'),{recursive:true});
+  renameSync(join(root,'2025031014000500-0123456789ABCDEF0123456789ABCDEF.jpg'),join(root,'Switch','2025','hyrule.jpg'));
+  page=await h.ok('/captures');
+  assert.equal(at('hyrule.jpg').assigned,zelda);
+  assert.equal(at('hyrule.jpg').manual,true);
+  assert.equal(at('IMG_0001.jpg').assigned,mario);
+  assert.equal(at('IMG_0002.jpg').manual,false); // (same size as the moved one, not its content)
+  assert.equal(Object.keys(h.db.prepare("SELECT value FROM settings WHERE key='capture_links_v1'").get() ? JSON.parse(h.db.prepare("SELECT value FROM settings WHERE key='capture_links_v1'").get().value) : {}).length,2);
+  // the moved file can be changed again, and reset, like any other
+  const again=await h.ok('/captures/assign',{ids:[at('hyrule.jpg').id],versions:[at('hyrule.jpg').version],game:page.games.find(g=>g.id===mario)});
+  await h.ok('/captures/assign',{ids:[at('hyrule.jpg').id],versions:again.versions,reset:true});
+  // touched (a new date, the same picture): still Mario's
+  const later=new Date(Date.now()-5000);
+  utimesSync(join(root,'IMG_0001.jpg'),later,later);
+  page=await h.ok('/captures');
+  assert.equal(at('IMG_0001.jpg').assigned,mario);
+});
+
+test('a copy of a matched capture, or two files with its content, takes no choice by itself',async t=>{
+  const root=folder(t);
+  writeFileSync(join(root,'IMG_0001.jpg'),'one picture');
+  const h=app(t,root);
+  const mario=await h.add('Mario');
+  let page=await h.ok('/captures');
+  await h.ok('/captures/assign',{ids:[page.items[0].id],versions:[page.items[0].version],game:page.games.find(g=>g.id===mario)});
+  copyFileSync(join(root,'IMG_0001.jpg'),join(root,'copy.jpg'));
+  page=await h.ok('/captures');
+  assert.equal(page.items.find(f=>f.name==='IMG_0001.jpg').assigned,mario);
+  assert.equal(page.items.find(f=>f.name==='copy.jpg').manual,false);
+  // the original goes, two files with its content stay: nobody can say which one was meant
+  copyFileSync(join(root,'IMG_0001.jpg'),join(root,'copy 2.jpg'));
+  rmSync(join(root,'IMG_0001.jpg'));
+  page=await h.ok('/captures');
+  assert.ok(page.items.every(f=>!f.manual));
+});
+
+test('files no browser shows are counted by kind, and a hard-linked file is reported as skipped',async t=>{
+  const root=folder(t);
+  for (const name of ['Replay 2025-03-10 14-00-05.mkv','b.MKV','Halo.jxr','notes.txt','Halo.avif','Halo.gif','Halo.png']) writeFileSync(join(root,name),'x');
+  const {linkSync}=await import('node:fs');
+  linkSync(join(root,'Halo.png'),join(root,'twin.png'));
+  const h=app(t,root);
+  const page=await h.ok('/captures');
+  assert.deepEqual(page.unsupported,[{ext:'.mkv',count:2},{ext:'.jxr',count:1}]);
+  assert.deepEqual(page.items.map(f=>f.name).sort(),['Halo.avif','Halo.gif']);
+  assert.equal(page.skipped,2); // (both names of the linked picture)
+});
+
+test('RetroArch, Ubisoft Connect and AMD file names give their title and their time',()=>{
+  const list=[...games,{id:4,title:'DOOM (2016)',aliases:[],steamIDs:[]},{id:5,title:'DOOM',aliases:[],steamIDs:[]},{id:6,title:'Anno 1800',aliases:[],steamIDs:[]},{id:7,title:'2048',aliases:[],steamIDs:[]}];
+  const match=captureMatcher({games:list,sessions:[]});
+  const minute=new Date(2025,2,10,14,0,0).getTime();
+  for (const [name,game,at] of [
+    ['Risk of Rain 2 (USA, Europe)-250310-140005.png',2,time], ['Risk of Rain 2-250310-140005.png',2,time], ['Risk of Rain 2 (USA) (Rev 1) [!]-250310-140005.png',2,time],
+    // (a year in brackets is part of a title, a cartridge's tag is not)
+    ['DOOM (2016) (Europe)-250310-140005.png',4,time], ['DOOM (USA)-250310-140005.png',5,time],
+    ['Risk of Rain 22025-3-10-14-0-5.jpg',2,time], ['Pokémon™2025-3-10-14-0-5.jpg',3,time], ['Anno 18002025-3-10-14-0-5.jpg',6,time], ['20482025-3-10-14-0-5.jpg',7,time],
+    ['Risk of Rain 2_2025.03.10-14.00.mp4',2,minute], ['Risk of Rain 2_2025.03.10-14.00_1.mp4',2,minute], ['Risk of Rain 2_2025.03.10-14.00.05.png',2,time],
+  ]) {
+    const found=match(name,1);
+    assert.equal(found.automatic,game,name);
+    assert.equal(found.time,at,name);
+    assert.equal(found.timeSource,'filename',name);
+  }
+  // a date that is none leaves the name as it is: no title is cut out of it, and the file's own time counts
+  for (const name of ['Risk of Rain 2-251310-140005.png','Risk of Rain 22025-13-10-14-0-5.jpg','Risk of Rain 2_2025.03.10-25.00.mp4']) {
+    const found=match(name,7);
+    assert.equal(found.automatic,null,name);
+    assert.equal(found.time,7,name);
+  }
+  // a copy of one still asks, as any copy does
+  assert.equal(match('Risk of Rain 2 (USA)-250310-140005 (1).png',1).automatic,2);
+  assert.equal(match('Risk of Rain (2)-250310-140005.png',1).automatic,null);
+});

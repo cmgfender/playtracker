@@ -14,6 +14,12 @@ const searchKey = text => text.replace(/[\u3000\uff01-\uffef]+/gu,part=>part.nor
   .replace(/['’\u2122\u00ae\u00a9]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
 // Where it was played, under a title: a game added by hand with no console named has nothing to say here.
 const played = g => g.systems.some(s => s !== 'manual') ? systems(g) : '';
+// Files of a kind no browser shows are left out of the list: said plainly, with the kinds, so nobody looks for them.
+const leftOut = kinds => {
+  if (!Array.isArray(kinds) || !kinds.length) return '';
+  const n = kinds.reduce((a,k) => a + k.count, 0);
+  return `<p role="status">${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} listed: a browser can’t show ${esc(kinds.slice(0,6).map(k => `${k.ext} (${k.count})`).join(', '))}. MP4, WebM, MOV, PNG, JPEG, WebP, AVIF and GIF are shown.</p>`;
+};
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
 const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
   <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
@@ -168,6 +174,7 @@ export async function captures(view, stale) {
     }
     folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
+      ${leftOut(data.unsupported)}
       ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
       ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>
         <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}

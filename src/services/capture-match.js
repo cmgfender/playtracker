@@ -68,11 +68,30 @@ const regional = /[ _]+\d{1,2}[-_.]\d{1,2}[-_.](?:\d{2}|\d{4})[ _-]+\d{1,2}[-_.:
 // A Switch names a capture by its time and a code for the game, never by the title.
 const nintendo = /^(\d{14})\d{2}(?:-[0-9a-f]{32}|_[a-z])?$/i;
 const copyNumber = /(?: *\(\d{1,3}\))+$/;
+// Three more ways a tool writes the moment after the title. Each is read into the usual form
+// ("Title 20250310140005") and goes on from there:
+//   RetroArch       "Super Metroid (USA, Europe)-250310-140005"  (the cartridge's tags are no part of the title; a year in brackets is)
+//   Ubisoft Connect "Assassin's Creed® Valhalla2025-3-10-14-0-5"
+//   AMD             "Hades_2025.03.10-14.00" and "..._1"         (to the minute)
+const two = n => n.padStart(2,'0');
+const others = [
+  [/^(.*?)(?: *[([](?!\d+[)\]])[^()[\]]*[)\]])*-(\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/, m => '20'+m[2]+m[3]+m[4]+m[5]+m[6]+m[7]],
+  [/^(.*?)((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})$/, m => m[2]+two(m[3])+two(m[4])+two(m[5])+two(m[6])+two(m[7])],
+  [/^(.*)_((?:19|20)\d{2})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})(?:_\d{1,3})?$/, m => m[2]+m[3]+m[4]+m[5]+m[6]+'00'],
+];
+function usual(stem) {
+  if (tail.test(stem)) return stem;
+  for (const [shape,digits] of others) {
+    const m = shape.exec(stem);
+    if (m) return (m[1] ? m[1]+' ' : '')+digits(m);
+  }
+  return stem;
+}
 const hour = 3600000;
 export function parseCapture(relative) {
   const parts = relative.split('/');
   const original = width(parts.pop()).replace(/\.[^.]+$/, '');
-  const stem = original.replace(copyNumber, '');
+  const stem = usual(original.replace(copyNumber, ''));
   const console = nintendo.exec(stem)?.[1];
   const stamp = tail.exec(console || stem);
   let title = regional.test(stem) ? stem.replace(regional, '') : original, time = null;
