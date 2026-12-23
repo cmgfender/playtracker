@@ -13,10 +13,10 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptLibraryMemo, libraryMemo } from './stats.js';
+import { dayKey, playedGameIds, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
 import { franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
-import { membership } from './legends/members.js';
+import { membership, careerGames } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
 import { GENS, GEN_BY_ID, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
@@ -90,12 +90,15 @@ export function legends(db, settings, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
   return keptLibraryMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+    // (the games first, then the series, whose index can go before the rest: on a very small server they do not all fit)
+    careerGames(db, { now });
+    const fr = topSeries(db, { now });
+    letGo(db, 'franchises:');
     const m = membership(db, { now });
     const card = (kind, id, name, plays, extra = {}) => ({ kind, id, name, ...extra, ...brief(plays) });
     const eraUnlocks = db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ?`);
     const byMinutes = (a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name);
-    const fr = topSeries(db, { now });
     const all = careerPlays([...m.games.values()]);
     return {
       // (its games played: the count every page uses)
