@@ -273,6 +273,19 @@ Vestigo is not affiliated with Online-Go.com.
 - A game left open in front, paused, counts as played.
 - While the PC is off nothing is read. The next sync catches up.
 
+## Home Assistant (as a source)
+
+**Calls per sync:** `GET /api/`, `GET /api/states/{sensor}` for each sensor you named, and `GET /api/history/period/{from}` for each, 30 days at a time (a year back the first time).
+
+- **Your list decides:** only the sensors you name are asked for. One listed alone says which game is on (`sensor.pc_now_playing`). One with a game after it is on while that game runs (`binary_sensor.hades_running = Hades`).
+- **Sessions, not totals:** each spell a sensor names a game. A break of up to 5 minutes does not end the sitting, and the minutes are those it was named alone. A sitting is written once it has been over for 10 minutes.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account. Two sensors that see the same play count it once. The sensors Vestigo itself fills in there are refused.
+
+**Limitations:**
+- Home Assistant keeps 10 days of history unless its recorder is set to keep more.
+- Every state of a sensor listed alone is taken for a game, except ones like idle, off and unavailable. A sensor that shows any window or program does not fit: use ActivityWatch for that.
+- A spell of over a day without a break is taken for a stuck sensor and left out.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.

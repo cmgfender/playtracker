@@ -104,6 +104,7 @@ export const PLATFORMS = {
   drop: { label: 'Drop', color: 'var(--drop)', short: 'D' },
   gaseous: { label: 'Gaseous', color: 'var(--gaseous)', short: 'Ga' },
   onlinego: { label: 'Online-Go', color: 'var(--onlinego)', short: 'G' },
+  homeassistant: { label: 'Home Assistant', color: 'var(--homeassistant)', short: 'H' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
