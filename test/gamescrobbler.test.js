@@ -125,6 +125,8 @@ test('an expired token, a new library and a changed account are told apart', asy
   assert.equal(v.entry('g1').playtime_min, 10);
   s.status = 401; await assert.rejects(async () => { const r = await v.sync(); if (r?.error) throw new Error(r.error); }, /expired/);
   assert.equal(v.entry('g1').playtime_min, 10);
+  s.status = 0; s.me = 'u-2'; s.totals.set('g1', 1200 * 60); await v.sync(); // (someone else's token)
+  assert.equal(v.entry('g1').playtime_min, 10); assert.equal(v.entry('1-g1').playtime_min, 1200);
   assert.match(gamescrobbler.checkConfig({ token: 'abc' }).message, /gsp_/);
   assert.equal(gamescrobbler.checkConfig({ token: ' gsp_testtoken1 ' }), null);
 });

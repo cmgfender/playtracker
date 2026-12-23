@@ -89,7 +89,9 @@ export const gamescrobbler = {
     const other = account.state?.gamescrobbler_user && account.state.gamescrobbler_user !== who;
     const was = other ? {} : account.state || {};
     const state = { ...account.state, gamescrobbler_user: who, persona: text(me.displayName || me.handle, 80) };
+    // (another person's token: their play is kept apart from what was here)
     if (other) state.epoch = (state.epoch || 0) + 1;
+    const ext = (id) => (state.epoch ? `${state.epoch}-${id}` : id);
 
     // The library first: whatever it already counts is then in the sessions read after it.
     const due = !(was.library_at > now - LIBRARY_EVERY) || was.library_at > now;
@@ -150,10 +152,10 @@ export const gamescrobbler = {
         beforeMin = agreed;
       }
       if (g.old) settled[g.extId] = Math.round((settled[g.extId] || 0) + g.old);
-      const existing = ctx.getEntry(g.extId);
+      const existing = ctx.getEntry(ext(g.extId));
       if (!existing && !g.sessions.length && !beforeMin) continue;
       items.push({
-        extId: g.extId, title: g.title, iconUrl: null, coverUrl: null, sessions: g.sessions, beforeMin, countedAt: was.library_at,
+        extId: ext(g.extId), title: g.title, iconUrl: null, coverUrl: null, sessions: g.sessions, beforeMin, countedAt: was.library_at,
         playtimeMin: (before[g.extId]?.[0] || 0) + Math.round(sum / 60),
         lastPlayedAt: Math.max(existing?.last_played_at || 0, ...g.sessions.map((s) => s.end)) || null,
       });
