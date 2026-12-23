@@ -88,7 +88,7 @@ export const romm = {
   },
 
   batch: 100,
-  async send(rows, { config, fetch, memo }) {
+  async send(rows, { config, fetch, memo, trying }) {
     const go = []; const settled = [];
     for (const row of rows) {
       const game = JSON.stringify([row.title, row.igdb, row.consoles]);
@@ -97,6 +97,8 @@ export const romm = {
       if (rom) go.push({ row, rom: rom.id }); else settled.push({ key: row.key, sig: 'no match', passed: true });
     }
     if (!go.length) return settled;
+    // noted before they leave: when the answer is lost, a sync from RomM still knows them as Vestigo's own
+    trying?.(go.map(({ row, rom }) => ({ key: row.key, sig: rommEcho(rom, row.start) })));
     const reply = await ask(config, '/play-sessions', {
       fetch, method: 'POST',
       body: { sessions: go.map(({ row, rom }) => ({

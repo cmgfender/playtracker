@@ -145,7 +145,7 @@ export class Reporting {
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
         const part = rows.slice(i, i + t.batch);
-        const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
+        const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
         if (this.stopped) return null;
         const got = part.filter((r) => settled.has(r.key));
         this.#mark(t.id, got.map((r) => ({ ...r, sig: settled.get(r.key).sig ?? r.sig })), Date.now());

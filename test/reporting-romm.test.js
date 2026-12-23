@@ -94,6 +94,21 @@ test('what was sent is not read back as new play, also after disconnecting', asy
   assert.equal(on().pending, 0, 'connected again: neither its own session nor the one sent goes');
 });
 
+test('a sync from RomM between a lost answer and the next try counts nothing twice', async () => {
+  const s = server([rom(1, 'Example Quest', 'snes', 11)]);
+  const { db, settings, account, play, r, on } = library(s);
+  play('Example Quest', { platform: 'snes', igdb: 11, minutes: 40 }); on();
+  const answer = s.fetch;
+  r.fetch = async (url, o = {}) => { const a = await answer(url, o); if (o.method === 'POST' && JSON.parse(o.body).sessions.length) throw new TypeError('socket hang up'); return a; };
+  await assert.rejects(r.send('romm'));
+  assert.equal(s.sessions.length, 1, 'it did arrive');
+  const id = account('romm', { url: 'romm.test:8080/games', token: 'rmm_x' });
+  const prev = globalThis.fetch; globalThis.fetch = s.fetch;
+  try { await new SyncService({ db, settings, log: quiet }).sync(id); } finally { globalThis.fetch = prev; }
+  assert.equal(db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 40);
+  assert.equal(r.status('romm').pending, 1, 'still tried again');
+});
+
 test('a lost answer, a refusal and a start from now', async () => {
   const s = server([rom(1, 'Example Quest', 'snes', 11)]);
   const { play, r, on } = library(s);

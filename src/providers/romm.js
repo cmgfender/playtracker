@@ -107,7 +107,6 @@ export const romm = {
     const now = Date.now();
     const byRom = new Map();
     const seen = new Set();
-    const sent = ctx.reported?.('romm') ?? new Set();
     for (let page = 0; ; page++) {
       if (page >= MAX_PAGES) throw new ProviderError('RomM kept sending more play sessions than it can hold. Your saved games are unchanged.');
       let list;
@@ -116,6 +115,8 @@ export const romm = {
         throw err;
       }
       if (!Array.isArray(list)) throw new ProviderError('RomM returned no list of play sessions. Your saved games are unchanged. Try syncing again later.');
+      // (looked up after each answer: a report can go out while this one is on its way)
+      const sent = ctx.reported?.('romm') ?? new Set();
       let news = 0;
       for (const s of list) {
         if (seen.has(s?.id)) continue; // (one saved during the read moves the others down a place)
