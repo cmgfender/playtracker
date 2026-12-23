@@ -534,6 +534,21 @@ export const MIGRATIONS = [
     PRIMARY KEY (target, key)
   ) WITHOUT ROWID;
   `,
+  // 27: when you rated a game by hand, and the forecast first shown for a game you had not played
+  //     (services/suggest.js). Together they say, later, how close the forecasts came, on ratings the
+  //     forecast cannot have seen. Neither is a rating, and neither is exported. Safe to run again.
+  `
+  CREATE TABLE IF NOT EXISTS rating_dates (
+    game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    rated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS game_forecasts (
+    game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    value REAL NOT NULL,           -- 0..10, as first shown
+    usual REAL NOT NULL,           -- your usual rating that day: what a forecast has to beat
+    shown_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */

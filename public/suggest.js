@@ -113,7 +113,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const count = host.querySelector('[data-sg-count]');
     if (count) count.textContent = d.considered ? `${plural(d.considered, 'game')} considered` : '';
     const setAside = d.excluded_counts.snoozed + d.excluded_counts.never + (d.excluded_counts.not_for_me || 0);
-    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up ? ' <button class="link linkbtn" data-sg-act="manage">Picks you took up</button>' : ''}</p>`;
+    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''}</p>`;
     if (!picks.length) {
       const ex = d.excluded_counts;
       const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`].filter(Boolean);
@@ -336,6 +336,13 @@ function rateModal(game, onChange) {
   });
 }
 
+/** How close the forecasts came, in a line: only on games rated after their forecast was shown. */
+function graded(f) {
+  const kept = `${plural(f.saved, 'forecast')} kept from before you played`;
+  if (!f.graded) return `${kept}. Rate one of those games and this says how close the forecast was.`;
+  return `${kept}. You have since rated ${f.graded}: off by ${f.error / 2} stars on average, against ${f.usual_error / 2} for always guessing your usual rating.`;
+}
+
 /** What came of the picks you took up, in a line. */
 function cameOf(o) {
   if (!o.started) return `You took up ${plural(o.wanted, 'pick')}. None started yet.`;
@@ -350,7 +357,7 @@ async function manageModal(onChange) {
   const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : f.action === 'less' ? 'Not for you' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
   modal({
     title: 'Set aside',
-    body: `${list.outcomes?.wanted ? `<p class="small" data-fb-came style="margin:0 0 12px">${esc(cameOf(list.outcomes))}</p>` : ''}${list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>'}`,
+    body: `${list.outcomes?.wanted ? `<p class="small" data-fb-came style="margin:0 0 12px">${esc(cameOf(list.outcomes))}</p>` : ''}${list.forecasts?.saved ? `<p class="small" data-fb-graded style="margin:0 0 12px">${esc(graded(list.forecasts))}</p>` : ''}${list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>'}`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-fb-reset]');

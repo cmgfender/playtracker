@@ -390,6 +390,12 @@ export function register(r, app, ctx) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
+      // when you gave the rating (an imported one has no day of its own): what a forecast is graded against
+      if ('rating' in b) {
+        const rating = db.prepare('SELECT rating FROM games WHERE id = ?').get(id).rating;
+        if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
+        else if (rating !== cur.rating) db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+      }
       // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
       // (a replay of a game last played long ago is not asked about the moment you start it)
       if (b.status === 'playing' && cur.status !== 'playing') markPlayingNow(db, id, now);

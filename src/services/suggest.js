@@ -30,7 +30,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // The aggregates come from indexed SQL (entries, the per-day rollup, achievements, session-length
 // frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
-import { memo, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
+import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
 import { achievementTotals } from './ach-totals.js';
 import { gameDays } from './play-months.js';
 import { forecasts } from './enjoyment.js';
@@ -454,6 +454,13 @@ export function suggest(db, opts = {}) {
     }
   } else picks = scored.slice(0, count);
 
+  // the forecast first shown for a game, kept so the stars you give later can grade it: the one test
+  // it cannot have peeked at. (No answer reads it but the grade, so it leaves kept answers alone.)
+  try {
+    const keep = db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)');
+    for (const c of picks) if (c.forecast) unmemoized(db, keep.run(c.g.id, c.forecast.value, ahead.usual, now));
+  } catch { /* a library opened read-only: nothing is kept */ }
+
   return {
     mode,
     mode_label: def.label,
@@ -506,6 +513,31 @@ function pickOut({ g, x, score, match, forecast }, def) {
   };
 }
 
+// ---------------------------------------------------------------- the wish list
+/**
+ * The wish list, the games you would likely rate highest first. For a film everything is a click
+ * away; a game is bought, so here the forecast is a buying aid.
+ * { forecast: the same summary GET /suggest gives | null, items: [{ game_id, title, cover_url,
+ *   forecast (0-10) | null, likely (clearly above your usual rating), reason | null, commitment }] }
+ * Without a forecast the list is in the order the games were wished for.
+ */
+export function wishlistRanked(db) {
+  const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.created_at, gm.ttb_main FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id
+    WHERE g.status = 'wishlist' AND g.hidden = 0 ORDER BY g.created_at DESC, g.id DESC`).all();
+  const ahead = forecasts(db, rows.map((g) => g.id));
+  const items = rows.map((g) => {
+    const f = ahead?.of.get(g.id) ?? null;
+    const why = f && forecastWhy(f, ahead);
+    return {
+      game_id: g.id, title: g.title, cover_url: g.cover_url ?? null,
+      forecast: f ? round1(f.value) : null, likely: !!why, reason: why?.text ?? null,
+      commitment: g.ttb_main > 0 ? { minutes: g.ttb_main } : null,
+    };
+  });
+  if (ahead) items.sort((a, b) => (b.forecast ?? -1) - (a.forecast ?? -1)); // stable: ties stay newest first
+  return { forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks }, items };
+}
+
 // ---------------------------------------------------------------- feedback
 /**
  * What came of the picks you took up ("I want to play this"), from play on record since that day,
@@ -531,6 +563,19 @@ function outcome(db, f, now) {
   };
 }
 
+/**
+ * How close the forecasts came, on games rated by hand after their forecast was first shown:
+ * { saved (forecasts kept), graded, error, usual_error (0..10, the average miss, and that of always
+ * answering your usual rating of the day) | null until one is graded }.
+ */
+function forecastCheck(db) {
+  const saved = db.prepare('SELECT COUNT(*) n FROM game_forecasts').get().n;
+  const rows = db.prepare(`SELECT f.value, f.usual, g.rating FROM game_forecasts f JOIN games g ON g.id = f.game_id JOIN rating_dates r ON r.game_id = f.game_id
+    WHERE g.rating IS NOT NULL AND r.rated_at > f.shown_at`).all();
+  const miss = (k) => (rows.length ? Math.round((rows.reduce((a, r) => a + Math.abs(r.rating - r[k]), 0) / rows.length) * 10) / 10 : null);
+  return { saved, graded: rows.length, error: miss('value'), usual_error: miss('usual') };
+}
+
 export function feedbackList(db, now = Date.now()) {
   const all = db.prepare(`SELECT f.game_id, f.action, f.until, f.created_at, g.title, g.cover_url, g.status, g.rating, gm.ttb_main
     FROM suggest_feedback f JOIN games g ON g.id = f.game_id LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY f.created_at DESC, f.game_id`).all();
@@ -542,6 +587,7 @@ export function feedbackList(db, now = Date.now()) {
     items,
     snoozed: items.filter((f) => f.action === 'snooze').length, never: items.filter((f) => f.action === 'never').length, not_for_me: items.filter((f) => f.action === 'less').length,
     wanted,
+    forecasts: forecastCheck(db),
     outcomes: { wanted: wanted.length, started: count('started'), stuck: count('stuck'), finished: count('finished'), liked: count('liked'), bounced: count('bounced') },
   };
 }
