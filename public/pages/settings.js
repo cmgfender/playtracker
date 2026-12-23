@@ -19,9 +19,9 @@ function assumedInfo(a, ig) {
   const h = (m) => `${fmtHours(m)}h`;
   const where = a.by_platform.map((p) => `${esc(plat(p.platform).label)} ${h(p.minutes)}`).join(' · ');
   const top = a.top.slice(0, 3).map((g) => `<a href="/game/${g.game_id}" data-link class="link">${esc(g.title)}</a> (${h(g.minutes)})`).join(', ');
-  const none = a.no_typical ? ` ${plural(a.no_typical, 'more game')} ${a.no_typical === 1 ? 'has' : 'have'} no typical time on IGDB and ${a.no_typical === 1 ? 'stays' : 'stay'} at 0h.` : '';
+  const none = a.no_typical ? ` IGDB has no typical time for ${a.no_typical === a.games ? (a.games === 1 ? 'it' : 'them') : `${a.no_typical} of them`}: ${a.no_typical === 1 ? 'that guess rests' : 'those guesses rest'} on your unlocks alone.` : '';
   if (!a.games) {
-    return `<p class="small muted" style="margin:10px 0 0">${a.no_typical ? `${plural(a.no_typical, 'game')} could use it, but ${ig?.configured ? 'IGDB has no typical time for them' : 'typical times come from IGDB: set up Game metadata below first'}.` : 'No game in your library needs it right now: every game with achievements has playtime too.'}</p>`;
+    return `<p class="small muted" style="margin:10px 0 0">No game in your library needs it right now: every game with achievements has playtime too.</p>`;
   }
   return a.enabled
     ? `<p class="small" style="margin:10px 0 0"><span class="badge good">On</span> <b>${h(a.counted_minutes)}</b> across <b>${plural(a.counted_games, 'game')}</b> are in your totals as <i class="dot basis-assumed" style="display:inline-block;width:9px;height:9px;border-radius:2px"></i> Assumed hours${where ? ` (${where})` : ''}.${none}</p>`
@@ -420,11 +420,13 @@ export async function settings(view, stale) {
         </div>
         <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
-          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from its typical length and how many of its achievements you unlocked. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
+          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from when you unlocked its achievements, how rare they are and the game’s typical length. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
           <div id="as-info">${assumedInfo(assumed, ig)}</div>
           <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How the estimate works</summary>
             <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
-              <li><b>The hours are a guess:</b> IGDB’s typical time for the game × the share of its achievements you unlocked. 36 of 65 on a 60-hour game is 33h. A game you marked beaten or completed counts at least its main story. No game is assumed longer than 200h.</li>
+              <li><b>The hours are a guess:</b> unlocks less than three hours apart are one sitting. More sittings, longer ones, more days from your first unlock to your last play and rarer achievements all mean more hours. IGDB’s typical time for the game × the share of its achievements you unlocked weighs in, more the larger the share; a game IGDB has no time for is guessed from your unlocks alone. It is never less than your unlocks show, never more than the days you played could hold, and never over 200h. A game you marked beaten or completed counts a good part of its main story. The kind of game counts too: a racing or arcade sitting is shorter than a role-playing one.</li>
+              <li><b>Xbox 360 games with a little time:</b> when Xbox does report time for an Xbox 360 game, that is only your play on a newer console. Your years on the 360 are guessed from the achievements you earned before 2015, and added beside it.</li>
+              <li><b>How good a guess:</b> tested on 473 Xbox and PlayStation games that do report hours, it was within a factor of two for two games in three, and closest for games played over many sittings. Each game’s page shows the range its hours likely fall in.</li>
               <li><b>The dates are not:</b> they come from your unlock times and the last-played date, so the hours land in the weeks you played.</li>
               <li><b>Always told apart:</b> assumed hours have their own pattern and name in every chart and on the game’s page. They never count toward streaks, sessions, today or this week.</li>
               <li><b>Nothing reported is changed:</b> with this off, no assumed hour is left anywhere. One game drops its own when its platform reports time or you add its hours by hand; to leave one game out, use “Fix this game” on its page.</li>

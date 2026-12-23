@@ -15,6 +15,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // use tracked play only: history is spread evenly over a window, so it has no real time of day,
 // session lengths or day totals. Excluded entries never count.
 
+import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
 import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
@@ -1245,7 +1246,8 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
 /**
  * Your pace against IGDB's typical times to beat, for games you finished (status Completed or
  * Beaten, or a date you beat or completed it: a replay keeps it here): your hours over the main story's (or main + extras when only that is known). The
- * median ratio says whether you rush or linger.
+ * median ratio says whether you rush or linger. A game with assumed hours is left out: those are
+ * worked out from the typical time, so they say nothing of your pace against it.
  */
 export function paceStats(db, { limit = 10 } = {}) {
   return libraryMemo(db, `pace:${limit}`, () => {
@@ -1253,7 +1255,8 @@ export function paceStats(db, { limit = 10 } = {}) {
     const rows = db.prepare(`SELECT g.id game_id, g.title, g.cover_url, g.status, m.ttb_main, m.ttb_extra, m.ttb_complete,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g JOIN game_meta m ON m.game_id = g.id
-      WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0`).all()
+      WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND ${assumedSql('e')})`).all()
       .filter((x) => x.minutes >= 30 && !conflicts.has(x.game_id))
       .map((x) => { const typical = x.ttb_main || x.ttb_extra; return { ...x, typical, basis: x.ttb_main ? 'main' : 'extra', ratio: Math.round((x.minutes / typical) * 100) / 100 }; });
     const sorted = [...rows].sort((a, b) => a.ratio - b.ratio);

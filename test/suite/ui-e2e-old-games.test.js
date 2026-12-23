@@ -31,7 +31,7 @@ describe('Vestigo web UI, games played long ago', UI, () => {
     id.old = g;
     await S.ok('/settings', { method: 'PUT', body: { assumed_hours: true } });
     // played in 2011, then again two months ago
-    const back = await S.ok('/games', { method: 'POST', body: { title: 'Puzzle Return', played_on: 'PC', history: { minutes: 720, first_played_at: '2011-04-01', last_played_at: '2011-05-20' } } });
+    const back = await S.ok('/games', { method: 'POST', body: { title: 'Puzzle Return', played_on: 'PC', history: { minutes: 1720, first_played_at: '2011-04-01', last_played_at: '2011-05-20' } } });
     await S.ok('/sessions', { method: 'POST', body: { game_id: back.id, minutes: 180, ended_at: now - 60 * DAY } });
     id.back = back.id;
   });

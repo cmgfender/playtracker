@@ -31,11 +31,18 @@ import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay, dayCalendar } from './stats.js';
 
-export const INFER_VERSION = 9; // 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
 const LONE_UNLOCKS = 3;
 const LONE_GAP = 365 * 86_400_000;
 const LONE_SITTING = 60; // minutes given to that sitting (a quarter of the hours at most)
+// the most a first unlock leaves room for as the start of play: 8 hours, and 4 more for each day to the end
+const HINT_BASE = 480;
+const HINT_PER_DAY = 240;
+// what a day with an unlock draws of a game's hours, and the most all of them draw together
+const ANCHOR_DAY = 240;
+const ANCHOR_SHARE = 0.9;
+const HINT_UNLOCKS = 5; // this many unlocks in those days do show a run of long days
 const DAY = 86_400_000;
 const MIN = 60_000;
 // A platform time before this is a placeholder, not a date: Steam reports a last played time of
@@ -367,6 +374,13 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     // a stale last played date is still a day it was played: the history runs from it (or an
     // earlier hint) to the last unlock, never packed into the days of the unlocks alone
     if (stale && hardStart == null) start = Math.min(start ?? Infinity, lastPlayed);
+    // ... and unless the days from it to the end cannot hold the hours at a pace anyone keeps up
+    // (8 hours and 4 more for each day: of 685 games with real hours and unlocks, 2% went faster),
+    // and too few unlocks show that it was such a run. Play began before that unlock then, and how
+    // long before is not known: as a start, one unlock the day before last played packed 17 hours
+    // of a game into those two days.
+    if (hardStart == null && start != null && end != null && anchors.length < HINT_UNLOCKS
+      && remaining > HINT_BASE + HINT_PER_DAY * Math.max(0, (end - start) / DAY)) start = null;
     const knownStart = start != null;
     const knownEnd = end != null;
     const burstDays = Math.max(1, Math.ceil(remaining / pacePerDay), e.playCount ? Math.ceil(e.playCount * shape.countTau) : 0);
@@ -420,6 +434,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         const tau = Math.max(1, Math.min(burstDays * shape.tauMult, len));
         const tauEnd = Math.max(2, tau / 3);
         const anchorIdx = anchors.filter((a) => a >= dStart && a <= end).map((a) => daysBetween(dStart, a));
+        const anchorDays = [...new Set(anchorIdx)];
         const span = Math.max(1, endIdx - off);
         const raw = Array.from({ length: len }, (_, i) => {
           if (coarse) return 1;
@@ -438,13 +453,18 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
           const pSum = p.reduce((a, x) => a + x, 0) || 1;
           base = raw.map((x, i) => ((1 - lambda) * (x / rawSum) + lambda * (p[i] / pSum)) * len);
         }
-        return base.map((b, i) => {
-          let w = b;
-          // (an unlock's weight spills onto its neighbours, but not onto days added for overflow:
-          // those take only what the unlock days could not hold)
-          for (const a of anchorIdx) if (i >= off || a === i) w += 1.5 * Math.exp(-((a - i) ** 2) / 4.5);
-          return w;
-        });
+        if (!anchorIdx.length) return base;
+        // Play is on the days of the unlocks: of 147 hours tracked to the minute in games with
+        // achievements, 78% were on a day with an unlock and 96% within a day of one. Each unlock
+        // day draws up to ANCHOR_DAY minutes of the game to itself and its neighbours (a tenth of
+        // it to each); what the unlock days cannot explain keeps the curve above.
+        // (an unlock's weight spills onto its neighbours, but not onto days added for overflow:
+        // those take only what the unlock days could not hold)
+        const near = base.map((_, i) => anchorDays.reduce((a, d) => a + (i >= off || d === i ? Math.exp(-((d - i) ** 2) * 2) : 0), 0));
+        const share = Math.min(ANCHOR_SHARE, (ANCHOR_DAY * anchorDays.length) / remaining);
+        const baseSum = base.reduce((a, x) => a + x, 0) || 1;
+        const nearSum = near.reduce((a, x) => a + x, 0) || 1;
+        return base.map((x, i) => ((1 - share) * (x / baseSum) + share * (near[i] / nearSum)) * len);
       };
       let caps = capsFor(d0, n, hardEnd);
       let alloc = allocate(remaining, build(d0, n), { cap: caps, minDay, floors: anchorFloors(d0, n, end) });
