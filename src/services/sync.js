@@ -1337,8 +1337,12 @@ export class SyncService {
     if (!provider?.wishlist || !steamid || this.holdExtras(account)) return null;
     const had = account.state.wishlist;
     if (had?.steamid === steamid && now - had.at < 12 * HOUR && now >= had.at) return null;
+    // refused or cut off: not again with every sync
+    const failed = this.wishlistFailed?.get(accountId);
+    if (failed != null && now - failed < HOUR && now >= failed) return null;
     const live = this.lease(accountId);
-    const got = await provider.wishlist(account, this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true }), { now });
+    const got = await provider.wishlist(account, this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true }), { now })
+      .catch((e) => { (this.wishlistFailed ??= new Map()).set(accountId, now); throw e; });
     if (!got || !live()) return null;
     const state = { ...this.account(accountId).state, wishlist: { steamid, at: now, ...got } };
     // (nothing kept in memory reads it)

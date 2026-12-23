@@ -8,6 +8,7 @@ import { dayKey } from './stats.js';
 import { normalizeTitle } from './titles.js';
 
 const DAY = 86_400_000;
+const LATEST = Date.UTC(9999, 0) / 1000; // (a time past what a date can hold is no date)
 /** A game stays this long after it came out, so its day does not vanish from the calendar that morning. */
 export const STAYS_DAYS = 60;
 
@@ -37,7 +38,7 @@ const pacific = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angele
 /** A Steam release (IStoreBrowseService's `release`): its day in Pacific time, as the store shows it, no closer than the store says. */
 export function steamDate(release) {
   const t = Number(release?.steam_release_date);
-  if (!(t > 0)) return null;
+  if (!(t > 0 && t < LATEST)) return null;
   const p = Object.fromEntries(pacific.formatToParts(t * 1000).map((x) => [x.type, x.value]));
   const day = `${p.year}-${p.month}-${p.day}`;
   if (!release.is_coming_soon) return day;
@@ -55,7 +56,7 @@ export function igdbDate(game, now = Date.now()) {
     return /^YYYYMM(MM)?DD$/.test(f) ? 'day' : /^YYYYMM(MM)?$/.test(f) ? 'month' : /^YYYYQ[1-4]$/.test(f) ? 'quarter' : f === 'YYYY' ? 'year' : null;
   };
   const first = (Array.isArray(game?.release_dates) ? game.release_dates : [])
-    .filter((d) => Number(d?.date) * 1000 >= since && how(d)).sort((a, b) => a.date - b.date)[0];
+    .filter((d) => Number(d?.date) * 1000 >= since && d.date < LATEST && how(d)).sort((a, b) => a.date - b.date)[0];
   return first ? cut(isoDay(first.date * 1000), how(first)) : null;
 }
 
@@ -68,14 +69,18 @@ export const wishDates = (db) => parse(db.prepare("SELECT value FROM settings WH
 export function upcomingReleases(db, now = Date.now()) {
   const since = dayKey(now - STAYS_DAYS * DAY);
   const today = dayKey(now);
-  const found = new Map(); // normalized title -> release
+  const found = new Set();
+  const known = new Map(); // title, Steam app or IGDB game -> its release
+  const closer = (a, b) => ((CLOSER[precision(b)] || 0) > (CLOSER[precision(a)] || 0) ? b : a);
   const add = (r) => {
-    const key = normalizeTitle(r.title);
-    const had = found.get(key);
-    if (!had) { found.set(key, r); return; }
-    // on both: one release, with the closer date (Steam's when they are as close)
-    const better = (CLOSER[precision(r.on)] || 0) > (CLOSER[precision(had.on)] || 0) ? r.on : had.on;
-    found.set(key, { ...had, on: better, game_id: had.game_id ?? r.game_id, igdb_id: had.igdb_id ?? r.igdb_id, wishlists: [...new Set([...had.wishlists, ...r.wishlists])] });
+    const keys = [`t:${normalizeTitle(r.title)}`, r.steam_appid && `s:${r.steam_appid}`, r.igdb_id && `g:${r.igdb_id}`].filter(Boolean);
+    // on both, or wished for under two names: one release, with the closer date (the first's when they are as close)
+    const same = [...new Set(keys.map((k) => known.get(k)).filter(Boolean))];
+    const one = [...same, { ...r, keys }].reduce((had, x) => ({ ...had, on: closer(had.on, x.on), url: had.url || x.url,
+      steam_appid: had.steam_appid ?? x.steam_appid, game_id: had.game_id ?? x.game_id, igdb_id: had.igdb_id ?? x.igdb_id,
+      wishlists: [...new Set([...had.wishlists, ...x.wishlists])], keys: [...new Set([...had.keys, ...x.keys])] }));
+    for (const k of one.keys) { found.delete(known.get(k)); known.set(k, one); }
+    found.add(one);
   };
   let steam = null;
   for (const a of db.prepare("SELECT state FROM accounts WHERE platform = 'steam' AND enabled = 1 ORDER BY id").all()) {
@@ -94,10 +99,10 @@ export function upcomingReleases(db, now = Date.now()) {
     add({ title: g.title, on: asked ? dates[g.igdb_id] : null, wishlists: ['vestigo'], steam_appid: null, igdb_id: g.igdb_id, game_id: g.id, url: g.url || null });
   }
   // a game you hid stays out, whichever wishlist it is on
-  for (const g of db.prepare('SELECT title FROM games WHERE hidden = 1').all()) found.delete(normalizeTitle(g.title));
+  for (const g of db.prepare('SELECT title FROM games WHERE hidden = 1').all()) found.delete(known.get(`t:${normalizeTitle(g.title)}`));
 
   const releases = []; let undated = 0;
-  for (const r of found.values()) {
+  for (const { keys, ...r } of found) {
     const s = span(r.on);
     const p = precision(r.on);
     // a year alone is no place on a calendar

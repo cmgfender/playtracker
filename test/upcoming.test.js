@@ -5,6 +5,8 @@ import { createApp } from '../src/server.js';
 import { steam } from '../src/providers/steam.js';
 import { igdbDate, span, steamDate, upcomingReleases } from '../src/services/upcoming.js';
 import { dataVersion } from '../src/services/stats.js';
+import { Settings } from '../src/services/settings.js';
+import { libraryReplaced } from '../src/db.js';
 
 const log = { info() {}, warn() {}, error() {}, debug() {} };
 const DAY = 86_400_000;
@@ -19,6 +21,7 @@ test('a date is kept only as exactly as the store tells it', () => {
   assert.equal(steamDate(soon('2027-12-31T18:00:00Z', 'date_year')), '2027');
   for (const how of ['text_comingsoon', 'text_tba', undefined, 'something_new']) assert.equal(steamDate(soon('2027-12-31T18:00:00Z', how)), null);
   assert.equal(steamDate({}), null);
+  for (const t of [1e15, -1, 'soon']) assert.equal(steamDate({ ...soon('2027-03-05', 'date_full'), steam_release_date: t }), null, 'no time a date can hold');
   assert.equal(steamDate({ steam_release_date: at('2027-01-04T18:00:00Z') }), '2027-01-04', 'out');
 
   const d = (date, format) => ({ date: at(date), ...(format ? { date_format: { format } } : {}) });
@@ -30,8 +33,10 @@ test('a date is kept only as exactly as the store tells it', () => {
   assert.equal(g(d('2027-12-31', 'TBD')), null);
   assert.equal(g(d('2027-12-31')), null, 'a bare timestamp may be a placeholder');
   assert.equal(g(d('2027-05-01', 'YYYYMMMMDD'), d('2027-03-05', 'YYYYMMMMDD')), '2027-03-05', 'the first console it comes to');
+  assert.equal(igdbDate({ release_dates: [d('2020-05-01', 'YYYYMMMMDD'), d('2027-03-05', 'YYYYMMMMDD')] }, NOW), '2027-03-05', 'not the console it came to long ago');
   assert.equal(igdbDate({ first_release_date: at('2020-01-01'), release_dates: [d('2027-05-01', 'YYYYMMMMDD')] }, NOW), null, 'out for years: a new version is no release to wait for');
   assert.equal(igdbDate(undefined, NOW), null);
+  assert.equal(g({ date: 1e15, date_format: { format: 'YYYYMMMMDD' } }), null);
   assert.deepEqual(['2027-02', '2027-Q4', '2028', '2027-02-03'].map((x) => Object.values(span(x)).join(' ')), ['2027-02-01 2027-02-28', '2027-10-01 2027-12-31', '2028-01-01 2028-12-31', '2027-02-03 2027-02-03']);
 });
 
@@ -60,6 +65,9 @@ test('the Steam wishlist: only what is still to come or just out, a hundred at a
   assert.equal(s.calls.length, 4);
   assert.deepEqual(await steam.wishlist(account, { http: store(null).http }), { total: 0, games: [] }, 'empty, or private');
   await assert.rejects(steam.wishlist(account, { http: store(list, { broken: 2 }).http }), /no details/, 'half a wishlist is none');
+  assert.equal(await steam.wishlist(account, { http: store(list).http, stopped: () => true }, { now: NOW }), null, 'stopped half way: nothing');
+  const other = async (url) => (url.includes('/IWishlistService/') ? store({ 7: 1 }).http(url) : { response: { store_items: [{ appid: 8, name: 'Not asked for', release: soon('2027-03-05', 'date_full') }, { appid: 7 }] } });
+  assert.deepEqual((await steam.wishlist(account, { http: other }, { now: NOW })).games, []);
 });
 
 async function start(t) {
@@ -98,6 +106,28 @@ test('both wishlists make one list, with the closer date; hidden and long releas
   assert.deepEqual(u.steam, { checked_at: NOW, games: 6 });
   s.steamHas([{ id: 1, title: 'Alpha', on: '2027-03' }], { steamid64: '999' });
   assert.equal(upcomingReleases(s.db, NOW).steam, null, 'another profile’s wishlist is not yours');
+  s.steamHas([{ id: 7, title: 'Today', on: '2027-01-10' }]);
+  assert.equal(upcomingReleases(s.db, NOW).releases.find((r) => r.title === 'Today').out, true, 'out on its day');
+  s.db.prepare('UPDATE accounts SET enabled = 0').run();
+  assert.equal(upcomingReleases(s.db, NOW).steam, null, 'an account that is off');
+});
+
+test('one game wished for under two names, or on two Steam accounts, is one release', async (t) => {
+  const s = await start(t);
+  s.wish('Quest: Deluxe', { igdb: 11 }); const a = s.wish('Quest', { igdb: 11 }); s.wish('Quest II', { igdb: 12 });
+  s.dates({ 11: '2027-03-20', 12: '2027-04-20' });
+  assert.deepEqual(upcomingReleases(s.db, NOW).releases.map((r) => [r.title, r.on]), [['Quest: Deluxe', '2027-03-20'], ['Quest II', '2027-04-20']]);
+  // Steam's name for it joins both
+  s.steamHas([{ id: 1, title: 'Quest', on: '2027-03' }]);
+  s.db.prepare("INSERT INTO accounts(id, platform, name, created_at, config, state) SELECT 10, platform, 'Other', 1, config, state FROM accounts WHERE id = 9").run();
+  const { releases, steam: st } = upcomingReleases(s.db, NOW);
+  assert.deepEqual(releases.map((r) => [r.title, r.on, r.steam_appid, r.igdb_id, r.url, r.wishlists.join('+')]), [
+    ['Quest', '2027-03-20', 1, 11, 'https://store.steampowered.com/app/1', 'steam+vestigo'], ['Quest II', '2027-04-20', null, 12, null, 'vestigo']]);
+  assert.ok(releases[0].game_id && releases[0].game_id <= a && !('keys' in releases[0]));
+  assert.equal(st.games, 2);
+  const link = await s.call('/api/v1/tokens', { scope: 'calendar-releases' });
+  const ids = events(await (await fetch(s.origin + link.path)).text()).map((e) => e.UID);
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('its own calendar link: a day each, moved with the date, and none of your play', async (t) => {
@@ -119,6 +149,9 @@ test('its own calendar link: a day each, moved with the date, and none of your p
   const plays = await s.call('/api/v1/tokens', { scope: 'calendar' });
   assert.deepEqual(events(await feed(plays)).map((e) => e.SUMMARY), ['Played Game'], 'and the link for sessions shows no releases');
   s.steamHas([{ id: 1, title: 'Alpha, the Game', on: day(50) }]);
+  s.wish('Odd Link', { igdb: 50 }); s.dates({ 50: day(60) }); s.db.prepare("UPDATE game_meta SET url = 'javascript:alert(1)'").run();
+  assert.equal(events(await feed())[1].URL, undefined, 'only web addresses');
+  s.db.prepare("DELETE FROM games WHERE title = 'Odd Link'").run();
   const moved = events(await feed());
   assert.deepEqual([moved.length, moved[0].UID, moved[0]['DTSTART;VALUE=DATE']], [1, a.UID, day(50).replaceAll('-', '')]);
 });
@@ -136,8 +169,18 @@ test('read after a sync twice a day at most; a failed read keeps the last one', 
   assert.equal(calls, 2);
   fail = true; await assert.rejects(sync.readWishlist(9, { now: NOW + DAY }));
   assert.equal(upcomingReleases(s.db, NOW).releases.length, 1);
-  fail = false; list = {}; await sync.readWishlist(9, { now: NOW + DAY });
+  fail = false; list = {}; const before = calls;
+  await sync.readWishlist(9, { now: NOW + DAY + 60_000 });
+  assert.equal(calls, before, 'refused: not asked again with every sync');
+  await sync.readWishlist(9, { now: NOW + DAY + 3_600_000 });
   assert.deepEqual(upcomingReleases(s.db, NOW).releases, [], 'taken off the wishlist, or bought');
+  // a clock set back, or another profile: read again at once
+  let n = calls; await sync.readWishlist(9, { now: NOW }); assert.equal(calls, n + 1);
+  s.db.prepare("UPDATE accounts SET state = json_set(state, '$.steamid64', '999')").run();
+  n = calls; await sync.readWishlist(9, { now: NOW }); assert.equal(calls, n + 1);
+  // removed while Steam was answering
+  sync.ctxFor = () => ({ http: async () => { await fetch(`${s.origin}/api/v1/accounts/9`, { method: 'DELETE' }); return { response: {} }; } });
+  assert.equal(await sync.readWishlist(9, { now: NOW + 2 * DAY }), null);
 });
 
 test('IGDB dates for games marked Wishlist here: only those, again twice a day and for a new one', async (t) => {
@@ -151,5 +194,11 @@ test('IGDB dates for games marked Wishlist here: only those, again twice a day a
   s.wish('Beta', { igdb: 14 }); await igdb.readWishDates({ now: NOW + 120_000 });
   await igdb.readWishDates({ now: NOW + DAY });
   assert.deepEqual(asked, ['11', '11,14', '11,14']);
-  assert.ok(!('wish_dates' in await s.call('/api/v1/settings')));
+  assert.ok(!('wish_dates' in new Settings(s.db).public()), 'kept with the settings, not one of them');
+  await igdb.readWishDates({ now: NOW });
+  assert.equal(asked.length, 4, 'a clock set back: read again');
+  // the library was replaced (a backup restored) while IGDB was answering: its dates belong to the old one
+  igdb.query = async () => { libraryReplaced(s.db); return []; };
+  assert.equal(await igdb.readWishDates({ now: NOW + 3 * DAY }), null);
+  assert.equal(upcomingReleases(s.db, NOW).releases[0].on, '2027-03-05');
 });
