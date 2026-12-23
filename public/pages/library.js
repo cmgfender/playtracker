@@ -296,6 +296,7 @@ export async function library(view, stale) {
         ? emptyState('search', 'Nothing matches', st.account && st.platform.length && !st.q
           ? `Only copies from ${esc(accName(st.account))} on ${st.platform.map(p => esc(plat(p).label)).join(' or ')} can appear here. Remove the account or platform filter to see more games.`
           : `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
+        : window.vestigoApp?.readOnly ? emptyState('library', 'No games here yet', 'Subscribe to start your library.')
         : emptyState('library', pending ? 'No games here yet' : 'Your library is empty',
           pending?.text || 'Start with one title, connect a platform or <a class="link" href="/librarian/remember" data-link>remember old games</a> by console.',
           `${pending?.action || `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`}<button type="button" class="btn" data-first-game>${icon('plus')}Add a game</button><a class="btn" href="/settings#import" data-link>${icon('upload')}Import CSV / JSON</a>`);
