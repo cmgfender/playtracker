@@ -2630,6 +2630,27 @@ html.in-app .topbar .top-title { font-size: min(1.0625rem, 20px); }
   .modal .mf .btn.danger { order: -1; }
   .modal .mf .btn { min-width: 0; }
 }
+/* ---- sheets on a phone ---- */
+@media (max-width: 600px) {
+  /* one question, one answer: a red answer sits where the purple one would, after Cancel */
+  .modal .mf .btn.danger.solid { order: 0; flex: 1 1 auto; }
+  /* choices on two lines fill them: a rounded group, not a pill with its ends cut */
+  .ag-hist .seg { align-self: stretch; }
+  html.in-app .ag-hist .seg { border-radius: 22px; }
+  .ag-hist .seg button { flex: 1 1 40%; }
+  .ag-hist :is(#ag-when, #ag-era) .input.sm { min-height: 44px; }
+  /* a sheet's small links and folded parts answer to a finger */
+  .modal details > summary:is(.small, .tiny, :not([class])) { padding-block: 12px; margin-block: -6px; }
+  .modal .linkbtn:is(.sd-clue, [data-status-guide]) { position: relative; }
+  .modal .linkbtn:is(.sd-clue, [data-status-guide])::after { content: ""; position: absolute; inset: -13px -6px; }
+  .modal .st-help .linkbtn { min-height: 44px; } /* (the list they end clips what reaches outside it) */
+  .modal .st-help .linkbtn::after { content: none; }
+}
+/* the sheet's own top space is enough: a first paragraph adds none */
+.modal .mb > p:first-child { margin-top: 0; }
+.hx-fit { gap: 8px; margin-top: 12px; }
+/* while typing, a sheet's name takes a second line before it is cut: "Add play: Baldur's Gate 3" */
+html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal:not(.palette) .mh > h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 /* P9: the game page's actions on a phone in two tidy rows: status (with its ⓘ) and ⋯ on the first; rating,
    then favorite and note together at the end, on the second; Add play below (and as the + in the app's bar) */
 @media (max-width: 600px) {
@@ -4148,24 +4169,3 @@ html.in-app a { -webkit-tap-highlight-color: transparent; }
 .rem { position: absolute; top: 0; left: 0; width: 1rem; height: 0; visibility: hidden; } /* (app.js: the text size, watched) */
 /* iOS draws the pull to refresh */
 html.native-refresh .ptr { display: none; }
-/* ---- sheets on a phone ---- */
-@media (max-width: 600px) {
-  /* one question, one answer: a red answer sits where the purple one would, after Cancel */
-  .modal .mf .btn.danger.solid { order: 0; flex: 1 1 auto; }
-  /* choices on two lines fill them: a rounded group, not a pill with its ends cut */
-  .ag-hist .seg { align-self: stretch; }
-  html.in-app .ag-hist .seg { border-radius: 22px; }
-  .ag-hist .seg button { flex: 1 1 40%; }
-  .ag-hist :is(#ag-when, #ag-era) .input.sm { min-height: 44px; }
-  /* a sheet's small links and folded parts answer to a finger */
-  .modal details > summary:is(.small, .tiny, :not([class])) { padding-block: 12px; margin-block: -6px; }
-  .modal .linkbtn:is(.sd-clue, [data-status-guide]) { position: relative; }
-  .modal .linkbtn:is(.sd-clue, [data-status-guide])::after { content: ""; position: absolute; inset: -13px -6px; }
-  .modal .st-help .linkbtn { min-height: 44px; } /* (the list they end clips what reaches outside it) */
-  .modal .st-help .linkbtn::after { content: none; }
-}
-/* the sheet's own top space is enough: a first paragraph adds none */
-.modal .mb > p:first-child { margin-top: 0; }
-.hx-fit { gap: 8px; margin-top: 12px; }
-/* while typing, a sheet's name takes a second line before it is cut: "Add play: Baldur's Gate 3" */
-html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal:not(.palette) .mh > h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
