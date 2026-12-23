@@ -679,3 +679,16 @@ test('the compact history gives the same suggestions as the full one, play for p
   }
   assert.ok(seen>1000,'the moments fell inside plays: '+seen);
 });
+
+test('a name dated past tomorrow keeps its title and gives up its time',()=>{
+  const match=captureMatcher({games,sessions:[]});
+  const modified=Date.UTC(2026,0,5,12);
+  const year=new Date().getFullYear()+2;
+  const ahead=match(`Risk of Rain 2 ${year}-05-05 10-00-00.png`,modified);
+  assert.equal(ahead.automatic,2);
+  assert.equal(ahead.time,modified);
+  assert.equal(ahead.timeSource,'modified');
+  const soon=new Date(Date.now()+3600000), pad=n=>String(n).padStart(2,'0');
+  const near=match(`Risk of Rain 2 ${soon.getFullYear()}-${pad(soon.getMonth()+1)}-${pad(soon.getDate())} ${pad(soon.getHours())}-${pad(soon.getMinutes())}-${pad(soon.getSeconds())}.png`,modified);
+  assert.equal(near.timeSource,'filename'); // (a clock an hour ahead, or another time zone, is still believed)
+});
