@@ -32,7 +32,7 @@ const dayLabel = (t) => {
 /** The filters: which kinds of fix each shows. */
 const KINDS = [
   ['all', 'All', null],
-  ['librarian', 'Librarian', ['librarian']],
+  ['librarian', 'Tidy up', ['librarian']],
   ['dates', 'Dates', ['dates', 'history', 'which_days', 'checkup', 'playthrough', 'playthroughs']],
   ['status', 'Statuses', ['statuses', 'still_playing', 'edit_game']],
   ['merge', 'Merges', ['merge', 'split', 'move', 'merge-accounts', 'match', 'unmatch']],

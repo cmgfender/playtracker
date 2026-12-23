@@ -39,7 +39,7 @@ describe('the iPhone app draws the bars', UI, () => {
     try {
       await h.until((s) => s?.title === 'Library', 'the page is named');
       const s = await h.now();
-      assert.deepEqual(s.tabs.map((t) => t.label), ['Today', 'Library', 'Librarian', 'Trophies', 'Activity', 'You']);
+      assert.deepEqual(s.tabs.map((t) => t.label), ['Today', 'Library', 'Trophies', 'Activity', 'You']);
       assert.deepEqual(s.tabs.filter((t) => t.active).map((t) => t.id), ['/library']);
       assert.deepEqual(s.buttons.map((b) => b.id), ['add', 'search', 'settings']);
       assert.equal(s.back, null);
@@ -114,12 +114,12 @@ describe('the iPhone app draws the bars', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a view-only library has no Librarian tab or +', async () => {
+  test('a view-only library has no Tidy up or +', async () => {
     const h = await inApp('/library', { readOnly: true });
     try {
       await h.until((s) => s?.title === 'Library', 'the page is named');
       const s = await h.now();
-      assert.ok(!s.tabs.some((t) => t.id === '/librarian'));
+      assert.equal(await h.page.locator('.subnav').isVisible(), false);
       assert.equal(s.tabs.length, 5);
       assert.ok(!s.buttons.some((b) => b.id === 'add'));
     } finally { await h.close(); }

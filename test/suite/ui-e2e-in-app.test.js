@@ -425,7 +425,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await ssx.locator('[data-hours]').fill('7.5');
     await tab('/stats');
     await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
-    await tab('/librarian');
+    await tab('/library');
     await ssx.waitFor();
     assert.equal(await page.locator('#mem-system').inputValue(), 'ps2');
     assert.equal(await page.locator('#mem-era').inputValue(), '2000');

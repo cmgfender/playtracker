@@ -965,8 +965,7 @@ export const state = { needLogin: false, authEnabled: false, settings: null, syn
  */
 const NAV = [
   { path: '/', label: 'Today', icon: 'home', tab: true, group: 'Track' },
-  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', match: /^\/(library|game\/)/ },
-  { path: '/librarian', label: 'Librarian', icon: 'book', tab: true, group: 'Track', badge:'dupes', match: /^\/librarian(?:\/|$)/ },
+  { path: '/library', label: 'Library', icon: 'library', tab: true, group: 'Track', pip: 'dupes', match: /^\/(library|librarian|game\/)/ },
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
@@ -1078,6 +1077,8 @@ const navActive = (p, path) => {
  * (the charts and the session log) and You (the overview, Insights, Legends, the year); Trophies is a tab of its own.
  */
 const SECTIONS = [
+  // (Tidy up keeps its first address, /librarian: bookmarks and links to it still work)
+  { label: 'Library', match: /^\/(library|librarian)$/, items: () => [['/library', 'Games', /^\/library$/], ['/librarian', 'Tidy up<span class="badge accent hide" id="dupe-badge"></span>', /^\/librarian$/]] },
   { label: 'Trophies', match: /^\/(milestones|achievements)$/, items: () => [['/milestones', 'Trophy case', /^\/milestones$/], ['/achievements', 'Achievements', /^\/achievements$/]] },
   { label: 'Activity', match: /^\/(stats|sessions)$/, items: () => [['/stats', 'Charts', /^\/stats$/], ['/sessions', 'Sessions', /^\/sessions$/]] },
   { label: 'You', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
@@ -1108,7 +1109,7 @@ function shell() {
     const on = navActive(p, n.path);
     return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${on ? ' aria-current="page"' : ''}>${inner}</a>`;
   };
-  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : n.badge === 'tidy' ? 'warn' : 'accent'} hide" id="${{ errors: 'err-badge', tidy: 'tidy-badge' }[n.badge] || 'dupe-badge'}"></span>` : '');
+  const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : 'warn'} hide" id="${n.badge === 'errors' ? 'err-badge' : 'tidy-badge'}"></span>` : '');
   // the skip link comes first, so the first Tab offers it; #view takes focus from script (tabindex -1)
   return `<div class="shell">
     <a class="skip" href="#view">Skip to content</a>
@@ -1135,7 +1136,7 @@ function shell() {
     <div class="offline-bar" id="offline-bar" role="status"></div>
     <main class="main" id="view" tabindex="-1"></main>
     <nav class="tabbar" aria-label="Tabs">
-      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>${n.badge === 'dupes' ? '<i class="lr-pip hide" aria-hidden="true"></i>' : ''}`)).join('')}
+      ${items.filter((n) => n.tab).map((n) => link(n, '', `${icon(n.icon)}<span>${n.label}</span>${n.pip === 'dupes' ? '<i class="lr-pip hide" aria-hidden="true"></i>' : ''}`)).join('')}
     </nav>
   </div>`;
 }
@@ -1156,7 +1157,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Librarian', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
@@ -1285,7 +1286,7 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/librarian':'Librarian', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
+const PARENT_LABEL = { '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -1403,19 +1404,20 @@ export async function route({ focus = false } = {}) {
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
   // Old bookmarks, transfer reviews and direct game corrections stay reachable.
-  // Keep bookmarks to the original Checkup pages inside Librarian.
+  // Keep bookmarks to the original Checkup pages inside Tidy up.
   if (/^\/tidy(?:\/|$)/.test(current())) {
-    history.replaceState({ ...history.state, tab:'/librarian' }, '', current().replace(/^\/tidy/, '/librarian/checkup') + location.search + location.hash);
+    history.replaceState({ ...history.state, tab:'/library' }, '', current().replace(/^\/tidy/, '/librarian/checkup') + location.search + location.hash);
   }
   const oldSection = { '/duplicates':'duplicates', '/history':'dates', '/fixes':'fixes' }[current()]
     || (current() === '/librarian' && new URLSearchParams(location.search).has('game') ? 'review' : null);
   if (oldSection) {
     const h = history.state;
-    history.replaceState(h?.tab === '/more' ? { ...h, tab:'/librarian' } : h, '', '/librarian/' + oldSection + location.search + location.hash);
+    history.replaceState(h?.tab === '/more' ? { ...h, tab:'/library' } : h, '', '/librarian/' + oldSection + location.search + location.hash);
   }
   state.onPop = null;
   const p = current();
   // the iOS app: a page opened with nothing behind it (launch, reload, a widget's link) starts its tab
+  if (history.state?.tab === '/librarian') history.replaceState({ ...history.state, tab: '/library' }, ''); // (a page kept from when it was a tab of its own)
   if (window.vestigoApp && !history.state?.tab) history.replaceState({ ...history.state, n: history.state?.n || 0, tab: tabOf(p) }, '');
   if (!$('#app .shell')) {
     $('#app').innerHTML = shell();
@@ -1450,7 +1452,7 @@ export async function route({ focus = false } = {}) {
         const bar = sectionBar(p);
         // in the iOS app it's a segmented control under the page's large title, not tabs above it
         const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
-        if (bar) (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar);
+        if (bar) { (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar); applyBadges(); }
       }
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
@@ -1598,7 +1600,7 @@ function focusKey(el) {
 export function rerender() {
   const y = window.scrollY;
   const key = focusKey(document.activeElement);
-  // Keep a Librarian search through a save or reversal on this same page.
+  // Keep a Tidy up search through a save or reversal on this same page.
   // A different page or login must never receive the previous title.
   const query = current() === '/librarian' && $('#lr-find')?.value;
   const generation = sessionGeneration;
@@ -1985,10 +1987,10 @@ export function applyBadges() {
   for (const [sel, n] of [['#dupe-badge', b.dupes], ['#err-badge', b.errors], ['#tidy-badge', b.tidy], ['[data-count="dupes"]', b.dupes], ['[data-count="errors"]', b.errors], ['[data-count="tidy"]', b.tidy]]) {
     for (const el of $$(sel)) { el.textContent = show(n); el.classList.toggle('hide', !n); }
   }
-  for (const a of $$('[data-nav="/librarian"]')) {
-    a.querySelector('.lr-pip')?.classList.toggle('hide', !b.dupes);
-    a.setAttribute('aria-label', b.dupes ? 'Librarian, ' + plural(b.dupes,'possible duplicate') : 'Librarian');
-  }
+  const lib = $('.tabbar [data-nav="/library"]');
+  lib?.querySelector('.lr-pip')?.classList.toggle('hide', !b.dupes);
+  lib?.setAttribute('aria-label', b.dupes ? 'Library, ' + plural(b.dupes, 'possible duplicate') : 'Library');
+  $('.subnav [href="/librarian"]')?.setAttribute('aria-label', b.dupes ? 'Tidy up, ' + plural(b.dupes, 'possible duplicate') : 'Tidy up');
   const more = $('.topbar .top-more');
   if (!more) return;
   const parts = [b.errors && plural(b.errors, 'error')].filter(Boolean);
@@ -2195,7 +2197,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 });
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
-  '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/librarian': 'tidy up repair', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
+  '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
   '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
@@ -2233,7 +2235,8 @@ const PAGES = () => [
   ...navItems().map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group, kw: PAGE_WORDS[n.path] || '' })),
   ...(state.runtime === 'ios' ? [] : [{ label: 'Release notes', icon: 'book', href: '/system?release-notes', sub: 'System', kw: 'server version updates changelog changes what’s new' }]),
   { label: 'Hide or delete a game', icon: 'library', href: '/library', sub: 'Open the game, then Fix this game', kw: 'remove delete hide get rid erase unwanted wrong games' },
-  ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Librarian', kw })),
+  ...librarianSections.map(([slug,label,ic,kw]) => ({ label, icon:ic, href:'/librarian/' + slug, sub:'Tidy up', kw })),
+  { label: 'Tidy up', icon: 'book', href: '/librarian', sub: 'Library', kw: 'librarian repair fix clean' },
   // the pages inside Activity and You
   ...[['Stats', 'stats', '/stats', 'Activity'], ['Sessions', 'sessions', '/sessions', 'Activity','play log history recent yesterday edit session time'], ['Insights', 'insights', '/insights', 'You'], ['Milestones', 'trophy', '/milestones', 'Trophies'], ['Achievements', 'trophy', '/achievements', 'Trophies', 'trophies gamerscore platinum unlocks rarest 100% completion psn xbox steam'],
     ['Legends', 'book', '/legends', 'You', 'series makers consoles eras stories'], ['Year in review', 'trail', `/wrapped/${state.latestYear || new Date().getFullYear()}`, 'You', 'wrapped wrap-up recap replay year share picture friends']].map(([label, ic, href, sub, kw = '']) => ({ label, icon: ic, href, sub, kw })),
