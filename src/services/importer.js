@@ -323,8 +323,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return (bySource.get(sourceKey(id, account)) || []).map((entryId) => st.getEntry.get(entryId)).filter((e) => e?.platform === platform);
   };
   const localPlatforms = new Set(db.prepare('SELECT DISTINCT platform FROM entries WHERE account_id IS NULL').all().map((e) => e.platform));
-  const importedInFamily = (platform, extId) => [...localPlatforms].filter((p) => familyOf(p) === familyOf(platform))
-    .map((p) => st.findEntry.get(p, extId)).filter(Boolean).sort((a, b) => a.id - b.id);
+  const importedNamed = (extId, on = [...localPlatforms]) => on.map((p) => st.findEntry.get(p, extId)).filter(Boolean).sort((a, b) => a.id - b.id);
   // Vestigo's own export names each synced copy by its platform's title id, and the account by a
   // fingerprint of its player id: the same copy is recognised whatever the account is called here
   // and however many copies share a title.
@@ -770,7 +769,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (the copy an earlier file made of this title on this platform family: "Xbox One" then
       // "xbox", "PS5" then "PlayStation 5" are the same copy, never a second one)
       let entry = st.findEntry.get(platform, extId) ?? (key || GENERIC.has(platform) || NO_PLATFORM.has(platform) ? null
-        : importedInFamily(platform, extId).find((e) => !usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded))) ?? null);
+        : importedNamed(extId, [...localPlatforms].filter((p) => familyOf(p) === familyOf(platform))).find((e) => !usedHere.has(e.id) || samePlatform(e.platform, platform) || (!ownExport && !e.excluded && !flag(row.excluded))) ?? null);
       // The title id settles which copy this is. On Xbox an id that is not here is another build of
       // the game with minutes of its own, never the build that happens to share its title.
       // (two accounts with one name can hold the same title: each row takes the next one)
