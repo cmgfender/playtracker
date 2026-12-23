@@ -138,6 +138,23 @@ describe('a newer copy of a file', () => {
     assert.deepEqual(placed(), []);
   });
 
+  test('a library moved with its export goes on from the last file it read', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    clock.set(local(2026, 12, 2, 12));
+    await log('2026-12-01', 60);
+    await playnite(700, '2026-12-01 20:00:00');
+    const file = await h.get('/export');
+    await h.close();
+    h = await startApp();
+    await h.post('/import', file);
+    assert.equal(total(), 700);
+    await playnite(700, '2026-12-01 20:00:00');
+    assert.equal(total(), 700, 'the file it had read already');
+    clock.set(local(2026, 12, 20, 12));
+    await playnite(760, '2026-12-19 20:00:00');
+    assert.equal(total(), 760);
+  });
+
   test('a spreadsheet is a list you keep: a larger total there is a correction', async () => {
     const sheet = (m) => h.post('/import', { csv: `title,playtime_minutes,last_played\nTunic,${m},2026-10-01\n` });
     await sheet(600);

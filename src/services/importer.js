@@ -10,7 +10,7 @@ import { scanRows, toTime, launchCount, HttpError } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany } from './inference.js';
-import { loggedSince, newDays } from './newer-file.js';
+import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
@@ -1123,6 +1123,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       st.updEntry.run(newTotal, lastPlayed, entry.id);
       if (counts && !(was && was.minutes === reported && was.logged === logged)) {
         st.setFile.run(JSON.stringify({ app, at: now, minutes: reported, from: was?.from ?? lastKnown, base: was?.base ?? reported, logged }), entry.id);
+      } else if (ownExport && !history.file) {
+        const kept = savedFile(row.app_file);
+        if (kept) st.setFile.run(JSON.stringify(kept), entry.id);
       }
       // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
       // Vestigo's own export: no platform reads them again. Only for copies no account reads
@@ -1236,6 +1239,7 @@ export function* exportChunks(db, format = 'json') {
     return {
       ...(r.account_id == null && r.ext_id?.startsWith('import:') && h.separate_play === true ? { separate_play: true } : {}),
       ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
+      ...(h.file ? { app_file: h.file } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // when you started, beat, completed or dropped it (only those it has)

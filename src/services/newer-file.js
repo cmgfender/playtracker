@@ -13,6 +13,13 @@ const HALF_DAY = 12 * 60 * MIN;
 const DAY_MAX = 600; // minutes of one game in a day, as after a gap between syncs
 const SITTING = 90;
 
+/** What an app's last file said ({ app, at, minutes, from, base, logged }), as Vestigo's own export carries it; null when it is not one. */
+export function savedFile(v) {
+  if (!v || typeof v !== 'object' || typeof v.app !== 'string' || !v.app || v.app.length > 60) return null;
+  const { app, at, minutes, from, base, logged } = v;
+  return [at, minutes, from, base, logged].every((n) => Number.isSafeInteger(n) && n >= 0) ? { app, at, minutes, from, base, logged } : null;
+}
+
 /**
  * Minutes you logged by hand for this copy's game after `from` and up to the app's last play, on no
  * console named or on this copy's own. (Half a day over: some apps note when the last play began, and
@@ -22,7 +29,8 @@ export function loggedSince(db, entry, from, lastPlayed) {
   const copies = db.prepare(`SELECT * FROM entries WHERE game_id = ? AND id <> ? AND account_id IS NULL AND platform = 'manual'
     AND excluded = 0 AND COALESCE(ext_id, '') NOT LIKE 'playthrough:%'`).all(entry.game_id, entry.id)
     .filter((e) => !JSON.parse(e.meta || '{}').played_on || familyOf(copyPlatform(e)) === familyOf(entry.platform));
-  const logged = db.prepare(`SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'manual'
+  // (import: a play log that came with a file, or from Vestigo's own export)
+  const logged = db.prepare(`SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source IN ('manual', 'import')
     AND COALESCE(started_at, window_start) > ? AND COALESCE(started_at, window_start) < ?`);
   // (two apps that both count the game: a sitting is part of the new time of one of them)
   const taken = db.prepare(`SELECT COALESCE(SUM(json_extract(hist, '$.file.logged')), 0) m FROM entries
