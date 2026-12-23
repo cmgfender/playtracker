@@ -5,6 +5,7 @@ import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { Reporting } from '../src/services/reporting.js';
 import { obsidian, noteName, withProperties, property } from '../src/reporting/obsidian.js';
+import { damaged } from './reporting-library.mjs';
 
 export function library() {
   const db = openDb(':memory:');
@@ -149,4 +150,16 @@ test('a note that could not be read whole is never written over', async () => {
   // (an empty note is just that)
   v.notes.set('Games/Celeste.md', ''); add('Celeste'); await r.send('obsidian');
   assert.match(v.notes.get('Games/Celeste.md'), /vestigo_link/);
+});
+
+test('whatever Obsidian answers, what you wrote stays and the next send puts it right', async () => {
+  await damaged(async (spoil, what) => {
+    const { add, settings, db } = library(); const v = vault(); add('Hades'); const b = add('Celeste');
+    v.notes.set('Games/Hades.md', '---\nmood: great\n---\nMy own words\n'); v.notes.set('Moved/Celeste.md', `---\nvestigo_id: ${b}\n---\nMore words\n`);
+    const r = new Reporting({ db, settings, fetch: spoil(v.fetch), targets: [obsidian] }); connect(r);
+    await r.send('obsidian').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
+    r.fetch = v.fetch; await r.send('obsidian');
+    assert.match(v.notes.get('Games/Hades.md'), /mood: great[^]*hours: 1\.5[^]*My own words\n$/, what);
+    assert.match(v.notes.get('Moved/Celeste.md'), /More words\n$/, what);
+  });
 });
