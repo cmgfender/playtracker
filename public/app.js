@@ -1295,6 +1295,8 @@ const SKELETONS = {
   default: () => skCard(`${sk(150, 16)}${skRows(5, sk(34, 34))}`),
 };
 Object.assign(SKELETONS, { month: SKELETONS.wrapped, legends: SKELETONS.franchises, legend: SKELETONS.franchise, more: SKELETONS.settings, you: SKELETONS.insights });
+/** A page's loading shape without its title: for the part of a page that is still on its way. */
+export const loadingShape = (name) => `<div class="sk" aria-hidden="true" inert>${SKELETONS[name]()}</div>`;
 /** `p`: the address. The page's tabs stand where they will be (above its name; in the app, under it). */
 function skeleton(name, p) {
   const called = name === 'wrapped' ? `${p.split('/')[2]} in review` : PAGE_TITLES[name];
@@ -1556,17 +1558,25 @@ export async function route({ focus = false } = {}) {
       swapPage(view, move);
       appChrome(name, true);
     }, 150);
+    // The section's tabs come with the page's title. Added once the page had finished loading, they pushed
+    // a page already on screen down.
+    const bar = isPushed(name) ? '' : sectionBar(p);
+    const addTabs = (done) => {
+      if (!bar || !view.firstElementChild || view.querySelector(':scope > :is(.subnav, .sk)')) return;
+      // in the iOS app it's a segmented control under the page's large title, not tabs above it
+      const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
+      if (window.vestigoApp && !head && !done) return;
+      (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar);
+      applyBadges();
+    };
+    const drawn = new MutationObserver(() => { if (!stale()) addTabs(); });
+    if (bar) drawn.observe(view, { childList: true });
     const load = loadingView = { live: false, saved: false };
     try {
       await pages[name](view, ...m.slice(1), stale);
       if (!stale() && load.live && !load.saved) setOffline(null);
       if (!stale() && p.startsWith('/librarian/')) sectionNav(view, p.slice('/librarian/'.length).split('/')[0]);
-      if (!stale() && !isPushed(name)) {
-        const bar = sectionBar(p);
-        // in the iOS app it's a segmented control under the page's large title, not tabs above it
-        const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
-        if (bar) { (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar); applyBadges(); }
-      }
+      if (!stale()) addTabs(true);
     } catch (e) {
       if (stale() || state.needLogin) { clearTimeout(timer); return; }
       // a game or item that isn't there (deleted, merged, an old link from a widget): the same page as
@@ -1578,6 +1588,7 @@ export async function route({ focus = false } = {}) {
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
     } finally {
       if (loadingView === load) loadingView = null;
+      drawn.disconnect();
     }
     clearTimeout(timer);
     if (stale()) return;

@@ -328,7 +328,8 @@ export async function library(view, stale) {
   // The shelves and grid can finish in either order. A private game can
   // count as played in the lifetime totals without being a jump target.
   const syncShelfJump = () => {
-    for (const el of view.querySelectorAll('#lib-jump, .shelf-all-h')) el.hidden = !total;
+    // (there while the games are on their way: shown later, it pushed the shelves down)
+    for (const el of view.querySelectorAll('#lib-jump, .shelf-all-h')) el.hidden = !total && !loading;
   };
   const load = async (offset = 0, resume = 0) => {
     paused = false;
@@ -342,6 +343,8 @@ export async function library(view, stale) {
       r = await api(`/games?${params(offset)}`);
       if (my !== seq || stale()) return;
       if (offset && !r.items.length) return load();
+      // the shelves stand over the games: arriving second, they pushed the whole grid down
+      await Promise.race([shelving, new Promise((done) => setTimeout(done, 800))]);
       if (my !== seq || stale()) return;
       if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
         hasVisible = (await api('/games?limit=1')).total > 0;
@@ -352,7 +355,7 @@ export async function library(view, stale) {
       }
     } catch {
       if (my !== seq || stale() || state.needLogin) return;
-      total = loaded = 0;
+      total = loaded = 0; loading = false;
       syncShelfJump();
       privateInfo.hidden = true;
       hours.hidden = true;
@@ -467,6 +470,7 @@ export async function library(view, stale) {
   // a small library is the grid below, whole: shelves over it would show most games two or three times
   const SHELF_MIN = 40;
   let shelfSeq = 0;
+  let shelving = null; // the shelves on their way, while they are
   const shelves = async () => {
     const host = $('#lib-shelves');
     const my = ++shelfSeq;
@@ -529,8 +533,8 @@ export async function library(view, stale) {
     if (st.sort !== (state.settings?.default_library_sort || 'recent') || (st.q && st.explicitSort)) p.set('sort', st.sort);
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
+    shelving = shelves().catch(fail);
     load().catch(fail);
-    shelves().catch(fail);
   };
 
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
@@ -761,8 +765,12 @@ export async function library(view, stale) {
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
-  const rows = shelves();
+  const rows = shelving = shelves();
   const offset = Number.isSafeInteger(place?.offset) && place.offset > 0 && place.offset % PAGE === 0 ? place.offset : 0;
+  // the whole library is counted already: said at once, the line doesn't push the page down when the games come
+  if (plain() && platforms.games_played && !platforms.hidden_games && !platforms.excluded_minutes) {
+    $('#lib-count').textContent = `${plural(playedFilter() ? platforms.games_played : platforms.games, 'game')} · ${fmtMin(platforms.total_minutes, { precise: true })} total`;
+  }
   await load(offset, restoreRows);
   if (restoreRows) await rows;
   if (place) {
