@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc,
+  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
@@ -50,7 +50,7 @@ export function showHours(life, { title, copies } = {}) {
       ${undated ? '<p>Hours without dates count toward lifetime play. They stay off the calendar until they have dates.</p>' : ''}
       ${dated ? `<p>${state.settings?.stats_estimates === 'exclude' ? 'Your chart settings hide earlier play with dates.' : 'Charts can include earlier play when it has dates.'}</p>` : ''}
       <p>The weekly total on Today only includes tracked sessions.</p>
-      ${!balanced ? '<p role="alert">These records don’t add up to the lifetime total. Check the sessions in Librarian before editing.</p>' : ''}` : ''}
+      ${!balanced ? '<p role="alert">These records don’t add up to the lifetime total. Check the sessions in Library › Tidy up before editing.</p>' : ''}` : ''}
     `, onMount(el, close) {
       el.querySelector('[data-show-hidden]')?.addEventListener('click', e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
@@ -100,7 +100,7 @@ export const BASIS = [
   ['confirmed', 'Dates you set', 'Estimated history whose dates you confirmed or set yourself'],
   ['anchored', 'Dated by unlocks', 'Estimated history on days with an achievement or trophy unlock'],
   ['estimated', 'Before tracking', `Play from before ${BRAND.name} started tracking, dated from first and last played and release dates`],
-  ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): the game\'s typical time x the share of its achievements you unlocked, dated by the unlocks'],
+  ['assumed', 'Assumed hours', 'Hours the platform never reported (Xbox 360, PS3): a guess from when you unlocked the game\'s achievements, how rare they are and its typical time, dated by the unlocks'],
 ];
 
 // Tracked play stacks by platform; imported sessions and the kinds of estimated history sit on
@@ -397,7 +397,8 @@ export function mainGamesWords(m, played = 0) {
 // ---------- achievements ----------
 /** Under this share of players an unlock counts as rare. */
 export const RARE = 10;
-export const fmtRarity = (r) => `${r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
+// (one in thousands is "<0.1%": 0.0% reads as nobody)
+export const fmtRarity = (r) => `${r < 0.05 ? '<0.1' : r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
 /** "4.2%" with a "rare" marker under RARE, or nothing when the platform gives no rarity. */
 export function rarityText(x) {
   if (x.rarity == null) return '';
@@ -426,7 +427,7 @@ function sessionAchLine(s) {
  * live line says how many games were found and which one was picked. onNew(title): a title that is not
  * in the library was chosen. Nothing is created yet: it is added with the play, so Cancel leaves nothing.
  */
-function gamePicker(input, onPick, onUnpick = () => onPick(null), onNew = null) {
+export function gamePicker(input, onPick, onUnpick = () => onPick(null), onNew = null) {
   let timer; let seq = 0; let active = -1;
   let results = [];
   let pickedTitle = null; // WEB-3: retyping the title un-picks the game, so Save never goes to the old one
@@ -575,6 +576,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
       let warned = ''; // the play a warning about logging it twice was shown for: saving again means it
       el.querySelector('#log-form').addEventListener('input', () => { warned = ''; el.querySelector('#log-already').hidden = true; el.querySelector('#log-save').textContent = 'Save session'; });
       el.querySelectorAll('[data-quick]').forEach((b) => b.addEventListener('click', () => {
+        fieldProblem(el.querySelector('#log-form'));
         const m = Number(b.dataset.quick);
         el.querySelector('[name=h]').value = Math.floor(m / 60);
         el.querySelector('[name=m]').value = m % 60;
@@ -584,15 +586,14 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         const f = el.querySelector('#log-form');
         const minutes = Number(f.h.value || 0) * 60 + Number(f.m.value || 0);
         if (saving) return;
-        if (!picked) return toast('Pick a game first', { bad: true });
-        if (!minutes) return toast('Enter a duration', { bad: true });
+        if (!picked) return fieldProblem(f, el.querySelector('#gp'), 'Pick a game first');
+        if (!minutes) return fieldProblem(f, f.h, 'Enter a duration');
         if (!f.h.validity.valid || !f.m.validity.valid || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
-          return toast('Use whole hours and 0–59 minutes, up to 7 days.', { bad: true });
+          return fieldProblem(f, f.m.validity.valid ? f.h : f.m, 'Use whole hours and 0–59 minutes, up to 7 days.');
         }
         const ended = new Date(f.ended.value).getTime();
         if (!Number.isFinite(ended) || ended > Date.now() + 60000) {
-          f.ended.focus();
-          return toast('Choose when the session ended, up to now.', { bad: true });
+          return fieldProblem(f, f.ended, 'Choose when the session ended, up to now.');
         }
         const b = ev.currentTarget;
         saving = true;
@@ -689,7 +690,8 @@ function quickLog(game, onDone) {
     }
     const platforms = (g.platforms || []).filter(p => p !== 'manual' || g.platforms.length === 1);
     return { id: g.id, title: g.title, platform: g.manual_system || platforms.map(p => plat(p).label).join(' · '),
-      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite };
+      time: g.minutes ? fmtMin(g.minutes) : '', favorite: !!g.favorite,
+      ...(/^https:\/\//.test(g.cover_url || '') ? { cover: sized(g.cover_url, 128) } : {}) };
   };
   let closed = false;
   const expired = { error: 'Your library changed. Close this sheet and reopen Add play.', blocked: true };
@@ -790,7 +792,8 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
   // a game you have not played yet (a wishlist or backlog game) is one tap away wherever the + opens
   const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => import('./when.js').then((m) => m.addGameModal({ title: typed || '' })).catch(fail) };
-  const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly])];
+  const timed = { label: 'Playing it now? Start a timer', run: () => import('./timer.js').then((m) => (game ? m.startTimer(game) : m.startTimerSheet())).catch(fail) };
+  const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly]), timed];
   return fixSheet({
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{

@@ -8,6 +8,7 @@ function plainText(m) {
 }
 import { arrow, kpi } from './shared.js';
 import { BRAND } from '../brand.js';
+import { DEVICE } from '../device.js';
 
 // =====================================================================
 // API docs
@@ -20,7 +21,7 @@ export async function apidocs(view, stale) {
   const groups = {};
   for (const [p, ops] of Object.entries(spec.paths)) for (const [m, op] of Object.entries(ops)) (groups[op.tags[0]] ||= []).push({ p, m, op });
   view.innerHTML = `
-    <div class="page-h"><div><h1>API</h1><p>Everything in the UI is available over a JSON REST API. <a href="/api/openapi.json" target="_blank" class="link">OpenAPI spec${icon('external', 'ic-inline')}</a></p></div></div>
+    <div class="page-h"><div><h1>API</h1><p>Everything in the UI is available over a JSON REST API. <a href="/api/openapi.json" target="_blank" rel="noopener" class="link">OpenAPI spec${icon('external', 'ic-inline')}<span class="vh"> (opens in a new tab)</span></a></p></div></div>
     <div class="grid grid-2 api-docs">
       <div class="card"><h2>Authentication</h2><p class="small muted">Create a token under Settings › API tokens and send it as a header (or <code>?api_key=</code> for simple widgets). Without a UI password the API is open on your LAN.</p>
         <pre class="code">curl -H "Authorization: Bearer vg_…" ${esc(origin)}/api/v1/widget</pre></div>
@@ -41,9 +42,9 @@ export async function apidocs(view, stale) {
           suffix: h</pre></div>
     </div>
     <div class="card" style="margin-top:16px">${Object.entries(groups).map(([tag, ops]) => `<h2 style="margin:18px 0 8px;text-transform:capitalize">${esc(tag)}</h2>
-      <div class="scroll-x"><table class="tbl api-table">${ops.map(({ p, m, op }) => `<tr><td style="width:70px"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
+      <div class="scroll-x"><table class="tbl api-table"><thead class="vh"><tr><th scope="col">Method</th><th scope="col">Address and what it does</th></tr></thead><tbody>${ops.map(({ p, m, op }) => `<tr><td style="width:70px"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
         ${op.parameters.filter((x) => x.in === 'query').length ? `<div class="tiny dim">query: ${op.parameters.filter((x) => x.in === 'query').map((x) => `<code>${esc(x.name)}</code>${x.description ? ` ${esc(x.description)}` : ''}`).join(' · ')}</div>` : ''}
-        ${op.requestBody ? `<div class="tiny dim">body: <code>${esc(Object.values(op.requestBody.content)[0]?.schema?.description || '')}</code>${Object.keys(op.requestBody.content).filter((t) => t !== 'application/json').map((t) => ` <span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}</td></tr>`).join('')}</table></div>`).join('')}</div>`;
+        ${op.requestBody ? `<div class="tiny dim">body: <code>${esc(Object.values(op.requestBody.content)[0]?.schema?.description || '')}</code>${Object.keys(op.requestBody.content).filter((t) => t !== 'application/json').map((t) => ` <span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}</div>`;
 }
 
 // =====================================================================
@@ -148,7 +149,7 @@ export async function system(view, stale) {
   view.innerHTML = `
     <div class="page-h sys-heading"><div>
       <div class="sys-heading-title"><h1>System</h1><span class="badge ${health[0]}">${health[1]}</span></div>
-      <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? 'on this iPhone' : 'Running for '+up(sys.uptime_s)}</p>
+      <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? `on this ${DEVICE}` : 'Running for '+up(sys.uptime_s)}</p>
       <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p></div>
       <div class="row sys-tools"><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     ${attention ? `<section class="system-attention" aria-label="Needs attention">
@@ -182,11 +183,11 @@ export async function system(view, stale) {
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Error log</h2><div class="row wrap" style="min-width:0;max-width:100%">
         <div class="seg" id="log-lvl" aria-label="Show"><button data-l="error,warn" class="on">Errors &amp; warnings</button><button data-l="error">Errors</button><button data-l="warn">Warnings</button></div>
         <button class="btn sm ghost" id="log-clear">${icon('trash')}Clear</button></div></div>
-      <div class="search" style="margin-bottom:10px">${icon('search')}<input class="input" id="log-q" aria-label="Filter log" placeholder="Filter messages (account, game, error…)"></div>
+      <div class="search" style="margin-bottom:10px">${icon('search')}<input class="input" id="log-q" aria-label="Filter log" placeholder="Filter messages"></div>
       <div id="log-list"></div>
     </div>
     <div class="grid grid-2" style="margin-top:16px">
-      <div class="card"><div class="card-h"><h2>Recent console output</h2>${state.runtime === 'ios' ? '' : '<span class="tiny muted">same as docker logs</span>'}</div><div class="console">${sys.console.map(esc).join('\n') || 'Nothing yet.'}</div></div>
+      <div class="card"><div class="card-h"><h2>Recent console output</h2>${state.runtime === 'ios' ? '' : '<span class="tiny muted">same as docker logs</span>'}</div><div class="console" role="region" aria-label="Recent console output">${sys.console.map(esc).join('\n') || 'Nothing yet.'}</div></div>
       <div class="card"><div class="card-h"><h2>Storage</h2></div>
         <div class="scroll-x"><table class="tbl cap-table">${[...(onPhone ? [] : [['Node.js', sys.node]]), ['Database file', sys.data_dir || 'in-memory'], ['Size (incl. WAL)', mb(sys.db_bytes)], ...(sys.backups?.dir ? [['Backups', `${sys.backups.last ? `last ${ago(sys.backups.last.at)} (${mb(sys.backups.last.bytes)})` : 'none yet'} · ${sys.backups.kept ?? sys.backups.count} kept${sys.backups.enabled ? '' : ' · automatic backups off'}${sys.backups.last_error ? ` · last attempt failed: ${sys.backups.last_error.message}` : ''}`], ['Backup folder', sys.backups.dir]] : []), ...(sys.igdb?.configured ? [['IGDB metadata', `${sys.igdb.coverage.matched.toLocaleString()} of ${sys.igdb.coverage.total.toLocaleString()} games matched${sys.igdb.coverage.pending ? ` · ${sys.igdb.coverage.pending.toLocaleString()} to look up` : ''}${sys.igdb.running ? ' · matching now' : sys.igdb.last_run_at ? ` · last pass ${ago(sys.igdb.last_run_at)}` : ''}${sys.igdb.last_error ? ` · failed: ${sys.igdb.last_error.message}` : ''}`]] : []), ['Weekly summary', sys.weekly_summary?.enabled ? `on, ${sys.weekly_summary.time}${sys.weekly_summary.last_sent_week ? ` · last sent for the week of ${sys.weekly_summary.last_sent_week}` : ''}` : 'off (or no webhook URL)'], ['Tracked sessions', sys.counts.sessions_tracked.toLocaleString()], ['Estimated history chunks', sys.counts.sessions_estimated.toLocaleString()], ['Rollup rows', sys.counts.rollup_rows.toLocaleString()], ['Pending rollups', sys.counts.rollup_queue], ['Snapshots', sys.counts.snapshots.toLocaleString()], ['Presence spans', sys.counts.presence_spans.toLocaleString()], ['Stored log entries', sys.counts.logs.toLocaleString()], ...(state.runtime === 'ios' ? [] : [['Running as uid', sys.uid ?? '—'], ['UI password', sys.auth_enabled ? 'on' : 'off']])].map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')}</table></div>
         ${state.runtime === 'ios' ? '' : `<p class="tiny muted">Logs are also written to stdout (Unraid: container › Logs). Set <code>LOG_LEVEL=debug</code>, <code>LOG_FORMAT=json</code> or <code>VESTIGO_LOG_FILE=/data/vestigo.log</code> for more.</p>`}</div>

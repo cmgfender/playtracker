@@ -1,0 +1,242 @@
+// The iPhone app's touches and menus: iOS's menus stand in for the page's where the app has them, a
+// sheet drags down from anywhere, a session swipes aside to edit, and pulling down asks the app's own
+// refresh. Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-phone-look.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { seedDemo } from '../../src/demo.js';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, PHONE } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+let browser; let guard; let S; let gameId;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  seedDemo(S.app.db);
+  gameId = S.app.db.prepare("SELECT id FROM games WHERE title = 'ELDEN RING'").get().id;
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+/** `menu`: the ids the person picks in iOS's menu, or null when iOS can't show one; undefined: an app without menus. */
+async function inApp(path, { menu, theme = 'light' } = {}) {
+  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: theme });
+  await h.page.addInitScript(({ menu }) => {
+    window.menus = [];
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly: false, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {},
+      ...(menu === undefined ? {} : {
+        async menu(spec, pick) {
+          window.menus.push(structuredClone(spec));
+          if (!menu) return null;
+          window.replies = [];
+          for (const id of menu) window.replies.push(await pick(id));
+          return true;
+        },
+        pullToRefresh(run) { window.pull = run; },
+      }) });
+  }, { menu });
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  await h.settle();
+  return h;
+}
+/** A one-finger drag, as WebKit sends it. */
+const drag = (page, sel, dx, dy, steps = 8) => page.evaluate(async ({ sel, dx, dy, steps }) => {
+  const el = document.querySelector(sel);
+  const r = el.getBoundingClientRect();
+  const x0 = r.left + r.width * 0.6; const y0 = r.top + Math.min(r.height / 2, 20);
+  const fire = (type, x, y) => {
+    const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+    el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] }));
+  };
+  fire('touchstart', x0, y0);
+  for (let i = 1; i <= steps; i++) { fire('touchmove', x0 + dx * i / steps, y0 + dy * i / steps); await new Promise((f) => setTimeout(f, 40)); }
+  fire('touchend', x0 + dx, y0 + dy);
+}, { sel, dx, dy, steps });
+
+describe('the iPhone app answers as iOS does', UI, () => {
+  let gameActions; // what iOS's game menu offers
+  test('the game menu is iOS\'s, and its choices do what the page\'s did', async () => {
+    const h = await inApp(`/game/${gameId}`, { menu: ['g-hidden'] });
+    try {
+      await h.page.locator('#g-more').tap();
+      await waitUntil(() => S.app.db.prepare('SELECT hidden FROM games WHERE id = ?').get(gameId).hidden === 1, { message: 'hidden' });
+      const [spec] = await h.page.evaluate(() => window.menus);
+      assert.ok(spec.items.every((i) => i.symbol), 'each has its picture');
+      gameActions = spec.items.map((i) => [i.id, i.title]);
+      assert.ok(gameActions.length >= 7);
+      assert.equal(spec.items.at(-1).danger, true);
+      assert.ok(spec.rect.width >= 40 && spec.rect.y > 0);
+      assert.equal(await h.page.locator('.modal').count(), 0, 'no sheet as well');
+      await h.page.locator('.toast-act').tap();
+      await waitUntil(() => S.app.db.prepare('SELECT hidden FROM games WHERE id = ?').get(gameId).hidden === 0, { message: 'Undo' });
+    } finally { await h.close(); }
+  });
+
+  test('where iOS can\'t show a menu, and in an older app, the page shows its own', async () => {
+    for (const menu of [null, undefined]) {
+      const h = await inApp(`/game/${gameId}`, { menu });
+      try {
+        await h.page.locator('#g-more').tap();
+        await h.page.waitForSelector('.modal #g-edit');
+        assert.deepEqual(await h.page.locator('.modal .mitem').evaluateAll((all) => all.map((b) => [b.id, b.querySelector('.grow').firstChild.textContent])), gameActions, 'the same choices as iOS\'s menu');
+        await h.page.locator('.modal #g-lock').tap();
+        await waitUntil(() => S.app.db.prepare('SELECT merge_locked FROM games WHERE id = ?').get(gameId).merge_locked === 1, { message: 'kept apart' });
+        await waitUntil(() => h.page.evaluate(() => { const b = document.querySelector('.modal #g-lock'); return !b || b.getAttribute('aria-checked') === 'true'; }), { message: 'ticked' });
+        S.app.db.prepare('UPDATE games SET merge_locked = 0 WHERE id = ?').run(gameId);
+      } finally { await h.close(); }
+    }
+  });
+
+  test('library filters tick in iOS\'s menu, which stays open with what is on', async () => {
+    const h = await inApp('/library', { menu: ['status:playing', 'status:completed', 'status:playing'] });
+    try {
+      await h.page.locator('[data-menu=status]').tap();
+      await h.page.waitForURL(/status=completed/);
+      assert.doesNotMatch(h.page.url(), /playing/);
+      const on = await h.page.evaluate(() => window.replies.map((r) => r.filter((i) => i.on).map((i) => i.id)));
+      assert.deepEqual(on, [['status:playing'], ['status:playing', 'status:completed'], ['status:completed']]);
+      assert.equal(await h.page.locator('.modal').count(), 0);
+    } finally { await h.close(); }
+  });
+
+  test('a sheet drags down from its content and closes; a short pull springs back', async () => {
+    const h = await inApp(`/game/${gameId}`);
+    try {
+      await h.page.locator('#g-more').tap();
+      await h.page.waitForSelector('.modal #g-fixes');
+      await drag(h.page, '.modal #g-fixes', 0, 45);
+      await waitUntil(() => h.page.evaluate(() => document.querySelector('.modal').style.transform === ''), { message: 'back in place' });
+      assert.equal(await h.page.locator('.overlay:not(.closing)').count(), 1);
+      await drag(h.page, '.modal #g-fixes', 0, 330);
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'closed' });
+    } finally { await h.close(); }
+  });
+
+  test('a session swiped to the left opens to edit; a small or upright drag does nothing', async () => {
+    const h = await inApp('/sessions');
+    try {
+      const row = '#s-list .sess:has([data-edit-session])';
+      await drag(h.page, row, -40, 0, 12);
+      await drag(h.page, row, -10, 120);
+      await h.page.waitForTimeout(350);
+      assert.equal(await h.page.locator('.modal, .sess-act').count(), 0);
+      await drag(h.page, row, -190, 0);
+      await h.page.waitForSelector('.modal');
+      await waitUntil(async () => await h.page.locator('.sess-act').count() === 0, { message: 'the row is back' });
+    } finally { await h.close(); }
+  });
+
+  test('iOS\'s pull to refresh asks for a sync, and the page draws no spinner of its own', async () => {
+    const h = await inApp('/', { menu: [] });
+    try {
+      const asked = h.page.waitForRequest((r) => r.method() === 'POST' && /\/sync$/.test(r.url()));
+      await h.page.evaluate(() => window.pull());
+      await asked;
+      assert.equal(await h.page.evaluate(() => document.documentElement.classList.contains('native-refresh')), true);
+    } finally { await h.close(); }
+  });
+
+  test('a sitting\'s launches are read in full, and nothing waits in sight above the page', async () => {
+    const h = await inApp('/sessions');
+    try {
+      await h.page.addStyleTag({ content: '.sess { content-visibility: visible !important; }' });
+      const cut = await h.page.locator('.sess .sub:has(.launches)').evaluateAll((all) => [all.length, all.filter((e) => e.scrollWidth > e.clientWidth + 1).length]);
+      assert.ok(cut[0] > 0, 'the demo has some');
+      assert.equal(cut[1], 0);
+      const skip = h.page.locator('.skip');
+      assert.equal(await skip.evaluate((e) => getComputedStyle(e).clipPath), 'inset(50%)');
+      await skip.focus();
+      assert.equal(await skip.evaluate((e) => getComputedStyle(e).clipPath), 'none', 'there for a keyboard');
+    } finally { await h.close(); }
+  });
+
+  test('the bar speaks for a page as it slides in, not for the one it left', async () => {
+    const h = await inApp('/library');
+    try {
+      let go; const held = new Promise((r) => { go = r; });
+      await h.page.route(`**/api/v1/games/${gameId}*`, async (route) => { await held; await route.continue(); });
+      await h.page.evaluate((id) => { document.querySelector(`#lib-items a[href="/game/${id}"]`).click(); }, gameId);
+      await waitUntil(() => h.page.evaluate(() => { const b = document.querySelector('.top-back'); return !b.hidden && b.textContent === 'Library'; }), { message: 'Back is there while the game loads' });
+      assert.equal(await h.page.evaluate(() => document.querySelector('.top-title').textContent), '', 'no other page\'s name');
+      go();
+      await h.page.waitForSelector('#g-more');
+      await waitUntil(() => h.page.evaluate(() => /ELDEN/.test(document.querySelector('.top-title').textContent)), { message: 'then its own' });
+    } finally { await h.close(); }
+  });
+
+  test('a page drawn again keeps its covers', async () => {
+    S.app.db.prepare("UPDATE games SET cover_url = '/icon-192.png'").run();
+    const h = await inApp('/library');
+    try {
+      await h.page.waitForSelector('#lib-items img.ok');
+      await h.page.evaluate(() => {
+        window.bare = 0;
+        new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) window.bare += n.querySelectorAll?.('img[data-fade]:not(.ok)').length || 0; }).observe(document.querySelector('#app'), { childList: true, subtree: true });
+      });
+      await h.page.evaluate(async () => (await import('/app.js')).rerender());
+      assert.equal(await h.page.evaluate(() => window.bare), 0);
+      assert.ok(await h.page.locator('#lib-items img.ok').count() > 3);
+    } finally { S.app.db.prepare('UPDATE games SET cover_url = NULL').run(); await h.close(); }
+  });
+
+  test('a held finger picks up no words, but what is typed can be selected', async () => {
+    const h = await inApp(`/game/${gameId}`);
+    try {
+      assert.equal(await h.page.locator('#view h1').evaluate((e) => getComputedStyle(e).userSelect), 'none');
+      await h.page.goto(`${S.origin}/library`);
+      assert.equal(await h.page.locator('#view input').first().evaluate((e) => getComputedStyle(e).userSelect), 'text');
+    } finally { await h.close(); }
+  });
+
+  test('a text size changed over the open app is noticed at once', async () => {
+    const h = await inApp('/library');
+    try {
+      const big = () => h.page.evaluate(() => document.documentElement.classList.contains('big-type'));
+      assert.equal(await big(), false);
+      await h.page.evaluate(() => document.documentElement.style.setProperty('font-size', '30px', 'important'));
+      await waitUntil(big, { message: 'the largest sizes\' layout' });
+      await h.page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+      await waitUntil(async () => !(await big()), { message: 'and back' });
+    } finally { await h.close(); }
+  });
+
+  test('a chosen button keeps its own ink on the accent', async () => {
+    const h = await inApp('/librarian/duplicates');
+    try {
+      const [ink, on] = await h.page.locator('.btn[aria-pressed="true"]').first().evaluate((b) => {
+        const probe = document.body.appendChild(document.createElement('i')); probe.style.color = 'var(--on-accent)';
+        return [getComputedStyle(b).color, getComputedStyle(probe).color];
+      });
+      assert.equal(ink, on);
+    } finally { await h.close(); }
+  });
+
+  test('the app\'s look keeps every word readable, light and dark, and the web keeps its own', async () => {
+    for (const theme of ['light', 'dark']) {
+      const h = await inApp('/library', { theme });
+      try {
+        const low = await h.page.evaluate(async () => {
+          const { contrastRatio } = await import('/app.js');
+          const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const rgb = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => x / 255); };
+          const css = getComputedStyle(document.documentElement);
+          const v = (k) => rgb(css.getPropertyValue(k).trim());
+          const out = [];
+          for (const ink of ['--text', '--muted', '--dim', '--accent-ink']) for (const under of ['--bg', '--panel', '--panel2']) {
+            const r = contrastRatio(v(ink), v(under));
+            if (r < 4.5) out.push(`${ink} on ${under}: ${r.toFixed(2)}`);
+          }
+          return out;
+        });
+        assert.deepEqual(low, [], theme);
+      } finally { await h.close(); }
+    }
+    const web = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'dark' });
+    try {
+      await web.page.goto(`${S.origin}/library`);
+      await waitView(web.page);
+      assert.equal(await web.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#0b0d12');
+    } finally { await web.close(); }
+  });
+});

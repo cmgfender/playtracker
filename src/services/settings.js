@@ -1,4 +1,5 @@
 import { BRAND } from '../brand.js';
+import { destination } from './webhook.js';
 
 export const DEFAULT_SETTINGS = {
   // Sync schedule: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'days' | 'hours' | 'off'
@@ -21,8 +22,14 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_url: '',
+  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram'
+  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server
+  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token; never sent to the browser
+  webhook_chat: '',           // Telegram chat id
   webhook_on: 'sessions',     // 'sessions' | 'always' | 'errors'
+  alert_milestones: true,     // a message for a milestone, a game at 100% and a sign-in about to end (services/alerts.js)
+  alert_completed: true,
+  alert_sign_in: true,
   weekly_summary: true,       // last week's summary through the webhook, on the first day of the week (week_starts_on)
   weekly_summary_time: '09:00',
 
@@ -30,6 +37,7 @@ export const DEFAULT_SETTINGS = {
   igdb_client_id: '',
   igdb_client_secret: '',    // never sent to the browser (igdb_secret_set says whether there is one)
   igdb_enabled: true,
+  igdb_wikidata: false,      // games IGDB has no match for are looked for through Wikidata too
 
   // Yamtrack (services/yamtrack.js): your server, and a send of your games to it after each sync
   yamtrack_url: '',
@@ -73,6 +81,7 @@ const ENUMS = {
   start_page: ['home', 'library', 'sessions', 'stats'],
   default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
   stats_estimates: ['include', 'exclude'],
+  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
 };
@@ -112,6 +121,7 @@ export class Settings {
   // Settings safe to send to the browser (no secrets).
   public() {
     const s = this.all();
+    delete s.capture_links_v1;
     delete s.password_hash;
     delete s.history_style; // learned data, not a setting
     delete s.weekly_summary_sent; // the last week summarized
@@ -121,20 +131,29 @@ export class Settings {
     delete s.retired_change_id;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
+    s.webhook_token_set = !!s.webhook_token;
+    s.webhook_ready = !!destination(s);
+    delete s.webhook_token;
+    delete s.alerts_state; // bookkeeping (alerts.js)
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
     s.yamtrack_password_set = !!s.yamtrack_password;
     delete s.yamtrack_password;
     delete s.yamtrack_last; // GET /yamtrack/status
     delete s.yamtrack_salt;
+    delete s.reporting; // sign-ins of other services: GET /reporting says what may be said
+    delete s.reporting_last;
+    delete s.reporting_library; // names this library in what it sends (reporting/library.js)
     delete s.igdb_token;
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
+    delete s.wish_dates;
     delete s.legend_eras; // your own eras: GET /legends, not a setting
     delete s.legend_eras_dismissed;
+    delete s.play_timer; // GET /timer
     return s;
   }
 }
@@ -178,6 +197,8 @@ export function validateSettings(patch) {
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
+  if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
+  if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
   if (out.yamtrack_url) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;

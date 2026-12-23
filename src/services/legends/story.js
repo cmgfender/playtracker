@@ -6,6 +6,8 @@
 //   { b: text }   a figure, in bold
 // Play dated from history before tracking (estimated) is told by the month, with "around".
 
+import { scanRows } from '../../util.js';
+
 const DAY = 86_400_000;
 const PLAYED = new Set(['played', 'playing', 'finished', 'dropped']);
 const day = (k) => new Date(`${k}T12:00`).getTime();
@@ -68,8 +70,8 @@ export function platformPlays(db, games, platform) {
 /** The plays inside a window of days (an era of your own): only what was played then, by month. */
 export function windowPlays(db, games, fromDay, toDay) {
   const by = new Map();
-  for (const r of db.prepare(`SELECT game_id, substr(day, 1, 7) ym, platform, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l
-      FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`).all(fromDay, toDay)) {
+  for (const r of scanRows(db, `SELECT game_id, substr(day, 1, 7) ym, platform, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l
+      FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`, fromDay, toDay)) {
     const g = games.get(r.game_id);
     if (!g) continue;
     if (!by.has(g.id)) by.set(g.id, { game: g, minutes: 0, dated: 0, estimated: 0, months: new Map(), years: new Map(), plat: new Map(), first: r.f, last: r.l, firstEstimated: false });
@@ -240,10 +242,10 @@ export function tell(L) {
     const m = L.series.mainline;
     const era = L.series.your_era;
     const eraStats = era && L.series.eras?.[era.index];
-    chapter('place', 'Where you stand', `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
+    chapter('place', 'Where you stand', m.total === 1 ? (m.played ? 'You have played its only main game' : 'You have not played its only main game') : `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
       m.in_played ? [`. ${m.in_played} more are in `, m.played_in?.length === 1 ? B(m.played_in[0]) : 'collections', ', which you played (it does not say which of them).'] : '.',
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
-      L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : ' There is nothing in it left for you to start.');
+      L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : m.played >= m.total ? ' You have no main game left to start.' : '');
   }
   // (a generation holds only play in its own years: nothing came after - but your play went somewhere)
   if (L.kind === 'generation' && L.next) {

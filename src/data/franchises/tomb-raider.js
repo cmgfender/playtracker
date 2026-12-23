@@ -17,6 +17,17 @@ export default {
       ['Lara Croft', 'Top-down co-op adventures', ['Lara Croft and the Guardian of Light', 'Lara Croft and the Temple of Osiris']],
     ],
   },
+  look: ['#2d6d70', '#d1a66b'],
+  map: {
+    kind: 'lanes', title: 'Three Laras',
+    note: 'Her story has started again twice, so the first of any row is a place to begin.',
+    rows: [
+      ['The first Lara', 'Core Design, on a grid', ['Tomb Raider (1996)', 'Tomb Raider II', 'Tomb Raider III', 'Tomb Raider: The Last Revelation', 'Tomb Raider Chronicles', 'Tomb Raider: The Angel of Darkness']],
+      ['The second', 'Crystal Dynamics starts again', ['Tomb Raider: Legend', 'Tomb Raider: Underworld']],
+      ['The survivor', 'How she became the Tomb Raider', ['Tomb Raider (2013)', 'Rise of the Tomb Raider', 'Shadow of the Tomb Raider']],
+      ['Lara Croft', 'Seen from above', ['Lara Croft and the Guardian of Light', 'Lara Croft and the Temple of Osiris', 'Lara Croft Go']],
+    ],
+  },
   entries: [
     [1996, 'Tomb Raider (1996)', 'main', { aka: ['Tomb Raider'] }],
     [1997, 'Tomb Raider II'],

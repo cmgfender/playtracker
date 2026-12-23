@@ -16,6 +16,18 @@ export default {
       ['Twin-stick', 'Top-down shooters made for phones and tablets first', ['Halo: Spartan Assault', 'Halo: Spartan Strike']],
     ],
   },
+  look: ['#3f6b4a', '#46b8d8'],
+  map: {
+    kind: 'grid', title: 'Whose war you fought',
+    note: 'In the order the story takes place, with the year each game begins. Spartan Assault and Strike are training simulations, so they are left out.',
+    cols: [['Halo Wars', '2531'], ['Halo: Reach', '2552'], ['Halo: Combat Evolved', '2552'], ['Halo 2', '2552'], ['Halo 3: ODST', '2552'], ['Halo 3', '2552'], ['Halo 4', '2557'], ['Halo 5: Guardians', '2558'], ['Halo Wars 2', '2559'], ['Halo Infinite', '2560']],
+    rows: [
+      ['Master Chief', 'John-117', ['Halo: Combat Evolved', 'Halo 2', 'Halo 3', 'Halo 4', 'Halo 5: Guardians', 'Halo Infinite']],
+      ['The Arbiter', 'A turn in 2, player two in 3', ['Halo 2', 'Halo 3']],
+      ['Other squads', 'Noble Team, the ODSTs, Fireteam Osiris', ['Halo: Reach', 'Halo 3: ODST', 'Halo 5: Guardians']],
+      ['Spirit of Fire', 'Strategy from above', ['Halo Wars', 'Halo Wars 2']],
+    ],
+  },
   entries: [
     [2001, 'Halo: Combat Evolved', 'main', { aka: ['Halo CE', 'Halo'] }],
     [2004, 'Halo 2'],

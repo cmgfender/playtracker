@@ -19,7 +19,7 @@ async function finishGameCopies() {
 }
 const VERSION = 'vestigo-v2';
 const SHELL = ['/', '/brand.css', '/app.css', '/brand.js', '/app.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
-  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js'];
+  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
 
@@ -232,6 +232,7 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  if (url.pathname.startsWith('/api/v1/captures')) return;
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
     if (/\/(export|backup)/.test(url.pathname) && !restoresLibrary(e.request, url)) return;
@@ -239,9 +240,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET') return;
-  // revalidate with the server every time (cheap: ETag -> 304) so an update shows up at once
-  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(url.pathname.includes('.') ? e.request : '/', copy)); }
+  // A file named by its content (?v=) is the browser's to keep; anything else is revalidated every
+  // time (cheap: ETag -> 304), so an update shows up at once. Kept for offline under its plain name,
+  // the one the install saved, so that old versions don't pile up.
+  const named = url.searchParams.has('v');
+  const key = !url.pathname.includes('.') ? '/' : named ? url.pathname : e.request;
+  e.respondWith((named ? fetch(e.request) : fetch(e.request, { cache: 'no-cache' })).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(key, copy)); }
     return res;
-  }).catch(() => caches.match(url.pathname.includes('.') ? e.request : '/')));
+  }).catch(() => caches.match(key)));
 });

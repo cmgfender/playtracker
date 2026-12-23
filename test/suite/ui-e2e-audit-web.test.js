@@ -5,7 +5,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chromium, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, invariantViolations, DESKTOP, PHONE, skipReason,
+  chromium, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, fieldError, invariantViolations, DESKTOP, PHONE, skipReason,
 } from './helpers/ui-e2e-harness.js';
 import { seedDemo } from '../../src/demo.js';
 import { FakeSteam, KEY, STEAMID } from './helpers/steam-sync-harness.js';
@@ -97,7 +97,7 @@ describe('release audit, web: the demo library', UI, () => {
       await page.locator('#gp-list [data-pick]', { hasText: 'Balatro' }).waitFor();
       await page.keyboard.press('Escape'); // the list closes, nothing picked
       await page.locator('#log-save').click();
-      await toast(page, 'Pick a game first');
+      await fieldError(page, 'gp', 'Pick a game first');
       assert.equal(await minutesOf(S, 'Hades'), hades, 'Hades unchanged');
       // picked: it is Balatro that gets the hour
       await page.locator('#gp').fill('Balatr');
@@ -138,6 +138,7 @@ describe('release audit, web: the demo library', UI, () => {
       assert.equal(await page.locator('#add-say').inputValue(), '2 hours of Hades\n', 'Shift+Enter: a new line');
       await page.keyboard.press('Backspace');
       await page.keyboard.type(' yesterday');
+      await page.waitForTimeout(400); // (the button is still on from the words before: the new ones are worked out after a pause)
       await waitUntil(() => page.locator('#fx-go').isEnabled(), { message: 'Add play can be pressed' });
       await page.keyboard.press('Enter');
       await toast(page, 'Logged 2h of Hades');

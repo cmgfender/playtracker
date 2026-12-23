@@ -64,7 +64,7 @@ export async function tidyPage(view, stale) {
   const quick = (id, ic, title, why, n, sample, cta = `Review ${n.toLocaleString()}`) => `<div class="item tidy-quick" data-quick="${id}">
       <span class="tidy-ic" aria-hidden="true">${icon(ic)}</span>
       <div class="grow"><div class="ttl">${title} ${pill(n, 'accent')}</div><div class="small muted">${why}</div>${covers(sample)}</div>
-      <button class="btn sm primary" data-quick="${id}">${cta}</button></div>`;
+      <button class="btn sm" data-quick="${id}">${cta}</button></div>`;
   const quicks = [
     c.statuses.count && quick('statuses', 'library', 'Choose game statuses', 'Review suggestions based on recent play, achievements and games with no play recorded.', c.statuses.count, c.statuses.sample),
     ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} recorded, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
@@ -80,7 +80,7 @@ export async function tidyPage(view, stale) {
   view.innerHTML = `<div class="page-h"><div><h1>Fill in dates and statuses</h1><p>${BRAND.name} looks over your whole library for what is missing or looks wrong. You see every change before it is made, and one Undo takes a whole batch back.</p></div></div>
     <div class="stack">
       <div class="tidy-find" role="search"><label class="tidy-search">${icon('search')}<span class="sr-only">Check one game</span>
-        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game: everything ${BRAND.name} knows, and what to fix" aria-controls="tidy-hits"></label>
+        <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game" aria-controls="tidy-hits"></label>
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}

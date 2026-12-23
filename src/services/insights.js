@@ -1,3 +1,5 @@
+import { gameMonthsTo, gameDays } from './play-months.js';
+import { Columns } from './columns.js';
 import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
 // play what" timelines, a game's curve, the library overview, year over year and records.
@@ -13,9 +15,10 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // use tracked play only: history is spread evenly over a window, so it has no real time of day,
 // session lengths or day totals. Excluded entries never count.
 
+import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
@@ -52,16 +55,23 @@ const perGameSql = (f, p) => (p.span > 365 ? f.sql.replace('FROM play_days p ', 
 // Sections drawn side by side ask the same question of the same range (the timeline and the
 // records; genres, franchises and developers): the rows are read once and kept until the next write.
 const cachedRows = (db, sql, args) => memo(db, `rows:${sql}:${JSON.stringify(args)}`, () => db.prepare(sql).all(...args));
-/** Play per (game, month) of a filter - or per (game, year) with chars = 4. Read only: the rows are shared. */
-const gamePeriods = (db, f, p, chars = 7) => cachedRows(db, `SELECT p.game_id, substr(p.day, 1, ${chars}) k, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, MIN(p.day) first, MAX(p.day) last
-  ${perGameSql(f, p)} GROUP BY p.game_id, k`, f.args);
+const monthsOf = (p) => monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month'));
+// Keep the totals, leaders and finished eras. The underlying rows can number
+// in the hundreds of thousands, even for a timeline with just one lane.
+function gamePeriods(db, f, p, chars = 7) {
+  const sql = `SELECT p.game_id, substr(p.day, 1, ${chars}) k, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e, MIN(p.day) first, MAX(p.day) last
+    ${perGameSql(f, p)} GROUP BY p.game_id, k`;
+  return memo(db, `periods:${sql}:${JSON.stringify(f.args)}`, () => {
+    return summarizePeriods(scanRows(db, sql, ...f.args), chars === 7 ? monthsOf(p) : []);
+  });
+}
 /**
  * Minutes per (day, game) of a filter, in the order the query gives them (day, then game), as
  * columns: { days, day (index into days), game, minutes }. Over all time that is one row per day
  * a game was played, so they are kept as numbers side by side rather than an object each.
  */
 function dayGameMinutes(db, f) {
-  return memo(db, `day-game:${f.sql}:${JSON.stringify(f.args)}`, () => {
+  return unmarkedMemo(db, `day-game:${f.sql}:${JSON.stringify(f.args)}`, () => {
     const days = []; const at = new Map(); const day = []; const game = []; const minutes = [];
     for (const row of scanRows(db, `SELECT p.day, p.game_id, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.game_id`, ...f.args)) {
       let i = at.get(row.day);
@@ -113,30 +123,27 @@ function gameYears(db, p, { platform, estimates }) {
   return rows.sort((x, z) => x.game_id - z.game_id || (x.k < z.k ? -1 : 1));
 }
 
-/** Per period: the most played game (ties: lower id) and the period's total, from (k, game_id, m, e) rows. */
-function leaders(rows) {
-  const by = new Map();
+/** One pass over the query in its original order, preserving ties and fractional minutes. */
+function summarizePeriods(rows, span = []) {
+  const months = new Map(span.map((k) => [k, { month: k, games: monthGames() }]));
+  const periods = new Map();
+  const byGame = new Map();
   for (const x of rows) {
-    let b = by.get(x.k);
-    if (!b) by.set(x.k, b = { k: x.k, total: 0, best: null });
+    months.get(x.k)?.games.add(x);
+    let b = periods.get(x.k);
+    if (!b) periods.set(x.k, b = { k: x.k, total: 0, best: null });
     b.total += x.m;
     if (!b.best || x.m > b.best.m || (x.m === b.best.m && x.game_id < b.best.game_id)) b.best = x;
-  }
-  return [...by.values()].filter((b) => b.best.m >= 0.5).sort((a, b) => (a.k < b.k ? -1 : 1))
-    .map((b) => ({ k: b.k, game_id: b.best.game_id, m: b.best.m, e: b.best.e, total: b.total }));
-}
-
-/** Per game totals (most played first, ties: lower id) from (game_id, m, e, ...) rows. */
-function perGame(rows) {
-  const by = new Map();
-  for (const x of rows) {
-    let g = by.get(x.game_id);
-    if (!g) by.set(x.game_id, g = { game_id: x.game_id, m: 0, e: 0, first: x.first, last: x.last });
+    let g = byGame.get(x.game_id);
+    if (!g) byGame.set(x.game_id, g = { game_id: x.game_id, m: 0, e: 0, first: x.first, last: x.last });
     g.m += x.m; g.e += x.e;
     if (x.first < g.first) g.first = x.first;
     if (x.last > g.last) g.last = x.last;
   }
-  return [...by.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
+  const leaders = [...periods.values()].filter((b) => b.best.m >= 0.5).sort((a, b) => (a.k < b.k ? -1 : 1))
+    .map((b) => ({ k: b.k, game_id: b.best.game_id, m: b.best.m, e: b.best.e, total: b.total }));
+  const games = [...byGame.values()].sort((a, b) => b.m - a.m || a.game_id - b.game_id);
+  return { games, leaders, span, segments: segmentEras([...months.values()]) };
 }
 const share = (m, total) => (total ? Math.round((m / total) * 1000) / 1000 : 0);
 
@@ -214,17 +221,17 @@ const NIGHT_OWL = 0.25; // this share of tracked play after midnight: say "Frida
  * Play known only by a sync window has no hour and stays on its calendar day.
  */
 export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = null }) {
-  return memo(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `weekday-min:${fromDay}:${toDay}:${gameId}:${platform}`, () => {
     const minutes = zeros(7);
-    const fp = filter('p', { fromDay, toDay, gameId, platform, estimates: 'exclude' });
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', p.day) AS INTEGER) w, SUM(p.minutes) m ${fp.sql} GROUP BY w`, ...fp.args)) minutes[row.w] += row.m;
+    const tracked = { fromDay, toDay, gameId, platform, estimates: 'exclude' };
+    // (the weekday is asked of each day once, not of every row of play on it)
+    for (const row of playRange(db, 'p', tracked, (from) => `SELECT CAST(strftime('%w', day) AS INTEGER) w, SUM(m) m FROM (SELECT p.day day, SUM(p.minutes) m ${from} GROUP BY p.day) GROUP BY w`)) minutes[row.w] += row.m;
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
     const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
-    const fh = filter('h', { fromDay, toDay: after, gameId, platform, estimates: 'exclude' });
     let night = 0;
-    for (const row of scanRows(db, `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${fh.sql} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`, ...fh.args)) {
+    for (const row of playRange(db, 'h', { ...tracked, toDay: after }, (from) => `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${from} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
       if (!fromDay || row.day > fromDay) minutes[(row.w + 6) % 7] += row.m;
     }
@@ -236,13 +243,12 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
 // 1. punchcard: weekday x hour of day
 // =====================================================================================
 export function punchcard(db, { range = '30d', gameId = null, platform = null, weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `punch:${range}:${gameId}:${platform}:${weekStartsOn}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `punch:${range}:${gameId}:${platform}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates: 'exclude' });
     const q = { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' };
-    const fh = filter('h', q);
     const grid = Array.from({ length: 7 }, () => zeros(24));
     // day is a local calendar date, so SQLite's weekday of it is the local weekday (0 = Sunday)
-    for (const row of scanRows(db, `SELECT CAST(strftime('%w', h.day) AS INTEGER) w, h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY w, h.hour`, ...fh.args)) grid[row.w][row.hour] += row.m;
+    for (const row of playRange(db, 'h', q, (from) => `SELECT CAST(strftime('%w', day) AS INTEGER) w, hour, SUM(m) m FROM (SELECT h.day day, h.hour hour, SUM(h.minutes) m ${from} GROUP BY h.day, h.hour) GROUP BY w, hour`)) grid[row.w][row.hour] += row.m;
     const fp = filter('p', q);
     const tracked = db.prepare(`SELECT COALESCE(SUM(p.minutes), 0) m ${fp.sql}`).get(...fp.args).m;
     const weekday = grid.map((row) => row.reduce((a, b) => a + b, 0));
@@ -289,7 +295,7 @@ export function punchcard(db, { range = '30d', gameId = null, platform = null, w
 export const LENGTH_BUCKETS = [[0, 15, '<15m'], [15, 30, '15-30m'], [30, 60, '30-60m'], [60, 120, '1-2h'], [120, 180, '2-3h'], [180, 300, '3-5h'], [300, null, '5h+']];
 
 export function sessionLengths(db, { range = '30d', gameId = null, platform = null, exact = false, weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `lengths:${range}:${gameId}:${platform}:${exact}:${weekStartsOn}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `lengths:${range}:${gameId}:${platform}:${exact}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates: 'exclude' });
     const w = sessionWhere(p, { gameId, platform, exact });
     // one row per distinct length: exact percentiles without fetching every session
@@ -323,7 +329,7 @@ export function sessionLengths(db, { range = '30d', gameId = null, platform = nu
 // 3. platforms / devices over time
 // =====================================================================================
 export function platformSeries(db, { range = '30d', group, by = 'platform', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `plat-series:${range}:${group}:${by}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `plat-series:${range}:${group}:${by}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates });
     const g = groupFor(p.span, group);
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -364,7 +370,7 @@ export function platformSeries(db, { range = '30d', group, by = 'platform', game
 // 4. timeline: top games per bucket (swimlanes) + the most played game per month (eras)
 // =====================================================================================
 export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return keptUnmarkedMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates });
     const g = ['day', 'week', 'month', 'year'].includes(group) ? group : (p.span <= 200 ? 'week' : 'month');
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -372,8 +378,9 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     const key = keyer(g, weekStartsOn);
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, platform, estimates });
     // one pass per (game, calendar month): the top games, how many were played, and each month's leader
-    const gm = gamePeriods(db, f, p);
-    const games = perGame(gm);
+    // (the whole career: added up from the months Legends has read, when it has)
+    const kept = range === 'all' && !platform && estimates === 'include' ? gameMonthsTo(db, p.toDay, { ifRead: true }) : null;
+    const { games, leaders: months, span, segments: segs } = kept ? summarizePeriods(kept, monthsOf(p)) : gamePeriods(db, f, p);
     const top = games.slice(0, limit);
     const ids = top.map((t) => t.game_id);
     const lanes = new Map(top.map((t) => [t.game_id, { tracked: zeros(keys.length), estimated: zeros(keys.length) }]));
@@ -387,21 +394,15 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     }
     // everything else, per bucket (totals minus the lanes)
     const others = { tracked: zeros(keys.length), estimated: zeros(keys.length) };
-    for (const row of scanRows(db, `SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`, ...f.args)) {
+    for (const row of playRows(db, `SELECT p.day, p.estimated, SUM(p.minutes) m ${f.sql} GROUP BY p.day, p.estimated`, ...f.args)) {
       const i = idx.get(key(row.day));
       if (i !== undefined) others[row.estimated ? 'estimated' : 'tracked'][i] += row.m;
     }
     for (const l of lanes.values()) for (const part of ['tracked', 'estimated']) l[part].forEach((m, i) => { others[part][i] -= m; });
 
     // the leader of each calendar month in the range
-    const months = leaders(gm);
     const info = gameInfo(db, [...new Set([...ids, ...months.map((x) => x.game_id)])]);
     const monthRows = months.map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
-    // eras: every calendar month of the range with what was played in it, segmented
-    const span = monthSpan(groupKey(p.from, 'month'), groupKey(p.to, 'month'));
-    const per = new Map(span.map((k) => [k, { month: k, games: [] }]));
-    for (const x of gm) per.get(x.k)?.games.push({ game_id: x.game_id, m: x.m, e: x.e });
-    const segs = segmentEras([...per.values()]);
     const more = new Set(segs.flatMap((e) => [e.game_id, ...e.alongside.map((g) => g.game_id), ...e.games.map((g) => g.game_id)]).filter((id) => id != null && !info.has(id)));
     for (const [id, g] of gameInfo(db, [...more])) info.set(id, g);
     const named = (g) => ({ game_id: g.game_id, ...info.get(g.game_id), ...g });
@@ -449,31 +450,36 @@ function monthSpan(from, to) {
  */
 export const ERA_RULES = { lead: 0.3, edge: 0.2, ratio: 1.5, present: 0.1, dominant: 0.5, holds: 0.25, alongside: 0.05 };
 
+/** The games of one month, each added as { game_id, m, e }. */
+export const monthGames = () => new Columns({ game_id: 'int', m: 'num', e: 'num' });
+
 /**
  * Eras from per-month play. `months`: every calendar month of the span in order, each
- * { month: 'YYYY-MM', games: [{ game_id, m (minutes), e (estimated minutes) }] }. Returns eras in
+ * { month: 'YYYY-MM', games: [{ game_id, m (minutes), e (estimated minutes) }] or monthGames() }. Returns eras in
  * order, games by id only: { game_id, from, to, months, minutes, estimated_minutes, kind, share,
  * total_minutes, alongside, games, ordinal, color_index }.
  */
 export function segmentEras(months, R = ERA_RULES) {
   const byMinutes = (a, b) => b.m - a.m || a.game_id - b.game_id;
+  // (a month's games are put in order again when they are needed, not kept: a long career has 50,000)
+  const ranked = (x) => [...x?.games || []].filter((g) => g.m > 0).sort(byMinutes);
   const cls = months.map((x) => {
-    const games = x.games.filter((g) => g.m > 0).sort(byMinutes);
+    const games = ranked(x);
     const total = games.reduce((a, g) => a + g.m, 0);
-    if (total < 0.5) return { month: x.month, games: [], total: 0, kind: 'break', key: 'break' };
+    if (total < 0.5) return { month: x.month, of: null, top: null, total: 0, kind: 'break', key: 'break' };
     const s1 = games[0].m / total;
     const s2 = (games[1]?.m || 0) / total;
     const clear = s1 >= R.lead || (s1 >= R.edge && s1 >= R.ratio * s2);
-    return { month: x.month, games, total, kind: clear ? 'game' : 'variety', game_id: clear ? games[0].game_id : null, key: clear ? `g${games[0].game_id}` : 'variety' };
+    return { month: x.month, of: x, top: games[0], total, kind: clear ? 'game' : 'variety', game_id: clear ? games[0].game_id : null, key: clear ? `g${games[0].game_id}` : 'variety' };
   });
   // a narrow lead held two months or more running is a lead too
   for (let i = 0; i < cls.length;) {
-    const top = cls[i].games[0]?.game_id;
+    const top = cls[i].top?.game_id;
     let j = i + 1;
-    while (top != null && j < cls.length && cls[j].games[0]?.game_id === top) j++;
+    while (top != null && j < cls.length && cls[j].top?.game_id === top) j++;
     const run = cls.slice(i, j);
     if (run.length >= 2 && run.some((m) => m.kind === 'variety')) {
-      const mine = run.reduce((s, m) => s + m.games[0].m, 0);
+      const mine = run.reduce((s, m) => s + m.top.m, 0);
       if (mine >= R.edge * run.reduce((s, m) => s + m.total, 0)) for (const m of run) Object.assign(m, { kind: 'game', game_id: top, key: `g${top}` });
     }
     i = j;
@@ -488,13 +494,13 @@ export function segmentEras(months, R = ERA_RULES) {
     if (last?.key === m.key) last.list.push(m); else runs.push({ key: m.key, kind: m.kind, game_id: m.game_id ?? null, list: [m] });
   }
   // a narrow one-month interruption (by another game, or a month of variety) keeps the era whole
-  const shareIn = (m, id) => (m.games.find((g) => g.game_id === id)?.m || 0) / m.total;
+  const shareIn = (m, id) => (ranked(m.of).find((g) => g.game_id === id)?.m || 0) / m.total;
   for (let i = 1; i < runs.length - 1; i++) {
     const [prev, x, next] = [runs[i - 1], runs[i], runs[i + 1]];
     if (x.list.length !== 1 || x.kind === 'break' || prev.kind !== 'game' || prev.key !== next.key) continue;
     const m = x.list[0];
     const own = shareIn(m, prev.game_id);
-    if (own >= R.present && (m.games[0].m / m.total < R.dominant || own >= R.holds)) {
+    if (own >= R.present && (m.top.m / m.total < R.dominant || own >= R.holds)) {
       prev.list.push(m, ...next.list);
       runs.splice(i, 2);
       i--;
@@ -508,13 +514,13 @@ export function segmentEras(months, R = ERA_RULES) {
     let total = 0;
     let est = 0;
     for (const m of run.list) {
-      for (const g of m.games) {
+      for (const g of ranked(m.of)) {
         let t = games.get(g.game_id);
         if (!t) games.set(g.game_id, t = { game_id: g.game_id, m: 0, e: 0 });
         t.m += g.m; t.e += g.e; total += g.m; est += g.e;
       }
     }
-    const ranked = [...games.values()].sort(byMinutes);
+    const most = [...games.values()].sort(byMinutes);
     const item = (g) => ({ game_id: g.game_id, minutes: r(g.m), estimated_minutes: r(g.e), share: share(g.m, total) });
     const span = { from: run.list[0].month, to: run.list.at(-1).month, months: run.list.length };
     if (run.kind === 'game') {
@@ -525,13 +531,13 @@ export function segmentEras(months, R = ERA_RULES) {
       eras.push({
         game_id: id, ...span, minutes: r(own.m), estimated_minutes: r(own.e),
         kind: 'game', share: share(own.m, total), total_minutes: r(total),
-        alongside: ranked.filter((g) => g.game_id !== id && g.m >= total * R.alongside).slice(0, 3).map(item), games: [],
+        alongside: most.filter((g) => g.game_id !== id && g.m >= total * R.alongside).slice(0, 3).map(item), games: [],
         ordinal: count.get(id), color_index: color.get(id),
       });
     } else {
       eras.push({
         game_id: null, ...span, minutes: r(total), estimated_minutes: r(est),
-        kind: run.kind, share: null, total_minutes: r(total), alongside: [], games: ranked.slice(0, 3).map(item), ordinal: null, color_index: null,
+        kind: run.kind, share: null, total_minutes: r(total), alongside: [], games: most.slice(0, 3).map(item), ordinal: null, color_index: null,
       });
     }
   }
@@ -612,7 +618,7 @@ const AGE_BUCKETS = [[0, 30, '<1 month'], [30, 182, '1-6 months'], [182, 365, '6
 const FINISHED = new Set(['completed', 'beaten', 'dropped', 'wishlist']);
 
 export function libraryOverview(db, { hidden = false, points = 500, dustyLimit = 20, now = Date.now() } = {}) {
-  return memo(db, `library:${hidden}:${points}:${dustyLimit}`, () => {
+  return libraryMemo(db, `library:${hidden}:${points}:${dustyLimit}`, () => {
     const hid = hidden ? '' : 'WHERE g.hidden = 0';
     // one row per game, aggregated in SQL (entries, rollups, achievements: all indexed scans)
     const rows = db.prepare(`WITH e AS (
@@ -728,7 +734,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
 export function yearOverYear(db, { years, gameId = null, platform = null, estimates = 'include', now = Date.now() } = {}) {
   const cur = new Date(now).getFullYear();
   const ys = [...new Set((years?.length ? years : [cur - 1, cur]).map(Number))].sort((a, b) => a - b);
-  return memo(db, `yoy:${ys.join(',')}:${gameId}:${platform}:${estimates}`, () => {
+  return (gameId ? memo : unmarkedMemo)(db, `yoy:${ys.join(',')}:${gameId}:${platform}:${estimates}`, () => {
     const today = dayKey(now).slice(5); // MM-DD: "this year so far" against the same date in other years
     // a game is new in the year of its first day with play (all history, estimates as asked)
     const fa = filter('p', { gameId, platform, estimates });
@@ -737,7 +743,7 @@ export function yearOverYear(db, { years, gameId = null, platform = null, estima
     // one pass per (game, month) over the years asked for: months, totals, top game, games played
     const span = { fromDay: `${ys[0]}-01-01`, toDay: `${ys.at(-1)}-12-31`, gameId, platform };
     const fy = filter('p', { ...span, estimates });
-    const rows = db.prepare(`SELECT p.game_id, substr(p.day, 1, 7) k, p.estimated, SUM(p.minutes) m, SUM(p.ends) n ${fy.sql} GROUP BY p.game_id, k, p.estimated`).all(...fy.args);
+    const rows = playRows(db, `SELECT p.game_id, substr(p.day, 1, 7) k, p.estimated, SUM(p.minutes) m, SUM(p.ends) n ${fy.sql} GROUP BY p.game_id, k, p.estimated`, ...fy.args);
     const ft = filter('p', { ...span, estimates: 'exclude' });
     const daysPlayed = new Map(db.prepare(`SELECT substr(d, 1, 4) y, COUNT(*) n FROM (SELECT p.day d ${ft.sql} GROUP BY p.day HAVING SUM(p.minutes) >= 1) GROUP BY y`).all(...ft.args).map((x) => [Number(x.y), x.n]));
     const tops = new Map();
@@ -798,7 +804,7 @@ const nice = (day) => new Date(parseDay(day)).toLocaleDateString('en-US', { mont
  * on Home, which read only these, do not pay for the most played game of every year.
  */
 function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now }) {
-  return keptMemo(db, `record-days:${range}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `record-days:${range}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const p = period(db, { range, now, weekStartsOn, gameId, platform, estimates });
     // tracked minutes per local day (all history, memoized for streaks), cut to the range
     // (no filter is asked as stats.js asks it, so the pages share one cached answer)
@@ -811,9 +817,8 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
     const month = best(by('month'));
     const wm = weekdayMinutes(db, { fromDay: p.fromDay, toDay: p.toDay, gameId, platform });
     const weekday = wm.minutes;
-    const fh = filter('h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' });
     const hours = zeros(24);
-    for (const row of db.prepare(`SELECT h.hour, SUM(h.minutes) m ${fh.sql} GROUP BY h.hour`).all(...fh.args)) hours[row.hour] = row.m;
+    for (const row of playRange(db, 'h', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates: 'exclude' }, (from) => `SELECT h.hour, SUM(h.minutes) m ${from} GROUP BY h.hour`)) hours[row.hour] += row.m;
     return {
       p, all, inRange, weekday, nights: wm.nights, hours,
       ...(() => { const h = streakDays(db, { gameId: gameId || undefined, platform: platform || undefined }); return { streak: computeStreaks(new Map([...h].filter(([d]) => d >= p.fromDay && d <= p.toDay)), now), current: computeStreaks(h, now).current }; })(),
@@ -836,7 +841,7 @@ export function recordBasics(db, { range = 'all', gameId = null, platform = null
 }
 
 export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptMemo(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
     const days = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
     const { p, all, inRange, weekday, nights, hours, streak } = days;
 
@@ -853,12 +858,10 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
     // most played (estimates as asked): overall and per month / year, from one (game, period) pass
     const f = filter('p', { fromDay: p.fromDay, toDay: p.toDay, gameId, platform, estimates });
     const g = group === 'month' || group === 'year' ? group : (p.span > 400 ? 'year' : 'month');
-    const rows = (g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates }))
-      || gamePeriods(db, f, p, g === 'year' ? 4 : 7);
-    const games = perGame(rows);
+    const years = g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates });
+    const { games, leaders: per } = years ? summarizePeriods(years) : gamePeriods(db, f, p, g === 'year' ? 4 : 7);
     const topRow = games[0];
     const totals = { m: games.reduce((a, x) => a + x.m, 0), e: games.reduce((a, x) => a + x.e, 0), games: games.length };
-    const per = leaders(rows);
     const info = gameInfo(db, [...new Set([topRow?.game_id, ...per.map((x) => x.game_id)].filter(Boolean))]);
 
     const out = {
@@ -1015,7 +1018,51 @@ export const STYLE_RULES = {
 };
 const OUTCOMES = ['finished', 'playing', 'invested', 'faded', 'tried', 'dropped'];
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / DAY);
+/** A YYYY-MM-DD day as a number, one more each day, and back. */
+const dayNumber = (k) => Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10))) / DAY;
+const dayOfNumber = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+
+/**
+ * Tracked minutes per game and day over the whole record (half a minute and more), as columns: ids[g] is
+ * a game, its days at[g] up to at[g + 1], oldest first, in day (dayNumber) and minutes.
+ */
+function trackedDays(db, platform) {
+  return playMemo(db, `tracked-days:${platform}`, () => {
+    const numbers = new Map();
+    const number = (k) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = dayNumber(k)); return n; };
+    // (a game at a time along the game index, see playedGames: its days come in order, nothing is sorted)
+    const parts = playParts(db, `tracked-days:${platform}`, (where) => {
+      const ids = []; const at = []; const day = []; const minutes = [];
+      for (const x of scanRows(db, `SELECT game_id, day, SUM(minutes) m FROM play_days INDEXED BY play_days_game
+          WHERE game_id IN (SELECT value FROM json_each(?)) AND excluded = 0 AND estimated = 0 ${platform ? 'AND platform = ?' : ''} AND ${where('play_days')}
+          GROUP BY game_id, day ORDER BY game_id, day`, playedGames(db), ...(platform ? [platform] : []))) {
+        if (x.m < 0.5) continue;
+        if (ids.at(-1) !== x.game_id) { ids.push(x.game_id); at.push(day.length); }
+        day.push(number(x.day)); minutes.push(x.m);
+      }
+      at.push(day.length);
+      return { ids, at, day: Int32Array.from(day), minutes: Float64Array.from(minutes) };
+    });
+    if (parts.length === 1) return parts[0];
+    // each game's days of the past, then its recent ones
+    const [past, recent] = parts;
+    const n = past.day.length + recent.day.length;
+    const out = { ids: [], at: [], day: new Int32Array(n), minutes: new Float64Array(n) };
+    let i = 0; let j = 0; let k = 0;
+    const take = (p, g) => {
+      const a = p.at[g]; const b = p.at[g + 1];
+      out.day.set(p.day.subarray(a, b), k); out.minutes.set(p.minutes.subarray(a, b), k); k += b - a;
+    };
+    while (i < past.ids.length || j < recent.ids.length) {
+      const id = Math.min(past.ids[i] ?? Infinity, recent.ids[j] ?? Infinity);
+      out.ids.push(id); out.at.push(k);
+      if (past.ids[i] === id) take(past, i++);
+      if (recent.ids[j] === id) take(recent, j++);
+    }
+    out.at.push(k);
+    return out;
+  });
+}
 
 /**
  * How you play, in a range: how focused your weeks are (games per week, the top game's share),
@@ -1024,35 +1071,35 @@ const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / DAY);
  * Starts count games whose first play anywhere falls in the range and was tracked (not estimated).
  */
 export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 1, now = Date.now(), limit = 10, R = STYLE_RULES } = {}) {
-  return memo(db, `style:${range}:${platform}:${weekStartsOn}:${limit}`, () => {
+  return libraryMemo(db, `style:${range}:${platform}:${weekStartsOn}:${limit}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates: 'exclude' });
     const pf = platform ? 'AND platform = ?' : '';
     const pa = platform ? [platform] : [];
     const today = dayKey(now);
     // tracked minutes per game and day, all time: starts, staying power and comebacks look past the range
-    // (a game at a time along the game index, see playedGames: its days come in order, nothing is sorted)
-    const byGame = new Map();
-    for (const x of db.prepare(`SELECT game_id, day, SUM(minutes) m FROM play_days INDEXED BY play_days_game
-        WHERE game_id IN (SELECT value FROM json_each(?)) AND excluded = 0 AND estimated = 0 ${pf} GROUP BY game_id, day ORDER BY game_id, day`).all(playedGames(db), ...pa)) {
-      if (x.m < 0.5) continue;
-      let g = byGame.get(x.game_id);
-      if (!g) byGame.set(x.game_id, g = []);
-      g.push([x.day, x.m]);
-    }
+    const T = trackedDays(db, platform);
     // (along the game index too: by the day index every row is sorted by game first)
-    const firstAny = new Map(db.prepare(`SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`).all(...pa).map((x) => [x.game_id, x.d]));
-    const inRange = (d) => d >= p.fromDay && d <= p.toDay;
+    const firstAny = !platform ? new Map([...gameDays(db)].map(([id, x]) => [id, dayNumber(x.first)])) : new Map(playRows(db, `SELECT game_id, MIN(day) d FROM play_days INDEXED BY play_days_game WHERE excluded = 0 ${pf} GROUP BY game_id`, ...pa).map((x) => [x.game_id, dayNumber(x.d)]));
+    const fromN = dayNumber(p.fromDay); const toN = dayNumber(p.toDay); const todayN = dayNumber(today);
+    const inRange = (d) => d >= fromN && d <= toN;
 
     // focus: per week, how many games and the top one's share
     const wk = keyer('week', weekStartsOn);
     const weeks = new Map();
-    for (const [id, list] of byGame) {
-      for (const [d, m] of list) {
+    const weekOf = new Map(); // day number -> its week's games
+    for (let g = 0; g < T.ids.length; g++) {
+      const id = T.ids[g];
+      for (let i = T.at[g]; i < T.at[g + 1]; i++) {
+        const d = T.day[i];
         if (!inRange(d)) continue;
-        const k = wk(d);
-        let w = weeks.get(k);
-        if (!w) weeks.set(k, w = new Map());
-        w.set(id, (w.get(id) || 0) + m);
+        let w = weekOf.get(d);
+        if (!w) {
+          const k = wk(dayOfNumber(d));
+          w = weeks.get(k);
+          if (!w) weeks.set(k, w = new Map());
+          weekOf.set(d, w);
+        }
+        w.set(id, (w.get(id) || 0) + T.minutes[i]);
       }
     }
     const weekRows = [...weeks.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([key, w]) => {
@@ -1072,36 +1119,38 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     } : null;
 
     // starts: first played in the range, tracked from that first day
-    const started = [...byGame.entries()].filter(([id, list]) => inRange(list[0][0]) && firstAny.get(id) === list[0][0]);
-    const ids = started.map(([id]) => id);
+    const started = T.ids.map((id, g) => ({ id, a: T.at[g], b: T.at[g + 1] })).filter(({ id, a }) => inRange(T.day[a]) && firstAny.get(id) === T.day[a]);
+    const ids = started.map((x) => x.id);
     const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on,
         (SELECT SUM(a.unlocked) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) unlocked,
         (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) total
       FROM games g WHERE g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)).map((g) => [g.id, g]) : []);
-    const starts = started.map(([id, list]) => {
+    const starts = started.map(({ id, a, b }) => {
       const g = info.get(id) || {};
-      const minutes = list.reduce((a, [, m]) => a + m, 0);
-      const first = list[0][0]; const last = list[list.length - 1][0];
-      const since = daysBetween(last, today);
-      const early = list.filter(([d]) => daysBetween(first, d) < R.early).reduce((a, [, m]) => a + m, 0);
+      const first = T.day[a]; const last = T.day[b - 1]; const days = b - a;
+      let minutes = 0; let early = 0;
+      for (let i = a; i < b; i++) { minutes += T.minutes[i]; if (T.day[i] - first < R.early) early += T.minutes[i]; }
+      const since = todayN - last;
       const outcome = ['completed', 'beaten'].includes(g.status) || g.finished_on || (g.total && g.unlocked >= g.total) ? 'finished'
         : g.status === 'dropped' ? 'dropped'
           : since <= R.recent ? 'playing'
-            : minutes < R.tried && list.length === 1 ? 'tried'
+            : minutes < R.tried && days === 1 ? 'tried'
               : minutes >= R.invested ? 'invested' : 'faded';
-      return { game_id: id, title: g.title, cover_url: g.cover_url ?? null, status: g.status, first_day: first, last_day: last, minutes: r(minutes), days: list.length, span_days: daysBetween(first, last) + 1, outcome, early_share: share(early, minutes), settled: daysBetween(first, today) >= R.settled };
+      return { game_id: id, title: g.title, cover_url: g.cover_url ?? null, status: g.status, first_day: dayOfNumber(first), last_day: dayOfNumber(last), minutes: r(minutes), days, span_days: last - first + 1, outcome, early_share: share(early, minutes), settled: todayN - first >= R.settled };
     }).sort((a, b) => (a.first_day < b.first_day ? 1 : a.first_day > b.first_day ? -1 : b.minutes - a.minutes));
     const counts = Object.fromEntries(OUTCOMES.map((o) => [o, starts.filter((s) => s.outcome === o).length]));
     const settled = starts.filter((s) => s.settled && s.minutes >= R.tried);
 
     // comebacks: a return to a game after a long gap, the return in the range
     const comebacks = [];
-    for (const [id, list] of byGame) {
-      for (let i = 1; i < list.length; i++) {
-        const gap = daysBetween(list[i - 1][0], list[i][0]);
-        if (gap < R.gap || !inRange(list[i][0])) continue;
-        const after = list.slice(i).reduce((a, [, m]) => a + m, 0);
-        comebacks.push({ game_id: id, returned_on: list[i][0], gap_days: gap, minutes_since: r(after) });
+    for (let g = 0; g < T.ids.length; g++) {
+      const b = T.at[g + 1];
+      for (let i = T.at[g] + 1; i < b; i++) {
+        const gap = T.day[i] - T.day[i - 1];
+        if (gap < R.gap || !inRange(T.day[i])) continue;
+        let after = 0;
+        for (let k = i; k < b; k++) after += T.minutes[k];
+        comebacks.push({ game_id: T.ids[g], returned_on: dayOfNumber(T.day[i]), gap_days: gap, minutes_since: r(after) });
       }
     }
     comebacks.sort((a, b) => (a.returned_on < b.returned_on ? 1 : -1));
@@ -1139,7 +1188,7 @@ export const TAG_KIND_NAMES = ['genre', 'theme', 'mode', 'perspective', 'franchi
  */
 export function tagStats(db, { kind = 'genre', range = '365d', group, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), limit = 12 } = {}) {
   if (!TAG_KIND_NAMES.includes(kind)) throw new HttpError(400, `kind must be one of ${TAG_KIND_NAMES.join(', ')}`);
-  return memo(db, `tags:${kind}:${range}:${group}:${platform}:${estimates}:${weekStartsOn}:${limit}`, () => {
+  return libraryMemo(db, `tags:${kind}:${range}:${group}:${platform}:${estimates}:${weekStartsOn}:${limit}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates });
     const g = ['day', 'week', 'month', 'year'].includes(group) ? group : (p.span <= 200 ? 'week' : 'month');
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -1197,15 +1246,17 @@ export function tagStats(db, { kind = 'genre', range = '365d', group, platform =
 /**
  * Your pace against IGDB's typical times to beat, for games you finished (status Completed or
  * Beaten, or a date you beat or completed it: a replay keeps it here): your hours over the main story's (or main + extras when only that is known). The
- * median ratio says whether you rush or linger.
+ * median ratio says whether you rush or linger. A game with assumed hours is left out: those are
+ * worked out from the typical time, so they say nothing of your pace against it.
  */
 export function paceStats(db, { limit = 10 } = {}) {
-  return memo(db, `pace:${limit}`, () => {
+  return libraryMemo(db, `pace:${limit}`, () => {
     const conflicts=catalogConflicts(db);
     const rows = db.prepare(`SELECT g.id game_id, g.title, g.cover_url, g.status, m.ttb_main, m.ttb_extra, m.ttb_complete,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g JOIN game_meta m ON m.game_id = g.id
-      WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0`).all()
+      WHERE ${EVER_FINISHED_SQL('g')} AND COALESCE(m.ttb_main, m.ttb_extra) > 0
+        AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND ${assumedSql('e')})`).all()
       .filter((x) => x.minutes >= 30 && !conflicts.has(x.game_id))
       .map((x) => { const typical = x.ttb_main || x.ttb_extra; return { ...x, typical, basis: x.ttb_main ? 'main' : 'extra', ratio: Math.round((x.minutes / typical) * 100) / 100 }; });
     const sorted = [...rows].sort((a, b) => a.ratio - b.ratio);

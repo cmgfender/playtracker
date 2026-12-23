@@ -3,7 +3,7 @@
 // "Halo 3", "Halo: Reach" and "Halo Infinite" are one series. Inferring from titles is kept
 // cautious: a wrong series ("Journey" with "Journey to the Savage Planet") is worse than none.
 
-import { memo } from './stats.js';
+import { titleMemo } from './stats.js';
 import { normalizeTitle } from './titles.js';
 
 // a shared beginning that ends in one of these is a phrase, not a name ("Call of" Duty / Juarez)
@@ -37,6 +37,8 @@ function written(title, key) {
  *  - what stands before a subtitle or a number in some title ("Halo: Reach", "Portal 2",
  *    "Final Fantasy VII"), which other titles may then simply begin with ("Halo Infinite"); or
  *  - two or more words that two titles begin with ("Assassin's Creed Odyssey" / "... Valhalla").
+ * A phrase that goes on from one word is not the series that word names ("Road to Vostok" beside
+ * "Road 96", "Brothers in Arms" beside "Brothers: A Tale of Two Sons").
  * One shared word without such a mark is not enough ("Doom" and "Doom Eternal" stay apart: so do
  * "Journey" and "Journey to the Savage Planet").
  */
@@ -52,7 +54,10 @@ export function inferSeries(games) {
   for (const g of list) {
     const head = g.title.split(SUBTITLE)[0];
     const sub = head.trim() !== g.title.trim();
-    const { tokens, marked } = unnumbered(words(head));
+    const inHead = words(head);
+    // "Road to Vostok", not "Brothers: A Tale of Two Sons" or "Fortnite for Nintendo Switch"
+    g.phrase = STOP.has(inHead[1]) && inHead[1] !== 'for';
+    const { tokens, marked } = unnumbered(inHead);
     if (sub || marked) propose(tokens, g.title);
   }
   // two or more words in common, read off titles that sort next to each other
@@ -70,7 +75,7 @@ export function inferSeries(games) {
   // game is a Star Wars game too.
   // (a game's series are beginnings of its own title, so each title is read once, a word at a time:
   // comparing every name with every title is the square of a big library)
-  const heads = (g, fn) => { let p = ''; for (let i = 0; i < g.tokens.length; i++) { p = i ? `${p} ${g.tokens[i]}` : g.tokens[0]; fn(p); } };
+  const heads = (g, fn) => { let p = ''; for (let i = 0; i < g.tokens.length; i++) { p = i ? `${p} ${g.tokens[i]}` : g.tokens[0]; if (i || !g.phrase) fn(p); } };
   const holds = new Map(); // key -> the ids of the games that begin with it, in the library's order
   for (const g of list) heads(g, (p) => { if (keys.has(p)) { if (!holds.has(p)) holds.set(p, []); holds.get(p).push(g.id); } });
   const size = (k) => k.split(' ').length;
@@ -96,7 +101,7 @@ export function inferSeries(games) {
  * otherwise; names that differ only in how they are written are one series.
  */
 export function seriesOf(db) {
-  return memo(db, 'series-of', () => {
+  return titleMemo(db, 'series-of', () => {
     const games = db.prepare('SELECT id, title FROM games').all();
     const out = new Map();
     const names = new Map(); // normalised name -> the name as first written

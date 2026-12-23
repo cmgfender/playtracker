@@ -6,7 +6,8 @@ import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
 import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
-import { PLAYED_ON, playedOn } from './playedon.js';
+import { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
+import { MORE_CONSOLES } from '../data/consoles.js';
 import { saneTimes } from './igdb.js';
 import { findOrCreateGame } from './library.js';
 import { scanRows, HttpError } from '../util.js';
@@ -14,16 +15,27 @@ import { scanRows, HttpError } from '../util.js';
 // IGDB platform identifiers, grouped in the order shown in the system picker.
 // Keep the same platform keys as manual playthroughs and the history charts.
 const families = {
-  Nintendo: { nes:[18], snes:[19], n64:[4], gamecube:[21], wii:[5], wiiu:[41], switch:[130], switch2:[508] },
-  'Nintendo handhelds': { gb:[33], gbc:[22], gba:[24], nds:[20], '3ds':[37] },
+  Nintendo: { nes:[18,99,51], snes:[19,58], n64:[4], gamecube:[21], wii:[5], wiiu:[41], switch:[130], switch2:[508] },
+  'Nintendo handhelds': { gb:[33], gbc:[22], gba:[24], nds:[20,159], '3ds':[37,137] },
   PlayStation: { ps1:[7], ps2:[8], ps3:[9], ps4:[48], ps5:[167], psp:[38], vita:[46] },
   Xbox: { xbox_og:[11], x360:[12], xone:[49], xsx:[169] },
   Sega: { sms:[64], genesis:[29], saturn:[32], dreamcast:[23] },
-  'More systems': { atari2600:[59], pc:[6,13], arcade:[52], mobile:[34,39] },
+  Atari: { atari2600:[59] },
+  'NEC and SNK': {},
+  'Older consoles': {},
+  'Newer consoles': {},
+  'Home computers': {},
+  'More systems': { pc:[6,13], arcade:[52], mobile:[34,39] },
 };
-const ids = Object.assign({}, ...Object.values(families));
+for (const c of MORE_CONSOLES) families[c.family][c.key] = c.igdb;
+/** IGDB's platform ids of each console a copy can be on. */
+export const systemIds = Object.assign({}, ...Object.values(families));
+const ids = systemIds;
+const namesOf = Object.fromEntries(playedOnList().map(p => [p.platform,p.aliases]));
 export const systems = Object.entries(families).flatMap(([family, members]) =>
   Object.keys(members).map(key => ({ key, label: key === 'ps1' ? 'PlayStation (PS1)' : PLAYED_ON[key], family,
+    // every name a search box should know it by: "super nintendo", "mega drive"
+    aliases: namesOf[key] || [],
     start: LAUNCH[key] || ({ pc:1981, arcade:1971, mobile:2007 })[key], end: END[key] || null })));
 
 // A hand-entered title can describe several games. Use the copy the user
@@ -59,7 +71,7 @@ export function manualDestination(db,title,system,igdbId,{review=false}={}) {
   // A new edition can be distinct even before the player remembers the console.
   if (review && !scoped && games.length && igdbId) return {title,separate:true};
   if (matches.length>1 || (!scoped && games.length>1))
-    throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Librarian or enter a more specific title and system.');
+    throw new HttpError(409,'There are several copies of '+title+'. Open the one you played in Library › Tidy up or enter a more specific title and system.');
   const target=matches[0];
   const separate=!target && games.length>0 && scoped;
   const name=local?.library_title || title;

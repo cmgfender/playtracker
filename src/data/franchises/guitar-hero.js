@@ -6,6 +6,19 @@ export default {
     ['Guitar Hero III: Legends of Rock', 'Neversoft', "Activision's yearly games, led by Neversoft, from III to Warriors of Rock"],
     ['Guitar Hero Live', 'FreeStyleGames', 'A new six-button guitar and live-action crowds'],
   ],
+  look: ['#3b1d5e', '#f08a24'],
+  map: {
+    kind: 'lanes', title: 'Who built the stage',
+    note: 'The numbers run from II to 5, with World Tour as the fourth.',
+    rows: [
+      ['Harmonix', 'The first two, and the 80s', ['Guitar Hero', 'Guitar Hero II', 'Guitar Hero Encore: Rocks the 80s']],
+      ['Neversoft', 'A full band from World Tour on', ['Guitar Hero III: Legends of Rock', 'Guitar Hero World Tour', 'Guitar Hero 5', 'Guitar Hero: Warriors of Rock']],
+      ['One band each', 'A whole game for one group', ['Guitar Hero: Aerosmith', 'Guitar Hero: Metallica', 'Guitar Hero: Van Halen']],
+      ['On Tour', 'On the DS', ['Guitar Hero: On Tour', 'Guitar Hero On Tour: Decades', 'Guitar Hero On Tour: Modern Hits']],
+      ['Band Hero and DJ Hero', 'Pop for the whole band, and turntables', ['DJ Hero', 'Band Hero', 'DJ Hero 2']],
+      ['FreeStyleGames', 'Six buttons and a filmed crowd', ['Guitar Hero Live']],
+    ],
+  },
   entries: [
     [2005, 'Guitar Hero'],
     [2006, 'Guitar Hero II'],

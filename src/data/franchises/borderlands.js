@@ -10,6 +10,15 @@ export default {
       ['Tiny Tina', "Tina's fantasy game of Bunkers and Badasses", ["Tiny Tina's Assault on Dragon Keep: A Wonderlands One-shot Adventure", "Tiny Tina's Wonderlands"]],
     ],
   },
+  look: ['#b8791b', '#4fb0c6'],
+  map: {
+    kind: 'rail', title: 'Vault by Vault',
+    note: 'In story order: The Pre-Sequel comes before 2, though it came out after it.',
+    rows: [
+      ['The Vault Hunters', 'In the order it happens', [['Borderlands', 'Pandora'], ['Borderlands: The Pre-Sequel', "Elpis, Pandora's moon"], ['Borderlands 2', 'Pandora, under Handsome Jack'], ['Tales from the Borderlands', 'Pandora, after Jack'], ['Borderlands 3', 'Pandora, Promethea and beyond'], ['New Tales from the Borderlands', 'Promethea'], ['Borderlands 4', 'Kairos']]],
+      ["Tina's table", 'A game inside the game', [["Tiny Tina's Assault on Dragon Keep: A Wonderlands One-shot Adventure", 'The first campaign'], ["Tiny Tina's Wonderlands", 'The Wonderlands']]],
+    ],
+  },
   entries: [
     [2009, 'Borderlands'],
     [2012, 'Borderlands 2'],

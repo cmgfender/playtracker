@@ -1,0 +1,42 @@
+// Long lists kept as columns (services/columns.js) read back exactly as they were put in, and the
+// eras found from a month's games kept that way are the ones found from plain objects.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Columns } from '../src/services/columns.js';
+import { monthGames, segmentEras } from '../src/services/insights.js';
+
+test('columns give back every row, through each growth, with shared texts and fractions', () => {
+  const rows = Array.from({ length: 5000 }, (_, i) => ({ id: i * 7, day: `2025-${String((i % 12) + 1).padStart(2, '0')}`, m: i / 3 }));
+  const kept = new Columns({ id: 'int', day: 'text', m: 'num' }, rows);
+  assert.equal(kept.length, rows.length);
+  assert.deepEqual([...kept], rows);
+  assert.deepEqual(kept.at(4999), rows[4999]);
+  assert.equal(kept.get(17, 'day'), rows[17].day);
+  kept.add({ id: 1, day: '2025-03', m: 0.5 });
+  assert.deepEqual(kept.at(5000), { id: 1, day: '2025-03', m: 0.5 });
+  assert.deepEqual([...kept].slice(0, 5000), rows);
+});
+
+test('empty columns are empty, and take rows later', () => {
+  const none = new Columns({ m: 'num' });
+  assert.equal(none.length, 0);
+  assert.deepEqual([...none], []);
+  for (let i = 0; i < 40; i++) none.add({ m: i });
+  assert.deepEqual([...none].map((r) => r.m), Array.from({ length: 40 }, (_, i) => i));
+});
+
+test('a row read is its own: changing it changes nothing kept', () => {
+  const kept = new Columns({ m: 'num' }, [{ m: 1 }]);
+  kept.at(0).m = 9;
+  assert.equal(kept.at(0).m, 1);
+});
+
+test('eras are the same from columns as from objects', () => {
+  let s = 7; const next = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let round = 0; round < 60; round++) {
+    const plain = Array.from({ length: 30 }, (_, i) => ({ month: `${2020 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`,
+      games: next() < 0.15 ? [] : Array.from({ length: 1 + Math.floor(next() * 5) }, (_, g) => { const m = next() < 0.1 ? 0 : Math.round(next() * 900) / 3; return { game_id: g + 1, m, e: m / 2 }; }) }));
+    const columns = plain.map((x) => { const games = monthGames(); for (const g of x.games) games.add(g); return { month: x.month, games }; });
+    assert.deepEqual(segmentEras(columns), segmentEras(plain));
+  }
+});

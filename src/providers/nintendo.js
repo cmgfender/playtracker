@@ -198,6 +198,7 @@ export function parsePlayHistory(data, now = Date.now()) {
 export const nintendo = {
   id: 'nintendo',
   label: 'Nintendo',
+  group: 'store',
   fields: [
     { key: 'sign_in_link', label: 'Sign-in link', type: 'password', required: false, sign_in: true, placeholder: `${REDIRECT}#session_token_code=…`,
       // (the button's link opens Nintendo's phone app: followed in a browser it goes nowhere, so it is copied)

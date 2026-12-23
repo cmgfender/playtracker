@@ -5,6 +5,10 @@ import { unmemoized } from './services/stats.js';
 
 const SESSION_DAYS = 30;
 export const TOKEN_SCOPES = ['full', 'read'];
+/** What a private calendar link can show, by its scope, and the name it is listed under. */
+export const CALENDARS = { calendar: 'Calendar link', 'calendar-releases': 'Upcoming releases link' };
+/** The same for a private spreadsheet link. */
+export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays': 'Spreadsheet link: play' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export function hashPassword(pw) {
@@ -90,6 +94,38 @@ export class Auth {
     const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
     const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'API token').slice(0, 80), sha(token), token.slice(0, 7), Date.now(), scope);
     return { id: Number(r.lastInsertRowid), token, scope };
+  }
+
+  // A calendar link's secret is no API token: its hash is kept with a word in front, which no hash
+  // identify() looks up can equal, so it opens the calendar and nothing else, in this version or an older one.
+  // Each link shows one thing (CALENDARS), so upcoming releases can be shared without your play times.
+  createCalendarLink(scope = 'calendar') {
+    const token = crypto.randomBytes(24).toString('base64url');
+    const r = this.db.prepare("INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)").run(CALENDARS[scope], `calendar:${sha(token)}`, token.slice(0, 4), Date.now(), scope);
+    return { id: Number(r.lastInsertRowid), token, scope, path: `/calendar/${token}.ics` };
+  }
+
+  /** What the calendar link with this secret shows ('calendar' | 'calendar-releases'), or null: unknown or revoked. */
+  calendarLink(token) {
+    const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(`calendar:${sha(token)}`);
+    if (!row || !Object.hasOwn(CALENDARS, row.scope)) return null;
+    unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
+    return row.scope;
+  }
+
+  // A spreadsheet link works the same way, under a word of its own: neither opens what the other shows.
+  createSheetLink(scope) {
+    const token = crypto.randomBytes(24).toString('base64url');
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(SHEETS[scope], `sheet:${sha(token)}`, token.slice(0, 4), Date.now(), scope);
+    return { id: Number(r.lastInsertRowid), token, scope, path: `/sheet/${token}.csv` };
+  }
+
+  /** What the spreadsheet link with this secret shows ('sheet-games' | 'sheet-plays'), or null: unknown or revoked. */
+  sheetLink(token) {
+    const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(`sheet:${sha(token)}`);
+    if (!row || !Object.hasOwn(SHEETS, row.scope)) return null;
+    unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
+    return row.scope;
   }
 
   /** Returns { ok, via } for a request. */

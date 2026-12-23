@@ -94,3 +94,9 @@ test('Two different totals show the title and the chosen minutes while rounded e
   assert.equal(report.warnings?.length,1);
   assert.match(report.warnings[0],/Lake.*15.*minutes.*2:15/);
 });
+
+test('a damaged title keeps its readable part, and nothing else makes a game', () => {
+  const db = openDb(':memory:');
+  importRows(db, [{ title: 'Pok\u0000\u0001emon', platform: 'snes', playtime_minutes: 60 }, { title: '\u0000', platform: 'snes', playtime_minutes: 5 }], {});
+  assert.deepEqual(db.prepare('SELECT g.title a, e.title b FROM games g JOIN entries e ON e.game_id = g.id').all().map((x) => [x.a, x.b]), [['Pokemon', 'Pokemon']]);
+});

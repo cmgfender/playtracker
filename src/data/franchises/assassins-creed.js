@@ -17,6 +17,17 @@ export default {
       ['Chronicles', 'Side-scrolling stealth in China, India and Russia', ["Assassin's Creed Chronicles: China", "Assassin's Creed Chronicles: India", "Assassin's Creed Chronicles: Russia"]],
     ],
   },
+  look: ['#9b1c2c', '#e6e2da'],
+  map: {
+    kind: 'rail', title: 'Two thousand years of history',
+    note: 'Every place and year you can visit, in the order they happened.',
+    rows: [
+      ['The ancient world', 'Before the Assassins had a name', [["Assassin's Creed Odyssey", '431 BC · Greece'], ["Assassin's Creed Origins", '49 BC · Egypt']]],
+      ['The Middle Ages', 'Baghdad, England, the Holy Land', [["Assassin's Creed Mirage", '861 · Baghdad'], ["Assassin's Creed Valhalla", '872 · England'], ["Assassin's Creed", '1191 · Holy Land']]],
+      ['Renaissance to samurai', 'Ezio, then Naoe and Yasuke', [["Assassin's Creed II", '1476 · Italy'], ["Assassin's Creed Brotherhood", '1499 · Rome'], ["Assassin's Creed Revelations", '1511 · Constantinople'], ["Assassin's Creed Shadows", '1579 · Japan']]],
+      ['Age of revolutions', 'The Kenways, Paris and London', [["Assassin's Creed IV: Black Flag", '1715 · Caribbean'], ["Assassin's Creed Rogue", '1752 · North Atlantic'], ["Assassin's Creed III", '1754 · Colonial America'], ["Assassin's Creed III: Liberation", '1765 · New Orleans'], ["Assassin's Creed Unity", '1789 · Paris'], ["Assassin's Creed Syndicate", '1868 · London']]],
+    ],
+  },
   entries: [
     [2007, "Assassin's Creed"],
     [2009, "Assassin's Creed II"],

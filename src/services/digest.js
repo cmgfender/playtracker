@@ -3,6 +3,7 @@
 
 import { computeStats, dayKey, parseDay, resolveRange, memo, firstPlayedIn } from './stats.js';
 import { fmtMinutes, background } from '../util.js';
+import { destination } from './webhook.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -100,7 +101,7 @@ function slotTime(s, now) {
 }
 
 export function summaryDue(s, lastSent, now = Date.now()) {
-  if (!s.weekly_summary || !s.webhook_url) return null;
+  if (!s.weekly_summary || !destination(s)) return null;
   const at = slotTime(s, now);
   if (now < at || now - at > LATE_DAYS * DAY) return null;
   const week = dayKey(weekStart(now, s.week_starts_on ?? 1, 1));
@@ -131,7 +132,7 @@ export class WeeklySummary {
     this.busy = true;
     try {
       const summary = weeklySummary(this.db, { weeksAgo: 1, weekStartsOn: s.week_starts_on ?? 1, now });
-      await this.send(s.webhook_url, summary, summaryText(summary));
+      await this.send(destination(s), summary, summaryText(summary));
       this.settings.set({ weekly_summary_sent: week, weekly_summary_sent_at: now });
       this.failures = 0;
       this.log?.info(`Weekly summary sent for the week of ${week}`);

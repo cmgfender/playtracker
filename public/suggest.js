@@ -1,14 +1,18 @@
 // "What should I play?": one picker for the Home card and the dialog (command palette, P).
 // A main pick with its reasons and two alternates for the time and mood chosen; Pick again draws
 // the next ones without repeating, Not now snoozes a game for a week, Never leaves it out for good
-// (both undone from the toast or from "Set aside").
+// (both undone from the toast or from "Set aside"). More holds what else there is to say about a
+// pick. A game already has a status and a rating, so most of it sets those (I want to play this:
+// Backlog; I played it already: Beaten, Completed, Dropped or Playing); only "Not for me" and "Too
+// long for now" are kept by the picker itself.
 import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state } from './app.js';
-import { logSessionModal } from './pages.js';
+import { logSessionModal, addPlaySheet } from './pages.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
 export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60, '1h', '1 hour'], [120, '2h', '2 hours'], ['long', 'Long', 'A long session']];
-export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me']];
+export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['tried', 'Give it a real try'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me']];
 const SNOOZE_DAYS = 7;
+const LONG_DAYS = 30; // "Too long for now"
 
 function prefs() {
   let p = {};
@@ -108,8 +112,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     body.removeAttribute('aria-busy');
     const count = host.querySelector('[data-sg-count]');
     if (count) count.textContent = d.considered ? `${plural(d.considered, 'game')} considered` : '';
-    const setAside = d.excluded_counts.snoozed + d.excluded_counts.never;
-    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : ''}</p>`;
+    const setAside = d.excluded_counts.snoozed + d.excluded_counts.never + (d.excluded_counts.not_for_me || 0);
+    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''}</p>`;
     if (!picks.length) {
       const ex = d.excluded_counts;
       const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`].filter(Boolean);
@@ -121,7 +125,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick)
-    const line = (a) => (a.reasons.find((r) => !['fit', 'fit_long', 'status'].includes(r.id)) || a.reasons[0])?.text || '';
+    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status'].includes(r.id)) || a.reasons[0])?.text || '';
     body.innerHTML = `${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
@@ -129,7 +133,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <h3 class="sg-title"><a href="/game/${m.game_id}" data-link>${esc(m.title)}</a></h3>
           <div class="sg-meta small muted">${metaLine(m)}</div>
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            const info = r.id === 'fit_long' || r.id === 'alike' || (r.id === 'fit' && m.typical_session_source !== 'game');
             return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}</span></li>`;
           }).join('')}</ul>
         </div>
@@ -142,10 +146,11 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
             <button type="button" class="btn" data-sg-act="again">${icon('shuffle')}Pick again</button>
             <button type="button" class="btn ghost" data-sg-act="snooze" title="Leave it out for ${SNOOZE_DAYS} days">${icon('moon')}Not now</button>
             <button type="button" class="btn ghost" data-sg-act="never" title="Never suggest this game">${icon('ban')}Never</button>
+            <button type="button" class="btn ghost" data-sg-act="tell" title="Played it already, not for you, and more">${icon('more')}More</button>
           </div>
         </div>
       </div>
-      ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}" aria-label="Show ${esc(a.title)}: ${esc(line(a))}">
+      ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}" >
         ${cover(a).replace('<div class="cover', '<div aria-hidden="true" class="cover')}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(line(a))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
       ${foot}`;
     restoreFocus(keep);
@@ -202,6 +207,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       return load({ announce: true, again: true });
     }
     if (act === 'snooze' || act === 'never') return feedback(act, m);
+    if (act === 'tell') return tellModal(m, () => host.isConnected && load({ announce: true }));
     if (act === 'log') {
       close?.();
       const minutes = p.minutes === 'long' ? 240 : p.minutes ?? m.typical_session_minutes;
@@ -238,14 +244,120 @@ export async function suggestModal() {
   });
 }
 
+// ---------------------------------------------------------------- more to say about a pick
+const send = (game, action, days) => api('/suggest/feedback', { method: 'POST', body: { game_id: game.game_id, action, ...(days ? { days } : {}) } });
+const mark = (game, status) => api(`/games/${game.game_id}`, { method: 'PATCH', body: { status } });
+const HOW = [['beaten', 'Finished it', 'Marks it Beaten.'], ['completed', 'Did everything', 'Marks it Completed (100%).'], ['dropped', 'Dropped it', 'Marks it Dropped.'], ['playing', 'Still playing it', 'Marks it Playing.']];
+
+/** What else you can say about a pick: { game_id, title, cover_url, status, rating, minutes, commitment }. */
+function tellModal(game, onChange) {
+  const opt = ([k, label, sub]) => `<button type="button" class="sg-fb-opt" data-fb-say="${k}"><b>${label}</b><span>${sub}</span></button>`;
+  const group = (h, list) => `<fieldset><legend class="eyebrow">${h}</legend>${list.map(opt).join('')}</fieldset>`;
+  const first = group('Yes', [['want', 'I want to play this', game.status === 'backlog' ? 'Already in your backlog. You can see later what came of it.' : 'Goes in your backlog.']])
+    + group('I know it', [
+      ['played', 'I played this already', 'Before Vestigo, or somewhere it cannot see. Say how it went.'],
+      ...(game.minutes > 0 ? [['dropped', 'Tried it, it did not grab me', 'Marks it Dropped.'], ['paused', 'Worth another try', 'Marks it Paused: you mean to come back.']] : []),
+    ])
+    + group('No', [
+      ['less', 'Not for me', 'Leaves it out, and games much like it move down a little.'],
+      ...(game.commitment ? [['long', 'Too long for now', `${about(game.commitment.minutes)} is a lot to start. Back in ${LONG_DAYS} days.`]] : []),
+    ]);
+  modal({
+    title: 'More about this pick',
+    cls: 'sg-fb',
+    body: `<div class="sg-fb-game">${cover(game, '', 'width:36px')}<b>${esc(game.title)}</b></div><div data-fb-step>${first}</div>`,
+    onMount(el, close) {
+      let busy = false; let asked = false;
+      const done = (text, undo) => {
+        toast(text, { action: { label: 'Undo', run: async () => { try { await undo(); toast('Undone'); await onChange?.(); } catch (e) { fail(e); } } } });
+        close();
+        onChange?.();
+      };
+      const status = async (to, { rate = false } = {}) => {
+        const was = game.status;
+        await mark(game, to);
+        done(`${game.title} is marked ${STATUSES[to].label}`, () => mark(game, was));
+        if (rate && game.rating == null) rateModal(game, onChange);
+      };
+      el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-fb-say]');
+        if (!b || busy) return;
+        const k = b.dataset.fbSay;
+        if (k === 'played') {
+          asked = true;
+          el.querySelector('[data-fb-step]').innerHTML = group('How did it go?', HOW);
+          el.querySelector('[data-fb-say]').focus();
+          return;
+        }
+        busy = true;
+        try {
+          if (k === 'want') {
+            const was = game.status;
+            if (was !== 'backlog') await mark(game, 'backlog');
+            await send(game, 'wanted');
+            done(was === 'backlog' ? `Noted: ${game.title} is one you want to play` : `${game.title} is in your backlog`, async () => { await send(game, 'reset'); if (was !== 'backlog') await mark(game, was); });
+          } else if (k === 'less') {
+            await send(game, 'less');
+            done(`${game.title} is left out, and games much like it move down`, () => send(game, 'reset'));
+          } else if (k === 'long') {
+            await send(game, 'snooze', LONG_DAYS);
+            done(`Too long for now: ${game.title} is left out for ${LONG_DAYS} days`, () => send(game, 'reset'));
+          } else await status(k, { rate: k === 'dropped' || (asked && k !== 'playing') });
+        } catch (err) { busy = false; fail(err); }
+      });
+    },
+  });
+}
+
+/** You know the game: your rating teaches the next suggestions, and the play itself can be added. Both optional. */
+function rateModal(game, onChange) {
+  modal({
+    title: 'How was it?',
+    cls: 'sg-fb',
+    body: `<div class="sg-fb-game">${cover(game, '', 'width:36px')}<b>${esc(game.title)}</b></div>
+      <div class="stars" role="group" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button type="button" data-fb-star="${i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
+      <p class="small muted" style="margin:8px 0 0">Your ratings teach “What should I play?” what you enjoy. Skip it if you don’t remember.</p>`,
+    foot: `<button type="button" class="btn" data-fb-add>${icon('plus')}Add when you played it</button><button type="button" class="btn primary" data-close>Skip</button>`,
+    onMount(el, close) {
+      el.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-fb-add]')) { close(); addPlaySheet({ id: game.game_id, title: game.title, cover_url: game.cover_url }, { onDone: () => onChange?.() }); return; }
+        const b = e.target.closest('[data-fb-star]');
+        if (!b) return;
+        const rating = Number(b.dataset.fbStar);
+        try {
+          await api(`/games/${game.game_id}`, { method: 'PATCH', body: { rating } });
+          el.querySelectorAll('[data-fb-star]').forEach((x) => x.classList.toggle('on', Number(x.dataset.fbStar) <= rating));
+          el.querySelector('.mf [data-close]').textContent = 'Done';
+          toast(`Rated ${rating / 2} of 5`);
+          onChange?.();
+        } catch (err) { fail(err); }
+      });
+    },
+  });
+}
+
+/** How close the forecasts came, in a line: only on games rated after their forecast was shown. */
+function graded(f) {
+  const kept = `${plural(f.saved, 'forecast')} kept from before you played`;
+  if (!f.graded) return `${kept}. Rate one of those games and this says how close the forecast was.`;
+  return `${kept}. You have since rated ${f.graded}: off by ${f.error / 2} stars on average, against ${f.usual_error / 2} for always guessing your usual rating.`;
+}
+
+/** What came of the picks you took up, in a line. */
+function cameOf(o) {
+  if (!o.started) return `You took up ${plural(o.wanted, 'pick')}. None started yet.`;
+  const parts = [`${o.stuck} stuck`, o.finished && `${o.finished} finished`, o.liked && `${o.liked} rated 4 of 5 or more`, o.bounced && `${o.bounced} left after under an hour`].filter(Boolean);
+  return `Of ${plural(o.wanted, 'pick')} you took up, you started ${o.started}: ${parts.join(', ')}.`;
+}
+
 /** Games snoozed or never suggested, each with a way back. */
 async function manageModal(onChange) {
   let list;
   try { list = await api('/suggest/feedback'); } catch (e) { return fail(e); }
-  const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Suggest ${esc(f.title)} again">Allow again</button></div>`;
+  const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : f.action === 'less' ? 'Not for you' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
   modal({
     title: 'Set aside',
-    body: list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>',
+    body: `${list.outcomes?.wanted ? `<p class="small" data-fb-came style="margin:0 0 12px">${esc(cameOf(list.outcomes))}</p>` : ''}${list.forecasts?.saved ? `<p class="small" data-fb-graded style="margin:0 0 12px">${esc(graded(list.forecasts))}</p>` : ''}${list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>'}`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-fb-reset]');

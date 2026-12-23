@@ -117,10 +117,10 @@ function firstActions(accounts, platforms) {
     <div class="first-actions">
       ${pending
         ? `<a class="btn first-connect" href="/accounts" data-link aria-label="Check accounts" aria-describedby="first-accounts">${label('Check accounts',pending.text,'accounts')}</a>`
-        : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms) || 'Import games and hours'),'accounts')}</button>`}
+        : `<button class="btn first-connect" data-ck="connect" aria-label="Connect an account" aria-describedby="first-accounts">${label('Connect an account',esc(platList(platforms.length > 5 ? [...platforms.slice(0, 4), `${platforms.length - 4} more`] : platforms) || 'Import games and hours'),'accounts')}</button>`}
       <button class="btn" id="dash-log" aria-label="Add play" aria-describedby="first-plus">${label('Add play','Say what you played, like “2 hours of Hades”','plus')}</button>
       <a class="btn" href="/librarian/remember" data-link aria-label="Remember old games" aria-describedby="first-book">${label('Remember old games','Pick a console. Dates and hours are optional.','book')}</a>
-      <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','Review a file before saving','upload')}</a>
+      <a class="btn" href="/settings#import" data-link aria-label="Import CSV / JSON" aria-describedby="first-upload">${label('Import CSV / JSON','From a spreadsheet, Playnite, GameTrack and more','upload')}</a>
     </div>`;
 }
 
@@ -265,7 +265,7 @@ function libraryOverview(life, headline) {
     </div>
     <div class="lo-go">
       <div class="lo-actions">
-        ${allHidden ? '<a class="btn primary" href="/library?hidden=only&amp;played=" data-link>View hidden games</a>' : `<button type="button" class="btn primary" data-action="palette">${icon('search')}Find a game</button>
+        ${allHidden ? '<a class="btn primary" href="/library?hidden=only&amp;played=" data-link>View hidden games</a>' : `<button type="button" class="btn${life.total_minutes ? '' : ' primary'}" data-action="palette">${icon('search')}Find a game</button>
         <a class="btn" href="${href()}" data-link>Browse library</a>`}
         <button class="btn lo-add" id="fab-log">${icon('plus')}Add play</button>
       </div>
@@ -334,7 +334,7 @@ export async function dashboard(view, stale) {
     knownPlatNames = platNames;
     const ck = await checklistData(d.accounts, false, { platNames });
     if (stale()) return;
-    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${ck.accounts.length ? 'You can also add games by hand at any time.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome to ${BRAND.name}</h1><p>${window.vestigoApp?.readOnly ? 'No games here yet. Subscribe to start your library.' : ck.accounts.length ? 'You can also add games by hand at any time.' : 'Build your play history. Connecting an account is optional.'}</p></div></div>
       <div class="card onboard fade-in"><div id="checklist">${checklist(ck, { first: true })}</div></div>`;
     bindChecklist(view, false, syncing);
     return;
@@ -386,6 +386,7 @@ export async function dashboard(view, stale) {
   // (when every game is that small, they still show: the row is never empty while there was play)
   const JUMP_MIN = 15;
   const jump = d.now_playing.some((g) => g.recent_minutes >= JUMP_MIN) ? d.now_playing.filter((g) => g.recent_minutes >= JUMP_MIN) : d.now_playing;
+  const playingNow = (d.playing_now || []).filter((p) => p.source !== 'timer');
   const html = {
     kpis: () => `<div class="kpis fade-in">
       ${kpi(wk.range?.from && new Date().getDay() !== new Date(wk.range.from).getDay() ? `Since ${new Date(wk.range.from).toLocaleDateString(undefined, { weekday: 'long' })}` : 'This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
@@ -395,7 +396,8 @@ export async function dashboard(view, stale) {
         : kpi('Best streak', `${mo.streaks.longest}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
-    live: () => (d.playing_now?.length ? `<div class="card live-card"><div class="row wrap">${d.playing_now.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
+    // (a game on the play timer has the timer's own bar, on every page)
+    live: () => (playingNow.length ? `<div class="card live-card"><div class="row wrap">${playingNow.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
     suggest: () => d.lifetime.hidden_games === d.lifetime.games || !d.lifetime.platforms.length ? '' : '<div class="card sg" id="dash-suggest" role="region" aria-labelledby="sg-h"></div>',
     jump: () => (jump.length ? `<div class="card"><div class="card-h"><h2>Jump back in</h2><a href="/library?sort=trending" data-link>See all</a></div>
       <div class="carousel">${jump.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),

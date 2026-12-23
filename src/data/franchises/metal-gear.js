@@ -15,6 +15,16 @@ export default {
       ['Big Boss', 'How a hero became the villain, from 1964 to 1984', ['Metal Gear Solid 3: Snake Eater', 'Metal Gear Solid: Portable Ops', 'Metal Gear Solid: Peace Walker', 'Metal Gear Solid V: Ground Zeroes', 'Metal Gear Solid V: The Phantom Pain']],
     ],
   },
+  look: ['#4f5b3f', '#c9b27a'],
+  map: {
+    kind: 'rail', title: 'The story, in the order it happened',
+    note: 'Told out of order: the third Metal Gear Solid comes first.',
+    rows: [
+      ['Big Boss', 'How a hero became the villain', [['Metal Gear Solid 3: Snake Eater', '1964'], ['Metal Gear Solid: Portable Ops', '1970'], ['Metal Gear Solid: Peace Walker', '1974'], ['Metal Gear Solid V: Ground Zeroes', '1975'], ['Metal Gear Solid V: The Phantom Pain', '1984']]],
+      ['Solid Snake', 'The man sent to stop him', [['Metal Gear', '1995'], ['Metal Gear 2: Solid Snake', '1999'], ['Metal Gear Solid', '2005'], ['Metal Gear Solid 2: Sons of Liberty', '2007'], ['Metal Gear Solid 4: Guns of the Patriots', '2014']]],
+      ['Raiden', 'After the Patriots', [['Metal Gear Rising: Revengeance', '2018']]],
+    ],
+  },
   entries: [
     [1987, 'Metal Gear'],
     [1990, 'Metal Gear 2: Solid Snake'],

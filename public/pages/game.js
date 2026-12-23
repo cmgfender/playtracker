@@ -1,17 +1,20 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
+  undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
+import { startTimer } from './timer.js';
 import { showHours, arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { addPlaySteps } from './addplay.js';
 import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInput, changeToast, stillPlayingSheet, playthroughSheet, whichDaysSheet } from './fix.js';
+import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
+import { thumb, watchThumbs } from './capture-thumbs.js';
 
 // =====================================================================
 // Game detail
@@ -188,6 +191,7 @@ function bindNotes(view, game) {
   };
   const path = '/games/' + game.id;
   input.value = draft.text;
+  input.readOnly = !!window.vestigoApp?.readOnly;
   const paint = () => {
     status.textContent = draft.status || '';
     panel.onclick = null;
@@ -405,10 +409,14 @@ export async function game(view, id, stale) {
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         ${singleMemory ? '<button type="button" class="btn primary" id="g-fill-hours">Add hours</button>' : ''}
-        <button class="btn${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
+        <span class="hero-play">
+          ${state.runtime !== 'ios' ? `<a class="btn ghost" href="/captures?game=${g.id}" data-link>${icon('captures')}Captures</a>` : ''}
+          <button class="btn g-log${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
+        </span>
       </div>
     </div>
     ${strip}
+    <div id="g-captures" hidden></div>
     <div class="grid grid-main game-cols">${columns()}</div>
     ${fixPanel(g)}`;
   /** The two columns and where each one's last card ends; null where they are stacked (a narrow screen). */
@@ -495,6 +503,24 @@ export async function game(view, id, stale) {
   // (a phone opens on the story's first three chapters; the button is hidden where there is room for all)
   $('#g-story-more')?.addEventListener('click', (e) => { $('#g-story').classList.add('all'); e.currentTarget.remove(); });
   balance();
+  // Its newest captures, when the server has a captures folder: drawn once they are known, under the summary.
+  if (state.runtime !== 'ios') {
+    api(`/captures/game/${g.id}`, { live: true }).then((r) => {
+      const box = $('#g-captures', view);
+      if (stale() || !box || !r?.configured || !r.items?.length) return;
+      const src = (f) => `/api/v1/captures/media/${encodeURIComponent(f.id)}`;
+      box.innerHTML = `<div class="card capture-shelf"><div class="card-h"><h2>Captures</h2><a class="btn ghost sm" href="/captures?game=${g.id}" data-link>See all ${r.total}</a></div>
+        <div class="capture-strip">${r.items.map((f) => `<a href="/captures?game=${g.id}&open=${f.id}" data-link aria-label="${esc(`Open ${f.name}`)}"><span class="capture-shot">${f.video
+          ? `<video muted playsinline preload="metadata" tabindex="-1" src="${src(f)}#t=0.1"></video><span class="capture-video">${icon('play')} Clip</span>`
+          : thumb(f.id)}</span></a>`).join('')}</div></div>`;
+      watchThumbs(box);
+      // A capture that has left the folder since it was listed drops out; the card goes with the last one.
+      for (const el of box.querySelectorAll('img, video')) {
+        el.addEventListener('error', () => { el.closest('a').hidden = true; if (!box.querySelector('.capture-strip a:not([hidden])')) box.hidden = true; }, { once: true });
+      }
+      box.hidden = false;
+    }).catch(() => {});
+  }
   bindSessionEdits(view);
   $('#g-meta-fix')?.addEventListener('click', () => metaModal(g));
   bindDates(view, g);
@@ -618,33 +644,49 @@ export async function game(view, id, stale) {
     if (r) openFix(g, r.dataset.play, { editGame, deleteGame });
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
-  const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
-  $('#g-more').addEventListener('click', (e) => popover(e.currentTarget, {
+  // quick toggles: made at once, and their toast takes them back
+  const flip = async (key, msg) => {
+    const v = !g[key];
+    try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
+  };
+  // one list for both menus (iOS's own in the app, the page's elsewhere): `ic` is the page's icon, `symbol` iOS's
+  const moreItems = () => [
+    { id: 'g-timer', title: 'Start a timer', sub: 'Time this game while you play it', ic: 'clock', symbol: 'timer', run: () => startTimer(g) },
+    { id: 'g-edit', title: 'Name and cover', ic: 'edit', symbol: 'pencil', run: () => editGame() },
+    { id: 'g-merge', title: 'Same game as another…', ic: 'merge', symbol: 'arrow.triangle.merge', run: () => openFix(g, 'merge') },
+    { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: !!g.hidden, group: 'keep',
+      run: () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')) },
+    { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: !!g.merge_locked, group: 'keep',
+      run: () => flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')) },
+    { id: 'g-checkup', title: 'Check this game', ic: 'check', symbol: 'checklist', run: () => navigate(`/librarian/checkup/game/${id}`) },
+    { id: 'g-fixes', title: 'Recent fixes', ic: 'undo', symbol: 'arrow.uturn.backward', run: () => navigate('/librarian/fixes') },
+    { id: 'g-del', title: 'Delete…', ic: 'trash', symbol: 'trash', danger: true, group: 'delete', run: () => deleteGame() },
+  ];
+  const runItem = (key) => moreItems().find((m) => m.id === key)?.run();
+  const itemHtml = (m) => {
+    const words = `<span class="grow">${m.title}${m.sub ? `<span class="d">${m.sub}</span>` : ''}</span>`;
+    return m.on === undefined
+      ? `<button class="mitem${m.danger ? ' danger' : ''}" id="${m.id}" role="menuitem">${icon(m.ic)}${words}</button>`
+      : `<button class="mitem" id="${m.id}" role="menuitemcheckbox" aria-checked="${m.on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span>${words}</button>`;
+  };
+  const moreMenu = (btn) => popover(btn, {
     title: 'Game actions',
-    html: `<div role="menu" aria-label="Game actions" class="mlist">
-      <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Name and cover</span></button>
-      <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
-      ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
-      ${toggleItem('g-lock', g.merge_locked, 'Keep new copies apart', 'A new copy with this title becomes its own game')}
-      <button class="mitem" id="g-checkup" role="menuitem">${icon('check')}<span class="grow">Check this game<span class="d">Everything known about it, and what to fix</span></span></button>
-      <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
-      <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
+    html: `<div role="menu" aria-label="Game actions" class="mlist">${moreItems().map(itemHtml).join('')}</div>`,
     onMount(el, close) {
-      const on = (sel, fn) => el.querySelector(sel).addEventListener('click', fn);
-      on('#g-edit', () => { close(); editGame(); });
-      on('#g-merge', () => { close(); openFix(g, 'merge'); });
-      on('#g-checkup', () => { close(); navigate(`/librarian/checkup/game/${id}`); });
-      on('#g-fixes', () => { close(); navigate('/librarian/fixes'); });
-      // quick toggles: made at once, and their toast takes them back
-      const flip = (key, msg) => async (ev) => {
-        const b = ev.currentTarget; const v = !g[key];
-        try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; b.setAttribute('aria-checked', String(v)); changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
-      };
-      on('#g-hidden', flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')));
-      on('#g-lock', flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')));
-      on('#g-del', () => { close(); deleteGame(); });
+      for (const b of el.querySelectorAll('.mitem')) {
+        b.addEventListener('click', async () => {
+          if (!b.hasAttribute('aria-checked')) { close(); runItem(b.id); return; }
+          await runItem(b.id);
+          b.setAttribute('aria-checked', String(moreItems().find((m) => m.id === b.id).on));
+        });
+      }
     },
-  }));
+  });
+  $('#g-more').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (await nativeMenu(btn, moreItems(), runItem)) return;
+    if (btn.isConnected) moreMenu(btn);
+  });
   const editGame = () => modal({
     title: 'Name and cover',
     body: `<form class="stack" id="ge"><div class="field"><label>Title</label><input class="input" name="title" maxlength="300" value="${esc(g.title)}"></div>
@@ -655,7 +697,7 @@ export async function game(view, id, stale) {
       el.querySelectorAll('[data-cov]').forEach((b) => b.addEventListener('click', () => { el.querySelector('[name=cover_url]').value = b.dataset.cov; }));
       el.querySelector('#ge-save').addEventListener('click', async () => {
         const f = el.querySelector('#ge');
-        if (!f.title.value.trim()) return toast('Enter a title', { bad: true });
+        if (!f.title.value.trim()) return fieldProblem(f, f.title, 'Enter a title');
         // a save that fails leaves the dialog open, with what was typed
         let r;
         try { r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
@@ -750,8 +792,18 @@ function releaseLine(fr, { hasOriginalPlay = false } = {}) {
 function hoursLine(e, g) {
   const a = e.meta?.assumed;
   if (isAssumed(e)) {
-    return `<i class="dot basis-assumed" aria-hidden="true"></i>${a?.floor ? 'A guess: you marked it finished, so its typical main story (IGDB)'
-      : a ? `A guess: ${a.unlocked} of ${a.total} achievements × ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)` : 'A guess from its achievements'}`;
+    if (!a) return '<i class="dot basis-assumed" aria-hidden="true"></i>A guess from its achievements';
+    // the range two games in three with real hours fall in
+    const likely = a.low != null && a.high > a.low ? `, likely ${fmtMin(a.low, { short: true })} to ${fmtMin(a.high, { short: true })}` : '';
+    // (an Xbox 360 game Xbox does report time for: its years on the 360, which that time leaves out)
+    const era = a.before ? ' for your Xbox 360 years' : '';
+    const seen = `${a.unlocked} of ${a.total} achievements${a.before ? ` before ${new Date(a.before).getFullYear()}` : ''}${a.sittings ? ` in ${plural(a.sittings, 'sitting')}` : a.unlock_days ? `, earned on ${plural(a.unlock_days, 'day')}` : ''}`;
+    const how = a.floor ? `you marked it finished, so a good part of its ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)`
+      : a.typical ? `${seen}, weighed with ${fmtMin(a.typical_minutes)} typical ${TYPICAL[a.typical] || ''} (IGDB)${a.capped ? ', held to what those days could hold' : ''}`
+        : `${seen}. IGDB has no typical time for it, so it rests on your unlocks alone${a.capped ? ', held to what those days could hold' : ''}`;
+    // (the library's own games with real hours scale the guess: services/assumed.js ownScale)
+    const own = a.own > 0 && a.own !== 1 ? `. Your own games with real hours run ${Math.round(Math.abs(a.own - 1) * 100)}% ${a.own > 1 ? 'longer' : 'shorter'} than such a guess, so it is ${a.own > 1 ? 'raised' : 'lowered'} to match` : '';
+    return `<i class="dot basis-assumed" aria-hidden="true"></i>A guess${era}${likely}: ${how}${own}${a.before ? '. Xbox counts this game’s time only on newer consoles' : ''}`;
   }
   const h = e.history;
   const tracked = Math.max(0, e.playtime_min - (h?.minutes || 0));
@@ -925,7 +977,7 @@ function fixPanel(g) {
     ...(g.meta || g.igdb ? [row('igdb', icon('info'), 'Game details', g.meta?.igdb_id ? `From IGDB${g.meta.name && g.meta.name !== g.title ? ` as “${esc(g.meta.name)}”` : ''}` : 'Not matched on IGDB')] : []),
     row('remove', icon(g.hidden ? 'eyeoff' : 'trash'), 'Hide or delete', g.hidden ? 'Hidden from the library, still counted' : 'Take it out of the library, or out of your hours'),
   ]]);
-  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">Fix this game</h2><a class="btn sm ghost" href="/librarian/review?game=${g.id}" data-link>${icon('book')}Librarian</a><a class="btn sm ghost" href="/librarian/fixes" data-link>${icon('undo')}Recent fixes</a></div>
+  return `<section class="card fix-card" id="g-fix" aria-labelledby="g-fix-h"><div class="card-h"><h2 id="g-fix-h">Fix this game</h2><a class="btn sm ghost" href="/librarian/review?game=${g.id}" data-link>${icon('book')}Check hours</a><a class="btn sm ghost" href="/librarian/fixes" data-link>${icon('undo')}Recent fixes</a></div>
       <p class="small muted" style="margin-top:-6px">Something wrong above? Pick it here. You see what a fix changes before you make it, and you can undo it after.</p>
       ${groups.map(([h, rows]) => (rows.length ? `<h3 class="fix-h">${h}</h3><div class="fix-list">${rows.join('')}</div>` : '')).join('')}</section>`;
 }

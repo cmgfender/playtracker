@@ -1,5 +1,5 @@
 import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
-import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, rerender } from '../app.js';
+import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, rerender } from '../app.js';
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
@@ -39,10 +39,10 @@ export async function historyPage(view, stale) {
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
-        <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
+        <div class="tiny">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
           ? `${BRAND.name}’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
           : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
-        ${ev ? `<div class="tiny">${esc(ev)}</div>` : ''}
+        ${ev ? `<div class="tiny muted">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
         <div class="row wrap hist-q" style="gap:6px"><span class="small">Mostly played in</span>${chipYears(it).map((y) => `<button type="button" class="chip" data-year="${y}">${y}</button>`).join('')}
           <span class="grow"></span>${it.window && !it.enrich_pending ? `<button class="btn sm" data-confirm>${icon('check')}The guess is right</button>` : ''}
@@ -275,7 +275,7 @@ export async function historyPage(view, stale) {
     }
     if (e.target.closest('#lic-go')) {
       const text = $('#lic-text').value.trim();
-      if (!text) return toast('Paste the licenses table first', { bad: true });
+      if (!text) return fieldProblem($('#lic-text').closest('.field'), $('#lic-text'), 'Paste the licenses table first');
       invalidateSteam();
       const request = revision;
       const account = $('#lic-acc').value;

@@ -1,0 +1,97 @@
+// Touches an iPhone app answers and a web page doesn't: a sheet dragged down from anywhere in it once
+// it is scrolled to its top, and a session row swiped aside for its action.
+
+const FIELD = 'input, textarea, select, [contenteditable], .seg, .chips, canvas, svg.chart, [data-noswipe]';
+const sideways = (el, end) => {
+  for (let a = el; a && a !== end; a = a.parentElement) {
+    if (a.scrollWidth > a.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(a).overflowX)) return true;
+  }
+  return false;
+};
+const scrolledUp = (el, end) => {
+  for (let a = el; a; a = a.parentElement) {
+    if (a.scrollTop > 0) return false;
+    if (a === end) break;
+  }
+  return true;
+};
+
+/** A sheet's own content drags it down. `close` shuts it; `haptic` is felt as it goes. */
+export function dragSheet(m, close, haptic) {
+  let d = null;
+  m.addEventListener('touchstart', (e) => {
+    d = null;
+    if (e.touches.length !== 1 || !matchMedia('(max-width: 600px)').matches || m.classList.contains('palette')) return;
+    if (e.target.closest(`.mh, ${FIELD}`) || !scrolledUp(e.target, m)) return;
+    d = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dy: 0, on: false };
+  }, { passive: true });
+  m.addEventListener('touchmove', (e) => {
+    if (!d) return;
+    const dx = e.touches[0].clientX - d.x; const dy = e.touches[0].clientY - d.y;
+    if (!d.on) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (dy <= 0 || Math.abs(dx) > dy || !e.cancelable) { d = null; return; } // a scroll, or sideways
+      d.on = true;
+      m.classList.add('dragging');
+    }
+    e.preventDefault();
+    d.dy = Math.max(0, dy);
+    m.style.transform = `translateY(${d.dy}px)`;
+  }, { passive: false });
+  const end = (e) => {
+    if (!d?.on) { d = null; return; }
+    const { dy, t } = d; d = null;
+    m.classList.remove('dragging');
+    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
+    if (e.type === 'touchend' && (dy > m.offsetHeight / 3 || flick)) { haptic('light'); close(); } else m.style.transform = '';
+  };
+  m.addEventListener('touchend', end);
+  m.addEventListener('touchcancel', end);
+}
+
+/** Swipe a session to the left: past a third of its width (or on a flick) it opens for editing. */
+export function swipeRows(haptic) {
+  let s = null;
+  const reset = () => {
+    if (!s) return;
+    const { row, act } = s; s = null;
+    row.style.transition = 'transform .25s cubic-bezier(.32, .72, 0, 1)';
+    row.style.transform = '';
+    setTimeout(() => { act?.remove(); row.classList.remove('swiping'); row.style.transition = ''; }, 260);
+  };
+  document.addEventListener('touchstart', (e) => {
+    reset();
+    const row = e.target.closest?.('#view .sess');
+    const edit = row?.querySelector('[data-edit-session]');
+    // (the left edge is the app's swipe back)
+    if (!edit || !edit.getClientRects().length || e.touches.length !== 1 || e.touches[0].clientX < 24 || row.classList.contains('swiping') || sideways(e.target, row.parentElement)) return;
+    s = { row, edit, x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dx: 0, on: false, armed: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!s) return;
+    const dx = e.touches[0].clientX - s.x; const dy = e.touches[0].clientY - s.y;
+    if (!s.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (dx >= 0 || Math.abs(dy) > Math.abs(dx) || !e.cancelable) { s = null; return; }
+      s.on = true;
+      s.row.classList.add('swiping');
+      s.act = Object.assign(document.createElement('div'), { className: 'sess-act', textContent: 'Edit' });
+      s.act.setAttribute('aria-hidden', 'true');
+      s.row.append(s.act);
+    }
+    e.preventDefault();
+    s.dx = Math.min(0, dx);
+    s.row.style.transform = `translateX(${s.dx}px)`;
+    const armed = -s.dx > s.row.offsetWidth / 3;
+    if (armed !== s.armed) { s.armed = armed; if (armed) haptic('light'); }
+  }, { passive: false });
+  const end = (e) => {
+    if (!s?.on) { s = null; return; }
+    const { edit, armed, dx, t } = s;
+    const flick = -dx > 40 && -dx / Math.max(1, performance.now() - t) > 0.6;
+    reset();
+    if (e.type === 'touchend' && (armed || flick)) edit.click();
+  };
+  document.addEventListener('touchend', end);
+  document.addEventListener('touchcancel', end);
+}

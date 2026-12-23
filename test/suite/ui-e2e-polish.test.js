@@ -6,7 +6,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, modalReady, toLogForm, invariantViolations, skipReason,
+  chromium, installFetchGuard, startApp, seed, openPage, waitView, waitUntil, toast, fieldError, modalReady, toLogForm, invariantViolations, skipReason,
 } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
@@ -137,13 +137,26 @@ describe('Vestigo web UI, polish', UI, () => {
       // search: a word from a setting's description finds it, and picking it opens its section at that setting
       await page.locator('#set-q').fill('discord');
       await page.locator('.set-hit').first().waitFor();
-      assert.match(await page.locator('.set-hit').first().innerText(), /Webhook URL\s+Notifications/);
+      // (the app of that name to report to comes first, then the settings that mention it)
+      assert.match(await page.locator('.set-hit').first().innerText(), /^Discord\s+Report to other apps$/);
       await page.locator('.set-hit').first().click();
+      await page.locator('#reporting.on [data-rep="discord"][open]').waitFor();
+      await page.locator('.set-back').click();
+      await page.locator('#set-q').fill('discord');
+      const webhook = page.locator('.set-hit', { hasText: /Webhook URL\s*Notifications/ });
+      await webhook.click();
       await page.locator('#notifications.on').waitFor();
       assert.ok(await page.locator('[data-str="webhook_url"]').evaluate((el) => el === document.activeElement), 'the setting found has focus');
       await page.goBack();
       await page.locator('#set-q').fill('zzzz nothing');
       assert.match(await page.locator('#set-hits').innerText(), /No setting matches/);
+      // what is no setting is looked for everywhere, with the same words
+      await page.locator('#set-q').fill('disconnect');
+      await page.locator('[data-search-all]').click();
+      assert.equal(await page.locator('#pal-q').inputValue(), 'disconnect');
+      await page.locator('.pal-opt', { hasText: 'Accounts' }).first().waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.palette').waitFor({ state: 'detached' });
       await page.locator('#set-q').press('Escape');
       assert.ok(await page.locator('#set-list').isVisible(), 'Escape clears the search');
       clean(h);
@@ -245,7 +258,7 @@ describe('Vestigo web UI, polish', UI, () => {
       await m.locator('[name=title]').fill('   ');
       await m.locator('[name=cover_url]').fill('https://cdn.example.invalid/ori.jpg');
       await page.locator('#ge-save').click();
-      await toast(page, 'Enter a title');
+      await fieldError(page, 'title', 'Enter a title');
       assert.equal(await m.count(), 1, 'the dialog is still open');
       assert.equal(await m.locator('[name=cover_url]').inputValue(), 'https://cdn.example.invalid/ori.jpg', 'the cover URL typed is still there');
       assert.equal((await S.ok(`/games/${D.ids.ori}`)).title, 'Ori and the Will of the Wisps', 'nothing was saved');
@@ -366,7 +379,7 @@ describe('Vestigo web UI, polish on a one-game library', UI, () => {
       await page.locator('#lib-add').click();
       await modalReady(page);
       await page.locator('#ag-save').click();
-      await toast(page, 'Enter a title');
+      await fieldError(page, 'title', 'Enter a title');
       assert.equal(await page.locator('.modal').count(), 1, 'the dialog is still open');
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'title', 'focus is in the title field');
       await page.locator('.modal [name=title]').fill('Twice Pressed');

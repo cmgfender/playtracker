@@ -63,6 +63,10 @@ curated series, guide or not (`src/services/franchises/timeline.js`, `guideOf`).
   longest prefix wins between franchises.
 - **Eras**: 2–5, each `[title of its first entry, short name, one line on what defines it]`; factual
   (developers, hardware, story arcs, gameplay). Plain short English, no marketing, no arrows.
+- **look** and **map** (the best-known series): the page's two colours, and how its games really
+  relate, drawn at the top of the series' page (kinds `tree`, `lanes`, `rail`, `grid`, `numbers`; see
+  `../franchises.js`). Only what the makers have said or the games show, checked against a source; no
+  logos or artwork.
 
 ## How games are matched (src/services/franchises/match.js)
 
@@ -75,5 +79,6 @@ first. To teach it a new kind of store title, add its words to `RULES` there and
 `test/franchises.test.js` ("store titles").
 
 The rest of the service: `catalog.js` prepares this data, `library.js` reads your games,
-`timeline.js` builds a franchise's timeline, eras, versions, next and your order, and
+`timeline.js` builds a franchise's timeline, eras, versions, next and your order, `map.js` its
+map and what to play next, and
 `src/services/franchises.js` is the API the routes use.

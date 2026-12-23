@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { calendarFeed, releasesFeed } from './services/calendar.js';
+import { gamesSheet, playsSheet } from './services/sheet.js';
 import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
@@ -11,7 +13,9 @@ import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
+import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
+import { Reporting } from './services/reporting.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
@@ -24,6 +28,7 @@ import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
+import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
@@ -36,7 +41,7 @@ import net from 'node:net';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // What a read-only API token may call: GET requests for stats, the library and what is being played.
 // Not settings, accounts, tokens, logs, exports or backups.
-const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|glance|now-playing|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
+const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|glance|now-playing|timer|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
 export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method === 'HEAD') && READ_ONLY_PATHS.test(pathname);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -124,6 +129,37 @@ export function pageCsp(html) {
   ].join('; ');
 }
 
+/**
+ * The page with each script and style named by its content (`/app.js?v=…`), so a browser keeps them for
+ * good and asks for none of them again until one changes: a visit used to ask about all 40, several
+ * waits deep, since a script's imports are only known once it has arrived. The import map gives the
+ * same name to every `import` of a file, so no module loads twice, and the preloads fetch the opening
+ * ones at once. A browser without import maps reads the plain names, which are checked every time as
+ * before; so is the page itself. The files on disk stay as they are: the iPhone app serves those.
+ */
+export function versionedPage(html, files) {
+  const versions = Object.fromEntries(Object.entries(files).filter(([p]) => p !== '/sw.js')
+    .map(([p, text]) => [p, `${p}?v=${crypto.createHash('sha256').update(text).digest('base64url').slice(0, 10)}`]));
+  const script = '<script type="module" src="/app.js"></script>';
+  if (!versions['/app.js'] || !html.includes(script)) return { html, versions: {} };
+  // what app.js opens with: its imports, and theirs (an `import()` waits until it is wanted)
+  const first = ['/app.js'];
+  for (const p of first) {
+    for (const [, from] of files[p].matchAll(/^\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?['"](\.[^'"]+)['"]/gm)) {
+      const dep = path.posix.join(path.posix.dirname(p), from);
+      if (versions[dep] && !first.includes(dep)) first.push(dep);
+    }
+  }
+  const js = Object.fromEntries(Object.entries(versions).filter(([p]) => p.endsWith('.js')));
+  const head = [`<script type="importmap">${JSON.stringify({ imports: js })}</script>`, ...first.map((p) => `<link rel="modulepreload" href="${js[p]}">`)].join('\n  ');
+  return {
+    versions,
+    // (the map comes before anything that loads a module; a src is not looked up in it, an import is)
+    html: html.replace('</title>', () => `</title>\n  ${head}`).replace(script, '<script type="module">import "/app.js"</script>')
+      .replace(/(<link rel="stylesheet" href=")([^"]+)"/g, (all, start, p) => (versions[p] ? `${start}${versions[p]}"` : all)),
+  };
+}
+
 function staticServer(dir, { dev }) {
   const cache = new Map();
   const read = async (file) => {
@@ -152,19 +188,35 @@ function staticServer(dir, { dev }) {
     }
     return cache.get(file);
   };
+  // The page as versionedPage writes it, once per run (never in dev, where files change under it).
+  let page = null;
+  const versioned = async () => {
+    const index = await load(path.join(dir, 'index.html'));
+    if (!index) return null;
+    const names = (await fs.promises.readdir(dir, { recursive: true })).map((n) => `/${n.split(path.sep).join('/')}`).filter((n) => /\.(js|css)$/.test(n)).sort();
+    const files = {};
+    for (const n of names) { const f = await load(path.join(dir, n)); if (f) files[n] = f.raw.toString('utf8'); }
+    const { html, versions } = versionedPage(index.raw.toString('utf8'), files);
+    const raw = Buffer.from(html);
+    return { versions, entry: { ...index, raw, etag: `"${crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 16)}"`, csp: pageCsp(html), br: undefined, gz: undefined } };
+  };
+  const opening = () => (page ??= versioned().catch(() => null).then((v) => { if (!v) page = null; return v; }));
   const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
-  return async (req, res, pathname) => {
+  return async (req, res, pathname, version = null) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
-    if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
+    const shell = rel === '/' || !path.extname(rel); // SPA fallback
+    if (shell) rel = '/index.html';
     const file = path.normalize(path.join(dir, rel));
     if (file !== dir && !file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return false;
-    const f = await load(file);
+    const f = (shell && !dev && (await opening())?.entry) || await load(file);
     if (!f) return false;
+    // named by its content: this answer can never be out of date (another version's name gets today's file, unkept)
+    const lasting = !!version && !dev && (await opening())?.versions[rel] === `${rel}?v=${version}`;
     const headers = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
       // app code revalidates (ETag) so a container update reaches browsers immediately
-      'Cache-Control': /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
+      'Cache-Control': lasting ? 'public, max-age=31536000, immutable' : /\.(html|js|css|webmanifest)$/.test(rel) ? 'no-cache' : 'public, max-age=3600',
       ...(f.csp ? { 'Content-Security-Policy': f.csp } : {}),
     };
     if (etagMatches(req.headers['if-none-match'], f.etag)) { res.writeHead(304, headers); res.end(); return true; }
@@ -296,9 +348,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
+  const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
-  sync.onSynced = (result) => { if (result) yamtrack.kick(); };
+  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => sync.nowPlaying() });
+  sync.onPresence = () => reporting.presence();
+  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
@@ -312,12 +367,13 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, igdb, yamtrack, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
   if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
+  registerCaptures(router, app);
   router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
   const serveStatic = staticServer(PUBLIC_DIR, { dev });
   const trustProxy = env('SECURE_COOKIE') === 'true';
@@ -356,10 +412,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const wrongHost = !auth.enabled() && !hostAllowed(req.headers.host);
 
     if (pathname === '/metrics') return metrics(req, res, url, wrongHost);
+    if (pathname.startsWith('/calendar/')) return calendar(req, res, pathname);
+    if (pathname.startsWith('/sheet/')) return sheet(req, res, pathname);
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
-      if (!(await serveStatic(req, res, pathname))) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
+      if (!(await serveStatic(req, res, pathname, url.searchParams.get('v')))) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); }
       return;
     }
 
@@ -469,6 +527,27 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     }
   };
 
+  // the private calendar link (Settings › API tokens): the secret in the address is the whole key, so a
+  // calendar app needs no sign-in, and a wrong or revoked one learns nothing. Never logged.
+  function calendar(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
+    const token = /^\/calendar\/([\w-]{32})\.ics$/.exec(pathname)?.[1];
+    const shows = token && auth.calendarLink(token);
+    if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    return res.end(shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db));
+  }
+
+  // the private spreadsheet link, on the same terms
+  function sheet(req, res, pathname) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
+    const token = /^\/sheet\/([\w-]{32})\.csv$/.exec(pathname)?.[1];
+    const shows = token && auth.sheetLink(token);
+    if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.csv"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    return res.end(shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db));
+  }
+
   function corsHeaders() {
     const origin = env('CORS_ORIGIN');
     if (!origin) return {};
@@ -503,7 +582,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); igdb.start(); prepare.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') yamtrack.start(); }
   let closed = false;
   return {
     server, app,
@@ -515,8 +594,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       prepare.stop();
       backups.stop();
       weekly.stop();
+      alerts.stop();
       igdb.stop();
       yamtrack.stop();
+      reporting.stop();
       server.close();
       log.detachDb();
       if (answers) { keepAnswers(db, null); answers.close(); }

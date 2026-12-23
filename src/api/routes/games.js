@@ -4,7 +4,7 @@ import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
-import { normalizeTitle, closeTitles } from '../../services/titles.js';
+import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -70,7 +70,7 @@ export function register(r, app, ctx) {
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => publicAccount(a, sync));
     const pending = db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play' AND sort_time > ? AND created_at > ?").get(Date.now() - 30 * 86_400_000, Date.now() - 86_400_000).n;
     const errors24h = db.prepare("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?").get(Date.now() - 86_400_000).n;
-    return { lifetime: lifetime(db), today, week, month, recent_sessions: recent, now_playing: nowPlaying, playing_now: sync.nowPlaying(), accounts, new_sessions_24h: pending, errors_24h: errors24h };
+    return { lifetime: lifetime(db), today, week, month, recent_sessions: recent, now_playing: nowPlaying, playing_now: ctx.nowPlaying(), accounts, new_sessions_24h: pending, errors_24h: errors24h };
   }, { summary: 'Everything the dashboard needs in one call' });
 
   // ---------- games ----------
@@ -153,7 +153,7 @@ export function register(r, app, ctx) {
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
   r.post('/api/v1/games', (c) => {
-    const title = typeof c.body.title === 'string' ? c.body.title.trim() : '';
+    const title = givenTitle(c.body.title);
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
     const coverUrl = coverField(c.body);
@@ -241,7 +241,10 @@ export function register(r, app, ctx) {
     const repair = transferRepairs(db,id)[0];
     if (!repair) {
       if (c.body?.repair || dry(c)) throw new HttpError(409,'Refresh Recent fixes before continuing.');
-      return undoChange(db,id,{settings:settings.all()});
+      // (the estimates the fix took along come back with it; any other left out of step follow)
+      const undone = undoChange(db,id,{settings:settings.all()});
+      ctx.assumeInStep();
+      return undone;
     }
     if (repair.blocked) throw new HttpError(409,'Later changes affect this transfer. Compare restore points first.');
     const total = db.prepare('SELECT COALESCE(SUM(playtime_min),0) m FROM entries WHERE excluded=0').get().m;
@@ -282,15 +285,18 @@ export function register(r, app, ctx) {
       db.prepare('SELECT * FROM games WHERE id = ?').get(id), entries,
       db.prepare('SELECT igdb_id, locked FROM game_meta WHERE game_id = ?').get(id),
     ]));
-    // Bound memory on the embedded bridge, which materializes iterators.
-    const sessions = db.prepare('SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250');
+    // Bound memory on the embedded bridge, which materializes iterators. (Joined in SQLite: an object
+    // for every session of a game played for years took longer than the rest of its page.)
+    const columns = db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((x) => `"${x.name}"`).join(', ');
+    const sessions = db.prepare(`SELECT COUNT(*) n, MAX(id) last, json_group_array(json_array(${columns})) rows FROM (
+      SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250)`);
     for (const entry of entries) {
       let cursor = Number.MIN_SAFE_INTEGER;
       for (;;) {
-        const rows = sessions.all(entry.id, cursor);
-        if (rows.length) hash.update(JSON.stringify(rows));
-        if (rows.length < 250) break;
-        cursor = rows.at(-1).id;
+        const part = sessions.get(entry.id, cursor);
+        if (part.n) hash.update(part.rows);
+        if (part.n < 250) break;
+        cursor = part.last;
       }
     }
     return hash.digest('hex');
@@ -341,7 +347,7 @@ export function register(r, app, ctx) {
     const b = c.body;
     const sets = []; const args = [];
     if ('title' in b) {
-      const t = typeof b.title === 'string' && b.title.trim() ? cleanTitle(b.title) : '';
+      const t = givenTitle(b.title) && cleanTitle(b.title);
       if (!t) throw new HttpError(400, 'title must be a non-empty string');
       tooLong(t);
       sets.push('title = ?', 'norm_title = ?'); args.push(t, normalizeTitle(t));
@@ -384,6 +390,12 @@ export function register(r, app, ctx) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
+      // when you gave the rating (an imported one has no day of its own): what a forecast is graded against
+      if ('rating' in b) {
+        const rating = db.prepare('SELECT rating FROM games WHERE id = ?').get(id).rating;
+        if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
+        else if (rating !== cur.rating) db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+      }
       // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
       // (a replay of a game last played long ago is not asked about the moment you start it)
       if (b.status === 'playing' && cur.status !== 'playing') markPlayingNow(db, id, now);
@@ -496,6 +508,57 @@ export function register(r, app, ctx) {
       return { ok: true, count, skipped: skips.length, stale: want.size - count };
     });
   }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / On hold for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
+
+  // ---------- several games at once (Library › Select) ----------
+  const BULK_MAX = 1000;
+  r.post('/api/v1/games/bulk', (c) => {
+    const picked = new Map();
+    for (const g of arr(c.body.games, 'games')) picked.set(recordId(g && typeof g === 'object' ? g.id : g), g?.created_at);
+    if (!picked.size) throw new HttpError(400, 'games must name at least one game');
+    if (picked.size > BULK_MAX) throw new HttpError(400, `Change up to ${BULK_MAX.toLocaleString('en-US')} games at a time.`);
+    const b = c.body.set && typeof c.body.set === 'object' && !Array.isArray(c.body.set) ? c.body.set : {};
+    const keys = Object.keys(b);
+    if (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0])) throw new HttpError(400, 'set must hold one of status, rating, favorite or hidden');
+    const [field] = keys;
+    let value;
+    if (field === 'status') {
+      if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
+      value = b.status;
+    } else if (field === 'rating') {
+      const typed = typeof b.rating === 'string' ? b.rating.trim() : b.rating;
+      // (blank clears it, as for one game; true or a list is no number)
+      value = typed == null || typed === '' ? null : typeof typed === 'object' || typeof typed === 'boolean' ? NaN : Number(typed);
+      if (value !== null && !(value >= 0 && value <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10, or null');
+    } else value = flag(b[field]);
+    // gone since they were picked (merged, deleted, or the id is another game's now): left alone
+    const rows = db.prepare(`SELECT id, created_at, ${field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
+      .filter((g) => picked.get(g.id) === undefined || picked.get(g.id) === g.created_at);
+    if (!rows.length) throw new HttpError(409, 'These games changed or were removed. Pick them again.');
+    // a game with play is never a wish (as PATCH /games/{id}): it is left as it is, the rest go on
+    const played = value === 'wishlist' ? rows.filter((g) => hasPlay(db, g.id)) : [];
+    const skip = new Set(played.map((g) => g.id));
+    const ids = rows.filter((g) => g.v !== value && !skip.has(g.id)).map((g) => g.id);
+    const n = `${ids.length} game${ids.length === 1 ? '' : 's'}`;
+    const label = field === 'status' ? `Set the status of ${n}` : field === 'rating' ? (value == null ? `Cleared the rating of ${n}` : `Rated ${n}`)
+      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites` : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
+    const rest = { count: ids.length, unchanged: rows.length - ids.length - played.length, played: played.length, gone: picked.size - rows.length };
+    if (!ids.length) return { ok: true, ...rest, change: null };
+    return fix(c, { kind: 'bulk_games', label, scope: { games: ids } }, () => {
+      const now = Date.now();
+      const set = db.prepare(`UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
+      for (const id of ids) {
+        set.run(value, now, id);
+        if (field !== 'status') continue;
+        if (value === 'playing') markPlayingNow(db, id, now);
+        else stampStatusDate(db, id, value, { now });
+      }
+      return { ok: true, ...rest };
+    });
+  }, {
+    summary: `Set the status, rating, favorite or hidden of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
+    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } }', query: FIX_Q,
+    returns: `{ ok, count (changed), unchanged, played (not made a wish: they have play), gone }.${FIX_RET} change is null when nothing changed.`,
+  });
 
   r.delete('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);

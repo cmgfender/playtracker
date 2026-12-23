@@ -12,6 +12,15 @@ export default {
       ['Shepard', 'One commander, three games, your choices throughout', ['Mass Effect', 'Mass Effect 2', 'Mass Effect 3']],
     ],
   },
+  look: ['#9f1d23', '#5aa7d8'],
+  map: {
+    kind: 'rail', title: 'One Shepard, three games',
+    note: 'Your save carries your choices from each game to the next.',
+    rows: [
+      ["Shepard's war", 'The Milky Way', [['Mass Effect', '2183'], ['Mass Effect 2', '2185'], ['Mass Effect 3', '2186']]],
+      ['A new galaxy', '600 years on, a new crew', [['Mass Effect: Andromeda', '2819']]],
+    ],
+  },
   entries: [
     [2007, 'Mass Effect'],
     [2010, 'Mass Effect 2'],

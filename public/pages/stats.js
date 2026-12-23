@@ -86,7 +86,7 @@ export async function stats(view, stale) {
     const pending = lt.games ? null : await checkFirstImport();
     if (stale()) return;
     const played = lt.games_played || 0;
-    const why = lt.excluded_minutes ? 'Your recorded hours are excluded from totals. Review the copies in Librarian before adding more.'
+    const why = lt.excluded_minutes ? 'Your recorded hours are excluded from totals. Review the copies in Library › Tidy up before adding more.'
       : played ? `You’ve played ${plural(played,'game')}. Your library remembers that even without hours. Add past playtime when you know it.`
       : lt.games ? 'Your games are saved. Add play when you’re ready.'
       : pending?.text || 'Connect an account to import the games and playtime your platform shares.';
@@ -99,7 +99,7 @@ export async function stats(view, stale) {
     return;
   }
   view.innerHTML = `
-    <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by ${BRAND.name}. From before tracking = play before ${BRAND.name} started, dated from first/last played, achievements and release dates. Undated hours count toward your lifetime total. You can add dates in Librarian.">${[`Lifetime ${fmtMin(lt.total_minutes,{precise:true})}`, `${fmtMin(lt.tracked_minutes,{precise:true})} tracked`, lt.estimated_minutes ? `${fmtMin(lt.estimated_minutes,{precise:true})} from before tracking` : '', lt.baseline_minutes ? `${fmtMin(lt.baseline_minutes,{precise:true})} undated` : ''].filter(Boolean).join(' · ')}</p></div>
+    <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by ${BRAND.name}. From before tracking = play before ${BRAND.name} started, dated from first/last played, achievements and release dates. Undated hours count toward your lifetime total. You can add dates in Library › Tidy up.">${[`Lifetime ${fmtMin(lt.total_minutes,{precise:true})}`, `${fmtMin(lt.tracked_minutes,{precise:true})} tracked`, lt.estimated_minutes ? `${fmtMin(lt.estimated_minutes,{precise:true})} from before tracking` : '', lt.baseline_minutes ? `${fmtMin(lt.baseline_minutes,{precise:true})} undated` : ''].filter(Boolean).join(' · ')}</p></div>
       <div class="row wrap st-links"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">
@@ -194,7 +194,7 @@ export async function stats(view, stale) {
     }
     const vals = s.weekday.map((m, d) => (weekdayMode === 'avg' ? m / Math.max(1, count[d]) : m));
     const max = Math.max(1, ...vals);
-    return order.map((d) => `<div class="row small" style="margin:7px 0" title="${WD[d]}: ${fmtMin(s.weekday[d])} over ${plural(count[d], dayName(d, 'long'))}"><span style="width:34px" class="muted">${WD[d]}</span><div class="grow" style="height:8px;border-radius:9px;background:var(--bg2);overflow:hidden"><i style="display:block;height:100%;width:${(vals[d] / max) * 100}%;background:var(--accent2);border-radius:9px"></i></div><span style="width:62px;text-align:right" class="nowrap">${fmtMin(Math.round(vals[d]), { short: weekdayMode === 'total' })}</span></div>`).join('');
+    return order.map((d) => `<div class="row small" style="margin:7px 0" title="${WD[d]}: ${fmtMin(s.weekday[d])} over ${plural(count[d], dayName(d, 'long'))}"><span style="width:2.25rem" class="muted">${WD[d]}</span><div class="grow" style="height:8px;border-radius:9px;background:var(--bg2);overflow:hidden"><i style="display:block;height:100%;width:${(vals[d] / max) * 100}%;background:var(--accent2);border-radius:9px"></i></div><span style="width:3.9rem;text-align:right" class="nowrap">${fmtMin(Math.round(vals[d]), { short: weekdayMode === 'total' })}</span></div>`).join('');
   }
   const loadHeat = async () => {
     const my = ++heatSeq;

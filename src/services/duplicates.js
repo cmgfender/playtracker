@@ -89,8 +89,8 @@ export function sameGame(a, b) {
 import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../util.js';
-import { memo } from './stats.js';
-import { familyOf } from './platforms.js';
+import { memo, unmarkedMemo } from './stats.js';
+import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
 const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|reloaded|hd)\b/;
@@ -100,7 +100,7 @@ const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|r
 const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'remaster') || '') +
   (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
 
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
@@ -282,23 +282,31 @@ function compute(db, threshold, limit, includeReviewed, cache) {
       if (score >= threshold) offer(a,g,score,true);
     }
   }
-  const consider = (a, b) => {
-    if (a.id === b.id) return;
-    if (matchScore(a.norm_title, b.norm_title) < threshold && a.base !== b.base) return;
+  // (which titles are alike is most of the work, and stands while no title or copy changes)
+  const alike = unmarkedMemo(db, `alike:${threshold}`, () => {
+    const out = [];
+    const consider = (a, b) => {
+      if (a.id !== b.id && (matchScore(a.norm_title, b.norm_title) >= threshold || a.base === b.base)) out.push([a.id, b.id]);
+    };
+    const sweep = (list) => {
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
+    };
+    sweep([...games].sort((a, b) => (a.norm_title < b.norm_title ? -1 : a.norm_title > b.norm_title ? 1 : 0)));
+    // second pass on reversed titles catches prefix differences ("the ...", "tom clancy's ...")
+    const rev = (t) => [...t].reverse().join('');
+    sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
+    return out;
+  });
+  const gameOf = new Map(games.map((g) => [g.id, g]));
+  for (const pair of alike) {
+    const [a, b] = pair.map((id) => gameOf.get(id));
     const score = sameGame(a,b);
     if (score >= threshold && canSuggestMerge(db,a,b)) offer(a,b,score);
-  };
-  const sweep = (list) => {
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
-  };
-  sweep([...games].sort((a, b) => (a.norm_title < b.norm_title ? -1 : a.norm_title > b.norm_title ? 1 : 0)));
-  // second pass on reversed titles catches prefix differences ("the ...", "tom clancy's ...")
-  const rev = (t) => [...t].reverse().join('');
-  sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
+  }
   suggestions.sort((x, y) => y.score - x.score);
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
-    SELECT e.id, e.game_id, e.account_id, e.platform, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
+    SELECT e.id, e.game_id, e.account_id, e.platform, ${CONSOLE_META}, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
       a.name account_name, g.created_at game_created, g.title game_title, g.cover_url
     FROM multi m JOIN entries e ON e.game_id = m.game_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE g.hidden=0 ORDER BY e.game_id, e.id`).all();
@@ -309,6 +317,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     e.titleKey = normalizeTitle(e.title);
     e.base = baseOf(e);
     e.release = releaseMark(e.base);
+    e.family = copyFamily(e.platform, e.meta); // (once a copy: every pair of a game's copies is compared)
     byEntry.set(e.id, e);
     byGame.get(e.game_id).push(e);
   }
@@ -342,7 +351,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
           && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * Math.max(a.playtime_min, b.playtime_min));
         let kind = null;
         // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
-        if (familyOf(a.platform) === familyOf(b.platform) && (imported(a) || imported(b))) kind = 'import';
+        if (a.family === b.family && (imported(a) || imported(b))) kind = 'import';
         else if (near) kind = 'mirrored';
         // A legacy group can contain a sequel, demo or unrelated release.
         // Strip platform names before interpreting the X in a title.

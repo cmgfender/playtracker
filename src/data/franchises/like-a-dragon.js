@@ -13,6 +13,16 @@ export default {
       ['Ichiban', 'Ichiban Kasuga and turn-based fights', ['Yakuza: Like a Dragon', 'Like a Dragon: Infinite Wealth']],
     ],
   },
+  look: ['#8f1730', '#d6a93f'],
+  map: {
+    kind: 'rail', title: "Kiryu's years",
+    note: 'In story order. Yakuza 0 is the usual first game; Like a Dragon starts afresh with a new hero.',
+    rows: [
+      ['Kazuma Kiryu', 'The Dragon of Dojima', [['Yakuza 0', '1988'], ['Yakuza', '2005'], ['Yakuza 2', '2006'], ['Yakuza 3', '2009'], ['Yakuza 4', '2010'], ['Yakuza 5', '2012'], ['Yakuza 6: The Song of Life', '2016'], ['Like a Dragon Gaiden: The Man Who Erased His Name', 'While Ichiban begins']]],
+      ['Ichiban Kasuga', 'Turn-based from here', [['Yakuza: Like a Dragon', '2019'], ['Like a Dragon: Infinite Wealth', 'Hawaii, 2023']]],
+      ['On the side', 'Same faces, other tales', [['Like a Dragon: Pirate Yakuza in Hawaii', 'Majima at sea'], ['Yakuza: Dead Souls', 'Zombies in Kamurocho'], ['Like a Dragon: Ishin!', 'Kyoto, the 1860s']]],
+    ],
+  },
   entries: [
     [2005, 'Yakuza'],
     [2006, 'Yakuza 2'],

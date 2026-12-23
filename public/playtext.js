@@ -80,19 +80,33 @@ const LIFE = [
   { re: /\bin my (twenties|thirties|forties)\b/, name: null, names: [] },
 ];
 
+// the consoles and home computers beyond the best-known ones: the first and the last year with new games
+const MORE = {
+  odyssey: [1972, 1975], channelf: [1976, 1983], astrocade: [1978, 1983], odyssey2: [1979, 1984], intellivision: [1979, 1990], gamewatch: [1980, 1991],
+  arcadia2001: [1982, 1984], colecovision: [1982, 1985], vectrex: [1982, 1984], atari5200: [1982, 1986], sg1000: [1983, 1987], atari7800: [1986, 1992], tg16: [1989, 1995],
+  lynx: [1989, 1995], neogeo: [1990, 2004], gamegear: [1991, 1998], cdi: [1991, 1999], segacd: [1992, 1996], supervision: [1992, 1996], pico: [1994, 1998],
+  cd32: [1993, 1995], '3do': [1993, 1996], jaguar: [1993, 1998], sega32x: [1994, 1996], pcfx: [1994, 1998], virtualboy: [1995, 1996], pippin: [1996, 1997],
+  gamecom: [1997, 2000], ngp: [1999, 2001], wonderswan: [1999, 2004], nuon: [2000, 2003], pokemonmini: [2001, 2002], ngage: [2003, 2006], gizmondo: [2005, 2006],
+  zeebo: [2009, 2011], ouya: [2013, 2015], stadia: [2019, 2023], evercade: [2020, null], playdate: [2022, null], appleii: [1977, 1993], trs80: [1977, 1991],
+  atari8bit: [1979, 1992], vic20: [1981, 1985], ti99: [1981, 1984], bbcmicro: [1981, 1994], pc88: [1981, 1991], zxspectrum: [1982, 1992], c64: [1982, 1994],
+  pc98: [1982, 2000], msx: [1983, 1995], amstradcpc: [1984, 1990], atarist: [1985, 1993], amiga: [1985, 1996], x68000: [1987, 1993], fmtowns: [1989, 1997],
+  quest: [2019, null],
+};
+const moreYears = (i) => Object.fromEntries(Object.entries(MORE).filter(([, y]) => y[i]).map(([k, y]) => [k, y[i]]));
 // consoles: launch years (a console that did not exist yet is never guessed) and IGDB's names
-export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025 };
+export const LAUNCH = { atari2600: 1977, nes: 1985, sms: 1986, gb: 1989, genesis: 1989, snes: 1991, ps1: 1995, saturn: 1995, n64: 1996, gbc: 1998, dreamcast: 1999, ps2: 2000, gba: 2001, gamecube: 2001, xbox_og: 2001, nds: 2004, psp: 2005, x360: 2005, ps3: 2006, wii: 2006, '3ds': 2011, vita: 2012, wiiu: 2012, ps4: 2013, xone: 2013, switch: 2017, ps5: 2020, xsx: 2020, switch2: 2025, ...moreYears(0) };
 // the last year a console had new games (a game can't have come out on it after): a remaster's
 // IGDB release (Banjo-Kazooie on Xbox 360, 2008) is not when it came out on the N64
-const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017 };
+const END = { atari2600: 1992, nes: 1995, sms: 1996, gb: 2003, genesis: 1998, snes: 1999, ps1: 2006, saturn: 2000, n64: 2002, gbc: 2003, dreamcast: 2002, ps2: 2013, gba: 2008, gamecube: 2007, xbox_og: 2008, nds: 2014, psp: 2014, x360: 2016, ps3: 2017, wii: 2013, '3ds': 2020, vita: 2019, wiiu: 2017, ...moreYears(1) };
 export { END as CONSOLE_END };
 /** The family a console's play is tracked in (an account syncs its family: Xbox, PlayStation, Switch, Steam). */
 const FAM = (k) => (/^(?:x360|xone|xsx|xbox|xbox_og)$/.test(k) ? 'xbox' : /^(?:ps[1-5]|psp|vita|psn)$/.test(k) ? 'psn' : /^(?:switch2?|nintendo)$/.test(k) ? 'nintendo' : /^(?:steam|pc)$/.test(k) ? 'steam' : k);
-/** Consoles that had games in a year, newest first (what you may have played it on then). */
-export const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => LAUNCH[b] - LAUNCH[a]);
-const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
+/** Consoles that had games in a year, the best-known ones first, then newest first (what you may have played it on then). */
+export const aliveIn = (y) => Object.keys(LAUNCH).filter((k) => LAUNCH[k] <= y && (!END[k] || END[k] >= y)).sort((a, b) => Object.hasOwn(MORE, a) - Object.hasOwn(MORE, b) || LAUNCH[b] - LAUNCH[a]);
+const IGDB = { xbox: 'xbox_og', pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', familycomputer: 'nes', supernintendoentertainmentsystem: 'snes', supernesclassicedition: 'snes', segamegadrivegenesis: 'genesis', nintendogamecube: 'gamecube', segamastersystemmarkiii: 'sms', segasaturn: 'saturn', superfamicom: 'snes', dreamcast: 'dreamcast', xboxseriesxs: 'xsx', playstationvita: 'vita', playstationportable: 'psp', nintendoswitch2: 'switch2', ios: 'mobile', android: 'mobile' };
 // names never taken for a console without "on" before them (they are common words, or too broad)
-const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows']);
+const BARE_NO = new Set(['switch', 'phone', 'mobile', 'arcade', 'other', 'unknown', 'elsewhere', 'computer', 'emulator', 'nintendo', 'mac', 'ds', 'gc', 'ns', 'pc', 'steam', 'xbox', 'playstation', 'ios', 'atari', 'windows',
+  'quest', 'quest2', 'quest3', 'odyssey', 'odyssey2', 'pico', 'lynx', 'jaguar', 'spectrum', 'supervision', 'astrocade', 'fairchild', 'gg', 'vb', 'cpc', 'gen', 'md', 'pce', 'scd', 'wsc', 'adam']);
 // a capitalised word after a console that is not part of its name ("on N64 In 1998")
 const NOT_NAME = /^(?:in|for|at|on|during|from|and|with|back|the|then|about|around|over|until|til|till|when|while|as|after|before|since|every|each|summer|spring|fall|autumn|winter|christmas|xmas|thanksgiving|halloween|easter|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|\d{1,3}h?|\d{4}|version|console|edition|copy|I)$/i;
 const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, (x) => (x.includes('windows') ? 'microsoftwindows' : '')).replace(/[^a-z0-9]+/g, '');

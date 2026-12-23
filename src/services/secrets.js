@@ -14,7 +14,7 @@ import { tx } from '../db.js';
 import { providers } from '../providers/index.js';
 
 /** Settings that are sign-ins (never sent to the browser either: settings.js public()). */
-export const SECRET_SETTINGS = ['igdb_client_secret', 'igdb_token', 'yamtrack_password', 'webhook_url', 'nintendo_sign_ins'];
+export const SECRET_SETTINGS = ['igdb_client_secret', 'igdb_token', 'yamtrack_password', 'webhook_url', 'webhook_token', 'nintendo_sign_ins', 'reporting'];
 /** What an account's state holds that signs in (PSN, Nintendo); the rest of it (ids, cursors, a persona) stays. */
 export const SECRET_STATE = ['access_token', 'refresh_token', 'id_token', 'session_token', 'npsso'];
 /** Config fields that sign in whatever the platform says (a platform this build does not know of). */
@@ -37,7 +37,15 @@ export const copyKey = 'icloud_sign_in_copy';
 export function missingSignIn({ platform, config = {}, state = {} }) {
   switch (platform) {
     case 'steam':
+    case 'retroachievements':
+    case 'guildwars2':
     case 'xbox': return !config.api_key;
+    case 'drop':
+    case 'gamescrobbler':
+    case 'romm': return !config.token;
+    case 'gamevault': return !config.password;
+    case 'questarr':
+    case 'gaseous': return !config.password;
     case 'psn': return !config.npsso && !state.access_token && !state.refresh_token;
     case 'nintendo': return !config.sign_in_link && !config.session_token && !state.session_token;
     default: return false;
@@ -52,7 +60,7 @@ function accountBinding(a, config, state) {
   // Remember which empty token fields were already present. A later
   // explicit clear changes the binding just like a new sign-in does.
   const placeholders = SECRET_STATE.filter(key => Object.hasOwn(state, key));
-  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, placeholders]);
+  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, ...(state.ulid ? [state.ulid] : []), ...(state.romm_user ? [state.romm_user] : []), ...(state.gamevault_user ? [state.gamevault_user] : []), ...(state.gw2_id ? [state.gw2_id] : []), ...(state.questarr_user ? [state.questarr_user] : []), ...(state.gamescrobbler_user ? [state.gamescrobbler_user] : []), ...(state.drop_user ? [state.drop_user] : []), ...(state.gaseous_user ? [state.gaseous_user] : []), placeholders]);
 }
 
 function destinations(db) {
@@ -61,6 +69,7 @@ function destinations(db) {
   return {
     yamtrack: digest([value('yamtrack_url'), value('yamtrack_username')]),
     igdb: digest(value('igdb_client_id')),
+    webhook: digest([value('webhook_kind'), value('webhook_chat')]),
   };
 }
 
@@ -165,6 +174,8 @@ function fillMissing(db, s) {
   for (const [k, v] of Object.entries(s.settings || {})) {
     if (!SECRET_SETTINGS.includes(k) || empty(v) || have.has(k)) continue;
     if (k === 'yamtrack_password' && s.destinations?.yamtrack !== destination.yamtrack) continue;
+    // (a token goes only with the address it was saved for)
+    if (k === 'webhook_token' && (s.destinations?.webhook !== destination.webhook || have.has('webhook_url'))) continue;
     if (k.startsWith('igdb_') && (s.destinations?.igdb !== destination.igdb || have.has('igdb_client_secret'))) continue;
     db.prepare('INSERT INTO settings(key, value) VALUES (?, ?)').run(k, JSON.stringify(v));
     n++;

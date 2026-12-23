@@ -222,6 +222,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
     if (app.sync?.running?.size || backups?.running) refuse('Wait for the current sync or backup to finish.');
     const checkSend = () => {
       if (app.yamtrack?.busy) refuse('Wait for the Yamtrack export to finish, then preview this backup again.');
+      if (app.reporting?.busy) refuse('Wait for your games to finish sending, then preview this backup again.');
     };
     checkSend();
     const name = c.params.name;
@@ -276,6 +277,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       // Never retire current work on preview, failed safety copy or rollback.
       libraryReplaced(db);
       app.sync?.libraryRestored?.();
+      app.reporting?.libraryRestored?.();
       return result;
     } finally { close(); }
   };

@@ -37,7 +37,7 @@ test('Librarian suggests absent classics, supports a launch-year win without mad
   assert.ok(before.length >= 290);
   const {systems,igdb} = await call('/librarian/classics');
   assert.equal(igdb,false);
-  assert.equal(systems.length,32);
+  assert.equal(systems.length,88);
   for (const {key,label,start} of systems) {
     assert.ok(label && Number.isInteger(start),key);
     const shelf = before.filter(g => g.platform === key);

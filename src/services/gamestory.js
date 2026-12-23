@@ -3,7 +3,7 @@
 // `parts` the page links and formats: text, { g, t } a game, { l, t } a link, { d, p } a date, { b } a figure.
 // Play dated from history before tracking is told by the month, with "around".
 
-import { memo, dayKey, playedGameIds } from './stats.js';
+import { libraryMemo, dayKey, playedGameIds } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
@@ -17,11 +17,11 @@ const when = (k, estimated) => (estimated ? ['around ', { d: k, p: 'month' }] : 
 const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 /** "the Halo series", "The Legend of Zelda series" (no "the The"). */
 const theSeries = (name) => (/^the\s/i.test(name) ? '' : 'the ');
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
 
 /** Every game's place: by lifetime minutes, by the minutes of each year, by the minutes on each platform. */
 function places(db, now) {
-  return memo(db, `gamestory:places:${dayKey(now)}`, () => {
+  return libraryMemo(db, `gamestory:places:${dayKey(now)}`, () => {
     const m = careerGames(db, { now });
     const played = [...m.games.values()].filter((g) => g.minutes > 0).sort((a, b) => b.minutes - a.minutes || a.id - b.id);
     const rank = new Map(played.map((g, i) => [g.id, i + 1]));

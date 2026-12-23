@@ -116,3 +116,13 @@ test('the export never shows the player id itself', (t) => {
   const from = library(t, { xuid: '2535400000000001', games: server });
   for (const format of ['json', 'csv']) assert.ok(![...exportChunks(from.db, format)].join('').includes('2535400000000001'));
 });
+
+test('a build the file lists twice, here only by its own title id, is one copy: the import does not fail', (t) => {
+  const to = library(t, { games: { z: ['Rare Replay', 44] } });
+  const row = (id, minutes) => ({ title: 'Minecraft', platform: 'xbox', account: 'Xbox', vestigo_title_id: id, playtime_minutes: minutes });
+  to.load([row('a', 500), row('b', 200), row('b', 230), row('a', 510)], 'csv');
+  const copies = () => to.held().filter(([id]) => id === 'copy').map(([, m]) => m).sort((x, y) => x - y);
+  assert.deepEqual(copies(), [230, 510]);
+  to.load([row('b', 230), row('a', 510), row('c', 40), row('c', 40)], 'csv');
+  assert.deepEqual(copies(), [40, 230, 510], 'again, with one more build');
+});

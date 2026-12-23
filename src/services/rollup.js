@@ -1,6 +1,6 @@
 import { statementRows } from '../util.js';
-import { spreadByDay, sessionInterval, dayKey } from './stats.js';
-import { inTx } from '../db.js';
+import { spreadByDay, sessionInterval, dayKey, dayCalendar } from './stats.js';
+import { inTx, untracked } from '../db.js';
 
 // Sessions are written in many places (sync, import, API, edits). Triggers put every
 // touched session id into rollup_queue; flushRollups() turns them into per-day and
@@ -28,11 +28,16 @@ function spreadByHour(s) {
   return [...out.entries()].map(([k, m]) => { const [day, h] = k.split('|'); return [day, Number(h), m]; });
 }
 
+const MANY = 1000;
+const REBUILD = 10_000;
 export function flushRollups(db, { batch = 5000 } = {}) {
   const pending = db.prepare('SELECT 1 FROM rollup_queue LIMIT 1').get() || db.prepare('SELECT 1 FROM rollup_entry_queue LIMIT 1').get();
   if (!pending) return 0;
-  const take = db.prepare('SELECT session_id FROM rollup_queue LIMIT ?');
-  const get = db.prepare('SELECT s.id, s.entry_id, s.kind, s.source, s.basis, s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.created_at, e.game_id, e.platform, e.excluded FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.id = ?');
+  // most of the library at once (a library brought from another device): as a rebuild
+  const waiting = db.prepare('SELECT COUNT(*) n FROM rollup_queue').get().n;
+  if (waiting >= REBUILD && waiting * 2 > db.prepare('SELECT COUNT(*) n FROM sessions').get().n) { rebuildRollups(db); return waiting; }
+  const take = db.prepare(`SELECT q.session_id id, s.entry_id, s.kind, s.source, s.basis, s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.created_at, e.game_id, e.platform, e.excluded
+    FROM (SELECT session_id FROM rollup_queue ORDER BY session_id LIMIT ?) q LEFT JOIN sessions s ON s.id = q.session_id LEFT JOIN entries e ON e.id = s.entry_id`);
   const delD = db.prepare('DELETE FROM play_days WHERE session_id = ?');
   const delH = db.prepare('DELETE FROM play_hours WHERE session_id = ?');
   const insD = db.prepare('INSERT INTO play_days(session_id, entry_id, game_id, platform, excluded, estimated, basis, day, minutes, ends) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -40,20 +45,21 @@ export function flushRollups(db, { batch = 5000 } = {}) {
   const deq = db.prepare('DELETE FROM rollup_queue WHERE session_id = ?');
   const qEntry = db.prepare('INSERT OR IGNORE INTO rollup_entry_queue(entry_id) VALUES (?)');
   const nested = inTx(db);
+  const calendar = dayCalendar();
   let total = 0;
   for (;;) {
-    const ids = take.all(batch).map((r) => r.session_id);
-    if (!ids.length) break;
+    const sessions = take.all(batch);
+    if (!sessions.length) break;
     if (!nested) db.exec('BEGIN IMMEDIATE');
-    try {
-      for (const id of ids) {
+    const write = () => {
+      for (const s of sessions) {
+        const { id } = s;
         delD.run(id); delH.run(id);
-        const s = get.get(id);
-        if (s) {
+        if (s.entry_id != null) { // (else the session is gone, and its days with it)
           qEntry.run(s.entry_id);
           if ((s.kind === 'play' || s.kind === 'estimate') && s.minutes > 0) {
             const est = s.kind === 'estimate' ? 1 : 0;
-            const days = spreadByDay(s);
+            const days = spreadByDay(s, undefined, undefined, calendar);
             const b = basisOf(s);
             days.forEach(([day, m], i) => insD.run(id, s.entry_id, s.game_id, s.platform, s.excluded, est, b, day, m, (!est && i === days.length - 1) ? 1 : 0));
             for (const [day, h, m] of spreadByHour(s)) insH.run(id, s.entry_id, s.game_id, s.platform, s.excluded, est, day, h, m);
@@ -61,12 +67,16 @@ export function flushRollups(db, { batch = 5000 } = {}) {
         }
         deq.run(id);
       }
+    };
+    try {
+      // (a first sync or a big import: the days of years at once)
+      if (sessions.length >= MANY) untracked(db, write); else write();
       if (!nested) db.exec('COMMIT');
     } catch (err) {
       if (!nested) db.exec('ROLLBACK');
       throw err;
     }
-    total += ids.length;
+    total += sessions.length;
   }
   // last_session_at per entry (indexed max)
   db.prepare(`UPDATE entries SET last_session_at = (SELECT MAX(sort_time) FROM sessions s WHERE s.entry_id = entries.id AND s.kind = 'play')
@@ -87,23 +97,27 @@ export function rebuildRollups(db) {
   const all = db.prepare(`SELECT s.id, s.kind, s.source, s.basis, s.entry_id, s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.created_at, e.game_id, e.platform, e.excluded
     FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind IN ('play', 'estimate') AND s.minutes > 0`);
   let n = 0;
-  db.exec('BEGIN IMMEDIATE');
+  const calendar = dayCalendar();
+  const nested = inTx(db);
+  if (!nested) db.exec('BEGIN IMMEDIATE');
   try {
     for (const i of idx) db.exec(`DROP INDEX ${i.name}`);
-    db.exec('DELETE FROM play_days; DELETE FROM play_hours; DELETE FROM rollup_queue; DELETE FROM rollup_entry_queue;');
-    for (const s of statementRows(all)) {
-      const est = s.kind === 'estimate' ? 1 : 0;
-      const days = spreadByDay(s);
-      const b = basisOf(s);
-      days.forEach(([day, m], k) => insD.run(s.id, s.entry_id, s.game_id, s.platform, s.excluded, est, b, day, m, (!est && k === days.length - 1) ? 1 : 0));
-      for (const [day, h, m] of spreadByHour(s)) insH.run(s.id, s.entry_id, s.game_id, s.platform, s.excluded, est, day, h, m);
-      n++;
-    }
+    untracked(db, () => {
+      db.exec('DELETE FROM play_days; DELETE FROM play_hours; DELETE FROM rollup_queue; DELETE FROM rollup_entry_queue;');
+      for (const s of statementRows(all)) {
+        const est = s.kind === 'estimate' ? 1 : 0;
+        const days = spreadByDay(s, undefined, undefined, calendar);
+        const b = basisOf(s);
+        days.forEach(([day, m], k) => insD.run(s.id, s.entry_id, s.game_id, s.platform, s.excluded, est, b, day, m, (!est && k === days.length - 1) ? 1 : 0));
+        for (const [day, h, m] of spreadByHour(s)) insH.run(s.id, s.entry_id, s.game_id, s.platform, s.excluded, est, day, h, m);
+        n++;
+      }
+    });
     for (const i of idx) db.exec(i.sql);
     db.exec("UPDATE entries SET last_session_at = (SELECT MAX(sort_time) FROM sessions s WHERE s.entry_id = entries.id AND s.kind = 'play')");
-    db.exec('COMMIT');
+    if (!nested) db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    if (!nested) db.exec('ROLLBACK');
     throw err;
   }
   return n;

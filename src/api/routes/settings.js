@@ -3,11 +3,13 @@ import crypto from 'node:crypto';
 import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
+import { destination, sendTest } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
 import { HttpError, routeId, background } from '../../util.js';
+import { CALENDARS, SHEETS } from '../../auth.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -26,10 +28,14 @@ export function register(r, app, ctx) {
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
     // address or user drops it unless a password comes with the change, so it is never sent elsewhere.
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('yamtrack_password' in v.values)) v.values.yamtrack_password = '';
+    // and so does a notification token: another service, address or chat drops it unless it comes along
+    if (['webhook_kind', 'webhook_url', 'webhook_chat'].some((k) => k in v.values && v.values[k] !== prev[k]) && !('webhook_token' in v.values)) v.values.webhook_token = '';
     settings.set(v.values);
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
     if (['igdb_client_id', 'igdb_client_secret', 'igdb_enabled'].some((k) => k in v.values && v.values[k] !== prev[k])) { settings.set({ igdb_token: null }); app.igdb?.kick?.(); }
+    // one more place to look: the games nothing was found for are looked up again
+    if (v.values.igdb_wikidata && !prev.igdb_wikidata) { app.igdb?.forgetMisses?.(); app.igdb?.kick?.(); }
     // another Yamtrack server or user holds none of what was sent: the next send carries every game
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
     // turned on: the first send starts now (GET /yamtrack/status follows it)
@@ -47,16 +53,28 @@ export function register(r, app, ctx) {
     const s = settings.public();
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
+  r.post('/api/v1/notifications/test', async (c) => {
+    const v = validateSettings(Object.fromEntries(Object.entries(c.body || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
+    const saved = settings.all();
+    const s = { ...saved, ...v.values };
+    // (the saved token goes only where it was saved for)
+    if (!v.values.webhook_token && ['webhook_kind', 'webhook_url', 'webhook_chat'].some((k) => s[k] !== saved[k])) s.webhook_token = '';
+    const to = destination(s);
+    if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
+    try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
+    return { ok: true };
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
-    returns: '{ enabled, games, minutes (what the library calls for), no_typical (games IGDB has no typical time for), counted_games, counted_minutes (in your totals now), '
-      + 'by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. Each is IGDB\'s typical time for the game x the share of its achievements you unlocked, '
-      + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>, meta.assumed says how it was worked out) and history of basis "assumed".',
+    returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
+      + 'by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. Each is worked out from the sittings its unlock times fall into, how long they ran, over how many days and how rare the unlocks are, weighed with IGDB\'s typical time for the game x the share of its achievements you unlocked where IGDB knows one, '
+      + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>; meta.assumed says how it was worked out: { minutes, low, high (the range they likely fall in), unlocked, total, sittings, unlock_days, typical, typical_minutes (null without an IGDB time), share, floor, capped, genre (the factor IGDB\'s genres gave, when not 1), own (the scale the library\'s own games gave, when not 1), before (an Xbox 360 game Xbox reports time for: the guess covers only its unlocks before this time, its years on the 360) }) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read, created_at, last_used_at }]' });
-  r.post('/api/v1/tokens', (c) => auth.createToken(c.body.name, c.body.scope || 'full'), {
-    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard)', body: '{ name, scope?: full|read }', returns: '{ id, token, scope }',
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|calendar|calendar-releases, created_at, last_used_at }]' });
+  r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : Object.hasOwn(SHEETS, c.body.scope ?? '') ? auth.createSheetLink(c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
+    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come. scope sheet-games, sheet-plays: a private link to your games, or your play by day, as CSV for a spreadsheet', body: '{ name, scope?: full|read|calendar|calendar-releases|sheet-games|sheet-plays }', returns: '{ id, token, scope, path? (calendar and spreadsheet links) }',
   });
 
   // ---------- pairing a TV ----------

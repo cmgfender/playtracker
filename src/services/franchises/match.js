@@ -63,13 +63,30 @@ function matchKey(key, g, igdbKey) {
   return d < 0 && named ? { hit: best, how: 'title' } : null;
 }
 
+const HUB_BY_ID = new Map();
+for (const f of WITH_HUBS) for (const hub of f.hubs) for (const id of hub.idset) if (!HUB_BY_ID.has(id)) HUB_BY_ID.set(id, { f, hub });
+const known = new Map();
+const KNOWN_MAX = 20000;
+
 /**
  * What a game is in the curated franchises: { f, e, how: title|version|test|bonus } or
  * { f, hub, how: 'hub' }, or null. `g`: { title, igdb_name, release_year, ids: ['steam:1938090', …] }.
  */
 export function entryOf(g) {
   const ids = g.ids || [];
-  for (const f of WITH_HUBS) for (const hub of f.hubs) if (ids.some((id) => hub.idset.has(id))) return { f, hub, how: 'hub' };
+  for (const id of ids) { const h = HUB_BY_ID.get(id); if (h) return { ...h, how: 'hub' }; }
+  // the rest hangs on the title, IGDB's name and two years only, and a library asks it again after
+  // every sync: each is worked out once
+  const year = new Date().getFullYear();
+  const key = `${year}|${g.release_year ?? ''}|${g.played_from ?? (g.first_day ? g.first_day.slice(0, 4) : '')}|${g.igdb_name || ''}|${g.title}`;
+  if (known.has(key)) return known.get(key);
+  const hit = byTitle(g);
+  if (known.size >= KNOWN_MAX) known.clear();
+  known.set(key, hit);
+  return hit;
+}
+
+function byTitle(g) {
   const igdbKey = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
   const as = (m, how) => m && { f: m.hit.f, e: m.hit.e, how: how || m.how };
   const title = yearless(g.title);

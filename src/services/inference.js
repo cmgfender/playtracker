@@ -27,15 +27,22 @@
 
 import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease } from '../db.js';
-import { HttpError } from '../util.js';
+import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
-import { spreadByDay } from './stats.js';
+import { spreadByDay, dayCalendar } from './stats.js';
 
-export const INFER_VERSION = 9; // 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
 const LONE_UNLOCKS = 3;
 const LONE_GAP = 365 * 86_400_000;
 const LONE_SITTING = 60; // minutes given to that sitting (a quarter of the hours at most)
+// the most a first unlock leaves room for as the start of play: 8 hours, and 4 more for each day to the end
+const HINT_BASE = 480;
+const HINT_PER_DAY = 240;
+// what a day with an unlock draws of a game's hours, and the most all of them draw together
+const ANCHOR_DAY = 240;
+const ANCHOR_SHARE = 0.9;
+const HINT_UNLOCKS = 5; // this many unlocks in those days do show a run of long days
 const DAY = 86_400_000;
 const MIN = 60_000;
 // A platform time before this is a placeholder, not a date: Steam reports a last played time of
@@ -131,7 +138,7 @@ export function allocate(minutes, weights, { cap = 600, minDay = 15, floors = nu
   return alloc;
 }
 
-function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd = Infinity, caps = null } = {}) {
+function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd = Infinity, caps = null, nextDay = nextLocalDay } = {}) {
   // merge consecutive active days (similar volume) into chunks to keep row counts small.
   // A chunk's minutes are later spread evenly over its time (charts, shared day load), so only
   // whole 24-hour days merge (not a DST day, not the first/last day cut at the hard start/end),
@@ -141,7 +148,7 @@ function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd
   let next = dayStart;
   for (let i = 0; i < alloc.length; i++) {
     const start = next;
-    next = nextLocalDay(start);
+    next = nextDay(start);
     const m = alloc[i];
     if (m <= 0) { cur = null; continue; }
     const whole = next - start === DAY && start >= hardStart && next - 1 <= hardEnd;
@@ -214,7 +221,7 @@ export function looksCoarse(m) {
     && m.end - m.start >= 27 * DAY;
 }
 
-export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, shape = SHAPE, style = null } = {}) {
+export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
   // placeholders (Steam's 1970 last played) are no evidence at all
   // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
   const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
@@ -242,7 +249,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     let next = d0;
     return Array.from({ length: n }, () => {
       const day = next;
-      next = nextLocalDay(day);
+      next = nextDay(day);
       const time = (Math.min(next, hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
       return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
     });
@@ -311,7 +318,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     const caps = capsFor(d0, n, hardEnd);
     const alloc = allocate(r, weights, { cap: caps, minDay, floors: anchorFloors(d0, n, wEnd) });
     const placed = alloc.reduce((a, x) => a + x, 0);
-    result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps }).map((c) => ({ ...c, confidence: 'medium', why: 'recent' })));
+    result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps, nextDay }).map((c) => ({ ...c, confidence: 'medium', why: 'recent' })));
     remaining -= placed;
     conf.push('medium');
     result.reasons.push(`${Math.round(placed)} min placed in the last ${e.recent.days || 14} days (platform's recent-play counter)`);
@@ -367,6 +374,13 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     // a stale last played date is still a day it was played: the history runs from it (or an
     // earlier hint) to the last unlock, never packed into the days of the unlocks alone
     if (stale && hardStart == null) start = Math.min(start ?? Infinity, lastPlayed);
+    // ... and unless the days from it to the end cannot hold the hours at a pace anyone keeps up
+    // (8 hours and 4 more for each day: of 685 games with real hours and unlocks, 2% went faster),
+    // and too few unlocks show that it was such a run. Play began before that unlock then, and how
+    // long before is not known: as a start, one unlock the day before last played packed 17 hours
+    // of a game into those two days.
+    if (hardStart == null && start != null && end != null && anchors.length < HINT_UNLOCKS
+      && remaining > HINT_BASE + HINT_PER_DAY * Math.max(0, (end - start) / DAY)) start = null;
     const knownStart = start != null;
     const knownEnd = end != null;
     const burstDays = Math.max(1, Math.ceil(remaining / pacePerDay), e.playCount ? Math.ceil(e.playCount * shape.countTau) : 0);
@@ -420,6 +434,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         const tau = Math.max(1, Math.min(burstDays * shape.tauMult, len));
         const tauEnd = Math.max(2, tau / 3);
         const anchorIdx = anchors.filter((a) => a >= dStart && a <= end).map((a) => daysBetween(dStart, a));
+        const anchorDays = [...new Set(anchorIdx)];
         const span = Math.max(1, endIdx - off);
         const raw = Array.from({ length: len }, (_, i) => {
           if (coarse) return 1;
@@ -438,13 +453,18 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
           const pSum = p.reduce((a, x) => a + x, 0) || 1;
           base = raw.map((x, i) => ((1 - lambda) * (x / rawSum) + lambda * (p[i] / pSum)) * len);
         }
-        return base.map((b, i) => {
-          let w = b;
-          // (an unlock's weight spills onto its neighbours, but not onto days added for overflow:
-          // those take only what the unlock days could not hold)
-          for (const a of anchorIdx) if (i >= off || a === i) w += 1.5 * Math.exp(-((a - i) ** 2) / 4.5);
-          return w;
-        });
+        if (!anchorIdx.length) return base;
+        // Play is on the days of the unlocks: of 147 hours tracked to the minute in games with
+        // achievements, 78% were on a day with an unlock and 96% within a day of one. Each unlock
+        // day draws up to ANCHOR_DAY minutes of the game to itself and its neighbours (a tenth of
+        // it to each); what the unlock days cannot explain keeps the curve above.
+        // (an unlock's weight spills onto its neighbours, but not onto days added for overflow:
+        // those take only what the unlock days could not hold)
+        const near = base.map((_, i) => anchorDays.reduce((a, d) => a + (i >= off || d === i ? Math.exp(-((d - i) ** 2) * 2) : 0), 0));
+        const share = Math.min(ANCHOR_SHARE, (ANCHOR_DAY * anchorDays.length) / remaining);
+        const baseSum = base.reduce((a, x) => a + x, 0) || 1;
+        const nearSum = near.reduce((a, x) => a + x, 0) || 1;
+        return base.map((x, i) => ((1 - share) * (x / baseSum) + share * (near[i] / nearSum)) * len);
       };
       let caps = capsFor(d0, n, hardEnd);
       let alloc = allocate(remaining, build(d0, n), { cap: caps, minDay, floors: anchorFloors(d0, n, end) });
@@ -462,7 +482,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         d0 = nd0; n = nn; alloc = a2;
         placed = alloc.reduce((a, x) => a + x, 0);
       }
-      result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps }).map((c) => ({ ...c, why: 'history' })));
+      result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps, nextDay }).map((c) => ({ ...c, why: 'history' })));
       if (remaining - placed > 0.5) result.undated += Math.round(remaining - placed);
       let c;
       const inWindow = anchors.filter((a) => a <= end).length; // unlocks after the end date nothing here
@@ -633,21 +653,21 @@ export function evidenceFor(entry, account, trackingStart) {
  * its stored evidence. Safe to call repeatedly (e.g. after enrichment adds anchors).
  */
 export function reinferEntry(db, entryId, { account = null, load = null, settings = null, style } = {}) {
-  const entry = db.prepare('SELECT * FROM entries WHERE id = ?').get(entryId);
+  const entry = prepared(db, 'SELECT * FROM entries WHERE id = ?').get(entryId);
   if (!entry) return null;
   const h = JSON.parse(entry.hist || '{}');
   // "looks right" keeps the confirmed estimate exactly: its rows are saved with the answer the
   // first time it is re-dated, and put back as they are while they still add up to the history
   const manual = h.manual;
   if (manual?.confirmed && !manual.chunks) {
-    const rows = db.prepare("SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
+    const rows = prepared(db, "SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
     if (rows.some((r) => r.kind === 'estimate') && rows.reduce((a, r) => a + r.minutes, 0) === entry.baseline_min) {
       manual.chunks = rows.filter((r) => r.kind === 'estimate').map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
       manual.undated = rows.filter((r) => r.kind === 'baseline').reduce((a, r) => a + r.minutes, 0);
     }
   }
-  db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
-  const acc = account || (entry.account_id ? db.prepare('SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
+  prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
+  const acc = account || (entry.account_id ? prepared(db, 'SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
   // Keep the original file intact for review. Only bound automatic estimates
@@ -678,22 +698,20 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
+  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
   shared?.add(res.chunks);
   const now = Date.now();
   // hours assumed for a game its platform reports no time for (services/assumed.js): the dates may
   // be good, the hours are a guess, and every chart says so
   const assumed = entry.account_id == null && String(entry.ext_id).startsWith('assumed:');
-  const ins = db.prepare(`INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
+  const ins = prepared(db, `INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
     VALUES (?, 'inferred', ?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const c of res.chunks) ins.run(entryId, 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
   if (res.undated > 0) ins.run(entryId, 'baseline', res.undated, null, ev.trackingStart, null, 'Undated history', null, now);
   h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated, estimated: res.chunks.reduce((a, c) => a + c.minutes, 0), at: now };
-  db.prepare('UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
+  prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
 }
-
-const dayKeyOf = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /**
  * Shared per-day load across ALL games, so estimates from many games never pile up on the
@@ -705,12 +723,15 @@ export function createDayLoad(db, batchIds, { dailyCap = 720 } = {}) {
   const rows = db.prepare(`SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0
     AND NOT (estimated = 1 AND entry_id IN (SELECT value FROM json_each(?))) GROUP BY day`).all(JSON.stringify([...batchIds]));
   for (const r of rows) map.set(r.day, r.m);
+  // (asked for the same days again for every game)
+  const calendar = dayCalendar();
   return {
-    room: (t) => Math.max(0, dailyCap - (map.get(dayKeyOf(t)) || 0)),
+    nextDay: calendar.next,
+    room: (t) => Math.max(0, dailyCap - (map.get(calendar.name(t)) || 0)),
     add: (chunks) => {
       // spread exactly as the chart rollups will spread the estimate rows
       for (const c of chunks) {
-        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end })) map.set(k, (map.get(k) || 0) + m);
+        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end }, undefined, undefined, calendar)) map.set(k, (map.get(k) || 0) + m);
       }
     },
   };
@@ -781,7 +802,7 @@ export function reinferPending(db, { limit = 100000, log, settings = null } = {}
 
 /** Merge new evidence into an entry's hist JSON (without re-inferring). */
 export function mergeEvidence(db, entryId, patch) {
-  const row = db.prepare('SELECT hist FROM entries WHERE id = ?').get(entryId);
+  const row = prepared(db, 'SELECT hist FROM entries WHERE id = ?').get(entryId);
   if (!row) return;
   const h = JSON.parse(row.hist || '{}');
   for (const [k, v] of Object.entries(patch)) {
@@ -790,5 +811,5 @@ export function mergeEvidence(db, entryId, patch) {
     if (k === 'anchors') h.anchors = [...new Set([...(h.anchors || []), ...v])].sort((a, b) => a - b).slice(-500);
     else h[k] = v;
   }
-  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), entryId);
+  prepared(db, 'UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), entryId);
 }

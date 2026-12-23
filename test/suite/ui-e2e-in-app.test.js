@@ -20,8 +20,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, mode = 'server') {
-  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
+async function inApp(path, mode = 'server', opts = {}) {
+  const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light', ...opts });
   await h.page.addInitScript((m) => {
     window.__mode = m;
     window.__msgs = [];
@@ -251,6 +251,16 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.ok(twin.bottom <= 430 && twin.top >= 0, 'header action on screen');
       await h.page.evaluate(() => document.activeElement.blur());
       assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.overlay .modal .mh-go')).display), 'none', 'gone when not typing');
+      // one real press (down, then up) reaches the sheet's action: the field keeps the focus until the click
+      await h.page.evaluate(() => { const go = document.querySelector('.overlay .modal .mf .btn.primary'); go.disabled = false; go.addEventListener('click', (e) => { e.stopImmediatePropagation(); e.preventDefault(); window.pressed = true; }, true); });
+      await h.page.locator('.overlay .modal textarea, .overlay .modal input[type=text], .overlay .modal input:not([type])').first().focus();
+      await waitUntil(() => h.page.locator('.overlay .modal .mh-go').isEnabled(), { message: 'the top button follows' });
+      const top = await h.page.locator('.overlay .modal .mh-go').boundingBox();
+      await h.page.mouse.move(top.x + top.width / 2, top.y + top.height / 2);
+      await h.page.mouse.down();
+      await h.page.waitForTimeout(50);
+      await h.page.mouse.up();
+      assert.equal(await h.page.evaluate(() => window.pressed), true, 'pressed once, done once');
     } finally { await h.close(); }
   });
 
@@ -329,6 +339,24 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       assert.doesNotMatch(t, /TZ is not set|heap|Node /);
     } finally { await close(); }
   });
+
+  for (const [name, userAgent] of [
+    ['an iPad that says it is one', 'Mozilla/5.0 (iPad; CPU OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'],
+    ['an iPad that calls itself a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'],
+  ]) {
+    test(`${name}: the app's pages say "this iPad"`, async () => {
+      const { page, close } = await inApp('/more', 'device', { userAgent });
+      try {
+        for (const path of ['/more', '/system', '/settings', '/settings?s=ios-app']) {
+          await page.goto(`${S.origin}${path}`);
+          await waitView(page);
+          const t = await page.evaluate(() => document.querySelector('#view').textContent);
+          assert.match(t, /iPad/, path);
+          assert.doesNotMatch(t, /(this|your) iPhone|iPhone app/, path); // (a service's own notes may name the iPhone)
+        }
+      } finally { await close(); }
+    });
+  }
 
   test('a sheet keeps its text inside the side safe areas', async () => {
     const { page, close } = await inApp('/accounts?add=1');
@@ -425,7 +453,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await ssx.locator('[data-hours]').fill('7.5');
     await tab('/stats');
     await page.getByRole('heading', { level:1, name:'Activity', exact:true }).waitFor();
-    await tab('/librarian');
+    await tab('/library');
     await ssx.waitFor();
     assert.equal(await page.locator('#mem-system').inputValue(), 'ps2');
     assert.equal(await page.locator('#mem-era').inputValue(), '2000');

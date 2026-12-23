@@ -1,24 +1,26 @@
 import { playedOn } from './playedon.js';
+import { prepared } from '../util.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
+import { moveTimer } from './timer.js';
 import { fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
 export function mergeCandidate(db, title, accepts) {
-  if (accepts) return db.prepare('SELECT * FROM games WHERE norm_title=? AND merge_locked=0 ORDER BY id').all(normalizeTitle(title)).find(accepts);
-  return db.prepare('SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
+  if (accepts) return prepared(db, 'SELECT * FROM games WHERE norm_title=? AND merge_locked=0 ORDER BY id').all(normalizeTitle(title)).find(accepts);
+  return prepared(db, 'SELECT * FROM games WHERE norm_title = ? AND merge_locked = 0 ORDER BY id LIMIT 1').get(normalizeTitle(title));
 }
 
 export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, now = Date.now(), accepts } = {}) {
   if (autoMerge) {
     const g = mergeCandidate(db, title, accepts);
     if (g) {
-      if (!g.cover_url && coverUrl) db.prepare('UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
+      if (!g.cover_url && coverUrl) prepared(db, 'UPDATE games SET cover_url = ? WHERE id = ?').run(coverUrl, g.id);
       return g.id;
     }
   }
-  const r = db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+  const r = prepared(db, 'INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(title), normalizeTitle(title), coverUrl || null, now, now);
   return Number(r.lastInsertRowid);
 }
@@ -105,11 +107,15 @@ export function mergeGames(db, targetId, sourceIds) {
     fillDates(db, targetId, Object.fromEntries(DATE_FIELDS.map((f) => [f, src[f]])), { now });
     // "Not now" / "Never suggest" follow the game into the merge (the target's own choice wins)
     db.prepare('UPDATE OR IGNORE suggest_feedback SET game_id = ? WHERE game_id = ?').run(targetId, sid);
+    // so do the day you rated it and the forecast first shown for it
+    db.prepare('UPDATE OR IGNORE rating_dates SET game_id = ? WHERE game_id = ?').run(targetId, sid);
+    db.prepare('UPDATE OR IGNORE game_forecasts SET game_id = ? WHERE game_id = ?').run(targetId, sid);
     // IGDB metadata too, when the target has none of its own
     if (!db.prepare('SELECT 1 FROM game_meta WHERE game_id = ?').get(targetId) && db.prepare('SELECT 1 FROM game_meta WHERE game_id = ?').get(sid)) {
       db.prepare('UPDATE game_meta SET game_id = ? WHERE game_id = ?').run(targetId, sid);
       db.prepare('UPDATE game_tags SET game_id = ? WHERE game_id = ?').run(targetId, sid);
     }
+    moveTimer(db, src, target);
     db.prepare('DELETE FROM games WHERE id = ?').run(sid);
   }
   // Keep counted and excluded sessions apart. Never fold a distinguished copy.

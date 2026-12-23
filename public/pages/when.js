@@ -2,9 +2,9 @@
 // the library, first and last played, the first and last achievement, the first tracked session -
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
-import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
-import { memoryKey } from '../memories.js';
+import { memoryKey, memorySearch } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
 import { BRAND } from '../brand.js';
 
@@ -243,7 +243,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
         ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
         ${others}</details>
-      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
     foot: `${manual && !byHand ? `<button class="btn ghost" id="h-reset">Go back to ${BRAND.name}’s guess</button>` : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
@@ -332,11 +332,11 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
       let saving = false;
       el.querySelector('#h-save').addEventListener('click', async () => {
         if (saving) return;
-        if (!split() && s.value && e.value && e.value < s.value) return toast('Last played is before the start', { bad: true });
-        if (split() && !strReady()) return toast('Give every stretch a start and an end', { bad: true });
+        if (!split() && s.value && e.value && e.value < s.value) return fieldProblem(el, e, 'Last played is before the start');
+        if (split() && !strReady()) { toast('Give every stretch a start and an end', { bad: true }); [...el.querySelectorAll('[data-str] :is([data-s], [data-e])')].find((x) => !x.value)?.focus(); return undefined; }
         const b = body();
         if (byHand) {
-          if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return toast('Enter the hours as a number', { bad: true });
+          if (!(Number(el.querySelector('[name=hours]').value || 0) >= 0)) return fieldProblem(el, el.querySelector('[name=hours]'), 'Enter the hours as a number');
           if (!b.minutes && !ctx.minutes) { close(); return undefined; }
         }
         saving = true;
@@ -367,7 +367,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       ${note ? `<p class="small muted" style="margin:0">${esc(note)}</p>` : ''}
       <div class="field"><label for="ag-title">Title</label><input class="input" id="ag-title" name="title" maxlength="300" required placeholder="Super Mario 64" aria-describedby="ag-hint" value="${esc(preset)}">
         <div id="ag-sugg" class="list ag-sugg" hidden></div>
-        <p class="tiny muted" id="ag-hint" style="margin:6px 0 0">${igdbOn ? 'Type to look it up on IGDB (cover, release date, platforms) and in your library.' : 'Type to find it in your library. With IGDB set up (under Game details in Settings) it is looked up as you type, with its cover and release date.'}</p></div>
+        <p class="tiny muted" id="ag-hint" style="margin:6px 0 0">${igdbOn ? 'Type to look it up on IGDB (cover, release date, platforms) and in your library. Add a console to look there: Aladdin SNES.' : 'Type to find it in your library. A few hundred well-known games are built in, console by console. With IGDB set up (under Game details in Settings) any game is looked up as you type, with its cover and release date.'}</p></div>
       <div id="ag-picked"></div>
       <div class="grid grid-2">
         <div class="field"><label for="ag-on">Played on <span class="dim">(optional)</span></label><input class="input" id="ag-on" name="played_on" list="ag-plats" placeholder="Nintendo 64, Switch, emulator…"><datalist id="ag-plats"></datalist></div>
@@ -379,7 +379,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           <input class="input" id="ag-hours" name="hours" type="number" min="0" step="0.5" inputmode="decimal" style="max-width:160px" placeholder="0"></div>
         <div class="field"><div class="ag-l" id="ag-when-l">When you played them</div>
           <div class="seg" id="ag-mode" role="group" aria-labelledby="ag-when-l">
-            <button type="button" data-mode="period" class="on" aria-pressed="true">A year or period</button><button type="button" data-mode="dates" aria-pressed="false">Exact dates</button><button type="button" data-mode="none" aria-pressed="false">Not sure</button></div>
+            <button type="button" data-mode="period" class="on">A year or period</button><button type="button" data-mode="dates">Exact dates</button><button type="button" data-mode="none">Not sure</button></div>
           <div class="row wrap" id="ag-when" data-period style="gap:6px">${periodPicker({ hi: thisYear, lo: 1970, guess: null, label: 'Played in' })}</div>
           <div class="row wrap" id="ag-era" style="gap:6px" hidden><label class="small" for="ag-era-s">Played during</label><select class="input sm" id="ag-era-s" style="width:auto"></select></div>
           <div class="grid grid-2" id="ag-dates" hidden>
@@ -411,7 +411,13 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       const rel = el.querySelector('#ag-rel');
       const sum = el.querySelector('#ag-sum');
       let mode = 'period';
-      let touched = false, shelf=[], systems=[];
+      let touched = false, shelf=[], systems=[], shelves=[];
+      // the console filled in for you with the game you chose: replaced with the next one, never over what you typed
+      let filled = '';
+      const fillOn = (name) => {
+        if (f.played_on.value && f.played_on.value !== filled) return;
+        f.played_on.value = filled = name || '';
+      };
       const selectedCopy=()=>{
         const key=memoryKey(f.played_on.value);
         const p=systems.find(s=>[s.platform,s.label,...s.aliases].some(a=>memoryKey(a)===key));
@@ -475,7 +481,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         // exact dates start from the period already picked
         if (m === 'dates' && (mode === 'period' || mode === 'era') && !f.s.value && !f.e.value) { const r = read(); if (r.coarse) { f.s.value = dateValue(r.start); f.e.value = dateValue(r.end); } }
         mode = m;
-        for (const b of el.querySelectorAll('#ag-mode button')) { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', String(b.dataset.mode === m)); }
+        for (const b of el.querySelectorAll('#ag-mode button')) b.classList.toggle('on', b.dataset.mode === m);
         when.hidden = m !== 'period';
         eraBox.hidden = m !== 'era';
         dates.hidden = m !== 'dates';
@@ -492,10 +498,11 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       f.hours.addEventListener('input', tell);
       f.title.addEventListener('input',tell);
       f.played_on.addEventListener('input',tell);
-      Promise.all([playedOnList(),api('/librarian/classics')]).then(([names,catalog])=>{
+      const catalogReady = Promise.all([playedOnList(),api('/librarian/classics')]).then(([names,catalog])=>{
         if (!el.isConnected) return;
         systems=names;
         shelf=[...catalog.items,...(catalog.owned || [])];
+        shelves=catalog.systems;
         tell();
       }).catch(()=>{});
       when.addEventListener('change', (e) => { periodChange(e); touched = true; tell(); });
@@ -506,7 +513,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (!el.isConnected || !list.length) return;
         eras = list;
         eraSel.innerHTML = `<option value="">Era…</option>${[...list].reverse().map((x) => `<option value="${x.id}">${esc(x.name)} (${eraYears(x)})</option>`).join('')}`;
-        el.querySelector('#ag-mode [data-mode=period]').insertAdjacentHTML('afterend', '<button type="button" data-mode="era" aria-pressed="false">One of your eras</button>');
+        el.querySelector('#ag-mode [data-mode=period]').insertAdjacentHTML('afterend', '<button type="button" data-mode="era" role="radio" aria-checked="false">One of your eras</button>');
       });
       tell();
       const showPicked = () => {
@@ -522,6 +529,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (!picked) return;
         if (f.cover_url.value===picked.cover_url) f.cover_url.value='';
         picked=null;
+        fillOn('');
         showPicked();
         setYears(null);
         showRelease();
@@ -545,6 +553,18 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
             <div class="grow" style="text-align:left"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.platforms.length ? ` · ${esc(x.platforms.slice(0, 5).join(', '))}${x.platforms.length > 5 ? '…' : ''}` : ''}${x.main ? '' : ' · DLC, bundle or edition'}</div></div></button>`);
         for (const x of found) x.release_date = igdbDay(x.release_date);
         sugg._found = found;
+        // the built-in games, when IGDB is off or knows none: "mario snes" finds the SNES ones
+        if (!found.length) {
+          await catalogReady;
+          if (my !== seq || !el.isConnected) return;
+          const known = memorySearch(q, shelves.map((s) => ({ ...s, aliases: systems.find((x) => x.platform === s.key)?.aliases })));
+          sugg._shelf = shelf.filter((g) => known.test(g)).slice(0, 6);
+          if (sugg._shelf.length) {
+            const label = (g) => shelves.find((s) => s.key === g.platform)?.label || plat(g.platform).label;
+            sugg.insertAdjacentHTML('beforeend', `<div class="tiny muted ag-h">Well-known games</div>${sugg._shelf.map((g, i) => `<button type="button" class="item" data-shelf="${i}"><div class="grow" style="text-align:left"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(label(g))} · ${g.year}</div></div></button>`).join('')}`);
+            sugg.hidden = false;
+          }
+        }
         if (theirs.length) {
           sugg.insertAdjacentHTML('beforeend',`<div class="tiny muted ag-h">On IGDB</div>${theirs.join('')}`);
           sugg.hidden = false;
@@ -561,6 +581,19 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       sugg.addEventListener('click', (e) => {
         const mine = e.target.closest('[data-mine]');
         if (mine) { e.preventDefault(); close(); navigate(`/game/${mine.dataset.mine}`); return; }
+        const known = e.target.closest('[data-shelf]');
+        if (known) {
+          clearTimeout(timer);
+          ++seq;
+          clearPick();
+          const g = sugg._shelf[Number(known.dataset.shelf)];
+          f.title.value = g.title;
+          sugg.hidden = true;
+          fillOn(systems.find((s) => s.platform === g.platform)?.label || plat(g.platform).label);
+          tell();
+          f.hours.focus();
+          return;
+        }
         const b = e.target.closest('[data-ig]');
         if (!b) return;
         clearTimeout(timer);
@@ -568,6 +601,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         clearPick();
         picked = sugg._found[Number(b.dataset.ig)];
         f.title.value = picked.name;
+        fillOn(picked.played_on || (picked.platforms.length === 1 ? picked.platforms[0] : ''));
         if (picked.cover_url && !f.cover_url.value) f.cover_url.value = picked.cover_url;
         sugg.hidden = true;
         setYears(picked.release_date);
@@ -610,7 +644,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
       const save = async (separate=false) => {
         if (saving) return;
         const title = f.title.value.trim();
-        if (!title) { toast('Enter a title', { bad: true }); f.title.focus(); return; }
+        if (!title) { fieldProblem(f, f.title, 'Enter a title'); return; }
         const past = read();
         if (past.error && (past.minutes > 0 || !past.missing)) { toast(past.error, { bad: true }); past.at.focus(); return; }
         // dates you set, and no hours for them: say so instead of dropping them

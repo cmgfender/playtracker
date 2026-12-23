@@ -6,6 +6,16 @@ export default {
     ['Prince of Persia: The Sands of Time', 'The Sands of Time', "Ubisoft Montreal's trilogy and The Forgotten Sands"],
     ['Prince of Persia (2008)', 'New directions', 'The cel-shaded 2008 reboot, The Lost Crown and The Rogue Prince of Persia'],
   ],
+  look: ['#a8702a', '#2f6f8f'],
+  map: {
+    kind: 'lanes', title: 'A new prince each time',
+    note: 'The story has started again many times. The Sands of Time games are the one long tale.',
+    rows: [
+      ['The original', 'An hour to save the princess', ['Prince of Persia (1989)', 'Prince of Persia 2: The Shadow and the Flame', 'Prince of Persia 3D']],
+      ['The Sands of Time', 'In order of events', ['Prince of Persia: The Sands of Time', 'Prince of Persia: The Forgotten Sands', 'Prince of Persia: Warrior Within', 'Prince of Persia: The Two Thrones']],
+      ['On their own', 'One story each', ['Prince of Persia (2008)', 'Prince of Persia: The Lost Crown', 'The Rogue Prince of Persia']],
+    ],
+  },
   entries: [
     [1989, 'Prince of Persia (1989)', 'main', { aka: ['Prince of Persia'] }],
     [1993, 'Prince of Persia 2: The Shadow and the Flame'],

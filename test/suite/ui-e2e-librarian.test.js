@@ -77,6 +77,12 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-points').click();
     await page.locator('#lr-save-copy').click();
     await page.locator('.lr-line[data-kind="scheduled"]').locator('[data-preview]').first().click();
+    // the server opens and compares a whole copy first: that can take a loaded machine a while. If it never
+    // comes, say what was on the page instead
+    await page.locator('#lr-restore').waitFor({timeout:15_000}).catch(async err => {
+      const shown = await page.locator('.modal, #toasts .toast').allInnerTexts();
+      throw new Error(`no comparison; on the page: ${JSON.stringify(shown)}; failed requests: ${JSON.stringify(rec.httpErrors)}`,{cause:err});
+    });
     assert.ok(await page.locator('#lr-restore').isDisabled());
     const preview = page.locator('.lr-restore-preview');
     const hours = preview.getByRole('table',{name:'Library comparison'}).locator('tbody tr:last-child td');
@@ -87,8 +93,13 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-understand').check();
     await page.locator('#lr-restore').click();
     await page.getByText(/Library restored/).first().waitFor();
+    // on a phone the message lies over the first Review button until it goes by itself
+    await page.waitForFunction(() => !document.querySelector('#toasts .toast'),null,{timeout:15_000});
     await page.waitForSelector('[data-review]');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // (on a slow machine the message is still over the button)
+    await page.mouse.move(0, 0);
+    await page.locator('.toast').first().waitFor({ state: 'detached' });
     await page.locator('[data-review]').first().click();
     await page.waitForSelector('#fx-go:enabled');
     await snap('review');

@@ -14,6 +14,14 @@ export default {
       ['Alpha', 'Set between the first two games, with an anime look', ['Street Fighter Alpha', 'Street Fighter Alpha 2', 'Street Fighter Alpha 3']],
     ],
   },
+  look: ['#1f4fa3', '#f08a24'],
+  map: {
+    kind: 'rail', title: 'In story order',
+    note: 'The numbers mislead: III is set after V, and Alpha before II.',
+    rows: [
+      ['The tournaments', 'In the order they happen', [['Street Fighter', 'The first tournament'], ['Street Fighter Alpha', 'Ryu, young'], ['Street Fighter Alpha 2', 'Ryu, young'], ['Street Fighter Alpha 3', 'Before II'], ['Street Fighter II', "M. Bison's tournament"], ['Street Fighter IV', 'After II'], ['Street Fighter V', 'Between IV and III'], ['Street Fighter III', 'A new generation'], ['Street Fighter 6', 'After all of them']]],
+    ],
+  },
   entries: [
     [1987, 'Street Fighter'],
     [1991, 'Street Fighter II', 'main', { aka: ['Street Fighter II: The World Warrior'] }],

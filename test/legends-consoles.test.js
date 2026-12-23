@@ -10,10 +10,13 @@ import { copyConsoles, gameConsoles, playConsole, playGeneration, playPlace } fr
 import { lifeEras } from '../src/services/legends/eras.js';
 import { GENERATIONS } from '../src/data/legends/generations.js';
 import { PLAYED_ON } from '../src/services/playedon.js';
+import { MORE_CONSOLES } from '../src/data/consoles.js';
 import { readFileSync } from 'node:fs';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame } from './suite/helpers/sessions-stats-harness.js';
 
 const gen = (i) => (i == null ? null : GENERATIONS[i].id);
+// (a home computer or a headset is no console generation's)
+const COMPUTERS = new Set(MORE_CONSOLES.filter((c) => !c.gen).map((c) => c.key));
 const none = gameConsoles([], []);
 
 describe('the console a play was on', () => {
@@ -21,7 +24,7 @@ describe('the console a play was on', () => {
     const keys = GENERATIONS.flatMap((g) => g.keys);
     assert.equal(new Set(keys).size, keys.length, 'no console in two generations');
     for (const k of keys) assert.ok(PLAYED_ON[k], `${k} is a console you can type`);
-    for (const k of Object.keys(PLAYED_ON)) if (!['pc', 'mac', 'steam', 'mobile', 'arcade', 'xbox', 'other'].includes(k)) assert.ok(keys.includes(k), `${k} has a generation`);
+    for (const k of Object.keys(PLAYED_ON)) if (!['pc', 'mac', 'steam', 'mobile', 'arcade', 'xbox', 'other'].includes(k) && !COMPUTERS.has(k)) assert.ok(keys.includes(k), `${k} has a generation`);
     // (public/app.js needs a browser: its CONSOLE_NAMES read as text; switch is a platform of its own there)
     const web = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').match(/CONSOLE_NAMES = \{([\s\S]*?)\n\};/)[1];
     for (const k of keys.filter((x) => x !== 'switch')) assert.match(web, new RegExp(`(?:^|[\\s,{'])${k}'?: '`), `${k} has a name on the web`);

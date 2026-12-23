@@ -9,7 +9,7 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
-import { normalizeTitle } from '../../services/titles.js';
+import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
 import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -19,7 +19,7 @@ import { playedOn, readPlaythrough, checkPlaythrough, insertPlaythrough, isPlayt
 import { originalOf, originalBefore } from '../../services/originals.js';
 import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
-import { sendSummary } from '../../services/webhook.js';
+import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
@@ -45,8 +45,8 @@ export function register(r, app, ctx) {
       + 'achievements: { unlocked, points, rarest, platinums }, longest_session, busiest_day, streak_days, text }',
   });
   r.post('/api/v1/summary/week/send', async () => {
-    const url = settings.get('webhook_url');
-    if (!url) throw new HttpError(400, 'Set a webhook URL first');
+    const url = destination(settings.all());
+    if (!url) throw new HttpError(400, 'Choose where to send notifications first');
     const s = weeklySummary(db, { weeksAgo: 1, weekStartsOn: settings.get('week_starts_on') });
     const f = withFacts(db, s, summaryText(s), { weekStartsOn: settings.get('week_starts_on') });
     try { await sendSummary(url, f.summary, f.text); } catch (err) { throw new HttpError(502, err.message); }
@@ -155,7 +155,7 @@ export function register(r, app, ctx) {
         const k = playedOn(b.platform ?? b.played_on).platform;
         const gone = CONSOLE_END[k] && CONSOLE_END[k] < vy;
         const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
-        const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
+        const y = b.year != null ? Number(b.year) : b.first_played_at != null || b.last_played_at != null ? new Date(b.first_played_at ?? b.last_played_at).getFullYear() : null;
         if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
       }
       return readDated(gid, b, now);
@@ -224,7 +224,7 @@ export function register(r, app, ctx) {
   // A game that is not in the library yet, with the play that names it. One write: the game never
   // stays behind on its own, and one Undo takes back both.
   r.post('/api/v1/add-play', (c) => {
-    const title = typeof c.body?.title === 'string' ? c.body.title.trim() : '';
+    const title = givenTitle(c.body?.title);
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
     const { sessions = [], plays = [] } = c.body;
@@ -291,7 +291,7 @@ export function register(r, app, ctx) {
     const now = Date.now();
     // every row is read first: one bad row refuses the batch, saying which
     const read = rows.map((row, i) => {
-      const title = typeof row?.title === 'string' ? row.title.trim() : '';
+      const title = givenTitle(row?.title);
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
       try {
@@ -540,23 +540,24 @@ export function register(r, app, ctx) {
       const where = `e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NULL
         AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
       const args = platform ? [platform] : [];
-      const rows = db.prepare(`SELECT * FROM (SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name,
-          (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-             FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc
-        FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE ${where})
-        WHERE unc > 0 ORDER BY unc DESC, id LIMIT ? OFFSET ?`).all(...args, limit, offset);
-      const total = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(unc), 0) m FROM (SELECT (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0`).get(...args);
+      // (how uncertain each copy is, summed once: for the count, the total and which ones this page shows)
+      const unsure = db.prepare(`SELECT * FROM (SELECT e.id, (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
+          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0 ORDER BY unc DESC, id`).all(...args);
+      const total = { n: unsure.length, m: unsure.reduce((t, x) => t + x.unc, 0) };
+      const copy = db.prepare(`SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name
+        FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?`);
+      const rows = unsure.slice(offset, offset + limit).map((x) => ({ ...copy.get(x.id), unc: x.unc }));
       const meter = Object.fromEntries(['high', 'medium', 'low', 'undated', 'manual'].map((k) => [k, 0]));
       for (const r of db.prepare(`SELECT CASE WHEN json_extract(e.hist, '$.manual') IS NOT NULL THEN 'manual' WHEN s.kind = 'baseline' THEN 'undated' ELSE s.confidence END k, SUM(s.minutes) m
           FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY k`).all()) meter[r.k || 'low'] = (meter[r.k || 'low'] || 0) + r.m;
       const style = styleOf(db);
+      const shared = {};
       // dates of yours (or estimates you confirmed) that the evidence disagrees with, and you have
       // not said to keep: worth a second look (on the first page only)
       const check = offset ? [] : db.prepare(`SELECT e.id, e.game_id, e.platform, g.title, g.cover_url FROM entries e JOIN games g ON g.id = e.game_id
           WHERE e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NOT NULL AND json_extract(e.hist, '$.manual.ack') IS NOT 1
             AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''} ORDER BY e.baseline_min DESC`).all(...args)
-        .map((r) => ({ r, ctx: historyContext(db, r.id) })).filter((x) => x.ctx?.conflicts.length)
+        .map((r) => ({ r, ctx: historyContext(db, r.id, { shared }) })).filter((x) => x.ctx?.conflicts.length)
         .map(({ r, ctx }) => ({
           entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
           manual: ctx.manual, window: ctx.window, conflicts: ctx.conflicts, marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month },
@@ -567,7 +568,7 @@ export function register(r, app, ctx) {
         check,
         items: rows.map((r) => {
           const h = JSON.parse(r.hist || '{}');
-          const ctx = historyContext(db, r.id);
+          const ctx = historyContext(db, r.id, { shared });
           return {
             entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
             minutes: r.baseline_min, uncertain_minutes: Math.round(r.unc), confidence: h.inference?.confidence || null, window: h.inference?.window || null,

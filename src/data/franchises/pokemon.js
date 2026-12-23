@@ -22,6 +22,22 @@ export default {
       ['Snap', 'Photographing Pokémon in the wild', ['Pokémon Snap', 'New Pokémon Snap']],
     ],
   },
+  look: ['#d8392f', '#f6c945'],
+  map: {
+    kind: 'lanes', title: 'Region by region',
+    note: 'Trainers count by generation: a new region and new Pokémon with each. The remakes sit under the games they retell.',
+    rows: [
+      ['Kanto', 'The first generation', ['Pokémon Red and Blue', 'Pokémon Yellow']],
+      ['Johto', 'The second', ['Pokémon Gold and Silver', 'Pokémon Crystal']],
+      ['Hoenn', 'The third', ['Pokémon Ruby and Sapphire', 'Pokémon Emerald']],
+      ['Sinnoh', 'The fourth', ['Pokémon Diamond and Pearl', 'Pokémon Platinum']],
+      ['Unova', 'The fifth', ['Pokémon Black and White', 'Pokémon Black 2 and White 2']],
+      ['Kalos', 'The sixth, and a return in the ninth', ['Pokémon X and Y', 'Pokémon Legends: Z-A']],
+      ['Alola', 'The seventh', ['Pokémon Sun and Moon', 'Pokémon Ultra Sun and Ultra Moon']],
+      ['Galar and Hisui', 'The eighth', ['Pokémon Sword and Shield', 'Pokémon Legends: Arceus']],
+      ['Paldea', 'The ninth', ['Pokémon Scarlet and Violet']],
+    ],
+  },
   entries: [
     [1996, 'Pokémon Red and Blue', 'main', { aka: ['Pokémon Red', 'Pokémon Blue', 'Pokémon Green', 'Pokémon Red and Green'] }],
     [1998, 'Pokémon Yellow'],
@@ -56,5 +72,6 @@ export default {
     [2022, 'Pokémon Legends: Arceus'],
     [2022, 'Pokémon Scarlet and Violet', 'main', { aka: ['Pokémon Scarlet', 'Pokémon Violet'] }],
     [2025, 'Pokémon Legends: Z-A'],
+    [2026, 'Pokémon Pokopia', 'spinoff'],
   ],
 };

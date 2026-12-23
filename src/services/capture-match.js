@@ -1,0 +1,193 @@
+import { playedOn } from './playedon.js';
+
+// Captures suggest a game. They never create sessions or change playtime.
+const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day";
+const fromSessions = " FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC";
+export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false,hidden=false}={}) {
+  const games = new Map();
+  const params = gameID===null ? [] : [gameID];
+  // (hidden: the games hidden from the library and no others, by their names alone, to tell their captures apart)
+  const selectGames = 'SELECT id,title,created_at AS created FROM games WHERE hidden=' + (hidden ? 1 : 0) + (params.length ? ' AND id=?' : '');
+  // A native SQLite iterator crashed during a large album refresh on Node 23.
+  // Read each result synchronously and reuse rows to avoid a second full copy.
+  for (const g of db.prepare(selectGames).all(...params)) {
+    games.set(g.id, Object.assign(g, { systems: [], aliases: [], steamIDs: [], ...(copies ? { copies: [] } : {}) }));
+  }
+  const columns = identitiesOnly ? '' : 'title,ext_id,';
+  const selectEntries = "SELECT game_id,platform," + columns + "CASE WHEN json_valid(meta) THEN json_extract(meta,'$.played_on') END played FROM entries WHERE excluded=0" +
+    (params.length ? ' AND game_id=?' : '');
+  for (const e of db.prepare(selectEntries).all(...params)) {
+    const g = games.get(e.game_id);
+    if (!g) continue;
+    // The older /games endpoint gives phones the display name for a typed
+    // console (e.g. GCN -> GameCube). Keep the same identity on upgrade.
+    // Folder assignments retain their existing raw system snapshots.
+    const typed = typeof e.played === 'string' && e.played.trim();
+    const system = manualLabels && typed && e.platform === 'manual' ? playedOn(e.played).label
+      : typeof e.played === 'string' && e.played || e.platform;
+    if (!g.systems.includes(system)) g.systems.push(system);
+    if (identitiesOnly) continue;
+    if (copies) g.copies.push(e.platform+':'+e.ext_id);
+    if (e.title && e.title !== g.title && !g.aliases.includes(e.title)) g.aliases.push(e.title);
+    if (e.platform === 'steam' && /^[1-9]\d{0,9}$/.test(e.ext_id)) g.steamIDs.push(e.ext_id);
+  }
+  // A private album checks every visible identity in one read. No selected
+  // title, game ID, file or choice has to be sent back to the server.
+  if (identitiesOnly) return {games:[...games.values()],sessions:[],partial:false};
+  if (hidden) return {games:[...games.values()],spans:[],partial:false};
+  if (spans) {
+    // The server's own folder needs only when each play was and how sure that is: four numbers a
+    // play, worked out by SQLite, so a large library's history fits a small container.
+    const precise = 's.started_at IS NOT NULL AND s.ended_at IS NOT NULL';
+    const rows = db.prepare(`SELECT e.game_id AS id,CASE WHEN ${precise} THEN s.started_at ELSE s.window_start END AS start,
+      CASE WHEN ${precise} THEN s.ended_at ELSE s.window_end END AS end,
+      CASE WHEN s.basis='steam-day' AND (s.started_at IS NULL OR s.started_at=0) THEN 2
+        WHEN ${precise} AND s.kind='play' AND (s.confidence='exact' OR s.source='manual') THEN 0 ELSE 1 END AS reason` + fromSessions + ' LIMIT 50001').all();
+    const partial = rows.length > 50000;
+    if (partial) rows.pop();
+    return { games: [...games.values()], spans: rows, partial };
+  }
+  const sessions = db.prepare(selectSessions + fromSessions + ' LIMIT 50001').all();
+  const partial = sessions.length > 50000;
+  if (partial) sessions.pop();
+  for (const s of sessions) s.day = s.day === 'steam-day' && !s.start;
+  return { games: [...games.values()], sessions, partial };
+}
+
+/** The copies a game holds ("steam:620"): they outlive its row in a merge or a rebuilt library. */
+export function captureCopies(db,gameID) {
+  return db.prepare('SELECT platform,ext_id FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameID).map(e=>e.platform+':'+e.ext_id);
+}
+
+// Ignore Latin accents without deleting phonetic marks in other scripts.
+// Fold width before parsing copy numbers. A broad compatibility fold of the
+// whole title would also change meaningful symbols and Roman numerals.
+const width = text => text.replace(/[\u3000\uff01-\uffef]+/gu, part=>part.normalize('NFKC'));
+const key = text => width(text).normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC')
+  .replace(/['’™®©]/gu,'').toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ').replace(/[^\p{L}\p{M}\p{N}+]+/gu,' ').trim();
+const tail = /(?:^|[ _.-]+)((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})( - |[ T_-])?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?:[_.-]\d{1,4})?(?:\.DVR)?(?: \(\d+\))?$/;
+const regional = /[ _]+\d{1,2}[-_.]\d{1,2}[-_.](?:\d{2}|\d{4})[ _-]+\d{1,2}[-_.:]\d{2}[-_.:]\d{2}(?:[_.-]\d+)?(?:\s?[ap]m)?$/i;
+// A Switch names a capture by its time and a code for the game, never by the title.
+const nintendo = /^(\d{14})\d{2}(?:-[0-9a-f]{32}|_[a-z])?$/i;
+const copyNumber = /(?: *\(\d{1,3}\))+$/;
+// Three more ways a tool writes the moment after the title. Each is read into the usual form
+// ("Title 20250310140005") and goes on from there:
+//   RetroArch       "Super Metroid (USA, Europe)-250310-140005"  (the cartridge's tags are no part of the title; a year in brackets is)
+//   Ubisoft Connect "Assassin's Creed® Valhalla2025-3-10-14-0-5"
+//   AMD             "Hades_2025.03.10-14.00" and "..._1"         (to the minute)
+const two = n => n.padStart(2,'0');
+const others = [
+  [/^(.*?)(?: *[([](?!\d+[)\]])[^()[\]]*[)\]])*-(\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/, m => '20'+m[2]+m[3]+m[4]+m[5]+m[6]+m[7]],
+  [/^(.*?)((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})$/, m => m[2]+two(m[3])+two(m[4])+two(m[5])+two(m[6])+two(m[7])],
+  [/^(.*)_((?:19|20)\d{2})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})(?:_\d{1,3})?$/, m => m[2]+m[3]+m[4]+m[5]+m[6]+'00'],
+];
+function usual(stem) {
+  if (tail.test(stem)) return stem;
+  for (const [shape,digits] of others) {
+    const m = shape.exec(stem);
+    if (m) return (m[1] ? m[1]+' ' : '')+digits(m);
+  }
+  return stem;
+}
+const hour = 3600000;
+export function parseCapture(relative) {
+  const parts = relative.split('/');
+  const original = width(parts.pop()).replace(/\.[^.]+$/, '');
+  const stem = usual(original.replace(copyNumber, ''));
+  const console = nintendo.exec(stem)?.[1];
+  const stamp = tail.exec(console || stem);
+  let title = regional.test(stem) ? stem.replace(regional, '') : original, time = null;
+  if (stamp) {
+    const [y,m,d,h,min,s] = [...stamp.slice(1,4),...stamp.slice(5)].map(Number);
+    const t = new Date(y,m-1,d,h,min,s);
+    if (t.getFullYear() === y && t.getMonth() === m-1 && t.getDate() === d && t.getHours() === h && t.getMinutes() === min && t.getSeconds() === s) {
+      time = t.getTime();
+      // NVIDIA writes "Title Screenshot 2025.03.10 - 14.00.05.03" and "Title 2025.03.10 - 14.00.05.03.DVR"
+      title = console ? '' : stem.slice(0,stamp.index);
+      if (stamp[4]===' - ') title = title.replace(/ Screenshot$/,'');
+    }
+  }
+  const folder = /(?:^|\/)remote\/([1-9]\d{0,9})\/screenshots$/i.exec(parts.join('/'))?.[1];
+  const prefix = time != null && /^(?:steam[ _-]+|appid[ _-]+)([1-9]\d{0,9})$/i.exec(title)?.[1];
+  const numeric = time != null && /^([1-9]\d{0,9})_\d{14}_\d+$/.exec(stem)?.[1];
+  const base = title.replace(copyNumber,'');
+  let name = key(base);
+  if (prefix || /^(?:img|dsc|pxl|screenshot|screen recording|video|mov|capture|clip|game bar)(?: [0-9 ]+)?$/.test(name)) name = '';
+  const copied = name && title!==base ? key(title) : null;
+  return { time, name, copied, steam: [...new Set([folder,prefix,numeric].filter(Boolean))] };
+}
+
+export function captureMatcher(catalog) {
+  const titles = new Map(), steam = new Map();
+  function add(map,k,id) {
+    if (!k) return;
+    if (!map.has(k)) map.set(k,new Set());
+    map.get(k).add(id);
+  }
+  for (const g of catalog.games) {
+    for (const alias of [g.title,...g.aliases]) add(titles,key(alias),g.id);
+    for (const id of g.steamIDs) add(steam,id,g.id);
+  }
+  // Up to 50,000 spans of play, kept as columns in the order they came (newest first) and found
+  // by their start: none is longer than 26 hours, so a moment's spans start within 26 hours before it.
+  const reasons = ['session','estimate','day'];
+  let size = 0, starts = new Float64Array(1024), ends = new Float64Array(1024), ids = new Float64Array(1024), kinds = new Uint8Array(1024);
+  function keep(id,start,end,reason) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || end <= start || end-start > 26*hour) return;
+    if (size === starts.length) {
+      const wider = (from) => { const next = new from.constructor(size*2); next.set(from); return next; };
+      starts = wider(starts); ends = wider(ends); ids = wider(ids); kinds = wider(kinds);
+    }
+    starts[size] = start; ends[size] = end; ids[size] = id; kinds[size] = reason;
+    size++;
+  }
+  for (const s of catalog.spans || []) keep(s.id,s.start,s.end,s.reason);
+  for (const s of catalog.spans ? [] : catalog.sessions) {
+    const precise = s.start != null && s.end != null;
+    if (s.minutes <= 0 || !['play','estimate'].includes(s.kind)) continue;
+    const reason = s.day ? 'day'
+      : precise && s.kind==='play' && (s.confidence==='exact' || s.source==='manual') ? 'session' : 'estimate';
+    keep(s.game,precise ? s.start : s.from,precise ? s.end : s.to,reasons.indexOf(reason));
+  }
+  const byStart = new Uint32Array(size);
+  for (let i=0;i<size;i++) byStart[i] = i;
+  byStart.sort((a,b) => starts[a]-starts[b] || a-b);
+  /** The spans that hold a moment, in the order they came. */
+  function spansAt(time) {
+    let lo = 0, hi = size;
+    while (lo < hi) { const mid = (lo+hi) >> 1; if (starts[byStart[mid]] <= time) lo = mid+1; else hi = mid; }
+    const found = [];
+    for (let i=lo-1; i>=0; i--) {
+      const n = byStart[i];
+      if (time-starts[n] > 26*hour) break;
+      if (time < ends[n]) found.push(n);
+    }
+    return found.sort((a,b) => a-b).map(n => ({ id:ids[n], reason:reasons[kinds[n]], start:starts[n], end:ends[n] }));
+  }
+  const order = ['steam','filename','session','copiedName','estimate','day'];
+  return (relative,modified) => {
+    const parsed = parseCapture(relative);
+    // A name dated past tomorrow is a wrong clock or a renamed file: the title still counts, its time does not.
+    const named = parsed.time != null && parsed.time <= Date.now() + 86400000 ? parsed.time : null;
+    const time = named ?? modified;
+    const choices = new Map();
+    for (const name of [parsed.name,parsed.copied]) {
+      for (const id of titles.get(name) || []) choices.set(id,{id,reason:parsed.copied?'copiedName':'filename'});
+    }
+    // A numeric prefix can be both a game title and a Steam ID. Keep
+    // both suggestions. Only a unique resolved identity can be automatic.
+    for (const app of parsed.steam) {
+      for (const id of steam.get(app) || []) choices.set(id,{id,reason:'steam'});
+    }
+    // A known filename must not overrule a different or unresolved Steam ID.
+    const conflict = parsed.steam.length > 1 || parsed.steam.some(id => !steam.has(id));
+    let automatic = !conflict && !parsed.copied && choices.size === 1 ? choices.keys().next().value : null;
+    for (const span of spansAt(time)) {
+      if (span.reason==='session' && automatic!==span.id) automatic=null;
+      const current=choices.get(span.id);
+      if (!current || order.indexOf(current.reason)>order.indexOf(span.reason)) choices.set(span.id,span);
+    }
+    const suggestions = [...choices.values()].sort((a,b)=>order.indexOf(a.reason)-order.indexOf(b.reason) || a.id-b.id);
+    return { automatic, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12) };
+  };
+}

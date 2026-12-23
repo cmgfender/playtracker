@@ -3,9 +3,11 @@
 // forecast, this week in years before, the year so far, and the games played lately (the "Pick a
 // game" widget's list). A paired widget reads it with a read-only token, so everything in it is
 // figures the read-only paths already show. Covers come at a widget's size, not a TV's.
+import { facts, playedOnThisDay, PLAYED_MIN } from './facts.js';
 import { brief } from './brief.js';
 import { computeStats, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
 import { milestones } from './milestones.js';
+import { finishedIn } from './statusdates.js';
 import { finishForecast } from './forecast.js';
 import { suggest } from './suggest.js';
 import { lookback, secure } from './showcase.js';
@@ -43,6 +45,37 @@ export function bestWeek(days, weekStartsOn = 1) {
   return best;
 }
 
+// WidgetKit may show a saved timeline for several days before iOS grants the
+// app another run. One indexed lookup, with no additional facts or forecast
+// calculations. Only dated play qualifies for these offline fallback cards.
+function savedWeek(db, today) {
+  const dates = new Map();
+  const start = new Date(parseDay(today));
+  const earliest = db.prepare('SELECT MIN(day) AS first FROM play_days WHERE excluded=0 AND estimated=0').get().first;
+  if (!earliest) return {};
+  const out = {};
+  for (let i=1;i<=7;i++) {
+    const next = new Date(start);
+    next.setDate(next.getDate()+i);
+    const key = dayKey(next.getTime()), year = next.getFullYear();
+    for (let y=Math.max(year-100,Number(earliest.slice(0,4)));y<year;y++) {
+      const past = y + key.slice(4);
+      if (past <= today) dates.set(past,key);
+    }
+  }
+  if (!dates.size) return out;
+  const rows = db.prepare(`SELECT p.day, p.game_id, g.title, SUM(p.minutes) minutes FROM play_days p
+    JOIN games g ON g.id=p.game_id AND g.hidden=0
+    WHERE p.excluded=0 AND p.estimated=0 AND p.day IN (${[...dates].map(()=>'?').join(',')})
+    GROUP BY p.day,p.game_id HAVING SUM(p.minutes)>=? ORDER BY p.day DESC, SUM(p.minutes) DESC, p.game_id`)
+    .all(...dates.keys(), PLAYED_MIN);
+  for (const row of rows) {
+    const target = dates.get(row.day);
+    if (!out[target] && row.title?.trim()) out[target] = { ...row, event:'played' };
+  }
+  return out;
+}
+
 /**
  * { generated_at, day, week, today, streak, milestones, playing, up_next, lookback, year, lifetime, games }
  * (the shape is in the route's docs). `nowPlaying` is the sync service's live presence (a list).
@@ -59,9 +92,13 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     const year = Number(today.slice(0, 4));
     const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
     const heat = heatmap(db, { year, estimates: 'exclude' });
-    const finished = db.prepare(`SELECT COUNT(*) n FROM games WHERE hidden = 0 AND (substr(COALESCE(beaten_on, ''), 1, 4) = ? OR substr(COALESCE(completed_on, ''), 1, 4) = ?)`).get(String(year), String(year)).n;
+    // (the games Year in review counts: by the same rule, or a widget and the page disagree)
+    const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
     const ms = milestones(db, { now, limit: 1 });
     const lb = lookback(db, { now });
+    // Match the TV's priority. A trophy can stand on its own without inventing minutes.
+    const anniversaries = facts(db, { now, weekStartsOn }).on_this_day.filter(f => f.title?.trim());
+    const memories = anniversaries.length ? anniversaries : playedOnThisDay(db, { now });
     const recent = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, MAX(p.day) last FROM play_days p JOIN games g ON g.id = p.game_id
       WHERE p.excluded = 0 AND g.hidden = 0 AND p.day >= ? GROUP BY p.game_id ORDER BY last DESC, m DESC LIMIT 12`).all(dayKey(now - 90 * DAY));
     const ids = recent.map((r) => r.game_id);
@@ -75,6 +112,9 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
       if (pick) next = { game_id: pick.game_id, title: pick.title, reason: pick.reasons?.[0]?.text || null };
     } catch { /* an empty library has nothing to suggest */ }
     return {
+      savedWeek: savedWeek(db,today),
+      memories: memories.slice(0, 3).map(({game_id, title, day, event, minutes, unlocks}) =>
+        ({game_id, title, day, event, minutes, unlocks})),
       streak: (({ current, longest }) => ({ current, longest }))(computeStreaks(streakDays(db), now)),
       milestones: ms.coming.slice(0, 2).map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
       next,
@@ -125,6 +165,9 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
       days: b?.days ?? [], games: (b?.games ?? []).slice(0, 3),
     },
     today: { minutes: b?.today?.minutes ?? 0, title: b?.today?.title ?? null },
+    saved_memories: Object.fromEntries(Object.entries(daily.savedWeek).map(([key,m]) =>
+      [key,{...m, cover:coverOf(m.game_id)}])),
+    on_this_day: daily.memories.map(m => ({ ...m, cover: coverOf(m.game_id) })),
     streak: daily.streak,
     milestones: daily.milestones,
     playing,

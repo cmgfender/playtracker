@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import { dayKey } from './stats.js';
 
 /** Tables no kept answer reads, or that are this mechanism's own. */
-const NOT_READ = new Set(['answer_state', 'logs', 'api_usage', 'syncs', 'api_tokens', 'login_sessions']);
+const NOT_READ = new Set(['answer_state', 'logs', 'api_usage', 'syncs', 'api_tokens', 'login_sessions', 'reports_sent', 'game_forecasts']);
 /** Columns of other tables written as bookkeeping only (unmemoized in sync.js). */
 const BOOKKEEPING = {
   entries: ['last_synced_at'],

@@ -8,6 +8,17 @@ export default {
     ['Phoenix Wright: Ace Attorney – Dual Destinies', 'The 3DS games', 'Dual Destinies, Spirit of Justice and the Great Ace Attorney games, in 3D'],
     ['Phoenix Wright: Ace Attorney Trilogy (2019)', 'The collections', 'The series collected in HD for modern consoles and PC'],
   ],
+  look: ['#23407a', '#b8362e'],
+  map: {
+    kind: 'lanes', title: 'Who stands at the bench',
+    note: 'The first three are one story, and the place to start.',
+    rows: [
+      ['Phoenix Wright', 'The first trilogy', ['Phoenix Wright: Ace Attorney', 'Phoenix Wright: Ace Attorney – Justice for All', 'Phoenix Wright: Ace Attorney – Trials and Tribulations']],
+      ['Apollo and after', 'Years later, a new office', ['Apollo Justice: Ace Attorney', 'Phoenix Wright: Ace Attorney – Dual Destinies', 'Phoenix Wright: Ace Attorney – Spirit of Justice']],
+      ['Miles Edgeworth', 'The prosecutor investigates', ['Ace Attorney Investigations: Miles Edgeworth', "Ace Attorney Investigations 2: Prosecutor's Gambit"]],
+      ['The Great Ace Attorney', 'An ancestor, in the time of Sherlock', ['The Great Ace Attorney: Adventures', 'The Great Ace Attorney 2: Resolve']],
+    ],
+  },
   entries: [
     [2001, 'Phoenix Wright: Ace Attorney', 'main', { aka: ['Gyakuten Saiban', 'Ace Attorney'] }],
     [2002, 'Phoenix Wright: Ace Attorney – Justice for All', 'main', { aka: ['Gyakuten Saiban 2'] }],

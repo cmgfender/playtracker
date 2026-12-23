@@ -131,7 +131,7 @@ for(const [field,value,notice] of [['ended','','Choose when'],['h','-1','whole h
     await p.locator('#log-form [name="note"]').fill('Only once');
     await input.fill(value);
     await p.locator('#log-save').click();
-    await p.locator('.toast-msg',{hasText:notice}).waitFor();
+    await p.locator('.field-bad',{hasText:notice}).waitFor();
     assert.equal((await s.ok('/games/'+game.id)).minutes,0);
     await input.fill(original);
     await p.locator('#log-save').click();

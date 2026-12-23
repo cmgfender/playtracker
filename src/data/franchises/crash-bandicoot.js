@@ -14,6 +14,16 @@ export default {
       ['Karts', 'Racing', ['Crash Team Racing', 'Crash Nitro Kart', 'Crash Tag Team Racing']],
     ],
   },
+  look: ['#d2691e', '#2f7f8f'],
+  map: {
+    kind: 'lanes', title: 'What happened to Crash',
+    note: '4 picks up right after the first three. The N. Sane Trilogy is those three, rebuilt.',
+    rows: [
+      ['The trilogy, and 4', 'The story most people know', ['Crash Bandicoot', 'Crash Bandicoot 2: Cortex Strikes Back', 'Crash Bandicoot: Warped', "Crash Bandicoot 4: It's About Time"]],
+      ['The years between', 'Other studios, other ideas', ['Crash Bandicoot: The Wrath of Cortex', 'Crash Twinsanity', 'Crash of the Titans', 'Crash: Mind over Mutant']],
+      ['At the wheel', 'Racing', ['Crash Team Racing', 'Crash Nitro Kart', 'Crash Tag Team Racing']],
+    ],
+  },
   entries: [
     [1996, 'Crash Bandicoot'],
     [1997, 'Crash Bandicoot 2: Cortex Strikes Back'],

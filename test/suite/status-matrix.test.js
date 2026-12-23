@@ -93,7 +93,7 @@ test('replay: a game never finished still counts all its play in the forecast', 
   } finally { await h.close(); }
 });
 
-test('assumed hours: a beaten game put back in the backlog keeps the main-story floor', async () => {
+test('assumed hours: a beaten game put back in the backlog keeps what finishing it took', async () => {
   const h = await setup({ now: at(2, 9) });
   try {
     const x = new FakeXbl();
@@ -101,11 +101,14 @@ test('assumed hours: a beaten game put back in the backlog keeps the main-story 
     const acc = await h.link(x); await h.sync(acc.id);
     const gid = h.db.prepare("SELECT game_id FROM entries WHERE ext_id = '2001'").get().game_id;
     h.db.prepare("INSERT OR REPLACE INTO game_meta(game_id, igdb_id, ttb_main, ttb_complete, fetched_at, matched_by) VALUES (?, 1, 600, 1200, ?, 'manual')").run(gid, Date.now());
-    const assumed = () => planAssumed(h.db).items.find((i) => i.game_id === gid)?.minutes;
+    const assumed = () => { const c = planAssumed(h.db).items.find((i) => i.game_id === gid)?.calc; return [c.minutes, c.floor]; };
+    const unfinished = assumed();
+    assert.equal(unfinished[1], false);
     await h.patch(`/games/${gid}`, { status: 'beaten', beaten_on: '2025' });
-    assert.equal(assumed(), 600, 'beaten: at least its main story');
+    const beaten = assumed();
+    assert.ok(beaten[1] && beaten[0] > unfinished[0], `beaten: a good part of its main story (${unfinished} -> ${beaten})`);
     await h.patch(`/games/${gid}`, { status: 'backlog' });
-    assert.equal(assumed(), 600, 'back in the backlog to replay: the hours it took do not shrink');
+    assert.deepEqual(assumed(), beaten, 'back in the backlog to replay: the hours it took do not shrink');
   } finally { await h.close(); }
 });
 

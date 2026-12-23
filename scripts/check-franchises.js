@@ -9,6 +9,7 @@
 //     belongs to two franchises; no prefix of one franchise starts a title of another
 import fs from 'node:fs';
 import { normalizeTitle } from '../src/services/titles.js';
+import { MAP_KINDS, ROLES } from '../src/services/franchises/map.js';
 
 // each file on its own, so one that does not load is reported, not the end of the check
 const dir = new URL('../src/data/franchises/', import.meta.url);
@@ -77,6 +78,28 @@ for (const f of FRANCHISES) {
       const idx = ts.map((t) => titles.indexOf(t));
       if (idx.some((x, j) => j && x <= idx[j - 1])) say(f, `guide line ${name}: entries must be in release order, once each`);
     }
+  }
+  // the page's colours, and the map: every title an entry, a grid's rows made of its columns
+  if (f.look && !(f.look.length === 2 && f.look.every((c) => /^#[0-9a-f]{6}$/.test(c)))) say(f, 'look: two #rrggbb colours');
+  if (f.map) {
+    const mp = f.map;
+    if (!MAP_KINDS.includes(mp.kind)) say(f, `map kind ${mp.kind} (one of ${MAP_KINDS.join(', ')})`);
+    if (!mp.title || !(mp.rows?.length >= 1)) say(f, 'map: title and rows are required');
+    const titleOf = (c) => (Array.isArray(c) ? c[0] : c);
+    const cols = (mp.cols || []).map(titleOf);
+    if ((mp.kind === 'grid') !== !!mp.cols) say(f, 'map: cols are for a grid, and a grid needs them');
+    for (const t of cols) if (!set.has(t)) say(f, `map: ${t} is no entry`);
+    for (const [name, second, cells, role] of mp.rows || []) {
+      if (!name || !second || !Array.isArray(cells) || (mp.kind !== 'numbers' && !cells.length)) { say(f, `map row ${name}: [name, note, [titles]]`); continue; }
+      if (mp.kind === 'numbers' && !set.has(second)) say(f, `map row ${name}: ${second} is no entry`);
+      for (const t of cells.map(titleOf)) {
+        if (!set.has(t)) say(f, `map row ${name}: ${t} is no entry`);
+        if (mp.kind === 'grid' && !cols.includes(t)) say(f, `map row ${name}: ${t} is not one of its columns`);
+      }
+      if (mp.kind === 'rail' && cells.some((c) => !Array.isArray(c) || !c[1])) say(f, `map row ${name}: a rail says where or when each game is`);
+      if ((mp.kind === 'tree') !== !!role || (role && !ROLES.includes(role))) say(f, `map row ${name}: role ${role}`);
+    }
+    if (mp.kind === 'grid') for (const t of cols) if (!mp.rows.some((r) => r[2].includes(t))) say(f, `map: ${t} is in no row`);
   }
   for (const h of f.hubs || []) if (!h.title || !h.ids || !Number.isInteger(h.from)) say(f, 'a hub needs title, from and ids');
   // one normalised title, two entries: they must differ in year (the year tells them apart)

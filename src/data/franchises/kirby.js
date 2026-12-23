@@ -16,6 +16,18 @@ export default {
       ['Air Ride', 'Racing on Warp Stars', ['Kirby Air Ride', 'Kirby Air Riders']],
     ],
   },
+  look: ['#d8578c', '#f6c945'],
+  map: {
+    kind: 'lanes', title: 'From Dream Land to the Forgotten Land',
+    note: 'There is little story to follow, so any row is a fine place to start.',
+    rows: [
+      ['The first games', 'Game Boy, NES and Super NES', ["Kirby's Dream Land", "Kirby's Adventure", "Kirby's Dream Land 2", 'Kirby Super Star', "Kirby's Dream Land 3"]],
+      ['In between', 'N64, Game Boy Advance and DS', ['Kirby 64: The Crystal Shards', 'Kirby & the Amazing Mirror', 'Kirby: Squeak Squad']],
+      ['Return to Dream Land', 'Wii, 3DS and Switch', ["Kirby's Return to Dream Land", 'Kirby: Triple Deluxe', 'Kirby: Planet Robobot', 'Kirby Star Allies']],
+      ['In 3D', 'A world to walk around', ['Kirby and the Forgotten Land']],
+      ['On Warp Stars', 'Racing', ['Kirby Air Ride', 'Kirby Air Riders']],
+    ],
+  },
   entries: [
     [1992, "Kirby's Dream Land"],
     [1993, "Kirby's Adventure"],

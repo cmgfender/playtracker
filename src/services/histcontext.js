@@ -46,7 +46,7 @@ export function periodStart(db, entry, h, start, end) {
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
   return before ? start : rel;
 }
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous' };
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -54,8 +54,11 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /**
  * The evidence about one entry's history. null when the entry has none (no pre-tracking minutes).
  * `window` overrides the window conflicts are checked against (a window about to be set).
+ * `shared`: for a caller that goes through many copies and shows none of `others` (left out then): one
+ * object handed to every call, which keeps what belongs to the game instead of reading it again for
+ * each of its copies (a game with 1,500 copies read 1,500 times 1,500 of them: 5 seconds a page).
  */
-export function historyContext(db, entryId, { window = null } = {}) {
+export function historyContext(db, entryId, { window = null, shared = null } = {}) {
   const e = db.prepare('SELECT e.*, a.name account_name, a.state account_state FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?').get(entryId);
   if (!e || !(e.baseline_min > 0)) return null;
   const h = JSON.parse(e.hist || '{}');
@@ -72,9 +75,10 @@ export function historyContext(db, entryId, { window = null } = {}) {
   for (const a of pre) byMonth.set(monthKey(a.t), (byMonth.get(monthKey(a.t)) || 0) + 1);
   // (the game's entries first, then each one's play sessions by index: without table statistics
   // SQLite would walk every play session in the library instead)
-  const tracked = db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
+  const tracked = shared?.[e.game_id] ?? db.prepare(`SELECT MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, COUNT(*) n FROM sessions s
     WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind = 'play'`).get(e.game_id);
-  const others = db.prepare('SELECT e.id, e.platform, e.baseline_min, e.hist, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.id <> ? AND e.baseline_min > 0 AND e.excluded = 0')
+  if (shared) shared[e.game_id] = tracked;
+  const others = shared ? undefined : db.prepare('SELECT e.id, e.platform, e.baseline_min, e.hist, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? AND e.id <> ? AND e.baseline_min > 0 AND e.excluded = 0')
     .all(e.game_id, entryId).map((o) => {
       const oh = JSON.parse(o.hist || '{}');
       return { entry_id: o.id, platform: o.platform, account_name: o.account_name, minutes: o.baseline_min, window: oh.inference?.window || null, manual: !!(oh.manual?.start || oh.manual?.end) };
@@ -87,7 +91,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
     release && { key: 'release', label: 'Released', at: release, source: e.platform === 'steam' ? 'Steam store' : 'store', use: 'start' },
     // IGDB's date is the first release of what it matched: an early-access game's 1.0, another edition's date
     igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: applicable !== meta?.release_date ? 'System release' : `IGDB${meta?.name ? `: ${meta.name}` : ''}`, use: 'start' },
-    realTime(acc.account_created_at) && e.platform === 'steam' && { key: 'account', label: 'Steam account created', at: acc.account_created_at, use: 'start' },
+    realTime(acc.account_created_at) && ['steam', 'retroachievements'].includes(e.platform) && { key: 'account', label: `${PLATFORM[e.platform]} account created`, at: acc.account_created_at, use: 'start' },
     realTime(h.date_added) && { key: 'added', label: 'Added to library', at: h.date_added, source: e.platform === 'steam' ? 'Steam licenses' : 'import', use: 'start' },
     realTime(h.first_played_at) && { key: 'first_played', label: 'First played', at: h.first_played_at, source: where || 'import', use: 'start' },
     pre.length && { key: 'first_unlock', label: 'First achievement', at: pre[0].t, detail: pre[0].name || null, use: 'start' },
@@ -104,7 +108,7 @@ export function historyContext(db, entryId, { window = null } = {}) {
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
     manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
-    enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn'].includes(e.platform) && !e.enriched_at),
+    enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn', 'retroachievements'].includes(e.platform) && !e.enriched_at),
     marks,
     unlocks: {
       total: counts.n || 0, unlocked: counts.u || 0, before_tracking: pre.length,

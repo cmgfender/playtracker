@@ -1,6 +1,6 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 16, 2026_
+_Last updated: December 22, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
@@ -13,7 +13,10 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **Your library**: games, playtime, play sessions, stats, notes, and the platform accounts you connect.
   - With a Vestigo server, it is stored on that server, which you run yourself.
   - With "On this iPhone", it is stored on the device and saved to your private iCloud database (CloudKit) so it reaches your other devices. Apple holds that copy under your Apple Account. The developer cannot read it.
-- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
+- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key, a Guild Wars 2 API key, a RomM token, or the username and password of your own GameVault or Questarr server, or an ActivityWatch key): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
+- **Screenshots and clips**, only if you turn on Captures. With a server folder, the files stay in the folder you choose and the server only reads them. Anyone who can open your library can see them. With an iPhone album, the photos stay in Photos: their names, times and the games you match them to are kept on the phone and are not sent to your server or to us.
+- **Calendar on your iPhone**, only if you turn it on in App settings. Vestigo makes a calendar of its own, called Vestigo, and keeps your play sessions in it: the game's title, when you started and stopped, and how long you played. It adds, changes and deletes only its own events, and does not read or change your other calendars. iOS keeps the calendar in the account your new events go to, often iCloud, and apps you let read your calendars can see it.
+- **Siri, Shortcuts and Search**: the app gives iOS the titles of your games, so you can say a game's name to Siri or find it in Search. iOS keeps them on the device. They are not sent to us.
 - **App settings**: the mode you chose, your server's address, and whether you've seen the introduction, kept on the device.
 - **On Apple TV**: the TV only reads. It opens your library from your server (with a read-only token you approve) or from your private iCloud, and shows a summary in Top Shelf on the Home screen. It stores the last showcase on the TV so it can show it while the server is unreachable.
 
@@ -21,24 +24,28 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 
 - **GitHub**, only when you choose **Check for updates** in System. Your server requests the public release notes. GitHub sees the server’s IP address. Vestigo sends no library data, account details or installed version.
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
-- **The platforms you connect**, to read your own library and playtime: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation) and Nintendo. Each has its own privacy policy.
+- **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Chess.com, GameScrobbler, TETR.IO and ArenaNet (Guild Wars 2). Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous or Questarr server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
+- **Wikidata** (by the Wikimedia Foundation), only if you turn it on, to look for games IGDB has no match for: their titles and Steam app ids.
 - **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
 
 ### Images
 
-Game covers, achievement icons and platform art load straight from where they are hosted: Valve's, Microsoft's, Sony's and Nintendo's image servers, and IGDB's. That happens in the browser, on the iPhone and on the Apple TV, so those services see your device's IP address when an image loads, as they would on their own sites. A cover address that comes from a file you import loads from whatever site that file names.
+Game covers, achievement icons and platform art load straight from where they are hosted: Valve's, Microsoft's, Sony's, Nintendo's and RetroAchievements' image servers, and IGDB's. That happens in the browser, on the iPhone and on the Apple TV, so those services see your device's IP address when an image loads, as they would on their own sites. A cover address that comes from a file you import, or from a RomM, GameVault or Questarr server you connect, loads from whatever site it names.
 
 ### Optional services you set up
 
 Only if you turn them on in Settings, the server also talks to:
 
 - **Your Yamtrack server**, at the address you give, to send your games and playtime there.
-- **A webhook address** you choose (for example Discord or Slack), which receives sync results or a weekly summary: game titles and play time, never your sign-ins.
+- **Apps you choose to report to**, only after you set one up, each at the address or page you give: Ryot, Notion, Airtable, Grist, Obsidian and NeoDB (your games with their status, dates and rating, and hours where the app has a place for them), RomM and Questarr (play sessions with their start and end), Beeminder (the hours you played on each of the last 30 days), Mastodon, Bluesky, and a Discord or Slack channel or Matrix room (a post with the title, hours and rating of each game you finish, which others can see), or Home Assistant (what you are playing now, the last game you played, and your totals and streak). Notion, Airtable, Beeminder, Bluesky, Discord and Slack, and most Grist, Matrix, NeoDB and Mastodon sites, are run by others, with their own privacy policies. Hidden games are never named.
+- **Notifications**, through a webhook you choose (for example Discord or Slack), ntfy, Gotify or Telegram. The service you pick receives sync results, a weekly summary, milestones, games you took to 100% and a reminder that a sign-in is about to end: game titles, play time and the name you gave the account, never the sign-in itself. ntfy.sh and Telegram are run by other companies, with their own privacy policies.
+- **A spreadsheet**, if you make a spreadsheet link. Anyone who has the link can read your games or your play as a table. Google Sheets and Excel keep their copy where you keep the sheet. You can revoke the link in Settings, but a sheet may keep what it has already read.
+- **A calendar app**, if you make a calendar link. Anyone who has the link can read your last two years of play sessions: game titles, times and platforms, not your notes. A link for upcoming releases shows only the games on your wishlists and their release dates. Google Calendar and Outlook.com keep their copy on their own servers. You can revoke the link in Settings, but a calendar may keep what it has already read.
 
 ## Local network
 
-The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
+The app asks for Local Network access so it can find a Vestigo server on your home network (Bonjour, and port 7720 on your Wi-Fi network). It only checks whether a Vestigo server answers there. With "On this iPhone", the app also uses your network to reach a server of your own that you connected, such as Home Assistant, at the address you gave. A Vestigo server announces itself on your home network the same way (Bonjour), so the app can find it; set VESTIGO_MDNS=false to turn that off.
 
 ## What the app does not do
 

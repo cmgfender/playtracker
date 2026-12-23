@@ -13,10 +13,10 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptMemo } from './stats.js';
-import { franchiseList, franchiseDetail } from './franchises.js';
+import { dayKey, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
+import { franchiseIndex, franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
-import { membership } from './legends/members.js';
+import { membership, unitGame, careerGames } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
 import { GENS, GEN_BY_ID, MAKER_BY_ID, TREND_LIST, TREND_BY_ID, GENRE_LIST, GENRE_BY_ID } from './legends/catalog.js';
 import { listEras, suggestEras, dismissedEras } from './legends/eras.js';
@@ -29,38 +29,57 @@ export const LEGEND_KINDS = ['series', 'maker', 'generation', 'trend', 'genre', 
 const TREND_MIN_GAMES = 2;
 /** A genre, from this many: one horror game is not a horror career. */
 const GENRE_MIN_GAMES = 3;
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
 // (a console you typed by its key: its own name, Xbox 360 and not X360)
 const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) || (/^(?:pc|gog|ea|vr|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
 // a place play happened: a console by its own name (a Switch you played on is not "imported games"), else the platform's
 const placeName = (p) => (isConsole(p) ? PLAYED_ON[p] : platformName(p));
 
 // (a generation's members are a game's play on its consoles; a series' can be parts of a game - see legends/members.js)
-const playsOf = (m, ids) => careerPlays((ids || []).map((id) => m.genUnits?.get(id) ?? m.placeUnits?.get(id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
+const unitAt = (units, id) => { const x = units?.get(id); return x && unitGame(x); };
+const playsOf = (m, ids) => careerPlays((ids || []).map((id) => unitAt(m.genUnits, id) ?? unitAt(m.placeUnits, id) ?? m.units?.get(id) ?? m.games.get(id)).filter(Boolean));
 /** The plays of a platform legend (legends/members.js placeLegends): its units, with whether each was played there at all. */
-const placePlays = (m, place) => { const us = (m.sets.place?.get(place) || []).map((id) => m.placeUnits.get(id)).filter(Boolean); return careerPlays(us).map((p, i) => ({ ...p, seen: us[i].seen })); };
+const placePlays = (m, place) => { const us = (m.sets.place?.get(place) || []).map((id) => unitAt(m.placeUnits, id)).filter(Boolean); return careerPlays(us).map((p, i) => ({ ...p, seen: us[i].seen })); };
 const eraWindow = (era, today) => ({ from: era.from, to: era.to && era.to < today ? era.to : today });
 const weeksOf = (w) => Math.max(1, (new Date(`${w.to}T12:00`) - new Date(`${w.from}T12:00`)) / (7 * 86_400_000));
 const round1 = (n) => Math.round(n * 10) / 10;
 const minutesOf = (plays) => plays.reduce((a, p) => a + p.minutes, 0);
 
+/** A kind's legends by minutes, the most played first: [[id, minutes]]; of those with at least `least` games. */
+const rankOf = (m, kind, least = 1) => [...m.sets[kind]].filter(([, ids]) => ids.length >= least).map(([id, ids]) => [id, minutesOf(playsOf(m, ids))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+
 /**
  * Where every legend stands: the career's minutes, and each kind's legends by minutes, the most played
- * first ({ total, rank: { maker: [[id, minutes]], ... } }). A legend with no time has no place.
+ * first ({ total, rank: { maker: [[id, minutes]], ... } }). A legend with no time has no place. (A series: seriesStandings.)
  */
 function standings(db, now) {
-  return keptMemo(db, `legends:standing:${dayKey(now)}`, () => {
+  return keptLibraryMemo(db, `legends:standing:${dayKey(now)}`, () => {
     const m = membership(db, { now });
     const rank = {};
     const least = { trend: TREND_MIN_GAMES, genre: GENRE_MIN_GAMES };
-    for (const kind of ['series', 'maker', 'generation', 'trend', 'genre']) {
-      rank[kind] = [...m.sets[kind]].filter(([, ids]) => ids.length >= (least[kind] || 1)).map(([id, ids]) => [id, minutesOf(playsOf(m, ids))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    for (const kind of ['maker', 'generation', 'trend', 'genre']) {
+      rank[kind] = rankOf(m, kind, least[kind]);
     }
     // platforms: where it was played (a console, else Steam, a PC), as Legends lists them
     rank.platform = [...(m.sets.place || [])].map(([id]) => [id, minutesOf(placePlays(m, id))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
     return { total: [...m.games.values()].reduce((a, g) => a + g.minutes, 0), rank };
   });
 }
+
+/**
+ * A series' membership and standing, from the part of it a series page needs: no makers, trends,
+ * genres or consoles worked out (two thirds of the wait on a big library, and none of it shown).
+ */
+function seriesCareer(db, now) {
+  const { games, units, seriesNames, seriesSets } = careerGames(db, { now });
+  return { games, units, seriesNames, sets: { series: seriesSets } };
+}
+const seriesStandings = (db, now) => keptMemo(db, `legends:standing:series:${dayKey(now)}`, () => {
+  const m = seriesCareer(db, now);
+  // (the series the list shows: one you have only a demo or a soundtrack of is not among them)
+  const index = franchiseIndex(db, { now });
+  return { total: [...m.games.values()].reduce((a, g) => a + g.minutes, 0), rank: { series: rankOf(m, 'series').filter(([id]) => index.get(id)?.totals.games > 0) } };
+});
 
 /** Dated play on no console (Steam, a PC, a phone): { minutes, share (% of the career), from, to (years), places: [{ id, name, minutes }] } | null. */
 function offConsole(places, total) {
@@ -80,16 +99,25 @@ function offConsole(places, total) {
  * { career, eras: [...], suggested: [...] (eras found in your play, to adopt), series: [...] (the top 8; `series_total` in all), makers, generations (oldest first), trends, genres, platforms }
  * A card: { kind, id, name, tagline?, games, played, minutes, from, to (the years you played it), top, covers }.
  */
+/**
+ * The most played series, as Legends' first page lists them. Kept by itself: it is a few cards, and the
+ * series pages' whole index need not be held for it (a server with very little memory lets that go).
+ */
+export const topSeries = (db, { now = Date.now() } = {}) => libraryMemo(db, `legends:series-top:${dayKey(now)}`, () => franchiseList(db, { now, limit: 8 }));
+
 export function legends(db, settings, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
-  return keptMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+  return keptLibraryMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+    // (the games first, then the series, whose index can go before the rest: on a very small server they do not all fit)
+    careerGames(db, { now });
+    const fr = topSeries(db, { now });
+    letGo(db, 'franchises:');
     const m = membership(db, { now });
     const card = (kind, id, name, plays, extra = {}) => ({ kind, id, name, ...extra, ...brief(plays) });
     const eraUnlocks = db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ?`);
     const byMinutes = (a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name);
-    const fr = franchiseList(db, { now, limit: 8 });
     const all = careerPlays([...m.games.values()]);
     return {
       // (its games played: the count every page uses)
@@ -124,8 +152,8 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
   if (!LEGEND_KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${LEGEND_KINDS.join(', ')}`);
   const today = dayKey(now);
   const eras = listEras(settings);
-  return keptMemo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
-    const m = membership(db, { now });
+  return keptLibraryMemo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
+    const m = kind === 'series' ? seriesCareer(db, now) : membership(db, { now });
     const L = { kind, id: String(id), today, seriesNames: m.seriesNames, window: null };
     let own = {};
     if (kind === 'series') {
@@ -146,15 +174,15 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       const yourTo = m.genEnds?.get(id) ?? null;
       // the consoles of it you played on, the most played first
       const cons = new Map();
-      for (const uid of m.sets.generation.get(id) || []) for (const [k, v] of m.genUnits.get(uid)?.consoles || []) cons.set(k, (cons.get(k) || 0) + v);
+      for (const uid of m.sets.generation.get(id) || []) for (const [k, v] of m.genUnits.get(uid)?.u.consoles || []) cons.set(k, (cons.get(k) || 0) + v);
       Object.assign(L, { name: g.name, tagline: g.note, gen: { ...g, yourTo }, plays: playsOf(m, m.sets.generation.get(id)),
         consoles: [...cons].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => PLAYED_ON[k] || k) });
       // where your play went next: the first game on a later generation's consoles
       if (g.toDay) {
         let next = null;
         for (const later of GENS.filter((x) => x.index > g.index)) for (const uid of m.sets.generation.get(later.id) || []) {
-          const u = m.genUnits.get(uid); const d = u?.years?.[0]?.first;
-          if (d && (!next || d < next.day)) next = { day: d, console: [...(u.consoles || [])].sort((a, b) => b[1] - a[1])[0]?.[0], game: { id: u.id, title: u.title } };
+          const x = m.genUnits.get(uid); const d = x?.u.years[0]?.first;
+          if (d && (!next || d < next.day)) next = { day: d, console: [...x.u.consoles].sort((a, b) => b[1] - a[1])[0]?.[0], game: { id: x.g.id, title: x.g.title } };
         }
         if (next) L.next = { name: PLAYED_ON[next.console] || 'next consoles', day: next.day, game: next.game };
       }
@@ -216,7 +244,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
     if (kind !== 'era') L.achievements = L.plays.reduce((a, p) => a + (p.game.unlocked || 0), 0);
     const story = tell(L);
     // where it stands: its share of all the time on record, and its place among its kind
-    const st = standings(db, now);
+    const st = kind === 'series' ? seriesStandings(db, now) : standings(db, now);
     const list = st.rank[kind] || null;
     const at = list ? list.findIndex((x) => x[0] === L.id) : -1;
       // (first of one is no place: left out)

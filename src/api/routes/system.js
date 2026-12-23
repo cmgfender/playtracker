@@ -1,13 +1,14 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
+import { destination } from '../../services/webhook.js';
 import { milestones } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex } from '../../services/franchises.js';
-import { legends } from '../../services/legends.js';
+import { legends, topSeries } from '../../services/legends.js';
 import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
@@ -86,7 +87,7 @@ export function register(r, app, ctx) {
       },
       backups: app.backups ? (({ files, ...b }) => ({ ...b, before_upgrade: files.filter((f) => f.kind === 'before-upgrade').length, kept: files.length }))(app.backups.status()) : null,
       igdb: app.igdb ? (({ configured, running, last_run_at, last_error, last_counts, coverage, samples }) => ({ configured, running, last_run_at, last_error, last_counts, coverage, samples: samples || [] }))(app.igdb.status()) : null,
-      weekly_summary: { enabled: !!(settings.get('weekly_summary') && settings.get('webhook_url')), time: settings.get('weekly_summary_time'), last_sent_week: settings.get('weekly_summary_sent') || null },
+      weekly_summary: { enabled: !!(settings.get('weekly_summary') && destination(settings.all())), time: settings.get('weekly_summary_time'), last_sent_week: settings.get('weekly_summary_sent') || null },
       errors_24h: count("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?", Date.now() - 86_400_000),
       warnings_24h: count("SELECT COUNT(*) n FROM logs WHERE level = 'warn' AND time > ?", Date.now() - 86_400_000),
       accounts,
@@ -106,7 +107,6 @@ export function register(r, app, ctx) {
       () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
       () => computeStats(db, { range: 'year', group: 'month', ...warm }),
       () => franchiseIndex(db),
-      () => careerGames(db),
       () => milestones(db, { limit: 5 }),
       () => trophyCase(db),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
@@ -115,9 +115,15 @@ export function register(r, app, ctx) {
       () => platformYears(db, { estimates: warm.estimates }),
       () => timeMachine(db),
       () => lookback(db),
+      // (Legends last, and its games only now: the parts above are worked out with that much more room)
+      () => careerGames(db),
+      () => topSeries(db),
+      () => letGo(db, 'franchises:'),
       () => membership(db),
       () => legends(db, settings),
       () => legendsShowcase(db, settings),
+      // (every part above keeps its own answer: what they were worked from is most of a small server's memory)
+      () => letGo(db, 'legends:members:', 'legends:core:', 'franchises:'),
     ], c?.pause);
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
@@ -132,7 +138,7 @@ export function register(r, app, ctx) {
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
     const ms = milestones(db, { limit: 5 });
-    const playing = sync.nowPlaying();
+    const playing = ctx.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
@@ -185,7 +191,7 @@ export function register(r, app, ctx) {
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
-  r.get('/api/v1/glance', () => glance(db, { nowPlaying: sync.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
+  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
     summary: 'What the iPhone widgets show, in one small answer: the last 7 days, streak, next milestones, the game in hand and its finish forecast, '
       + 'this week in years before, the year so far and the games played lately. Readable with a read-only token',
     tag: 'stats',
@@ -193,6 +199,7 @@ export function register(r, app, ctx) {
       + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
       + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
       + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
+      + 'on_this_day: [{ game_id, title, day, event, minutes?, unlocks?, cover }], saved_memories: { YYYY-MM-DD: tracked play memory for the next week }, '
       + 'lookback: { last_year: { game_id, title, minutes, estimated, cover } | null (this week last year), month, years: [{ year, years_ago, minutes, games, top: { game_id, title, minutes, cover } }] (this month in years before, 3) }, '
       + 'year: { year, minutes, games, finished, best_week: { from, minutes } | null, days: { YYYY-MM-DD: minutes } (tracked play), top: [{ game_id, title, minutes, cover }] (3) }, '
       + 'lifetime: { minutes, games }, games: [{ game_id, title, minutes (last 90 days), last_day, total_minutes, status, achievements: { unlocked, total } | null, forecast (as playing) | null, cover }] (played in the last 90 days, newest first, 12) }. Covers are widget-sized https URLs or null',

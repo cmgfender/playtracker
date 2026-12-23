@@ -1,6 +1,7 @@
 import { minutesValue } from '../util.js';
 import { ProviderError, spacer } from './http.js';
 import { text, percent, cached } from '../services/achievements.js';
+import { STAYS_DAYS, steamDate } from '../services/upcoming.js';
 
 // GetPlayerSummaries personastate
 const PERSONA = ['Offline', 'Online', 'Busy', 'Away', 'Snooze', 'Looking to trade', 'Looking to play'];
@@ -57,6 +58,7 @@ function schemaAchievements(r) {
 export const steam = {
   id: 'steam',
   label: 'Steam',
+  group: 'store',
   fields: [
     { key: 'api_key', label: 'Steam Web API key', type: 'password', required: true,
       steps: [
@@ -240,6 +242,34 @@ export const steam = {
       checked.push(...ids);
     }
     return { covers: out, checked };
+  },
+
+  /**
+   * The wishlist (IWishlistService/GetWishlist), and what on it is still to come: { total, games: [{ id,
+   * title, on }] }, `on` as upcoming.js keeps dates. A private wishlist reads as an empty one: Steam
+   * answers both alike. A reply that stops half way throws, so the last whole one stays.
+   */
+  async wishlist(account, ctx, { now = Date.now() } = {}) {
+    const key = encodeURIComponent(account.config.api_key);
+    const r = await ctx.http(`${API}/IWishlistService/GetWishlist/v1/?key=${key}&steamid=${account.state.steamid64}`, {}, { retries: 1 });
+    if (!r?.response || typeof r.response !== 'object') throw new ProviderError('Steam returned no wishlist');
+    const ids = [...new Set((Array.isArray(r.response.items) ? r.response.items : []).map((x) => Number(x?.appid)).filter((x) => Number.isSafeInteger(x) && x > 0))];
+    const games = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      if (ctx.stopped?.()) return null;
+      const input = { ids: ids.slice(i, i + 100).map((appid) => ({ appid })), context: { language: 'english', country_code: 'US' }, data_request: { include_release: true } };
+      const page = await ctx.http(`${API}/IStoreBrowseService/GetItems/v1/?key=${key}&input_json=${encodeURIComponent(JSON.stringify(input))}`, {}, { retries: 1 });
+      if (!Array.isArray(page?.response?.store_items)) throw new ProviderError('Steam returned no details for the wishlist');
+      for (const it of page.response.store_items) {
+        const title = text(it?.name);
+        const id = Number(it?.appid ?? it?.id);
+        if (!title || !it.release || !ids.includes(id)) continue;
+        const out = !it.release.is_coming_soon;
+        if (out && !(Number(it.release.steam_release_date) * 1000 > now - STAYS_DAYS * DAY)) continue;
+        games.push({ id, title: title.slice(0, 200), on: steamDate(it.release) });
+      }
+    }
+    return { total: ids.length, games };
   },
 
   /**

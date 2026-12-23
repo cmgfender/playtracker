@@ -1,5 +1,6 @@
 // Where you played a game, as you typed it ("PS2", "Nintendo 64", "x360"): a platform key and its name.
-// No imports: db.js's migrations use it too.
+// Imports nothing but a table: db.js's migrations use it too.
+import { MORE_LABELS, MORE_ALIASES } from '../data/consoles.js';
 
 // where you played it: key -> name (the key is the copy's platform)
 export const PLAYED_ON = {
@@ -11,6 +12,7 @@ export const PLAYED_ON = {
   sms: 'Master System', genesis: 'Genesis / Mega Drive', saturn: 'Saturn', dreamcast: 'Dreamcast',
   ps1: 'PlayStation', ps2: 'PlayStation 2', ps3: 'PlayStation 3', ps4: 'PlayStation 4', ps5: 'PlayStation 5', psp: 'PSP', vita: 'PS Vita',
   xbox_og: 'Xbox (original)', x360: 'Xbox 360', xone: 'Xbox One', xsx: 'Xbox Series X|S', xbox: 'Xbox',
+  ...MORE_LABELS,
   other: 'Somewhere else',
 };
 // Everything the picker prints must work again when typed, pasted or
@@ -29,12 +31,44 @@ const ALIAS = {
   // nicknames and short forms people type
   gcn: 'gamecube', supernes: 'snes', sfc: 'snes', 64: 'n64', 360: 'x360', xbo: 'xone', xboxonex: 'xone', xboxones: 'xone',
   seriesx: 'xsx', seriess: 'xsx', seriesxs: 'xsx', xsx: 'xsx', xss: 'xsx', ogxbox: 'xbox_og', gamepass: 'xbox', steamdeck: 'steam',
-  vcs: 'atari2600', segacd: 'genesis', psvr: 'ps4', psvr2: 'ps5',
+  vcs: 'atari2600', atarivcs: 'atari2600', atarivideocomputersystem: 'atari2600', 2600: 'atari2600', psvr: 'ps4', psvr2: 'ps5',
   elsewhere: 'other', unknown: 'other', emulator: 'other',
   // as IGDB names them
   pcmicrosoftwindows: 'pc', nintendoentertainmentsystem: 'nes', supernintendoentertainmentsystem: 'snes', segamegadrivegenesis: 'genesis',
   nintendogamecube: 'gamecube', segamastersystem: 'sms', nintendoswitch2: 'switch2', ns2: 'switch2', n3ds: '3ds',
+  // ... and as emulators, launchers and other trackers do
+  familycomputer: 'nes', familycomputerdisksystem: 'nes', famicomdisksystem: 'nes', fds: 'nes', nesfamicom: 'nes', famicomnes: 'nes', nesclassic: 'nes', nesclassicedition: 'nes',
+  snesclassic: 'snes', snesclassicedition: 'snes', supernesclassic: 'snes', supernesclassicedition: 'snes', superfamicomsnes: 'snes', satellaview: 'snes', supernintendoentertainment: 'snes',
+  md: 'genesis', smd: 'genesis', gen: 'genesis', megadrivegenesis: 'genesis', genesismini: 'genesis', megadrivemini: 'genesis', nomad: 'genesis',
+  mastersystemmarkiii: 'sms', markiii: 'sms', segamarkiii: 'sms', nintendo64dd: 'n64', '64dd': 'n64', dmg: 'gb', supergameboy: 'gb', gameboypocket: 'gb', gameboyadvancesp: 'gba', gameboymicro: 'gba',
+  dsi: 'nds', nintendodsi: 'nds', dslite: 'nds', newnintendo3ds: '3ds', '2ds': '3ds', nintendo2ds: '3ds', new3ds: '3ds', dc: 'dreamcast', sat: 'saturn', switchlite: 'switch', switcholed: 'switch',
+  xboxclassic: 'xbox_og', microsoftxbox: 'xbox_og', firstxbox: 'xbox_og', ps5pro: 'ps5', ps4pro: 'ps4', pstv: 'vita', pspgo: 'psp', playstationtv: 'vita', playstationvr: 'ps4', playstationvr2: 'ps5',
+  snesna: 'snes', sufami: 'snes', sufamiturbo: 'snes', n64dd: 'n64', gameboyplayer: 'gba',
+  mame: 'arcade', fbneo: 'arcade', finalburnneo: 'arcade', fbneoarcadegames: 'arcade', fbalpha: 'arcade', arcademachine: 'arcade', cps1: 'arcade', cps2: 'arcade', cps3: 'arcade',
+  ...MORE_ALIASES,
 };
+const MAKERS = /^(?:nintendo|sega|atari|sony|microsoft|nec|snk|bandai|commodore|sinclair|mattel|philips|panasonic)\s*[-:]?\s+/i;
+/** One console named by a key, its label or another name of it; null for none. */
+function nameOf(raw) {
+  const k = compact(raw);
+  if (!k) return null;
+  return Object.hasOwn(PLAYED_ON, raw.toLowerCase()) ? raw.toLowerCase() : Object.hasOwn(PLAYED_ON, k) ? k : LABELS.get(k) || (Object.hasOwn(ALIAS, k) ? ALIAS[k] : null);
+}
+/**
+ * The console a name stands for, or null. A name can carry its maker ("Sega Game Gear", "Nintendo - Game
+ * Boy"), a second name after a slash, a dash or in brackets ("NES/Famicom", "Super Nintendo (SNES)") or a region
+ * ("Mega Drive (Europe)"): its parts are read when the whole is not known, and count only when they agree
+ * ("PS4/PS5" is no one console).
+ */
+export function consoleKey(text) {
+  const raw = String(text ?? '').trim().slice(0, 120);
+  const whole = nameOf(raw) || nameOf(raw.replace(MAKERS, ''));
+  if (whole) return whole;
+  if (!/[/()[\]|,]|\s-\s/.test(raw)) return null;
+  const parts = raw.split(/[/()[\]|,]+|\s-\s/).map((x) => x.trim()).filter(Boolean);
+  const keys = new Set(parts.map((x) => nameOf(x) || nameOf(x.replace(MAKERS, ''))).filter((k) => k && k !== 'other'));
+  return keys.size === 1 ? [...keys][0] : null;
+}
 
 /** Every name a playthrough's platform knows: [{ platform, label, aliases }] (the phrase reader matches what you typed against them). */
 export function playedOnList() {
@@ -47,7 +81,7 @@ export function playedOn(text) {
   const raw = String(text ?? '').trim();
   if (!raw) return { platform: 'other', label: PLAYED_ON.other };
   const k = compact(raw);
-  const key = Object.hasOwn(PLAYED_ON,raw.toLowerCase()) ? raw.toLowerCase() : Object.hasOwn(PLAYED_ON,k) ? k : LABELS.get(k) || (Object.hasOwn(ALIAS,k) ? ALIAS[k] : null);
+  const key = consoleKey(raw);
   if (key) return { platform: key, label: PLAYED_ON[key] };
   // a name Vestigo does not know: kept as you wrote it (never "manual": that is the copy sessions you log go to)
   const slug = k.slice(0, 24) || 'other';

@@ -65,7 +65,7 @@ export function datesCard(g) {
 /** One date's input: Day / Month / Year, then the box for it, and Clear. */
 function dateInput(r, on, clue) {
   const p = precisionOf(on);
-  const seg = ['day', 'month', 'year'].map((x) => `<button type="button" data-prec="${x}" class="${x === p ? 'on' : ''}" aria-pressed="${x === p}">${x[0].toUpperCase()}${x.slice(1)}</button>`).join('');
+  const seg = ['day', 'month', 'year'].map((x) => `<button type="button" data-prec="${x}" class="${x === p ? 'on' : ''}">${x[0].toUpperCase()}${x.slice(1)}</button>`).join('');
   return `<div class="sd-edit" data-col="${r.col}" data-was="${esc(on || '')}">
     <div class="sd-edit-h"><label class="sd-label" for="sd-${r.kind}">${r.label}</label><div class="seg sd-prec" aria-label="${r.label}: how exact">${seg}</div></div>
     <div class="row sd-edit-in">${boxFor(r, p, on)}<button type="button" class="btn ghost sm" data-clear ${on ? '' : 'hidden'}>Clear</button></div>
@@ -141,7 +141,7 @@ export function datesSheet(g, focus = null) {
           box.querySelector('.sd-prec').addEventListener('click', (e) => {
             const b = e.target.closest('[data-prec]'); if (!b) return;
             const old = valueOf(box.querySelector('input')) || '';
-            box.querySelectorAll('[data-prec]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+            box.querySelectorAll('[data-prec]').forEach((x) => { x.classList.toggle('on', x === b); });
             // the date kept as far as the new precision goes (March 2024 -> 2024; 2024 -> an empty day)
             box.querySelector('input').outerHTML = boxFor(r, b.dataset.prec, old && old.length >= { year: 4, month: 7, day: 10 }[b.dataset.prec] ? old : null);
             sync();

@@ -12,6 +12,14 @@ export default {
       ['The numbered games', 'Sanctuary and the war of Heaven and Hell', ['Diablo', 'Diablo II', 'Diablo III', 'Diablo IV']],
     ],
   },
+  look: ['#7f120d', '#f07a2a'],
+  map: {
+    kind: 'rail', title: 'Who you are up against',
+    note: 'One story, told in order. Immortal fills the gap between II and III.',
+    rows: [
+      ['Sanctuary', 'In the order it happens', [['Diablo', 'Diablo, under Tristram'], ['Diablo II', 'The three Prime Evils'], ['Diablo Immortal', 'Shards of the Worldstone'], ['Diablo III', 'The Black Soulstone'], ['Diablo IV', 'Lilith returns']]],
+    ],
+  },
   entries: [
     [1996, 'Diablo'],
     [2000, 'Diablo II'],

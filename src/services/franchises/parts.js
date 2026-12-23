@@ -10,7 +10,8 @@
 // When a game's entries land on different entries of one series, the game is told in parts: each
 // with its entries' minutes and dates and the release it is. Otherwise the game is placed as a whole.
 
-import { PLAYED_ON } from '../playedon.js';
+import { PLAYED_ON, consoleKey } from '../playedon.js';
+import { MORE_OUT, MORE_TO, isMore } from '../../data/consoles.js';
 import { dayKey } from '../stats.js';
 import { BY_KEY, yearless } from './catalog.js';
 import { normalizeTitle } from '../titles.js';
@@ -53,6 +54,9 @@ const HARDWARE = [
   [/atari ?2600/i, 1977, 1992],
 ];
 
+// (keys and names the patterns do not read by themselves)
+const SAME_AS = { __proto__: null, sms: 'master system', xbox_og: 'original xbox', nes: 'nes', snes: 'snes', genesis: 'genesis', atari2600: 'atari 2600', gb: 'game boy', '3ds': '3ds' };
+
 /**
  * The years a game played on this hardware can have come out in, [first, last] (last: null when it
  * is still sold), or null for hardware that says nothing (a PC, or nothing known). A title played on
@@ -61,7 +65,9 @@ const HARDWARE = [
 export function hardwareYears(text) {
   const out = [];
   for (const part of String(text || '').split('+').map((s) => s.trim()).filter(Boolean)) {
-    const hw = HARDWARE.find(([re]) => re.test(part));
+    const key = consoleKey(part);
+    if (isMore(key)) { out.push([Number(MORE_OUT[key].slice(0, 4)), MORE_TO[key] ?? null]); continue; }
+    const hw = HARDWARE.find(([re]) => re.test(part)) || (SAME_AS[key] && HARDWARE.find(([re]) => re.test(SAME_AS[key])));
     if (hw) out.push([hw[1], hw[2]]);
   }
   if (!out.length) return null;
@@ -109,7 +115,9 @@ export function entryYear(en, gameYear) {
   const lo = hw?.[0] ?? null;
   let hi = [hw?.[1], playedYear].filter((x) => x != null).reduce((a, b) => Math.min(a, b), Infinity);
   if (hi === Infinity || (lo != null && hi < lo)) hi = hw?.[1] ?? null; // (a first play before the hardware existed: the dates are wrong)
-  let y = gameYear ?? hi ?? lo;
+  // (the day tracking began says when it was out by, not which release it is: with nothing else known, the title and that day decide)
+  const onlyTracked = gameYear == null && !hw && !(en.first_played_at > 0) && !(en.manual_start > 0);
+  let y = onlyTracked ? null : gameYear ?? hi ?? lo;
   if (y != null && lo != null && y < lo) y = lo;
   if (y != null && hi != null && y > hi) y = hi;
   return y;
@@ -125,7 +133,7 @@ export function partsOf(g, now = Date.now()) {
   if (!g.entries || g.entries.length < 2) return null;
   const keyOf = (h) => `${h.f.id}#${h.e.i}`;
   const placed = g.entries.map((en) => {
-    const hit = entryOf({ title: en.title || g.title, igdb_name: null, release_year: entryYear(en, g.release_year), ids: [`${en.platform}:${en.ext_id}`] });
+    const hit = entryOf({ title: en.title || g.title, igdb_name: null, release_year: entryYear(en, g.release_year), played_from: en.first_tracked_at > 0 ? new Date(en.first_tracked_at).getFullYear() : null, ids: [`${en.platform}:${en.ext_id}`] });
     // (only an entry of the series itself: a beta, bonus content or a launcher is no release of it)
     return { en, hit: hit?.e && (hit.how === 'title' || hit.how === 'version') ? hit : null };
   });

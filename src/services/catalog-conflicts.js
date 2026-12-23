@@ -1,11 +1,11 @@
-import { memo } from './stats.js';
+import { memo, unmarkedMemo } from './stats.js';
 import { knownLaunch, originalPlay } from './release-evidence.js';
 
 // Comparing all hours with a single edition requires compatible release
 // evidence on every counted copy. Reuse one read across library reports.
 // A single-game page only needs the indexed copies of that game.
 export function catalogConflicts(db, gameId=null) {
-  return memo(db, 'catalog-conflicts:'+(gameId ?? 'all'), ()=>{
+  return (gameId == null ? unmarkedMemo : memo)(db, 'catalog-conflicts:'+(gameId ?? 'all'), ()=>{
     const ids=new Set();
     const rows=db.prepare(`SELECT e.game_id,e.title,e.platform,e.meta,m.release_date
       FROM game_meta m JOIN entries e ON e.game_id=m.game_id

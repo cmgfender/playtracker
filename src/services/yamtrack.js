@@ -20,6 +20,9 @@ import { parseCsv, importRows, noteInvalidPlaytime, formulaSafe } from './import
 import { normalizeTitle } from './titles.js';
 import { HttpError } from '../util.js';
 import { BRAND } from '../brand.js';
+import { baseUrl } from '../providers/address.js';
+
+export { baseUrl };
 
 const MIN = 60_000;
 
@@ -231,15 +234,6 @@ export function yamtrackCsv(rows) {
 export const signature = (r) => crypto.createHash('sha1').update([r.media_id, r.title, r.progress, r.status, r.score, r.notes, r.start_date].join('\u0001')).digest('hex').slice(0, 16);
 
 // ------------------------------------------------------------------------------- the send
-
-/** A Yamtrack address as typed ("yamtrack.local:8000/", with or without a sub-path) made whole. */
-export function baseUrl(url) {
-  let s = String(url || '').trim();
-  if (!s) return '';
-  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
-  const u = new URL(s);
-  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
-}
 
 class Cookies {
   constructor() { this.jar = new Map(); }

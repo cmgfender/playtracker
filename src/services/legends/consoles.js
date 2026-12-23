@@ -13,8 +13,10 @@
 //                                                       there is no telling: no generation)
 // No database here: legends/members.js reads the rows and asks.
 
+import { MORE_OUT, MORE_TO, isMore } from '../../data/consoles.js';
 import { GENS } from './catalog.js';
 import { playedOn } from '../playedon.js';
+import { MANY_CONSOLES } from '../platforms.js';
 
 /** A console's generation (index into GENS), by the key playedon.js gives it. */
 const KEY_GEN = new Map();
@@ -23,9 +25,9 @@ export const keyGeneration = (key) => (key == null ? null : KEY_GEN.get(key) ?? 
 export const isConsole = (key) => KEY_GEN.has(key);
 
 /** Where play is on no console: a computer, a phone (the place is the copy's own platform). */
-const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr']);
+const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio']);
 /** Where the copy says nothing of the console: the game's other copies and IGDB decide. */
-const NO_PLACE = new Set(['manual', 'import', 'custom', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
+const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'gamescrobbler', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
 
 const XBOX_DEVICE = (d) => {
   const s = String(d).toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -39,6 +41,7 @@ const LAUNCH = {
   gamecube: '2001-09-14', xbox_og: '2001-11-15', nds: '2004-11-21', psp: '2004-12-12',
   x360: '2005-11-22', ps3: '2006-11-11', wii: '2006-11-19', '3ds': '2011-02-26', vita: '2011-12-17', wiiu: '2012-11-18', ps4: '2013-11-15', xone: '2013-11-22', switch: '2017-03-03',
   xsx: '2020-11-10', ps5: '2020-11-12', switch2: '2025-06-05',
+  ...MORE_OUT,
 };
 const launchOf = (k) => LAUNCH[k] || GENS[KEY_GEN.get(k)].fromDay;
 /** The console you would move on to from each one, in its own line (the Switch follows both the Wii U and the 3DS). */
@@ -48,9 +51,10 @@ const NEXT = {
   sms: 'genesis', genesis: 'saturn', saturn: 'dreamcast',
   ps1: 'ps2', ps2: 'ps3', ps3: 'ps4', ps4: 'ps5', psp: 'vita',
   xbox_og: 'x360', x360: 'xone', xone: 'xsx',
+  sg1000: 'sms', segacd: 'saturn', sega32x: 'saturn', atari5200: 'atari7800', gamewatch: 'gb',
 };
 /** The end of a line: the day the console was retired, with nothing of its own to move on to. */
-const RETIRED = { atari2600: '1992-01-01', dreamcast: '2001-03-31', vita: '2019-03-01' };
+const RETIRED = { ...Object.fromEntries(Object.entries(MORE_TO).map(([k, y]) => [k, `${y + 1}-01-01`])), atari2600: '1992-01-01', dreamcast: '2001-03-31', vita: '2019-03-01' };
 
 /** The day a console came out. */
 export const consoleLaunch = (k) => (KEY_GEN.has(k) ? launchOf(k) : null);
@@ -104,6 +108,12 @@ export function copyConsoles(platform, meta) {
     const devs = String(m.device || '').split('+').filter(Boolean);
     return { ...none, keys: devs.length ? devs.map((d) => (/bee|switch ?2|^s2$/i.test(d) ? 'switch2' : 'switch')) : ['switch'] };
   }
+  if (MANY_CONSOLES.has(p)) {
+    // an emulator plays one console's game; the service names which
+    const { platform: key } = playedOn(m.device);
+    if (KEY_GEN.has(key)) return { ...none, keys: [key] };
+    return { ...none, place: NO_CONSOLE.has(key) ? key : p };
+  }
   if (NO_CONSOLE.has(p)) return { ...none, place: p };
   if (NO_PLACE.has(p) || p.startsWith('import')) return { ...none, inherit: true };
   // a console Vestigo does not know, typed by name: a place of its own, no generation
@@ -132,7 +142,9 @@ export function gameConsoles(igdbPlatforms, copies = []) {
     const k = igdbConsole(name);
     if (k) keys.add(k);
   }
-  return { keys: [...keys], pc, copies: [...new Set(copies.filter(Boolean))] };
+  // (Sonic came out on the Genesis and the Game Gear: with nothing said, it was the better-known one)
+  const known = [...keys].filter((k) => !isMore(k));
+  return { keys: known.length ? known : [...keys], pc, copies: [...new Set(copies.filter(Boolean))] };
 }
 
 /**

@@ -8,8 +8,11 @@ import { background } from '../util.js';
 // Matching, per game: a Steam copy's app id is looked up among IGDB's external ids (exact);
 // otherwise the title is searched and the best candidate taken only when its name (or one of
 // its alternative names) is the same title once normalized, preferring main games, the
-// platforms owned here and well-known entries. A game with no safe match is marked 'none' and
-// tried again later; a match chosen by hand (PUT /games/:id/meta) is never replaced.
+// platforms owned here and well-known entries. A title with no match is searched once more among
+// main games of its platforms (the search ranks a game's seasons and bundles above it), and an
+// Xbox 360 title's short name ("Castlevania LoS") is read against Xbox 360 games. A game with no
+// safe match is marked 'none' and tried again later; a match chosen by hand (PUT /games/:id/meta)
+// is never replaced.
 //
 // IGDB allows 4 requests a second: requests here are spaced to ~3 a second, one at a time, and
 // title searches go one to a request. Details are refreshed every 30 days.
@@ -20,8 +23,13 @@ import { createHash } from 'node:crypto';
 import { env } from '../env.js';
 import { tx, libraryLease } from '../db.js';
 import { normalizeTitle } from './titles.js';
+import { igdbDate, wishDates } from './upcoming.js';
+import { unmemoized } from './stats.js';
 import { reconcileAssumed } from './assumed.js';
 import { httpJson, spacer, ProviderError } from '../providers/http.js';
+import { Wikidata } from './wikidata.js';
+import { PLAYED_ON, consoleKey } from './playedon.js';
+import { MORE_CONSOLES } from '../data/consoles.js';
 
 const DAY = 86_400_000;
 const API = 'https://api.igdb.com/v4';
@@ -31,13 +39,37 @@ const REFRESH_AFTER = 30 * DAY;     // details of a matched game
 const RETRY_NONE_AFTER = 14 * DAY;  // a game nothing matched
 const MAX_TRIES = 6;                // ... at most this many times
 const SEARCH_BATCH = 50;            // titles searched between progress updates
-const MATCH_VERSION = 4;            // 2: searches one title per request (games nothing matched before are looked up again)
+const MATCH_VERSION = 6;            // 2: searches one title per request (games nothing matched before are looked up again)
                                     // 3: a title match must be a game its platform can hold (stored title matches are checked once)
                                     // 4: a store's own words are left out of the search ("for Xbox Series X|S", "(Game Preview)"): unmatched games are looked up again
+                                    // 5: a title the search buries is searched again among main games of its platforms, and an Xbox 360
+                                    //    title's short name is read ("Castlevania LoS"): unmatched games are looked up again
+                                    // 6: a copy on a console of its own (SNES, Genesis, N64) matches that console's game, not another version of
+                                    //    the name: title matches of games on one are checked once
 const TAGS_VERSION = 2;             // 2: engines and release platforms are kept too (matched games are refreshed to get them)
 const IDS_PER_REQUEST = 200;
 // IGDB platform ids of the platforms tracked here (a candidate on one of them is preferred)
 const PLATFORM_IDS = { steam: [6, 14, 3], xbox: [49, 169, 12, 11], psn: [48, 167, 9, 46, 8] };
+// ... and where a second search looks: those, PC for Xbox (its PC games), the Switches
+const SEARCH_IDS = { __proto__: null, ...PLATFORM_IDS, xbox: [...PLATFORM_IDS.xbox, 6], nintendo: [130, 508] };
+const X360 = 12;
+// A copy on one console, typed or named by a file: IGDB's ids of that console. Its game must be one that
+// came out there: "Aladdin" on the SNES and on the Genesis are two games, and "Sonic the Hedgehog" has
+// five of the name.
+const CONSOLE_IDS = {
+  nes: [18, 99, 51], snes: [19, 58], n64: [4, 416], gamecube: [21], wii: [5], wiiu: [41], switch: [130], switch2: [508],
+  gb: [33], gbc: [22], gba: [24], nds: [20, 159], '3ds': [37, 137], sms: [64], genesis: [29], saturn: [32], dreamcast: [23],
+  ps1: [7], ps2: [8], ps3: [9], ps4: [48], ps5: [167], psp: [38], vita: [46], xbox_og: [11], x360: [12], xone: [49], xsx: [169], atari2600: [59],
+  ...Object.fromEntries(MORE_CONSOLES.map((c) => [c.key, c.igdb])),
+};
+const KEY_OF_ID = new Map(Object.entries(CONSOLE_IDS).flatMap(([k, ids]) => ids.map((id) => [id, k])));
+// What else it plays: a Game Boy game on a Game Boy Color, a Genesis game with a Sega CD or 32X attached
+const PLAYS_TOO = { gbc: ['gb'], gba: ['gbc', 'gb'], nds: ['gba'], '3ds': ['nds'], wii: ['gamecube'], wiiu: ['wii'], switch2: ['switch'], ps2: ['ps1'], ps3: ['ps1', 'ps2'], ps5: ['ps4'], vita: ['psp', 'ps1'], psp: ['ps1'],
+  x360: ['xbox_og'], xone: ['x360', 'xbox_og'], xsx: ['xone', 'x360', 'xbox_og'], genesis: ['segacd', 'sega32x'], segacd: ['genesis'], sega32x: ['genesis', 'segacd'], atari7800: ['atari2600'], gamegear: ['sms'], sms: ['sg1000'], amiga: ['cd32'] };
+/** IGDB's ids of the games a copy on this console can be; null when the copy names no single console. */
+const consoleHolds = (key) => (Object.hasOwn(CONSOLE_IDS, key) ? new Set([key, ...(PLAYS_TOO[key] || [])].flatMap((k) => CONSOLE_IDS[k])) : null);
+const MAIN_TYPES = [0, 4, 8, 9, 10, 11]; // main, standalone, remake, remaster, expanded, port
+const DEEP_LIMIT = 50;
 const COVER = (id) => `https://images.igdb.com/igdb/image/upload/t_cover_big/${id}.jpg`;
 
 const DETAIL_FIELDS = 'fields *, genres.name, themes.name, game_modes.name, player_perspectives.name, franchises.name, involved_companies.developer, involved_companies.publisher, involved_companies.company.name, game_engines.name, platforms.name, cover.image_id, alternative_names.name, artworks.image_id, screenshots.image_id';
@@ -71,6 +103,9 @@ export function storeTitle(title) {
     for (const re of STORE_ONLY) t = t.replace(re, '').trim();
     if (t === before) break;
   }
+  // the console Vestigo adds to tell two copies of a name apart: "Aladdin (SNES)", "Halo (Xbox (original))"
+  const on = /^(.+?)\s*\(((?:[^()]|\([^()]*\))+)\)$/.exec(t);
+  if (on && Object.hasOwn(CONSOLE_IDS, consoleKey(on[2]) ?? '')) t = on[1];
   // a title the rules would leave nothing of is its own name
   return t ? { title: t, year } : { title: String(title || '').trim(), year: null };
 }
@@ -113,7 +148,7 @@ export function saneTimes({ main = null, extra = null, complete = null } = {}) {
 /** Is an IGDB candidate the main game (not a DLC, bundle, episode, mod...)? Field names changed over time. */
 const isMain = (c) => {
   const t = c.game_type ?? c.category;
-  return t == null || [0, 4, 8, 9, 10, 11].includes(typeof t === 'object' ? t.id : t); // main, standalone, remake, remaster, expanded, port
+  return t == null || MAIN_TYPES.includes(typeof t === 'object' ? t.id : t);
 };
 
 // A title alone names several games: "Whirligig" is a 2016 Steam app and a 1988 Amiga shooter,
@@ -131,13 +166,17 @@ const FIRST_YEAR = { xbox: 2001, psn: 1994, nintendo: 2017 };
  */
 export function fits(c, platforms = []) {
   const families = [...new Set(platforms)].filter(Boolean);
-  if (!families.length || families.some((f) => !HOME[f])) return true;
+  if (!families.length || families.some((f) => !HOME[f] && !Object.hasOwn(CONSOLE_IDS, f))) return true;
+  const ids = (c.platforms || []).map((p) => (p && typeof p === 'object' ? p.id : p)).filter(Number.isInteger);
   const names = (c.platforms || []).map((p) => (typeof p === 'object' ? p?.name || p?.abbreviation : typeof p === 'string' ? p : null)).filter(Boolean);
   const listed = (c.platforms || []).length > 0;
+  if (families.some((f) => { const holds = consoleHolds(f); return holds && ids.some((id) => holds.has(id)); })) return true;
+  if (families.every((f) => !HOME[f])) return !ids.length; // (its console is known, and is not among the game's)
   if (listed && !names.length) return true; // only ids came back: nothing to read
   const date = Number(c.first_release_date) > 0 ? Number(c.first_release_date) * 1000 : Number(c.release_date) > 0 ? Number(c.release_date) : null;
   const year = date ? new Date(date).getUTCFullYear() : null;
   return families.some((f) => {
+    if (!HOME[f]) return false;
     if (names.some((n) => HOME[f].test(n))) return true;
     if (ALSO[f] && names.some((n) => ALSO[f][0].test(n))) return year == null || year >= ALSO[f][1];
     return !names.length && (year == null || year >= (FIRST_YEAR[f] || 0));
@@ -158,7 +197,7 @@ export function pickMatch(title, candidates, platforms = [], { year = null } = {
   if (!want) return null;
   const yearOf = (c) => (c.first_release_date > 0 ? new Date(c.first_release_date * 1000).getUTCFullYear() : null);
   const exactName = light(title);
-  const wantedPlatforms = new Set(platforms.flatMap((p) => PLATFORM_IDS[p] || []));
+  const wantedPlatforms = new Set(platforms.flatMap((p) => PLATFORM_IDS[p] || CONSOLE_IDS[p] || []));
   let best = null;
   for (const c of candidates || []) {
     if (!c?.id || !c.name) continue;
@@ -185,6 +224,144 @@ export function matchTitle(title, candidates, platforms = []) {
   return pickMatch(st.title, candidates, platforms, { year: st.year }) || (spaced !== st.title ? pickMatch(spaced, candidates, platforms, { year: st.year }) : null);
 }
 
+// ---------------------------------------------------------------- short names
+// An Xbox 360 title's name is often not the game's: the subtitle is left off ("Enslaved", "The
+// Bureau"), the series is ("Modern Warfare 2", "The Stick of Truth"), words are run together
+// ("SplinterCellConviction") or cut to their initials ("Castlevania LoS", "Viva Piñata: TIP",
+// "DR2: CASE ZERO", "Call of Duty: WaW"). No search finds a game by those, and no name equals them.
+// (I, V and X are also letters: "Mega Man X" is not "Mega Man 10")
+const ROMAN = { ii: 2, iii: 3, iv: 4, vi: 6, vii: 7, viii: 8, ix: 9 };
+const numberOf = (w) => (/^\d+$/.test(w) ? Number(w) : ROMAN[w] ?? null);
+const plain = (s) => String(s || '').replace(/[™®©℠]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+/** "SplinterCellConviction" as "Splinter Cell Conviction": only a title of one long word with capitals inside it. */
+export const unrun = (title) => {
+  const t = String(title || '').trim();
+  return /^\S{10,}$/.test(t) && /[a-z][A-Z]/.test(t) ? t.replace(/([a-z])([A-Z])/g, '$1 $2') : t;
+};
+// The words of a name: { w (lower case), cut (written with a full stop: "Ult."), caps (two capitals
+// or more: it can be initials, which "Me" and "It" are not), own ("Clancy's"), end (a colon or a
+// dash follows: the name's own break) }
+function wordsOf(name) {
+  const out = [];
+  for (const part of plain(unrun(name)).split(/:\s*|\s+[-–—]\s+/)) {
+    const before = out.length;
+    for (const raw of part.split(/[^\p{L}\p{N}.'’]+/u)) {
+      const w = raw.toLowerCase().replace(/['’.]/g, '');
+      if (w) out.push({ w, cut: /\.$/.test(raw) && w.length >= 2, caps: (raw.match(/\p{Lu}/gu) || []).length >= 2, own: /['’]s$/i.test(raw), end: false });
+    }
+    if (out.length > before) out.at(-1).end = true;
+  }
+  return out;
+}
+// Where the title's words from i on can end in the name's words from j on: a word is itself (or the
+// same number: II, 2), the start of one when written with a full stop, or the initials of the next
+// few (and a number after them: DR2). real: whether a whole word has stood for itself so far.
+function ends(T, i, N, j, real, out) {
+  if (i === T.length) { if (real) out.add(j); return out; }
+  const t = T[i];
+  const n = N[j];
+  if (!n) return out;
+  const same = t.w === n.w || (numberOf(t.w) != null && numberOf(t.w) === numberOf(n.w));
+  if (same) ends(T, i + 1, N, j + 1, real || (t.w.length >= 3 && numberOf(t.w) == null), out);
+  else if (t.cut && n.w.startsWith(t.w)) ends(T, i + 1, N, j + 1, real, out);
+  const short = t.caps && numberOf(t.w) == null ? t.w.match(/^([a-z]{2,6})(\d*)$/) : null;
+  if (short && !same) {
+    const [, letters, digits] = short;
+    let k = 0;
+    while (k < letters.length && N[j + k] && N[j + k].w[0] === letters[k]) k++;
+    if (k === letters.length && (!digits || (N[j + k] && numberOf(N[j + k].w) === Number(digits)))) ends(T, i + 1, N, j + k + (digits ? 1 : 0), real, out);
+  }
+  return out;
+}
+/**
+ * Is `title` a short way of writing `name`? 'whole' (every word of the name is in it, some as
+ * initials), 'part' (the name without its subtitle, or without the series it opens with: what comes
+ * before a colon or dash, or a maker's name: "Tom Clancy's"), or null.
+ */
+export function shortFor(title, name) {
+  const T = wordsOf(title);
+  const N = wordsOf(name);
+  if (!T.length || !N.length || T.length > 12 || N.length > 24) return null;
+  if (ends(T, 0, N, 0, false, new Set()).has(N.length)) return 'whole';
+  if (T.reduce((a, t) => a + t.w.length, 0) < 5) return null;
+  for (const e of ends(T, 0, N, 0, false, new Set())) if (e < N.length && N[e - 1].end) return 'part';
+  for (let s = 1; s < N.length; s++) {
+    if (!(N[s - 1].end || (s >= 2 && N[s - 1].own))) continue;
+    if (ends(T, 0, N, s, false, new Set()).has(N.length)) return 'part';
+  }
+  return null;
+}
+
+/**
+ * The game an Xbox 360 title's short name stands for, among candidates: a main game released on
+ * the Xbox 360 whose name the title is a short way of writing, and the only such game (the whole
+ * name first, then a part of it). Two games it could be is no match.
+ */
+export function matchShort(title, candidates) {
+  const on360 = (c) => (c.platforms || []).some((p) => (typeof p === 'object' ? p?.id === X360 || /xbox 360|^x360$/i.test(p?.name || p?.abbreviation || '') : p === X360));
+  const tiers = { whole: new Map(), part: new Map() };
+  for (const c of candidates || []) {
+    if (!c?.id || !c.name || !isMain(c) || !on360(c)) continue;
+    const how = [c.name, ...(c.alternative_names || []).map((a) => a?.name)].map((n) => shortFor(title, n)).reduce((a, h) => (a === 'whole' || h === 'whole' ? 'whole' : a || h), null);
+    if (!how) continue;
+    const key = normalizeTitle(c.name);
+    const had = tiers[how].get(key);
+    if (!had || (c.total_rating_count || c.rating_count || 0) > (had.total_rating_count || had.rating_count || 0)) tiers[how].set(key, c);
+  }
+  for (const tier of [tiers.whole, tiers.part]) {
+    if (tier.size === 1) return [...tier.values()][0];
+    if (tier.size > 1) return null;
+  }
+  return null;
+}
+
+// What a store puts around a game's name and IGDB leaves off: a publisher's label ("EA SPORTS FIFA
+// 16" is "FIFA 16"), a maker's name ("Tom Clancy's Rainbow Six Siege" is now "Rainbow Six Siege"),
+// the half of a game a title stands for ("Crackdown 3: Campaign"), an edition ("Chernobylite
+// Complete Edition"), "Console", words in brackets, a subtitle of the store's own ("Fibbage: The
+// Hilarious Bluffing Party Game" is "Fibbage"). Many games keep theirs ("EA Sports FC 24", "Sid
+// Meier's Civilization VI", "Mass Effect Legendary Edition", "Halo: Reach"), so these are tried
+// only once the title as it is has found no match, and taken only when one game has that name.
+const AROUND = [/^EA SPORTS\s+/i, /^\p{L}+ \p{L}+['’]s\s+/u, /\s*[-–—:]\s*campaign$/i,
+  /\s*[-–—:]?\s*(?:complete|definitive|deluxe|gold|ultimate|enhanced|premium|special|anniversary|game of the year|goty)\s+edition$/i,
+  /\s+console(?:\s+edition)?$/i, /\s*\([^()]*\)\s*$/, /\s*:\s+.*$/];
+// A demo, beta or test build is not the game: its title is never read as the game's with a label
+const TRIAL = /\b(?:beta|demo|alpha|trial|test|tech test|preview|insider|playtest|lite)\b/i;
+// Letters of another alphabet that look like these: a store's title now and then has one ("Epiс")
+const LOOKALIKE = { а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', х: 'x', у: 'y', і: 'i', ј: 'j', ѕ: 's', А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X' };
+const latin = (title) => {
+  const t = String(title || '');
+  const odd = [...t].filter((ch) => Object.hasOwn(LOOKALIKE, ch)).length;
+  // (only a stray letter or two in a Latin title: a title in that alphabet is left as it is)
+  return odd && odd <= 2 && (t.match(/[a-z]/gi) || []).length >= 4 * odd ? [...t].map((ch) => LOOKALIKE[ch] ?? ch).join('') : t;
+};
+/** The title without what a store puts around the name, when that leaves a name: a list, mostly empty. */
+export function withoutLabels(title) {
+  const t = String(title || '').trim();
+  if (TRIAL.test(t)) return [];
+  const plainer = latin(t);
+  return [...new Set([plainer, ...AROUND.map((re) => plainer.replace(re, '').trim())])]
+    .filter((x) => x !== t && x.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+}
+/** The one candidate with exactly this name that the copy can be; none when two games have it. */
+export function onlyNamed(name, candidates, platforms = []) {
+  const want = normalizeTitle(name);
+  const same = (candidates || []).filter((c) => c?.id && c.name && normalizeTitle(c.name) === want && isMain(c) && fits(c, platforms));
+  return want && new Set(same.map((c) => c.id)).size === 1 ? same[0] : null;
+}
+/**
+ * What to search for the game an Xbox 360 short name stands for, after the title itself: without
+ * its cut words ("Marvel Ult. Alliance 2": the search knows no "Ult."), without its last word and
+ * without its first (the one that is initials: "Castlevania LoS", "COD: Black Ops II").
+ */
+export function shortSearches(title) {
+  const words = searchText(title).split(/\s+/).filter(Boolean);
+  if (words.length < 2) return [];
+  const uncut = words.filter((w) => !/\p{L}\.$/u.test(w));
+  return [...new Set([uncut.length < words.length ? uncut.join(' ') : null, words.slice(0, -1).join(' '), words.slice(1).join(' ')])]
+    .filter((q) => q && q.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
+}
+
 // Only facts that determine the edition belong here. Time played, ratings
 // and personal notes can change independently during a network request.
 const MATCH_FIELDS = `g.id, g.title, g.created_at, m.igdb_id, m.matched_by, m.locked,
@@ -200,9 +377,55 @@ export function matchVersion(db, id) {
   return row ? createHash('sha256').update(matchKey(row)).digest('hex') : null;
 }
 
+/**
+ * The platforms a game's copies are on, for matching: a copy that names its console counts as that
+ * console, whatever holds it (a game added by hand, RetroAchievements), and then says more than a copy
+ * that names none.
+ */
+export function copyPlatforms(copies, devices = []) {
+  const named = devices.map(consoleKey).filter((k) => k && Object.hasOwn(CONSOLE_IDS, k));
+  const all = copies.map(([, , platform, , , system]) => {
+    const key = system ? consoleKey(system) : null;
+    return key && Object.hasOwn(CONSOLE_IDS, key) ? key : platform;
+  });
+  const known = [...new Set([...named, ...all])].filter(Boolean);
+  const sure = known.filter((p) => Object.hasOwn(CONSOLE_IDS, p) || HOME[p]);
+  return sure.length && known.every((p) => sure.includes(p) || ['manual', 'import', 'custom', 'retroachievements', 'romm'].includes(p)) ? sure : known;
+}
+
+const TITLE_WORDS = /^(?:quest|odyssey|pico|lynx|jaguar|spectrum|supervision|gen|nomad|windows|computer|phone|android)\b/i;
+/**
+ * A console typed with a title in a search: "super metroid snes", "Sonic on Genesis", "Pitfall (Atari
+ * 2600)": { title, key }, or null. A number alone is the title's ("Super Mario 64").
+ */
+export function consoleInSearch(text) {
+  const t = String(text || '').trim();
+  const inBrackets = /^(.+?)\s*\(([^()]+)\)$/.exec(t);
+  if (inBrackets) { const key = consoleKey(inBrackets[2]); return key && Object.hasOwn(CONSOLE_IDS, key) ? { title: inBrackets[1], key } : null; }
+  const words = t.split(/\s+/);
+  for (let n = Math.min(4, words.length - 1); n >= 1; n--) {
+    const tail = words.slice(-n).join(' ');
+    if (/^[\d\s]+$/.test(tail)) continue;
+    // (words of titles too: Dragon Quest, Super Mario Odyssey. "on" or "for" before them says a console)
+    if (TITLE_WORDS.test(tail) && !/^(?:on|for|the|my)$/i.test(words[words.length - n - 1])) continue;
+    const key = consoleKey(tail);
+    if (!key || !Object.hasOwn(CONSOLE_IDS, key)) continue;
+    const title = words.slice(0, -n).join(' ').replace(/\s+(?:for|on)(?:\s+(?:the|my|an?))?$/i, '').trim();
+    return title.length >= 2 ? { title, key } : null;
+  }
+  return null;
+}
+
+// IGDB's short names of older machines are no names people use ("Atari2600", "SFAM", "Genesis/MegaDrive"):
+// Vestigo's own are shown. The newer ones' (PS2, X360) stay.
+const OWN_NAMES = new Set(['nes', 'snes', 'genesis', 'sms', 'saturn', 'atari2600', ...MORE_CONSOLES.map((c) => c.key)]);
+const OLD_IDS = ['n64', 'gb', 'gbc', 'ps1', 'dreamcast', ...OWN_NAMES].flatMap((k) => CONSOLE_IDS[k]);
+const platformName = (p) => (OWN_NAMES.has(KEY_OF_ID.get(p.id)) ? PLAYED_ON[KEY_OF_ID.get(p.id)] : p.abbreviation || p.name);
+
 export class Igdb {
   /** opts.api / opts.tokenUrl: other endpoints (tests); opts.spacing: ms between requests. */
-  constructor({ db, settings, log, api = API, tokenUrl = TOKEN_URL, spacing = 320 } = {}) {
+  constructor({ db, settings, log, api = API, tokenUrl = TOKEN_URL, spacing = 320, wikidata = new Wikidata() } = {}) {
+    this.wikidata = wikidata;
     this.db = db;
     this.settings = settings;
     this.log = log;
@@ -262,6 +485,72 @@ export class Igdb {
       out.set(x.key, q ? (await this.query('games', `${SEARCH_FIELDS}; search ${quote(q)}; limit 10;`)) || [] : []);
     }
     return out;
+  }
+
+  /**
+   * A second search for a title the first found no match for, among main games only and, when
+   * known, on the platforms the game is owned on. IGDB's search ranks a game's seasons, bundles
+   * and add-ons above it: "For Honor" came back as ten of its seasons, "Assassin's Creed" as ten
+   * other games of the series. An IGDB that refuses the query (400) has found nothing.
+   */
+  async searchMain(text, platforms = []) {
+    const q = searchText(text);
+    if (!q) return [];
+    const ids = [...new Set(platforms)].sort((a, b) => a - b);
+    try {
+      return (await this.query('games', `${SEARCH_FIELDS}; search ${quote(q)}; where game_type = (${MAIN_TYPES.join(',')}) & version_parent = null${ids.length ? ` & platforms = (${ids.join(',')})` : ''}; limit ${DEEP_LIMIT};`)) || [];
+    } catch (err) {
+      if (err.status !== 400) throw err;
+      return [];
+    }
+  }
+
+  /**
+   * The match for a game the plain search found none for: { match, candidates (what was read, for
+   * diagnostics) }. Among main games of its platforms by the same rules, as it is and then without
+   * a store's label around it; then, for an Xbox 360 title, as a short name among Xbox 360 games.
+   */
+  async matchDeeper(g) {
+    const platforms = g.platforms || [];
+    const families = [...new Set(platforms)];
+    const idsOf = (f) => SEARCH_IDS[f] || CONSOLE_IDS[f];
+    const where = families.length && families.every(idsOf) ? families.flatMap(idsOf) : [];
+    const title = unrun(storeTitle(g.title).title);
+    const pool = await this.searchMain(searchFor(title), where);
+    let strict = matchTitle(g.title, pool, platforms) || (title !== g.title ? matchTitle(title, pool, platforms) : null);
+    for (const bare of strict ? [] : withoutLabels(title)) {
+      const found = await this.searchMain(searchFor(bare), where);
+      pool.push(...found);
+      strict = onlyNamed(bare, found, platforms);
+      if (strict) break;
+    }
+    if (strict || !g.x360) return { match: strict, candidates: pool };
+    const seen = new Set(pool.map((c) => c.id));
+    const tries = shortSearches(title);
+    for (let i = 0; ; i++) {
+      const m = matchShort(title, pool);
+      if (m || i >= tries.length) return { match: m, candidates: pool };
+      for (const c of await this.searchMain(tries[i], [X360])) if (!seen.has(c.id)) { seen.add(c.id); pool.push(c); }
+    }
+  }
+
+  /**
+   * The match for a game no search here found, through Wikidata's link to its IGDB page: by its Steam
+   * app id, else by a name it has in some language, and only where one game alone has that name and
+   * fits the copy: { match, how }, or null.
+   */
+  async matchWikidata(g) {
+    const platforms = String(g.platforms || '').split(',').filter(Boolean);
+    const read = async (slugs) => (slugs.length ? (await this.query('games', `${SEARCH_FIELDS}; where slug = (${slugs.slice(0, 20).map(quote).join(',')}); limit 20;`)) || [] : [])
+      .filter((c) => slugs.includes(c.slug) && fits(c, platforms)).sort((a, b) => Number(isMain(b)) - Number(isMain(a)));
+    if (g.steam_appid) {
+      const [match] = await read(await this.wikidata.bySteam(g.steam_appid));
+      if (match) return { match, how: 'steam' };
+    }
+    const title = storeTitle(g.title).title;
+    const games = [];
+    for (const slugs of await this.wikidata.byName(title)) { const [c] = await read(slugs); if (c) games.push(c); }
+    return new Set(games.map((c) => c.id)).size === 1 ? { match: games[0], how: 'title' } : null;
   }
 
   /** IGDB games for Steam app ids: Map(appid -> igdb game id). */
@@ -363,7 +652,10 @@ export class Igdb {
   /** Games to look at now, most played first. */
   candidates(limit, now = Date.now()) {
     return this.db.prepare(`SELECT ${MATCH_FIELDS}, m.fetched_at,
-        (SELECT GROUP_CONCAT(platform) FROM entries e WHERE e.game_id = g.id) platforms,
+        (SELECT json_group_array(CASE WHEN json_valid(e.meta) THEN json_extract(e.meta, '$.device') END) FROM entries e WHERE e.game_id = g.id AND e.platform IN ('retroachievements', 'romm')) devices,
+        EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.platform = 'xbox' AND (e.ext_id LIKE 'import:trueachievements 360:%'
+          OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(e.meta) THEN CASE WHEN json_type(e.meta, '$.devices') = 'array' THEN json_extract(e.meta, '$.devices') ELSE '[]' END ELSE '[]' END) d
+            WHERE d.value = 'Xbox360'))) x360,
         (SELECT MIN(CAST(ext_id AS INTEGER)) FROM entries e WHERE e.game_id = g.id AND e.platform = 'steam' AND ext_id GLOB '[0-9]*') steam_appid,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
       FROM games g LEFT JOIN game_meta m ON m.game_id = g.id
@@ -371,8 +663,12 @@ export class Igdb {
         OR (m.igdb_id IS NULL AND m.locked = 0 AND m.tries < ? AND m.fetched_at < ?)
         OR (m.igdb_id IS NOT NULL AND m.fetched_at < ?)
         OR (m.igdb_id IS NOT NULL AND m.art_image IS NULL AND m.fetched_at > 0)
-      ORDER BY m.game_id IS NOT NULL, minutes DESC, g.id LIMIT ?`).all(MAX_TRIES, now - RETRY_NONE_AFTER, now - REFRESH_AFTER, limit);
+      ORDER BY m.game_id IS NOT NULL, minutes DESC, g.id LIMIT ?`).all(MAX_TRIES, now - RETRY_NONE_AFTER, now - REFRESH_AFTER, limit)
+      .map((g) => ({ ...g, platforms: copyPlatforms(JSON.parse(g.copies || '[]'), JSON.parse(g.devices || '[]')) }));
   }
+
+  /** Look again, at the next pass, for the games nothing was found for. */
+  forgetMisses() { this.db.prepare("DELETE FROM game_meta WHERE igdb_id IS NULL AND matched_by = 'none' AND locked = 0").run(); }
 
   /** How far matching has got: { total, matched, unmatched, pending, by: { steam, title, manual } }. */
   coverage() {
@@ -399,9 +695,15 @@ export class Igdb {
     // a better matcher looks again at the games the last one found nothing for
     const matchV = this.settings.get('igdb_match_v') || 1;
     if (matchV < MATCH_VERSION) {
-      this.db.prepare("DELETE FROM game_meta WHERE igdb_id IS NULL AND matched_by = 'none' AND locked = 0").run();
+      this.forgetMisses();
       // (3) matches made by title alone are read again, and dropped where the game cannot be that copy
       if (matchV < 3) this.db.prepare("UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL AND matched_by = 'title' AND locked = 0").run();
+      // (6) ... and so are those of a copy on one console, which could be any version of the name
+      else if (matchV < 6) {
+        this.db.prepare(`UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL AND matched_by = 'title' AND locked = 0
+          AND game_id IN (SELECT game_id FROM entries WHERE account_id IS NULL AND (platform IN (${Object.keys(CONSOLE_IDS).map(() => '?').join(',')})
+            OR (platform = 'manual' AND json_valid(meta) AND json_extract(meta, '$.played_on') IS NOT NULL)))`).run(...Object.keys(CONSOLE_IDS));
+      }
       this.settings.set({ igdb_match_v: MATCH_VERSION });
     }
     // more is kept of each game than before: the matched ones are due a refresh (the passes get to them in turn)
@@ -425,7 +727,7 @@ export class Igdb {
       const ids = new Map(); // game id -> [igdb id, how]
       const refresh = list.filter((g) => g.igdb_id != null);
       const refreshing = new Set(refresh.map((g) => g.id));
-      const ownedOn = new Map(list.map((g) => [g.id, String(g.platforms || '').split(',').filter(Boolean)]));
+      const ownedOn = new Map(list.map((g) => [g.id, g.platforms]));
       for (const g of refresh) ids.set(g.id, [g.igdb_id, g.matched_by]);
       const fresh = list.filter((g) => g.igdb_id == null && !g.locked);
       const steam = fresh.filter((g) => g.steam_appid);
@@ -436,17 +738,36 @@ export class Igdb {
       }
       const rest = fresh.filter((g) => !ids.has(g.id));
       let answered = 0;
+      let wikidata = this.settings.get('igdb_wikidata') === true;
       for (const part of chunks(rest, SEARCH_BATCH)) {
         const found = await this.search(part.map((g) => ({ key: g.id, title: g.title })));
         if (retired()) return null;
         for (const g of part) {
           if (!current(g.id)) continue;
-          const cands = found.get(g.id) || [];
+          let cands = found.get(g.id) || [];
           if (cands.length) answered++;
-          const m = matchTitle(g.title, cands, String(g.platforms || '').split(','));
+          let m = matchTitle(g.title, cands, g.platforms);
+          if (!m) {
+            // (a title the search buries, or an Xbox 360 title's short name: looked for again)
+            const deeper = await this.matchDeeper(g);
+            if (retired()) return null;
+            if (!current(g.id)) continue;
+            m = deeper.match;
+            if (m) counts.by_second_search = (counts.by_second_search || 0) + 1;
+            if (deeper.candidates.length) cands = cands.length ? [...cands, ...deeper.candidates] : deeper.candidates;
+          }
+          let how = 'title';
+          if (!m && wikidata) {
+            // (Wikidata out of reach never fails a pass: it is left alone until the next)
+            let found = null;
+            try { found = await this.matchWikidata(g); } catch (err) { wikidata = false; this.log?.warn(`Wikidata could not be asked: ${err.message}`); }
+            if (retired()) return null;
+            if (!current(g.id)) continue;
+            if (found) { m = found.match; how = found.how; counts.by_wikidata = (counts.by_wikidata || 0) + 1; }
+          }
           // what came back for the last few titles, for diagnostics
           this.state.samples = [{ title: g.title, searched: searchFor(g.title), candidates: cands.slice(0, 5).map((c) => c.name), matched: m ? m.name : null }, ...(this.state.samples || [])].slice(0, 8);
-          if (m) ids.set(g.id, [m.id, 'title']); else this.store(g.id, null, 'none');
+          if (m) ids.set(g.id, [m.id, how]); else this.store(g.id, null, 'none');
           if (!m) counts.none++;
         }
         this.state.done += part.length;
@@ -470,6 +791,9 @@ export class Igdb {
         // so the next pass searches the title afresh and keeps a candidate that fits, or none
         if ((how === 'title' || how === 'import') && refreshing.has(gameId) && !fits(rec, ownedOn.get(gameId))) {
           tx(this.db, () => {
+            // (its cover goes too, when it is still the one that match brought: the right game brings its own)
+            const had = this.db.prepare('SELECT cover_image FROM game_meta WHERE game_id = ? AND locked = 0').get(gameId)?.cover_image;
+            if (had) this.db.prepare('UPDATE games SET cover_url = NULL WHERE id = ? AND cover_url = ?').run(gameId, COVER(had));
             this.db.prepare('DELETE FROM game_meta WHERE game_id = ? AND locked = 0').run(gameId);
             this.db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(gameId);
           });
@@ -499,17 +823,58 @@ export class Igdb {
 
   /** Candidates for a title (the Wrong game? and Add a game dialogs): [{ id, name, year, release_date, platforms, cover_url, thumb_url, main, url }]. */
   async lookup(title) {
-    const found = (await this.search([{ key: 'x', title }])).get('x') || [];
+    // IGDB's own order buries the originals: "Super Mario World" gives the SNES game eighth, "Asteroids"
+    // never the Atari one. So main games are searched too, on the console when one was typed with the
+    // title, and games of exactly this name come first, best known first.
+    const typed = consoleInSearch(title);
+    const plain = (await this.search([{ key: 'x', title }])).get('x') || [];
+    const main = await this.searchMain(searchFor(typed ? typed.title : title), typed ? CONSOLE_IDS[typed.key] : []);
+    // (a list cut at its limit, "Sonic the Hedgehog", "Pac-Man": what came out on the older machines is asked for on its own)
+    if (!typed && main.length >= DEEP_LIMIT) main.push(...await this.searchMain(searchFor(title), OLD_IDS));
+    const called = (c, name) => [c.name, ...(c.alternative_names || []).map((a) => a?.name)].some((n) => n && light(n) === light(name));
+    const fame = (c) => c.total_rating_count || c.rating_count || 0;
+    const ranked = (list, name) => {
+      const same = list.filter((c) => isMain(c) && light(c.name) === light(name)).sort((a, b) => fame(b) - fame(a));
+      const also = list.filter((c) => isMain(c) && !same.includes(c) && called(c, name)).sort((a, b) => fame(b) - fame(a));
+      return [...same, ...also, ...list.filter((c) => !same.includes(c) && !also.includes(c))];
+    };
+    const order = typed ? [...plain.filter((c) => light(c.name) === light(title)), ...ranked(main, typed.title), ...plain] : ranked([...plain, ...main], title);
+    const seen = new Set();
+    const found = order.filter((c) => c?.id && c.name && !seen.has(c.id) && seen.add(c.id)).slice(0, 20);
     return found.map((c) => {
       const img = c.cover && typeof c.cover === 'object' ? c.cover.image_id : null;
       return {
         id: c.id, name: c.name, year: c.first_release_date ? new Date(c.first_release_date * 1000).getUTCFullYear() : null,
         release_date: c.first_release_date ? c.first_release_date * 1000 : null,
-        platforms: (c.platforms || []).filter((p) => p && typeof p === 'object').map((p) => p.abbreviation || p.name).filter(Boolean),
+        platforms: [...new Set((c.platforms || []).filter((p) => p && typeof p === 'object').map(platformName).filter(Boolean))],
+        ...(typed && (c.platforms || []).some((p) => CONSOLE_IDS[typed.key].includes(p?.id)) ? { played_on: PLAYED_ON[typed.key] } : {}),
         cover_url: img ? COVER(img) : null, thumb_url: img ? `https://images.igdb.com/igdb/image/upload/t_thumb/${img}.jpg` : null,
         main: isMain(c), url: c.url || null,
       };
     });
+  }
+
+  /**
+   * When the games on your wishlist come out, as exactly as IGDB says (upcoming.js). Twice a day, since
+   * dates move, and at once for a game just added; the details of a game are read again only monthly.
+   */
+  async readWishDates({ now = Date.now() } = {}) {
+    if (this.stopped || !this.configured()) return null;
+    const ids = this.db.prepare(`SELECT DISTINCT m.igdb_id id FROM games g JOIN game_meta m ON m.game_id = g.id
+      WHERE g.status = 'wishlist' AND g.hidden = 0 AND m.igdb_id IS NOT NULL AND (m.release_date IS NULL OR m.release_date > ?) ORDER BY 1`).all(now - 90 * DAY).map((r) => r.id);
+    const had = wishDates(this.db);
+    if (!ids.length || (now - had.at < DAY / 2 && now >= had.at && ids.every((id) => Object.hasOwn(had.dates || {}, id)))) return null;
+    const sameLibrary = libraryLease(this.db);
+    const dates = {};
+    for (const part of chunks(ids, IDS_PER_REQUEST)) {
+      const list = await this.query('games', `fields first_release_date, release_dates.date, release_dates.date_format.format; where id = (${part.join(',')}); limit 500;`);
+      if (!Array.isArray(list)) throw new Error('IGDB did not return a list of games');
+      const by = new Map(list.map((g) => [g?.id, g]));
+      for (const id of part) dates[id] = igdbDate(by.get(id), now);
+      if (this.stopped || !sameLibrary()) return null;
+    }
+    unmemoized(this.db, this.db.prepare("INSERT INTO settings(key, value) VALUES ('wish_dates', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ at: now, dates })));
+    return dates;
   }
 
   /** Background: a pass soon after start, then whenever there is something to do (checked hourly). */
@@ -519,8 +884,9 @@ export class Igdb {
       for (let i = 0; i < 50 && !this.stopped && this.configured(); i++) {
         let c;
         try { c = await this.run(); } catch { return; }
-        if (!c || !c.looked) return;
+        if (!c || !c.looked) break;
       }
+      await this.readWishDates().catch((e) => this.log?.warn?.(`Release dates of wished games not read: ${e.message}`));
     };
     this.kick = () => { if (!this.state.running) background(go(), this.log, 'IGDB matching'); };
     this.first = setTimeout(this.kick, 90_000);

@@ -3,7 +3,8 @@ import { checkDuplicate, findDuplicates, reopenDuplicates } from '../../services
 import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
-import { suggest, feedbackList, setFeedback, MODES } from '../../services/suggest.js';
+import { upcomingReleases } from '../../services/upcoming.js';
+import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
@@ -33,7 +34,7 @@ export function register(r, app, ctx) {
     const q = String(c.query.q || '').trim();
     if (!q) throw new HttpError(400, 'q is required');
     return igdbCall(() => igdb().lookup(q));
-  }, { summary: 'Search IGDB by title (to pick a match by hand, or a game to add)', query: { q: 'title' }, returns: '[{ id, name, year, release_date (ms), platforms (short names), cover_url, thumb_url, main, url }]' });
+  }, { summary: 'Search IGDB by title (to pick a match by hand, or a game to add). Games of exactly that name come first', query: { q: 'title, with a console after it to look there: "super metroid snes"' }, returns: '[{ id, name, year, release_date (ms), platforms (short names), played_on? (the console you typed), cover_url, thumb_url, main, url }]' });
   // what "Add a play" offers: the releases a play can be of, their consoles, typical hours
   r.get('/api/v1/games/:id/play-options', async (c) => {
     const id = routeId(c.params.id);
@@ -101,10 +102,14 @@ export function register(r, app, ctx) {
   });
 
   // ---------- what should I play? ----------
-  const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, minutes (lifetime), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long), '
+  const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long and alike), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
+  r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
+    summary: 'Games on your wishlists that are still to come, soonest first, and those out in the last 60 days: your Steam wishlist and the games marked Wishlist here (dates from IGDB)',
+    returns: "{ releases: [{ title, on ('2027-03-05', '2027-03' or '2027-Q1': as exact as the store says), precision: day|month|quarter, date_text (null for a day), out, wishlists: [steam|vestigo], steam_appid, igdb_id, game_id, url }], undated (wished games with no date closer than a year), steam: { checked_at, games } | null (not read yet) }",
+  });
   r.get('/api/v1/suggest', (c) => {
     const q = c.query;
     const exclude = String(q.exclude || '').split(',').map((x) => toInt(x)).filter((x) => x != null);
@@ -124,18 +129,31 @@ export function register(r, app, ctx) {
       chase: 'true = also beaten games that have achievements left (chasing completion)',
     },
     returns: `{ mode, mode_label, minutes (the time used for the fit, null = any), long, platform, chase, seed, count, typical_session_minutes (the player's median tracked session) | null, picks: [${PICK_DOC}], `
-      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), never, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode) }, note }. '
-      + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed or marked never (POST /suggest/feedback). '
+      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode) }, '
+      + 'taken_up (picks you said you want to play; GET /suggest/feedback says what came of them), '
+      + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new, tried and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
+      + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed, marked never or not for you (POST /suggest/feedback). '
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
-      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). What is installed is unknown.',
+      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). What is installed is unknown.',
+  });
+  r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
+    summary: 'The wish list, the games you would likely rate highest first',
+    returns: '{ forecast: the summary GET /suggest gives | null (under 40 ratings, or when a forecast does no better than your usual rating: the list is then newest wish first), '
+      + 'items: [{ game_id, title, cover_url, forecast (0-10, a guess, never stored as a rating) | null, likely (clearly above your usual rating), reason (an English line) | null, commitment: { minutes (the typical main story from IGDB) } | null }] }',
   });
   r.get('/api/v1/suggest/feedback', () => feedbackList(db), {
-    summary: 'Games snoozed ("Not now") or never to be suggested, to list and undo',
-    returns: '{ items: [{ game_id, title, cover_url, action: snooze | never, until (snooze: suggested again from then) | null, created_at }], snoozed, never } (expired snoozes are left out)',
+    summary: 'Games left out of the picker, to list and undo, and what came of the picks you took up',
+    returns: '{ items: [{ game_id, title, cover_url, action: snooze | never | less, until (snooze: suggested again from then) | null, created_at }], snoozed, never, not_for_me (expired snoozes are left out), '
+      + 'wanted: [{ game_id, title, cover_url, action: wanted, created_at, status, rating, outcome: { minutes, days (tracked play since that day, never an estimate), started, '
+      + 'stuck (2h of it, or a third of a typical main story when that is less, on 2 days or more), finished (started, and now beaten or completed), liked (started, rated 8 of 10 or more), bounced (started, under 1h, nothing for 30 days) } }], '
+      + 'outcomes: { wanted, started, stuck, finished, liked, bounced } (games counted), '
+      + 'forecasts: { saved (the forecast first shown for a game is kept), graded (of those, games you rated by hand since), error, usual_error (0-10: the average miss on the graded ones, and that of always answering your usual rating) | null } }',
   });
   r.post('/api/v1/suggest/feedback', (c) => setFeedback(db, c.body), {
-    summary: 'Not now (snooze a game for some days), never suggest it, or reset either',
-    body: '{ game_id, action: snooze | never | reset, days? (snooze: 1..365, default 7) }',
+    summary: 'What a status cannot say about a pick: not now, never, not for me, or that you took it up',
+    body: '{ game_id, action: snooze (left out for some days) | never (left out) | less (not for me: left out, and games new to you in its series or sharing most of its genres and themes move down) '
+      + '| wanted (you took the pick up: leaves nothing out, GET says what came of it; set the status to backlog yourself) | reset, days? (snooze: 1..365, default 7) }. '
+      + 'One line a game: a new action replaces the last. Played it already, dropped it, want to return to it: that is the game\'s status and rating (PATCH /games/{id}).',
     returns: '{ ok, game_id, action, until | null }',
   });
 

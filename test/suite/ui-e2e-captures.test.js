@@ -1,0 +1,290 @@
+// The Captures page in a real browser: the timeline by month, a game's album, the viewer and its
+// keys, "On this day", and the strip on a game's own page. Pictures are made here, of nothing.
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, skipReason } from './helpers/ui-e2e-harness.js';
+import { createApp } from '../../src/server.js';
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const pad = (n) => String(n).padStart(2, '0');
+// a 1x1 PNG: enough to be a picture
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+describe('Captures in the browser', { timeout: 120_000, skip: skipReason || false }, () => {
+  let browser; let close; let origin; let ids; let dir;
+  const now = new Date();
+  const stamp = (d, n) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} 20-15-${pad(n)}`;
+  before(async () => {
+    if (skipReason) return;
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'captures-ui-')));
+    const root = path.join(dir, 'captures');
+    fs.mkdirSync(root);
+    const lastYear = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+    const old = new Date(now.getFullYear() - 2, (now.getMonth() + 6) % 12, 5);
+    let n = 0;
+    // (each file its own size: a file is known by its name, size and time)
+    const put = (name) => fs.writeFileSync(path.join(root, name), Buffer.concat([PNG, Buffer.alloc(++n)]));
+    for (let i = 0; i < 3; i++) put(`Hades ${stamp(now, i)}.png`);
+    put(`Hades ${stamp(lastYear, 7)}.png`);
+    put(`Celeste ${stamp(old, 1)}.png`);
+    put('IMG_0001.png');
+    put('<img src=x onerror=window.__hit=1>.png');
+    fs.writeFileSync(path.join(root, 'Replay 2025-03-10 14-00-05.mkv'), 'x');
+    fs.writeFileSync(path.join(root, 'Halo.jxr'), 'x');
+    const { VESTIGO_CAPTURES_DIR: was } = process.env;
+    process.env.VESTIGO_CAPTURES_DIR = root;
+    let made;
+    try { made = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false }); } finally { if (was === undefined) delete process.env.VESTIGO_CAPTURES_DIR; else process.env.VESTIGO_CAPTURES_DIR = was; }
+    close = made.close;
+    await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
+    origin = `http://127.0.0.1:${made.server.address().port}`;
+    ids = {};
+    for (const title of ['Hades', 'Celeste', 'Tunic', '<svg onload=window.__hit=2>']) {
+      const res = await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, merge: false }) });
+      ids[title] = (await res.json()).id;
+    }
+    browser = await chromium.launch();
+  });
+  after(async () => { await browser?.close(); close?.(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  async function open(url, width = 1280, { touch = false, inApp = false } = {}) {
+    const ctx = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: 'block', hasTouch: touch, isMobile: touch });
+    const page = await ctx.newPage();
+    if (inApp) await page.addInitScript(() => { window.vestigoApp = { mode: 'server', captureAlbum: true }; });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const asked = [];
+    page.on('request', (r) => { const m = /\/captures\/(media|thumb)\//.exec(r.url()); if (m) asked.push(m[1] + ' ' + r.url().split('/').pop()); });
+    page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`); });
+    await page.goto(origin + url);
+    return { page, errors, ctx, asked, done: () => ctx.close() };
+  }
+
+  test('the timeline has a heading a month, newest first, and what needs a game says so', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    assert.match(await page.locator('[data-count]').innerText(), /^7 total · 2 games · 2 to review$/);
+    const months = await page.locator('.capture-month').allInnerTexts();
+    assert.equal(months[0], now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
+    assert.equal(months.length, new Set(months).size, 'a month is headed once');
+    assert.ok(months.length >= 3);
+    assert.equal(await page.locator('.capture-grid article', { hasText: 'Needs review' }).count(), 2);
+    // (an OBS recording and an Xbox HDR screenshot are left out, and the page says so)
+    assert.match(await page.locator('[role=status]', { hasText: 'listed' }).innerText(), /^2 files aren’t listed: a browser can’t show \.jxr \(1\), \.mkv \(1\)\./);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('a picture this browser cannot draw says so, in its tile and in the viewer', async () => {
+    const { page, done } = await open('/captures');
+    await page.route(/\/captures\/(thumb|media)\//, (route) => route.fulfill({ status: 200, contentType: 'image/avif', body: 'not a picture this browser knows' }));
+    await page.waitForSelector('.capture-shot[data-unshown="picture"]');
+    const tile = page.locator('.capture-shot[data-unshown]').first();
+    assert.equal(await tile.evaluate((el) => getComputedStyle(el, '::after').content), '"This browser can’t show this picture"');
+    assert.equal(await tile.locator('img').evaluate((el) => getComputedStyle(el).visibility), 'hidden');
+    await page.locator('.capture-grid article', { hasText: 'Hades' }).first().locator('[data-open]').click();
+    await page.waitForSelector('.capture-unshown');
+    assert.equal(await page.locator('.capture-unshown').innerText(), 'This browser can’t show this picture. Save it to open it in another app.');
+    assert.match(await page.locator('.capture-info a[download]').getAttribute('href'), /\/captures\/media\//);
+    await page.keyboard.press('ArrowRight'); // the next one is tried afresh
+    await page.waitForSelector('.capture-unshown');
+    await done();
+  });
+
+  test('a picture of few bytes and many pixels is still cut down to the tile', async () => {
+    // a flat 2400 x 1350 picture: a few kilobytes as a file, thirteen megabytes once drawn
+    const { deflateSync, crc32 } = await import('node:zlib');
+    const chunk = (type, body) => { const b = Buffer.concat([Buffer.from(type), body]); const out = Buffer.alloc(body.length + 12); out.writeUInt32BE(body.length, 0); b.copy(out, 4); out.writeUInt32BE(crc32(b), body.length + 8); return out; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(2400, 0); head.writeUInt32BE(1350, 4); head.set([8, 2, 0, 0, 0], 8);
+    const wide = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc(1350 * (1 + 2400 * 3)))), chunk('IEND', Buffer.alloc(0))]);
+    assert.ok(wide.length < 30_000, String(wide.length));
+    const { page, done } = await open('/captures', 390);
+    await page.route(/\/captures\/thumb\//, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: wide }));
+    await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid img[data-thumb]')].some((i) => i.naturalWidth));
+    assert.deepEqual(await page.evaluate(() => [...new Set([...document.querySelectorAll('.capture-grid img[data-thumb]')].filter((i) => i.naturalWidth).map((i) => `${i.naturalWidth}x${i.naturalHeight}`))]), ['480x270']);
+    await done();
+  });
+
+  test('tiles ask for small pictures as they come into view, never for the files themselves', async () => {
+    const { page, errors, asked, done } = await open('/captures', 390);
+    await page.waitForSelector('.capture-grid img[data-thumb][src]');
+    await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid img[data-thumb]')].filter((i) => i.naturalWidth).length >= 2);
+    assert.ok(asked.length > 0 && asked.every((what) => what.startsWith('thumb ')), asked.join());
+    assert.match(await page.locator('.capture-grid img[data-thumb][src]').first().getAttribute('src'), /^blob:/);
+    // a tab away and back draws them again without asking again
+    await page.locator('[data-filter="games"]').click();
+    await page.locator('[data-filter="all"]').click();
+    await page.waitForSelector('.capture-grid img[data-thumb][src]');
+    await page.waitForTimeout(300);
+    assert.equal(new Set(asked).size, asked.length, 'no picture was asked for twice');
+    // the viewer shows the file itself
+    await page.locator('.capture-grid article', { hasText: 'Hades' }).first().locator('[data-open]').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-stage img').getAttribute('src'), /\/captures\/media\//);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('On this day shows the same day of earlier years only', async () => {
+    const { page, done } = await open('/captures');
+    await page.waitForSelector('.capture-memory');
+    assert.equal(await page.locator('.capture-memory h3').innerText(), 'On this day');
+    assert.deepEqual(await page.locator('.capture-memory .capture-strip strong').allInnerTexts(), ['A year ago']);
+    await page.locator('.capture-memory [data-open]').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-what').innerText(), /1 of 1/);
+    await done();
+  });
+
+  test('a game is an album; its captures open large and the arrow keys step through them, round the end', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('[data-filter="games"]').click();
+    assert.deepEqual(await page.locator('.capture-albums article strong').allInnerTexts(), ['Hades', 'Celeste']);
+    await page.locator('.capture-albums [data-album]').first().click();
+    assert.equal(await page.locator('.capture-grid article').count(), 4);
+    await page.locator('.capture-grid [data-open]').first().click();
+    await page.waitForSelector('.capture-stage img');
+    const what = () => page.locator('.capture-what').innerText();
+    assert.match(await what(), /Hades[\s\S]*1 of 4/);
+    await page.keyboard.press('ArrowRight');
+    assert.match(await what(), /2 of 4/);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    assert.match(await what(), /4 of 4/);
+    await page.locator('.capture-step[data-step="1"]').click();
+    assert.match(await what(), /1 of 4/);
+    assert.match(await page.locator('.capture-info a[download]').getAttribute('href'), /^\/api\/v1\/captures\/media\/[0-9a-f]{64}$/);
+    // from the viewer to another game, and the album follows
+    await page.locator('[data-change]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    await page.locator('.capture-detail [data-search]').fill('Tunic');
+    await page.locator('.capture-detail .capture-choice', { hasText: 'Tunic' }).click();
+    await page.waitForSelector('.capture-detail', { state: 'detached' });
+    assert.equal(await page.locator('.capture-grid article').count(), 3);
+    await page.keyboard.press('ArrowRight'); // the viewer is closed: nothing to step, nothing thrown
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('a capture without a game goes straight to choosing one', async () => {
+    const { page, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('.capture-grid article', { hasText: 'IMG_0001' }).locator('[data-open]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    assert.equal(await page.locator('.capture-stage').count(), 0);
+    await done();
+  });
+
+  test('a game page shows its captures, and one opens in the viewer; a game with none shows nothing', async () => {
+    const { page, errors, done } = await open(`/game/${ids.Celeste}`, 390);
+    await page.waitForSelector('#g-captures .capture-strip a');
+    assert.equal(await page.locator('#g-captures .capture-strip a').count(), 1);
+    assert.equal(await page.locator('#g-captures .card-h a').innerText(), 'See all 1');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.locator('#g-captures .capture-strip a').click();
+    await page.waitForSelector('.capture-stage img');
+    assert.match(await page.locator('.capture-what').innerText(), /Celeste[\s\S]*1 of 1/);
+    assert.deepEqual(errors, []);
+    await done();
+    const none = await open('/game/' + (await (await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Nothing Here', merge: false }) })).json()).id);
+    await none.page.waitForSelector('#g-log');
+    await none.page.waitForTimeout(400);
+    assert.equal(await none.page.locator('#g-captures').isHidden(), true);
+    assert.deepEqual(none.errors, []);
+    await none.done();
+  });
+
+  test('on a phone a swipe steps through the viewer, from the picture or from an arrow, and a drag down does not', async () => {
+    const { page, ctx, errors, done } = await open(`/captures?game=${ids.Hades}`, 390, { touch: true });
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('.capture-grid [data-open]').first().tap();
+    await page.waitForSelector('.capture-stage img');
+    await page.waitForTimeout(700); // the sheet has slid up
+    const what = async () => (await page.locator('.capture-what').innerText()).match(/\d+ of \d+/)[0];
+    const total = Number((await what()).split(' of ')[1]);
+    const box = await page.locator('.capture-stage').boundingBox();
+    const cdp = await ctx.newCDPSession(page);
+    const drag = async (x1, y1, x2, y2) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y: y1 }] });
+      for (let i = 1; i <= 5; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x1 + (x2 - x1) * i / 5, y: y1 + (y2 - y1) * i / 5 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(150);
+    };
+    const mid = box.y + box.height / 2;
+    await drag(box.x + 300, mid - 60, box.x + 100, mid - 60);
+    assert.equal(await what(), `2 of ${total}`);
+    await drag(box.x + 40, mid, box.x + 320, mid); // starts on the Previous arrow
+    assert.equal(await what(), `1 of ${total}`);
+    await drag(box.x + 200, mid - 80, box.x + 215, mid + 80);
+    assert.equal(await what(), `1 of ${total}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('in the iPhone app the Captures tab keeps the server folder closed, and a link from a game page opens it', async () => {
+    const tab = await open('/captures', 390, { inApp: true });
+    await tab.page.waitForSelector('[data-folder-open]');
+    assert.equal(await tab.page.locator('.capture-grid').count(), 0);
+    await tab.done();
+    const linked = await open(`/captures?game=${ids.Celeste}`, 390, { inApp: true });
+    await linked.page.waitForSelector('.capture-grid article');
+    assert.match(await linked.page.locator('[aria-pressed="true"]').innerText(), /^Celeste/);
+    await linked.page.locator('[data-folder-close]').click();
+    await linked.page.waitForSelector('[data-folder-open]');
+    assert.equal(await linked.page.locator('.capture-grid').count(), 0);
+    assert.deepEqual(linked.errors, []);
+    await linked.done();
+  });
+
+  test('a hidden game\'s captures say where they are from and are not counted for review', async () => {
+    const hide = (hidden) => fetch(`${origin}/api/v1/games/${ids.Celeste}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hidden }) });
+    assert.equal((await hide(true)).status, 200);
+    try {
+      const { page, errors, done } = await open('/captures');
+      await page.waitForSelector('.capture-grid article');
+      assert.match(await page.locator('[data-count]').innerText(), /^7 total · \d games? · 2 to review$/);
+      assert.equal(await page.locator('.capture-grid article', { hasText: 'From a hidden game' }).count(), 1);
+      await page.locator('[data-filter="review"]').click();
+      assert.equal(await page.locator('.capture-grid article', { hasText: 'From a hidden game' }).count(), 0);
+      assert.deepEqual(errors, []);
+      await done();
+    } finally { await hide(false); }
+  });
+
+  test('file and game names are shown as text, whatever they hold', async () => {
+    const { page, errors, done } = await open('/captures');
+    await page.waitForSelector('.capture-grid article');
+    await page.locator('[data-filter="review"]').click();
+    const tile = page.locator('.capture-grid article', { hasText: 'onerror' });
+    assert.equal(await tile.count(), 1);
+    await tile.locator('[data-open]').click();
+    await page.waitForSelector('.capture-detail [data-search]');
+    await page.locator('.capture-detail [data-search]').fill('svg');
+    await page.locator('.capture-detail .capture-choice').first().click();
+    await page.waitForSelector('.capture-detail', { state: 'detached' });
+    await page.locator('[data-filter="games"]').click();
+    await page.waitForSelector('.capture-albums article');
+    assert.equal(await page.evaluate(() => window.__hit || document.querySelectorAll('img[onerror], svg[onload]').length), 0);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('with no folder connected the page says what it is for before how to set it up', async () => {
+    const made = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+    await new Promise((r) => made.server.listen(0, '127.0.0.1', r));
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${made.server.address().port}/captures`);
+      const card = page.locator('.capture-setup');
+      await card.waitFor();
+      assert.match(await card.innerText(), /^Your screenshots and clips, sorted by game[\s\S]*Connect the folder[\s\S]*Check again$/);
+    } finally { await ctx.close(); made.close(); }
+  });
+});

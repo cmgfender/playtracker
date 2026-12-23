@@ -8,9 +8,11 @@ import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta, matchVersion } from '../services/igdb.js';
 import { correction, CHANGE_DOC } from '../services/changes.js';
+import { reconcileAssumed } from '../services/assumed.js';
 import { stillPlaying } from '../services/status.js';
 import { gameDates } from '../services/statusdates.js';
 import { whichDays } from '../services/gaps.js';
+import { timerPlaying } from '../services/timer.js';
 import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
@@ -21,10 +23,12 @@ import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
 import { register as sessionsRoutes } from './routes/sessions.js';
+import { register as timerRoutes } from './routes/timer.js';
 import { register as statsRoutes } from './routes/stats.js';
 import { register as discoverRoutes } from './routes/discover.js';
 import { register as accountsRoutes } from './routes/accounts.js';
 import { register as settingsRoutes } from './routes/settings.js';
+import { register as reportingRoutes } from './routes/reporting.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
@@ -72,9 +76,20 @@ function context(app) {
     const acct = e.account_id ? db.prepare('SELECT name FROM accounts WHERE id = ?').get(e.account_id)?.name : null;
     return acct || (e.platform === 'manual' ? 'the copy added by hand' : `the ${e.platform} copy`);
   };
+  // Hours assumed for copies their platform reports no time for (services/assumed.js) are kept in
+  // step as part of the fix itself: a copy left out, moved, split off or merged takes its estimate
+  // along at once, the preview counts it, and Undo puts it back. (Left to the next sync, a copy you
+  // had stopped counting kept its assumed hours in every total until then.) True when it changed any.
+  const assumeInStep = () => {
+    try { const n = reconcileAssumed(db, settings, { log: app.log }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
+  };
   /** Run a fix: a preview with dry_run, else made and kept. shape(result, change) is the answer. */
   const fix = (c, spec, fn, shape = (res, change) => (res && typeof res === 'object' && !Array.isArray(res) ? { ...res, change } : { ok: true, result: res, change })) => {
-    const out = correction(db, { ...spec, dryRun: dry(c) }, fn);
+    const out = correction(db, { ...spec, dryRun: dry(c) }, () => {
+      const res = fn();
+      // the answer is the game as it is once its estimates followed
+      return assumeInStep() && res && typeof res === 'object' && Array.isArray(res.entries) && Number.isInteger(res.id) && db.prepare('SELECT 1 FROM games WHERE id = ?').get(res.id) ? getGame(res.id) : res;
+    });
     return out.dry_run ? out : shape(out.result, out.change);
   };
   const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
@@ -92,11 +107,12 @@ function context(app) {
     }
     const rows = db.prepare(`SELECT e.*, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? ORDER BY e.playtime_min DESC`).all(id);
     const ach = entrySummaries(db, rows);
+    const shared = {};
     const entries = rows
       .map((e) => {
         const h = JSON.parse(e.hist || '{}');
         // the dates it can be told from, and where your dates disagree with them
-        const ctx = e.baseline_min > 0 ? historyContext(db, e.id) : null;
+        const ctx = e.baseline_min > 0 ? historyContext(db, e.id, { shared }) : null;
         const review = !e.excluded && h.same_play && !h.same_play.answered ? samePlayReview(db, e, h) : null;
         return {
           id: e.id, copy_version: copyVersion(e), account_id: e.account_id, account_name: e.account_name, platform: e.platform, ext_id: e.ext_id, title: e.title, icon_url: e.icon_url, cover_url: e.cover_url,
@@ -170,7 +186,14 @@ function context(app) {
   const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on') });
   const SESSION_REF_DOC = '{ session_id, minutes, game_id, title, cover_url, platform, started_at (null unless exact), ended_at, day (local, of the end), precise }';
 
-  return { clamp, preview, copyBeforeImport, arr, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
+  // what is being played now: seen by a platform, or timed with the play timer
+  const nowPlaying = () => {
+    const live = sync.nowPlaying();
+    const timed = timerPlaying(db, live);
+    return timed ? [...live, timed] : live;
+  };
+
+  return { nowPlaying, clamp, preview, copyBeforeImport, arr, assumeInStep, db, settings, sync, auth, version, revision, runtime, offered, signIns, isLoopback, canDownload, NEEDS_PASSWORD, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame, RANGE_Q, EST_Q, groupParam, insightOpts, SESSION_REF_DOC };
 }
 
 export function registerRoutes(r, app) {
@@ -179,11 +202,13 @@ export function registerRoutes(r, app) {
   metaRoutes(r, app, ctx);
   gamesRoutes(r, app, ctx);
   sessionsRoutes(r, app, ctx);
+  timerRoutes(r, app, ctx);
   statsRoutes(r, app, ctx);
   discoverRoutes(r, app, ctx);
   accountsRoutes(r, app, ctx);
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
+  reportingRoutes(r, app);
   historyRoutes(r, app, ctx);
   librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);

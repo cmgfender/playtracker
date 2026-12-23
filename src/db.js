@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeTitle, importedAccount, TITLE_RULES } from './services/titles.js';
 import { playedOn } from './services/playedon.js';
-import { canonicalPlatform, rememberSeparatePlays } from './services/platforms.js';
+import { canonicalPlatform, rememberSeparatePlays, repairPlatforms } from './services/platforms.js';
 import { BRAND } from './brand.js';
 import { FIRST_DATE } from './util.js';
 import { env } from './env.js';
@@ -523,6 +523,32 @@ export const MIGRATIONS = [
   UPDATE play_hours SET platform = e.platform FROM entries AS e
     WHERE entry_id = e.id AND play_hours.platform != e.platform;
   `,
+  // 26: what each service Vestigo reports to was last sent (services/reporting.js), so a send carries
+  //     only what changed. A new table: nothing that is here changes.
+  `
+  CREATE TABLE IF NOT EXISTS reports_sent (
+    target TEXT NOT NULL,
+    key TEXT NOT NULL,
+    sig TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    PRIMARY KEY (target, key)
+  ) WITHOUT ROWID;
+  `,
+  // 27: when you rated a game by hand, and the forecast first shown for a game you had not played
+  //     (services/suggest.js). Together they say, later, how close the forecasts came, on ratings the
+  //     forecast cannot have seen. Neither is a rating, and neither is exported. Safe to run again.
+  `
+  CREATE TABLE IF NOT EXISTS rating_dates (
+    game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    rated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS game_forecasts (
+    game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    value REAL NOT NULL,           -- 0..10, as first shown
+    usual REAL NOT NULL,           -- your usual rating that day: what a forecast has to beat
+    shown_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
@@ -594,9 +620,112 @@ export function openDb(file) {
   migrate(db);
   rememberSeparatePlays(db);
   titleRules(db);
+  platformNames(db);
   impossibleValues(db);
   plannerStats(db);
+  trackPlay(db);
   return db;
+}
+
+/**
+ * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:
+ * token -> its table and the columns that change it. A column not named here can change without any of
+ * those answers being worked out again (a game's note, a rating, when a sync last looked), so an answer that
+ * comes to read another one needs it here first: test/suite/kept-library.test.js checks what each reads.
+ */
+export const LIBRARY_READS = {
+  titles: { table: 'games', columns: ['id', 'title', 'norm_title'] },
+  shelf: { table: 'games', columns: ['cover_url', 'hidden', 'created_at'] },
+  marks: { table: 'games', columns: ['status', 'started_on', 'beaten_on', 'completed_on', 'dropped_on'] },
+  owned: { table: 'entries', columns: ['id', 'account_id', 'game_id', 'platform', 'ext_id', 'title', 'playtime_min', 'last_played_at', 'first_played_at', 'last_session_at', 'first_seen_at', 'baseline_min', 'ach_total', 'ach_v', 'excluded', 'meta', 'hist'] },
+  facts: { table: 'game_meta', columns: ['game_id', 'igdb_id', 'name', 'release_date', 'ttb_main', 'ttb_extra', 'ttb_complete', 'cover_image'] },
+  tags: { table: 'game_tags', columns: ['game_id', 'kind', 'name'] },
+  sittings: { table: 'sessions', columns: ['id', 'entry_id', 'sync_id', 'source', 'kind', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'note', 'created_at', 'confidence', 'device', 'basis'] },
+  lists: { table: 'achievements', columns: ['id', 'ach_id', 'name', 'description', 'icon_url', 'icon_locked_url', 'hidden', 'group_id'] },
+};
+
+/**
+ * Tokens for the state of what the slow answers read most: the play itself (the days of play, and the
+ * sessions' own times), the unlocks, and the copies (which game each is of, on what platform, whether it
+ * counts). What is worked out from one of them then outlives a save that touches only the others: a
+ * status, a note or a cover drops none, a sitting leaves the unlocks (stats.js playMemo, unlockMemo).
+ * Kept by triggers, so no write can miss it, and in this connection's temporary tables: nothing is added
+ * to the file, and a change rolled back takes its token back with it. Random, not a count: after a roll
+ * back, a count would come by the same number again. A sync that writes a list as it was changes none.
+ * `past` is the play of before `since`, the first of a month a while ago: a sync brings play of the last
+ * days, so what the years before add up to stands, and only the days since are added again.
+ * `days` and `pastdays` are the same for each copy's own days, whatever game it is of and whether it counts:
+ * hiding, merging or moving a copy changes `play` and `past`, and leaves these. `counted`, `pastcounted` and
+ * `counting` (for the copies) are the same for what counts, whatever game it is of: merging or moving leaves them.
+ * The rest of what the library-wide answers read has its tokens too (LIBRARY_READS, stats.js libraryMemo and,
+ * for what your marks on games have no part in, unmarkedMemo).
+ */
+function trackPlay(db) {
+  const month = new Date(); month.setHours(12, 0, 0, 0); month.setDate(1); month.setMonth(month.getMonth() - 2);
+  const since = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}-01`;
+  // (a sitting that may reach back past it, whatever the time zone)
+  const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
+  const sat = `${early('OLD')} OR ${early('NEW')}`;
+  const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
+  const copy = ['game_id', 'platform', 'excluded'];
+  const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
+  const others = Object.keys(LIBRARY_READS);
+  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', ...others];
+  // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
+  // import and a restore write rows by the thousand.
+  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'] };
+  for (const k of others) (rows[LIBRARY_READS[k].table] ||= []).push(k);
+  db.exec(`CREATE TEMP TABLE play_state(since TEXT NOT NULL, ${tokens.map((k) => `${k} TEXT NOT NULL`).join(', ')});
+    INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
+    ${dayTriggers(since)}
+    CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF ${times} ON main.sessions ${renew(['play', 'counted'], ['past', 'pastcounted'], sat)};
+    CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
+    CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
+    CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};
+    ${Object.entries(rows).map(([table, all]) => `CREATE TEMP TRIGGER play_state_${table}_new AFTER INSERT ON main.${table} ${renew(all)};
+    CREATE TEMP TRIGGER play_state_${table}_gone AFTER DELETE ON main.${table} ${renew(all)};`).join('\n')}
+    ${others.map((k) => {
+    const { table, columns } = LIBRARY_READS[k];
+    return `CREATE TEMP TRIGGER play_state_${k}_set AFTER UPDATE OF ${columns.join(', ')} ON main.${table} ${differs(columns)} ${renew([k])};`;
+  }).join('\n')}`);
+}
+
+const TOKEN = 'hex(randomblob(8))';
+const DAY_TOKENS = ['play', 'past', 'days', 'pastdays', 'counted', 'pastcounted'];
+const differs = (cols) => `WHEN ${cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')}`;
+/**
+ * A trigger's body: new tokens for `now`, and for `before` when the row is one of the past.
+ * @param {string[]} now @param {string[]} [before] @param {string} [past]
+ */
+const renew = (now, before = [], past = '') => `BEGIN UPDATE play_state SET ${now.map((k) => `${k} = ${TOKEN}`).join(', ')};${
+  before.length ? ` UPDATE play_state SET ${before.map((k) => `${k} = ${TOKEN}`).join(', ')} WHERE ${past};` : ''} END`;
+
+/** The triggers on the days of play (trackPlay), by name: what untracked() puts away and back. */
+function dayTriggers(since) {
+  const count = ['session_id', 'entry_id', 'platform', 'excluded', 'day', 'minutes', 'ends', 'estimated', 'basis'];
+  const all = ['play', 'days', 'counted']; const before = ['past', 'pastdays', 'pastcounted'];
+  const either = `OLD.day < '${since}' OR NEW.day < '${since}'`;
+  return `CREATE TEMP TRIGGER play_state_day_insert AFTER INSERT ON main.play_days ${renew(all, before, `NEW.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_day_delete AFTER DELETE ON main.play_days ${renew(all, before, `OLD.day < '${since}'`)};
+    CREATE TEMP TRIGGER play_state_update AFTER UPDATE ON main.play_days ${renew(['play'], ['past'], either)};
+    CREATE TEMP TRIGGER play_state_day_update AFTER UPDATE OF entry_id, day, minutes, estimated ON main.play_days ${renew(['days'], ['pastdays'], either)};
+    CREATE TEMP TRIGGER play_state_count_update AFTER UPDATE OF ${count.join(', ')} ON main.play_days ${differs(count)} ${renew(['counted'], ['pastcounted'], either)};`;
+}
+
+/**
+ * Write a great many days of play (rollup.js: a rebuild, a first sync) with the triggers on them put away:
+ * they would run once a row, so the tokens are renewed once instead, before the write, those of the past too. Inside the caller's
+ * transaction: a rollback puts the triggers and the tokens back with the days.
+ */
+export function untracked(db, write) {
+  let since = null;
+  try { since = db.prepare('SELECT since FROM temp.play_state').get()?.since; } catch { /* a database opened without trackPlay */ }
+  if (!since || !inTx(db)) return write();
+  for (const name of dayTriggers(since).match(/play_state_\w+(?= AFTER)/g)) db.exec(`DROP TRIGGER temp.${name}`);
+  db.exec(`UPDATE temp.play_state SET ${DAY_TOKENS.map((k) => `${k} = ${TOKEN}`).join(', ')}`);
+  const out = write();
+  db.exec(dayTriggers(since));
+  return out;
 }
 
 /**
@@ -621,6 +750,11 @@ export function titleRules(db) {
   } catch {
     return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
   }
+}
+
+/** Copies stored under another name of a console take its own (services/platforms.js), once per change of the names. */
+function platformNames(db) {
+  try { return tx(db, () => repairPlatforms(db)); } catch { return 0; } // (a read-only copy: the device that writes it does)
 }
 
 /**

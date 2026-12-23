@@ -14,6 +14,16 @@ export default {
       ['Free to play', 'A card game, a dungeon crawler and a castle builder', ['The Elder Scrolls: Legends', 'The Elder Scrolls: Blades', 'The Elder Scrolls: Castles']],
     ],
   },
+  look: ['#6b5a3c', '#c9c2b0'],
+  map: {
+    kind: 'rail', title: 'A thousand years of Tamriel',
+    note: 'Each game is a province and a year of its own. The Elder Scrolls Online is set about a thousand years before Skyrim.',
+    rows: [
+      ['The Second Era', 'Before the Empire', [['The Elder Scrolls Online', 'All of Tamriel, 2E 582'], ['The Elder Scrolls Adventures: Redguard', 'Hammerfell, 2E 864']]],
+      ['The Third Era', 'The Septim emperors', [['The Elder Scrolls: Arena', 'All of Tamriel, 3E 389'], ['An Elder Scrolls Legend: Battlespire', 'Between worlds, 3E 398'], ['The Elder Scrolls II: Daggerfall', 'High Rock and Hammerfell, 3E 405'], ['The Elder Scrolls III: Morrowind', 'Morrowind, 3E 427'], ['The Elder Scrolls IV: Oblivion', 'Cyrodiil, 3E 433']]],
+      ['The Fourth Era', 'Dragons return', [['The Elder Scrolls: Blades', 'A ruined town, 4E 180'], ['The Elder Scrolls V: Skyrim', 'Skyrim, 4E 201']]],
+    ],
+  },
   entries: [
     [1994, 'The Elder Scrolls: Arena'],
     [1996, 'The Elder Scrolls II: Daggerfall'],

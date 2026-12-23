@@ -307,7 +307,7 @@ export const BASIS_FILL = { imported: 'url(#vg-imported)', confirmed: 'url(#vg-c
 // ---------- bar chart ----------
 // Stack order, bottom up: neighbours differ in lightness (Steam and PlayStation 2.7:1 apart in dark),
 // other keys follow in their own order, estimated history always on top.
-const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'custom', 'manual', 'import'];
+const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'custom', 'manual', 'import'];
 const HISTORY_ORDER = { imported: 60, confirmed: 70, anchored: 80, estimated: 98, assumed: 99 };
 const stackRank = (k) => HISTORY_ORDER[k] ?? (STACK_ORDER.includes(k) ? STACK_ORDER.indexOf(k) : 50);
 
@@ -484,7 +484,7 @@ export function topList(games, { coverFn, limit = 10 } = {}) {
       ${coverFn(g)}
       <div style="min-width:0"><div class="ellipsis" style="font-weight:600">${esc(g.title)}</div>
         <div class="track" style="display:flex"><i style="width:${((g.minutes - (g.estimated_minutes || 0)) / max) * 100}%;background:${i === 0 ? 'var(--accent-grad)' : 'var(--accent-mark)'};opacity:${1 - i * 0.05}"></i>${g.estimated_minutes ? `<i class="hatch-bg" style="width:${(g.estimated_minutes / max) * 100}%" title="${fmtMin(g.estimated_minutes)} estimated from history"></i>` : ''}</div></div>
-      <div class="nowrap" style="font-weight:700;font-variant-numeric:tabular-nums">${fmtMin(g.minutes, { short: g.minutes > 600 })}<div class="tiny muted" style="text-align:right">${g.sessions ? `${g.sessions} sess.` : g.estimated_minutes ? 'est.' : ''}</div></div>
+      <div class="hb-val nowrap">${fmtMin(g.minutes, { short: g.minutes > 600 })}<div class="tiny muted">${g.sessions ? `${g.sessions} sess.` : g.estimated_minutes ? 'est.' : ''}</div></div>
     </a>`).join('');
 }
 

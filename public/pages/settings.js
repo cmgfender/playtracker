@@ -1,14 +1,16 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
+import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { correction, fixSheet } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
+import { DEVICE } from '../device.js';
 
 // =====================================================================
 // Settings
@@ -19,13 +21,43 @@ function assumedInfo(a, ig) {
   const h = (m) => `${fmtHours(m)}h`;
   const where = a.by_platform.map((p) => `${esc(plat(p.platform).label)} ${h(p.minutes)}`).join(' · ');
   const top = a.top.slice(0, 3).map((g) => `<a href="/game/${g.game_id}" data-link class="link">${esc(g.title)}</a> (${h(g.minutes)})`).join(', ');
-  const none = a.no_typical ? ` ${plural(a.no_typical, 'more game')} ${a.no_typical === 1 ? 'has' : 'have'} no typical time on IGDB and ${a.no_typical === 1 ? 'stays' : 'stay'} at 0h.` : '';
+  const none = a.no_typical ? ` IGDB has no typical time for ${a.no_typical === a.games ? (a.games === 1 ? 'it' : 'them') : `${a.no_typical} of them`}: ${a.no_typical === 1 ? 'that guess rests' : 'those guesses rest'} on your unlocks alone.` : '';
+  // the library's own games with real hours scale the guesses of a platform (ownScale)
+  const tuned = (a.tuned || []).map((t) => ` Your ${plural(t.games, `${esc(plat(t.platform).label)} game`)} with real hours run ${Math.round(Math.abs(t.scale - 1) * 100)}% ${t.scale > 1 ? 'longer' : 'shorter'} than such guesses, so the ${esc(plat(t.platform).label)} guesses are ${t.scale > 1 ? 'raised' : 'lowered'} to match.`).join('');
   if (!a.games) {
-    return `<p class="small muted" style="margin:10px 0 0">${a.no_typical ? `${plural(a.no_typical, 'game')} could use it, but ${ig?.configured ? 'IGDB has no typical time for them' : 'typical times come from IGDB: set up Game metadata below first'}.` : 'No game in your library needs it right now: every game with achievements has playtime too.'}</p>`;
+    return `<p class="small muted" style="margin:10px 0 0">No game in your library needs it right now: every game with achievements has playtime too.</p>`;
   }
   return a.enabled
-    ? `<p class="small" style="margin:10px 0 0"><span class="badge good">On</span> <b>${h(a.counted_minutes)}</b> across <b>${plural(a.counted_games, 'game')}</b> are in your totals as <i class="dot basis-assumed" style="display:inline-block;width:9px;height:9px;border-radius:2px"></i> Assumed hours${where ? ` (${where})` : ''}.${none}</p>`
-    : `<p class="small" style="margin:10px 0 0"><span class="badge">Off</span> These games count 0 hours. Turning it on would add about <b>${h(a.minutes)}</b> across <b>${plural(a.games, 'game')}</b>${where ? ` (${where})` : ''}${top ? `, the most for ${top}` : ''}.${none}</p>`;
+    ? `<p class="small" style="margin:10px 0 0"><span class="badge good">On</span> <b>${h(a.counted_minutes)}</b> across <b>${plural(a.counted_games, 'game')}</b> are in your totals as <i class="dot basis-assumed" style="display:inline-block;width:9px;height:9px;border-radius:2px"></i> Assumed hours${where ? ` (${where})` : ''}.${none}${tuned}</p>`
+    : `<p class="small" style="margin:10px 0 0"><span class="badge">Off</span> These games count 0 hours. Turning it on would add about <b>${h(a.minutes)}</b> across <b>${plural(a.games, 'game')}</b>${where ? ` (${where})` : ''}${top ? `, the most for ${top}` : ''}.${none}${tuned}</p>`;
+}
+
+// where notifications can go besides a plain webhook: what each needs, and where to find it
+const CHANNEL = {
+  ntfy: { name: 'ntfy', url: ['Topic address', 'https://ntfy.sh/your-topic', 'Subscribe to the same topic in the ntfy app. Anyone who knows its name can read it, so pick one that is hard to guess.'], token: ['Access token', 'Only if the topic needs one.'], optional: true },
+  gotify: { name: 'Gotify', url: ['Server address', 'http://gotify.local:8080', ''], token: ['App token', 'In Gotify, open Apps and create an application.'] },
+  telegram: { name: 'Telegram', token: ['Bot token', 'Message @BotFather in Telegram, send /newbot and copy the token.'], chat: ['Chat ID', '123456789', 'Send your new bot a message first. A bot such as @userinfobot tells you your ID.'] },
+};
+/** What is wrong with the details typed for a channel, and at which box: null when they can be tried. */
+export function channelProblem(kind, { url = '', token = '', chat = '' }) {
+  if (kind === 'webhook') return !url || /^https?:\/\/[^/]/.test(url) ? null : { at: '#nt-hook', text: 'Paste the whole webhook URL. It starts with https://' };
+  if (kind === 'ntfy' && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
+  if (kind === 'gotify' && !/^https?:\/\/[^/]/.test(url)) return { at: '#nt-url', text: 'Type the address you open Gotify at, starting with http:// or https://' };
+  if (!token && kind !== 'ntfy') return { at: '#nt-token', text: kind === 'telegram' ? 'Paste the token @BotFather gave you.' : 'Paste the app token from Gotify.' };
+  if (kind === 'telegram' && !/^(-?\d+|@\w+)$/.test(chat)) return { at: '#nt-chat', text: 'The chat ID is a number, such as 123456789. A channel’s is its @name.' };
+  return null;
+}
+function channelForm(kind, s) {
+  const c = CHANNEL[kind];
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
+  const saved = s.webhook_kind === kind;
+  const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
+  return `<form class="stack" autocomplete="off">
+    ${c.url ? field('nt-url', c.url, saved ? s.webhook_url : '') : ''}
+    <div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>
+    ${c.chat ? field('nt-chat', c.chat, saved ? s.webhook_chat : '') : ''}
+    <div class="row wrap"><button class="btn primary" id="nt-save">${icon('check')}Save &amp; send a test</button>${saved && s.webhook_ready ? '<button type="button" class="btn ghost danger" id="nt-off">Turn off</button>' : ''}</div>
+  </form>`;
 }
 
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -103,9 +135,9 @@ function segSetting(key, title, opts, s, desc = '') {
  */
 function appCard() {
   const a = window.vestigoApp;
-  const where = a.demo ? 'Sample library on this iPhone only'
-    : a.mode === 'device' ? 'On this iPhone. Check iCloud status in App settings.' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
-  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
+  const where = a.demo ? `Sample library on this ${DEVICE} only`
+    : a.mode === 'device' ? `On this ${DEVICE}. Check iCloud status in App settings.` : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
+  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>${DEVICE} app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
 }
 
@@ -125,7 +157,7 @@ function helpCard(health) {
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
     <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}${state.runtime === 'ios' || window.vestigoApp?.mode === 'device' ? '' : ' · <a class="link" href="/system?release-notes" data-link>Release notes</a>'}</div></div></div>
-    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
+    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your ${DEVICE}. Nothing is sent to the developer unless you email us yourself.</div></div></div>
   </div>`;
 }
 
@@ -158,7 +190,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
+  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -174,11 +206,12 @@ export const SETTINGS_INDEX = [
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
+    ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share home assistant hacs romm ryot tracker webhook automatic'],
   ]],
   ['Alerts & access', [
-    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify home assistant n8n weekly summary alerts'],
+    ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
-    ['tokens', 'API tokens & TV', 'key', '#eab308', 'apple tv pair token api scripts home assistant homepage playnite revoke'],
+    ['tokens', 'API tokens, TV & calendar', 'key', '#eab308', 'spreadsheet link google sheets excel csv calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
   ]],
   ['Help', [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
@@ -191,7 +224,7 @@ const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' 
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
  * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
  */
-function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, version }) {
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFirst, version }) {
   const split = view.querySelector('#set-split');
   const list = view.querySelector('#set-list');
   const hits = view.querySelector('#set-hits');
@@ -216,7 +249,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
     metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
-    notifications: st.webhook_url ? (st.weekly_summary ? 'Webhook · weekly' : 'Webhook') : 'Off',
+    reporting: reportValue(reports),
+    notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
     tokens: tokens.length ? plural(tokens.length, 'token') : 'None',
     help: version ? `Version ${esc(version)}` : '',
@@ -242,7 +276,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
     add(p, null, meta[p.id].name);
     p.querySelectorAll('.setting').forEach((el) => add(p, el, el.querySelector('.t')?.textContent || '', el.querySelector('.d')?.textContent || ''));
     p.querySelectorAll('.field').forEach((el) => add(p, el, el.querySelector('label')?.textContent || '', el.querySelector('.help')?.textContent || ''));
-    p.querySelectorAll('h3, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
+    p.querySelectorAll('h3, [data-rep] h2, .btn, label.btn').forEach((el) => { if (!el.closest('.setting, .field, .item')) add(p, el, el.textContent || el.getAttribute('aria-label') || ''); });
   }
   const find = (text) => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -259,14 +293,17 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
     found = res;
     hits.innerHTML = res.length
       ? `<div class="card pad-0">${res.map((x, i) => `<button type="button" class="item set-hit" data-hit="${i}"><span class="mi set-ic" style="--c:${meta[x.pane].c}">${icon(meta[x.pane].ic, 'ic-16')}</span><span class="grow"><span class="ttl">${esc(x.title)}</span><span class="sub">${x.el ? esc(x.sec) : 'Section'}</span></span>${icon('chevR', 'ic-16 chev')}</button>`).join('')}</div>`
-      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p>`;
+      : `<p class="small muted set-none">No setting matches “${esc(q.value.trim())}”.</p><button type="button" class="btn" data-search-all>${icon('search')}Search all of ${BRAND.name}</button>`;
     $('#set-st').textContent = res.length ? `${plural(res.length, 'result')}` : 'No results';
   };
   q.addEventListener('input', search);
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; search(); }
     if (e.key === 'Enter' && found.length && !hits.hidden) { e.preventDefault(); hits.querySelector('.set-hit')?.click(); }
+    else if (e.key === 'Enter' && !hits.hidden) { e.preventDefault(); palette(q.value.trim()); }
   });
+  // (an account, a page or a game is no setting: the search of everything knows those)
+  hits.addEventListener('click', (e) => { if (e.target.closest('[data-search-all]')) palette(q.value.trim()); });
 
   // ---- opening and closing a section
   const defaultId = secFirst ? 'security' : has('ios-app') ? 'ios-app' : 'appearance';
@@ -292,6 +329,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
   };
   const flash = (el) => {
     const behavior = scrollMotion();
+    // (inside something folded: open it first)
+    for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
     el.scrollIntoView({ behavior, block: 'center' });
     el.classList.remove('set-flash');
     void el.offsetWidth;
@@ -366,9 +405,18 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, versi
   };
 }
 
+const CAL_SESSIONS = '<p>Your last two years of play. Anyone with the link can see which games you played, when and for how long. Your notes stay out, and you can turn the link off here at any time.</p>';
+const CAL_RELEASES = '<p>The day each game on your Steam wishlist, or marked Wishlist here, comes out. Anyone with the link can see those games, but not what you play. You can turn the link off here at any time.</p>';
+/** What the link for upcoming releases would show now (GET /releases/upcoming). */
+function upcomingNote(u) {
+  const next = u.releases.filter((r) => !r.out);
+  const day = (r) => r.date_text || fmtDate(new Date(`${r.on}T12:00`).getTime(), { month: 'long', day: 'numeric', year: 'numeric' });
+  return `${next.length ? `<p><b>${plural(next.length, 'game')} to come.</b> Next: ${next.slice(0, 3).map((r) => `${esc(r.title)} (${esc(day(r))})`).join(', ')}.</p>` : '<p><b>No game with a release date yet.</b> New ones show up on their own.</p>'}${u.undated ? `<p>${plural(u.undated, 'more game')} ${u.undated === 1 ? 'has' : 'have'} no month or day yet and ${u.undated === 1 ? 'is' : 'are'} added once ${u.undated === 1 ? 'it does' : 'they do'}.</p>` : ''}${u.steam && !u.steam.games ? '<p>Steam shows no wishlist. If yours is not empty, set your Steam profile to Public.</p>' : ''}`;
+}
+
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
-  const [s, tokens, auth, bk, ig, yt, health] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null)]);
+  const [s, tokens, auth, bk, ig, yt, health, reports] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null)]);
   if (stale()) return;
   const assumed = await api('/history/assumed').catch(() => null);
   if (stale()) return;
@@ -393,7 +441,7 @@ export async function settings(view, stale) {
       </nav>
       <div class="set-panes">
         ${window.vestigoApp ? appCard() : ''}
-        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">saved for every device</span></div>
+        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
           <div class="setting"><div><div class="t" id="accent-t">Accent</div></div><div class="row wrap" role="group" aria-labelledby="accent-t">${ACCENTS.map(([c, name]) => `<button class="swatch" data-accent="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${accent === c}"></button>`).join('')}
             <input type="color" class="swatch" id="accent-custom" value="${esc(accent)}" title="Custom color" aria-label="Custom accent color"></div></div>
@@ -420,11 +468,13 @@ export async function settings(view, stale) {
         </div>
         <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
-          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from its typical length and how many of its achievements you unlocked. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
+          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from when you unlocked its achievements, how rare they are and the game’s typical length. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
           <div id="as-info">${assumedInfo(assumed, ig)}</div>
           <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How the estimate works</summary>
             <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
-              <li><b>The hours are a guess:</b> IGDB’s typical time for the game × the share of its achievements you unlocked. 36 of 65 on a 60-hour game is 33h. A game you marked beaten or completed counts at least its main story. No game is assumed longer than 200h.</li>
+              <li><b>The hours are a guess:</b> unlocks less than three hours apart are one sitting. More sittings, longer ones, more days from your first unlock to your last play and rarer achievements all mean more hours. IGDB’s typical time for the game × the share of its achievements you unlocked weighs in, more the larger the share; a game IGDB has no time for is guessed from your unlocks alone. It is never less than your unlocks show, never more than the days you played could hold, and never over 200h. A game you marked beaten or completed counts a good part of its main story. The kind of game counts too: a racing or arcade sitting is shorter than a role-playing one.</li>
+              <li><b>Xbox 360 games with a little time:</b> when Xbox does report time for an Xbox 360 game, that is only your play on a newer console. Your years on the 360 are guessed from the achievements you earned before 2015, and added beside it.</li>
+              <li><b>How good a guess:</b> tested on 473 Xbox and PlayStation games that do report hours, it was within a factor of two for two games in three, and closest for games played over many sittings. Each game’s page shows the range its hours likely fall in.</li>
               <li><b>The dates are not:</b> they come from your unlock times and the last-played date, so the hours land in the weeks you played.</li>
               <li><b>Always told apart:</b> assumed hours have their own pattern and name in every chart and on the game’s page. They never count toward streaks, sessions, today or this week.</li>
               <li><b>Nothing reported is changed:</b> with this off, no assumed hour is left anywhere. One game drops its own when its platform reports time or you add its hours by hand; to leave one game out, use “Fix this game” on its page.</li>
@@ -440,8 +490,9 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" accept=".csv,.tsv,.json,.txt,.zip,text/csv,text/tab-separated-values,application/json,application/zip"></label>
-            <div class="small muted">CSV, TSV, JSON or a GameTrack ZIP</div>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
+            <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
           <details id="imp-paste"><summary>Paste from a spreadsheet or JSON</summary>
             <p class="small muted">Include your column names in the first row. A title is enough if you don’t know the hours.</p>
@@ -458,7 +509,22 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from another tracker</summary>
+          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
+            <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
+            <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
+            <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
+            <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
+            <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
+            <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
+            <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
+            <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
+            <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
+            <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
+          </details>
+          <details class="imp-guide"><summary>Moving from another tracker <span class="muted">· GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
+            <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
+            <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
+            <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Yamtrack</b> · Choose Settings › Import / Export › Export CSV. Vestigo reads your games, time, status, scores and notes. Movies, shows and books stay out.</p>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
@@ -468,13 +534,13 @@ Celeste,PC,1:30</pre>
           <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
           <p class="small muted">${window.vestigoApp?.demo ? 'You’re viewing the sample library. Exports contain sample data only.'
-            : onDevice ? 'Your library is on this iPhone. Check iCloud status in App settings before switching phones or removing the app.'
+            : onDevice ? `Your library is on this ${DEVICE}. Check iCloud status in App settings before switching devices or removing the app.`
             : bk && !bk.dir ? 'This server keeps the library in memory. Restarting it clears the library.'
             : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
-          <h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
+          <h2 style="margin:16px 0 2px" id="backups">Automatic backups</h2>
           ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
-            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
+            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? `Copies of your library kept on this ${DEVICE}` : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
           <div class="setting"><div><div class="t">Keep</div><div class="d">Keep this many recent backups, including ones you save here. Vestigo saves safety copies separately.</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>`}
@@ -500,8 +566,10 @@ Celeste,PC,1:30</pre>
               <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so ${BRAND.name} signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
+        ${reportingPane(reports)}
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
+          ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" spellcheck="false"></div>
             <div class="field"><label for="ig-secret">Client secret</label><input class="input" id="ig-secret" type="password" placeholder="${s.igdb_secret_set ? 'Saved (type a new one to replace it)' : ''}" spellcheck="false"></div>
@@ -513,23 +581,32 @@ Celeste,PC,1:30</pre>
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link, sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to a chat or home app (Discord, Slack, ntfy, Home Assistant) through a webhook link.'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
-          <div class="field"><label>Webhook URL</label><input class="input" data-str="webhook_url" value="${esc(s.webhook_url)}" placeholder="https://discord.com/api/webhooks/…"><div class="help">Discord and Slack get a formatted message; anything else gets JSON. Works with ntfy, Gotify bridges, Home Assistant, n8n…</div></div>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
+          <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or other'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
+          ${s.webhook_ready ? '' : '<p class="small muted" id="nt-none">Nothing is sent until this is filled in. The choices below apply from then on.</p>'}
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>
+          ${sw('alert_completed', 'Games at 100%', 'When you unlock the last achievement, or earn the platinum')}
+          ${sw('alert_milestones', 'Milestones', 'When you reach one, such as 1,000 hours or your 100th game')}
+          ${sw('alert_sign_in', 'Sign-ins about to end', 'A week before a PlayStation sign-in runs out, so syncing never stops')}
           ${sw('weekly_summary', 'Weekly summary', `Last week’s hours, top games, new games and achievements, sent on ${WEEKDAY[s.week_starts_on ?? 1]}s (the first day of your week)`)}
           <div class="setting"><div><div class="t">Summary time</div></div><input class="input" type="time" data-str="weekly_summary_time" value="${esc(s.weekly_summary_time)}" style="width:auto" aria-label="Weekly summary time"></div>
           <div class="row wrap" style="margin-top:8px"><button class="btn sm" id="wk-preview">${icon('eye')}Preview</button><button class="btn sm" id="wk-send">${icon('external')}Send last week’s now</button></div>
         </div>
         ${securityCard}
         ${helpCard(health)}
-        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens &amp; TV</h2><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="tok-pair">Pair a TV</button><button class="btn sm" id="tok-new">${icon('key')}New token</button></div></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Tokens let scripts, Home Assistant, Homepage widgets or Playnite call the API. <a href="/api" data-link class="link">API docs</a></p>'}</div>
+        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>API tokens, TV &amp; calendar</h2></div>
+          <div class="setting"><div><div class="t">Calendar</div><div class="d">See your play sessions, or upcoming releases, in Apple Calendar, Google Calendar or Outlook</div></div><button class="btn sm" id="cal-new">Calendar link</button></div>
+          <div class="setting"><div><div class="t">Spreadsheet</div><div class="d">See your games, or your play by day, in Google Sheets or Excel</div></div><button class="btn sm" id="sheet-new">Spreadsheet link</button></div>
+          <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
+          <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
-  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, secFirst, version: health?.version });
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFirst, version: health?.version });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
@@ -557,7 +634,7 @@ Celeste,PC,1:30</pre>
     if (a && $('#as-info')) $('#as-info').innerHTML = assumedInfo(a, ig);
   });
   $$('[data-num]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.num]: Number(el.value) }, el)));
-  $$('[data-str]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.str]: el.value }, el)));
+  $$('[data-str]', view).filter((el) => !el.closest('#nt-to')).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.str]: el.value }, el)));
   $$('[data-seg]', view).forEach((g) => g.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
@@ -589,9 +666,11 @@ Celeste,PC,1:30</pre>
   // a preview names what it would add, so a wrong file is seen before it is imported
   const fileNames = (r) => (!r.dry_run || !r.titles?.length ? '' : `<p class="small" style="margin:8px 0 0"><b>${r.games === 1 ? 'The game' : 'The games'}:</b> ${r.titles.map(esc).join(', ')}${r.games > r.titles.length ? ` and ${plural(r.games - r.titles.length, 'more', 'more')}` : ''}</p>`)
     + (!r.dry_run || !r.unread_columns?.length ? '' : `<p class="small" style="margin:6px 0 0;color:var(--warn-ink)">${icon('info', 'ic-inline')} Only the names can be used. This file has nothing about playing: its other columns are ${r.unread_columns.map((x) => `“${esc(x)}”`).join(', ')}. Check that these are games.</p>`);
-  const fileSummary = (r) => `${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+  const fileSummary = (r) => `${r.source_app ? `<p class="small" style="margin:8px 0 0">Read as a <b>${esc(r.source_app)}</b> library.</p>` : ''}${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+      ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'game')} with no play left out</span>`)}
+      ${(r.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}
       ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
-      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Librarian.`)}
+      ${li(r.raised_synced, `More time counted for ${plural(r.raised_synced, 'game')} where the file reports more hours. Check overlapping hours in Library › Tidy up.`)}
       ${li(r.sessions_restored, `${plural(r.sessions_restored, 'recorded session')} replace estimates.`)}
       ${li(r.kept_hours, `<span style="color:var(--warn)">Some corrections don’t match your current library. Your hours stay in place for ${(r.kept_hour_titles || []).map(esc).join(', ')}${r.kept_hours > 5 ? ' and others' : ''}. Open each game to review its hours.</span>`)}
       ${li(r.file_corrections?.length, 'The file includes different totals. Your hours stay in place unless you choose to change them after import.')}
@@ -609,25 +688,33 @@ Celeste,PC,1:30</pre>
       ${repeatSummary(r)}
     </ul>`;
   const gameTrackSummary = (r) => {
+    const names = (list) => (list.length <= 3 ? list.map(esc).join(', ') : `<details style="display:inline-block;vertical-align:top"><summary class="tiny muted" style="cursor:pointer">${plural(list.length, 'game')}</summary><div class="tiny">${list.map(esc).join(', ')}</div></details>`);
     const i = r.import || {};
     const added = r.hours_added || [];
     // the one part that adds time: named, so a game counted twice is seen before it happens
-    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'switch' ? 'Switch' : a.platform === 'psn' ? 'PlayStation' : a.platform === 'xbox' ? 'Xbox' : a.platform === 'steam' ? 'Steam' : 'PC')}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
+    const named = added.length ? `<details style="margin-top:4px"><summary class="tiny muted" style="cursor:pointer">Which games</summary><ul class="tiny" style="margin:4px 0 0;padding-left:18px">${added.slice(0, 60).map((a) => `<li>${esc(a.title)} <span class="muted">· ${exactPlaytime(a.minutes)}, ${esc(a.platform === 'import' ? 'platform not given' : plat(a.platform).label)}</span></li>`).join('')}${added.length > 60 ? `<li class="muted">and ${added.length - 60} more</li>` : ''}</ul></details>` : '';
     return `<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(true, `${r.gametrack_games.toLocaleString()} GameTrack games read`)}
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
-      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(i.baseline_minutes || 0)} added as history${named}`)}
+      ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(added.reduce((n, a) => n + a.minutes, 0))} added${i.sessions ? `, ${plural(i.sessions, 'diary session')} on their days` : ''}${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
       ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${r.anchored_entries} games` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
       ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
-      ${li(r.skipped_no_playtime, `<span class="muted">${r.skipped_no_playtime} games you own in GameTrack but never played, and that are not here, left out</span>`)}
+      ${li(r.unplayed_added, `${plural(r.unplayed_added, 'game')} you own with no playtime added`)}
+      ${li(r.hours_raised?.length, `${plural(r.hours_raised?.length, 'game')} with more hours in GameTrack than your accounts report. The higher total counts, and “Same play?” on the game lets you change that: ${names((r.hours_raised || []).map((a) => `${a.title} (+${exactPlaytime(a.minutes)})`))}`)}
+      ${li(r.separate_titles?.length, `Same name, different games, kept apart: ${names(r.separate_titles || [])}`)}
+      ${li(r.joined_titles?.length, `Listed more than once in GameTrack, added as one game: ${names(r.joined_titles || [])}`)}
+      ${li(r.dates_left_out, `<span class="muted">${plural(r.dates_left_out, 'start or finish date')} left out: GameTrack stamped the same moment on many games at once</span>`)}
+      ${li(r.unread?.length, `<span style="color:var(--warn)">Some rows couldn’t be read: ${(r.unread || []).map((u) => `${esc(u.table.replace(/_/g, ' '))} (${u.read.toLocaleString()} of ${u.wrote.toLocaleString()})`).join(', ')}</span>`)}
+      ${li(r.not_carried?.lists || r.not_carried?.challenges, `<span class="muted">Not brought over, because Vestigo has no place for them: ${[r.not_carried?.lists && plural(r.not_carried.lists, 'custom list'), r.not_carried?.challenges && plural(r.not_carried.challenges, 'challenge')].filter(Boolean).join(' and ')}</span>`)}
     </ul>${r.dry_run ? '<div class="small muted" style="margin-top:6px">Importing saves a copy of your library first (Backups, below), and importing the same file again changes nothing.</div>' : r.backup ? `<div class="small muted" style="margin-top:6px">A copy of your library from just before was saved: ${esc(r.backup)} (Backups, below).</div>` : ''}`;
   };
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
+  const folderInput = $('#imp-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');
   const signedIn = sessionGuard();
@@ -641,9 +728,17 @@ Celeste,PC,1:30</pre>
   // moved elsewhere while a request ran, leave their focus alone.
   const revealImport = () => {
     const el = document.activeElement;
-    if (el && el !== document.body && ![out, fileInput, previewButton, pasted].includes(el)) return;
+    if (el && el !== document.body && ![out, fileInput, folderInput, previewButton, pasted].includes(el)) return;
     out.focus({preventScroll:true});
     out.scrollIntoView({block:'start'});
+  };
+  /** A file that can't hold a list of games as it is: what it is, and what to do instead. */
+  const otherKind = (name) => {
+    const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() || '';
+    if (['xls', 'xlsx', 'ods', 'numbers'].includes(ext)) return 'This is a spreadsheet file Vestigo can’t open. In your spreadsheet app, save or export it as CSV, then choose that file.';
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'mp4', 'mov'].includes(ext)) return 'This is a picture or video, not a list of games. Choose a spreadsheet saved as CSV, or a file from one of the apps below.';
+    if (['pdf', 'doc', 'docx', 'pages', 'rtf'].includes(ext)) return 'This is a document, not a list of games. Put your games in a spreadsheet, one on each row, and save it as CSV.';
+    return '';
   };
   const showProblem = message => {
     out.innerHTML = importError(message);
@@ -687,7 +782,7 @@ Celeste,PC,1:30</pre>
         return;
       }
       out.innerHTML = `<div class="card" style="padding:12px"><b>Preview: ${esc(label)}</b>${impact(p)}${summary(p)}${correctionList(p, true)}
-        ${p.protected_hours?.length ? `<p>Your Librarian corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
+        ${p.protected_hours?.length ? `<p>Your corrections still apply to these totals.</p>${p.protected_hours.map(x => `<div>${esc(x.title)} · ${exactPlaytime(x.reported)} reported, ${exactPlaytime(x.counted)} counted</div>`).join('')}` : ''}
         <div class="small muted" style="margin-top:6px">Nothing has changed yet. Imports fill gaps and add history. Your existing details stay in place.</div>
         <div class="row" style="margin-top:10px"><button class="btn primary sm" id="imp-apply">${icon('check')}Import</button><button class="btn sm ghost" id="imp-cancel">Cancel</button></div></div>`;
       $('#imp-cancel').addEventListener('click', () => {
@@ -701,7 +796,7 @@ Celeste,PC,1:30</pre>
         if (!current(id) || importing) return;
         const write = ++selection;
         importing = true;
-        const controls = [fileInput, pasted, previewButton];
+        const controls = [fileInput, folderInput, pasted, previewButton].filter(Boolean);
         controls.forEach(el => { el.disabled = true; });
         out.innerHTML = '<span class="pulse muted">Importing…</span>';
         try {
@@ -782,12 +877,49 @@ Celeste,PC,1:30</pre>
     label: file.name, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
     send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
   });
+  const doApp = (label, body, type) => previewThenApply({
+    label, summary: fileSummary,
+    send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
+  });
+  // what the server reads of another app's folder: never a ROM, a save or a sign-in
+  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$/i.test(name);
+  /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
+  const readFiles = async (picked, label, needed) => {
+    const id = ++selection;
+    const files = picked.map((f) => ({ f, name: f.webkitRelativePath || f.name })).filter((x) => needed(x.name));
+    if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from a launcher or emulator” for the folder to choose.'); return; }
+    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
+    out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
+    let body;
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: await x.f.text() }))) }); } catch {
+      if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
+      return;
+    }
+    if (current(id)) await doApp(label, body, 'application/json');
+  };
+  folderInput?.addEventListener('change', () => {
+    const picked = [...folderInput.files];
+    if (!picked.length || importing) return;
+    folderInput.value = '';
+    return readFiles(picked, picked[0].webkitRelativePath.split('/')[0] || 'this folder', appFile);
+  });
   fileInput.addEventListener('change', async () => {
-    const f = fileInput.files[0];
+    const chosen = [...fileInput.files];
+    const f = chosen[0];
     if (!f || importing) return;
     fileInput.value = '';
+    // (a phone and a drag offer every kind of file, whatever the button asks for)
+    const kind = chosen.length === 1 && otherKind(f.name);
+    if (kind) { selection++; showProblem(kind); return; }
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
-    if (/\.zip$/i.test(f.name)) return doGameTrack(f);
+    if (/\.zip$/i.test(f.name)) {
+      // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
+      let names = '';
+      try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
+      if (!current(id)) return;
+      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
+    }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;
     try { text = await f.text(); } catch {
@@ -887,6 +1019,7 @@ Celeste,PC,1:30</pre>
     if (!(await confirmBox(`${BRAND.name} stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.`, { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
     try { await api('/settings', { method: 'PUT', body: { yamtrack_url: '', yamtrack_username: '', yamtrack_password: '', yamtrack_auto: false } }); rerender(); } catch (err) { fail(err); }
   });
+  bindReporting(reports, stale);
   // IGDB: save and test the credentials, match now, follow a pass while it runs
   let igTimer;
   const igShow = (st) => {
@@ -916,10 +1049,37 @@ Celeste,PC,1:30</pre>
     if (!e.target.closest('#ig-run')) return;
     try { igShow(await api('/igdb/run', { method: 'POST' })); } catch (err) { fail(err); }
   });
+  const channelBox = $('#nt-to');
+  let channel = s; // as last saved
+  // what is missing or mistyped is said at its own box, before anything is sent
+  const wrongIn = (p) => { fieldProblem(channelBox, p && $(p.at), p?.text); return !!p; };
+  $('#nt-kind').addEventListener('change', (e) => { channelBox.innerHTML = channelForm(e.target.value, channel); });
+  channelBox.addEventListener('input', () => fieldProblem(channelBox));
+  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim() }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
+  channelBox.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const kind = $('#nt-kind').value;
+    const b = $('#nt-save');
+    const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
+    if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
+    if (wrongIn(channelProblem(kind, { url: body.webhook_url, chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
+    b.disabled = true;
+    try {
+      // sent first, saved only once it went through
+      await api('/notifications/test', { method: 'POST', body });
+      await api('/settings', { method: 'PUT', body });
+      toast(`Test message sent through ${CHANNEL[kind].name}`);
+      rerender();
+    } catch (err) { fail(err); b.disabled = false; }
+  });
+  channelBox.addEventListener('click', async (e) => {
+    if (!e.target.closest('#nt-off')) return;
+    try { await api('/settings', { method: 'PUT', body: { webhook_kind: 'webhook', webhook_url: '', webhook_token: '', webhook_chat: '' } }); toast('Notifications are off'); rerender(); } catch (err) { fail(err); }
+  });
   $('#wk-preview').addEventListener('click', async () => {
     try {
       const w = await api('/summary/week?weeks_ago=1');
-      modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What the webhook gets on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_url ? '' : ' (once a webhook URL is set)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
+      modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
     } catch (e) { fail(e); }
   });
   $('#wk-send').addEventListener('click', async (e) => {
@@ -983,7 +1143,9 @@ Celeste,PC,1:30</pre>
       await bkRedraw((box) => { const left = box.querySelectorAll('[data-bk-del]'); return left[Math.min(at, left.length - 1)] || box.querySelector('.bk-count'); });
     }
   });
+  let made = false; // a token or link was made: the list shows it once the sheet closes
   $('#tok-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
     title: 'New API token',
     body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div class="setting"><div><div class="t">Read only</div><div class="d">Stats and the library only: no settings, accounts or changes. Right for dashboards and TVs.</div></div><label class="switch"><input type="checkbox" id="tok-read" aria-label="Read only"><span></span></label></div><div id="tok-out"></div>',
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="tok-go">Create</button>',
@@ -994,14 +1156,82 @@ Celeste,PC,1:30</pre>
           ev.target.remove();
           el.querySelector('#tok-out').innerHTML = `<p class="small muted">Copy it now — it won’t be shown again.</p><pre class="code" style="white-space:pre-wrap;word-break:break-all">${esc(r.token)}</pre><button class="btn sm" id="tok-copy">Copy</button>`;
           el.querySelector('#tok-copy').addEventListener('click', () => navigator.clipboard?.writeText(r.token).then(() => toast('Copied')));
-          el.querySelector('[data-close]').addEventListener('click', () => rerender(), { once: true });
+          made = true;
         } catch (e) { fail(e); }
+      });
+    },
+  }));
+  $('#cal-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
+    title: 'Calendar link',
+    body: `<p>See your games in Apple Calendar, Google Calendar, Outlook or any app that can subscribe to a calendar. It keeps itself up to date.</p>
+      <div class="field"><label for="cal-shows">Show</label><select class="input" id="cal-shows"><option value="calendar">Your play sessions</option><option value="calendar-releases">Upcoming releases from your wishlists</option></select></div>
+      <div id="cal-about" class="small muted" aria-live="polite">${CAL_SESSIONS}</div><div id="cal-out"></div>`,
+    foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="cal-go">Make the link</button>',
+    onMount(el) {
+      const shows = el.querySelector('#cal-shows');
+      shows.addEventListener('change', async () => {
+        const about = el.querySelector('#cal-about');
+        about.innerHTML = shows.value === 'calendar' ? CAL_SESSIONS : CAL_RELEASES;
+        if (shows.value === 'calendar') return;
+        const u = await api('/releases/upcoming').catch(() => null);
+        if (u && shows.value !== 'calendar' && about.isConnected) about.innerHTML = CAL_RELEASES + upcomingNote(u);
+      });
+      el.querySelector('#cal-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true; shows.disabled = true;
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { scope: shows.value } });
+          const url = location.origin + r.path;
+          const https = location.protocol === 'https:';
+          ev.target.remove();
+          el.querySelector('#cal-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="cal-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
+            <div class="row wrap" style="gap:8px"><button class="btn sm" id="cal-copy">Copy</button>${window.vestigoApp ? '' : `<a class="btn sm" id="cal-open" href="${esc(url.replace(/^https?:/, 'webcal:'))}">Open in your calendar app</a>`}</div>
+            <p class="small muted" style="margin-top:10px">${https ? 'Google Calendar and Outlook.com fetch it from the internet, so this address must be reachable from outside your home.' : 'This address is not https. Apple Calendar and Thunderbird can use it on your own network. Google Calendar and Outlook.com fetch it from the internet, so they need an address that is reachable from outside your home.'}</p>`;
+          el.querySelector('#cal-copy').addEventListener('click', async () => {
+            // (a page on plain http, as most home servers are, has no clipboard of its own: select the link and copy that)
+            let done = await navigator.clipboard?.writeText(url).then(() => true, () => false);
+            if (!done) { getSelection().selectAllChildren(el.querySelector('#cal-url')); done = document.execCommand('copy'); }
+            toast(done ? 'Copied' : 'Select the link and copy it');
+          });
+          made = true;
+        } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
+      });
+    },
+  }));
+  $('#sheet-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
+    title: 'Spreadsheet link',
+    body: `<p>See your library in Google Sheets or Excel. It is read again each time the spreadsheet refreshes, so it stays up to date.</p>
+      <div class="field"><label for="sheet-shows">Show</label><select class="input" id="sheet-shows"><option value="sheet-games">Your games, with status, hours and rating</option><option value="sheet-plays">Your play, day by day</option></select></div>
+      <p class="small muted">Anyone with the link can see this table. Your notes and hidden games stay out, and you can revoke the link here at any time.</p><div id="sheet-out"></div>`,
+    foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="sheet-go">Make the link</button>',
+    onMount(el) {
+      const shows = el.querySelector('#sheet-shows');
+      el.querySelector('#sheet-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true; shows.disabled = true;
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { scope: shows.value } });
+          const url = location.origin + r.path; const formula = `=IMPORTDATA("${url}")`;
+          ev.target.remove();
+          el.querySelector('#sheet-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="sheet-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
+            <div class="row wrap" style="gap:8px"><button class="btn sm" id="sheet-copy">Copy link</button><button class="btn sm" id="sheet-formula">Copy for Google Sheets</button></div>
+            <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>Excel: Data › From Web, then paste the link.</li><li>Google Sheets: paste what the second button copies into an empty cell. Google fetches it from the internet, so this address must be reachable from outside your home.</li></ul>`;
+          const copy = async (text) => {
+            // (a page on plain http has no clipboard of its own: put it where the link is, select it and copy that)
+            let done = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+            if (!done) { const at = el.querySelector('#sheet-url'); at.textContent = text; getSelection().selectAllChildren(at); done = document.execCommand('copy'); }
+            toast(done ? 'Copied' : 'Select the text and copy it');
+          };
+          el.querySelector('#sheet-copy').addEventListener('click', () => copy(url));
+          el.querySelector('#sheet-formula').addEventListener('click', () => copy(formula));
+          made = true;
+        } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
       });
     },
   }));
   $('#tok-pair')?.addEventListener('click', () => modal({
     title: 'Pair a TV',
-    body: `<p class="small muted">Open ${BRAND.name} on the TV and choose this server. Type the six letters it shows. The TV gets a read-only token, listed here, that you can revoke at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>`,
+    body: `<p class="small muted">Open ${BRAND.name} on the TV and choose this server. Type the six letters it shows. The TV can show your library but never change it. It is then listed here, where you can turn it off at any time.</p><div class="field"><label for="pair-code">Code</label><input class="input mono" id="pair-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="KXMRTA"></div>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pair-go">Pair</button>',
     onMount(el) {
       const go = async () => {

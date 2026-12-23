@@ -1,9 +1,11 @@
 import { icon, api, state, plural, NAV_GROUPS, navItems, applyBadges } from '../app.js';
+import { DEVICE } from '../device.js';
 
 // =====================================================================
 // More (mobile)
 // =====================================================================
 const MORE_DESC = {
+  '/captures': 'Match screenshots and clips to your games',
   '/insights': 'What the data shows', '/milestones': 'The big numbers, reached and close', '/legends': 'Series, makers, eras: your stories', '/accounts': 'Steam, Xbox, PlayStation, Nintendo',
   '/settings': 'Appearance, sync, import, backups, password', '/system': 'Release notes, error log, API usage, diagnostics', '/api': 'Tokens, push endpoint, docs',
 };
@@ -22,7 +24,7 @@ export async function more(view, stale) {
   const items = navItems().filter((n) => !n.tab);
   const row = (n) => `<a class="item more-row" href="${n.href}" data-link><span class="mi">${icon(n.icon, 'ic-18')}</span><span class="grow"><span class="ttl">${n.label}</span><span class="sub">${desc[n.path] || ''}</span></span>${counts[n.path] || ''}${icon('chevR', 'ic-16 chev')}</a>`;
   view.innerHTML = `<div class="page-h"><div><h1>More</h1><p>Accounts, settings and system tools</p></div></div>
-    ${window.vestigoApp ? `<button class="more-feature" style="width:100%;text-align:left;margin-bottom:12px" data-app-settings><span class="mi">${icon('settings', 'ic-18')}</span><span class="grow"><span class="ttl">iPhone app</span><span class="sub">${window.vestigoApp.demo ? 'Sample library settings' : window.vestigoApp.mode === 'device' ? 'On this iPhone · subscription, iCloud' : 'Server, subscription'}</span></span>${icon('chevR', 'ic-16 chev')}</button>` : ''}
+    ${window.vestigoApp ? `<button class="more-feature" style="width:100%;text-align:left;margin-bottom:12px" data-app-settings><span class="mi">${icon('settings', 'ic-18')}</span><span class="grow"><span class="ttl">${DEVICE} app</span><span class="sub">${window.vestigoApp.demo ? 'Sample library settings' : window.vestigoApp.mode === 'device' ? `On this ${DEVICE} · subscription, iCloud` : 'Server, subscription'}</span></span>${icon('chevR', 'ic-16 chev')}</button>` : ''}
     ${NAV_GROUPS.map((g) => [g, items.filter((n) => n.group === g)]).filter(([, list]) => list.length).map(([g, list], i) => `<section class="more-sec" data-sec="${g.toLowerCase().replace(/\W+/g, '-')}" aria-labelledby="mg-${i}"><h2 class="nav-group" id="mg-${i}">${g}</h2><div class="card pad-0">${list.map(row).join('')}</div></section>`).join('')}
     ${state.authEnabled ? `<button class="btn" style="margin-top:16px;width:100%" data-action="logout">${icon('logout')}Log out</button>` : ''}`;
   view.querySelector('[data-app-settings]')?.addEventListener('click', () => window.vestigoApp?.openSettings?.());

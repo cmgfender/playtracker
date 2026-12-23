@@ -17,7 +17,7 @@ import { nextTurn } from './turns.js';
 class GiveWay extends Error {}
 
 /** Reads never replayed: streams and files, credentials, the server's own state, lookups elsewhere. */
-const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|syncs|accounts|settings|now-playing|changes)(\/|$)/;
+const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|reporting|syncs|accounts|settings|now-playing|timer|changes)(\/|$)/;
 
 export class Prepare {
   /**
@@ -59,13 +59,17 @@ export class Prepare {
    * The pause between the parts of a long answer a client is waiting for (services/turns.js): a page
    * being opened asks for some fifty things in a row, and would otherwise wait for one more part in
    * each gap between them. So the long answer holds until nothing new has come in for a moment, but
-   * never more than `most` ms in all. An answer that was ready (its parts took no time) never waits.
+   * never more than `most` ms in all. An answer that was ready (its parts took no time) never waits,
+   * and one whose parts have come to less than `long` ms so far only lets the others in: waiting for
+   * quiet would take longer than all of the work.
    */
-  holdBack({ quiet = 150, most = 3000 } = {}) {
-    let left = most;
+  holdBack({ quiet = 150, most = 3000, long = 250 } = {}) {
+    let left = most; let spent = 0;
     return async (took = 0) => {
+      spent += took;
       if (took < 20) return;
       await nextTurn();
+      if (spent < long) return;
       while (left > 0 && Date.now() - this.arrivedAt < quiet) {
         await new Promise((r) => { setTimeout(r, 25); });
         left -= 25;

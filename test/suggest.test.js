@@ -167,7 +167,7 @@ describe('what should I play? on a hand-built library', () => {
         for (let seed = 0; seed < 6; seed++) {
           const r = await h.get(`/suggest?${new URLSearchParams({ mode, minutes, seed: String(seed), count: '10' })}`);
           for (const p of r.picks) seen.add(p.game_id);
-          assert.deepEqual(r.excluded_counts, { hidden: 1, excluded: 1, wishlist: 1, completed: 1, dropped: 1, beaten: 1, never: 0, snoozed: 0, platform: 0, shown: 0, just_played: mode === 'keep' ? 0 : 1 }, `${mode} ${minutes}`);
+          assert.deepEqual(r.excluded_counts, { hidden: 1, excluded: 1, wishlist: 1, completed: 1, dropped: 1, beaten: 1, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: mode === 'keep' ? 0 : 1 }, `${mode} ${minutes}`);
           assert.equal(r.considered + Object.values(r.excluded_counts).reduce((a, b) => a + b, 0), 13, 'every game counted once');
         }
       }
@@ -290,7 +290,7 @@ describe('what should I play? on a hand-built library', () => {
     for (const q of ['minutes', 'mode', 'platform', 'count', 'seed', 'exclude', 'chase']) assert.ok(get.parameters.some((x) => x.name === q && x.description), `?${q}`);
     for (const f of ['picks', 'game_id', 'reasons', 'typical_session_minutes', 'last_played_at', 'achievements', 'considered', 'excluded_counts', 'mode_match']) assert.ok(get.responses[200].description.includes(f), `documents ${f}`);
     assert.ok(doc.paths['/api/v1/suggest/feedback'].get.responses[200].description.includes('until'));
-    assert.match(doc.paths['/api/v1/suggest/feedback'].post.requestBody.content['application/json'].schema.description, /snooze \| never \| reset/);
+    assert.match(doc.paths['/api/v1/suggest/feedback'].post.requestBody.content['application/json'].schema.description, /snooze .*\| never .*\| reset/);
   });
 });
 

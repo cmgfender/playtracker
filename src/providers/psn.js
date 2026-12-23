@@ -146,6 +146,7 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
 export const psn = {
   id: 'psn',
   label: 'PlayStation',
+  group: 'store',
   fields: [
     { key: 'npsso', label: 'NPSSO token', type: 'password', required: true,
       steps: [

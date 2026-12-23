@@ -8,6 +8,15 @@ export default {
       ['Redemption', 'The Van der Linde gang, before and after its fall', ['Red Dead Redemption', 'Red Dead Redemption 2']],
     ],
   },
+  look: ['#a3180f', '#f0c48a'],
+  map: {
+    kind: 'rail', title: 'The end of the West',
+    note: 'Redemption 2 is a prequel: play it first and the story runs in order.',
+    rows: [
+      ['The Van der Linde gang', 'In story order', [['Red Dead Online', '1898'], ['Red Dead Redemption 2', '1899'], ['Red Dead Redemption', '1911']]],
+      ['On their own', 'Other tales', [['Red Dead Revolver', 'Red Harlow, bounty hunter'], ['Red Dead Redemption: Undead Nightmare', 'The dead rise']]],
+    ],
+  },
   entries: [
     [2004, 'Red Dead Revolver'],
     [2010, 'Red Dead Redemption'],

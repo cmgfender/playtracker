@@ -144,7 +144,7 @@ function rareTile(a) {
     <div class="tc-cap"><span class="tc-pct">${fmtRarity(a.rarity).slice(0, -1)}<small>%</small></span><span class="tc-capt">${esc(a.name || 'An achievement')}</span><span class="tiny muted"><a class="link" href="/game/${a.game_id}" data-link>${esc(a.title)}</a></span></div></li>`;
 }
 
-const shelf = (title, note, items, cls = '') => `<div class="tc-row"><div class="tc-row-h"><h3>${title}</h3>${note ? `<span class="tiny muted">${note}</span>` : ''}</div>
+const shelf = (title, note, items, cls = '') => `<div class="tc-row"><div class="tc-row-h"><h2>${title}</h2>${note ? `<span class="tiny muted">${note}</span>` : ''}</div>
   <ul class="tc-shelf ${cls}" role="list">${items}</ul></div>`;
 
 /** The cabinet: the tally of every metal, then the shelves. */
