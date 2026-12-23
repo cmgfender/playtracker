@@ -446,7 +446,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: min(0.875rem, 15cqi); line-height: 1.15; overflow-wrap: anywhere; container-type: size; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
 :root[data-theme="light"] .cover .ph { text-shadow: none; }
 /* a title breaks between words, hyphenated where it must ("Bal-dur's", never "Bald / ur's") */
-.cover .ph .full { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-size: min(1em, 15cqi); }
+.cover .ph .full { overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; font-size: min(1em, 15cqi); }
 /* a thumbnail too small for letters (3-6px initials read as specks) is its tint alone */
 @container (max-width: 22px) { .cover .ph .ini { display: none !important; } }
 /* grid and carousel tiles name the game in their caption, so the cover shows a monogram, not the title again */
@@ -2685,6 +2685,7 @@ html.in-app.big-type .modal:not(.palette) .mh > .mh-go { font-size: min(1rem, 24
 /* text fields as iOS draws them: the caret shows where you are, with no coloured ring */
 html.in-app .input:focus { border-color: var(--line); }
 html.in-app .input:focus-visible { outline: none; }
+html.in-app select.input:focus-visible { outline: 2px solid var(--accent-ink); } /* (a menu has no caret to show it) */
 /* icons grow with Dynamic Type (as SF Symbols do beside text), up to a cap; the tab bar stays as iOS keeps it */
 html.in-app.big-type #view .btn svg:not(.ic-inline) { width: clamp(17px, .8em, 28px); height: clamp(17px, .8em, 28px); }
 html.in-app.big-type .search svg { width: clamp(17px, .8em, 26px); height: clamp(17px, .8em, 26px); }

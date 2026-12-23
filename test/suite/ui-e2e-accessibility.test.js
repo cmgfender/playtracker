@@ -72,6 +72,8 @@ describe('accessibility checklists', UI, () => {
 
       await page.goto(`${S.origin}/librarian/dates`);
       await waitView(page);
+      // (with something on the page that changes every second, as a running clock does)
+      await page.evaluate(() => { const t = document.querySelector('#view').appendChild(document.createElement('i')); setInterval(() => { t.textContent = Date.now(); }, 500); });
       await page.locator('[data-confirm]').first().focus();
       await page.keyboard.press('Enter');
       await waitUntil(async () => { const f = await focused(page); return f.tag === 'BUTTON' && !(await page.evaluate(() => document.activeElement.disabled)); }, { timeout: 6000, message: 'focus moved on to a button that works' });

@@ -1539,6 +1539,7 @@ addEventListener('resize', () => { clearTimeout(scrollFocusT); scrollFocusT = se
  */
 let held = null;
 let keepT = null;
+let offSince = 0;
 const usable = (el) => !!el?.isConnected && visible(el) && !el.closest('[inert]');
 const HEADINGS = 'h1, h2, h3';
 document.addEventListener('focusin', (e) => {
@@ -1546,7 +1547,7 @@ document.addEventListener('focusin', (e) => {
   if (!el || el.matches('main, h1, h2, h3')) { held = null; return; }
   const trail = [];
   for (let x = el; x.id !== 'view' && x.parentElement; x = x.parentElement) trail.push([x.parentElement, [...x.parentElement.children].indexOf(x)]);
-  held = { el, key: focusKey(el), trail, path: location.pathname };
+  held = { el, key: focusKey(el), trail, path: location.pathname }; offSince = 0;
 });
 // (focus let go of on purpose stays let go: a click beside everything, or the page putting a phone's keyboard away)
 // (asked once the code that did it is through: Chrome says focusout too for a control about to be taken away)
@@ -1554,14 +1555,19 @@ document.addEventListener('focusout', (e) => {
   if (!e.relatedTarget) queueMicrotask(() => { if (held?.el === e.target && usable(held.el) && !held.el.disabled && document.activeElement !== held.el) held = null; });
 });
 document.addEventListener('pointerdown', (e) => { if (held && !held.el.contains(e.target)) held = null; }, true);
-function keepFocus(waited = false) {
+function keepFocus() {
   const at = document.activeElement;
   if (!held || (at && at !== document.body) || $('.overlay:not(.closing)') || location.pathname !== held.path) return;
   const view = $('#view');
   if (!view || view.hidden || view.hasAttribute('aria-busy')) return;
   // a button that is off while it works gets focus back when it is on again; one that stays off (its row is done) is as good as gone
   if (usable(held.el) && !held.el.disabled) { held.el.focus({ preventScroll: true }); return; }
-  if (usable(held.el) && !waited) { clearTimeout(keepT); keepT = setTimeout(keepFocus, 1500, true); return; }
+  // (timed from when it went off: a page with a running clock changes every second, and would start the wait again each time)
+  if (usable(held.el)) {
+    offSince ||= Date.now();
+    const left = offSince + 1500 - Date.now();
+    if (left > 0) { clearTimeout(keepT); keepT = setTimeout(keepFocus, left); return; }
+  }
   const { sel, text } = held.key || {};
   const same = sel && [...view.querySelectorAll(sel)].find((x) => usable(x) && !x.disabled && (text === undefined || x.textContent.trim() === text));
   if (same) { same.focus({ preventScroll: true }); return; }
