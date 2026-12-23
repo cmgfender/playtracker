@@ -221,7 +221,15 @@ export async function captures(view, stale) {
       onMount(el,close) {
         const stage = el.querySelector('[data-stage]'), info = el.querySelector('[data-info]');
         const alive = () => ticket === revision && !stale() && activeSession() && el.isConnected !== false;
+        // A clip is let go of when another capture takes its place or the viewer closes: a player left
+        // to the browser's tidying keeps its connection and decoder, and WebKit then stalls the next clip.
+        const quiet = () => { const v = stage.querySelector('video'); if (v) { v.dataset.gone = '1'; v.pause(); v.removeAttribute('src'); v.load(); } };
+        const sheet = el.closest('.overlay') || el;
+        const gone = new MutationObserver(() => { if (!sheet.isConnected || sheet.classList.contains('closing')) { quiet(); gone.disconnect(); } });
+        gone.observe(sheet, { attributes: true, attributeFilter: ['class'] });
+        if (sheet.parentNode) gone.observe(sheet.parentNode, { childList: true });
         function show() {
+          quiet();
           const f = list[at], game = games.get(f.assigned);
           const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
           stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
@@ -239,7 +247,7 @@ export async function captures(view, stale) {
           show();
         }
         stage.addEventListener('error', e => {
-          if (!e.target.matches?.('img, video')) return;
+          if (!e.target.matches?.('img, video') || e.target.dataset.gone) return;
           stage.innerHTML = `<p class="capture-unshown" role="status">This browser can’t show this ${e.target.matches('video') ? 'clip' : 'picture'}. Save it to open it in another app.</p>`;
         }, true);
         const keys = e => {

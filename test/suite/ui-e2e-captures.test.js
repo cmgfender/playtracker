@@ -95,6 +95,20 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  test('a picture of few bytes and many pixels is still cut down to the tile', async () => {
+    // a flat 2400 x 1350 picture: a few kilobytes as a file, thirteen megabytes once drawn
+    const { deflateSync, crc32 } = await import('node:zlib');
+    const chunk = (type, body) => { const b = Buffer.concat([Buffer.from(type), body]); const out = Buffer.alloc(body.length + 12); out.writeUInt32BE(body.length, 0); b.copy(out, 4); out.writeUInt32BE(crc32(b), body.length + 8); return out; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(2400, 0); head.writeUInt32BE(1350, 4); head.set([8, 2, 0, 0, 0], 8);
+    const wide = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc(1350 * (1 + 2400 * 3)))), chunk('IEND', Buffer.alloc(0))]);
+    assert.ok(wide.length < 30_000, String(wide.length));
+    const { page, done } = await open('/captures', 390);
+    await page.route(/\/captures\/thumb\//, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: wide }));
+    await page.waitForFunction(() => [...document.querySelectorAll('.capture-grid img[data-thumb]')].some((i) => i.naturalWidth));
+    assert.deepEqual(await page.evaluate(() => [...new Set([...document.querySelectorAll('.capture-grid img[data-thumb]')].filter((i) => i.naturalWidth).map((i) => `${i.naturalWidth}x${i.naturalHeight}`))]), ['480x270']);
+    await done();
+  });
+
   test('tiles ask for small pictures as they come into view, never for the files themselves', async () => {
     const { page, errors, asked, done } = await open('/captures', 390);
     await page.waitForSelector('.capture-grid img[data-thumb][src]');
