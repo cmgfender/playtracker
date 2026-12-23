@@ -29,7 +29,7 @@ import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
-import { spreadByDay } from './stats.js';
+import { spreadByDay, dayCalendar } from './stats.js';
 
 export const INFER_VERSION = 9; // 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
@@ -131,7 +131,7 @@ export function allocate(minutes, weights, { cap = 600, minDay = 15, floors = nu
   return alloc;
 }
 
-function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd = Infinity, caps = null } = {}) {
+function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd = Infinity, caps = null, nextDay = nextLocalDay } = {}) {
   // merge consecutive active days (similar volume) into chunks to keep row counts small.
   // A chunk's minutes are later spread evenly over its time (charts, shared day load), so only
   // whole 24-hour days merge (not a DST day, not the first/last day cut at the hard start/end),
@@ -141,7 +141,7 @@ function chunkDays(dayStart, alloc, { maxRun = 7, hardStart = -Infinity, hardEnd
   let next = dayStart;
   for (let i = 0; i < alloc.length; i++) {
     const start = next;
-    next = nextLocalDay(start);
+    next = nextDay(start);
     const m = alloc[i];
     if (m <= 0) { cur = null; continue; }
     const whole = next - start === DAY && start >= hardStart && next - 1 <= hardEnd;
@@ -214,7 +214,7 @@ export function looksCoarse(m) {
     && m.end - m.start >= 27 * DAY;
 }
 
-export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, shape = SHAPE, style = null } = {}) {
+export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
   // placeholders (Steam's 1970 last played) are no evidence at all
   // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
   const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
@@ -242,7 +242,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     let next = d0;
     return Array.from({ length: n }, () => {
       const day = next;
-      next = nextLocalDay(day);
+      next = nextDay(day);
       const time = (Math.min(next, hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
       return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
     });
@@ -311,7 +311,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     const caps = capsFor(d0, n, hardEnd);
     const alloc = allocate(r, weights, { cap: caps, minDay, floors: anchorFloors(d0, n, wEnd) });
     const placed = alloc.reduce((a, x) => a + x, 0);
-    result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps }).map((c) => ({ ...c, confidence: 'medium', why: 'recent' })));
+    result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps, nextDay }).map((c) => ({ ...c, confidence: 'medium', why: 'recent' })));
     remaining -= placed;
     conf.push('medium');
     result.reasons.push(`${Math.round(placed)} min placed in the last ${e.recent.days || 14} days (platform's recent-play counter)`);
@@ -462,7 +462,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
         d0 = nd0; n = nn; alloc = a2;
         placed = alloc.reduce((a, x) => a + x, 0);
       }
-      result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps }).map((c) => ({ ...c, why: 'history' })));
+      result.chunks.push(...chunkDays(d0, alloc, { hardStart: startIn(hardEnd), hardEnd, caps, nextDay }).map((c) => ({ ...c, why: 'history' })));
       if (remaining - placed > 0.5) result.undated += Math.round(remaining - placed);
       let c;
       const inWindow = anchors.filter((a) => a <= end).length; // unlocks after the end date nothing here
@@ -678,7 +678,7 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
+  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
   shared?.add(res.chunks);
   const now = Date.now();
   // hours assumed for a game its platform reports no time for (services/assumed.js): the dates may
@@ -693,8 +693,6 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   return res;
 }
 
-const dayKeyOf = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
 /**
  * Shared per-day load across ALL games, so estimates from many games never pile up on the
  * same days (no "40 hours on Saturday" after importing a big library). Starts from tracked
@@ -705,15 +703,15 @@ export function createDayLoad(db, batchIds, { dailyCap = 720 } = {}) {
   const rows = db.prepare(`SELECT day, SUM(minutes) m FROM play_days WHERE excluded = 0
     AND NOT (estimated = 1 AND entry_id IN (SELECT value FROM json_each(?))) GROUP BY day`).all(JSON.stringify([...batchIds]));
   for (const r of rows) map.set(r.day, r.m);
-  // (asked for the same days again for every game: their names are worked out once)
-  const names = new Map();
-  const nameOf = (t) => { let k = names.get(t); if (!k) names.set(t, k = dayKeyOf(t)); return k; };
+  // (asked for the same days again for every game)
+  const calendar = dayCalendar();
   return {
-    room: (t) => Math.max(0, dailyCap - (map.get(nameOf(t)) || 0)),
+    nextDay: calendar.next,
+    room: (t) => Math.max(0, dailyCap - (map.get(calendar.name(t)) || 0)),
     add: (chunks) => {
       // spread exactly as the chart rollups will spread the estimate rows
       for (const c of chunks) {
-        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end })) map.set(k, (map.get(k) || 0) + m);
+        for (const [k, m] of spreadByDay({ minutes: c.minutes, window_start: c.start, window_end: c.end }, undefined, undefined, calendar)) map.set(k, (map.get(k) || 0) + m);
       }
     },
   };

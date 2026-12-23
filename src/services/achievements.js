@@ -14,7 +14,7 @@
 //   2. else the dated history estimate whose window holds it
 //   3. else none
 
-import { scanRows } from '../util.js';
+import { scanRows, prepared } from '../util.js';
 import { listMemo, SMALL, unmarkedMemo, resolveRange, groupFor, groupKey, emptySeries, sessionInterval } from './stats.js';
 
 export const ACH_VERSION = 1;
@@ -174,7 +174,7 @@ const FILL = ['name', 'description', 'icon_url', 'icon_locked_url', 'rarity', 'p
  */
 export function importAchievements(db, entryId, items, { now = Date.now(), source = 'gametrack', listed = false } = {}) {
   const out = { added: 0, matched: 0, updated: 0, unmatched: 0 };
-  const stored = db.prepare('SELECT id, ach_id, name, sort FROM achievements WHERE entry_id = ? ORDER BY sort, id').all(entryId);
+  const stored = prepared(db, 'SELECT id, ach_id, name, sort FROM achievements WHERE entry_id = ? ORDER BY sort, id').all(entryId);
   const byId = new Map(stored.map((r) => [r.ach_id, r]));
   const byName = new Map();
   for (const r of stored) {
@@ -183,9 +183,9 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
   }
   const taken = new Set();
   let sort = stored.reduce((m, r) => Math.max(m, r.sort ?? 0), -1) + 1;
-  const ins = db.prepare(`INSERT INTO achievements(entry_id, ach_id, name, description, icon_url, icon_locked_url, unlocked, unlocked_at, rarity, points, grade, hidden, group_id, sort, first_seen_at, updated_at, source)
+  const ins = prepared(db, `INSERT INTO achievements(entry_id, ach_id, name, description, icon_url, icon_locked_url, unlocked, unlocked_at, rarity, points, grade, hidden, group_id, sort, first_seen_at, updated_at, source)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const upd = db.prepare(`UPDATE achievements SET ${FILL.map((c) => `${c} = COALESCE(${c}, ?)`).join(', ')},
+  const upd = prepared(db, `UPDATE achievements SET ${FILL.map((c) => `${c} = COALESCE(${c}, ?)`).join(', ')},
       unlocked = MAX(unlocked, ?), unlocked_at = COALESCE(unlocked_at, ?), updated_at = ?
     WHERE id = ? AND (${FILL.map((c) => `(${c} IS NULL AND ? IS NOT NULL)`).join(' OR ')} OR unlocked < ? OR (unlocked_at IS NULL AND ? IS NOT NULL))`);
   const free = (r) => r && !taken.has(r.id);
