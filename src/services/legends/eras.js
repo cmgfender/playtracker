@@ -3,11 +3,11 @@
 // backups and need no schema of their own.
 
 import { playMemo } from '../stats.js';
-import { playMonthsTo } from '../play-months.js';
-import { HttpError } from '../../util.js';
+import { gameMonthsTo } from '../play-months.js';
+import { HttpError, scanRows } from '../../util.js';
 import { GENS } from './catalog.js';
 import { keyGeneration, consoleLaunch } from './consoles.js';
-import { segmentEras } from '../insights.js';
+import { monthGames, segmentEras } from '../insights.js';
 
 const generationOf = (place) => { const i = keyGeneration(place); return i == null ? null : GENS[i]; };
 
@@ -113,17 +113,25 @@ export function dismissEra(settings, key) {
  * from, to (YYYY-MM), months, mine (its minutes), all (everything's), played (months with play), led (of them) }] }.
  * (Only what comes of each month's games is kept, not the games: a big library has tens of thousands.)
  */
-function chapters(db, today) {
-  return playMemo(db, `era-chapters:${today}`, () => {
+function chapters(db, today, byPlace) {
+  return playMemo(db, `era-chapters:${today}:${byPlace ? 'places' : 'platforms'}`, () => {
+    // By game, then platform: of two played as much in a month the lower id leads it, and a game's
+    // platforms are next to each other, so they add straight onto its month.
     const months = new Map();
-    // (by game, then platform: of two played as much in a month, the lower id leads it)
-    const rows = playMonthsTo(db, today)?.map((r) => ({ k: r.ym, game_id: r.game_id, platform: r.platform, m: r.m, e: r.e })).sort((a, b) => a.game_id - b.game_id || (a.platform < b.platform ? -1 : a.platform > b.platform ? 1 : 0))
-      ?? db.prepare(`SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform`).all(today);
+    // (with `places` no platform is asked for, and the months Legends has read will do)
+    const rows = (byPlace && gameMonthsTo(db, today)) || scanRows(db, `SELECT substr(day, 1, 7) k, game_id, platform, SUM(minutes) m, SUM(minutes * estimated) e
+        FROM play_days WHERE excluded = 0 AND day <= ? GROUP BY k, game_id, platform ORDER BY k, game_id, platform`, today);
+    let game = null; // the game being added up, and its month
+    const put = () => { if (game) months.get(game.k).games.add(game); };
     for (const r of rows) {
-      if (!months.has(r.k)) months.set(r.k, { total: 0, games: new Map(), est: new Map(), plats: new Map() });
+      if (!months.has(r.k)) months.set(r.k, { total: 0, games: monthGames(), plats: new Map() });
       const x = months.get(r.k);
-      x.total += r.m; x.games.set(r.game_id, (x.games.get(r.game_id) || 0) + r.m); x.est.set(r.game_id, (x.est.get(r.game_id) || 0) + r.e); x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
+      if (game && game.k === r.k && game.game_id === r.game_id) { game.m += r.m; game.e += r.e; }
+      else { put(); game = { k: r.k, game_id: r.game_id, m: r.m, e: r.e }; }
+      x.total += r.m;
+      if (!byPlace) x.plats.set(r.platform, (x.plats.get(r.platform) || 0) + r.m);
     }
+    put();
     if (!months.size) return { months, gameRuns: [] };
     // the stretches one game led: the career's chapters (insights.js segmentEras, the same ones the
     // timeline and the TV tell), the ones that lasted
@@ -131,7 +139,7 @@ function chapters(db, today) {
     const span = [];
     for (let n = ym(keys[0]); n <= ym(keys.at(-1)); n++) {
       const k = ymKey(n); const x = months.get(k);
-      span.push({ month: k, games: x ? [...x.games].map(([game_id, m]) => ({ game_id, m, e: x.est.get(game_id) || 0 })) : [] });
+      span.push({ month: k, games: x?.games || [] });
     }
     // a game's chapters a short pause apart (a month off, a month of this and that) are one era of it
     const gameRuns = [];
@@ -147,7 +155,8 @@ function chapters(db, today) {
     return {
       months: new Map([...months].map(([k, x]) => [k, { total: x.total, plats: x.plats }])),
       gameRuns: gameRuns.flatMap((c) => {
-        const within = span.filter((x) => x.month >= c.from && x.month <= c.to);
+        // (a run's months are spread out one run at a time, then let go)
+        const within = span.filter((x) => x.month >= c.from && x.month <= c.to).map((x) => ({ month: x.month, games: [...x.games] }));
         if (within.length < MIN_MONTHS) return [];
         const played = within.filter((x) => x.games.length);
         return [{
@@ -171,7 +180,7 @@ function chapters(db, today) {
  * [{ key, name, from (YYYY-MM-DD), to (YYYY-MM-DD | null: still going), minutes, why, game?: { id, title, cover_url } }]
  */
 export function suggestEras(db, settings, { today, platformName = (p) => p, places = null, consoleEnds = null, limit = 4 } = {}) {
-  const { months, gameRuns } = chapters(db, today);
+  const { months, gameRuns } = chapters(db, today, !!places);
   if (!months.size) return [];
   const nowYm = ym(today.slice(0, 7));
   const out = [];

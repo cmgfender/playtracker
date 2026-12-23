@@ -210,13 +210,13 @@ describe('answers kept while play stays the same', () => {
   });
 
   test('a preview (dry run) leaves the numbers as they were', async () => {
-    const was = rounded(dailyTotals(h.db)); const months = steady(playMonths(h.db));
+    const was = rounded(dailyTotals(h.db)); const months = steady([...playMonths(h.db)]);
     h.db.exec('SAVEPOINT look'); h.db.exec('UPDATE play_days SET minutes = minutes * 3');
     assert.notDeepEqual(rounded(dailyTotals(h.db)), was);
-    assert.notEqual(steady(playMonths(h.db)), months);
+    assert.notEqual(steady([...playMonths(h.db)]), months);
     h.db.exec('ROLLBACK TO look; RELEASE look');
     assert.deepEqual(rounded(dailyTotals(h.db)), was);
-    assert.equal(steady(playMonths(h.db)), months);
+    assert.equal(steady([...playMonths(h.db)]), months);
   });
 
   test('after each change every page answers like the library opened afresh', async () => {
@@ -294,8 +294,8 @@ test('the shared months add up to the days, and stand aside when play is dated a
     await fill(h, 21);
     const total = h.db.prepare('SELECT SUM(minutes) m FROM play_days WHERE excluded = 0').get().m;
     const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-3, `${a} = ${b}`);
-    near(playMonths(h.db).reduce((t, r) => t + r.m, 0), total);
-    near(gameMonthsTo(h.db, '9999-12-31').reduce((t, r) => t + r.m, 0), total);
+    near([...playMonths(h.db)].reduce((t, r) => t + r.m, 0), total);
+    near([...gameMonthsTo(h.db, '9999-12-31')].reduce((t, r) => t + r.m, 0), total);
     const last = h.db.prepare('SELECT MAX(day) d FROM play_days WHERE excluded = 0').get().d;
     assert.ok(playMonthsTo(h.db, last));
     assert.equal(playMonthsTo(h.db, '2020-01-01'), null);

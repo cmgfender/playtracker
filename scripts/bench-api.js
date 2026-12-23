@@ -79,6 +79,12 @@ if (fresh) {
 const counts = db.prepare('SELECT (SELECT COUNT(*) FROM games) g, (SELECT COUNT(*) FROM entries) e, (SELECT COUNT(*) FROM sessions) s, (SELECT COUNT(*) FROM achievements) a').get();
 console.log(`${fresh ? 'seeded' : 'reused'} ${dbFile}: ${counts.g} games, ${counts.e} entries, ${counts.s} sessions, ${counts.a} achievements (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
+// Seed outside the memory-limited process so the scan measures serving
+// a library after a restart, independently of initial import.
+if (args.includes('--seed-only')) {
+  close();
+  process.exit(0);
+}
 if (!direct) await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = direct ? '/api/v1' : `http://127.0.0.1:${server.address().port}/api/v1`;
 const top = db.prepare('SELECT g.id FROM games g JOIN entries e ON e.game_id = g.id GROUP BY g.id ORDER BY SUM(e.playtime_min) DESC LIMIT 1').get().id;
@@ -122,10 +128,15 @@ for (const p of paths) {
   write();
   const saved = await hit(p);
   const warm = await hit(p);
+  if (args.includes('--strict') && [first, cold, saved, warm].some((r) => r.status !== 200)) {
+    close();
+    throw new Error(`${p} returned ${first.status}, ${cold.status}, ${saved.status}, ${warm.status}`);
+  }
   rows.push({ path: p, first: Math.round(first.ms), cold: Math.round(cold.ms), saved: Math.round(saved.ms), warm: Math.round(warm.ms), kb: Math.round(cold.kb), status: cold.status });
   console.log(`${p.padEnd(42)} first ${String(Math.round(first.ms)).padStart(5)} ms   cold ${String(Math.round(cold.ms)).padStart(5)} ms   saved ${String(Math.round(saved.ms)).padStart(5)} ms   warm ${String(Math.round(warm.ms)).padStart(4)} ms ${String(Math.round(cold.kb)).padStart(6)} KB  ${cold.status}`);
 }
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
 console.log(`--- total first ${sum('first')} ms, cold ${sum('cold')} ms, saved ${sum('saved')} ms over ${rows.length} endpoints`);
+if (args.includes('--strict')) console.log('Peak RSS', Math.ceil(process.resourceUsage().maxRSS / 1024), 'MiB');
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ counts: { ...counts }, rows }, null, 1));
 close();

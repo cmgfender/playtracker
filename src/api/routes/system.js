@@ -1,13 +1,13 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dayKey, heatmap, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { milestones } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex } from '../../services/franchises.js';
-import { legends } from '../../services/legends.js';
+import { legends, topSeries } from '../../services/legends.js';
 import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
@@ -106,7 +106,6 @@ export function register(r, app, ctx) {
       () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
       () => computeStats(db, { range: 'year', group: 'month', ...warm }),
       () => franchiseIndex(db),
-      () => careerGames(db),
       () => milestones(db, { limit: 5 }),
       () => trophyCase(db),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
@@ -115,9 +114,15 @@ export function register(r, app, ctx) {
       () => platformYears(db, { estimates: warm.estimates }),
       () => timeMachine(db),
       () => lookback(db),
+      // (Legends last, and its games only now: the parts above are worked out with that much more room)
+      () => careerGames(db),
+      () => topSeries(db),
+      () => letGo(db, 'franchises:'),
       () => membership(db),
       () => legends(db, settings),
       () => legendsShowcase(db, settings),
+      // (every part above keeps its own answer: what they were worked from is most of a small server's memory)
+      () => letGo(db, 'legends:members:', 'legends:core:', 'franchises:'),
     ], c?.pause);
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();

@@ -128,6 +128,16 @@ const heap = typeof process !== 'undefined' ? process.getBuiltinModule?.('node:v
 export const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
 
 /**
+ * On a server with very little memory, lets go of the answers whose keys begin so: the large ones a
+ * page worked from and no longer needs once its own answer is kept. They are worked out again when asked for.
+ */
+export function letGo(db, ...prefixes) {
+  if (!SMALL) return;
+  const { map } = cacheOf(db);
+  for (const key of [...map.keys()]) if (prefixes.some((p) => String(key).startsWith(p))) map.delete(key);
+}
+
+/**
  * memo() for what is worked out from the days of play alone (play_days, play_hours, and the sessions'
  * own times: db.js trackPlay): kept until play changes, not until anything does. Never for a query that
  * reads another table, even in a subquery.

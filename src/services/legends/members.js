@@ -218,6 +218,17 @@ export function generationEnds(ends, played) {
 /** A console's play counts from the year it came out (play typed as "1996" on an N64 that came out that June) until its era ended for you. */
 export const inConsoleDay = (ends, key, day) => !day || ((day >= `${consoleLaunch(key).slice(0, 4)}-01-01`) && (ends.get(key) == null || day < ends.get(key)));
 
+/**
+ * Years of play (Map year -> { year, minutes, ... }) as a list, oldest first. Most games were played in
+ * one place: its years there are then the game's own, and that list is handed back, not kept again.
+ */
+function yearsIn(years, game) {
+  const ys = [...years.values()].sort((a, b) => a.year - b.year);
+  const own = game?.years;
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  return own?.length === ys.length && ys.every((y, i) => { const o = own[i]; return y.year === o.year && y.days === o.days && y.first === o.first && y.last === o.last && near(y.minutes, o.minutes) && near(y.estimated, o.estimated); }) ? own : ys;
+}
+
 const dayOf = (ms) => { if (ms == null) return null; const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 /**
@@ -228,18 +239,22 @@ const dayOf = (ms) => { if (ms == null) return null; const d = new Date(ms); ret
  * play that names neither is left out).
  */
 function placeGenerations(db, games, tags, sets) {
-  const months = new Map(); // entry id -> [{ ym, m, e, f, l, d }]
-  for (const r of playMonths(db)) {
-    if (!months.has(r.entry_id)) months.set(r.entry_id, []);
-    months.get(r.entry_id).push(r);
+  // A copy's months are next to each other in the shared table: only where they are is kept here, and
+  // the console each month is placed on (`keys`).
+  const months = playMonths(db);
+  const keys = new Array(months.length).fill(null);
+  const spans = new Map(); // entry id -> [its first month's place, the place after its last]
+  for (let n = 0; n < months.length; n++) {
+    const id = months.get(n, 'entry_id'); const s = spans.get(id);
+    if (s) s[1] = n + 1; else spans.set(id, [n, n + 1]);
   }
   const unlocks = new Map(achievementTotals(db).map((r) => [r.entry_id, r.unlocked || 0]));
   const byGame = new Map();
   for (const e of db.prepare('SELECT id, game_id, platform, meta, playtime_min, last_played_at FROM entries WHERE excluded = 0').all()) {
     if (!games.has(e.game_id)) continue;
-    const ms = months.get(e.id) || [];
-    const last = ms.at(-1)?.l || dayOf(e.last_played_at);
-    const c = { e, ms, last, consoles: copyConsoles(e.platform, e.meta), unlocked: unlocks.get(e.id) || 0 };
+    const [from, to] = spans.get(e.id) || [0, 0];
+    const last = (to > from && months.get(to - 1, 'l')) || dayOf(e.last_played_at);
+    const c = { platform: e.platform, minutes: e.playtime_min, lastPlayed: e.last_played_at, from, to, last, consoles: copyConsoles(e.platform, e.meta), unlocked: unlocks.get(e.id) || 0 };
     if (!byGame.has(e.game_id)) byGame.set(e.game_id, []);
     byGame.get(e.game_id).push(c);
   }
@@ -247,7 +262,6 @@ function placeGenerations(db, games, tags, sets) {
   const placed = (ym, place, m) => { if (!place) return; if (!places.has(ym)) places.set(ym, new Map()); const x = places.get(ym); x.set(place, (x.get(place) || 0) + m); };
   // first, the console each month of each copy names (a PS4 game is a PS4's); the month you first
   // played each console on record
-  const rows = []; // { gid, c, ym, day, minutes, r?, unlocked?, seen?, key }
   const owned = new Map(); // console key -> first YYYY-MM played
   const own = (key, ym) => { if (key && ym && (!owned.has(key) || ym < owned.get(key))) owned.set(key, ym); };
   for (const [gid, cs] of byGame) {
@@ -255,52 +269,65 @@ function placeGenerations(db, games, tags, sets) {
     const game = gameConsoles(tags.get(gid)?.platform, cs.map((c) => pickByDay(c.consoles.keys, c.last)));
     for (const c of cs) {
       let dated = 0;
-      for (const r of c.ms) {
+      for (let n = c.from; n < c.to; n++) {
+        const r = months.at(n);
         dated += r.m;
         const key = playConsole(c.consoles, game, r.f);
         own(key, r.ym);
-        rows.push({ gid, c, ym: r.ym, day: r.f, minutes: r.m, r, key });
+        keys[n] = key;
       }
       // what has no date (a lifetime total from before tracking, a console that reports none) and the
       // achievements: where the copy was last played
-      const rest = Math.max(0, (c.e.playtime_min || 0) - dated);
-      if (!(rest > 0) && !c.unlocked && !(c.e.last_played_at && !c.ms.length)) continue;
+      const rest = Math.max(0, (c.minutes || 0) - dated);
+      if (!(rest > 0) && !c.unlocked && !(c.lastPlayed && c.to === c.from)) continue;
       const key = playConsole(c.consoles, game, c.last);
       own(key, c.last?.slice(0, 7));
-      rows.push({ gid, c, ym: c.last?.slice(0, 7) || null, day: c.last, minutes: rest, unlocked: c.unlocked, seen: true, key });
+      c.rest = { gid, c, ym: c.last?.slice(0, 7) || null, day: c.last, minutes: rest, unlocked: c.unlocked, seen: true, key };
     }
   }
   // then what an account names by the game and not the console: a PS4 game (PlayStation lists the
   // format) or an Xbox 360 game played once you had a PS5 or a newer Xbox was played on that one
   const newest = (key, ym) => { let k = key; for (const x of consoleLine(key)) if (owned.has(x) && ym && owned.get(x) <= ym) k = x; return k; };
-  for (const x of rows) {
-    const p = x.c.e.platform;
-    if (x.key && ((p === 'psn' && x.key === 'ps4') || (p === 'xbox' && ['xbox_og', 'x360', 'xone'].includes(x.key)))) x.key = newest(x.key, x.ym);
+  // Resolve ownership once the first month on each console is known.
+  // Subsequent passes revisit these copies, without building separate lists
+  // of all the months for platform and generation totals.
+  const monthly = new Map();
+  for (const cs of byGame.values()) for (const c of cs) {
+    const p = c.platform;
+    const resolve = (key, ym) => (key && ((p === 'psn' && key === 'ps4') || (p === 'xbox' && ['xbox_og', 'x360', 'xone'].includes(key))) ? newest(key, ym) : key);
+    for (let n = c.from; n < c.to; n++) {
+      const r = months.at(n);
+      const key = keys[n] = resolve(keys[n], r.ym);
+      placed(r.ym, key ?? c.consoles.place, r.m);
+      if (keyGeneration(key) == null) continue;
+      if (!monthly.has(r.ym)) monthly.set(r.ym, new Map());
+      const totals = monthly.get(r.ym);
+      totals.set(key, (totals.get(key) || 0) + r.m);
+    }
+    if (c.rest) c.rest.key = resolve(c.rest.key, c.rest.ym);
   }
-  const monthly = new Map(); // ym -> Map console key -> minutes, for when each console's era ended for you
-  const pieces = new Map(); // game id -> [{ key, i, day, minutes, platform, r?: a month's row, unlocked, seen }]
-  for (const x of rows) {
-    if (x.r) placed(x.ym, x.key ?? x.c.consoles.place, x.minutes);
-    const i = keyGeneration(x.key);
-    if (i == null) continue;
-    if (x.r) { if (!monthly.has(x.ym)) monthly.set(x.ym, new Map()); monthly.get(x.ym).set(x.key, (monthly.get(x.ym).get(x.key) || 0) + x.minutes); }
-    if (!pieces.has(x.gid)) pieces.set(x.gid, []);
-    pieces.get(x.gid).push({ key: x.key, i, day: x.day, minutes: x.minutes, platform: x.c.e.platform, r: x.r, unlocked: x.unlocked, seen: x.seen });
+  function* pieces(gid, cs) {
+    for (const c of cs) {
+      for (let n = c.from; n < c.to; n++) { const r = months.at(n); yield { gid, c, key: keys[n], day: r.f, minutes: r.m, r }; }
+      if (c.rest) yield c.rest;
+    }
   }
   // a console's play counts in its own years, as you lived them (play with no date stays with its console)
   const cEnds = consoleEnds(monthly);
   const ends = generationEnds(cEnds, new Set([...monthly.values()].flatMap((m) => [...m.keys()])));
   const inItsDay = (x) => inConsoleDay(cEnds, x.key, x.day);
   const out = new Map();
-  for (const [gid, list] of pieces) {
+  for (const [gid, cs] of byGame) {
     const g = games.get(gid);
     const per = new Map(); // gen index -> { minutes, years: Map, plat: Map, unlocked, seen }
-    for (const x of list) {
-      if (!inItsDay(x)) continue;
-      if (!per.has(x.i)) per.set(x.i, { minutes: 0, years: new Map(), plat: new Map(), consoles: new Map(), unlocked: 0, seen: false });
-      const u = per.get(x.i);
+    for (const x of pieces(gid, cs)) {
+      const index = keyGeneration(x.key);
+      if (index == null || !inItsDay(x)) continue;
+      const platform = x.c.platform;
+      if (!per.has(index)) per.set(index, { minutes: 0, years: new Map(), plat: new Map(), consoles: new Map(), unlocked: 0, seen: false });
+      const u = per.get(index);
       u.minutes += x.minutes; u.unlocked += x.unlocked || 0; u.seen ||= !!x.seen;
-      u.plat.set(x.platform, (u.plat.get(x.platform) || 0) + x.minutes);
+      u.plat.set(platform, (u.plat.get(platform) || 0) + x.minutes);
       u.consoles.set(x.key, (u.consoles.get(x.key) || 0) + x.minutes);
       const r = x.r;
       if (!r) continue;
@@ -314,7 +341,7 @@ function placeGenerations(db, games, tags, sets) {
     for (const [i, u] of per) {
       if (!(u.minutes > 0) && !u.seen) continue;
       const id = GENS[i].id;
-      const ys = [...u.years.values()].sort((a, b) => a.year - b.year);
+      const ys = yearsIn(u.years, g);
       const uid = `gen:${id}:${gid}`;
       out.set(uid, { ...g, uid, minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, consoles: u.consoles, unlocked: u.unlocked, platforms: [...u.plat.keys()], gen: id });
       if (!sets.generation.has(id)) sets.generation.set(id, []);
@@ -322,7 +349,7 @@ function placeGenerations(db, games, tags, sets) {
     }
   }
   const genEnds = new Map(GENS.map((x, i) => [x.id, ends[i]]));
-  const { placeUnits, placeSets } = placeLegends(games, byGame, rows);
+  const { placeUnits, placeSets } = placeLegends(games, byGame, pieces);
   return { genUnits: out, places, genEnds, consoleEnds: cEnds, placeUnits, placeSets };
 }
 
@@ -334,7 +361,7 @@ function placeGenerations(db, games, tags, sets) {
  * with no console) is no platform's. Returns { placeUnits: Map uid -> a game's play there (the shape
  * of a game, as genUnits), placeSets: Map place -> [uids] }.
  */
-function placeLegends(games, byGame, rows) {
+function placeLegends(games, byGame, pieces) {
   const acc = new Map(); // place -> Map game id -> { minutes, years: Map, plat: Map, unlocked, seen }
   const at = (place, gid) => {
     if (!acc.has(place)) acc.set(place, new Map());
@@ -342,44 +369,53 @@ function placeLegends(games, byGame, rows) {
     if (!m.has(gid)) m.set(gid, { minutes: 0, years: new Map(), plat: new Map(), unlocked: 0, seen: false });
     return m.get(gid);
   };
-  const placedCopies = new Set();
-  for (const x of rows) {
-    const place = x.key ?? x.c.consoles.place;
-    if (!place) continue;
-    placedCopies.add(x.c);
-    const u = at(place, x.gid);
-    u.minutes += x.minutes; u.unlocked += x.unlocked || 0;
-    // (an undated rest with nothing in it - a copy known only by its last played date - was still played there)
-    u.seen ||= x.minutes > 0 || !!x.unlocked || !!x.seen;
-    u.plat.set(x.c.e.platform, (u.plat.get(x.c.e.platform) || 0) + x.minutes);
-    const r = x.r;
-    if (!r) continue;
-    const y = Number(r.ym.slice(0, 4));
-    const yr = u.years.get(y) || { year: y, minutes: 0, estimated: 0, first: r.f, last: r.l, days: 0 };
-    yr.minutes += r.m; yr.estimated += r.e; yr.days += r.d;
-    if (r.f < yr.first) yr.first = r.f;
-    if (r.l > yr.last) yr.last = r.l;
-    u.years.set(y, yr);
+  for (const [gid, cs] of byGame) {
+    const here = new Set(); // this game's play at each place
+    for (const x of pieces(gid, cs)) {
+      const place = x.key ?? x.c.consoles.place;
+      if (!place) continue;
+      x.c.placed = true;
+      const u = at(place, x.gid);
+      here.add(u);
+      u.minutes += x.minutes; u.unlocked += x.unlocked || 0;
+      // (an undated rest with nothing in it - a copy known only by its last played date - was still played there)
+      u.seen ||= x.minutes > 0 || !!x.unlocked || !!x.seen;
+      u.plat.set(x.c.platform, (u.plat.get(x.c.platform) || 0) + x.minutes);
+      const r = x.r;
+      if (!r) continue;
+      const y = Number(r.ym.slice(0, 4));
+      const yr = u.years.get(y) || { year: y, minutes: 0, estimated: 0, first: r.f, last: r.l, days: 0 };
+      yr.minutes += r.m; yr.estimated += r.e; yr.days += r.d;
+      if (r.f < yr.first) yr.first = r.f;
+      if (r.l > yr.last) yr.last = r.l;
+      u.years.set(y, yr);
+    }
+    for (const u of here) u.years = yearsIn(u.years, games.get(gid));
+    // No later game needs these copies. Release their months as we go.
+    for (const c of cs) { c.rest = null; }
   }
   // copies owned and never played: on the console of their release (else the newest they can stand for), else their own place
   for (const [gid, cs] of byGame) {
     for (const c of cs) {
-      if (placedCopies.has(c)) continue;
+      if (c.placed) continue;
       // (the console of its release when that is known: a 2012 Xbox game unplayed is a 360 copy)
       const rel = games.get(gid)?.release_at;
       const day = rel ? dayOf(rel) : null;
       const place = (c.consoles.keys.length ? pickByDay(c.consoles.keys, day) : null) ?? c.consoles.place;
       if (!place) continue;
       const u = at(place, gid);
-      if (!u.plat.has(c.e.platform)) u.plat.set(c.e.platform, 0);
+      if (!u.plat.has(c.platform)) u.plat.set(c.platform, 0);
+      if (u.years instanceof Map) u.years = [];
     }
   }
+  byGame.clear();
   const placeUnits = new Map(); const placeSets = new Map();
   for (const [place, m] of acc) {
+    acc.delete(place);
     for (const [gid, u] of m) {
       const g = games.get(gid);
       if (!g) continue;
-      const ys = [...u.years.values()].sort((a, b) => a.year - b.year);
+      const ys = u.years;
       const uid = `place:${place}:${gid}`;
       placeUnits.set(uid, { ...g, uid, minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, unlocked: u.unlocked, platforms: [...u.plat.keys()], place, seen: u.seen });
       if (!placeSets.has(place)) placeSets.set(place, []);

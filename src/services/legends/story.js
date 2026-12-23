@@ -6,6 +6,8 @@
 //   { b: text }   a figure, in bold
 // Play dated from history before tracking (estimated) is told by the month, with "around".
 
+import { scanRows } from '../../util.js';
+
 const DAY = 86_400_000;
 const PLAYED = new Set(['played', 'playing', 'finished', 'dropped']);
 const day = (k) => new Date(`${k}T12:00`).getTime();
@@ -68,8 +70,8 @@ export function platformPlays(db, games, platform) {
 /** The plays inside a window of days (an era of your own): only what was played then, by month. */
 export function windowPlays(db, games, fromDay, toDay) {
   const by = new Map();
-  for (const r of db.prepare(`SELECT game_id, substr(day, 1, 7) ym, platform, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l
-      FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`).all(fromDay, toDay)) {
+  for (const r of scanRows(db, `SELECT game_id, substr(day, 1, 7) ym, platform, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l
+      FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`, fromDay, toDay)) {
     const g = games.get(r.game_id);
     if (!g) continue;
     if (!by.has(g.id)) by.set(g.id, { game: g, minutes: 0, dated: 0, estimated: 0, months: new Map(), years: new Map(), plat: new Map(), first: r.f, last: r.l, firstEstimated: false });

@@ -146,7 +146,7 @@ export function register(r, app, ctx) {
       accountChange();
       return next;
     });
-    if (!providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
+    if (enabled && !providers[platform].push && c.body.sync !== false) background(sync.sync(id, 'initial'), app.log, 'First sync');
     return read(sync.account(id));
   }, { summary: 'Link an account (starts the initial import)', body: '{ platform, name?, config, enabled?, schedule?, sync? }' });
 

@@ -349,6 +349,13 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
   });
 }
 
+/** The rows of a season's months before `before`, by month then game. */
+function seasonRows(rows, months, before) {
+  const out = [];
+  for (const r of rows) if (r.k < before && months.includes(Number(r.k.slice(5, 7)))) out.push(r);
+  return out.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.game_id - b.game_id));
+}
+
 export function lookback(db, { now = Date.now() } = {}) {
   const today = dayKey(now);
   return keptUnmarkedMemo(db, `showcase-lookback:${today}`, () => {
@@ -359,8 +366,8 @@ export function lookback(db, { now = Date.now() } = {}) {
     const seasonYear = (y, m) => (season.name === 'Winter' && m <= 2 ? y - 1 : y);
     const thisSeason = seasonYear(y0, m0);
     const thisMonth = `${y0}-${String(m0).padStart(2, '0')}`;
-    const rows = gameMonthsTo(db, today)?.filter((r) => r.k < thisMonth).sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.game_id - b.game_id))
-      ?? db.prepare(`SELECT substr(day, 1, 7) k, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day < ? GROUP BY k, game_id`).all(`${thisMonth}-01`);
+    const kept = gameMonthsTo(db, today);
+    const rows = kept ? seasonRows(kept, season.months, thisMonth) : db.prepare(`SELECT substr(day, 1, 7) k, game_id, SUM(minutes) m FROM play_days WHERE excluded = 0 AND day < ? GROUP BY k, game_id`).all(`${thisMonth}-01`);
     const month = new Map();
     const seas = new Map();
     const add = (map, key, id, m) => { if (!map.has(key)) map.set(key, new Map()); const g = map.get(key); g.set(id, (g.get(id) || 0) + m); };

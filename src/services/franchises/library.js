@@ -3,7 +3,7 @@
 // and franchises, and store ids; for a game of more than one entry, its entries too (see parts.js:
 // they can be different releases of one series entry).
 
-import { dayKey, libraryMemo, ownedMemo, playMemo, playParts } from '../stats.js';
+import { dayKey, libraryMemo, ownedMemo, playMemo, playParts, SMALL } from '../stats.js';
 import { achievementTotals } from '../ach-totals.js';
 import { gameDays } from '../play-months.js';
 
@@ -17,8 +17,14 @@ const PLAYING_DAYS = 30;
 export function libraryGames(db, now) {
   // the library's rows, read once per data version: the series pages, Legends, milestones and the
   // TV's showcase each ask for them, often within one request; every call still gets its own objects
-  const { games, meta, store, ids, days, ownFirst, sets, tags, entriesOf } = libraryMemo(db, 'library-games', () => readLibrary(db));
   const recent = dayKey(now - PLAYING_DAYS * DAY);
+  if (!SMALL) return summaries(libraryMemo(db, 'library-games', () => readLibrary(db)), recent);
+  // with very little memory nothing is kept here: the two that ask (the series pages and Legends) keep
+  // their own answers, and a third copy of every game is what a 64 MB server has no room for
+  return summaries(readLibrary(db, true), recent);
+}
+
+function summaries({ games, meta, store, ids, days, ownFirst, sets, tags, entriesOf }, recent) {
   return games.map((g) => {
     const m = meta.get(g.id);
     // IGDB's release is a calendar day at midnight UTC
@@ -55,8 +61,8 @@ function copyDays(db) {
   });
 }
 
-function readLibrary(db) {
-  const { totals, ...copies } = ownedMemo(db, 'library-copies', () => readCopies(db));
+function readLibrary(db, once = false) {
+  const { totals, ...copies } = once ? readCopies(db) : ownedMemo(db, 'library-copies', () => readCopies(db));
   const games = [];
   for (const g of db.prepare('SELECT id, title, cover_url, status, COALESCE(beaten_on, completed_on) finished_on FROM games ORDER BY id').all()) { const t = totals.get(g.id); if (t) games.push({ ...g, ...t }); }
   const meta = new Map(db.prepare('SELECT game_id, name, release_date FROM game_meta WHERE igdb_id IS NOT NULL').all().map((m) => [m.game_id, m]));
