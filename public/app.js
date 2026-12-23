@@ -1499,6 +1499,9 @@ export async function route({ focus = false } = {}) {
     history.replaceState(h?.tab === '/more' ? { ...h, tab:'/library' } : h, '', '/librarian/' + oldSection + location.search + location.hash);
   }
   state.onPop = null;
+  // what the page being left listens to outside itself (a listener on the window's width keeps the whole page in memory)
+  state.onLeave?.();
+  state.onLeave = null;
   const p = current();
   // the iOS app: a page opened with nothing behind it (launch, reload, a widget's link) starts its tab
   if (history.state?.tab === '/librarian') history.replaceState({ ...history.state, tab: '/library' }, ''); // (a page kept from when it was a tab of its own)

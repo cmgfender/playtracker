@@ -390,8 +390,9 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     if (h) { show(h.id); appCanGoBack(); } else toList();
     return true;
   };
-  const onWidth = () => { if (stale() || !split.isConnected) { narrow.removeEventListener('change', onWidth); return; } show(fromHash()?.id); };
+  const onWidth = () => { if (!stale() && split.isConnected) show(fromHash()?.id); };
   narrow.addEventListener('change', onWidth);
+  state.onLeave = () => narrow.removeEventListener('change', onWidth);
   return {
     start() {
       const h = fromHash() || (new URLSearchParams(location.search).has('pair') && has('tokens') ? { id: 'tokens' } : null);
