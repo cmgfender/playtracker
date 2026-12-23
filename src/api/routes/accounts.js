@@ -1,6 +1,6 @@
 // Platform accounts, syncs and what is being played now.
 import { createHash, randomBytes } from 'node:crypto';
-import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
+import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts, signInKeys } from '../../services/accountmerge.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { identityOf } from '../../providers/serveruser.js';
@@ -124,6 +124,16 @@ export function register(r, app, ctx) {
     }
   }
 
+  /** The same account linked a second time would count every hour again. Steam's own check is above. */
+  function checkTwice(platform, config, except) {
+    if (platform === 'steam') return;
+    const mine = new Set(signInKeys(platform, config));
+    for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
+      if (other.id !== except && signInKeys(platform, other.config).some((k) => mine.has(k)))
+        throw new HttpError(409, `This ${providers[platform].label} account is already connected as “${other.name}”. Change its sign-in under Accounts.`);
+    }
+  }
+
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
@@ -138,6 +148,7 @@ export function register(r, app, ctx) {
       schedule = JSON.stringify(v.values);
     }
     if (platform==='steam') checkSteam(config);
+    checkTwice(platform, config);
     const id=tx(db,()=>{
       // A chatty client may retry DELETE or send another report after the
       // replacement has connected. Never hand the old URL to a new account.
@@ -183,6 +194,7 @@ export function register(r, app, ctx) {
           db.prepare('SELECT 1 FROM entries WHERE account_id=? LIMIT 1').get(a.id))
         throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
+    if (changed.size) checkTwice(a.platform, config, a.id);
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
     const creds = (cfg) => JSON.stringify((providers[a.platform]?.fields || []).filter((f) => f.required || f.type === 'password').map((f) => cfg[f.key] ?? null));

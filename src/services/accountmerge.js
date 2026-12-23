@@ -8,6 +8,7 @@
 import { correction } from './changes.js';
 import { pruneEmptyGames } from './library.js';
 import { providers } from '../providers/index.js';
+import { baseUrl } from '../providers/address.js';
 
 // Keep the high water mark in the database, including across restarts and
 // upgrades where older accounts predate the counter.
@@ -25,6 +26,21 @@ export function reserveAccountId(db,id) {
 export function steamProfile(value) {
   const raw=String(value ?? '').trim().toLowerCase();
   return raw.match(/steamcommunity\.com\/(?:id|profiles)\/([^/?#]+)/)?.[1] || raw;
+}
+
+/**
+ * What a typed sign-in is known by, to tell a second one for the same account: the person's name there,
+ * or for a service that asks for none, each key or token itself. Any one in common is enough.
+ */
+export function signInKeys(platform, config) {
+  const p = providers[platform];
+  if (!p || p.push) return [];
+  const has = (k) => String(config?.[k] ?? '').trim();
+  let place = has('url'); try { place = baseUrl(place).toLowerCase(); } catch { /* as typed */ }
+  if (platform === 'steam') { const id = steamProfile(config?.steam_id); return id ? [id] : []; }
+  if (has('username')) return [`${place} ${has('username').toLowerCase()}`];
+  if (platform === 'activitywatch') return [`${place} ${has('programs')}`]; // (another list of games is an account of its own)
+  return p.fields.filter((f) => f.type === 'password' && has(f.key)).map((f) => `${place} ${f.key} ${has(f.key)}`);
 }
 
 /** What makes two accounts one: Steam names the account (its SteamID); the others' sign-ins only match when typed twice. */
