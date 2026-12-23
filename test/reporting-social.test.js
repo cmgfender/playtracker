@@ -5,6 +5,7 @@ import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { mastodon, bluesky, words } from '../src/reporting/social.js';
 import { dayKey } from '../src/services/stats.js';
+import { importRows } from '../src/services/importer.js';
 
 const DID = 'did:plc:me';
 function net() {
@@ -86,8 +87,36 @@ test('changed details post nothing again, and a post whose answer was lost is no
   await assert.rejects(r.send('mastodon')); t.mock.timers.tick(3 * 3_600_000);
   r.fetch = s.fetch; await r.send('mastodon'); assert.equal(s.posts.size, 2);
   // the answer is lost, and later the key with it
-  beat(db, b); r.fetch = async (...x) => { await s.fetch(...x); return Response.json({}, { status: 502 }); };
+  beat(db, b); r.fetch = async (...x) => { const res = await s.fetch(...x); return x[1].method === 'POST' ? Response.json({}, { status: 502 }) : res; };
   await assert.rejects(r.send('mastodon')); assert.equal(s.posts.size, 3); t.mock.timers.tick(3 * 3_600_000);
-  let asked = 0; r.fetch = async (...x) => { asked++; return s.fetch(...x); };
+  let asked = 0; r.fetch = async (...x) => { if (x[1].method === 'POST') asked++; return s.fetch(...x); };
   await r.send('mastodon'); assert.equal(asked, 0); assert.equal(r.status('mastodon').pending, 0);
 });
+
+for (const id of ['mastodon', 'bluesky']) {
+  test(`${id}: nothing old gets out later, and no change to a game or the library posts it again`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 5, 10, 9).getTime() }); const HOUR = 3_600_000;
+    const world = () => { const s = net(); const l = start(s); return { s, ...l, on: () => l.r.configure(id, { config: CONFIG[id], on: true }), go: () => l.r.send(id).catch(() => {}) }; };
+    const lose = (s) => async (...x) => { const res = await s.fetch(...x); if (/statuses|createRecord/.test(x[0])) throw new TypeError('fetch failed'); return res; };
+    let w = world(); const hidden = w.add('Private', { hidden: 1, status: 'beaten', beaten_on: ago(2) }); const late = w.add('Late'); w.on();
+    importRows(w.db, Array.from({ length: 10 }, (_, i) => ({ title: `Imported ${i}`, platform: 'PS2', playtime_minutes: 300, status: 'beaten', beaten_on: ago(1 + (i % 5)) })), { settings: w.settings.all() });
+    w.db.prepare('UPDATE games SET hidden = 0 WHERE id = ?').run(hidden); beat(w.db, late, ago(3)); await w.go();
+    assert.deepEqual(w.s.texts(), [], 'imported, shown again and dated later');
+    // the oldest numbers finished last: still three, and none of the rest the next day
+    const five = [1, 2, 3, 4, 5].map((n) => w.add(`Game ${n}`)); for (const g of five.reverse()) { beat(w.db, g); await w.go(); }
+    assert.equal(w.s.posts.size, 3); t.mock.timers.tick(24 * HOUR); await w.go(); assert.equal(w.s.posts.size, 3);
+    // the answer lost, then renamed and dated again
+    w = world(); const a = w.add('Hades'); w.on(); beat(w.db, a); w.r.fetch = lose(w.s); await w.go(); w.r.fetch = w.s.fetch;
+    t.mock.timers.tick(24 * HOUR); w.db.prepare("UPDATE games SET title = 'Hades: Battle', norm_title = 'hades battle', beaten_on = ? WHERE id = ?").run(ago(0), a); await w.go(); assert.equal(w.s.posts.size, 1);
+    // merged into a copy with another title
+    const b = w.add('Hades Switch Edition', { platform: 'nintendo' }); w.db.prepare('UPDATE entries SET game_id = ? WHERE game_id = ?').run(b, a); w.db.prepare('DELETE FROM games WHERE id = ?').run(a); beat(w.db, b); await w.go(); assert.equal(w.s.posts.size, 1);
+    // its number used again by another game
+    w = world(); const c = w.add('Hades'); w.on(); beat(w.db, c); await w.go(); w.db.prepare('DELETE FROM entries').run(); w.db.prepare('DELETE FROM games').run();
+    const d = w.add('Celeste', { ext: 'other' }); assert.equal(d, c); w.db.prepare('UPDATE games SET created_at = 2').run(); beat(w.db, d); await w.go(); assert.equal(w.s.posts.size, 2);
+    // an older copy of the library, by hand or through Vestigo
+    for (const restore of [(x) => x.db.prepare('DELETE FROM reports_sent').run(), (x) => { x.db.prepare("DELETE FROM reports_sent WHERE key <> 'since'").run(); x.r.libraryRestored(); }]) {
+      w = world(); const e = w.add('Hades'); w.on(); beat(w.db, e); await w.go(); restore(w); t.mock.timers.tick(2 * HOUR); await w.go(); assert.equal(w.s.posts.size, 1);
+      const f = w.add('Celeste'); beat(w.db, f); await w.go(); assert.equal(w.s.posts.size, 2, 'and it goes on from there');
+    }
+  });
+}

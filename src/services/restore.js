@@ -277,6 +277,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       // Never retire current work on preview, failed safety copy or rollback.
       libraryReplaced(db);
       app.sync?.libraryRestored?.();
+      app.reporting?.libraryRestored?.();
       return result;
     } finally { close(); }
   };

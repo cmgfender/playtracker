@@ -74,6 +74,10 @@ export class Reporting {
   }
   /** Forget what a target was sent, and what left without an answer. */
   #forget(t) { this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
+  /** A target of posts others see starts here: what is finished by now never goes, and neither does an older finish. */
+  #begin(t, config) {
+    this.#mark(t.id, [...this.#pending(t, config, { whole: true }).rows, { key: 'since', sig: String(Date.now()) }], Date.now());
+  }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
     tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
@@ -106,7 +110,8 @@ export class Reporting {
     const other = !had || JSON.stringify(next) !== JSON.stringify(had.config);
     tx(this.db, () => {
       if (other) { this.#forget(t); this.#last(id, null); }
-      if (start === 'now' || (t.fromNow && (on ?? had?.on) && (other || !had?.on))) this.#mark(id, this.#pending(t, next, { whole: true }).rows, Date.now());
+      if (t.fromNow) { if ((on ?? had?.on) && (other || !had?.on)) this.#begin(t, next); }
+      else if (start === 'now') this.#mark(id, this.#pending(t, next).rows, Date.now());
       this.#save(id, { config: next, on: on == null ? !!had?.on : !!on });
     });
     this.settings.cache = null; // (a rolled back save must not stay in memory)
@@ -141,6 +146,8 @@ export class Reporting {
   async #run(t, all) {
     await null; // (so the caller has the promise before anything can fail)
     const config = this.#config(t, null);
+    // (no start noted: this library is an older copy, and what was posted since is not known)
+    if (t.fromNow && !this.db.prepare("SELECT 1 FROM reports_sent WHERE target = ? AND key = 'since'").get(t.id)) tx(this.db, () => this.#begin(t, config));
     const { rows } = this.#pending(t, config, { all });
     let sent = 0;
     try {
@@ -184,6 +191,12 @@ export class Reporting {
       if (!this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
       try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
     }
+  }
+
+  /** An older copy of the library was put back: it doesn't know what was posted after it was made. */
+  libraryRestored() {
+    this.settings.cache = null;
+    for (const t of this.targets) if (t.fromNow && this.saved(t.id)?.on) tx(this.db, () => this.#begin(t, this.saved(t.id).config));
   }
 
   start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
