@@ -208,9 +208,9 @@ export function register(r, app, ctx) {
   r.get('/api/v1/widget', () => {
     const l = lifetime(db);
     // today / this week use tracked play only, like the dashboard KPIs
-    const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude' });
+    const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude', named: true });
     const t = computeStats(db, { range: '1d', estimates: 'exclude' });
-    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC LIMIT 1`).get();
+    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 ORDER BY s.sort_time DESC LIMIT 1`).get();
     return {
       today_hours: +(t.total_minutes / 60).toFixed(1), week_hours: +(w.total_minutes / 60).toFixed(1), lifetime_hours: Math.round(l.total_minutes / 60),
       games: l.games, sessions: l.sessions, streak_days: w.streaks.current, top_game_week: w.top_games[0]?.title || null, last_played: last?.title || null,

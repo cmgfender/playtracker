@@ -85,12 +85,12 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
   const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
   const coverOf = (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
   const b = brief(db, { now });
-  const live = nowPlaying.find((p) => p.game_id != null) || null;
+  const live = nowPlaying.find((p) => p.game_id != null && !db.prepare('SELECT hidden FROM games WHERE id = ?').get(p.game_id)?.hidden) || null;
 
   // the slower parts change only with the data or the day
   const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
     const year = Number(today.slice(0, 4));
-    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
+    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
     const heat = heatmap(db, { year, estimates: 'exclude' });
     // (the games Year in review counts: by the same rule, or a widget and the page disagree)
     const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
@@ -101,6 +101,7 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     const memories = anniversaries.length ? anniversaries : playedOnThisDay(db, { now });
     const recent = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, MAX(p.day) last FROM play_days p JOIN games g ON g.id = p.game_id
       WHERE p.excluded = 0 AND g.hidden = 0 AND p.day >= ? GROUP BY p.game_id ORDER BY last DESC, m DESC LIMIT 12`).all(dayKey(now - 90 * DAY));
+    const unnamed = new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id));
     const ids = recent.map((r) => r.game_id);
     const marks = ids.map(() => '?').join(',') || 'NULL';
     const total = new Map(db.prepare(`SELECT g.id, g.status, (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) m FROM games g WHERE g.id IN (${marks})`).all(...ids).map((x) => [x.id, x]));
@@ -116,7 +117,7 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
       memories: memories.slice(0, 3).map(({game_id, title, day, event, minutes, unlocks}) =>
         ({game_id, title, day, event, minutes, unlocks})),
       streak: (({ current, longest }) => ({ current, longest }))(computeStreaks(streakDays(db), now)),
-      milestones: ms.coming.slice(0, 2).map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
+      milestones: ms.coming.filter((m) => !unnamed.has(m.game_id)).slice(0, 2).map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
       next,
       lookback: {
         month: lb.month.name,

@@ -1701,7 +1701,10 @@ export class SyncService {
     if (!to) return;
     if (s.webhook_on === 'errors' && !error) return;
     if (s.webhook_on === 'sessions' && !error && !(result?.sessions_created > 0)) return;
-    sendWebhook(to, { account, result, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
+    // (a hidden game counts in the message's totals and is never named in it)
+    const hidden = this.db.prepare('SELECT 1 FROM games WHERE id = ? AND hidden = 1');
+    const told = result?.new_sessions ? { ...result, new_sessions: result.new_sessions.filter((x) => !hidden.get(x.game_id)) } : result;
+    sendWebhook(to, { account, result: told, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
   }
 
   /** Newly finished tracked games teach the player's style; re-date history if it moved. */
