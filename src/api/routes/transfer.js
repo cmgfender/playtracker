@@ -14,7 +14,7 @@ import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '.
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
-import { gameTrackTables, importGameTrack } from '../../services/gametrack.js';
+import { gameTrackTables, importGameTrack, isGameTrackTable } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
 import { backupVersion, snapshotAsync, isBackupName } from '../../services/backup.js';
@@ -31,7 +31,6 @@ export function register(r, app, ctx) {
   // A confirmation belongs to the file and the library the person reviewed.
   // Keep only short-lived references and digests, never a copy of the upload.
   const reviews = new Map();
-  let reviewedVersion;
   const stale = () => { throw new HttpError(412, 'This preview is out of date. No games were imported. Preview again to check what will change.'); };
   const fingerprint = c => createHash('sha256')
     .update(JSON.stringify([c.req.url.split('?')[0], c.rawType])).update(c.rawBuffer).digest('hex');
@@ -45,31 +44,40 @@ export function register(r, app, ctx) {
     dry_run: 'true previews changes and returns preview_id',
     if_preview: 'Send preview_id to confirm the same file against the same library. A stale preview returns 412.',
   };
+  // The server writes on its own too: game details from IGDB, achievements, a sync that found nothing
+  // new. For minutes after an update or a large import that is every second, and no preview would
+  // live long enough to be confirmed. So a write in between only makes it look again: the preview
+  // stands while the import would still do what it said to the games and hours.
+  const DETAILS = /^(titles|unread_columns|style_relearned|details_filled|synced_updated|unchanged|matches|statuses|dates|ratings|covers|notes|anchors|anchored_entries|estimated_minutes|undated_minutes|achievement.*)$/;
+  const promised = (result) => createHash('sha256').update(JSON.stringify(result, (k, v) => (DETAILS.test(k) ? undefined : v))).digest('hex');
   async function importBatch(c, apply, needsCopy = true) {
     const preview = dry(c);
     const id = c.query.if_preview;
-    const version = dataVersion(db);
-    // Rolling back a preview also advances SQLite's total_changes. Keep other
-    // tabs valid across those rollbacks, but discard reviews after a real edit.
-    if (version !== reviewedVersion) reviews.clear();
     const ticket = reviews.get(id);
     if (id !== undefined && (preview || !ticket || ticket.until <= Date.now() || ticket.digest !== fingerprint(c))) stale();
-    const backup = !preview && needsCopy ? await copyBeforeImport(c) : null;
-    const result = tx(db, () => {
-      if (id !== undefined && (reviews.get(id) !== ticket || ticket.until <= Date.now() || reviewedVersion !== dataVersion(db))) stale();
+    const run = (options, check) => tx(db, () => {
+      const current = !ticket || (reviews.get(id) === ticket && ticket.until > Date.now());
+      const same = !ticket || ticket.version === dataVersion(db);
+      if (!current) stale();
+      if (check && same) return null;
       const before = totals();
       const out = apply();
       fulfilWishes(db);
-      return { ...out, library: { before, after: totals() } };
-    }, { preview });
+      const result = { ...out, library: { before, after: totals() } };
+      if (!same && ticket.promised !== promised(result)) stale();
+      return result;
+    }, options);
+    // looked at before the safety copy, so that one that can't be confirmed never rotates a copy out
+    if (ticket) run({ preview: true }, true);
+    const backup = !preview && needsCopy ? await copyBeforeImport(c) : null;
+    const result = run({ preview });
     if (!preview) {
       reviews.clear();
       return { ...result, ...(backup ? { backup: backup.name } : {}) };
     }
-    reviewedVersion = dataVersion(db);
     const previewId = randomUUID();
     if (reviews.size >= 16) reviews.delete(reviews.keys().next().value);
-    reviews.set(previewId, { digest: fingerprint(c), until: Date.now() + 15 * 60_000 });
+    reviews.set(previewId, { digest: fingerprint(c), until: Date.now() + 15 * 60_000, version: dataVersion(db), promised: promised(result) });
     return { ...result, dry_run:true, preview_id:previewId };
   }
 
@@ -78,6 +86,9 @@ export function register(r, app, ctx) {
     let rows;
     const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log
     if (other) return importApp(c, other);
+    if (isGameTrackTable(c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : '')) {
+      throw new HttpError(400, 'This is one table of a GameTrack export. Choose the ZIP file GameTrack made instead, or all the files in its folder at once, so hours, dates and achievements come in together.');
+    }
     if (c.rawType === 'csv') rows = plainTitles(c.rawBody) || parseCsv(appHeader(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
@@ -104,17 +115,19 @@ export function register(r, app, ctx) {
     return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
   }, rows.length > 0);
 
+  // several files, or a folder, as a browser read them: { files: [{ name, text }] }
+  const sentFiles = (c) => {
+    let body; try { body = JSON.parse(c.rawBuffer.toString('utf8')); } catch { body = null; }
+    const files = body?.files;
+    if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f.text !== 'string')) {
+      throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name');
+    }
+    return files;
+  };
+
   r.post('/api/v1/import/apps', (c) => {
     const buf = c.rawBuffer;
-    let files;
-    if (isZip(buf)) files = [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => ({ name, text: data.toString('utf8') }));
-    else {
-      let body; try { body = JSON.parse(buf.toString('utf8')); } catch { body = null; }
-      files = body?.files;
-      if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f.text !== 'string')) {
-        throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name');
-      }
-    }
+    const files = isZip(buf) ? [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => ({ name, text: data.toString('utf8') })) : sentFiles(c);
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
@@ -125,13 +138,15 @@ export function register(r, app, ctx) {
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
-    if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
-    const tables = gameTrackTables(readZip(buf));
+    // (an export that was unpacked is a folder of the same tables)
+    const unpacked = !isZip(buf) && /^\s*\{/.test(buf.toString('latin1', 0, 64));
+    if (!unpacked && !isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
+    const tables = gameTrackTables(unpacked ? sentFiles(c).map((f) => [f.name, f.text]) : readZip(buf));
     const out = await importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
     return out;
-  }, { query: importQuery, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
+  }, { query: importQuery, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip), or its tables as { files: [{ name: "games.csv", text }] }', bodyType: ['application/zip', 'application/json'], bigBody: true, binary: true });
 
   r.post('/api/v1/import/yamtrack', async (c) => {
     const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;

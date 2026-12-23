@@ -9,6 +9,7 @@ import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { correction, fixSheet } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
+import { appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
 
@@ -873,29 +874,30 @@ Celeste,PC,1:30</pre>
     fromPaste: !name, label: name || 'pasted data', summary: yamtrackSummary, count: 'yamtrack_games',
     send: (dry, id) => api(`/import/yamtrack${query(dry, id)}`, { method: 'POST', body: text, headers: { 'Content-Type': 'text/csv' } }),
   });
-  const doGameTrack = (file) => previewThenApply({
-    label: file.name, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
-    send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } }),
+  const doGameTrack = (label, body, type) => previewThenApply({
+    label, summary: gameTrackSummary, count: 'gametrack_games', detail: 'imported_titles',
+    send: (dry, id) => api(`/import/gametrack${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   const doApp = (label, body, type) => previewThenApply({
     label, summary: fileSummary,
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
-  // what the server reads of another app's folder: never a ROM, a save or a sign-in
-  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$/i.test(name);
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
     const id = ++selection;
-    const files = picked.map((f) => ({ f, name: f.webkitRelativePath || f.name })).filter((x) => needed(x.name));
+    const all = picked.map((f) => ({ f, name: f.webkitRelativePath || f.name }));
+    // (Safari unpacks a ZIP it downloads: a GameTrack export is then a folder of its tables)
+    const tables = new Set(gameTrackFiles(all.map((x) => x.name)));
+    const files = all.filter((x) => (tables.size ? tables.has(x.name) : needed(x.name)));
     if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from a launcher or emulator” for the folder to choose.'); return; }
     if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
-    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: await x.f.text() }))) }); } catch {
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: readText(await x.f.arrayBuffer()) }))) }); } catch {
       if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
       return;
     }
-    if (current(id)) await doApp(label, body, 'application/json');
+    if (current(id)) await (tables.size ? doGameTrack : doApp)(label, body, 'application/json');
   };
   folderInput?.addEventListener('change', () => {
     const picked = [...folderInput.files];
@@ -913,21 +915,30 @@ Celeste,PC,1:30</pre>
     if (kind) { selection++; showProblem(kind); return; }
     if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
-    if (/\.zip$/i.test(f.name)) {
-      // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
-      let names = '';
-      try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
-      if (!current(id)) return;
-      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
-    }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
-    let text;
-    try { text = await f.text(); } catch {
+    let bytes; let { name } = f;
+    try { bytes = await f.arrayBuffer(); } catch {
       if (current(id)) showProblem('Couldn’t read this file. Check that it’s downloaded, then choose it again.');
       return;
     }
     if (!current(id)) return;
-    return isYamtrack(text) ? doYamtrack(text, f.name) : doImport(text, f.name);
+    // (a phone can hand a ZIP over without its ending: its first bytes tell)
+    if (/\.zip$/i.test(name) || (bytes.byteLength > 4 && new DataView(bytes).getUint32(0) === 0x504b0304)) {
+      const damaged = 'This ZIP is damaged or not complete. Copy or download it again, then choose it.';
+      const inside = zipEntries(bytes);
+      if (!inside) { showProblem(damaged); return; }
+      const to = zipImporter(inside);
+      if (to === 'gametrack') return doGameTrack(name, f, 'application/zip');
+      if (to === 'apps' || typeof globalThis.DecompressionStream !== 'function') return doApp(name, f, 'application/zip');
+      try { bytes = await unzip(bytes, to.file); } catch {
+        if (current(id)) showProblem(damaged);
+        return;
+      }
+      if (!current(id)) return;
+      name = to.file.name.split('/').pop();
+    }
+    const text = readText(bytes);
+    return isYamtrack(text) ? doYamtrack(text, name) : doImport(text, name);
   });
   pasted.addEventListener('input', () => {
     if (importing) return;

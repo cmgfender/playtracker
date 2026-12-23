@@ -487,6 +487,10 @@ export function appFiles(files) {
   const csv = named(/\.(csv|tsv|txt)$/i);
   const json = named(/\.json$/i);
   const out = csv.length === 1 ? appCsv(parseCsv(appHeader(csv[0].text))) : json.length === 1 ? appJson(readJson(json[0])) : null;
-  if (!out) throw new HttpError(400, 'No play time from an app Vestigo reads was found here. See “Moving from another app” for the file or folder to choose.');
+  if (!out) {
+    const own = named(/\.(csv|tsv|json)$/i).length === 1;
+    throw new HttpError(400, `No play time from an app Vestigo reads was found here. ${own ? 'If this is your own list of games, choose the CSV or JSON file itself, not a ZIP or a folder.'
+      : 'See “Moving from a launcher or emulator” for the file or folder to choose.'}`);
+  }
   return out;
 }

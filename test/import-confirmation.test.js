@@ -132,3 +132,43 @@ test('A large library with overlap, excluded copies and notes keeps the same tot
     assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE notes LIKE 'Remember %'").get().n,2000);
   }
 });
+
+// the server's own work between the preview and the click: game details, covers, achievements
+const background=h=>{
+  h.db.prepare("INSERT INTO game_meta(game_id,igdb_id,matched_by,locked,fetched_at,tries,summary) SELECT id,900000+id,'title',0,1,0,'x' FROM games WHERE true ON CONFLICT(game_id) DO UPDATE SET fetched_at=fetched_at+1").run();
+  h.db.prepare("UPDATE games SET cover_url='https://images.example/a.jpg' WHERE cover_url IS NULL").run();
+};
+for(const [name,route,body] of cases){
+  test('Details that arrive in the background do not expire a preview • '+name,async t=>{
+    const h=await library(t);
+    await h.ok(h.post('/games',{title:'Here before',merge:false}));
+    const send=query=>h.post(route,body,{query});
+    const p=await h.ok(send(preview));
+    background(h);
+    const saves=t.mock.method(h.inst.app.backups,'beforeImport',async()=>{ background(h); return {name:'fixture.db'}; });
+    const done=await h.ok(send({if_preview:p.preview_id}));
+    assert.deepEqual(done.library,p.library);
+    assert.equal(saves.mock.calls.length,1);
+    assert.equal(games(h).length,2);
+    assert.equal((await send({if_preview:p.preview_id})).status,412,'one preview, one import');
+  });
+}
+test('A change to the hours or games still expires a preview, before a safety copy is made',async t=>{
+  const h=await library(t);
+  await h.ok(h.importCsv(file));
+  const more=file.replace('125','300');
+  const saves=t.mock.method(h.inst.app.backups,'beforeImport');
+  const entry=h.db.prepare('SELECT id FROM entries').get().id;
+  for(const change of [
+    ()=>h.db.prepare('UPDATE entries SET playtime_min=200,baseline_min=200 WHERE id=?').run(entry),
+    ()=>h.db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(entry),
+    ()=>h.ok(h.post('/games',{title:'Island',merge:false})),
+  ]){
+    const p=await h.ok(h.importCsv(more,preview));
+    await change();
+    const before=games(h);
+    assert.equal((await h.importCsv(more,{if_preview:p.preview_id})).status,412);
+    assert.deepEqual(games(h),before);
+  }
+  assert.equal(saves.mock.calls.length,0);
+});

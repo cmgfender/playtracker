@@ -226,11 +226,22 @@ function mergeAchievements(db, work, res, now) {
 
 const tableName = (k) => ({ playStationGames: 'playstation_games', diaryEntries: 'diary' }[k] || k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
 
+/**
+ * One table of a GameTrack export on its own, by its first line. Read as a spreadsheet it would do
+ * harm: games.csv has no unlock times or play dates, and an achievement table has a "name" column.
+ */
+export function isGameTrackTable(text) {
+  const head = String(text).slice(0, 4000).replace(/^\uFEFF/, '').split(/[\r\n]/, 1)[0].toLowerCase().split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+  const has = (...keys) => keys.every((k) => head.includes(k));
+  return has('uuid', 'igdb_id', 'owned_platform') || ['game_uuid', 'steam_game_appid', 'xbox_game_title_id', 'playstation_game_npid'].some((k) => has(k));
+}
+
 /** Find GameTrack's CSV tables in an unzipped export (any folder depth). */
 export function gameTrackTables(files) {
   const tables = {};
   let counts = {};
-  for (const [name, buf] of files) {
+  for (const [path, buf] of files) {
+    const name = path.replace(/\\/g, '/'); // (a ZIP made on Windows can write folders its own way)
     const m = /(?:^|\/)([a-z_]+)\.csv$/i.exec(name);
     if (m) tables[m[1].toLowerCase()] = parseCsv(buf.toString('utf8'), { commaOnly: true, rejoin: true });
     else if (/(?:^|\/)manifest\.json$/i.test(name)) {

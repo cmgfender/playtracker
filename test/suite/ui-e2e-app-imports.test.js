@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
 
 const lrtl = (runtime) => JSON.stringify({ version: '1.0', runtime, last_played: '2024-05-01 20:15:00' });
@@ -86,6 +87,64 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       await page.getByText('Moving from a launcher or emulator').click();
       assert.equal(await page.locator('label:has(#imp-folder)').isVisible(), false);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off the side');
+    } finally { await h.close(); }
+  });
+
+  test('a ZIP goes to its own importer whatever its text holds, and one list in a ZIP is that list', async () => {
+    // (GameTrack stores its ZIP without compression, and Xbox's picture links hold ".xMl" by chance)
+    const zip = (files) => {
+      const locals = []; const central = []; let at = 0;
+      for (const [name, text] of Object.entries(files)) {
+        const n = Buffer.from(name); const d = Buffer.from(text); const lh = Buffer.alloc(30); const ch = Buffer.alloc(46);
+        lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt32LE(zlib.crc32?.(d) ?? 0, 14); lh.writeUInt32LE(d.length, 18); lh.writeUInt32LE(d.length, 22); lh.writeUInt16LE(n.length, 26);
+        ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt32LE(d.length, 20); ch.writeUInt32LE(d.length, 24); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(at, 42);
+        locals.push(lh, n, d); central.push(ch, n); at += 30 + n.length + d.length;
+      }
+      const cd = Buffer.concat(central); const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 8); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
+      return Buffer.concat([...locals, cd, end]);
+    };
+    const tables = {
+      'GameTrack_Export/games.csv': 'uuid,igdb_id,title,owned_platform,hours_played\nA,1,Tunic,Nintendo Switch,2\n',
+      'GameTrack_Export/playthroughs.csv': 'uuid,game_uuid,play_hours\nP,A,2\n',
+      'GameTrack_Export/xbox_achievements.csv': 'xbox_game_title_id,id,name,icon_url\n9,1,Won,https://images.example/image?url=abc.xMlabc.lrtl\n',
+    };
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import')) sent.push(new URL(r.url()).pathname.replace('/api/v1', '')); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      const file = page.locator('#imp-file');
+      for (const name of ['GameTrack_Export.zip', 'GameTrack_Export']) { // (a phone can leave the ending out)
+        await file.setInputFiles({ name, mimeType: 'application/zip', buffer: zip(tables) });
+        await page.getByText('1 GameTrack games read').waitFor();
+        await page.locator('#imp-cancel').click();
+      }
+      // unpacked: as a folder, and as its files picked together
+      for (const [n, text] of Object.entries({ ...tables, 'GameTrack_Export/private.txt': 'private' })) { const p = path.join(dir, n); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); }
+      await page.locator('#imp-folder').setInputFiles(path.join(dir, 'GameTrack_Export'));
+      await page.getByText('Preview: GameTrack_Export').waitFor();
+      await page.locator('#imp-cancel').click();
+      await file.setInputFiles(Object.keys(tables).map((n) => path.join(dir, n)));
+      await page.getByText('Preview: 3 files').waitFor();
+      await page.locator('#imp-cancel').click();
+      assert.deepEqual([...new Set(sent)], ['/import/gametrack']);
+      sent.length = 0;
+      await file.setInputFiles({ name: 'playnite.zip', mimeType: 'application/zip', buffer: zip({ 'games.csv': 'Name,Sources,Platforms,Time Played,Completion Status\nAlan Wake 2,Epic,PC (Windows),72000,Completed\n' }) });
+      await page.getByText('Read as a Playnite library.').waitFor();
+      await file.setInputFiles({ name: 'mine.zip', mimeType: 'application/zip', buffer: zip({ 'list/mine.csv': Buffer.from('title,hours\nPok\xe9mon Red,3\n', 'latin1') }) });
+      await page.getByText('Preview: mine.csv').waitFor();
+      assert.match(await page.locator('#imp-r').innerText(), /Pokémon Red/);
+      assert.deepEqual([...new Set(sent)], ['/import']);
+      sent.length = 0;
+      await file.setInputFiles({ name: 'broken.zip', mimeType: 'application/zip', buffer: zip(tables).subarray(0, 300) });
+      await page.getByText('This ZIP is damaged or not complete.').waitFor();
+      assert.deepEqual(sent, []);
+      await file.setInputFiles(path.join(dir, 'GameTrack_Export/xbox_achievements.csv'));
+      await page.getByText('This is one table of a GameTrack export.').waitFor();
+      assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
 
