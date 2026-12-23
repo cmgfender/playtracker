@@ -75,4 +75,37 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('what is missing or mistyped is said at its own box, and nothing is sent', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const asked = [];
+      page.on('request', (r) => { if (r.method() !== 'GET') asked.push(r.url()); });
+      await page.goto(`${S.origin}/settings#notifications`);
+      await waitView(page);
+      const form = page.locator('#notifications');
+      await page.locator('#nt-kind').selectOption('ntfy');
+      await page.locator('#nt-url').fill('my-topic');
+      await page.locator('#nt-save').click();
+      await form.getByText('Type the server and the topic, such as https://ntfy.sh/your-topic').waitFor();
+      assert.equal(await page.locator('#nt-url').getAttribute('aria-invalid'), 'true');
+      // typing takes the words away
+      await page.locator('#nt-url').fill('https://ntfy.sh/my-topic');
+      assert.equal(await form.getByText('Type the server and the topic').count(), 0);
+      await page.locator('#nt-kind').selectOption('telegram');
+      await page.locator('#nt-save').click();
+      await form.getByText('Paste the token @BotFather gave you.').waitFor();
+      await page.locator('#nt-token').fill('123:abc');
+      await page.locator('#nt-chat').fill('my chat');
+      await page.locator('#nt-save').click();
+      await form.getByText('The chat ID is a number').waitFor();
+      await page.locator('#nt-kind').selectOption('webhook');
+      await page.locator('#nt-hook').fill('discord');
+      await page.locator('#nt-hook').press('Tab');
+      await form.getByText('Paste the whole webhook URL. It starts with https://').waitFor();
+      assert.deepEqual(asked, []);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
 });
