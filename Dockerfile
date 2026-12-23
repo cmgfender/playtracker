@@ -21,8 +21,10 @@ RUN mkdir -p /data
 VOLUME ["/data"]
 EXPOSE 7720
 
+# (Alpine's own wget: asking with node started a second one every minute, 67 MB of memory on top of the
+# server's. -Y off: an http_proxy set for the container is not asked for the server inside it)
 HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||7720)+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD wget -q -Y off -O /dev/null "http://127.0.0.1:${PORT:-7720}/api/v1/health" || exit 1
 
 LABEL org.opencontainers.image.title="Vestigo" \
       org.opencontainers.image.description="Vestigo Play Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation" \
