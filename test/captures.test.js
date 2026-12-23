@@ -803,3 +803,30 @@ test('files no browser shows are counted by kind, and a hard-linked file is repo
   assert.deepEqual(page.items.map(f=>f.name).sort(),['Halo.avif','Halo.gif']);
   assert.equal(page.skipped,2); // (both names of the linked picture)
 });
+
+test('RetroArch, Ubisoft Connect and AMD file names give their title and their time',()=>{
+  const list=[...games,{id:4,title:'DOOM (2016)',aliases:[],steamIDs:[]},{id:5,title:'DOOM',aliases:[],steamIDs:[]},{id:6,title:'Anno 1800',aliases:[],steamIDs:[]},{id:7,title:'2048',aliases:[],steamIDs:[]}];
+  const match=captureMatcher({games:list,sessions:[]});
+  const minute=new Date(2025,2,10,14,0,0).getTime();
+  for (const [name,game,at] of [
+    ['Risk of Rain 2 (USA, Europe)-250310-140005.png',2,time], ['Risk of Rain 2-250310-140005.png',2,time], ['Risk of Rain 2 (USA) (Rev 1) [!]-250310-140005.png',2,time],
+    // (a year in brackets is part of a title, a cartridge's tag is not)
+    ['DOOM (2016) (Europe)-250310-140005.png',4,time], ['DOOM (USA)-250310-140005.png',5,time],
+    ['Risk of Rain 22025-3-10-14-0-5.jpg',2,time], ['Pokémon™2025-3-10-14-0-5.jpg',3,time], ['Anno 18002025-3-10-14-0-5.jpg',6,time], ['20482025-3-10-14-0-5.jpg',7,time],
+    ['Risk of Rain 2_2025.03.10-14.00.mp4',2,minute], ['Risk of Rain 2_2025.03.10-14.00_1.mp4',2,minute], ['Risk of Rain 2_2025.03.10-14.00.05.png',2,time],
+  ]) {
+    const found=match(name,1);
+    assert.equal(found.automatic,game,name);
+    assert.equal(found.time,at,name);
+    assert.equal(found.timeSource,'filename',name);
+  }
+  // a date that is none leaves the name as it is: no title is cut out of it, and the file's own time counts
+  for (const name of ['Risk of Rain 2-251310-140005.png','Risk of Rain 22025-13-10-14-0-5.jpg','Risk of Rain 2_2025.03.10-25.00.mp4']) {
+    const found=match(name,7);
+    assert.equal(found.automatic,null,name);
+    assert.equal(found.time,7,name);
+  }
+  // a copy of one still asks, as any copy does
+  assert.equal(match('Risk of Rain 2 (USA)-250310-140005 (1).png',1).automatic,2);
+  assert.equal(match('Risk of Rain (2)-250310-140005.png',1).automatic,null);
+});
