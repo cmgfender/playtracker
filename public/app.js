@@ -1,10 +1,11 @@
+import './device.js'; // first: it decides how dates and numbers are written
 import './offline-edits.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
-import { DEVICE } from './device.js';
+import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
 import { dragSheet, swipeRows } from './touch.js';
 
@@ -52,7 +53,7 @@ const longAge = (days) => (days < 730 ? [Math.max(1, Math.floor(days / 30.44)), 
 /** "22 months", "3 years" */
 export const longSpan = (days) => plural(...longAge(days));
 
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const rtf = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' });
 export function ago(t) {
   if (!t) return 'never';
   const diff = t - Date.now();

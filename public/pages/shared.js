@@ -7,6 +7,7 @@ import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSav
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
+import { LOCALE } from '../device.js';
 
 // The display name is editable and need not be unique. Use the stable local
 // account number for lookalikes, including names that mimic a numbered label.
@@ -65,7 +66,7 @@ export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" a
 
 export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // time-of-day axis: 12a / 6a / 12p / 6p, or 00 / 06 / 12 / 18 where the clock is 24-hour
-const H24 = /h2[34]/.test(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle || '');
+const H24 = /h2[34]/.test(new Intl.DateTimeFormat(LOCALE, { hour: 'numeric' }).resolvedOptions().hourCycle || '');
 export function hourLabel(h) { return H24 ? String(h).padStart(2, '0') : `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`; }
 
 export function seriesLabel(key, group) {
