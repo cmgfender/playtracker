@@ -36,4 +36,6 @@ Works out of the box: add the container, open the WebUI, connect an account. Sta
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="Secure cookie" Target="PLAYTRACKER_SECURE_COOKIE" Default="false" Mode="" Description="Set to true when served over HTTPS (reverse proxy)" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="CORS origin" Target="PLAYTRACKER_CORS_ORIGIN" Default="" Mode="" Description="Allow browser API calls from another origin (e.g. a dashboard)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Allowed hosts" Target="PLAYTRACKER_ALLOWED_HOSTS" Default="" Mode="" Description="Only needed without a password: the names you open Vestigo by through a reverse proxy, comma separated, e.g. vestigo.example.com" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Trust proxy" Target="PLAYTRACKER_TRUST_PROXY" Default="false" Mode="" Description="Set to true behind a reverse proxy, so wrong passwords lock out one visitor and not everyone. Leave false without one." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
 </Container>

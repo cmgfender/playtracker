@@ -1,6 +1,6 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 22, 2026_
+_Last updated: December 23, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
@@ -13,7 +13,9 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **Your library**: games, playtime, play sessions, stats, notes, and the platform accounts you connect.
   - With a Vestigo server, it is stored on that server, which you run yourself.
   - With "On this iPhone", it is stored on the device and saved to your private iCloud database (CloudKit) so it reaches your other devices. Apple holds that copy under your Apple Account. The developer cannot read it.
-- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key, a Guild Wars 2 API key, a RomM token, or the username and password of your own GameVault or Questarr server, or an ActivityWatch key): stored with your library in the same place, and used only to read your own play activity from those services. They are part of the library file, so they travel with it: into your private iCloud copy, into the read-only copy an Apple TV signed in to the same iCloud opens, and into backups and exports you make.
+- **Platform sign-ins** (a Steam Web API key, an OpenXBL key, a PlayStation sign-in token, a Nintendo Account session, a RetroAchievements web API key, a Guild Wars 2 API key, a GameScrobbler, RomM or Drop token, the username and password of your own GameVault, Gaseous or Questarr server, or an ActivityWatch key), and the keys and addresses of apps you choose to report to: stored with your library, and used only for the services they belong to.
+  - On a Vestigo server they are in its database, so they are in the backups it makes and the ones you download too. The JSON and CSV exports leave them out.
+  - With "On this iPhone" they are taken out of the library before it is saved to iCloud and kept in your iCloud Keychain instead. An Apple TV that opens your iCloud library does not get them, and a backup you share from the phone leaves them out.
 - **Screenshots and clips**, only if you turn on Captures. With a server folder, the files stay in the folder you choose and the server only reads them. Anyone who can open your library can see them. With an iPhone album, the photos stay in Photos: their names, times and the games you match them to are kept on the phone and are not sent to your server or to us.
 - **Calendar on your iPhone**, only if you turn it on in App settings. Vestigo makes a calendar of its own, called Vestigo, and keeps your play sessions in it: the game's title, when you started and stopped, and how long you played. It adds, changes and deletes only its own events, and does not read or change your other calendars. iOS keeps the calendar in the account your new events go to, often iCloud, and apps you let read your calendars can see it.
 - **Siri, Shortcuts and Search**: the app gives iOS the titles of your games, so you can say a game's name to Siri or find it in Search. iOS keeps them on the device. They are not sent to us.

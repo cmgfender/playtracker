@@ -218,7 +218,7 @@ It then spreads the time over that period:
 
 The result:
 
-- **Charts and year-in-review** show this **estimated history** hatched, with a confidence of high, medium or low per game. Toggle it on the Stats page.
+- **Charts and year-in-review** show this **estimated history** hatched, with a confidence of high, medium or low per game. Turn it on or off on the Activity page.
 - **Today, this week, streaks, session counts and averages** only ever use **tracked** play.
 - **Time that can't be dated** stays as undated history (lifetime totals only).
 - **Games with no playtime at all (optional):** Xbox 360, PS3 and PS Vita games report achievements and a last-played date, and no hours. With **Settings › Games with no playtime › Assume their hours** on (off by default), each gets a guess from what its unlock times show of the play (how many sittings, how long they ran, over how many days, how rare the achievements are) and the kind of game it is, weighed with IGDB's typical time for the game × the share of its achievements you unlocked where IGDB knows one. Tested on 473 games that do report hours, the guess was within a factor of two for two in three; each game's page shows the range its hours likely fall in. Once a platform has 40 games with real hours and achievements, those tune its guesses to how you play: when your real hours usually run 15% or more over or under such a guess, the guesses move with them (between half and twice). The unlock times date it. An Xbox 360 game Xbox does report time for gets a guess too, for its years on the 360: that time is only the play on a newer console. These **assumed hours** are entries of their own with their own pattern and name in every chart and total; nothing a platform reported is changed, and with the setting off none are left. `GET /api/v1/history/assumed` says what the setting adds, or would add.
@@ -241,7 +241,7 @@ With a free Twitch app, Vestigo adds IGDB's metadata to your games: genres, them
 
 - **Insights:** Genres, makers & engines (genres over time, developers, engines, your pace against the typical time to beat), and the findings that need them.
 - **Legends:** makers beyond the built-in list, and console generations told by the platforms a game came out on.
-- **Stats:** a Genres card.
+- **Activity:** a Genres card.
 - **Library:** a Genre filter and a Release date sort.
 - **Game page:** an About card with links and the time to beat against yours.
 - **A game's story:** every game page leads with where the game stands in your career (its place among everything you played, its share of all your time, the years it was your most played, its place in its series) and tells it in a few sentences: how it began, where it stands, its years, how you played it, what it left, where it is now. The four figures under the cover are chosen from what is known of the game: tracked sessions when there are any, its place and years when its hours come from history, its achievements when its platform reported no time.
@@ -251,7 +251,7 @@ To set it up:
 
 1. Sign in at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps). The Twitch account needs two-factor authentication.
 2. Register an application: any name, OAuth redirect URL `http://localhost`, category Application Integration, client type Confidential.
-3. Copy the Client ID, create a secret, and paste both under **Settings → Game metadata** (or set `VESTIGO_IGDB_CLIENT_ID` and `VESTIGO_IGDB_CLIENT_SECRET`).
+3. Copy the Client ID, create a secret, and paste both under **Settings → Game details** (or set `VESTIGO_IGDB_CLIENT_ID` and `VESTIGO_IGDB_CLIENT_SECRET`).
 
 How matching works:
 
@@ -425,6 +425,7 @@ Main endpoints:
 | `VESTIGO_DATA` | `/data` | The data folder. It holds `vestigo.db`, or the `playtracker.db` an earlier version created (used in place). |
 | `VESTIGO_DB` | | Full path to the database file instead (overrides `VESTIGO_DATA`) |
 | `VESTIGO_BACKUP_DIR` | `<data>/backups` | Where automatic backups go |
+| `VESTIGO_CAPTURES_DIR` | | The folder of screenshots and clips to show under Captures, an absolute path, e.g. `/captures` (see [Screenshots and clips](#screenshots-and-clips)) |
 | `VESTIGO_IGDB_CLIENT_ID` / `VESTIGO_IGDB_CLIENT_SECRET` | | A Twitch app's id and secret for IGDB metadata, instead of Settings (see above) |
 | `VESTIGO_PASSWORD` | | Password for the UI and API. You can also set one in Settings. With no password, access is open (fine on a trusted LAN). |
 | `VESTIGO_SECURE_COOKIE` | `false` | Set to `true` when served over HTTPS |
@@ -435,6 +436,7 @@ Main endpoints:
 | `VESTIGO_PORT_FALLBACK` | `true` | With host networking, move to the next free port if the chosen one is taken |
 | `VESTIGO_MDNS` | `true` | Advertise the server on the local network (Bonjour, `_vestigo._tcp`) so the iPhone app finds it. Needs host networking; in a bridge network the app finds the server on port 7720 instead. Set to `false` to turn it off. |
 | `VESTIGO_KEEP_ANSWERS` | `true` | Keep the slow answers (milestones, legends, the Apple TV showcase) in `vestigo.db.answers` beside the library, so the first page after a restart or an update is quick on a big library. They are used only while the library is unchanged. Set to `false` to turn it off. |
+| `VESTIGO_UMASK` | `077` | Who else can read the database, its backups and the log, which hold your platform sign-ins: nobody by default. `027` lets the group read them, e.g. to copy backups from a share |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
 
@@ -444,11 +446,16 @@ Every `VESTIGO_` variable (here and in the logging table above) also works under
 | `VESTIGO_DB` | `PLAYTRACKER_DB` |
 | `VESTIGO_BACKUP_DIR` | `PLAYTRACKER_BACKUP_DIR` |
 | `VESTIGO_IGDB_CLIENT_ID` / `_SECRET` | `PLAYTRACKER_IGDB_CLIENT_ID` / `_SECRET` |
+| `VESTIGO_CAPTURES_DIR` | `PLAYTRACKER_CAPTURES_DIR` |
 | `VESTIGO_PASSWORD` | `PLAYTRACKER_PASSWORD` |
 | `VESTIGO_SECURE_COOKIE` | `PLAYTRACKER_SECURE_COOKIE` |
+| `VESTIGO_TRUST_PROXY` | `PLAYTRACKER_TRUST_PROXY` |
 | `VESTIGO_CORS_ORIGIN` | `PLAYTRACKER_CORS_ORIGIN` |
 | `VESTIGO_ALLOWED_HOSTS` | `PLAYTRACKER_ALLOWED_HOSTS` |
 | `VESTIGO_PORT_FALLBACK` | `PLAYTRACKER_PORT_FALLBACK` |
+| `VESTIGO_MDNS` | `PLAYTRACKER_MDNS` |
+| `VESTIGO_KEEP_ANSWERS` | `PLAYTRACKER_KEEP_ANSWERS` |
+| `VESTIGO_UMASK` | `PLAYTRACKER_UMASK` |
 | `VESTIGO_LOG_FILE` | `PLAYTRACKER_LOG_FILE` |
 
 When both names are set, the `VESTIGO_` one wins. An empty value counts as not set (Unraid passes a template's empty fields as empty variables).
@@ -503,7 +510,7 @@ Vestigo is free and open source. There are no ads, no sign-up and no tracking, a
 Why it helps:
 
 - **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
-- **Testing takes real time.** Each release has to pass about 2,100 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
+- **Testing takes real time.** Each release has to pass more than 6,000 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
 - **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
 
 Not able to give? A GitHub star, a bug report or telling a friend helps too.
@@ -514,7 +521,7 @@ Vestigo is written with the help of AI coding assistants (Anthropic's Claude), d
 
 Nothing reaches the published image without passing the checks:
 
-- **About 2,100 automated tests** run on every change in CI (`npm test`): the session engine, imports, migrations, backups and restores, sign-in and API security, and every page in a real Chromium browser at phone and desktop sizes. CI fails if the browser tests were skipped.
+- **More than 6,000 automated tests** run on every change in CI (`npm test`): the session engine, imports, migrations, backups and restores, sign-in and API security, and every page in a real Chromium browser at phone and desktop sizes. CI fails if the browser tests were skipped.
 - **The same engine on the iPhone:** the iPhone app runs this server's code on the phone, and CI runs its engine tests against every change here, so the numbers match everywhere.
 - **Data checks against the platforms:** Vestigo's totals and dates are compared with what Steam, Xbox, PlayStation and Nintendo report themselves, using real libraries and seeded test worlds that simulate years of play across time zones and clock changes.
 - **Adversarial release checks** before each release try to break sync, imports, undo and the upgrade path from PlayTracker.
