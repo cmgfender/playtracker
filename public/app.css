@@ -72,7 +72,8 @@
 [hidden] { display: none !important; } /* `hidden` beats any display rule (e.g. .list) */
 /* type is in rem, so it follows the reader's own text size: the browser's setting on the web, and
    Dynamic Type inside the iOS app (html.in-app takes the system body size) */
-html { font-size: 100%; }
+/* (turning an iPhone sideways and back would leave some words enlarged) */
+html { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html.in-app { font: -apple-system-body; }
 /* inside the iOS app: fields at 16px or more (iOS zooms into smaller ones), no double-tap zoom, and
    controls that don't select their label or open a callout on a long press (text you read still can) */
@@ -2636,7 +2637,7 @@ html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-
 html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
   #sys-reinfer, #log-clear, #lg-edit, #lg-del, #lg-suggested, #lg-eras:has(> .lg-empty), [data-era-add], [data-add-game], .sg-act [data-sg-act]:not([data-sg-act="again"]),
   .set-row:not([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none !important; }
-html.read-only .card:has(> #g-notes:placeholder-shown) { display: none; }
+html.read-only :is(.card:has(> #g-notes:placeholder-shown), .onboard) { display: none; }
 html.read-only .set-group:not(:has([data-open="ios-app"], [data-open="export"], [data-open="help"])) { display: none; }
 html.read-only .tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 html.read-only :is(.play-row, #g-status-sel, #g-stars, #g-fav, .sd-row, .ach-gh-link[data-edit-session]) { pointer-events: none; }

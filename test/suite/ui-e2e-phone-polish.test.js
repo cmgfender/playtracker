@@ -21,8 +21,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, { root = 0, viewport = SE, readOnly = false } = {}) {
-  const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
+async function inApp(path, { root = 0, viewport = SE, readOnly = false, origin = S.origin } = {}) {
+  const h = await openPage(browser, origin, { viewport, colorScheme: 'light' });
   await h.page.addInitScript(({ px, readOnly }) => {
     window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
     if (!px) return;
@@ -33,7 +33,7 @@ async function inApp(path, { root = 0, viewport = SE, readOnly = false } = {}) {
       document.documentElement.style.setProperty('font-size', `${px}px`, 'important');
     }).observe(document, { childList: true });
   }, { px: root, readOnly });
-  await h.page.goto(`${S.origin}${path}`);
+  await h.page.goto(`${origin}${path}`);
   await waitView(h.page);
   await h.settle();
   return h;
@@ -225,6 +225,17 @@ describe('phone polish', UI, () => {
       assert.match(said, /Subscribe to make changes/);
       assert.notEqual(S.app.db.prepare('SELECT rating FROM games WHERE id = ?').get(gameId).rating, 1);
     } finally { await close(); }
+  });
+
+  test('an empty read-only library says so, with no empty card under it', async () => {
+    const empty = await startApp();
+    try {
+      const { page, close } = await inApp('/', { readOnly: true, origin: empty.origin });
+      try {
+        assert.match(await page.locator('.page-h p').textContent(), /No games here yet/);
+        assert.equal(await page.locator('#view .card:visible').count(), 0);
+      } finally { await close(); }
+    } finally { empty.close(); }
   });
 
   test('Add a game: how you know the dates is one choice, read as one', async () => {
