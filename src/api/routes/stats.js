@@ -7,9 +7,10 @@ import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
 import { milestones, MARKS, CATEGORIES } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
-import { franchiseList, franchiseDetail } from '../../services/franchises.js';
+import { franchiseIndex, franchiseList, franchiseDetail } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
+import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
 import { BRAND } from '../../brand.js';
@@ -43,6 +44,7 @@ export function register(r, app, ctx) {
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
   }, { summary: 'Year in review', query: { estimates: 'include|exclude' },
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
+      + 'finished_years (years with a dated finish, newest first, including years without playtime), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
       + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
   r.get('/api/v1/stats/years', () => {
@@ -200,9 +202,10 @@ export function register(r, app, ctx) {
     returns: '{ minutes, games, platforms: [{ platform, name, minutes, games }] (most played first), achievements, gamerscore, platinums, completed, '
       + 'rarest: { name, description, icon_url, rarity (%), unlocked_at, game_id, title, platform } | null, top_game: { game_id, title, cover_url, minutes, share } | null }',
   });
-  r.get('/api/v1/stats/milestones', (c) => {
+  r.get('/api/v1/stats/milestones', async (c) => {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);
+    await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
     return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '

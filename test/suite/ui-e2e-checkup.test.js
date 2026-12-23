@@ -47,10 +47,10 @@ for (const runtime of ['server', 'ios']) {
     test('Checkup lists the fills and findings; start dates require a selection and support one Undo', async () => {
       const h = await visit('/librarian');
       await h.page.locator('#lr-checkup').click();
-      await h.page.locator('h1', { hasText: 'Checkup' }).waitFor();
+      await h.page.locator('h1', { hasText: 'Fill in dates and statuses' }).waitFor();
       const { page } = h;
       try {
-        assert.equal(await page.locator('h1').textContent(), 'Checkup');
+        assert.equal(await page.locator('h1').textContent(), 'Fill in dates and statuses');
         assert.match(await page.locator('.tidy-quick', { hasText: 'Review start dates' }).textContent(), /Review 2/);
         assert.match(await page.locator('.fix-item', { hasText: 'Finished, but no play at all' }).textContent(), /Outer Wilds/);
         await page.locator('button[data-quick="start-dates"]').click();

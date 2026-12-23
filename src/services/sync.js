@@ -1,4 +1,4 @@
-import { background, minutesValue } from '../util.js';
+import { background, minutesValue, launchCount, EARLIEST } from '../util.js';
 import { correction } from './changes.js';
 import { tx, libraryLease } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
@@ -19,7 +19,7 @@ import { restampStatusDates } from './statusdates.js';
 import { fulfilWishes } from './status.js';
 import { asLogger } from '../logger.js';
 import { modelFor, intSplit } from './model.js';
-import { ACH_VERSION, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
+import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 
@@ -47,6 +47,8 @@ export const PIN_MAX = 360; // a single delta up to 6h is treated as one continu
 // (its spans at most this far apart) during which Steam's presence saw that game played is this
 // echo, not play: such spans are marked session_id = 0 (see steamEcho) - never shown or counted.
 const ECHO_GAP = HOUR;
+const GUESS_NOTE = 'Length estimated: the platform reports no playtime for this title and live presence missed this session';
+const GUESS_SETTLED = 'Length worked out from the platform’s total, which came later';
 const PRESENCE_NOTE = 'From live presence (platform reports no playtime for this title)';
 const REJOIN_MIN = 10 * MIN; // a title seen again this soon after it left was not put down (see applyPresence)
 export const TYPICAL_SESSION = { median: 120, long: 240 }; // until learned from exactly observed sessions
@@ -211,8 +213,11 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // ... and a stamp that is no time at all (a negative or unreadable number), a last played
     // time further ahead than any clock runs fast (a console set to the wrong year) or a first
     // played time that has not come yet says nothing: stored, it dated history after today
-    if (it.lastPlayedAt != null && !(Number.isFinite(it.lastPlayedAt) && it.lastPlayedAt > 0)) it = { ...it, lastPlayedAt: null };
-    if (it.firstPlayedAt != null && !(Number.isFinite(it.firstPlayedAt) && it.firstPlayedAt > 0 && it.firstPlayedAt <= now)) it = { ...it, firstPlayedAt: null };
+    if (it.lastPlayedAt != null && !(Number.isFinite(it.lastPlayedAt) && it.lastPlayedAt >= EARLIEST)) it = { ...it, lastPlayedAt: null };
+    if (it.firstPlayedAt != null && !(Number.isFinite(it.firstPlayedAt) && it.firstPlayedAt >= EARLIEST && it.firstPlayedAt <= now)) it = { ...it, firstPlayedAt: null };
+    // (seconds with a fraction, as a script's clock gives them, are not whole milliseconds)
+    for (const k of ['lastPlayedAt', 'firstPlayedAt']) if (it[k] && !Number.isInteger(it[k])) it = { ...it, [k]: Math.floor(it[k]) };
+    if (it.playCount != null) it = { ...it, playCount: launchCount(it.playCount) };
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
@@ -244,7 +249,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       insSnap.run(entry.id, syncId, now, playtime);
       // (a title past the platform's cap, known only from its achievements, reports no playtime:
       // taking over an imported copy keeps the copy's hours, adopt counts the most either says)
-      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices);
+      const copy = it.noAdopt ? null : importedCopy(it.title || extId, playtime, it.meta?.devices, extId);
       if (copy) {
         const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
@@ -284,7 +289,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         history(entry, playtime, it);
         continue;
       }
-      const elapsed = (we - ws) / MIN;
+      const elapsed = Math.floor((we - ws) / MIN); // (whole minutes: half a one was counted on both sides)
       if (!startedBeforeWindow && playtime <= model.capacityMin(ws, we) + overage) {
         // brand-new game, all of it played since the last report: its launch and per-device
         // counters started at zero
@@ -308,7 +313,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // A platform that lowered a total for good (see LOW_SYNCS): its readings are counted from where
     // our total stood when it did, so play after it is new play again - until the platform's own
     // number comes back (a jump no play could make), when its readings are taken as they are.
-    const measured = readable && (!unmetered || it.backfill) ? safeJson(entry.hist, {}) : null;
+    let measured = readable && (!unmetered || it.backfill) ? safeJson(entry.hist, {}) : null;
+    if (measured && account.platform === 'xbox' && settleGuesses(db, entry, measured, playtime)) {
+      insSnap.run(entry.id, syncId, now, playtime);
+      entry = getEntry.get(account.id, extId);
+      measured = safeJson(entry.hist, {});
+      stats.guesses_settled = (stats.guesses_settled || 0) + 1;
+    }
     const eh = it.backfill ? null : measured;
     // The source counter stays independent of the viewer's correction. Feed only
     // the adjusted total into accounting, retaining the original reading for snapshots.
@@ -348,14 +359,18 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // old history. Preserve the saved total and wait for new evidence.
       legacyZero = account.platform === 'xbox' && !measured.platform_counter && previous.last === 0 && !newLaunch;
       const back = legacyZero || (sourceTotal >= previous.high && sourceTotal - previous.last >= 0.9 * offset);
+      // (or it climbs back in steps, each its old minutes again: our total stands, the gap closes)
+      const regained = !back && climbsBack(model, { ...previous, at: entry.last_synced_at }, sourceTotal, lastPlayedAt, now)
+        ? Math.min(offset, sourceTotal - previous.last) : 0;
       if (back || !measured.platform_counter || previous.last !== sourceTotal) {
+        const closed = back || regained === offset;
         setHist(entry.id, {
-          platform_counter: back ? null : { high: previous.high, last: sourceTotal },
-          ...(back ? { platform_offset: null } : {}),
+          platform_counter: closed ? null : { high: previous.high, last: sourceTotal, played: latest(lastPlayedAt, previous.played) },
+          ...(closed ? { platform_offset: null } : regained ? { platform_offset: offset - regained } : {}),
           ...(!measured.platform_counter ? { platform_raw: null, platform_high: null } : {}),
         });
       }
-      if (back) offset = 0;
+      offset = back ? 0 : offset - regained;
     }
     playtime = sourceTotal + offset + adjustment;
     let delta = playtime - entry.playtime_min;
@@ -430,6 +445,15 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       const first = prior?.first ?? (adjustment ? null : prior?.raw0);
       const low = first == null ? { since: now, n: 1, first: sourceTotal }
         : { since: prior.since, n: prior.n + 1, first };
+      // Counting starts at the first lower reading, but a counter that climbs back shows its old
+      // minutes again, not play: after one empty answer, a total a little under the old one was
+      // counted whole and the game's hours doubled.
+      if (first != null) {
+        const before = { high: priorTotal - offset, last: prior.last ?? first, at: prior.at ?? prior.since, played: prior.played };
+        if (climbsBack(model, before, sourceTotal, lastPlayedAt, now)) low.first = Math.min(sourceTotal, first + sourceTotal - before.last);
+      }
+      Object.assign(low, { last: sourceTotal, at: now,
+        played: first == null || prior.last == null ? latest(entry.last_played_at) : sourceTotal === prior.last ? prior.played : latest(lastPlayedAt, prior.played) });
       // A temporary zero can carry a newer Steam launch. Retain the
       // last valid report's start alongside this low reading until the
       // counter recovers. Never replace it with a second zero's stamp.
@@ -451,7 +475,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // counted from the first lower reading: what was played while it stayed lower is play too
       const high = priorTotal - offset;
       offset = priorTotal - Math.min(low.first, sourceTotal);
-      setHist(entry.id, { platform_low: null, platform_offset: offset, platform_counter: { high, last: sourceTotal } });
+      setHist(entry.id, { platform_low: null, platform_offset: offset, platform_counter: { high, last: sourceTotal, played: latest(lastPlayedAt, low.played) } });
       stats.rebased = (stats.rebased || 0) + 1;
       playtime = sourceTotal + offset + adjustment;
       delta = playtime - entry.playtime_min;
@@ -505,9 +529,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // a game first seen after tracking began has no time from before it: what does not fit this
     // window belongs to its sittings since (offline, or credited late), so the latest one takes it
     // instead of an undated lump (GTA VI, released after tracking began, had 1h 55m "undated")
+    // (only what one sitting can hold: a total 60 times too high made one of 95 days)
     if (excess > 0 && trackedFromStart(entry)) {
       const last = lastPlay.get(entry.id);
-      if (last && now - (last.ended_at ?? last.window_end ?? 0) <= 7 * DAY) {
+      if (last && last.minutes + excess <= model.max_session_min && now - (last.ended_at ?? last.window_end ?? 0) <= 7 * DAY) {
         extendSession.run(Math.round(excess), last.ended_at ?? last.window_end, last.window_end ?? last.ended_at, last.id);
         fitStart(last.id);
         stats.minutes_added += Math.round(excess);
@@ -524,6 +549,79 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 
   finishRun(env);
   return env.stats;
+}
+
+/** Play of these copies recorded at a guessed length (see presenceSessions), not touched since. */
+const GUESSED = "s.source = 'sync' AND s.kind = 'play' AND s.confidence = 'pinned' AND s.sync_id IS NULL AND s.note = ?";
+
+/**
+ * Xbox can leave a game's minutes out of its replies for a while. Play seen meanwhile is recorded
+ * at a guessed length and added to our total. When the real total is back and below ours, and
+ * Xbox itself never went down, the difference is what was guessed too long: the guesses are
+ * shortened to the time Xbox counted, in proportion (one left with none was a launch without
+ * play). Before this, every such play could leave two hours too many for good, and real play
+ * after it was not counted until it had made up the difference. Returns the minutes taken off.
+ */
+function settleGuesses(db, entry, hist, total) {
+  // (a zero is no total, and a total you or an import set does not start from Xbox's)
+  const over = entry.playtime_min - total;
+  if (over <= 0 || !total || hist.library_adjustment || hist.same_play) return 0;
+  const guesses = db.prepare(`SELECT s.id, s.minutes, s.ended_at, s.created_at FROM sessions s WHERE s.entry_id = ? AND ${GUESSED} ORDER BY s.ended_at, s.id`).all(entry.id, GUESS_NOTE);
+  if (!guesses.length) return 0;
+  const readings = db.prepare('SELECT playtime_min m, taken_at t FROM snapshots WHERE entry_id = ? ORDER BY taken_at, id').all(entry.id);
+  if ([...readings, { m: total }].some((r, i) => i > 0 && r.m < readings[i - 1].m)) return 0; // a counter that started over
+  const sum = (rows) => rows.reduce((a, s) => a + s.minutes, 0);
+  if (sum(guesses) < over) return 0; // more than was ever guessed: an import or an edit raised our total
+  // those made since Xbox last gave a total, unless they cannot explain it all
+  const lately = guesses.filter((s) => s.created_at > (readings.at(-1)?.t ?? 0));
+  const rows = sum(lately) >= over ? lately : guesses;
+  const keep = sum(rows) - over;
+  const lengths = intSplit(keep, rows.map((s) => s.minutes));
+  rows.forEach((s, i) => {
+    if (!lengths[i]) { db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id); return; }
+    const start = s.ended_at - lengths[i] * MIN;
+    db.prepare('UPDATE sessions SET minutes = ?, started_at = ?, window_start = ?, note = ? WHERE id = ?').run(lengths[i], start, start, GUESS_SETTLED, s.id);
+  });
+  const taken = sum(rows) - keep;
+  // an earlier version counted on from the too-high total: that difference is gone with the guesses
+  const offset = Math.max(0, (hist.platform_offset || 0) - taken);
+  const next = { ...hist };
+  delete next.platform_low;
+  if (offset) next.platform_offset = offset; else { delete next.platform_offset; delete next.platform_counter; }
+  db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, hist = ? WHERE id = ?').run(taken, JSON.stringify(next), entry.id);
+  return taken;
+}
+
+/** The later of these times (an old answer served from a cache carries an old one), or undefined. */
+const latest = (...times) => Math.max(0, ...times.map((t) => t || 0)) || undefined;
+
+/**
+ * A counter that fell below what it once said (`high`) and now rises from `last`: are these its old
+ * minutes coming back, not play? They are when nothing was played since it last moved (the
+ * platform's own last played says so), when no one could have played that long since the read
+ * before (`at`), or when most of a large loss returns at once. A few minutes right after a sitting
+ * are its late credit.
+ */
+function climbsBack(model, { high, last, at, played }, total, lastPlayedAt, now) {
+  const gain = total - last;
+  if (last >= high || gain <= 0) return false;
+  const idle = lastPlayedAt && at && at - lastPlayedAt > 2 * HOUR; // nothing left to credit from it
+  if (!idle && gain <= Math.min(model.lag_min, 15) + CRUMB_MIN) return false;
+  if (lastPlayedAt && played && lastPlayedAt <= played) return true;
+  if (at && gain > model.capacityMin(at, now)) return true;
+  return high - last >= 600 && total <= high && gain >= 0.9 * (high - last);
+}
+
+/**
+ * Once per Xbox account (state.guesses_checked): the titles with play at a guessed length are
+ * asked for their total again, so hours an earlier version left too high are put right without
+ * waiting for the game to be played (a check dated long ago makes a title due; see xbox.js).
+ */
+function askGuessedAgain(db, account) {
+  const due = db.prepare(`SELECT DISTINCT e.ext_id FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.account_id = ? AND ${GUESSED}`).all(account.id, GUESS_NOTE);
+  account.state = { ...account.state, guesses_checked: 1,
+    ...(due.length ? { zero_checked: { ...account.state?.zero_checked, ...Object.fromEntries(due.map((r) => [r.ext_id, 1])) } } : {}) };
+  db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(account.state), account.id);
 }
 
 // Only an exact normalized title on the same game can suppress a PC import.
@@ -568,6 +666,7 @@ export class SyncService {
     this.presencePolls = new Map();
     this.confirmedPresence = null; // only a phone requires a new confirmation on each return
     this.presenceState = new Map(); // accountId -> { lastPoll, failures, error }
+    this.refreshEnds = null; // when the iOS app's background refresh runs out of time (syncDue)
     this.presencePaused = false; // the iOS app in the background: no live polls, scheduled syncs only
     this.timer = null;
     this.stopping = false;
@@ -764,6 +863,8 @@ export class SyncService {
       stopped: () => this.stopping || !live() || (optional && this.holdExtras(account)),
       // the iOS app in the background: a refresh has seconds, so a sync reads only a little and saves it
       background: () => this.presencePaused,
+      // how long that refresh still has, when the app said (Infinity: no limit)
+      leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
       onSteam: (title, gameId) => {
@@ -831,6 +932,7 @@ export class SyncService {
       let capped = false;
       let steamEchoes = []; let retired = 0;
       if (!items) {
+        if (account.platform === 'xbox' && !account.state?.guesses_checked) askGuessedAgain(db, account);
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
         if (this.closed) throw stopped();
         items = res.items;
@@ -1099,7 +1201,7 @@ export class SyncService {
     const read = u.achievements !== undefined && u.done !== false && !u.partial;
     // a full list (not only its last pages) drops what an import listed that the platform does not
     if (Array.isArray(u.achievements)) storeAchievements(db, u.entryId, u.achievements, { complete: read && u.whole !== false });
-    if (u.total !== undefined && (read || u.total != null)) db.prepare('UPDATE entries SET ach_total = ? WHERE id = ?').run(u.total ?? null, u.entryId);
+    if (u.total !== undefined && (read || u.total != null)) db.prepare('UPDATE entries SET ach_total = ? WHERE id = ?').run(amount(u.total), u.entryId);
     if (u.resume && !read) return false;
     const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + 1;
     if (read || giveUp || tries >= 3) {
@@ -1298,7 +1400,8 @@ export class SyncService {
         // as one sitting instead of a second session beside a hole of five minutes - unless another
         // game was played in between, or the title has no counter (its span is its session already).
         const back = rejoin ? db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1').get(account.id, String(p.extId)) : null;
-        if (back && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
+        if (back && back.ended_at > (account.state?.presence_resumed_at ?? -Infinity)
+          && back.session_id !== 0 && !lapsed.has(back.id) && now - back.ended_at <= rejoin && !account.state?.unmetered?.[back.ext_id]
           && !db.prepare('SELECT 1 FROM presence WHERE account_id = ? AND ext_id != ? AND COALESCE(ended_at, last_seen_at) > ? LIMIT 1').get(account.id, back.ext_id, back.ended_at)) {
           db.prepare('UPDATE presence SET ended_at = NULL, last_seen_at = ? WHERE id = ?').run(now, back.id);
           this.plog.info(`${account.platform}/${account.name} is back in ${p.title || p.extId}: the same session goes on`);
@@ -1390,7 +1493,7 @@ export class SyncService {
           if (this.steamEcho(account, { ext_id: f.extId, title: entry.title, device, started_at: start, ended_at: f.at })) continue;
           const r = db.prepare(`INSERT INTO sessions(entry_id, sync_id, source, kind, minutes, window_start, window_end, started_at, ended_at, confidence, device, note, created_at)
             VALUES (?, NULL, 'sync', 'play', ?, ?, ?, ?, ?, 'pinned', NULL, ?, ?)`)
-            .run(entry.id, minutes, start, f.at, start, f.at, 'Length estimated: the platform reports no playtime for this title and live presence missed this session', now);
+            .run(entry.id, minutes, start, f.at, start, f.at, GUESS_NOTE, now);
           db.prepare('UPDATE entries SET playtime_min = playtime_min + ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?) WHERE id = ?').run(minutes, f.at, entry.id);
           if (r.lastInsertRowid) estimated++;
         }
@@ -1639,9 +1742,18 @@ export class SyncService {
    * Run every sync that is due now and wait for them (and any already running) to finish. For a
    * host that is not always on (the iOS app's background refresh, a return to the foreground):
    * the 30-second scheduler only runs while the process does. Presence is polled too unless paused.
+   * `seconds` is how long the host can wait: in the background a sync stops reading in time to
+   * save, and the rest is read by the next one.
+   * @param {{ seconds?: number }} [opts]
    */
-  async syncDue() {
+  async syncDue({ seconds } = {}) {
     if (!this.tickOnce || this.stopping) return { ran: 0 };
+    const ends = Number.isFinite(seconds) ? Date.now() + Math.max(0, seconds) * 1000 : null;
+    this.refreshEnds = ends;
+    try { return await this.runDue(); } finally { if (this.refreshEnds === ends) this.refreshEnds = null; }
+  }
+
+  async runDue() {
     // A presence poll can outlast a library read. Keep those promises even
     // when they leave running before the tick ends. Reused jobs count once.
     const pending = new Set(this.running.values());

@@ -1,6 +1,7 @@
+import { checkSelectedCopy } from '../../services/copy-review.js';
 // Weekly summary, same play, playthroughs, still playing, which days, and history inference.
 import { samePlayReview } from '../../services/platforms.js';
-import { prepareSession } from './sessions.js';
+import { prepareSession, loggedAlready } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
 import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
@@ -26,7 +27,7 @@ import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
-  const { clamp, db, settings, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
+  const { clamp, db, settings, dry, gameTitle, entryLabel, fix, FIX_Q, FIX_RET, getGame } = ctx;
 
   // ---------- weekly summary ----------
   r.get('/api/v1/summary/week', (c) => {
@@ -56,7 +57,7 @@ export function register(r, app, ctx) {
   // ---------- history inference ----------
   const HISTORY_DOC = {
     summary: 'Adjust how pre-tracking history is dated: manual first/last played window, or mode=undated to keep it out of charts',
-    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes and expected_platform), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
+    body: '{ memory_year?: number|null (on a remembered play, send separately with expected_year, expected_game, expected_entry, expected_minutes, expected_platform and expected_copy from the displayed play), first_played_at?, last_played_at?, stretches?: [{ first_played_at, last_played_at, minutes? }] (played in 2-12 separate stretches, each spread evenly; one may leave out minutes to take the rest), coarse?: boolean (the window was answered as a period - "mostly 2018" - and is spread evenly over it), mode?: "auto"|"undated", reset?: boolean, '
       + 'confirm?: boolean (keep the current estimate), acknowledge?: boolean (keep your dates although evidence disagrees: it is no longer pointed out), '
       + 'minutes?: number (games added by hand only: the minutes played before the game was added) }',
   };
@@ -209,14 +210,45 @@ export function register(r, app, ctx) {
     const games = [...new Set([gid, ...ps.map(p => p.onGame ?? gid)])];
     const label = games.length > 1 ? `Added ${fmtMins(minutes)} across ${games.length} games`
       : `Added ${fmtMins(minutes)} of ${gameTitle(gid)} in ${count} ${ps.length ? 'plays' : count === 1 ? 'session' : 'sessions'}`;
-    return fix(c, {kind:ps.length ? 'playthrough' : 'log_session', label, scope:{games}}, () => {
+    const already = dry(c) ? loggedAlready(db, rows) : [];
+    const out = fix(c, {kind:ps.length ? 'playthrough' : 'log_session', label, scope:{games}}, () => {
       const playthrough_ids = ps.map((p,i) => insertPlaythrough(db, p.onGame ?? gid, p, {now:now+i, settings:settings.all(), statuses:STATUSES}));
       const session_ids = rows.map(row => row.save());
       return {game_id:gid, session_ids, playthrough_ids};
     });
+    return already.length ? {...out, already} : out;
   }, {query:FIX_Q, summary:'Save one Add play sentence and undo it in one step',
     body:'{ expected_game?, sessions: [manual sessions for this game], plays?: [playthroughs] } (up to 40 combined)',
-    returns:`{ game_id, session_ids, playthrough_ids }.${FIX_RET}`});
+    returns:`{ game_id, session_ids, playthrough_ids }. A preview lists the sessions you logged by hand at the same time: already.${FIX_RET}`});
+
+  // A game that is not in the library yet, with the play that names it. One write: the game never
+  // stays behind on its own, and one Undo takes back both.
+  r.post('/api/v1/add-play', (c) => {
+    const title = typeof c.body?.title === 'string' ? c.body.title.trim() : '';
+    if (!title) throw new HttpError(400, 'title is required');
+    tooLong(title);
+    const { sessions = [], plays = [] } = c.body;
+    if (!Array.isArray(sessions) || !Array.isArray(plays) || !(sessions.length + plays.length) || sessions.length + plays.length > 40)
+      throw new HttpError(400, 'Add at least one play and up to 40 in total.');
+    const dest = manualDestination(db, title, null, null, {review:true});
+    if (dest.matches) throw Object.assign(new HttpError(409, `${gameTitle(dest.matches[0])} is already in your library. Search for it to add this play.`), {body:{code:'game_exists', matches:dest.matches}});
+    const now = Date.now();
+    let minutes = 0;
+    return fix(c, {kind:'add_game', label:() => `Added ${cleanTitle(title)}${minutes ? ` and ${fmtMins(minutes)} of play` : ' and a play'}`, scope:{games:[]}, extraGames:(res) => [res.game_id]}, () => tx(db, () => {
+      const gid = manualGame(db, dest, null, now);
+      const ps = readPlays(gid, {...c.body, plays}, now);
+      const rows = sessions.map((s) => {
+        if (!s || typeof s !== 'object' || Array.isArray(s)) throw new HttpError(400, 'Each session must be an object.');
+        return prepareSession(ctx, {...s, game_id:gid, expected_game:undefined}, now);
+      });
+      minutes = [...ps, ...rows].reduce((sum, p) => sum + (p.minutes || 0), 0);
+      const playthrough_ids = ps.map((p,i) => insertPlaythrough(db, gid, p, {now:now+i, settings:settings.all(), statuses:STATUSES}));
+      const session_ids = rows.map(row => row.save());
+      return {game_id:gid, title:gameTitle(gid), session_ids, playthrough_ids};
+    }));
+  }, {query:FIX_Q, summary:'Add a game that is not in the library yet together with its first play, undone in one step. 409 game_exists (with matches: game ids) when it is already there',
+    body:'{ title, sessions?: [manual sessions, without game_id], plays?: [playthroughs] } (1 to 40 combined)',
+    returns:`{ game_id, title, session_ids, playthrough_ids }.${FIX_RET}`});
 
   r.post('/api/v1/games/:id/playthroughs', (c) => {
     const gid = routeId(c.params.id);
@@ -338,6 +370,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     const b = c.body || {};
     if (!('memory_year' in b)) checkSelectedGame(db, e.game_id, b.expected_game);
+    checkSelectedCopy(e, b.expected_copy);
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
@@ -525,7 +558,7 @@ export function register(r, app, ctx) {
             AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''} ORDER BY e.baseline_min DESC`).all(...args)
         .map((r) => ({ r, ctx: historyContext(db, r.id) })).filter((x) => x.ctx?.conflicts.length)
         .map(({ r, ctx }) => ({
-          entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
+          entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: ctx.account_name, minutes: ctx.minutes,
           manual: ctx.manual, window: ctx.window, conflicts: ctx.conflicts, marks: ctx.marks, unlocks: { before_tracking: ctx.unlocks.before_tracking, by_month: ctx.unlocks.by_month },
         }));
       return {
@@ -536,7 +569,7 @@ export function register(r, app, ctx) {
           const h = JSON.parse(r.hist || '{}');
           const ctx = historyContext(db, r.id);
           return {
-            entry_id: r.id, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
+            entry_id: r.id, copy_version: ctx.copy_version, game_id: r.game_id, title: r.title, cover_url: r.cover_url, platform: r.platform, account_name: r.account_name,
             minutes: r.baseline_min, uncertain_minutes: Math.round(r.unc), confidence: h.inference?.confidence || null, window: h.inference?.window || null,
             undated: h.inference?.undated || 0, reasons: h.inference?.reasons || [],
             evidence: { first_played_at: h.first_played_at || null, last_played_at: h.last_played_at || null, date_added: h.date_added || null, release_at: h.release_at || null, tracking_start: h.tracking_start || null },

@@ -113,11 +113,13 @@ export function handle({ method = 'GET', url, headers = {}, body = null }) {
 
 /**
  * Run the syncs that are due and wait for them: background refresh (about 30 seconds) and the
- * return to the foreground. Resolves with how many ran.
+ * return to the foreground. Resolves with how many ran. `seconds`: how long the app can wait, so a
+ * background refresh saves what it has read before iOS stops it.
+ * @param {{ seconds?: number }} [opts]
  */
-export async function syncDue() {
+export async function syncDue(opts) {
   if (!instance || readOnly) return { ran: 0 };
-  return instance.app.sync.syncDue();
+  return instance.app.sync.syncDue(opts || {});
 }
 
 /** The app went to the background (no live presence polls: iOS stops them anyway) or came back. */

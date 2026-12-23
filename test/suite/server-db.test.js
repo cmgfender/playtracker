@@ -1599,6 +1599,8 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
 
   test('a follow-up report for a 5,000-game account is quick and records exactly the new play', async () => {
     const accId = accIds[3]; // the custom account
+    // The scale fixture starts with all accounts paused. Reject the late push
+    // before timing a genuine report on the resumed account.
     const mine = [...exp.byGame.entries()].filter(([, g]) => g.account === accId);
     assert.equal(mine.length, GAMES / 4);
     const bumped = new Set(mine.slice(0, 100).map(([id]) => id));
@@ -1607,6 +1609,10 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
       ? { id: g.ext, title: g.title, playtime_minutes: g.entry + 10, last_played_at: new Date(NOW - (k++) * 15 * MIN).toISOString() } // one after another, never overlapping
       : { id: g.ext, title: g.title, playtime_minutes: g.entry }));
     const life0 = ok(await app.api('/api/v1/stats/lifetime'), 'life');
+    const paused = await app.api(`/api/v1/accounts/${accId}/report`, { method: 'POST', body: { games } });
+    assert.equal(paused.status, 409);
+    assert.equal(ok(await app.api('/api/v1/stats/lifetime'), 'paused lifetime').total_minutes, life0.total_minutes);
+    ok(await app.api(`/api/v1/accounts/${accId}`, { method: 'PATCH', body: { enabled: true } }), 'resume custom account');
     const r = await timed(`/api/v1/accounts/${accId}/report`, { method: 'POST', body: { games } });
     const res = fast(r, 'follow-up report');
     assert.equal(res.initial, false);
