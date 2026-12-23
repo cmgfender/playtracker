@@ -7,7 +7,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
-import { Igdb, pickMatch, tagsOf, fits } from '../src/services/igdb.js';
+import { Igdb, pickMatch, tagsOf, fits, xboxCopy, offMachine, ruledOut, knownTitle } from '../src/services/igdb.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { mergeGames } from '../src/services/library.js';
 
@@ -213,7 +213,7 @@ describe('IGDB metadata', () => {
     assert.deepEqual({ ...meta(ids.home) }, { igdb_id: null, matched_by: 'none' });
     assert.equal(fake.calls.external_games, 1);
     assert.equal(fake.calls.search, 3, 'one title search per request');
-    assert.equal(fake.calls.deep, 1, 'and a second, among main games, for the one title with no match');
+    assert.equal(fake.calls.deep, 2, 'and a second, among main games, for the title with no match and the one matched by another name');
     assert.equal(fake.calls.multiquery, 0);
     assert.ok(igdb.state.samples.some((x) => x.title === 'Wolfenstein 2' && x.matched === 'Wolfenstein II: The New Colossus'), 'samples for the diagnostics');
 
@@ -239,7 +239,7 @@ describe('IGDB metadata', () => {
     const c = await igdb.run();
     assert.equal(c.matched, 1);
     assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.wolf).igdb_id, 25076);
-    assert.equal(app.settings.get('igdb_match_v'), 7);
+    assert.equal(app.settings.get('igdb_match_v'), 8);
     assert.equal(app.db.prepare("SELECT matched_by FROM game_meta WHERE game_id = ?").get(ids.home).matched_by, 'none', 'nothing to find there');
   });
 
@@ -765,7 +765,131 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
       assert.deepEqual(meta('viva'), { igdb_id: 18, matched_by: 'title' }, 'Trouble in Paradise');
       assert.deepEqual(meta('viva1'), { igdb_id: 17, matched_by: 'title' }, 'the first game stays the first game');
       assert.deepEqual(meta('los'), before, 'a short name read whole is left as it was');
-      assert.equal(app.settings.get('igdb_match_v'), 7);
+      assert.equal(app.settings.get('igdb_match_v'), 8);
+    });
+  });
+});
+
+describe('an Xbox copy says which of the games of a name it is', () => {
+  const on = (...names) => names.map((name) => ({ id: { 'Xbox 360': 12, Xbox: 11, 'Xbox One': 49, 'Xbox Series X|S': 169, 'PC (Microsoft Windows)': 6, 'PlayStation 2': 8 }[name], name }));
+  const PC = 'PC (Microsoft Windows)';
+  const rec = (id, name, year, platforms, more = {}) => ({ id, name, category: 0, first_release_date: Date.UTC(year, 5, 1) / 1000, platforms: on(...platforms), ...more });
+  const TWICE = [
+    rec(1, 'Destroy All Humans!', 2005, ['Xbox', 'PlayStation 2'], { total_rating_count: 900 }),
+    rec(2, 'Destroy All Humans!', 2020, ['Xbox One', PC]),
+    rec(3, 'Uno', 2016, ['Xbox One', PC], { total_rating_count: 900 }),
+    rec(4, 'Uno', 2006, ['Xbox 360']),
+    rec(5, 'Call of Duty', 2003, [PC], { total_rating_count: 900 }),
+    rec(6, 'Game', 2026, [PC]),
+    rec(7, 'Brothers', 2022, [PC]),
+    rec(8, 'Brothers: A Tale of Two Sons', 2013, ['Xbox 360', 'Xbox One', PC]),
+    rec(9, 'Phoenix Point', 2019, [PC]),
+    rec(10, 'Valheim', 2026, [PC, 'Xbox One']),
+    rec(11, 'FIFA 16', 2015, ['Xbox 360']), rec(12, 'FIFA 16', 2015, ['Xbox One', PC]),
+    rec(13, 'Arkham Knight - Special Edition Steelbook', 2015, ['Xbox One'], { alternative_names: [{ id: 1, name: 'Arkham Knight' }] }),
+    rec(14, 'Arkham Knight', 2015, ['Xbox One', PC], { total_rating_count: 900 }),
+    rec(15756, 'Geometry Wars: Retro Evolved', 2005, ['Xbox 360', PC]),
+    rec(16, 'Pac-Man Championship Edition', 2007, ['Xbox 360']),
+  ];
+
+  test('the machines a copy runs on, and when it was last played', () => {
+    const c = (id) => TWICE.find((x) => x.id === id);
+    const one = xboxCopy({ devices: ['XboxOne', 'XboxSeries'], platforms: ['xbox'] });
+    const old = xboxCopy({ devices: ['Xbox360'], platforms: ['xbox'] });
+    assert.deepEqual([offMachine(c(1), one), offMachine(c(2), one), offMachine(c(1), old)], [true, false, false], 'an original Xbox game plays on a 360');
+    assert.deepEqual([ruledOut(c(5), xboxCopy({ devices: ['PC', 'XboxOne'], platforms: ['xbox', 'steam'] })), ruledOut(c(9), xboxCopy({ devices: ['PC', 'XboxOne'], platforms: ['xbox'] }))], [true, false], 'a game of 2003 is ruled out; one IGDB only knows on PC is not');
+    assert.equal(ruledOut(c(7), old), true);
+    assert.equal(ruledOut(c(7), xboxCopy({ devices: ['Xbox360'], platforms: ['xbox', 'steam'] })), false, 'the other copy can be the PC game');
+    assert.equal(ruledOut(c(6), xboxCopy({ platforms: ['xbox'], playedBy: Date.UTC(2014, 5, 8) })), true, 'out twelve years after it was last played');
+    assert.equal(ruledOut(c(10), xboxCopy({ devices: ['XboxOne'], platforms: ['xbox'], playedBy: Date.UTC(2023, 2, 15) })), false, 'a preview is played years before the game is out');
+    // nothing known on either side decides nothing
+    assert.deepEqual([offMachine(c(1), xboxCopy()), offMachine({ platforms: [] }, one), offMachine(c(1), null), ruledOut(c(5), null)], [false, false, false, false]);
+    // a stored match: its platforms by name, its date in milliseconds
+    assert.equal(ruledOut({ platforms: ['Mac', PC], release_date: Date.UTC(2003, 9, 29) }, one), true);
+    assert.equal(offMachine({ platforms: ['Xbox Series X|S'] }, one), false);
+  });
+
+  test('a store title no rule reads is known by itself, on that store alone', () => {
+    assert.equal(knownTitle('Geometry Wars Evolved', ['xbox']), 15756);
+    assert.equal(knownTitle('Geometry Wars Evolved', ['xbox', 'steam']), null);
+    assert.equal(knownTitle('Geometry Wars Evolved', ['manual']), null);
+    assert.equal(knownTitle('Geometry Wars: Retro Evolved 2', ['xbox']), null);
+    assert.equal(knownTitle('Moss VR', ['psn']), 37095);
+    assert.equal(knownTitle('constructor', ['constructor']), null);
+  });
+
+  test('a colon run into the next word is set apart in the search', () => {
+    assert.equal(searchFor('NieR:Automata BECOME AS GODS Edition'), 'NieR: Automata BECOME AS GODS Edition');
+    assert.equal(searchFor('Resident Evil Re:Verse'), 'Resident Evil Re:Verse');
+  });
+
+  describe('in a library', () => {
+    let fake; let app; let close; let igdb; const ids = {};
+    before(async () => {
+      fake = fakeIgdb(TWICE);
+      await new Promise((r) => fake.server.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${fake.server.address().port}`;
+      ({ app, close } = createApp({ dbFile: ':memory:', password: '', scheduler: false, log: quiet }));
+      app.settings.set({ igdb_client_id: 'cid', igdb_client_secret: 'shh' });
+      igdb = new Igdb({ db: app.db, settings: app.settings, log: quiet, api: `${base}/v4`, tokenUrl: `${base}/oauth2/token`, spacing: 0 });
+      const add = (key, title, devices, { played = null, ext = key } = {}) => {
+        ids[key] = Number(app.db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+        app.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, last_played_at, meta) VALUES (NULL, ?, 'xbox', ?, ?, 0, 0, ?, ?)").run(ids[key], ext, title, played, JSON.stringify(devices ? { devices } : {}));
+      };
+      add('humans', 'Destroy All Humans!', ['XboxOne', 'XboxSeries']);
+      add('uno', 'UNO', null, { ext: 'import:trueachievements 360:uno' });
+      add('cod', 'Call of Duty', ['PC', 'XboxOne', 'XboxSeries']);
+      add('game', 'Game', null, { played: Date.UTC(2014, 5, 8) });
+      add('brothers', 'Brothers', ['Xbox360']);
+      add('phoenix', 'Phoenix Point', ['PC', 'XboxOne']);
+      add('fifa', 'EA SPORTS FIFA 16', ['XboxOne']);
+      add('knight', 'Arkham Knight', ['XboxOne']);
+      add('wars', 'Geometry Wars Evolved', ['Xbox360']);
+    });
+    after(() => { close(); fake.server.close(); });
+    const matched = () => Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(id)?.igdb_id ?? null]));
+    const RIGHT = { humans: 2, uno: 4, cod: null, game: null, brothers: 8, phoenix: 9, fifa: 12, knight: 14, wars: 15756 };
+
+    test('each is matched to the game that came out on its machine, or to none', async () => {
+      await igdb.run();
+      assert.deepEqual(matched(), RIGHT);
+      // read again when due: they stay
+      app.db.prepare('UPDATE game_meta SET fetched_at = 0 WHERE igdb_id IS NOT NULL').run();
+      assert.equal((await igdb.run()).dropped ?? 0, 0);
+      assert.deepEqual(matched(), RIGHT);
+    });
+
+    test('what an older version matched wrongly is looked up again once; a match by hand is left', async () => {
+      const wrong = { humans: 1, uno: 3, cod: 5, game: 6, brothers: 7, knight: 13 };
+      const put = app.db.prepare("INSERT OR REPLACE INTO game_meta(game_id, igdb_id, matched_by, locked, name, release_date, cover_image, art_image, fetched_at) VALUES (?, ?, ?, ?, ?, ?, 'old', '', ?)");
+      for (const [key, id] of Object.entries(wrong)) {
+        const c = TWICE.find((x) => x.id === id);
+        put.run(ids[key], id, 'title', 0, c.name, c.first_release_date * 1000, Date.now());
+        app.db.prepare('DELETE FROM game_tags WHERE game_id = ?').run(ids[key]);
+        for (const p of c.platforms) app.db.prepare("INSERT INTO game_tags(game_id, kind, name) VALUES (?, 'platform', ?)").run(ids[key], p.name);
+      }
+      app.db.prepare("UPDATE games SET cover_url = 'https://images.igdb.com/igdb/image/upload/t_cover_big/old.jpg' WHERE id = ?").run(ids.game);
+      app.db.prepare("UPDATE games SET cover_url = 'https://example.com/mine.jpg' WHERE id = ?").run(ids.cod);
+      app.db.prepare("UPDATE game_meta SET matched_by = 'manual', locked = 1 WHERE game_id = ?").run(ids.uno);
+      app.settings.set({ igdb_match_v: 7 });
+      await igdb.run();
+      assert.deepEqual(matched(), { ...RIGHT, uno: 3 });
+      const cover = (key) => app.db.prepare('SELECT cover_url FROM games WHERE id = ?').get(ids[key]).cover_url;
+      assert.equal(cover('game'), null, 'the wrong game\'s cover goes with it');
+      assert.equal(cover('cod'), 'https://example.com/mine.jpg', 'a cover of your own stays');
+      assert.equal(app.settings.get('igdb_match_v'), 8);
+      assert.equal((await igdb.run()).looked, 0, 'once');
+    });
+
+    test('a name the search knows nothing of is asked for as it is', async () => {
+      const asked = [];
+      const real = igdb.query;
+      igdb.query = async (endpoint, body) => { asked.push(body); return /where name ~ "BELOW"/.test(body) ? [rec(40, 'Below', 2018, ['Xbox One', PC])] : []; };
+      try {
+        const g = { title: 'BELOW', platforms: ['xbox'], copy: xboxCopy({ devices: ['XboxOne'], platforms: ['xbox'] }) };
+        assert.equal((await igdb.matchDeeper(g)).match?.id, 40);
+        assert.equal(asked.length, 2);
+      } finally { igdb.query = real; }
     });
   });
 });
