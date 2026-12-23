@@ -1066,14 +1066,16 @@ describe('API usage accounting and failures', () => {
     const before = fake.calls.length;
     let res = await syncAt(h, id, T0 + DAY);
     assert.equal(res.api_calls, 1, 'a follow-up sync is one GetOwnedGames call');
-    assert.equal(fake.calls.length - before, 1);
+    await realSleep(20); // (the wishlist is read after a sync, twice a day at most)
+    assert.deepEqual(fake.calls.slice(before).map((c) => c.ep), ['owned', 'wishlist']);
     res = await syncAt(h, id, T0 + 8 * DAY);
+    await realSleep(20);
     assert.equal(res.api_calls, 2, 'the profile is refreshed after a week');
-    assert.deepEqual(fake.calls.slice(-2).map((c) => c.ep), ['summaries', 'owned']);
+    assert.deepEqual(fake.calls.slice(-3).map((c) => c.ep), ['summaries', 'owned', 'wishlist']);
     a = await h.account(id);
-    assert.equal(a.api_usage_hour.calls, 2);
+    assert.equal(a.api_usage_hour.calls, 3);
     const sys = expect200(await api.get('/system'));
-    assert.equal(sys.accounts[0].api_usage_24h.calls, 2);
+    assert.equal(sys.accounts[0].api_usage_24h.calls, 3);
     const syncs = expect200(await api.get(`/syncs?account_id=${id}`));
     assert.deepEqual(syncs.map((s) => s.details.api.calls), [2, 1, 3]);
   }));

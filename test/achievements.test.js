@@ -329,6 +329,7 @@ async function platforms(url, opts = {}) {
       const list = s.rarity.get(q.gameid);
       return list ? jsonRes({ achievementpercentages: { achievements: list } }) : jsonRes({ error: 'no stats' }, 403);
     }
+    if (p.includes('IWishlistService/GetWishlist')) return jsonRes({ response: {} });
     if (p.includes('IStoreBrowseService/GetItems')) return jsonRes({ response: { store_items: [] } });
   }
   if (u.host === 'store.steampowered.com') return jsonRes({ [q.appids]: { success: false } });

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { calendarFeed } from './services/calendar.js';
+import { calendarFeed, releasesFeed } from './services/calendar.js';
 import { serverReleases } from './services/server-releases.js';
 import { foldDuplicateAccounts } from './services/accountmerge.js';
 import fs from 'node:fs';
@@ -476,9 +476,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   function calendar(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
     const token = /^\/calendar\/([\w-]{32})\.ics$/.exec(pathname)?.[1];
-    if (!token || !auth.calendarLink(token)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const shows = token && auth.calendarLink(token);
+    if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(calendarFeed(db));
+    return res.end(shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db));
   }
 
   function corsHeaders() {

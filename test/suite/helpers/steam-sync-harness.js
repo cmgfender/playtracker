@@ -67,6 +67,7 @@ function endpointOf(u) {
     if (p.startsWith('/IPlayerService/GetOwnedGames/')) return 'owned';
     if (p.startsWith('/ISteamUserStats/GetPlayerAchievements/')) return 'achievements';
     if (p.startsWith('/IStoreBrowseService/GetItems/')) return 'items';
+    if (p.startsWith('/IWishlistService/GetWishlist/')) return 'wishlist';
   }
   if (u.host === 'store.steampowered.com' && p === '/api/appdetails') return 'appdetails';
   return 'unknown';
@@ -166,6 +167,7 @@ export class FakeSteam {
         if (d?.status) return json(d.status, { error: 'injected' });
         return json(200, { [id]: d ? { success: true, data: d } : { success: false } });
       }
+      case 'wishlist': return json(200, { response: {} }); // (nothing on it)
       case 'items': {
         const input = JSON.parse(params.input_json || '{}');
         rec.appids = (input.ids || []).map((x) => x.appid);
