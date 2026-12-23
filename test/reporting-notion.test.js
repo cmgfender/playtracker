@@ -27,7 +27,11 @@ function workspace() {
     if (path === '/databases') { w.dbs.push({ id: 'db1', title: body.title[0].text.content }); w.columns = Object.fromEntries(Object.entries(body.initial_data_source.properties).map(([k, v]) => [k, { type: Object.keys(v)[0] }])); return say({ id: 'db1', data_sources: [{ id: 'ds1', name: 'x' }] }); }
     if (path === '/databases/db1') return say({ id: 'db1', data_sources: [{ id: 'ds1', name: 'x' }] });
     if (path === '/data_sources/ds1') return say({ properties: w.columns });
-    if (path === '/data_sources/ds1/query') { const ids = body.filter.or.map((f) => f.number.equals); return say({ results: [...w.rows].filter(([, r]) => ids.includes(r.properties['Vestigo ID'].number)).map(([id, r]) => ({ id, properties: r.properties })) }); }
+    if (path === '/data_sources/ds1/query') {
+      const said = (l) => l?.[0]?.text.content;
+      const hit = (r) => body.filter.or.some((f) => (f.title ? said(r.properties[f.property]?.title) === f.title.equals : said(r.properties[f.property]?.rich_text) === f.rich_text.equals));
+      return say({ results: [...w.rows].filter(([, r]) => hit(r)).map(([id, r]) => ({ id, properties: r.properties })) });
+    }
     if (w.down && w.rows.size) return say({}, 503);
     for (const k of Object.keys(body.properties)) assert.ok(w.columns[k], `no column ${k}`);
     if (w.refuse && JSON.stringify(body).includes(w.refuse)) return say({ code: 'validation_error' }, 400);
@@ -46,7 +50,7 @@ test('the database is made once, a row per game, and changes go to the same row'
   add('Wished', { status: 'wishlist', minutes: 0 });
   connect(r); w.slow = 2;
   assert.equal((await r.send('notion')).sent, 2);
-  const row = [...w.rows.values()].find((x) => x.properties['Vestigo ID'].number === a).properties;
+  const row = [...w.rows.values()].find((x) => x.properties['Vestigo ID'].rich_text[0].text.content.split('-')[1] === String(a)).properties;
   assert.deepEqual([row.Status.select.name, row.Hours.number, row.Rating.number, row.Started.date.start, row.Finished.date, row.Genres.multi_select, row.Released.number],
     ['Playing', 1.5, 9, '2025-04-01', null, [{ name: 'Hack slash' }], 2020]);
   // your own column, a renamed title, and one of ours thrown away
@@ -93,4 +97,18 @@ test('whatever Notion answers, no game is added twice and the next send puts it 
     r.fetch = good; await r.send('notion');
     assert.equal(w.dbs.length, 1, what); assert.deepEqual(w.titles(), ['Celeste', 'Hades'], what);
   });
+});
+
+test('a number used again and a second library never touch another game’s row, or change one back and forth', async () => {
+  const w = workspace(); const one = start(w); const two = start(w); connect(one.r); connect(two.r);
+  const send = (l) => l.r.send('notion', { all: true });
+  const hours = () => [...w.rows.values()].map((x) => `${x.properties.Name.title[0].text.content} ${x.properties.Hours.number}`).sort();
+  one.add('Hades', { minutes: 600 }); const c = one.add('Celeste', { minutes: 60 }); await send(one);
+  one.db.prepare('DELETE FROM entries WHERE game_id = ?').run(c); one.db.prepare('DELETE FROM games WHERE id = ?').run(c);
+  one.db.prepare('UPDATE games SET created_at = 99 WHERE id = ?').run(one.add('Doom', { minutes: 1200 })); await send(one);
+  two.add('Tetris', { minutes: 30 }); two.add('Hades', { minutes: 120 });
+  for (const l of [two, one, two]) await send(l);
+  assert.deepEqual(hours(), ['Celeste 1', 'Doom 20', 'Hades 10', 'Tetris 0.5']);
+  one.add('Celeste', { minutes: 90 }); await send(one); await send(one);
+  assert.deepEqual(hours(), ['Celeste 1.5', 'Doom 20', 'Hades 10', 'Tetris 0.5']);
 });

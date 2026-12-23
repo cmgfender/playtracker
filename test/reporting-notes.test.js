@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { library } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { obsidian, noteName, withProperties, property } from '../src/reporting/obsidian.js';
+import { gameNames } from '../src/reporting/library.js';
 import { damaged } from './reporting-library.mjs';
 
 /** A vault behind the Local REST API plugin: it answers what the plugin's source answers. */
@@ -30,7 +31,7 @@ function vault() {
       assert.equal(o.headers['Content-Type'], 'application/vnd.olrapi.jsonlogic+json');
       const q = JSON.parse(o.body); const out = [];
       for (const [path, text] of v.notes) {
-        const front = {}; for (const k of ['vestigo_id', 'vestigo_link']) { const p = property(text, k); if (p) front[k] = Number(p); }
+        const front = {}; for (const k of ['vestigo_id', 'vestigo_link']) { const p = property(text, k); if (p) front[k] = p; }
         const r = logic(q, { path, frontmatter: front }); if (r) out.push({ filename: path, result: r });
       }
       return Response.json(out);
@@ -64,7 +65,7 @@ test('a note per game, found again wherever it was moved, with your own text lef
   assert.deepEqual([...v.notes.keys()], ['Games/Hades - II - Early.md']);
   assert.equal(v.notes.get('Games/Hades - II - Early.md'), [
     '---', 'type: "game"', 'status: "playing"', 'platform: "Steam"', 'genre: ["Role-playing (RPG)"]', 'released: 2020', 'developer: ["Supergiant Games"]',
-    'started: 2025-04-01', 'last_played: 2025-05-20', 'rating: 9', 'hours: 1.5', `vestigo_id: ${a}`, '---', ''].join('\n'));
+    'started: 2025-04-01', 'last_played: 2025-05-20', 'rating: 9', 'hours: 1.5', `vestigo_id: "${gameNames({ db, settings }).of(a)}"`, '---', ''].join('\n'));
   // moved by hand and written in, with a list Obsidian laid out its own way and a property of yours
   v.notes.set('Archive/Playing/My Hades.md', v.notes.get('Games/Hades - II - Early.md').replace('genre: ["Role-playing (RPG)"]', 'genre:\n  - Role-playing (RPG)\nmood: great') + 'My notes\n---\nstatus: not a property\n');
   v.notes.delete('Games/Hades - II - Early.md');
@@ -91,7 +92,7 @@ test('a note you already had is used, and keeps your values', async () => {
   for (let i = 0; i < 2; i++) {
     const text = v.notes.get('Games/Beaten/Chrono Trigger.md');
     assert.match(text, /^status: beaten\r$/m); assert.match(text, /^rating: 10\r$/m); assert.match(text, /^started: 2025-01-02\r$/m);
-    assert.match(text, i ? /^hours: 30\r$/m : /^hours: 25\r$/m); assert.match(text, new RegExp(`^vestigo_link: ${a}\\r$`, 'm'));
+    assert.match(text, i ? /^hours: 30\r$/m : /^hours: 25\r$/m); assert.match(text, new RegExp(`^vestigo_link: "${gameNames({ db, settings }).of(a)}"\\r$`, 'm'));
     assert.ok(text.endsWith('---\r\nLoved it'));
     db.prepare('UPDATE entries SET playtime_min = 1800 WHERE game_id = ?').run(a); await r.send('obsidian');
   }
@@ -131,7 +132,7 @@ test('a note that could not be read whole is never written over', async () => {
     assert.equal(v.notes.get('Games/Hades.md'), mine, cut); assert.equal(v.puts, 0, cut); assert.equal(r.status('obsidian').pending, 1, cut);
   }
   v.cut = null; await r.send('obsidian');
-  assert.ok(v.notes.get('Games/Hades.md').endsWith(mine)); assert.equal(property(v.notes.get('Games/Hades.md'), 'vestigo_link'), String(id));
+  assert.ok(v.notes.get('Games/Hades.md').endsWith(mine)); assert.equal(property(v.notes.get('Games/Hades.md'), 'vestigo_link'), gameNames({ db, settings }).of(id));
   // (an empty note is just that)
   v.notes.set('Games/Celeste.md', ''); add('Celeste'); await r.send('obsidian');
   assert.match(v.notes.get('Games/Celeste.md'), /vestigo_link/);
@@ -139,7 +140,7 @@ test('a note that could not be read whole is never written over', async () => {
 
 test('whatever Obsidian answers, what you wrote stays and the next send puts it right', async () => {
   await damaged(async (spoil, what) => {
-    const { add, settings, db } = library(); const v = vault(); add('Hades'); const b = add('Celeste');
+    const { add, settings, db } = library(); const v = vault(); add('Hades'); const b = gameNames({ db, settings }).of(add('Celeste'));
     v.notes.set('Games/Hades.md', '---\nmood: great\n---\nMy own words\n'); v.notes.set('Moved/Celeste.md', `---\nvestigo_id: ${b}\n---\nMore words\n`);
     const r = new Reporting({ db, settings, fetch: spoil(v.fetch), targets: [obsidian] }); connect(r);
     await r.send('obsidian').catch((err) => assert.doesNotMatch(err.message, /Something went wrong/, what));
@@ -147,4 +148,21 @@ test('whatever Obsidian answers, what you wrote stays and the next send puts it 
     assert.match(v.notes.get('Games/Hades.md'), /mood: great[^]*hours: 1\.5[^]*My own words\n$/, what);
     assert.match(v.notes.get('Moved/Celeste.md'), /More words\n$/, what);
   });
+});
+
+test('a number used again and a second library never touch another game’s note, or change one back and forth', async () => {
+  const v = vault(); const one = library(); const two = library();
+  const send = async (l) => { const r = new Reporting({ ...l, fetch: v.fetch, targets: [obsidian] }); if (!r.status('obsidian').configured) connect(r); await r.send('obsidian', { all: true }); };
+  const hours = () => Object.fromEntries([...v.notes].map(([k, t]) => [k.slice(6, -3), property(t, 'hours')]).sort());
+  one.add('Hades', { minutes: 600 }); const c = one.add('Celeste', { minutes: 60 }); await send(one);
+  one.db.prepare('DELETE FROM entries WHERE game_id = ?').run(c); one.db.prepare('DELETE FROM games WHERE id = ?').run(c);
+  const doom = one.add('Doom', { minutes: 1200 }); assert.equal(doom, c); one.db.prepare('UPDATE games SET created_at = 99 WHERE id = ?').run(doom); await send(one);
+  assert.deepEqual(hours(), { Celeste: '1', Doom: '20', Hades: '10' });
+  // the phone's own library: its new games are added, and what the server keeps stays the server's
+  two.add('Tetris', { minutes: 30 }); two.add('Hades', { minutes: 120 });
+  const all = { Celeste: '1', Doom: '20', Hades: '10', Tetris: '0.5' };
+  for (const l of [two, one, two]) { await send(l); assert.deepEqual(hours(), all); }
+  // Celeste is added again: its old note is used
+  const again = one.add('Celeste', { minutes: 90 }); await send(one);
+  assert.deepEqual(hours(), { ...all, Celeste: '1.5' }); assert.equal(property(v.notes.get('Games/Celeste.md'), 'vestigo_id'), gameNames(one).of(again));
 });
