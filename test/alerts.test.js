@@ -214,6 +214,23 @@ describe('alerts', () => {
     assert.equal(w.sent.length, 2, 'the renewed one ends too');
   });
 
+  test('no sign-in alert once it has ended, over a week ahead, for an account that is off, or with nothing to renew', () => {
+    const w = world();
+    const set = (state, enabled = 1) => {
+      w.db.prepare('DELETE FROM accounts').run();
+      w.db.prepare("INSERT INTO accounts(platform, name, created_at, enabled, config, state) VALUES ('psn', 'My PSN', 0, ?, '{}', ?)").run(enabled, JSON.stringify(state));
+      return newsSince(w.db, NOW, NOW).filter((x) => x.type === 'sign_in').length;
+    };
+    const ends = (at) => ({ refresh_token: 'r', refresh_expires_at: at });
+    assert.equal(set(ends(NOW + 7 * DAY)), 1);
+    assert.equal(set(ends(NOW + 7 * DAY + MIN)), 0);
+    assert.equal(set(ends(NOW)), 0);
+    assert.equal(set(ends(NOW - DAY)), 0);
+    assert.equal(set(ends(NOW + DAY), 0), 0);
+    assert.equal(set({ refresh_expires_at: NOW + DAY }), 0);
+    assert.equal(set(ends('soon')), 0);
+  });
+
   test('a milestone reached on a known day is news; one an import dates years back is not', () => {
     const w = world();
     const add = (g, at, minutes) => w.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, window_start, window_end, created_at) VALUES (?, 'manual', 'play', ?, ?, ?, ?, ?, ?)").run(g.entry, minutes, at, at + minutes * MIN, at, at + minutes * MIN, at);
