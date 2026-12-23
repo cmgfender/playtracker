@@ -46,4 +46,15 @@ describe('the top card on a phone', UI, () => {
     const h = await open(`/game/${gameId}`, { viewport: { ...PHONE, width } });
     try { assert.deepEqual(await h.page.evaluate(() => [...document.querySelectorAll('.hero *')].filter((e) => !e.matches('.bg') && e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className)), []); } finally { await h.close(); }
   });
+  test('at the largest text size the words keep the card\'s margin', async () => {
+    const h = await open(`/game/${gameId}`);
+    try {
+      await h.page.addStyleTag({ content: 'html.in-app { font-size: 53px !important; }' });
+      await h.page.evaluate(() => dispatchEvent(new Event('resize')));
+      await h.page.waitForFunction(() => document.documentElement.classList.contains('big-type'));
+      await h.settle();
+      const b = await h.page.evaluate(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { cover: r('.hero .cover').left, name: r('.hero h1').left, right: r('.hero-id').right, card: r('.hero').right }; });
+      assert.ok(Math.abs(b.name - b.cover) < 2 && b.right <= b.card, JSON.stringify(b));
+    } finally { await h.close(); }
+  });
 });

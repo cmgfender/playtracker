@@ -2069,6 +2069,7 @@ html.big-type .main { overflow-x: clip; }
 html.big-type .lib-row1 { flex-wrap: wrap; }
 html.big-type .lib-row1 .search { flex: 1 1 100%; }
 html.big-type .hero > .in { display: flex; flex-direction: column; align-items: flex-start; }
+html.big-type .hero-id { align-self: flex-start; max-width: 100%; overflow-wrap: anywhere; }
 /* a heading or a count beside other things may shrink to the column, so a word too long for it breaks
    (Achievements, Duplicates, a studio's name) and "198h" or "92 of 167" goes to the next line */
 html.big-type :is(.page-h, .page-h > div, .row, .card-h, .ins-sh, .lg-h, .sg-why li, .sg-body, .sg-main, .sg-info, .fr-body) > * { min-width: 0; }
