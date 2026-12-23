@@ -4,6 +4,9 @@ import { sections as librarianSections, sectionNav } from './pages/librarian-hom
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
+import { DEVICE } from './device.js';
+import { nativeBars } from './nativebars.js';
+import { dragSheet, swipeRows } from './touch.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -399,6 +402,8 @@ export function sessionGuard() {
 }
 
 export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
+  // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
+  if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only. Subscribe to make changes.'), { status: 403 });
   let generation = sessionGeneration;
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
   const view = loadingView;
@@ -867,6 +872,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
+  if (window.vestigoApp) dragSheet(m, close, haptic);
   document.addEventListener('keydown', onKey);
   document.body.append(ov);
   $('#app').inert = true;
@@ -911,7 +917,13 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   return { el: m, close };
 }
 
-export function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?' } = {}) {
+export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?' } = {}) {
+  // the iPhone app asks with iOS's own alert; an older app, or one that can't show it, leaves it to the page
+  if (typeof window.vestigoApp?.ask === 'function') {
+    const text = new DOMParser().parseFromString(message, 'text/html').body.textContent.trim();
+    const answer = await window.vestigoApp.ask({ title, message: text, ok, danger }).catch(() => null);
+    if (typeof answer === 'boolean') return answer;
+  }
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
@@ -1011,7 +1023,7 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 
 export const navItems = () => NAV.filter((n) => !(n.server && state.runtime === 'ios')).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
-export function navigate(path, { replace = false, focus = true, root = false } = {}) {
+export function navigate(path, { replace = false, focus = true, root = false, back = false } = {}) {
   // n: how many pages deep from a tab (the iOS app's Back and swipe-back go only that far);
   // tab: which tab's pages these are, so the app's tabs each keep their own (see switchTab)
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
@@ -1020,8 +1032,10 @@ export function navigate(path, { replace = false, focus = true, root = false } =
   const next = { n, tab };
   if (!root && path.startsWith('/librarian/') && (replace ? history.state?.lrHome : current() === '/librarian')) next.lrHome = true;
   if (replace || root) history.replaceState(next, '', path); else history.pushState(next, '', path);
+  if (back) sliding('pop'); else if (replace || root) slide = null; else sliding('push');
+  const moves = !!slide;
   route({ focus });
-  window.scrollTo({ top: 0 });
+  if (!moves) window.scrollTo({ top: 0 }); // (a page that slides in starts at its top itself: the one it covers stays where it was)
 }
 
 // ---------- the iOS app's tabs: each keeps its own pages and scroll, as a native tab bar does ----------
@@ -1066,6 +1080,7 @@ async function switchTab(href) {
     return;
   }
   keepPlace();
+  slide = null;
   const stack = (tabStacks[href] || []).filter(Boolean);
   if (!stack.length) { navigate(href, { root: true }); return; }
   stack.forEach(({ p, y, rows, set, lrHome }, n) => {
@@ -1282,7 +1297,7 @@ const offlineState = () => {
   const unreachable = !server && navigator.onLine;
   waitForServer();
   return `<div class="empty" data-offline-state><div class="em-ic">${icon('offline')}</div><h2>${server ? 'Can’t reach your server' : unreachable ? `Can’t reach your ${BRAND.name} server` : 'You’re offline'}</h2>
-  <p style="max-width:440px;margin:0 auto 16px">${server ? 'This page hasn’t been opened on this iPhone yet, so there’s no copy of it. Pages you opened before keep showing their last data.'
+  <p style="max-width:440px;margin:0 auto 16px">${server ? `This page hasn’t been opened on this ${DEVICE} yet, so there’s no copy of it. Pages you opened before keep showing their last data.`
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
       : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>
@@ -1344,6 +1359,8 @@ function appChrome(name) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
+  // (for the app's own bars: which tab's pages these are, and how deep)
+  if (window.vestigoApp) $('#app .topbar')?.setAttribute('data-at', `${history.state?.tab || ''} ${history.state?.n || 0}`);
   // A Settings pane pushes a step without rerendering the whole page.
   const back = window.vestigoApp && $('#app .top-back');
   if (back && !back.hidden) {
@@ -1370,16 +1387,62 @@ function watchTitle(bar, title, pushed) {
     { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
+let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
   haptic('light');
-  if ((history.state?.n || 0) > 0) history.back();
-  else navigate(PARENT[state.view] || '/more', { root: true });
+  if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
+}
+
+// ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
+// (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
+let slide = null; // { way: 'push' | 'pop', y }: the next page's move, used once
+const sliding = (way, y = 0) => {
+  slide = window.vestigoApp && typeof document.startViewTransition === 'function'
+    && matchMedia('(prefers-reduced-motion: no-preference)').matches ? { way, y } : null;
+};
+/**
+ * Begin the move waiting in `slide`: the page as it stands is pictured before the next one takes its
+ * ids (a leaving page loses its styles with them), and the screen holds until `swapPage` has the new one.
+ */
+async function startMove() {
+  const move = { ...slide, done: false, release: () => {} }; slide = null;
+  const root = document.documentElement;
+  root.dataset.slide = move.way;
+  const swapped = new Promise((resolve) => { move.release = resolve; });
+  await new Promise((pictured) => {
+    const t = document.startViewTransition(() => { pictured(); return swapped; });
+    lastMove = t;
+    t.ready.catch(() => { /* skipped: the page is in place without the move */ });
+    t.finished.catch(() => {}).finally(() => { if (lastMove === t) delete root.dataset.slide; });
+  });
+  setTimeout(move.release, 1000); // whatever happens to the page, the screen comes back
+  return move;
+}
+let lastMove = null;
+/** Put the new page in place, at the scroll it opens at when it slides in. */
+function swapPage(view, move) {
+  showView(view);
+  if (!move || move.done) return;
+  move.done = true;
+  window.scrollTo({ top: move.y });
+  coversReady(view).then(move.release);
+}
+/** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
+function coversReady(view) {
+  const seen = [...view.querySelectorAll('img[data-fade]')].filter((img) => {
+    const r = img.getBoundingClientRect();
+    return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+  });
+  const ready = seen.map((img) => { img.loading = 'eager'; return img.decode().then(() => img.classList.add('ok'), () => { /* its placeholder stays */ }); });
+  return Promise.race([Promise.all(ready), new Promise((done) => { setTimeout(done, 150); })]);
 }
 
 let renderSeq = 0;
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
-  if (state.needLogin) return render();
+  if (state.needLogin) { slide = null; return render(); }
+  const move = slide ? await startMove() : null;
+  if (state.needLogin) { move?.release(); return render(); } // (signed out while the move began)
   document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
@@ -1421,7 +1484,7 @@ export async function route({ focus = false } = {}) {
     const timer = setTimeout(() => {
       if (stale()) return;
       if (!view.firstElementChild) view.innerHTML = skeleton(name);
-      showView(view);
+      swapPage(view, move);
     }, 150);
     const load = loadingView = { live: false, saved: false };
     try {
@@ -1448,7 +1511,7 @@ export async function route({ focus = false } = {}) {
     }
     clearTimeout(timer);
     if (stale()) return;
-    showView(view);
+    swapPage(view, move);
     view.removeAttribute('aria-busy');
     afterRender(view);
     appChrome(name);
@@ -1459,7 +1522,7 @@ export async function route({ focus = false } = {}) {
   state.view = null;
   setTitle('Not found');
   view.innerHTML = notFoundState('There’s no page at this address.');
-  showView(view);
+  swapPage(view, move);
   view.removeAttribute('aria-busy');
   if (focus) focusPage(view);
 }
@@ -2068,12 +2131,28 @@ document.addEventListener('click', (e) => {
 // Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).
 // A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
 window.addEventListener('popstate', async () => {
+  const tapped = backTapped; backTapped = false;
   if (state.onPop?.()) return;
+  if (tapped) sliding('pop', history.state?.y || 0); else slide = null;
   await returnToPage(history.state?.y);
 });
 if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+// iOS draws the bars itself, from what the page's own say (nativebars.js)
+if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
+// Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
+if (typeof window.vestigoApp?.gameMenu === 'function') {
+  document.documentElement.classList.add('game-menus');
+  window.vestigoApp.gameMenu(async (input) => (await import('./pages/gamemenu.js')).gameMenu(input));
+}
+if (window.vestigoApp) swipeRows(haptic);
+// iOS's own pull to refresh, where the app has it: it spins until the check has begun
+const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
+if (nativePull) {
+  document.documentElement.classList.add('native-refresh');
+  window.vestigoApp.pullToRefresh(async () => { if (!state.needLogin && $('#app .shell') && !$('.overlay:not(.closing)')) await syncAll(); });
+}
 // Pull to refresh in the iOS app: pull a tab's page down past its top (the web view's bounce) and let go to sync every account
-if (window.vestigoApp) {
+if (window.vestigoApp && !nativePull) {
   const PULL = 72;
   let touching = false, armed = false, mark = null;
   const show = () => {
@@ -2429,7 +2508,7 @@ export function paintAccent(accent) {
   const under = [bg, bg2, panel, panel2, mixSrgb(a, panel, 0.18), mixSrgb(a, bg2, 0.16)];
   const toward = light ? text : [1, 1, 1];
   let ink;
-  for (let w = light ? 0.45 : 0.72; ; w = Math.max(0, w - 0.04)) {
+  for (let w = window.vestigoApp ? 1 : light ? 0.45 : 0.72; ; w = Math.max(0, w - 0.04)) { // (in the app, as close to the accent itself as still reads: iOS tints words with it)
     ink = mixOklab(a, toward, w);
     if (w === 0 || Math.min(...under.map((u) => contrastRatio(ink, u))) >= 4.6) break;
   }
@@ -2451,6 +2530,7 @@ export function applyTheme(s) {
   const root = document.documentElement;
   const theme = s.theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : s.theme;
   root.dataset.theme = theme;
+  root.toggleAttribute('data-theme-auto', s.theme === 'auto');
   root.dataset.density = s.ui_density || 'comfortable';
   root.dataset.covers = s.cover_size || 'm';
   root.dataset.coverTitles = s.cover_titles || 'auto';

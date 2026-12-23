@@ -379,7 +379,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
           <input class="input" id="ag-hours" name="hours" type="number" min="0" step="0.5" inputmode="decimal" style="max-width:160px" placeholder="0"></div>
         <div class="field"><div class="ag-l" id="ag-when-l">When you played them</div>
           <div class="seg" id="ag-mode" role="group" aria-labelledby="ag-when-l">
-            <button type="button" data-mode="period" class="on" aria-pressed="true">A year or period</button><button type="button" data-mode="dates" aria-pressed="false">Exact dates</button><button type="button" data-mode="none" aria-pressed="false">Not sure</button></div>
+            <button type="button" data-mode="period" class="on">A year or period</button><button type="button" data-mode="dates">Exact dates</button><button type="button" data-mode="none">Not sure</button></div>
           <div class="row wrap" id="ag-when" data-period style="gap:6px">${periodPicker({ hi: thisYear, lo: 1970, guess: null, label: 'Played in' })}</div>
           <div class="row wrap" id="ag-era" style="gap:6px" hidden><label class="small" for="ag-era-s">Played during</label><select class="input sm" id="ag-era-s" style="width:auto"></select></div>
           <div class="grid grid-2" id="ag-dates" hidden>
@@ -481,7 +481,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         // exact dates start from the period already picked
         if (m === 'dates' && (mode === 'period' || mode === 'era') && !f.s.value && !f.e.value) { const r = read(); if (r.coarse) { f.s.value = dateValue(r.start); f.e.value = dateValue(r.end); } }
         mode = m;
-        for (const b of el.querySelectorAll('#ag-mode button')) { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', String(b.dataset.mode === m)); }
+        for (const b of el.querySelectorAll('#ag-mode button')) b.classList.toggle('on', b.dataset.mode === m);
         when.hidden = m !== 'period';
         eraBox.hidden = m !== 'era';
         dates.hidden = m !== 'dates';
@@ -513,7 +513,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         if (!el.isConnected || !list.length) return;
         eras = list;
         eraSel.innerHTML = `<option value="">Era…</option>${[...list].reverse().map((x) => `<option value="${x.id}">${esc(x.name)} (${eraYears(x)})</option>`).join('')}`;
-        el.querySelector('#ag-mode [data-mode=period]').insertAdjacentHTML('afterend', '<button type="button" data-mode="era" aria-pressed="false">One of your eras</button>');
+        el.querySelector('#ag-mode [data-mode=period]').insertAdjacentHTML('afterend', '<button type="button" data-mode="era" role="radio" aria-checked="false">One of your eras</button>');
       });
       tell();
       const showPicked = () => {

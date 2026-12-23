@@ -7,6 +7,7 @@ import { exactPlaytime } from '../playtext.js';
 
 import { reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
+import { DEVICE } from '../device.js';
 
 function accountPath(a, unlink = false) {
   const path = '/accounts/' + a.id;
@@ -389,7 +390,7 @@ export async function accounts(view, stale) {
       <div class="row">${canSyncAll ? `<button class="btn" data-action="sync-all">${icon('sync')}<span class="lbl">Sync all</span></button>` : ''}<button class="btn primary" id="acc-add">${icon('plus')}Connect</button></div></div>
     ${Array.isArray(historyRows) ? '' : '<p role="alert">Sync history is unavailable. <button id="retry-sync-history" class="btn sm">Try again</button></p>'}
     ${state.runtime === 'ios' && !window.vestigoApp?.demo && accs.some(a => a.enabled && !a.push) ? `<details class="card phone-sync-help" style="margin-bottom:14px"><summary style="cursor:pointer;font-weight:650;padding:10px 0">Will my play count if I close ${BRAND.name}?</summary>
-      <p>Your saved games stay on this iPhone. If a service keeps a playtime total, ${BRAND.name} can catch up at the next sync. The exact times of separate sessions may be missing.</p>
+      <p>Your saved games stay on this ${DEVICE}. If a service keeps a playtime total, ${BRAND.name} can catch up at the next sync. The exact times of separate sessions may be missing.</p>
       <p>iOS decides when to check in the background. If you swipe ${BRAND.name} away, open it again to resume checks. Tap <b>Sync now</b> below to check an account right away.</p></details>` : ''}
     ${accs.some(a => labels.get(a.id) !== a.name) ? '<p class="small muted">Use Games to check which library belongs to each account. Choose Edit to give it a name you’ll recognize.</p>' : ''}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">

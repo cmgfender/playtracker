@@ -9,6 +9,7 @@ import { clockWords } from './shared.js';
 import { correction, fixSheet } from './fix.js';
 import { exactPlaytime } from '../playtext.js';
 import { BRAND } from '../brand.js';
+import { DEVICE } from '../device.js';
 
 // =====================================================================
 // Settings
@@ -124,9 +125,9 @@ function segSetting(key, title, opts, s, desc = '') {
  */
 function appCard() {
   const a = window.vestigoApp;
-  const where = a.demo ? 'Sample library on this iPhone only'
-    : a.mode === 'device' ? 'On this iPhone. Check iCloud status in App settings.' : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
-  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>iPhone app</h2></div>
+  const where = a.demo ? `Sample library on this ${DEVICE} only`
+    : a.mode === 'device' ? `On this ${DEVICE}. Check iCloud status in App settings.` : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
+  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>${DEVICE} app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div></div>`;
 }
 
@@ -146,7 +147,7 @@ function helpCard(health) {
     ? 'Send diagnostics, in App settings, writes an email to help with the app’s version and recent errors. You see all of it before anything is sent, and it leaves out keys, passwords and addresses.'
     : 'Download them from <a class="link" href="/system" data-link>System</a> and attach the file to your email. Look it over first: it holds your server’s error log and account names.'}</div></div>${inApp ? `<button class="btn sm" data-app-settings>${icon('settings')}App settings</button>` : ''}</div>
     <div class="setting"><div><div class="t">Version</div><div class="d">${esc(ver)}${state.runtime === 'ios' || window.vestigoApp?.mode === 'device' ? '' : ' · <a class="link" href="/system?release-notes" data-link>Release notes</a>'}</div></div></div>
-    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your iPhone. Nothing is sent to the developer unless you email us yourself.</div></div></div>
+    <div class="setting"><div><div class="t">Privacy</div><div class="d">No account and no tracking: your library stays on your server or your ${DEVICE}. Nothing is sent to the developer unless you email us yourself.</div></div></div>
   </div>`;
 }
 
@@ -179,7 +180,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', 'iPhone app', 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
+  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -414,7 +415,7 @@ export async function settings(view, stale) {
       </nav>
       <div class="set-panes">
         ${window.vestigoApp ? appCard() : ''}
-        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">saved for every device</span></div>
+        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
           <div class="setting"><div><div class="t" id="accent-t">Accent</div></div><div class="row wrap" role="group" aria-labelledby="accent-t">${ACCENTS.map(([c, name]) => `<button class="swatch" data-accent="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${accent === c}"></button>`).join('')}
             <input type="color" class="swatch" id="accent-custom" value="${esc(accent)}" title="Custom color" aria-label="Custom accent color"></div></div>
@@ -507,13 +508,13 @@ Celeste,PC,1:30</pre>
           <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
           <p class="small muted">${window.vestigoApp?.demo ? 'You’re viewing the sample library. Exports contain sample data only.'
-            : onDevice ? 'Your library is on this iPhone. Check iCloud status in App settings before switching phones or removing the app.'
+            : onDevice ? `Your library is on this ${DEVICE}. Check iCloud status in App settings before switching devices or removing the app.`
             : bk && !bk.dir ? 'This server keeps the library in memory. Restarting it clears the library.'
             : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
           <h3 style="margin:16px 0 2px" id="backups">Automatic backups</h3>
           ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
-            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? 'Copies of your library kept on this iPhone' : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
+            : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? `Copies of your library kept on this ${DEVICE}` : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
           <div class="setting"><div><div class="t">Keep</div><div class="d">Keep this many recent backups, including ones you save here. Vestigo saves safety copies separately.</div></div><input class="input" type="number" min="1" max="90" data-num="backup_keep" value="${s.backup_keep}" style="width:90px" aria-label="Backups kept"></div>
           <div id="bk-box">${backupBox(bk)}</div>`}
@@ -553,7 +554,7 @@ Celeste,PC,1:30</pre>
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
-          <p class="small muted" style="margin-top:-6px">${onDevice ? 'Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this iPhone checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.' : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ' Alerts on this iPhone are set in the iPhone app section.' : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
+          <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
           <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or webhook'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
           <div class="setting"><div class="t">Send when</div><select class="input" data-str="webhook_on" style="width:auto"><option value="sessions" ${s.webhook_on === 'sessions' ? 'selected' : ''}>New sessions or errors</option><option value="always" ${s.webhook_on === 'always' ? 'selected' : ''}>Every sync</option><option value="errors" ${s.webhook_on === 'errors' ? 'selected' : ''}>Errors only</option></select></div>

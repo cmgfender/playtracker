@@ -8,7 +8,7 @@ function pageFunction(page, name) {
   const start = src.indexOf('function ' + name + '(');
   const end = src.indexOf('\n}', start);
   assert.ok(start >= 0 && end > start);
-  return new Function('window', 'plural', 'icon', 'esc', 'return ' + src.slice(start, end + 2));
+  return new Function('window', 'plural', 'icon', 'esc', "DEVICE = 'iPhone'", 'return ' + src.slice(start, end + 2));
 }
 
 test('paused sample accounts are intentional, real paused and failing accounts still need attention', () => {
