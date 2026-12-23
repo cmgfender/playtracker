@@ -295,6 +295,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
   };
   const flash = (el) => {
     const behavior = scrollMotion();
+    // (inside something folded: open it first)
+    for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
     el.scrollIntoView({ behavior, block: 'center' });
     el.classList.remove('set-flash');
     void el.offsetWidth;

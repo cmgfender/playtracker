@@ -1970,6 +1970,15 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 /* Settings › Report to other apps: the services one under another */
 .rep + .rep { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 18px; }
 .rep h3 { margin: 0; font-size: 1rem; }
+.rep-group { margin-top: 22px; }
+.rep-for { margin: 0 0 4px; font-size: .8125rem; font-weight: 600; color: var(--muted); }
+.rep-off + .rep-off { margin-top: 0; padding-top: 0; }
+.rep-off > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; padding: 12px 0; min-height: 44px; }
+.rep-off > summary::-webkit-details-marker { display: none; }
+.rep-off > summary .grow { display: grid; gap: 2px; min-width: 0; }
+.rep-off > summary .chev { flex: none; color: var(--muted); transition: transform 150ms ease-out; }
+.rep-off[open] > summary .chev { transform: rotate(90deg); }
+.rep-set { padding: 4px 0 18px; }
 .yt-acct > summary .chev { transition: transform 150ms ease-out; }
 .yt-acct[open] > summary .chev { transform: rotate(90deg); }
 
