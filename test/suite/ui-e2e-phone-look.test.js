@@ -55,13 +55,16 @@ const drag = (page, sel, dx, dy, steps = 8) => page.evaluate(async ({ sel, dx, d
 }, { sel, dx, dy, steps });
 
 describe('the iPhone app answers as iOS does', UI, () => {
+  let gameActions; // what iOS's game menu offers
   test('the game menu is iOS\'s, and its choices do what the page\'s did', async () => {
     const h = await inApp(`/game/${gameId}`, { menu: ['g-hidden'] });
     try {
       await h.page.locator('#g-more').tap();
       await waitUntil(() => S.app.db.prepare('SELECT hidden FROM games WHERE id = ?').get(gameId).hidden === 1, { message: 'hidden' });
       const [spec] = await h.page.evaluate(() => window.menus);
-      assert.deepEqual(spec.items.map((i) => i.id), ['g-edit', 'g-merge', 'g-checkup', 'g-fixes', 'g-hidden', 'g-lock', 'g-del']);
+      assert.ok(spec.items.every((i) => i.symbol), 'each has its picture');
+      gameActions = spec.items.map((i) => [i.id, i.title]);
+      assert.ok(gameActions.length >= 7);
       assert.equal(spec.items.at(-1).danger, true);
       assert.ok(spec.rect.width >= 40 && spec.rect.y > 0);
       assert.equal(await h.page.locator('.modal').count(), 0, 'no sheet as well');
@@ -76,6 +79,7 @@ describe('the iPhone app answers as iOS does', UI, () => {
       try {
         await h.page.locator('#g-more').tap();
         await h.page.waitForSelector('.modal #g-edit');
+        assert.deepEqual(await h.page.locator('.modal .mitem').evaluateAll((all) => all.map((b) => [b.id, b.querySelector('.grow').firstChild.textContent])), gameActions, 'the same choices as iOS\'s menu');
         await h.page.locator('.modal #g-lock').tap();
         await waitUntil(() => S.app.db.prepare('SELECT merge_locked FROM games WHERE id = ?').get(gameId).merge_locked === 1, { message: 'kept apart' });
         await waitUntil(() => h.page.evaluate(() => { const b = document.querySelector('.modal #g-lock'); return !b || b.getAttribute('aria-checked') === 'true'; }), { message: 'ticked' });

@@ -620,52 +620,46 @@ export async function game(view, id, stale) {
     if (r) openFix(g, r.dataset.play, { editGame, deleteGame });
   });
   // the ⋯ menu: the same fixes as "Fix this game" below, for those who look here first
-  const toggleItem = (id, on, label, desc) => `<button class="mitem" id="${id}" role="menuitemcheckbox" aria-checked="${!!on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span><span class="grow">${label}<span class="d">${desc}</span></span></button>`;
   // quick toggles: made at once, and their toast takes them back
   const flip = async (key, msg) => {
     const v = !g[key];
     try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
   };
-  const actions = {
-    'g-edit': () => editGame(),
-    'g-merge': () => openFix(g, 'merge'),
-    'g-checkup': () => navigate(`/librarian/checkup/game/${id}`),
-    'g-fixes': () => navigate('/librarian/fixes'),
-    'g-hidden': () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')),
-    'g-lock': () => flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')),
-    'g-del': () => deleteGame(),
+  // one list for both menus (iOS's own in the app, the page's elsewhere): `ic` is the page's icon, `symbol` iOS's
+  const moreItems = () => [
+    { id: 'g-edit', title: 'Name and cover', ic: 'edit', symbol: 'pencil', run: () => editGame() },
+    { id: 'g-merge', title: 'Same game as another…', ic: 'merge', symbol: 'arrow.triangle.merge', run: () => openFix(g, 'merge') },
+    { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: !!g.hidden, group: 'keep',
+      run: () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')) },
+    { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: !!g.merge_locked, group: 'keep',
+      run: () => flip('merge_locked', (v) => (v ? 'New copies with this title stay apart' : 'New copies with this title join this game')) },
+    { id: 'g-checkup', title: 'Check this game', ic: 'check', symbol: 'checklist', run: () => navigate(`/librarian/checkup/game/${id}`) },
+    { id: 'g-fixes', title: 'Recent fixes', ic: 'undo', symbol: 'arrow.uturn.backward', run: () => navigate('/librarian/fixes') },
+    { id: 'g-del', title: 'Delete…', ic: 'trash', symbol: 'trash', danger: true, group: 'delete', run: () => deleteGame() },
+  ];
+  const runItem = (key) => moreItems().find((m) => m.id === key)?.run();
+  const itemHtml = (m) => {
+    const words = `<span class="grow">${m.title}${m.sub ? `<span class="d">${m.sub}</span>` : ''}</span>`;
+    return m.on === undefined
+      ? `<button class="mitem${m.danger ? ' danger' : ''}" id="${m.id}" role="menuitem">${icon(m.ic)}${words}</button>`
+      : `<button class="mitem" id="${m.id}" role="menuitemcheckbox" aria-checked="${m.on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span>${words}</button>`;
   };
   const moreMenu = (btn) => popover(btn, {
     title: 'Game actions',
-    html: `<div role="menu" aria-label="Game actions" class="mlist">
-      <button class="mitem" id="g-edit" role="menuitem">${icon('edit')}<span class="grow">Name and cover</span></button>
-      <button class="mitem" id="g-merge" role="menuitem">${icon('merge')}<span class="grow">Same game as another…</span></button>
-      ${toggleItem('g-hidden', g.hidden, 'Hide from library', 'Its hours still count')}
-      ${toggleItem('g-lock', g.merge_locked, 'Keep new copies apart', 'A new copy with this title becomes its own game')}
-      <button class="mitem" id="g-checkup" role="menuitem">${icon('check')}<span class="grow">Check this game<span class="d">Everything known about it, and what to fix</span></span></button>
-      <button class="mitem" id="g-fixes" role="menuitem">${icon('undo')}<span class="grow">Recent fixes</span></button>
-      <button class="mitem danger" id="g-del" role="menuitem">${icon('trash')}<span class="grow">Delete…</span></button></div>`,
+    html: `<div role="menu" aria-label="Game actions" class="mlist">${moreItems().map(itemHtml).join('')}</div>`,
     onMount(el, close) {
-      for (const [key, run] of Object.entries(actions)) {
-        el.querySelector(`#${key}`).addEventListener('click', async (ev) => {
-          const field = { 'g-hidden': 'hidden', 'g-lock': 'merge_locked' }[key];
-          if (!field) { close(); run(); return; }
-          const b = ev.currentTarget; await run(); b.setAttribute('aria-checked', String(!!g[field]));
+      for (const b of el.querySelectorAll('.mitem')) {
+        b.addEventListener('click', async () => {
+          if (!b.hasAttribute('aria-checked')) { close(); runItem(b.id); return; }
+          await runItem(b.id);
+          b.setAttribute('aria-checked', String(moreItems().find((m) => m.id === b.id).on));
         });
       }
     },
   });
   $('#g-more').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    if (await nativeMenu(btn, [
-      { id: 'g-edit', title: 'Name and cover', symbol: 'pencil' },
-      { id: 'g-merge', title: 'Same game as another…', symbol: 'arrow.triangle.merge' },
-      { id: 'g-checkup', title: 'Check this game', symbol: 'checklist' },
-      { id: 'g-fixes', title: 'Recent fixes', symbol: 'arrow.uturn.backward' },
-      { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: g.hidden, group: 'keep' },
-      { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: g.merge_locked, group: 'keep' },
-      { id: 'g-del', title: 'Delete…', symbol: 'trash', danger: true, group: 'delete' },
-    ], (key) => { actions[key]?.(); })) return;
+    if (await nativeMenu(btn, moreItems(), runItem)) return;
     if (btn.isConnected) moreMenu(btn);
   });
   const editGame = () => modal({
