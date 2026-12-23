@@ -29,7 +29,7 @@ const STUDIO_MIN_GAMES = 3;
  * (dated play), dated (minutes with a date), plat (Map platform -> lifetime minutes), unlocked (achievements).
  * units: Map uid -> a game's part, for a game holding two releases of a series entry (an original and
  * its remake, see franchises/parts.js): the same shape, with only its entries' play and its own release.
- * genUnits: Map uid -> a game's play on one console generation (the same shape, only that play): a
+ * genUnits: Map uid -> a game's play on one console generation (unitGame gives it the same shape, only that play): a
  * generation holds what was played on its consoles (legends/consoles.js) in its own years, until your
  * play moved on to the next consoles (generationEnds): Banjo-Kazooie on an N64 in 1998 is the N64's and
  * its Xbox 360 port in 2010 the 360's; the N64 again in 2005, or a PC game, is no generation's.
@@ -238,12 +238,18 @@ function placeGenerations(db, games, tags, sets) {
     const g = games.get(gid);
     if (!g) continue;
     const uid = `gen:${id}:${gid}`;
-    genUnits.set(uid, { ...g, uid, ...u, gen: id });
+    genUnits.set(uid, { g, u, uid, gen: id });
     if (!sets.generation.has(id)) sets.generation.set(id, []);
     sets.generation.get(id).push(uid);
   }
   return { genUnits, places, genEnds, consoleEnds: cEnds, ...placeLegends(games, at, unplayed) };
 }
+
+/**
+ * A unit of genUnits or placeUnits in the shape of a game: the game, with only its play there. Made when asked
+ * for: a big library has thousands, and a full copy of the game for each was the most of what was held.
+ */
+export const unitGame = ({ g, u, ...where }) => ({ ...g, ...u, platforms: [...u.plat.keys()], ...where });
 
 /** What placeGenerations tells of the games, whatever the games are: { gens: [{ id (generation), gid (game), u (its play there) }], places, genEnds, consoleEnds, at, unplayed (see placedCopies) }. */
 function placePlay(db, tags, without) {
@@ -332,7 +338,7 @@ function placePlay(db, tags, without) {
     for (const [i, u] of per) {
       if (!(u.minutes > 0) && !u.seen) continue;
       const ys = [...u.years.values()].sort((a, b) => a.year - b.year);
-      gens.push({ id: GENS[i].id, gid, u: { minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, consoles: u.consoles, unlocked: u.unlocked, platforms: [...u.plat.keys()] } });
+      gens.push({ id: GENS[i].id, gid, u: { minutes: u.minutes, years: ys, dated: ys.reduce((a, y) => a + y.minutes, 0), plat: u.plat, consoles: u.consoles, unlocked: u.unlocked } });
     }
   }
   const genEnds = new Map(GENS.map((x, i) => [x.id, ends[i]]));
@@ -344,8 +350,8 @@ function placePlay(db, tags, without) {
  * the PS5 you had by then is the PS5's, as for generations), else the copy's own place (Steam, a PC);
  * all of it, in any year (an N64 dusted off in 2005 is still the N64's). A copy never played counts as
  * owned on the console of its release, else the newest it can stand for. Play that names neither (logged by hand for a game
- * with no console) is no platform's. Returns { placeUnits: Map uid -> a game's play there (the shape
- * of a game, as genUnits), placeSets: Map place -> [uids] }.
+ * with no console) is no platform's. Returns { placeUnits: Map uid -> a game's play there (unitGame
+ * gives it the shape of a game), placeSets: Map place -> [uids] }.
  */
 function placeLegends(games, at, unplayed) {
   // copies owned and never played: on the console of their release (else the newest they can stand for), else their own place
@@ -367,11 +373,11 @@ function placeLegends(games, at, unplayed) {
     for (const gid of new Set([...(played?.keys() || []), ...(more?.keys() || [])])) {
       const g = games.get(gid);
       if (!g) continue;
-      const u = played?.get(gid) || { minutes: 0, years: [], dated: 0, plat: new Map(), unlocked: 0, seen: false };
+      let u = played?.get(gid) || { minutes: 0, years: [], dated: 0, plat: new Map(), unlocked: 0, seen: false };
       // (its own list of platforms when a copy never played adds one)
-      const plat = more?.has(gid) ? new Map([...u.plat, ...more.get(gid).filter((p) => !u.plat.has(p)).map((p) => [p, 0])]) : u.plat;
+      if (more?.has(gid)) u = { ...u, plat: new Map([...u.plat, ...more.get(gid).filter((p) => !u.plat.has(p)).map((p) => [p, 0])]) };
       const uid = `place:${place}:${gid}`;
-      placeUnits.set(uid, { ...g, uid, ...u, plat, platforms: [...plat.keys()], place });
+      placeUnits.set(uid, { g, u, uid, place });
       if (!placeSets.has(place)) placeSets.set(place, []);
       placeSets.get(place).push(uid);
     }
