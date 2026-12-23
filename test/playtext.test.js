@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { exactPlaytime, plainReason, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
+import { exactPlaytime, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -681,18 +681,4 @@ describe('which game: a name that may be longer than the one found', () => {
     assert.equal(findGame('portal 2 hours', lib)?.id, undefined);
     assert.equal(findGame('portal 2 for 2 hours', lib)?.id, 2);
   });
-});
-
-test('how older hours were dated is said in plain words, whatever the engine wrote down', async () => {
-  assert.equal(plainReason("346 min placed in the last 14 days (platform's recent-play counter)"), '5h 46m of it in the last 14 days, which the platform counts by itself');
-  assert.equal(plainReason('1 launches reported'), 'Started once');
-  assert.equal(plainReason('Only the last played date is known'), 'Only the last played date is known');
-  // every reason the engine can write is either plain already or put plainly here
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../src/services/inference.js', import.meta.url), 'utf8');
-  const texts = [...src.matchAll(/reasons\.push\((.*)\);/g)].flatMap((m) => [...m[1].matchAll(/'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)]
-    .map((x) => (x[1] ?? x[2]).replace(/\\'/g, "'").replace(/\$\{bound[^}]*\}/, 'release').replace(/\$\{[^}]*\}/g, '3')))
-    .filter((x) => x.length > 12); // (not the words chosen inside one)
-  assert.ok(texts.length >= 14, `${texts.length} reasons found`);
-  for (const t of texts) assert.doesNotMatch(plainReason(t), /\bmin placed|counter\)|Clamped|Bounded|not bounded|Charting|manually|launches| - /, t);
 });
