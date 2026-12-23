@@ -33,5 +33,6 @@ import { mastodon, bluesky, discord, slack, matrix } from './social.js';
 import { airtable } from './airtable.js';
 import { grist } from './grist.js';
 import { memos } from './memos.js';
+import { trilium } from './trilium.js';
 
-export const targets = [homeassistant, romm, ryot, obsidian, notion, airtable, grist, memos, neodb, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, romm, ryot, obsidian, trilium, notion, airtable, grist, memos, neodb, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];
