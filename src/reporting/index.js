@@ -7,7 +7,7 @@
 //   rows({ db, settings, config })  { rows: [{ key, sig, once?, title, ... }], unmatched? }: everything it should
 //                hold now. A row goes when its sig differs from the one last sent for its key; a
 //                `once` row never goes twice, not even with "send everything again"
-//   unit         what a row is called when it is not a game ('session')
+//   unit         what a row is called when it is not a game ('session', 'day')
 //   batch        how many rows one send() gets
 //   send(rows, { config, fetch })   resolves to the keys that arrived
 //   test({ config, fetch })         resolves to a sentence, or throws a ReportError
@@ -17,5 +17,6 @@ import { obsidian } from './obsidian.js';
 import { notion } from './notion.js';
 import { neodb } from './neodb.js';
 import { questarr } from './questarr.js';
+import { beeminder } from './beeminder.js';
 
-export const targets = [ryot, obsidian, notion, neodb, questarr];
+export const targets = [ryot, obsidian, notion, neodb, questarr, beeminder];
