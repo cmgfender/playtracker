@@ -100,7 +100,7 @@ html.in-app .page-back { display: none; }
 /* the floating + is a + in the top bar inside the app (it covered buttons and rows); the page keeps its usual end padding */
 html.in-app .fab { display: none !important; }
 html.in-app .main:has(.fab) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 24px); }
-html.in-app body:has(#view .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 16px); }
+html.in-app body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 16px); }
 html.in-app :is(button, .btn, .chip, .seg, .tabbar, .topbar, a.card, .tile, .attn-card, .more-row, .more-feature, .fix-item, .fx-choice, .shelf-tile, summary, label, .switch, svg) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* the iOS app's top bar as a navigation bar: Back says where it goes ("‹ Library"), the page's name
    once its own heading scrolls away (no logo), and clear over the top of a page: frosted with a hairline only once the page is under it */
@@ -198,10 +198,10 @@ html.has-timer { --under-bars: 100px; }
 @media (max-width: 860px) {
   :root { --under-bars: calc(var(--nav-h) + var(--safe-b) + 14px); }
   html.has-timer { --under-bars: calc(var(--nav-h) + var(--safe-b) + 92px); }
-  html:has(#view .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
-  html.has-timer:has(#view .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
+  html:has(.main .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 84px); }
+  html.has-timer:has(.main .fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
 }
-:where(#view :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
+:where(.main :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
 
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
@@ -242,7 +242,7 @@ html.has-timer { --under-bars: 100px; }
 .tabbar { display: none; }
 .topbar { display: none; }
 /* the page being left stays until the next one has rendered; it only dims if that takes a moment */
-.main.leaving { opacity: .6; transition: opacity .2s 80ms; pointer-events: none; }
+.main.leaving { opacity: .6; transition: opacity .2s 80ms; }
 :root.is-offline { --offline-h: 40px; }
 :root.is-offline .main { padding-top: calc(28px + var(--offline-h)); }
 .offline-bar { position: fixed; z-index: 21; top: 0; left: 240px; right: 0; height: var(--offline-h); display: flex; align-items: center; gap: 10px; padding: 0 clamp(16px, 3vw, 40px); font-size: 0.8125rem; font-weight: 600; background: color-mix(in srgb, var(--warn) 16%, var(--bg2)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); }
@@ -401,7 +401,7 @@ body.fab-away .fab:not(:focus-visible) { transform: translateY(calc(100% + 24px)
   html.has-timer .main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 96px); }
   html.has-timer .main:has(.fab) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 164px); }
   html.has-timer .fab { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }
-  html.has-timer .toasts, html.in-app.has-timer body:has(#view .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }
+  html.has-timer .toasts, html.in-app.has-timer body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }
 }
 @media (max-width: 860px) { .fab { display: grid; } .desk-only { display: none !important; } }
 @media (min-width: 861px) { .mob-only { display: none !important; } }
@@ -727,7 +727,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--safe-b) + 16px); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; width: max-content; max-width: calc(100vw - 32px); }
 @media (min-width: 861px) { .toasts { bottom: 24px; } }
 /* on a phone page with the floating button, toasts sit above it instead of covering it */
-@media (max-width: 860px) { body:has(#view .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); } }
+@media (max-width: 860px) { body:has(.main .fab) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); } }
 .toast { pointer-events: auto; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; font-size: 0.875rem; box-shadow: var(--shadow); animation: up .2s ease-out; display: flex; gap: 10px; align-items: center; transition: opacity .3s; }
 .toast.out { opacity: 0; }
 /* A previous save should not cover the next time preview or its controls. */
@@ -1880,7 +1880,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   }
   html, body, .hero, .card { background: #fff !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; text-shadow: none !important; }
-  .side, .topbar, .tabbar, .timer-bar, .toasts, .fab, .skip, .subnav, .toolbar, .offline-bar, .page-back, .hero-act, .hs-btn, .ptr, #view :is(button.btn, a.btn, .search) { display: none !important; }
+  .side, .topbar, .tabbar, .timer-bar, .toasts, .fab, .skip, .subnav, .toolbar, .offline-bar, .page-back, .hero-act, .hs-btn, .ptr, .main :is(button.btn, a.btn, .search) { display: none !important; }
   .main { margin: 0 !important; padding: 0 !important; max-width: none !important; }
   .card, .kpi, .wcard { box-shadow: none; }
   .item, .kpi, .wcard, .tile, .sess, tr, .chart, svg { break-inside: avoid; }
@@ -2046,7 +2046,7 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
 }
 /* the accessibility text sizes (html.big-type: a root font of 24px or more, set by app.js): words longer
    than the column break instead of pushing the page sideways, and rows of headings and buttons wrap */
-html.big-type :is(#view, .modal) { overflow-wrap: break-word; hyphens: manual; -webkit-hyphens: manual; }
+html.big-type :is(.main, .modal) { overflow-wrap: break-word; hyphens: manual; -webkit-hyphens: manual; }
 html.big-type :is(.page-h .row, .shelf-h, .ach-row, .card-h) { flex-wrap: wrap; }
 html.big-type .ach-meta { flex: 1 1 auto; align-items: flex-start; }
 html.big-type select.input, html.big-type .setting > select { min-width: 0; max-width: 100%; }
@@ -2078,7 +2078,7 @@ html.big-type .sess .sub { flex-wrap: wrap; white-space: normal; }
 html.big-type .sess .sub > * { flex: 0 1 auto; min-width: 0; }
 html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge { white-space: normal; flex-shrink: 1; }
 /* links that are addresses or paths break anywhere at every size */
-:is(#view, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
+:is(.main, .modal) a:is([href^="http"], [href^="/tools/"]) { overflow-wrap: anywhere; }
 /* Accounts: on a phone the card's four actions sit in an even grid */
 @media (max-width: 600px) { .acct-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .acct-acts .btn { justify-content: flex-start; } }
 /* Settings › Yamtrack: the saved sign-in as one row that opens to change it */
@@ -2414,7 +2414,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 }
 
 /* Settings: links to its sections; Security first while there is no password */
-#view .card[id] { scroll-margin-top: calc(var(--top-h, 0px) + 16px); }
+.main .card[id] { scroll-margin-top: calc(var(--top-h, 0px) + 16px); }
 .sh-tbl:not(.all) tr.sh-q { display: none; }
 
 /* Stats: the three cards under the chart share one height; the platforms column's last card takes the rest */
@@ -2642,7 +2642,7 @@ html.in-app .topbar .top-title { font-size: min(1.0625rem, 20px); }
 /* P10: on a phone the range and filters of Activity and Insights scroll away with the page (they held a quarter
    of the screen pinned); Library's filter buttons are one sideways row, so its pinned bar is two short rows */
 @media (max-width: 600px) {
-  #view .toolbar:has(#st-range, #in-range) { position: static; }
+  .main .toolbar:has(#st-range, #in-range) { position: static; }
   .lib-row2 { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .lib-row2::-webkit-scrollbar { display: none; }
   .lib-row2 > *, .lib-row2 .pills > * { flex: none; }
@@ -2706,7 +2706,7 @@ html.big-type .ach-row > .btn { grid-column: 2; justify-self: start; }
 /* P22: Duplicates: "Possibly counted twice" with nothing in it is one short card at the end, not the first thing you read */
 .stack > .dc-none { order: 9; }
 .dc-none .dc-why { display: none; }
-.stack:has(> .dc-none) { display: flex; flex-direction: column; }
+.dc-order { display: flex; flex-direction: column; }
 /* P23: Year in review's month bars are a dim accent, not grey that reads as switched off (in dark mode most of all);
    its story's game names are tinted links inside the app, as everywhere else there */
 .wr-months i:not(.best) { background: color-mix(in srgb, var(--accent) 38%, var(--line-strong)); }
@@ -3072,13 +3072,13 @@ html.in-app .input:focus { border-color: var(--line); }
 html.in-app .input:focus-visible { outline: none; }
 html.in-app select.input:focus-visible { outline: 2px solid var(--accent-ink); } /* (a menu has no caret to show it) */
 /* icons grow with Dynamic Type (as SF Symbols do beside text), up to a cap; the tab bar stays as iOS keeps it */
-html.in-app.big-type #view .btn svg:not(.ic-inline) { width: clamp(17px, .8em, 28px); height: clamp(17px, .8em, 28px); }
+html.in-app.big-type .main .btn svg:not(.ic-inline) { width: clamp(17px, .8em, 28px); height: clamp(17px, .8em, 28px); }
 html.in-app.big-type .search svg { width: clamp(17px, .8em, 26px); height: clamp(17px, .8em, 26px); }
 html.in-app.big-type .search .input { padding-left: calc(clamp(17px, .8em, 26px) + 21px); }
 html.in-app.big-type .topbar .btn.icon svg { width: 26px; height: 26px; }
 html.in-app.big-type .modal .mh .btn.icon svg { width: 24px; height: 24px; }
 /* ...and a row of buttons the bigger icons widen wraps instead of pushing its last one off the screen (Duplicates' Merge / Not the same) */
-html.in-app.big-type #view .item > .row { flex-wrap: wrap; }
+html.in-app.big-type .main .item > .row { flex-wrap: wrap; }
 /* an empty month field (Chromium draws "--------- ----"): blank until it has a month or the focus */
 input[type="month"].mo-empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
 /* on a desk the API page's examples wrap inside their card instead of scrolling sideways (copying keeps
@@ -3960,7 +3960,7 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
   .set-row .set-val { white-space: normal; overflow: visible; text-align: right; }
 }
 /* one very long word (German titles have them) breaks inside its card instead of widening the page */
-.lg-ch > *, .item .ttl, .tile .t, #view h1, #view li { overflow-wrap: anywhere; }
+.lg-ch > *, .item .ttl, .tile .t, .main h1, .main li { overflow-wrap: anywhere; }
 /* the app's page moves (app.js swapPage): the page slides, the bars stay; the timing is iOS's own push */
 html[data-slide] .topbar { view-transition-name: topbar; }
 html[data-slide] .tabbar { view-transition-name: tabbar; }
@@ -3974,7 +3974,7 @@ html[data-slide=pop]::view-transition-old(root) { z-index: 1; animation-name: pa
 html[data-slide=pop]::view-transition-new(root) { animation-name: page-under; animation-direction: reverse; animation-timing-function: cubic-bezier(1, 0, .68, .28); }
 @keyframes page-over { from { transform: translateX(100%); } }
 @keyframes page-under { to { transform: translateX(-30%); filter: brightness(.85); } }
-html.in-app #view .fade-in { animation: none; } /* (it arrives by sliding, not by fading) */
+html.in-app .main .fade-in { animation: none; } /* (it arrives by sliding, not by fading) */
 /* a page's name at iOS's large title size */
 @media (max-width: 860px) {
   html.in-app .page-h h1 { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; overflow-wrap: break-word; }
@@ -4002,7 +4002,7 @@ html.in-app .page-h:not(:has(h1)):has(.tidy-back) { display: none; }
   :is([data-status-guide].linkbtn, .ach-gh-link)::after { content: ""; position: absolute; inset: -10px -6px; }
 }
 /* the accessibility text sizes: names wrap instead of ending in dots, and narrow columns become rows */
-html.big-type :is(#view, .palette) .ellipsis { white-space: normal; overflow: visible; }
+html.big-type :is(.main, .palette) .ellipsis { white-space: normal; overflow: visible; }
 html.big-type .wr-top { flex-wrap: wrap; }
 html.big-type .wr-top > div:last-child { flex: 1 1 100%; }
 html.big-type .tidy-gh { flex-wrap: wrap; }
@@ -4031,8 +4031,8 @@ html.big-type .ap-grid { grid-template-columns: minmax(0, 1fr); }
 html.big-type .wcard .big { font-size: min(2.75rem, 12vw); }
 html.big-type .memories .mem-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* Duplicates moves its settled card last with order, so its spacing can't lean on who comes first */
-.stack:has(> .dc-none) { gap: 16px; }
-.stack:has(> .dc-none) > * + * { margin-top: 0; }
+.dc-order { gap: 16px; }
+.stack.dc-order > * + * { margin-top: 0; }
 
 /* ---------- the iPhone app's look: iOS's own surfaces, fills and controls ----------
    (last in the file: it restates what the web look above says) */
