@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref, outdated } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
 import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirstImport, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
 import { BRAND } from '../brand.js';
@@ -120,6 +120,7 @@ export async function stats(view, stale) {
     if (platform) p.set('platform', platform);
     history.replaceState(history.state, '', `/stats?${p}`);
     let s; let tags;
+    outdated(true, body);
     try {
       [s, tags] = await Promise.all([api(`/stats?${p}&compare=true&highlights=true`), api(`/stats/tags?${p}&kind=genre&limit=8`).catch(() => null)]);
     } catch (e) {
@@ -127,7 +128,7 @@ export async function stats(view, stale) {
       body.innerHTML = `<div class="card">${emptyState('stats', 'Stats did not load', esc(e.message), '<button class="btn" data-st-retry>Try again</button>')}</div>`;
       body.querySelector('[data-st-retry]').addEventListener('click', () => load());
       return;
-    }
+    } finally { if (my === loadSeq) outdated(false, body); }
     if (my !== loadSeq || stale()) return;
     const pv = s.previous;
     // the period before began before tracking: tracked-only numbers (sessions, the daily average; with
@@ -198,8 +199,10 @@ export async function stats(view, stale) {
   }
   const loadHeat = async () => {
     const my = ++heatSeq;
+    outdated(true, $('#hm'));
     const h = await api(`/stats/heatmap?year=${heatYear}&estimates=${encodeURIComponent(estimates)}${platform ? '&platform=' + encodeURIComponent(platform) : ''}`).catch(() => null);
     if (my !== heatSeq || stale() || !$('#hm')) return;
+    outdated(false, $('#hm'));
     if (!h) { $('#hm').innerHTML = '<p class="small muted">The activity heatmap did not load.</p>'; return; }
     $('#hm').innerHTML = heatmap(heatYear, h.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: h.estimated_days || {} });
     mountCharts($('#hm'));

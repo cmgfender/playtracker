@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
+import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, outdated } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
 import { checkFirstImport, prose } from './pages/shared.js';
@@ -94,7 +94,7 @@ export async function insights(view, stale) {
     loaded.set(id, k);
     const my = (seq[id] = (seq[id] || 0) + 1);
     const body = sel(id);
-    body.setAttribute('aria-busy', 'true');
+    outdated(true, body);
     try {
       const html = await RENDER[id]();
       if (my !== seq[id] || stale()) return;
@@ -105,7 +105,7 @@ export async function insights(view, stale) {
       if (my !== seq[id] || stale()) return;
       loaded.delete(id);
       body.innerHTML = none(`Could not load this section: ${esc(e.message)}`);
-    } finally { if (my === seq[id]) body.removeAttribute('aria-busy'); }
+    } finally { if (my === seq[id]) outdated(false, body); }
   }
   const RENDER = { findings, when, what, style, genres, records, ach, yoy, library };
 

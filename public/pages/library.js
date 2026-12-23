@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
+import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
 import { addGameModal } from './when.js';
@@ -337,6 +337,7 @@ export async function library(view, stale) {
     earlier.disabled = false;
     const my = ++seq;
     loading = true;
+    outdated(true, box, $('#lib-count'));
     let r, hasVisible = false, inHidden = 0;
     try {
       r = await api(`/games?${params(offset)}`);
@@ -360,7 +361,7 @@ export async function library(view, stale) {
       $('#lib-count').textContent = 'Library unavailable';
       box.innerHTML = emptyState('library', 'Couldn’t load these games', 'Your search and filters are still here.', '<button class="btn primary" data-retry>Try again</button>');
       return;
-    } finally { if (my === seq) loading = false; }
+    } finally { if (my === seq) { loading = false; outdated(false, box, $('#lib-count')); } }
     if (my !== seq || stale()) return;
     first = offset; earlier.hidden = !first;
     total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);

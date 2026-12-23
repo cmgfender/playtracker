@@ -401,6 +401,18 @@ export function setTitle(page = '') {
 // A connected device can still be talking to an older server.
 export const hasPlayed = (g) => g.is_played ?? g.played ?? !!(g.minutes || g.last_played_at || ['playing', 'beaten', 'completed', 'dropped'].includes(g.status));
 
+/**
+ * What these show is from before a new search or filter, until its answer is drawn. With a slow server they fade
+ * after a moment (app.css, .outdated), so nobody reads the old results as the new ones.
+ */
+export function outdated(on, ...parts) {
+  for (const el of parts) {
+    if (!el) continue;
+    el.classList.toggle('outdated', on && !el.querySelector('.skel')); // (a loading shape isn't old)
+    if (on) el.setAttribute('aria-busy', 'true'); else el.removeAttribute('aria-busy');
+  }
+}
+
 // Long-lived native sheets must not carry an old game ID across sign-out.
 export function sessionGuard() {
   const generation = sessionGeneration;
@@ -2447,6 +2459,7 @@ export function palette(text = '') {
         nodes.forEach((x, j) => { x.classList.toggle('sel', j === active); x.setAttribute('aria-selected', String(j === active)); });
         if (active >= 0) { input.setAttribute('aria-activedescendant', nodes[active].id); nodes[active].scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
       };
+      const waiting = () => { list.innerHTML = '<div class="pal-none pal-wait" aria-hidden="true">Searching…</div>'; };
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
@@ -2496,6 +2509,7 @@ export function palette(text = '') {
         opts = [];
         list.replaceChildren();
         input.removeAttribute('aria-activedescendant');
+        waiting();
         el.querySelector('#pal-live').textContent = 'Searching…';
         pending = new Promise(resolve => { timer = setTimeout(() => resolve(search()), 120); });
       });
@@ -2512,6 +2526,7 @@ export function palette(text = '') {
       list.addEventListener('click', (e) => { const o = e.target.closest('[role=option]'); if (o) run(opts[Number(o.dataset.i)], e.shiftKey); });
       list.addEventListener('mousemove', (e) => { const o = e.target.closest('[role=option]'); if (o && Number(o.dataset.i) !== active) setActive(Number(o.dataset.i)); });
       input.value = text;
+      waiting();
       search();
     },
   });
