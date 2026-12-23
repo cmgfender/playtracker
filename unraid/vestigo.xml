@@ -30,11 +30,11 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Play timer: start it when you sit down with a game no platform reports, and stop it on any device. The time is saved as a session.&#xD;
 - Captures: point Vestigo at a read-only folder and see your screenshots and clips by month or by game, full screen, and on each game's page.&#xD;
 - Connect a RetroAchievements account to sync the retro games you play in an emulator, with play time and achievements.&#xD;
-- Connect your own RomM, GameVault or Questarr server to bring in the time you play there.&#xD;
-- Connect Lichess or Chess.com with only your username, or Guild Wars 2 with a key from ArenaNet.&#xD;
+- Connect your own RomM, GameVault, Drop or Questarr server to bring in the time you play there.&#xD;
+- Connect Lichess, Chess.com or TETR.IO with only your username, or Guild Wars 2 with a key from ArenaNet.&#xD;
 - Connect ActivityWatch on your PC to bring in play sessions for any PC game you name.&#xD;
 - Connect GameScrobbler to bring in play from Epic, GOG, EA, Ubisoft and Battle.net, for games no other account of yours tracks.&#xD;
-- Report to other apps, off until you set it up: Ryot, Notion, NeoDB and Obsidian get your games, and RomM and Questarr get your play sessions.&#xD;
+- Report to other apps, off until you set it up: Ryot, Notion, NeoDB and Obsidian get your games, RomM and Questarr get your play sessions, and a Beeminder goal gets your hours a day. Mastodon or Bluesky can post when you finish a game.&#xD;
 - Ready-made widgets for the Homarr and Homepage dashboards.&#xD;
 - Import from RetroArch, Batocera, ES-DE, LaunchBox, Heroic, Playnite, GOG Galaxy, Lutris, Cemu, Prism Launcher, HowLongToBeat and more. The preview shows the hours before anything is saved.&#xD;
 - A GameTrack export now comes in whole: every game, played or not, with each platform's hours, statuses, notes, reviews and diary sessions.&#xD;
