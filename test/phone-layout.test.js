@@ -51,7 +51,7 @@ test('a rejected password followed by success leaves no error on the library', a
   const nodes = { '#app': app, '#login-form': form, '#login-error': error, '#login-password': password };
   const deps = {
     state, $: (sel) => nodes[sel], $$: () => [], document: { documentElement: { style: {} } },
-    pollTimer: null, setTitle() {}, BRAND: { name: 'Vestigo' }, brand: () => '', tagline: () => '', linkLabels() {},
+    pollTimer: null, setTitle() {}, BRAND: { name: 'Vestigo' }, brand: () => '', tagline: () => '', linkLabels() {}, holdPage() {},
     api: async () => { if (!attempts++) throw Error('Wrong password'); },
     fail: (e) => globalErrors.push(e.message), boot: async () => { opened = true; },
   };
