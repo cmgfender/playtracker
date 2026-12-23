@@ -7,8 +7,11 @@
 //  - A note is found by its vestigo_id, wherever you (or Game Tracker) move it or whatever you call it.
 //  - A note you already had for a game, in the same folder, is used rather than doubled. It is marked
 //    vestigo_link, and there only the hours and last day are kept up: the rest is filled where empty.
+//  - A note another Vestigo library keeps (the iPhone's own beside a server's) is left to it, and no
+//    second one is made: two libraries would otherwise change it back and forth. One of ours whose
+//    game was deleted goes to the next game of that name.
 import { ReportError, address, each, request } from './common.js';
-import { libraryGames } from './library.js';
+import { gameNames, libraryGames } from './library.js';
 
 /** Kept up in every note Vestigo made; in a note of yours only KEPT is. */
 const KEPT = new Set(['hours', 'last_played', 'vestigo_link']);
@@ -70,6 +73,7 @@ export const obsidian = {
     'A note you already had for a game keeps your own values. Only its hours, last day and empty properties are filled in.',
     'The properties are the ones the Game Tracker plugin uses. Your wishlist is not sent.',
     'You can move or rename a note. A note you delete is made again when the game changes.',
+    'Vestigo on your phone and on a server can share a vault. Give each its own folder, or the first one to write a game’s note keeps it.',
   ],
 
   check(config) {
@@ -79,7 +83,8 @@ export const obsidian = {
   },
   where: (config) => `${new URL(config.url).host}, folder ${config.folder}`,
 
-  rows({ db }) {
+  rows({ db, settings }) {
+    const names = gameNames({ db, settings });
     return { rows: libraryGames(db, { wishlist: false }).map((g) => {
       const props = {
         type: 'game', status: g.status, platform: g.platforms.length > 1 ? g.platforms : g.platforms[0], genre: g.genres.length ? g.genres : null,
@@ -87,7 +92,7 @@ export const obsidian = {
         rating: g.rating, hours: g.hours, cover: g.cover,
       };
       for (const k of Object.keys(props)) if (props[k] == null) delete props[k];
-      return { key: String(g.id), sig: JSON.stringify([g.title, props]), title: g.title, id: g.id, props };
+      return { key: String(g.id), sig: JSON.stringify([g.title, props]), title: g.title, id: names.of(g.id), names, props };
     }) };
   },
 
@@ -101,15 +106,19 @@ export const obsidian = {
       body: { or: [{ var: 'frontmatter.vestigo_id' }, { var: 'frontmatter.vestigo_link' }, { '==': [{ substr: [{ var: 'path' }, 0, inside.length] }, inside] }] },
     });
     if (!Array.isArray(found) || !found.every((f) => typeof f?.filename === 'string')) throw new ReportError('Obsidian gave an answer Vestigo does not know. Update the Local REST API plugin');
-    const byId = new Map(); const free = new Map(); const taken = new Set();
+    const byId = new Map(); const free = new Map(); const taken = new Set(); const theirs = new Set();
+    const where = (id) => rows[0].names.where(id);
     for (const { filename, result } of found) {
       taken.add(filename.toLowerCase());
-      if (result === true) { const k = fold(filename.split('/').pop().replace(/\.md$/i, '')); if (!free.has(k)) free.set(k, filename); }
-      else if (!byId.has(String(result))) byId.set(String(result), filename);
+      const k = fold(filename.split('/').pop().replace(/\.md$/i, '')); const of = result === true ? 'nobody' : where(String(result));
+      if (of === 'here') { if (!byId.has(String(result))) byId.set(String(result), filename); }
+      else if (of === 'elsewhere') { if (filename.startsWith(inside)) theirs.add(k); }
+      else if (!free.has(k)) free.set(k, filename);
     }
     return each(rows, async (r) => {
       const name = noteName(r.title);
-      let path = byId.get(String(r.id));
+      let path = byId.get(r.id);
+      if (!path && theirs.has(fold(name))) return;
       if (!path && free.has(fold(name))) { path = free.get(fold(name)); free.delete(fold(name)); }
       // (with its size: a note is written over only when all of it was read)
       const read = async (p) => {
@@ -126,12 +135,14 @@ export const obsidian = {
           if (!taken.has(path.toLowerCase())) {
             text = await read(path);
             const of = text === null ? null : property(text, 'vestigo_id') || property(text, 'vestigo_link');
-            if (!of || of === String(r.id)) break;
+            if (!of || of === r.id || where(of) === 'gone') break;
+            if (where(of) === 'elsewhere') return;
           }
-          path = `${inside}${name} (${n ? `${r.id}-${n}` : r.props.released || r.id}).md`;
+          path = `${inside}${name} (${n ? n + 1 : r.props.released || 2}).md`;
         }
       }
-      const mine = text !== null && property(text, 'vestigo_id') !== String(r.id);
+      // (yours unless it holds an id of ours, for this game or for one that is gone)
+      const mine = text !== null && !property(text, 'vestigo_id');
       taken.add(path.toLowerCase());
       const next = withProperties(text ?? (r.props.cover ? `![|260](${r.props.cover})\n` : ''), { ...r.props, [mine ? 'vestigo_link' : 'vestigo_id']: r.id }, { mine });
       if (next !== text) await ask(noteUrl(config, path), { method: 'PUT', headers: { 'Content-Type': 'text/markdown' }, raw: true, body: next });
