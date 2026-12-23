@@ -189,6 +189,18 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a text size changed over the open app is noticed at once', async () => {
+    const h = await inApp('/library');
+    try {
+      const big = () => h.page.evaluate(() => document.documentElement.classList.contains('big-type'));
+      assert.equal(await big(), false);
+      await h.page.evaluate(() => document.documentElement.style.setProperty('font-size', '30px', 'important'));
+      await waitUntil(big, { message: 'the largest sizes\' layout' });
+      await h.page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+      await waitUntil(async () => !(await big()), { message: 'and back' });
+    } finally { await h.close(); }
+  });
+
   test('a chosen button keeps its own ink on the accent', async () => {
     const h = await inApp('/librarian/duplicates');
     try {

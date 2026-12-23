@@ -74,6 +74,32 @@ describe('the iPhone app feels native', UI, () => {
     } finally { await page.unrouteAll({ behavior: 'ignoreErrors' }); await close(); }
   });
 
+  test('Back in a long list of sessions ends on the same row', async () => {
+    for (const motion of ['no-preference', 'reduce']) {
+      const { page, close } = await inApp('/sessions', { motion });
+      try {
+        // the row in the middle of the screen, far down
+        await page.evaluate(async () => { for (let y = 0; y <= 4200; y += 300) { window.scrollTo(0, y); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); } });
+        await page.waitForTimeout(300);
+        const row = () => page.evaluate(() => {
+          const a = [...document.querySelectorAll('#view .sess a.ttl')].map((x) => ({ x, r: x.getBoundingClientRect() })).filter(({ r }) => r.height && r.top > 250 && r.top < 700)[0];
+          return a && { top: Math.round(a.r.top), at: [...document.querySelectorAll('#view .sess')].indexOf(a.x.closest('.sess')) };
+        });
+        const was = await row();
+        assert.ok(was?.at > 20, 'far down the list');
+        await page.evaluate((n) => document.querySelectorAll('#view .sess')[n].querySelector('a.ttl').click(), was.at);
+        await page.waitForURL('**/game/*');
+        await still(page);
+        await page.locator('.top-back').tap();
+        await page.waitForURL('**/sessions');
+        await still(page);
+        await page.waitForTimeout(300);
+        const top = await page.evaluate((n) => Math.round(document.querySelectorAll('#view .sess')[n].querySelector('a.ttl').getBoundingClientRect().top), was.at);
+        assert.ok(Math.abs(top - was.top) <= 3, `${motion}: was at ${was.top}, now at ${top}`);
+      } finally { await close(); }
+    }
+  });
+
   test('Back brings the library\'s covers with it, not their placeholders', async () => {
     S.app.db.prepare("UPDATE games SET cover_url = '/icon-192.png'").run();
     const { page, close } = await inApp('/library');

@@ -960,6 +960,11 @@ const bigType = () => document.documentElement.classList.toggle('big-type', pars
 bigType();
 addEventListener('resize', bigType);
 document.addEventListener('visibilitychange', bigType); // Dynamic Type changed in Settings while the app was away
+// ... or over the open app, from Control Center: nothing is told, but a box one rem wide changes its size
+if (window.vestigoApp && typeof ResizeObserver === 'function') {
+  const rem = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'rem', ariaHidden: 'true' }));
+  new ResizeObserver(bigType).observe(rem);
+}
 // WebKit on iOS shows :active (the pressed look of buttons, tabs and cards) only once a touch listener exists
 document.addEventListener('touchstart', () => {}, { passive: true });
 export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
@@ -1062,7 +1067,7 @@ async function returnToPage(y) {
   const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
   if (revision === routed && window.vestigoApp && !state.needLogin && y != null) {
-    window.scrollTo({ top:y });
+    scrollBack(y);
     keepPlace();
   }
 }
@@ -1385,12 +1390,21 @@ async function startMove() {
   return move;
 }
 let lastMove = null;
+/** To a place the page was left at. Rows off screen only guess their height, so all are measured first, or it lands rows away. */
+function scrollBack(y) {
+  const view = $('#view');
+  if (y) {
+    view?.classList.add('measured');
+    requestAnimationFrame(() => requestAnimationFrame(() => view?.classList.remove('measured')));
+  }
+  window.scrollTo({ top: y });
+}
 /** Put the new page in place, at the scroll it opens at when it slides in. */
 function swapPage(view, move) {
   showView(view);
   if (!move || move.done) return;
   move.done = true;
-  window.scrollTo({ top: move.y });
+  scrollBack(move.y);
   coversReady(view).then(move.release);
 }
 /** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
@@ -1625,7 +1639,7 @@ export function rerender() {
         field.dispatchEvent(new Event('input', {bubbles:true}));
       }
     }
-    window.scrollTo({ top: y });
+    scrollBack(y);
     if (!key || document.activeElement?.closest('.overlay')) return;
     const view = $('#view');
     const same = [...view.querySelectorAll(key.sel)].find((x) => key.text === undefined || x.textContent.trim() === key.text);

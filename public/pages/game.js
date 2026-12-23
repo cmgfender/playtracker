@@ -407,7 +407,7 @@ export async function game(view, id, stale) {
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         ${singleMemory ? '<button type="button" class="btn primary" id="g-fill-hours">Add hours</button>' : ''}
-        <button class="btn${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
+        <button class="btn g-log${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
       </div>
     </div>
     ${strip}

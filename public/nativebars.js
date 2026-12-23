@@ -5,17 +5,17 @@
 const BUTTONS = { add: '.top-add', search: '[data-action="palette"]', settings: '.top-more' };
 const shown = (el) => !!el && !el.hidden && getComputedStyle(el).display !== 'none';
 
-let paint = null; let painted = [];
+let paint = null; const painted = new Map();
 /** Any CSS colour as #rrggbb (a computed one can be a color-mix). */
 function hex(color) {
-  if (painted[0] === color) return painted[1];
+  if (painted.has(color)) return painted.get(color);
   paint ||= Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   if (!paint) return '';
   paint.clearRect(0, 0, 1, 1);
   paint.fillStyle = color;
   paint.fillRect(0, 0, 1, 1);
-  painted = [color, `#${[...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`];
-  return painted[1];
+  painted.set(color, `#${[...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`);
+  return painted.get(color);
 }
 
 /** What the bars say now, or null on a page without them (signing in, the sidebar's wide layout). */
@@ -44,6 +44,7 @@ export function barState() {
         badge: !!a.querySelector('.lr-pip:not(.hide)'), says: a.getAttribute('aria-label') || '' })),
     dark: root.dataset.theme !== 'light',
     follows: root.hasAttribute('data-theme-auto'), // the page's theme is the phone's own
+    ground: hex(getComputedStyle(root).getPropertyValue('--bg')), // what shows past the page's edges
     tint: hex(getComputedStyle(root).getPropertyValue('--accent-ink') || getComputedStyle(root).getPropertyValue('--accent')),
   };
 }
