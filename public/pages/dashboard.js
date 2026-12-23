@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, syncMessage, importing, plural, dayLabel,
+  rerender, state, syncMessage, importing, plural, dayLabel, refreshYear,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
@@ -311,6 +311,7 @@ export async function dashboard(view, stale) {
     api('/which-days').catch(() => null),
     api('/same-play').catch(() => null),
     api('/statuses/suggestions').catch(() => null),
+    reviewYear() ? refreshYear() : null, // (whether that year has play to review)
   ]);
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
@@ -623,17 +624,16 @@ function recapCard(w) {
 const slot = (k) => `<div class="card dash-slot" data-dash-slot="${k}" aria-busy="true"><div class="card-h"><h2>${DASH_SECTIONS[k].label}</h2></div><div class="skel"></div></div>`;
 
 // ---------- Today: the brief and its cards ----------
+/** In December this year, in January the year just over, else undefined. */
+const reviewYear = () => { const now = new Date(); return { 11: now.getFullYear(), 0: now.getFullYear() - 1 }[now.getMonth()]; };
 /**
  * December and January: the year's review, one tap from Today (it otherwise lives under You), as a link
- * on the line under the brief (the pick keeps the first screen), until it has been opened once. In
- * January it is last year's.
+ * on the line under the brief (the pick keeps the first screen), until it has been opened once. Never
+ * for a year without play: it opened on an empty page.
  */
 function reviewLink() {
-  const now = new Date();
-  const mo = now.getMonth();
-  if (mo !== 11 && mo !== 0) return '';
-  const year = mo === 11 ? now.getFullYear() : now.getFullYear() - 1;
-  if (year > (state.latestYear || year)) return '';
+  const year = reviewYear();
+  if (!year || (state.playedYears && !state.playedYears.includes(year))) return '';
   try { if (localStorage.getItem(`vestigo-wr-seen-${year}`)) return ''; } catch { /* private mode */ }
   return `<a class="dash-year" href="/wrapped/${year}" data-link>${icon('trail', 'ic-inline')}Your ${year} in review is ready${icon('chevR', 'ic-inline')}</a>`;
 }

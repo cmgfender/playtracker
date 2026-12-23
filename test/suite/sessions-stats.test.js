@@ -1223,8 +1223,12 @@ describe('heatmap, year in review, years', () => {
 
   test('years with data, newest first, always including the current year', async () => {
     assert.deepEqual(await h.get('/stats/years'), [2026, 2025, 2024]);
+    assert.deepEqual(await h.get('/stats/years?played=true'), [2026, 2025, 2024]);
     const h2 = await startApp();
-    try { assert.deepEqual(await h2.get('/stats/years'), [2026]); } finally { h2.close(); }
+    try {
+      assert.deepEqual(await h2.get('/stats/years'), [2026]);
+      assert.deepEqual(await h2.get('/stats/years?played=true'), []);
+    } finally { h2.close(); }
   });
 });
 
