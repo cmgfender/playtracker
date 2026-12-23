@@ -7,7 +7,7 @@ import { prose } from './shared.js';
 import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { youCards, rarestCard } from './series-you.js';
-import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords, keepsPlace } from './franchises.js';
+import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords } from './franchises.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
 const hours = (m) => fmtMin(m, { short: m >= 600 });
@@ -139,7 +139,6 @@ export function seriesPage(view, l, { back, standing, chart, mount }) {
   view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${youCards(f)}${rarestCard(f)}${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
   mount(view);
   franchiseBody(view.querySelector('#lg-series'), f);
-  keepsPlace(view);
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
     if (add) addGameModal({ title: add.dataset.addGame, note: `Played it before, or somewhere ${BRAND.name} does not see? Add it with roughly how long and when.` }).catch(() => {});

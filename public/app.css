@@ -550,6 +550,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .lib-list .lib-status { text-align: end; }
 }
 .lib-list .li:first-child { border-top: 0; }
+/* a page of games not drawn yet, above the ones you came back to: its height holds their place */
+.lib-gap { grid-column: 1 / -1; }
+.lib-gap > div { position: sticky; top: 45vh; padding: 12px; text-align: center; }
 .lib-list .li:hover, .lib-list .li:active, a.item:active { background: var(--panel2); }
 .lib-list .cover { width: 40px; border-radius: 8px; }
 .toolbar { position: sticky; top: 0; z-index: 10; padding: 10px 0; margin: -10px 0 12px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }

@@ -43,6 +43,7 @@ function weekOf(t) {
   return d.getTime();
 }
 
+const PAGE = 150; // sessions read at once
 export async function sessions(view, stale) {
   const q0 = new URLSearchParams(location.search);
   const f = {
@@ -54,8 +55,8 @@ export async function sessions(view, stale) {
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
   const range = () => periodRange(f.period, f);
-  const fetchPage = (reset) => {
-    const p = new URLSearchParams({ limit: '150', kind: f.kind, versions: '1' });
+  const fetchPage = (reset, limit = PAGE) => {
+    const p = new URLSearchParams({ limit: String(limit), kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
     const r0 = range();
     if (r0.from) p.set('from', r0.from);
@@ -66,7 +67,24 @@ export async function sessions(view, stale) {
     if (f.game_id) p.set('game_id', f.game_id);
     return api(`/sessions?${p}`);
   };
-  const [lt, first] = await Promise.all([api('/stats/lifetime'), fetchPage(true)]);
+  // Back to a list scrolled far down: as many sessions as it held, or your place isn't there to return to
+  const kept = (history.state?.y ?? history.state?.viewY) > 0 ? history.state.list?.rows || 0 : 0;
+  const upTo = (n) => Math.min(1000, Math.max(PAGE, n)); // (the most the server gives at once)
+  const firstPages = async () => {
+    try {
+      let r = await fetchPage(true, upTo(kept));
+      while (r.next && r.items.length < kept) {
+        cursor = r.next;
+        const more = await fetchPage(false, upTo(kept - r.items.length));
+        r = { ...more, items: [...r.items, ...more.items] };
+      }
+      return r;
+    } catch (error) {
+      if (kept <= PAGE) throw error;
+      return fetchPage(true); // (offline, only the pages read as you scrolled are kept)
+    }
+  };
+  const [lt, first] = await Promise.all([api('/stats/lifetime'), firstPages()]);
   if (stale()) return;
   // nothing played at all yet: no filters or Select to offer, only the way to add some
   const nothing = !lt.sessions && !lt.total_minutes;
@@ -96,6 +114,17 @@ export async function sessions(view, stale) {
     <div class="card" style="padding-top:0"><div class="list" id="s-list"></div><div id="s-more" class="center" style="padding:14px"></div></div>
     <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
   const list = $('#s-list');
+  // what Back needs: how many sessions were here, and which row was at the top of the screen
+  const rowsNow = () => [...list.querySelectorAll(':scope > .item')];
+  state.longList = {
+    now: () => {
+      if (stale() || !all.length) return undefined;
+      const items = rowsNow();
+      const at = items.findIndex((el) => el.getBoundingClientRect().bottom > 160);
+      return at < 0 ? { rows: all.length } : { rows: all.length, at, top: Math.round(items[at].getBoundingClientRect().top) };
+    },
+    row: (at) => (stale() ? null : rowsNow()[at]),
+  };
   const dayMin = new Map(); // minutes shown in each day header
   const weeks = new Map(); // week -> { minutes, n } shown in its subtotal row
   // a week subtotal row ahead of each week, once the period is longer than a week
