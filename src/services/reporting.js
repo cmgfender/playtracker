@@ -72,8 +72,8 @@ export class Reporting {
     const { rows, unmatched = 0 } = t.rows({ db: this.db, settings: this.settings, config, playing: this.playing, runtime: this.runtime });
     return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig)) };
   }
-  /** Forget what a target was sent, unless it must stay known (keep). */
-  #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target = ?').run(t.id); }
+  /** Forget what a target was sent, and what left without an answer, unless it must stay known (keep). */
+  #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
   #mark(id, rows, at) {
     const put = this.db.prepare('INSERT INTO reports_sent(target, key, sig, sent_at) VALUES (?, ?, ?, ?) ON CONFLICT(target, key) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
     tx(this.db, () => { for (const r of rows) unmemoized(this.db, put.run(id, r.key, r.sig, at)); });
