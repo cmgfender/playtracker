@@ -63,9 +63,10 @@ function matchKey(key, g, igdbKey) {
   return d < 0 && named ? { hit: best, how: 'title' } : null;
 }
 
-const HUB_IDS = new Set(WITH_HUBS.flatMap((f) => f.hubs.flatMap((hub) => [...hub.idset])));
-const NOWHERE = Symbol('nowhere');
-const placed = new Map(); // what a title was found to be (findEntry), by all that decides it: the same every time
+const HUB_BY_ID = new Map();
+for (const f of WITH_HUBS) for (const hub of f.hubs) for (const id of hub.idset) if (!HUB_BY_ID.has(id)) HUB_BY_ID.set(id, { f, hub });
+const known = new Map();
+const KNOWN_MAX = 20000;
 
 /**
  * What a game is in the curated franchises: { f, e, how: title|version|test|bonus } or
@@ -73,18 +74,19 @@ const placed = new Map(); // what a title was found to be (findEntry), by all th
  */
 export function entryOf(g) {
   const ids = g.ids || [];
-  if (ids.some((id) => HUB_IDS.has(id))) for (const f of WITH_HUBS) for (const hub of f.hubs) if (ids.some((id) => hub.idset.has(id))) return { f, hub, how: 'hub' };
-  const played = g.played_from ?? (g.first_day ? Number(g.first_day.slice(0, 4)) : null);
-  const key = JSON.stringify([g.title, g.igdb_name, g.release_year, played, new Date().getFullYear()]);
-  let hit = placed.get(key);
-  if (hit === undefined) {
-    if (placed.size >= 10_000) placed.clear();
-    placed.set(key, hit = findEntry(g) ?? NOWHERE);
-  }
-  return hit === NOWHERE ? null : hit;
+  for (const id of ids) { const h = HUB_BY_ID.get(id); if (h) return { ...h, how: 'hub' }; }
+  // the rest hangs on the title, IGDB's name and two years only, and a library asks it again after
+  // every sync: each is worked out once
+  const year = new Date().getFullYear();
+  const key = `${year}|${g.release_year ?? ''}|${g.played_from ?? (g.first_day ? g.first_day.slice(0, 4) : '')}|${g.igdb_name || ''}|${g.title}`;
+  if (known.has(key)) return known.get(key);
+  const hit = byTitle(g);
+  if (known.size >= KNOWN_MAX) known.clear();
+  known.set(key, hit);
+  return hit;
 }
 
-function findEntry(g) {
+function byTitle(g) {
   const igdbKey = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
   const as = (m, how) => m && { f: m.hit.f, e: m.hit.e, how: how || m.how };
   const title = yearless(g.title);

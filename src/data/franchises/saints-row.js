@@ -6,6 +6,15 @@ export default {
     ['Saints Row: The Third', 'Over the top', 'Steelport, a simulation and Hell: the series turns absurd'],
     ['Saints Row (2022)', 'Reboot', 'A new crew of Saints in Santo Ileso'],
   ],
+  look: ['#5b2a86', '#c9a227'],
+  map: {
+    kind: 'rail', title: 'From a street gang to the White House',
+    note: 'It gets stranger every time, then starts again.',
+    rows: [
+      ['The Saints', 'In order', [['Saints Row', 'Stilwater'], ['Saints Row 2', 'Stilwater again'], ['Saints Row: The Third', 'Steelport'], ['Saints Row IV', 'A simulated Steelport'], ['Saints Row: Gat out of Hell', 'New Hades']]],
+      ['A new gang', 'The story starts again', [['Saints Row (2022)', 'Santo Ileso']]],
+    ],
+  },
   entries: [
     [2006, 'Saints Row'],
     [2008, 'Saints Row 2'],

@@ -6,6 +6,17 @@ export default {
     ['Spyro: Season of Ice', 'After Insomniac', 'Other studios, on GBA, DS, PS2, GameCube and Xbox'],
     ['The Legend of Spyro: A New Beginning', 'The Legend of Spyro', 'A reboot trilogy with a new story and a darker tone'],
   ],
+  look: ['#6a3fa0', '#f0a830'],
+  map: {
+    kind: 'lanes', title: 'Three Spyros',
+    note: 'The Reignited Trilogy is the first three, rebuilt.',
+    rows: [
+      ['The trilogy', 'Insomniac, on PlayStation', ['Spyro the Dragon', "Spyro 2: Ripto's Rage!", 'Spyro: Year of the Dragon']],
+      ['After it', 'Other studios carry on', ['Spyro: Enter the Dragonfly', "Spyro: A Hero's Tail"]],
+      ['The Legend of Spyro', 'The story starts again', ['The Legend of Spyro: A New Beginning', 'The Legend of Spyro: The Eternal Night', 'The Legend of Spyro: Dawn of the Dragon']],
+      ['In your hands', 'Game Boy Advance and DS', ['Spyro: Season of Ice', 'Spyro 2: Season of Flame', 'Spyro: Attack of the Rhynocs', 'Spyro Orange: The Cortex Conspiracy', 'Spyro: Shadow Legacy']],
+    ],
+  },
   entries: [
     [1998, 'Spyro the Dragon'],
     [1999, "Spyro 2: Ripto's Rage!", 'main', { aka: ['Spyro 2: Gateway to Glimmer'] }],

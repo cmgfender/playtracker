@@ -16,6 +16,17 @@ export default {
       ['Builders', 'Building and crafting in the worlds of I and II', ['Dragon Quest Builders', 'Dragon Quest Builders 2']],
     ],
   },
+  look: ['#2f66c4', '#f2c14e'],
+  map: {
+    kind: 'lanes', title: 'Trilogies, and worlds of their own',
+    note: 'Two sets of games share a world. The rest each start a new one.',
+    rows: [
+      ['The Erdrick story', 'In order of events: XI, III, I, II', ['Dragon Quest XI', 'Dragon Quest III', 'Dragon Quest', 'Dragon Quest II']],
+      ['Zenithia', 'A castle in the sky', ['Dragon Quest IV', 'Dragon Quest V', 'Dragon Quest VI']],
+      ['Worlds of their own', 'Start with any', ['Dragon Quest VII', 'Dragon Quest VIII', 'Dragon Quest IX', 'Dragon Quest X']],
+      ['Builders and others', 'Other ways to play', ['Dragon Quest Builders', 'Dragon Quest Builders 2', 'Dragon Quest Heroes', 'Dragon Quest Monsters: The Dark Prince']],
+    ],
+  },
   entries: [
     [1986, 'Dragon Quest', 'main', { aka: ['Dragon Warrior'] }],
     [1987, 'Dragon Quest II', 'main', { aka: ['Dragon Warrior II'] }],

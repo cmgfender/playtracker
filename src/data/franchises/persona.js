@@ -17,6 +17,18 @@ export default {
       ['Persona Q', 'Dungeon crawlers that bring the casts together', ['Persona Q: Shadow of the Labyrinth', 'Persona Q2: New Cinema Labyrinth']],
     ],
   },
+  look: ['#c4162a', '#3aa0e0'],
+  map: {
+    kind: 'numbers', title: 'Each number, and its cast',
+    note: 'A new school and a new cast each time. The spin-offs bring them back.',
+    rows: [
+      ['1', 'Revelations: Persona', []],
+      ['2', 'Persona 2: Innocent Sin', ['Persona 2: Eternal Punishment']],
+      ['3', 'Persona 3', ['Persona 3: Dancing in Moonlight']],
+      ['4', 'Persona 4', ['Persona 4 Arena', 'Persona 4 Arena Ultimax', 'Persona 4: Dancing All Night']],
+      ['5', 'Persona 5', ['Persona 5: Dancing in Starlight', 'Persona 5 Strikers', 'Persona 5 Tactica', 'Persona 5: The Phantom X']],
+    ],
+  },
   entries: [
     [1996, 'Revelations: Persona', 'main', { aka: ['Persona', 'Shin Megami Tensei: Persona'] }],
     [1999, 'Persona 2: Innocent Sin'],

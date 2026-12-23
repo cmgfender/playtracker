@@ -26,6 +26,8 @@
 //       start: 'where to start, and which games follow on from one another',
 //       lines: [[name, what it is, [entry titles, in release order]], ...]   sub-series that run side by side
 //     }
+//     look: ['#1f7a4d', '#d8b04a']  the page's two colours: the first deep enough for white text on its dark half
+//     map: { kind, title, note, cols?, rows }   how its games really relate (see below)
 //   };
 //
 // entries
@@ -43,6 +45,12 @@
 //   aka      other titles it is sold under
 //   play     how it is played, where that is not a game you buy and finish: free (free to play),
 //            mmo (an online world, often with a subscription), online (online only)
+// map: drawn at the top of the series' page
+//   tree     a story that splits: rows [name, note, [titles], 'trunk' | 'branch' | 'apart']
+//   lanes    kinds of game side by side: rows [name, note, [titles]]
+//   rail     one order, each game with where or when it is: rows [name, note, [[title, label], ...]]
+//   grid     who (or what) is in which game: cols [[title, label], ...], rows [name, note, [titles of cols]]
+//   numbers  numbered worlds: rows [number, title, [the other games of that world]]
 // eras: an era runs from its first entry to the next era's first entry, in release order
 // hubs: launchers that hold several games of the series (their time cannot be split by game), known
 //   by their store ids

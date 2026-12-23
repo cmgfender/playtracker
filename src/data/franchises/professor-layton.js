@@ -6,6 +6,16 @@ export default {
     ['Professor Layton and the Last Specter', 'The prequel trilogy', 'Set before Curious Village: Last Specter, Miracle Mask and Azran Legacy'],
     ["Layton's Mystery Journey: Katrielle and the Millionaires' Conspiracy", 'Katrielle', "Layton's daughter Katrielle solves cases in London"],
   ],
+  look: ['#5b3b1e', '#c98d3c'],
+  map: {
+    kind: 'rail', title: 'Two trilogies, back to front',
+    note: 'The second trilogy is set before the first, so either is a place to begin.',
+    rows: [
+      ['The first trilogy', 'Layton and Luke', [['Professor Layton and the Curious Village', 'St. Mystere'], ['Professor Layton and the Diabolical Box', 'Dropstone and Folsense'], ['Professor Layton and the Unwound Future', 'London']]],
+      ['The prequels', 'How they met', [['Professor Layton and the Last Specter', 'Misthallery'], ['Professor Layton and the Miracle Mask', "Monte d'Or"], ['Professor Layton and the Azran Legacy', 'Around the world']]],
+      ['The next generation', 'His daughter', [["Layton's Mystery Journey: Katrielle and the Millionaires' Conspiracy", 'London, with Katrielle']]],
+    ],
+  },
   entries: [
     [2007, 'Professor Layton and the Curious Village'],
     [2007, 'Professor Layton and the Diabolical Box', 'main', { aka: ["Professor Layton and Pandora's Box"] }],

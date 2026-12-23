@@ -13,7 +13,7 @@ export default {
     [2000, 'Escape from Monkey Island'],
     [2009, 'Tales of Monkey Island'],
     [2009, 'The Secret of Monkey Island: Special Edition', 'remaster', { of: 'The Secret of Monkey Island', era: 'LucasArts' }],
-    [2010, "Monkey Island 2 Special Edition: LeChuck's Revenge", 'remaster', { of: "Monkey Island 2: LeChuck's Revenge", era: 'LucasArts' }],
+    [2010, "Monkey Island 2 Special Edition: LeChuck's Revenge", 'remaster', { of: "Monkey Island 2: LeChuck's Revenge", aka: ['Monkey Island 2: SE'], era: 'LucasArts' }],
     [2011, 'Monkey Island: Special Edition Collection', 'collection', { includes: ['The Secret of Monkey Island: Special Edition', "Monkey Island 2 Special Edition: LeChuck's Revenge"], era: 'LucasArts' }],
     [2022, 'Return to Monkey Island'],
   ],

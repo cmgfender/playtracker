@@ -6,6 +6,15 @@ export default {
     ['The Awesome Adventures of Captain Spirit', 'The Diaz brothers', "Sean and Daniel's road trip, and the Captain Spirit spin-off"],
     ['Life Is Strange: True Colors', 'Later games', "Alex Chen in Haven Springs, then Max Caulfield's return"],
   ],
+  look: ['#3f7f8c', '#d98a4e'],
+  map: {
+    kind: 'rail', title: 'A power, and a town',
+    note: "In story order. Max's story runs through three of them; the others have new leads.",
+    rows: [
+      ['Max and Chloe', 'Best in this order', [['Life Is Strange: Before the Storm', 'Arcadia Bay, 3 years before'], ['Life Is Strange', 'Arcadia Bay'], ['Life Is Strange: Double Exposure', 'Caledon University'], ['Life Is Strange: Reunion', 'Caledon again']]],
+      ['Others', 'New leads', [['The Awesome Adventures of Captain Spirit', 'Before 2'], ['Life Is Strange 2', 'On the road to Mexico'], ['Life Is Strange: True Colors', 'Haven Springs']]],
+    ],
+  },
   entries: [
     [2015, 'Life Is Strange'],
     [2017, 'Life Is Strange: Before the Storm'],

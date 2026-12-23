@@ -20,6 +20,19 @@ export default {
       ['Bad Company', 'The four soldiers of B Company, with buildings you can blow apart', ['Battlefield: Bad Company', 'Battlefield: Bad Company 2']],
     ],
   },
+  look: ['#2b5f7a', '#f08a3c'],
+  map: {
+    kind: 'lanes', title: 'War by war',
+    note: 'The numbers follow no order: 1 is the First World War, and 2142 is 136 years after it came out.',
+    rows: [
+      ['The First World War', '1914 to 1918', ['Battlefield 1']],
+      ['The Second World War', 'Where it began', ['Battlefield 1942', 'Battlefield V', 'Battlefield 1943']],
+      ['Vietnam', 'Jungle and helicopters', ['Battlefield Vietnam']],
+      ['Modern war', 'Today, or close to it', ['Battlefield 2', 'Battlefield 3', 'Battlefield 4', 'Battlefield 6', 'Battlefield: Bad Company', 'Battlefield: Bad Company 2']],
+      ['Cops and criminals', 'No war at all', ['Battlefield Hardline']],
+      ['The future', 'Wars to come', ['Battlefield 2042', 'Battlefield 2142']],
+    ],
+  },
   entries: [
     [2002, 'Battlefield 1942'],
     [2004, 'Battlefield Vietnam'],

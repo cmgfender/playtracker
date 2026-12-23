@@ -18,6 +18,17 @@ export default {
       ['Super Mario Maker', 'Build courses and play everyone else’s', ['Super Mario Maker', 'Super Mario Maker 2']],
     ],
   },
+  look: ['#d92b2b', '#2f6fe0'],
+  map: {
+    kind: 'lanes', title: 'Two kinds of Mario',
+    note: 'Side-scrolling and 3D have run side by side since Super Mario 64.',
+    rows: [
+      ['2D on the TV', 'Run right to the flagpole', ['Super Mario Bros.', 'Super Mario Bros.: The Lost Levels', 'Super Mario Bros. 2', 'Super Mario Bros. 3', 'Super Mario World', "Super Mario World 2: Yoshi's Island", 'New Super Mario Bros. Wii', 'New Super Mario Bros. U', 'Super Mario Bros. Wonder']],
+      ['2D in your hands', 'Game Boy, DS and 3DS', ['Super Mario Land', 'Super Mario Land 2: 6 Golden Coins', 'New Super Mario Bros.', 'New Super Mario Bros. 2']],
+      ['3D, wide open', 'Worlds to explore for stars, shines and moons', ['Super Mario 64', 'Super Mario Sunshine', 'Super Mario Odyssey']],
+      ['3D, course by course', 'A path to the goal, from planets to obstacle courses', ['Super Mario Galaxy', 'Super Mario Galaxy 2', 'Super Mario 3D Land', 'Super Mario 3D World']],
+    ],
+  },
   entries: [
     [1985, 'Super Mario Bros.'],
     [1986, 'Super Mario Bros.: The Lost Levels'],

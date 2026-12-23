@@ -14,6 +14,15 @@ export default {
       ['PSP', "Ready at Dawn's handheld chapters", ['God of War: Chains of Olympus', 'God of War: Ghost of Sparta']],
     ],
   },
+  look: ['#7d1b1b', '#7fb4d6'],
+  map: {
+    kind: 'rail', title: 'Two pantheons, one man',
+    note: 'In the order it happens to Kratos.',
+    rows: [
+      ['Greece', 'From boy to god-killer', [['God of War Sons of Sparta', '1'], ['God of War: Ascension', '2'], ['God of War: Chains of Olympus', '3'], ['God of War (2005)', '4'], ['God of War: Ghost of Sparta', '5'], ['God of War: Betrayal', '6'], ['God of War II', '7'], ['God of War III', '8']]],
+      ['The Norse lands', 'A father and his son', [['God of War (2018)', '9'], ['God of War Ragnarök', '10']]],
+    ],
+  },
   entries: [
     [2005, 'God of War (2005)', 'main', { aka: ['God of War'] }],
     [2007, 'God of War II'],

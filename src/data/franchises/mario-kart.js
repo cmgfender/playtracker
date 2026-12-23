@@ -13,6 +13,15 @@ export default {
       ['Handhelds', 'Made for Game Boy Advance, DS and 3DS', ['Mario Kart: Super Circuit', 'Mario Kart DS', 'Mario Kart 7']],
     ],
   },
+  look: ['#1f7fd1', '#f2b705'],
+  map: {
+    kind: 'rail', title: 'One for every console',
+    note: 'Nintendo makes about one a machine, so yours says which ones you had.',
+    rows: [
+      ['On the TV', 'Split screen on the sofa', [['Super Mario Kart', 'Super NES'], ['Mario Kart 64', 'Nintendo 64'], ['Mario Kart: Double Dash!!', 'GameCube'], ['Mario Kart Wii', 'Wii'], ['Mario Kart 8', 'Wii U'], ['Mario Kart World', 'Switch 2']]],
+      ['In your hands', 'Handhelds', [['Mario Kart: Super Circuit', 'Game Boy Advance'], ['Mario Kart DS', 'DS'], ['Mario Kart 7', '3DS']]],
+    ],
+  },
   entries: [
     [1992, 'Super Mario Kart'],
     [1996, 'Mario Kart 64'],

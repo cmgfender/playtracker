@@ -12,6 +12,15 @@ export default {
       ['The numbered games', 'Dante, Nero and V against the demon world', ['Devil May Cry', 'Devil May Cry 2', "Devil May Cry 3: Dante's Awakening", 'Devil May Cry 4', 'Devil May Cry 5']],
     ],
   },
+  look: ['#8a1420', '#5b6f9c'],
+  map: {
+    kind: 'rail', title: 'In story order',
+    note: "Capcom's own order: 3 comes first, and 2 sits before 4.",
+    rows: [
+      ['Sons of Sparda', 'In the order it happens', [["Devil May Cry 3: Dante's Awakening", 'Dante and Vergil, young'], ['Devil May Cry', 'Mallet Island'], ['Devil May Cry 2', 'Dumary Island'], ['Devil May Cry 4', 'Nero in Fortuna'], ['Devil May Cry 5', 'Nero, Dante and V']]],
+      ['On its own', 'Another Dante', [['DmC: Devil May Cry', 'Limbo City']]],
+    ],
+  },
   entries: [
     [2001, 'Devil May Cry'],
     [2003, 'Devil May Cry 2'],

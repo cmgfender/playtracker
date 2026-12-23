@@ -13,8 +13,8 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
-import { franchiseList, franchiseDetail } from './franchises.js';
+import { dayKey, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
+import { franchiseIndex, franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership, unitGame, careerGames } from './legends/members.js';
 import { isConsole } from './legends/consoles.js';
@@ -45,23 +45,41 @@ const weeksOf = (w) => Math.max(1, (new Date(`${w.to}T12:00`) - new Date(`${w.fr
 const round1 = (n) => Math.round(n * 10) / 10;
 const minutesOf = (plays) => plays.reduce((a, p) => a + p.minutes, 0);
 
+/** A kind's legends by minutes, the most played first: [[id, minutes]]; of those with at least `least` games. */
+const rankOf = (m, kind, least = 1) => [...m.sets[kind]].filter(([, ids]) => ids.length >= least).map(([id, ids]) => [id, minutesOf(playsOf(m, ids))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+
 /**
  * Where every legend stands: the career's minutes, and each kind's legends by minutes, the most played
- * first ({ total, rank: { maker: [[id, minutes]], ... } }). A legend with no time has no place.
+ * first ({ total, rank: { maker: [[id, minutes]], ... } }). A legend with no time has no place. (A series: seriesStandings.)
  */
 function standings(db, now) {
   return keptLibraryMemo(db, `legends:standing:${dayKey(now)}`, () => {
     const m = membership(db, { now });
     const rank = {};
     const least = { trend: TREND_MIN_GAMES, genre: GENRE_MIN_GAMES };
-    for (const kind of ['series', 'maker', 'generation', 'trend', 'genre']) {
-      rank[kind] = [...m.sets[kind]].filter(([, ids]) => ids.length >= (least[kind] || 1)).map(([id, ids]) => [id, minutesOf(playsOf(m, ids))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    for (const kind of ['maker', 'generation', 'trend', 'genre']) {
+      rank[kind] = rankOf(m, kind, least[kind]);
     }
     // platforms: where it was played (a console, else Steam, a PC), as Legends lists them
     rank.platform = [...(m.sets.place || [])].map(([id]) => [id, minutesOf(placePlays(m, id))]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
     return { total: [...m.games.values()].reduce((a, g) => a + g.minutes, 0), rank };
   });
 }
+
+/**
+ * A series' membership and standing, from the part of it a series page needs: no makers, trends,
+ * genres or consoles worked out (two thirds of the wait on a big library, and none of it shown).
+ */
+function seriesCareer(db, now) {
+  const { games, units, seriesNames, seriesSets } = careerGames(db, { now });
+  return { games, units, seriesNames, sets: { series: seriesSets } };
+}
+const seriesStandings = (db, now) => keptMemo(db, `legends:standing:series:${dayKey(now)}`, () => {
+  const m = seriesCareer(db, now);
+  // (the series the list shows: one you have only a demo or a soundtrack of is not among them)
+  const index = franchiseIndex(db, { now });
+  return { total: [...m.games.values()].reduce((a, g) => a + g.minutes, 0), rank: { series: rankOf(m, 'series').filter(([id]) => index.get(id)?.totals.games > 0) } };
+});
 
 /** Dated play on no console (Steam, a PC, a phone): { minutes, share (% of the career), from, to (years), places: [{ id, name, minutes }] } | null. */
 function offConsole(places, total) {
@@ -135,7 +153,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
   const today = dayKey(now);
   const eras = listEras(settings);
   return keptLibraryMemo(db, `legends:one:${kind}:${id}:${today}:${kind === 'era' ? JSON.stringify(eras) : ''}`, () => {
-    const m = membership(db, { now });
+    const m = kind === 'series' ? seriesCareer(db, now) : membership(db, { now });
     const L = { kind, id: String(id), today, seriesNames: m.seriesNames, window: null };
     let own = {};
     if (kind === 'series') {
@@ -226,7 +244,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
     if (kind !== 'era') L.achievements = L.plays.reduce((a, p) => a + (p.game.unlocked || 0), 0);
     const story = tell(L);
     // where it stands: its share of all the time on record, and its place among its kind
-    const st = standings(db, now);
+    const st = kind === 'series' ? seriesStandings(db, now) : standings(db, now);
     const list = st.rank[kind] || null;
     const at = list ? list.findIndex((x) => x[0] === L.id) : -1;
       // (first of one is no place: left out)

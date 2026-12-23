@@ -18,6 +18,20 @@ export default {
       ['Remakes', 'Rebuilt from the ground up', ['Resident Evil (2002)', 'Resident Evil 2 (2019)', 'Resident Evil 3 (2020)', 'Resident Evil 4 (2023)']],
     ],
   },
+  look: ['#8e1220', '#d9d2c5'],
+  map: {
+    kind: 'grid', title: 'Who lived through what',
+    note: 'In the order the story takes place, with the year each game is set. A remake counts for its original.',
+    cols: [['Resident Evil Zero', '1998'], ['Resident Evil', '1998'], ['Resident Evil 2', '1998'], ['Resident Evil 3: Nemesis', '1998'], ['Resident Evil – Code: Veronica', '1998'], ['Resident Evil 4', '2004'], ['Resident Evil: Revelations', '2005'], ['Resident Evil 5', '2009'], ['Resident Evil: Revelations 2', '2011'], ['Resident Evil 6', '2013'], ['Resident Evil 7: Biohazard', '2017'], ['Resident Evil Village', '2021'], ['Resident Evil Requiem', '2026']],
+    rows: [
+      ['Chris Redfield', 'S.T.A.R.S., then the BSAA', ['Resident Evil', 'Resident Evil – Code: Veronica', 'Resident Evil: Revelations', 'Resident Evil 5', 'Resident Evil 6', 'Resident Evil 7: Biohazard', 'Resident Evil Village']],
+      ['Jill Valentine', 'The mansion, Raccoon City, then the BSAA', ['Resident Evil', 'Resident Evil 3: Nemesis', 'Resident Evil: Revelations', 'Resident Evil 5']],
+      ['Leon S. Kennedy', 'A rookie cop, then an agent', ['Resident Evil 2', 'Resident Evil 4', 'Resident Evil 6', 'Resident Evil Requiem']],
+      ['Claire Redfield', "Chris's sister", ['Resident Evil 2', 'Resident Evil – Code: Veronica', 'Resident Evil: Revelations 2']],
+      ['Ethan Winters', 'Looking for Mia, then for Rose', ['Resident Evil 7: Biohazard', 'Resident Evil Village']],
+      ['Someone new', 'Rebecca and Billy, Sheva, Barry, Jake, Grace', ['Resident Evil Zero', 'Resident Evil 5', 'Resident Evil: Revelations 2', 'Resident Evil 6', 'Resident Evil Requiem']],
+    ],
+  },
   entries: [
     [1996, 'Resident Evil'],
     [1998, 'Resident Evil 2'],

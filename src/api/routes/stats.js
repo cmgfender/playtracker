@@ -224,10 +224,11 @@ export function register(r, app, ctx) {
     summary: 'Franchises with games of yours, most played first: the big ones curated (every main entry in release order, the ones you do not own too, in eras, with remakes, remasters and re-releases linked to the games they are versions of), the rest from IGDB and the titles',
     tag: 'stats',
     query: { q: 'name contains', limit: 'max 2000 (default 500)' },
-    returns: '{ total, curated, items: [{ id, name, curated, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
+    returns: '{ total, curated, launch_days (games you were there for on launch day), items: [{ id, name, curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
       + 'mainline: { total, owned, played, in_played, played_in, finished } | null (curated only; owned in any version, played as itself, a remake or a remaster; in_played: main games only in a collection you played, whose titles are played_in), '
       + 'next: { title, year, kind, game_id, owned, via (the version or collection you have it in), play_as: { title, year, kind } | null (a version of it you could play, when you have none), earlier (none after your latest: the closest before it) } | null, '
-      + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most) }] }',
+      + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most), '
+      + 'steps: each main game in release order, a letter each (f finished, p played, o in your library, - not yours), pick: { title, year, why, line } | null (what its page suggests first) }] }',
   });
   r.get('/api/v1/franchises/:key', (c) => {
     const f = franchiseDetail(db, c.params.key); // (the router has decoded it)
@@ -242,7 +243,9 @@ export function register(r, app, ctx) {
       + 'of: [{ key, title, year }] (what a version is a version of; what a collection holds), partial (a remake of part of it), versions: [{ key, title, year, kind, state, game_id }] (its remakes, remasters, re-releases and the collections holding it), '
       + 'via: { game_id, title, kind, year, key, played (a collection you played) } | null (the version it stands through), addons: [{ id, title, minutes, kind: test|bonus }] (betas and bonus content of it), note (of an app), '
       + 'state: finished|playing|played|dropped|owned|missing }] (release order), '
-      + 'your_order: { games: [{ id, title, first_day, year }], in_release_order, pairs }, story: [item keys] | null (the order of the story, where it differs)',
+      + 'your_order: { games: [{ id, key (of its item), title, first_day, year, known_from (the year of the game it is a later release of, when you first played it before this release came out), released (its day, where known), launch (true: an achievement or tracked play within a day of release) }], in_release_order, pairs }, rarest: { items: [achievement + { game_id, title }] (up to 5 under 25%, two a game), unlocked (all you earned in it) }, story: [item keys] | null (the order of the story, where it differs), '
+      + 'look: [colour, colour] | null, map: { kind: tree|lanes|rail|grid|numbers, title, note, cols?, rows: [{ name | number, note, role?, key?, cells: [{ key, label? }], played, total }] } | null (how its games fit together, by item keys), '
+      + 'picks: [{ key, title, year, why: carry_on|line|yours|newest|recent|order|start|finish, state, game_id, via?, play_as?, line?, played?, total?, minutes? }] (what to play next, up to three)',
   });
   r.get('/api/v1/stats/findings', (c) => findings(db, { range: c.query.range || '365d', platform: c.query.platform || null, estimates: c.query.estimates === 'exclude' ? 'exclude' : 'include',
     weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 8, 1, 20) }), {

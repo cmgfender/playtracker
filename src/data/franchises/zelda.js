@@ -17,6 +17,18 @@ export default {
       ['Together', 'Zelda for several players', ['The Legend of Zelda: Four Swords', 'The Legend of Zelda: Four Swords Adventures', 'The Legend of Zelda: Tri Force Heroes']],
     ],
   },
+  look: ['#1f7a4d', '#d8b04a'],
+  map: {
+    kind: 'tree', title: 'One legend, three endings',
+    note: "Nintendo's official timeline: it runs as one until Ocarina of Time, then splits by how that battle ends.",
+    rows: [
+      ['Before the split', 'The first Link to the Hero of Time', ['The Legend of Zelda: Skyward Sword', 'The Legend of Zelda: The Minish Cap', 'The Legend of Zelda: Four Swords', 'The Legend of Zelda: Ocarina of Time'], 'trunk'],
+      ['The hero falls', 'Ganon wins, and Hyrule declines', ['The Legend of Zelda: A Link to the Past', "The Legend of Zelda: Link's Awakening", 'The Legend of Zelda: Oracle of Seasons', 'The Legend of Zelda: Oracle of Ages', 'The Legend of Zelda: A Link Between Worlds', 'The Legend of Zelda: Tri Force Heroes', 'The Legend of Zelda: Echoes of Wisdom', 'The Legend of Zelda', 'Zelda II: The Adventure of Link'], 'branch'],
+      ['Link goes home', 'Sent back to be a child again', ["The Legend of Zelda: Majora's Mask", 'The Legend of Zelda: Twilight Princess', 'The Legend of Zelda: Four Swords Adventures'], 'branch'],
+      ['Hyrule without a hero', 'Seven years on, the sea takes it', ['The Legend of Zelda: The Wind Waker', 'The Legend of Zelda: Phantom Hourglass', 'The Legend of Zelda: Spirit Tracks'], 'branch'],
+      ['Far in the future', 'Placed apart from all three', ['The Legend of Zelda: Breath of the Wild', 'The Legend of Zelda: Tears of the Kingdom'], 'apart'],
+    ],
+  },
   entries: [
     [1986, 'The Legend of Zelda'],
     [1987, 'Zelda II: The Adventure of Link'],

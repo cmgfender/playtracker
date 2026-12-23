@@ -4,6 +4,7 @@
 
 import { FRANCHISES } from '../../data/franchises.js';
 import { normalizeTitle } from '../titles.js';
+import { prepareMap } from './map.js';
 
 export const KINDS = ['main', 'spinoff', 'remake', 'remaster', 'rerelease', 'collection'];
 /** How an entry is played, where that is not a game you buy and finish: free to play, an MMO, online only. */
@@ -41,7 +42,7 @@ export function prepare(f) {
   const guide = f.guide ? { about: f.guide.about || null, start: f.guide.start || null,
     lines: (f.guide.lines || []).map(([name, note, titles]) => ({ name, note, entries: titles.map((t) => byTitle.get(t)?.i).filter((x) => x != null) })) } : null;
   const hubs = (f.hubs || []).map((h) => ({ ...h, idset: new Set(Object.entries(h.ids || {}).flatMap(([p, ids]) => ids.map((id) => `${p}:${id}`))) }));
-  return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide };
+  return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide, map: prepareMap(f.map, (t) => byTitle.get(t)?.i) };
 }
 
 export const CURATED = FRANCHISES.map(prepare);

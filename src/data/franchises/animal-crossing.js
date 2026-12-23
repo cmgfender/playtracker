@@ -6,6 +6,15 @@ export default {
     ['Animal Crossing: New Leaf', '3DS and Wii U', 'The player becomes mayor in New Leaf; the amiibo spin-offs'],
     ['Animal Crossing: Pocket Camp', 'Phones and Switch', 'A campsite on phones, and a deserted island in New Horizons'],
   ],
+  look: ['#3f8f5a', '#f2c14e'],
+  map: {
+    kind: 'rail', title: 'Where you move to',
+    note: 'Each game is a new place to live, and it keeps going while the console is off.',
+    rows: [
+      ['Your town', 'One move a console', [['Animal Crossing', 'A village'], ['Animal Crossing: Wild World', 'A village in your pocket'], ['Animal Crossing: City Folk', 'A village, and a city by bus'], ['Animal Crossing: New Leaf', 'A town, as its mayor'], ['Animal Crossing: New Horizons', 'A desert island']]],
+      ['Beside it', 'Homes and camps', [['Animal Crossing: Happy Home Designer', 'Designing homes'], ['Animal Crossing: amiibo Festival', 'A board game'], ['Animal Crossing: Pocket Camp', 'A campsite, on phones']]],
+    ],
+  },
   entries: [
     [2001, 'Animal Crossing'],
     [2005, 'Animal Crossing: Wild World'],

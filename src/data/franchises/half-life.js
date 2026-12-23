@@ -6,6 +6,15 @@ export default {
     ['Half-Life 2', 'Source', 'City 17, the episodes, and Half-Life rebuilt in Source'],
     ['Half-Life: Alyx', 'Source 2', 'Half-Life in virtual reality'],
   ],
+  look: ['#b5561b', '#7f8c8d'],
+  map: {
+    kind: 'rail', title: 'From Black Mesa to City 17',
+    note: 'In story order. Alyx is set before 2, and is best played after it.',
+    rows: [
+      ['Black Mesa', 'One bad day, from three sides', [['Half-Life', 'Gordon Freeman'], ['Half-Life: Opposing Force', 'A soldier sent in'], ['Half-Life: Blue Shift', 'A security guard']]],
+      ['City 17', 'About 20 years later', [['Half-Life: Alyx', '5 years before 2'], ['Half-Life 2', 'Gordon returns'], ['Half-Life 2: Episode One', 'Out of the city'], ['Half-Life 2: Episode Two', 'Into the woods']]],
+    ],
+  },
   entries: [
     [1998, 'Half-Life'],
     [1999, 'Half-Life: Opposing Force', 'spinoff'],

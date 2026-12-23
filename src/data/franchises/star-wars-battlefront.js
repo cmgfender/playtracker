@@ -7,7 +7,7 @@ export default {
   ],
   entries: [
     [2004, 'Star Wars: Battlefront'],
-    [2005, 'Star Wars: Battlefront II'],
+    [2005, 'Star Wars: Battlefront II', 'main', { aka: ['Star Wars: Battlefront 2 (Classic, 2005)'] }],
     [2007, 'Star Wars Battlefront: Renegade Squadron', 'spinoff'],
     [2009, 'Star Wars Battlefront: Elite Squadron', 'spinoff'],
     [2015, 'Star Wars Battlefront (2015)', 'main', { aka: ['Star Wars Battlefront'] }],

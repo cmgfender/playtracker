@@ -5,6 +5,14 @@ export default {
     ['Mafia', '2K Czech', 'Lost Heaven and Empire Bay, made by Illusion Softworks, later 2K Czech'],
     ['Mafia III', 'Hangar 13', 'New Bordeaux, the Definitive Editions and the Sicilian prequel'],
   ],
+  look: ['#5a1a1a', '#b79a62'],
+  map: {
+    kind: 'rail', title: 'A century of the family',
+    note: 'Told in story order. Definitive Edition is the first game, rebuilt.',
+    rows: [
+      ['La Cosa Nostra', 'City by city', [['Mafia: The Old Country', 'Sicily, the 1900s'], ['Mafia', 'Lost Heaven, the 1930s'], ['Mafia II', 'Empire Bay, the 1940s and 50s'], ['Mafia III', 'New Bordeaux, 1968']]],
+    ],
+  },
   entries: [
     [2002, 'Mafia', 'main', { aka: ['Mafia: The City of Lost Heaven'] }],
     [2010, 'Mafia II', 'main', { aka: ['Mafia II (Classic)'] }],

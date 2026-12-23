@@ -14,6 +14,16 @@ export default {
       ['The handheld chapters', 'Roxas, Aqua, Terra and Ventus, and Sora between the numbers', ['Kingdom Hearts: Chain of Memories', 'Kingdom Hearts 358/2 Days', 'Kingdom Hearts Birth by Sleep', 'Kingdom Hearts Re:coded', 'Kingdom Hearts 3D: Dream Drop Distance']],
     ],
   },
+  look: ['#3a3f9f', '#e3c25a'],
+  map: {
+    kind: 'rail', title: 'The order it really happens in',
+    note: 'The numbers skip half the story. This is all of it, as it takes place.',
+    rows: [
+      ['Before Sora', 'Ten years earlier', [['Kingdom Hearts Birth by Sleep', '1'], ['Kingdom Hearts 0.2: Birth by Sleep – A Fragmentary Passage', '2']]],
+      ['Sora and Roxas', 'Organization XIII', [['Kingdom Hearts', '3'], ['Kingdom Hearts: Chain of Memories', '4'], ['Kingdom Hearts 358/2 Days', '5'], ['Kingdom Hearts II', '6']]],
+      ['The Keyblade War', 'Everyone, together', [['Kingdom Hearts Re:coded', '7'], ['Kingdom Hearts 3D: Dream Drop Distance', '8'], ['Kingdom Hearts III', '9'], ['Kingdom Hearts Melody of Memory', '10']]],
+    ],
+  },
   entries: [
     [2002, 'Kingdom Hearts'],
     [2002, 'Kingdom Hearts Final Mix', 'rerelease', { of: 'Kingdom Hearts' }],

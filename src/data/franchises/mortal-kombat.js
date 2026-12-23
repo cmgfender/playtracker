@@ -15,6 +15,17 @@ export default {
       ['The second timeline', 'Begun in 2011 and closed by 11', ['Mortal Kombat (2011)', 'Mortal Kombat X', 'Mortal Kombat 11']],
     ],
   },
+  look: ['#a37417', '#d8412f'],
+  map: {
+    kind: 'tree', title: 'Time, broken twice',
+    note: 'The story has been rewritten twice, each time by someone in it.',
+    rows: [
+      ['The first timeline', 'From the first tournament to the last battle', ['Mortal Kombat (1992)', 'Mortal Kombat II', 'Mortal Kombat 3', 'Mortal Kombat 4', 'Mortal Kombat: Deadly Alliance', 'Mortal Kombat: Deception', 'Mortal Kombat: Armageddon'], 'trunk'],
+      ["Raiden's warning", 'He sends word to the past, and it goes another way', ['Mortal Kombat (2011)', 'Mortal Kombat X', 'Mortal Kombat 11'], 'branch'],
+      ["Liu Kang's new era", 'He makes the world again', ['Mortal Kombat 1'], 'branch'],
+      ['Beside the story', 'Side games', ['Mortal Kombat Mythologies: Sub-Zero', 'Mortal Kombat: Special Forces', 'Mortal Kombat: Shaolin Monks', 'Mortal Kombat vs. DC Universe'], 'apart'],
+    ],
+  },
   entries: [
     [1992, 'Mortal Kombat (1992)', 'main', { aka: ['Mortal Kombat'] }],
     [1993, 'Mortal Kombat II'],

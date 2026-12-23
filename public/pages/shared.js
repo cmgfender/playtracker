@@ -397,7 +397,8 @@ export function mainGamesWords(m, played = 0) {
 // ---------- achievements ----------
 /** Under this share of players an unlock counts as rare. */
 export const RARE = 10;
-export const fmtRarity = (r) => `${r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
+// (one in thousands is "<0.1%": 0.0% reads as nobody)
+export const fmtRarity = (r) => `${r < 0.05 ? '<0.1' : r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
 /** "4.2%" with a "rare" marker under RARE, or nothing when the platform gives no rarity. */
 export function rarityText(x) {
   if (x.rarity == null) return '';

@@ -27,6 +27,7 @@ import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
+import { launchDays, launchTally, rarestOf } from './franchises/launch.js';
 import { partsOf } from './franchises/parts.js';
 
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
@@ -94,7 +95,17 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
 const summary = (r) => {
   const covers = [...r.items].filter((it) => it.game?.cover_url).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
   const era = r.your_era != null ? r.eras[r.your_era] : null;
-  return { id: r.id, name: r.name, curated: r.curated, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null };
+  return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null,
+    // where each main game stands, in release order, a letter each; what its page suggests first
+    steps: r.curated ? r.items.filter((it) => it.kind === 'main').map((it) => STEP[it.state] || '-').join('') : '',
+    pick: r.picks?.[0] ? { title: r.picks[0].title, year: r.picks[0].year, why: r.picks[0].why, ...(r.picks[0].line ? { line: r.picks[0].line } : {}) } : null };
+};
+const STEP = { finished: 'f', playing: 'p', played: 'p', dropped: 'p', owned: 'o' };
+
+/** A series' games with a first day, as launchDays asks for them. */
+const dated = (r) => {
+  const uid = new Map(r.items.filter((it) => it.game).map((it) => [it.key, it.game.uid]));
+  return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
 };
 
 /** Every franchise with a game of yours, most played first. `q` filters by name. */
@@ -102,7 +113,8 @@ export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}
   const want = normalizeTitle(q);
   const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
-  return { total: all.length, curated: all.filter((r) => r.curated).length, items: all.slice(0, limit).map(summary) };
+  const there = launchTally(db, now, () => [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]));
+  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
 }
 
 const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -120,10 +132,15 @@ export function franchiseDetail(db, key, { now = Date.now() } = {}) {
     build(blank, now);
     return detail(blank);
   }
-  return detail(r);
+  const out = detail(r);
+  const uid = new Map(out.items.filter((it) => it.game).map((it) => [it.key, it.game.uid]));
+  const days = launchDays(db, dated(out));
+  out.your_order = { ...out.your_order, games: out.your_order.games.map((g) => ({ ...g, ...days.get(uid.get(g.key)) })) };
+  out.rarest = rarestOf(db, out.items.flatMap((it) => [it.game, ...(it.others || [])]).filter(Boolean).map((g) => g.id));
+  return out;
 }
 
-const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null });
+const detail = (r) => ({ ...summary(r), eras: r.eras, items: r.items, your_order: r.your_order, story: r.story, guide: r.guide || null, map: r.map || null, picks: r.picks || [] });
 
 /** The releases a game told in parts holds, oldest first: [{ title, year, kind, minutes, state, entries, main }], or null. */
 function partsIn(r, gameId) {

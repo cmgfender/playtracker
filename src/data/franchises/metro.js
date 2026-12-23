@@ -5,6 +5,15 @@ export default {
     ['Metro 2033', 'The Moscow metro', 'Artyom underground in Moscow, and the Redux remasters'],
     ['Metro Exodus', 'Exodus', 'Artyom leaves Moscow on a train across Russia, and a VR prequel'],
   ],
+  look: ['#4a4f3a', '#c2772b'],
+  map: {
+    kind: 'rail', title: 'Under Moscow, and out of it',
+    note: 'In story order.',
+    rows: [
+      ['Artyom', 'One story in three games', [['Metro 2033', 'The tunnels'], ['Metro: Last Light', 'A year later'], ['Metro Exodus', 'Out by train']]],
+      ['Before him', 'In VR', [['Metro Awakening', 'Serdar, 5 years before 2033']]],
+    ],
+  },
   entries: [
     [2010, 'Metro 2033'],
     [2013, 'Metro: Last Light'],

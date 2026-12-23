@@ -5,6 +5,14 @@ export default {
     ['Fable', 'Xbox', 'The first game and The Lost Chapters'],
     ['Fable II', 'Xbox 360', "Lionhead's sequels, spin-offs and the Anniversary remaster"],
   ],
+  look: ['#2f6b4f', '#d9a93a'],
+  map: {
+    kind: 'rail', title: 'The ages of Albion',
+    note: 'The same land each time, further from its fairy tales.',
+    rows: [
+      ['Albion', 'Age by age', [['Fable', 'Heroes and the Guild'], ['Fable II', '500 years on, with guns'], ['Fable III', '50 years later, with factories']]],
+    ],
+  },
   entries: [
     [2004, 'Fable'],
     [2005, 'Fable: The Lost Chapters', 'rerelease', { of: 'Fable' }],

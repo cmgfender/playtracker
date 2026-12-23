@@ -7,6 +7,17 @@ export default {
     ['Castlevania: Lords of Shadow', 'Lords of Shadow', "MercurySteam's reboot trilogy about Gabriel Belmont"],
     ['Castlevania Requiem: Symphony of the Night & Rondo of Blood', 'Collections and Belmont\'s Curse', 'The older games collected for modern consoles and PC, then Belmont\'s Curse'],
   ],
+  look: ['#4a1426', '#b8893b'],
+  map: {
+    kind: 'rail', title: 'A thousand years of Dracula',
+    note: 'He comes back about once a century, and someone is always waiting. In story order.',
+    rows: [
+      ['The Belmonts', 'From the first of them on', [['Castlevania: Lament of Innocence', '1094'], ["Castlevania III: Dracula's Curse", '1476'], ['Castlevania: Curse of Darkness', '1479'], ["Castlevania: Belmont's Curse", 'Paris, 1499'], ['Castlevania: The Adventure', '1576'], ["Castlevania II: Belmont's Revenge", '1591'], ['Castlevania', '1691'], ["Castlevania II: Simon's Quest", '1698'], ['Castlevania: Harmony of Dissonance', '1748'], ['Castlevania: Rondo of Blood', '1792'], ['Castlevania: Symphony of the Night', '1797']]],
+      ['Without them', 'Others take up the fight', [['Castlevania: Order of Ecclesia', 'The 1800s'], ['Castlevania: Bloodlines', '1917'], ['Castlevania: Portrait of Ruin', '1944'], ['Castlevania: Aria of Sorrow', '2035'], ['Castlevania: Dawn of Sorrow', '2036']]],
+      ['Told another way', 'Retellings and side stories', [['Super Castlevania IV', '1691 again'], ['Castlevania: Dracula X', '1792 again'], ['Castlevania Legends', 'Sonia Belmont'], ['Castlevania: Circle of the Moon', '1830'], ['Castlevania: Legacy of Darkness', '1844'], ['Castlevania (1999)', '1852']]],
+      ['Lords of Shadow', 'A story started again', [['Castlevania: Lords of Shadow', 'Gabriel Belmont'], ['Castlevania: Lords of Shadow – Mirror of Fate', 'His heirs'], ['Castlevania: Lords of Shadow 2', 'Dracula himself']]],
+    ],
+  },
   entries: [
     [1986, 'Castlevania', 'main', { aka: ['Akumajō Dracula'] }],
     [1987, "Castlevania II: Simon's Quest"],
@@ -34,7 +45,7 @@ export default {
     [2008, 'Castlevania Judgment', 'spinoff'],
     [2009, 'Castlevania: The Adventure ReBirth', 'remake', { of: 'Castlevania: The Adventure', era: 'The classic games' }],
     [2010, 'Castlevania: Harmony of Despair', 'spinoff'],
-    [2010, 'Castlevania: Lords of Shadow'],
+    [2010, 'Castlevania: Lords of Shadow', 'main', { aka: ['Castlevania LoS'] }],
     [2013, 'Castlevania: Lords of Shadow – Mirror of Fate'],
     [2013, 'Castlevania: Lords of Shadow – Mirror of Fate HD', 'remaster', { of: 'Castlevania: Lords of Shadow – Mirror of Fate' }],
     [2014, 'Castlevania: Lords of Shadow 2'],

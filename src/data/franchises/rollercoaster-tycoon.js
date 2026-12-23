@@ -11,7 +11,7 @@ export default {
     [2002, 'RollerCoaster Tycoon 2'],
     [2003, 'RollerCoaster Tycoon Deluxe', 'rerelease', { of: 'RollerCoaster Tycoon' }],
     [2004, 'RollerCoaster Tycoon 2: Triple Thrill Pack', 'rerelease', { of: 'RollerCoaster Tycoon 2' }],
-    [2004, 'RollerCoaster Tycoon 3'],
+    [2004, 'RollerCoaster Tycoon 3', 'main', { aka: ['RollerCoaster Tycoon 3: Platinum'] }],
     [2012, 'RollerCoaster Tycoon 3D', 'spinoff'],
     [2016, 'RollerCoaster Tycoon World'],
     [2016, 'RollerCoaster Tycoon Classic', 'remaster', { of: ['RollerCoaster Tycoon', 'RollerCoaster Tycoon 2'], era: "Chris Sawyer's games" }],
