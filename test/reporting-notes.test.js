@@ -35,7 +35,16 @@ function vault() {
       return Response.json(out);
     }
     const path = u.pathname.split('/').slice(2).map(decodeURIComponent).join('/');
-    if (o.method === 'GET') return v.notes.has(path) ? new Response(v.notes.get(path), { headers: { 'content-type': 'text/markdown' } }) : new Response('{}', { status: 404 });
+    if (o.method === 'GET') {
+      if (!v.notes.has(path)) return new Response('{}', { status: 404 });
+      assert.equal(o.headers.Accept, 'application/vnd.olrapi.note+json');
+      const content = v.notes.get(path); const whole = JSON.stringify({ path, content, stat: { size: Buffer.byteLength(content) } });
+      const headers = { 'content-type': 'application/vnd.olrapi.note+json' };
+      if (v.cut === 'line') return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(whole.slice(0, whole.length / 2))); }, pull(c) { c.error(new Error('ECONNRESET')); } }), { headers });
+      if (v.cut === 'text') return new Response(whole.slice(0, whole.length / 2), { headers });
+      if (v.cut === 'empty') return Response.json({ path, content: '', stat: { size: Buffer.byteLength(content) } }, { headers });
+      return new Response(whole, { headers });
+    }
     assert.equal(o.headers['Content-Type'], 'text/markdown');
     v.notes.set(path, o.body); v.puts++;
     return new Response(null, { status: 204 });
@@ -110,4 +119,19 @@ test('names and properties that would break a note', () => {
   assert.equal(withProperties('---\n---\nText', { hours: 1 }), '---\nhours: 1\n---\nText');
   assert.equal(withProperties('---\nnote: |\n  hours: 3\nhours: 2\n---\n', { hours: 1 }), '---\nnote: |\n  hours: 3\nhours: 1\n---\n');
   assert.equal(withProperties('Intro\n---\nhours: 2\n---\n', { hours: 1 }), '---\nhours: 1\n---\nIntro\n---\nhours: 2\n---\n');
+});
+
+test('a note that could not be read whole is never written over', async () => {
+  const { db, add, settings } = library(); const v = vault(); const id = add('Hades');
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] });
+  const mine = '# Hades\n\nEverything I wrote about it.\n'; v.notes.set('Games/Hades.md', mine); connect(r);
+  for (const cut of ['line', 'text', 'empty']) {
+    v.cut = cut; await assert.rejects(r.send('obsidian'), /Could not reach|did not send all/, cut);
+    assert.equal(v.notes.get('Games/Hades.md'), mine, cut); assert.equal(v.puts, 0, cut); assert.equal(r.status('obsidian').pending, 1, cut);
+  }
+  v.cut = null; await r.send('obsidian');
+  assert.ok(v.notes.get('Games/Hades.md').endsWith(mine)); assert.equal(property(v.notes.get('Games/Hades.md'), 'vestigo_link'), String(id));
+  // (an empty note is just that)
+  v.notes.set('Games/Celeste.md', ''); add('Celeste'); await r.send('obsidian');
+  assert.match(v.notes.get('Games/Celeste.md'), /vestigo_link/);
 });

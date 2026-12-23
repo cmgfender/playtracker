@@ -25,17 +25,18 @@ export function address(raw) {
  *   also: other answers (404, 302, ...) that are no failure here; the result is then { status, data }
  */
 export async function request(url, { method = 'POST', headers = {}, body, name, fetch: f = globalThis.fetch, timeout = 20_000, raw = false, also }) {
-  let res;
+  let res; let text;
   try {
     res = await f(url, {
       method, redirect: 'manual', signal: AbortSignal.timeout(timeout),
       headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: raw ? String(body) : JSON.stringify(body) }),
     });
+    // (an answer cut off halfway is no answer: read as empty, it would be taken for an empty note)
+    text = await res.text();
   } catch (err) {
     throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`);
   }
-  const text = await res.text().catch(() => '');
   const data = () => { if (raw) return text; try { return text ? JSON.parse(text) : null; } catch { return text; } };
   if (also?.includes(res.status)) return { status: res.status, data: data() };
   if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`);
