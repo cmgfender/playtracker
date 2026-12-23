@@ -21,14 +21,15 @@ const leftOut = kinds => {
   return `<p role="status">${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} listed: a browser can’t show ${esc(kinds.slice(0,6).map(k => `${k.ext} (${k.count})`).join(', '))}. MP4, WebM, MOV, PNG, JPEG, WebP, AVIF and GIF are shown.</p>`;
 };
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
-const setup = `<div class="card capture-setup"><h2>Connect a server folder</h2>
-  <p>Choose a folder containing only screenshots and clips. Anyone who can open this library can see them.</p>
+const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
+  <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
+  <h3>Connect the folder</h3>
   <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
   <li><strong>Docker</strong> · Mount that folder read-only at <code>/captures</code> and set <code>VESTIGO_CAPTURES_DIR</code> to <code>/captures</code>.</li>
   <li><strong>Node</strong> · Set <code>VESTIGO_CAPTURES_DIR</code> to the full path of your folder.</li></ul>
-  <p>Restart Vestigo, then refresh here. Your originals stay where they are.</p>
-  <p>Keep Steam’s remote folder structure for the best matches. Xbox filenames with the game name work too.</p>
-  <button class="btn" data-refresh>Refresh folder</button></div>`;
+  <p>Then restart Vestigo and press Check again. Your files stay where they are.</p>
+  <p>A file named after its game, such as <code>Hades.png</code>, is matched for you, and so are Xbox’s own files. For Steam, copy the whole <code>remote</code> folder from its screenshots. For anything else you say which game it shows.</p>
+  <button class="btn" data-refresh>Check again</button></div>`;
 
 export async function captures(view, stale) {
   if (state.runtime === 'ios') return;
@@ -124,7 +125,7 @@ export async function captures(view, stale) {
   function tile(f) {
     const game = games.get(f.assigned);
     return `<article class="card"><button type="button" data-open="${f.id}">${shot(f)}
-      <strong>${game ? esc(game.title) : f.dismissed ? 'Left unassigned' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>
+      <strong>${game ? esc(game.title) : f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>
       ${game && played(game) ? `<small>${esc(played(game))}</small>` : ''}<small title="${esc(f.name)}">${game ? esc(day(f.time)) : esc(f.name)}</small></button>
       <label><input type="checkbox" data-pick="${f.id}" aria-label="Select ${esc(f.name)}" ${picks.has(f.id)?'checked':''}> Select</label>
     </article>`;
@@ -171,7 +172,7 @@ export async function captures(view, stale) {
       if (month !== null) parts.push('</div>');
       body = parts.join('');
     }
-    folder.innerHTML = closeButton + `<p>Unique game names and Steam IDs match automatically. Confirm time suggestions yourself. Your choices won’t change playtime or files.</p>
+    folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
       ${leftOut(data.unsupported)}
       ${data.historyPartial ? '<p>Time suggestions use the latest 50,000 play records.</p>':''}
@@ -226,7 +227,7 @@ export async function captures(view, stale) {
           const sitting = f.suggestions.find(s => s.id === f.assigned && s.reason === 'session' && s.start);
           stage.innerHTML = f.video ? `<video controls playsinline preload="metadata" src="${media(f)}"></video>` : `<img alt="${esc(f.name)}" src="${media(f)}">`;
           info.innerHTML = `<div class="capture-what">${game ? `<a href="/game/${game.id}" data-link><strong>${esc(game.title)}</strong></a>${played(game) ? `<small>${esc(played(game))}</small>` : ''}`
-              : `<strong>${f.dismissed ? 'Left unassigned' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>`}
+              : `<strong>${f.dismissed ? 'No game' : f.hidden ? 'From a hidden game' : 'Needs review'}</strong>`}
             <small>${esc(when(f.time))}${f.timeSource === 'filename' ? '' : ' · file date'}${sitting ? ` · during a ${esc(fmtMin((sitting.end - sitting.start) / 60000))} session` : ''}</small>
             <small>${esc(f.name)} · ${at + 1} of ${list.length}</small></div>
             <div class="capture-bar"><button type="button" class="btn ${game ? 'ghost' : 'primary'}" data-change>${game ? 'Change game' : 'Choose game'}</button>
@@ -272,7 +273,7 @@ export async function captures(view, stale) {
   }
   function updateSelection() {
     folder.querySelector('.capture-batch').hidden = picks.size === 0;
-    folder.querySelector('[data-batch]').textContent = 'Assign ' + picks.size + ' selected';
+    folder.querySelector('[data-batch]').textContent = 'Choose a game for ' + picks.size;
   }
   function open(items) {
     if (!items.length || !activeSession()) return;
@@ -283,12 +284,12 @@ export async function captures(view, stale) {
     const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
       <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
     const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
-    modal({title:one ? 'Review capture' : 'Assign '+items.length+' captures',wide:true,
+    modal({title:one ? 'Which game is this?' : 'Which game are these '+items.length+' captures from?',wide:true,
       body:`<div class="capture-detail">${one ? `${one.video ?
         `<video controls playsinline preload="metadata" src="${media(one)}"></video>` :
         `<img alt="${esc(one.name)}" src="${media(one)}">`}
         <strong>${esc(one.name)}</strong>
-        <p>${one.timeSource === 'filename' ? 'Filename' : 'File modified · may differ from capture time'} · ${esc(when(one.time))}</p>
+        <p>${one.timeSource === 'filename' ? 'Time from the file’s name' : 'Time the file was last saved, which may not be when it was taken'} · ${esc(when(one.time))}</p>
         ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
         ${hints.length ? '<h3>Is this the game?</h3>' : ''}
         ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] +
@@ -296,7 +297,7 @@ export async function captures(view, stale) {
           '<p>This changes the game for every selected item, including previous matches.</p>'}
         <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
-        <div class="capture-bar"><button class="btn ghost" data-unlink>Leave unassigned</button>
+        <div class="capture-bar"><button class="btn ghost" data-unlink>Not from a game</button>
         ${items.some(f => f.manual) ? '<button class="btn ghost" data-reset>Restore automatic matching</button>' : ''}</div>
         <p role="alert" data-error></p>
         <button type="button" class="btn primary" data-reload-review hidden>Refresh folder</button></div>`,
@@ -311,7 +312,7 @@ export async function captures(view, stale) {
         function search() {
           const words = searchKey(input.value).split(' ');
           const found = index.filter(row=>words.every(word=>row.terms.includes(word)));
-          results.innerHTML = found.slice(0,shown).map(row => choice(row.game,'Assign')).join('') ||
+          results.innerHTML = found.slice(0,shown).map(row => choice(row.game,'Choose')).join('') ||
             '<p>No games found. Try another title or platform.</p>';
           if (found.length>shown) results.insertAdjacentHTML('beforeend',
             `<button class="btn ghost" type="button" data-more-games>Show more games (${shown} of ${found.length})</button>`);
@@ -353,7 +354,7 @@ export async function captures(view, stale) {
               f.assigned = reset ? f.automatic : game?.id || null;
             }
             picks.clear(); close(); draw();
-            toast(game ? 'Assigned to '+game.title : reset ? 'Restored automatic matching' : 'Left unassigned');
+            toast(game ? 'Matched to '+game.title : reset ? 'Matched automatically again' : 'Kept without a game');
           } catch (err) {
             if (currentReview()) {
               count.textContent = previousCount;
@@ -384,7 +385,7 @@ export async function captures(view, stale) {
     const id = e.target.dataset.pick;
     if (!id || !data || stale() || !activeSession()) return;
     if (busy) { e.target.checked = picks.has(id); return; }
-    if (e.target.checked && picks.size >= 500) { e.target.checked = false; toast('Assign up to 500 at a time.'); return; }
+    if (e.target.checked && picks.size >= 500) { e.target.checked = false; toast('Choose up to 500 at a time.'); return; }
     if (e.target.checked) picks.add(id); else picks.delete(id);
     updateSelection();
   });
