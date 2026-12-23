@@ -9,7 +9,7 @@ import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
-import { normalizeTitle } from '../../services/titles.js';
+import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
 import { historyContext, periodStart } from '../../services/histcontext.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -155,7 +155,7 @@ export function register(r, app, ctx) {
         const k = playedOn(b.platform ?? b.played_on).platform;
         const gone = CONSOLE_END[k] && CONSOLE_END[k] < vy;
         const dated = b.first_played_at != null || b.last_played_at != null || b.year != null;
-        const y = b.year != null ? Number(b.year) : b.first_played_at != null ? new Date(b.first_played_at).getFullYear() : null;
+        const y = b.year != null ? Number(b.year) : b.first_played_at != null || b.last_played_at != null ? new Date(b.first_played_at ?? b.last_played_at).getFullYear() : null;
         if ((dated && y != null && y < vy) || (!dated && gone)) return readRelease(gid, { ...b, release: 'original' }, now);
       }
       return readDated(gid, b, now);
@@ -224,7 +224,7 @@ export function register(r, app, ctx) {
   // A game that is not in the library yet, with the play that names it. One write: the game never
   // stays behind on its own, and one Undo takes back both.
   r.post('/api/v1/add-play', (c) => {
-    const title = typeof c.body?.title === 'string' ? c.body.title.trim() : '';
+    const title = givenTitle(c.body?.title);
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
     const { sessions = [], plays = [] } = c.body;
@@ -291,7 +291,7 @@ export function register(r, app, ctx) {
     const now = Date.now();
     // every row is read first: one bad row refuses the batch, saying which
     const read = rows.map((row, i) => {
-      const title = typeof row?.title === 'string' ? row.title.trim() : '';
+      const title = givenTitle(row?.title);
       if (!title) throw new HttpError(400, `Row ${i + 1}: a title is required`);
       tooLong(title);
       try {

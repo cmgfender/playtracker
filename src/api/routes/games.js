@@ -4,7 +4,7 @@ import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
 import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
-import { normalizeTitle, closeTitles } from '../../services/titles.js';
+import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -153,7 +153,7 @@ export function register(r, app, ctx) {
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
   r.post('/api/v1/games', (c) => {
-    const title = typeof c.body.title === 'string' ? c.body.title.trim() : '';
+    const title = givenTitle(c.body.title);
     if (!title) throw new HttpError(400, 'title is required');
     tooLong(title);
     const coverUrl = coverField(c.body);
@@ -344,7 +344,7 @@ export function register(r, app, ctx) {
     const b = c.body;
     const sets = []; const args = [];
     if ('title' in b) {
-      const t = typeof b.title === 'string' && b.title.trim() ? cleanTitle(b.title) : '';
+      const t = givenTitle(b.title) && cleanTitle(b.title);
       if (!t) throw new HttpError(400, 'title must be a non-empty string');
       tooLong(t);
       sets.push('title = ?', 'norm_title = ?'); args.push(t, normalizeTitle(t));
