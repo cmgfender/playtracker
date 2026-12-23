@@ -657,7 +657,7 @@ Celeste,PC,1:30</pre>
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {
     if (!r.unchanged || r.unchanged !== r.games || r.file_corrections?.length || r.kept_hours || r.protected_hours?.length
-      || r.raised_synced || r.kept_sessions || r.kept_plays || r.skipped_sessions || r.invalid_playtimes || r.entries_created || r.entries_updated
+      || r.raised_synced || r.logged_minutes || r.kept_sessions || r.kept_plays || r.skipped_sessions || r.invalid_playtimes || r.entries_created || r.entries_updated
       || r.synced_updated || r.details_filled || r.sessions || r.sessions_restored || r.warnings?.length) return '';
     if (!r.skipped) return '<li>Nothing new — everything in this file is already here.</li>';
     const readable = r.unchanged === 1 ? 'The readable row is' : 'All ' + r.unchanged + ' readable rows are';
@@ -677,6 +677,7 @@ Celeste,PC,1:30</pre>
       ${li(r.entries_created, `${r.entries_created} new game entr${r.entries_created === 1 ? 'y' : 'ies'}`)}
       ${li(r.entries_updated, `${r.entries_updated} existing manual or imported entr${r.entries_updated === 1 ? 'y' : 'ies'} joined (totals only grow, never shrink)`)}
       ${li(r.sessions, `${r.sessions} session${r.sessions === 1 ? '' : 's'} (${exactPlaytime(r.tracked_minutes)})`)}
+      ${li(r.logged_minutes, `${exactPlaytime(r.logged_minutes)} of the new time is play you logged yourself, so it is counted once.`)}
       ${li(r.baseline_minutes, `${exactPlaytime(r.baseline_minutes)} ${r.library?.after?.excluded_minutes > r.library?.before?.excluded_minutes ? 'in history, including excluded copies' : 'added as history'}`)}
       ${li(r.kept_sessions, `<span style="color:var(--warn)">Keeping your edits to ${plural(r.kept_sessions, 'session')} for ${(r.kept_session_titles || []).map(esc).join(', ')}. Changed or deleted sessions won’t be added again.</span>`)}
       ${li(r.kept_plays, `<span style="color:var(--warn)">${plural(r.kept_plays, 'saved play')} differ${r.kept_plays === 1 ? 's' : ''} from this file. Your version stays. No extra time will be added for ${(r.kept_play_titles || []).map(esc).join(', ')}${r.kept_plays > 5 ? ' and others' : ''}. Open the game to review your play history.</span>`)}

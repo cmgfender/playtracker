@@ -100,10 +100,13 @@ function lumpOf(rows) {
  * GameTrack asks from 4 days. */
 export const ASK_MS = 84 * HOUR;
 
-/** Lumps waiting for an answer, newest first (of one game with gameId; with all, short ones too). */
+/** Lumps waiting for an answer, newest first (of one game with gameId; with all, short ones too).
+ * A newer copy of an app's file (newer-file.js) can bring one for every game in it: those wait on
+ * the game's page, never on Home. */
 export function whichDays(db, { gameId = null, all = !!gameId } = {}) {
   const groups = new Map();
   for (const r of lumpRows(db, { gameId })) {
+    if (!all && r.source === 'import') continue;
     // All rows written by one report share its timestamp even after sync pruning.
     const k = `${r.entry_id}:${r.sync_id ?? ''}:${r.created_at}`;
     if (!groups.has(k)) groups.set(k, []);

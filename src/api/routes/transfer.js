@@ -98,8 +98,8 @@ export function register(r, app, ctx) {
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
-  const importApp = (c, { rows, source_app, left_out, notes, unread = 0 }) => importBatch(c, () => {
-    const res = importRows(db, rows, { settings: settings.all() });
+  const importApp = (c, { rows, source_app, counts, left_out, notes, unread = 0 }) => importBatch(c, () => {
+    const res = importRows(db, rows, { settings: settings.all(), app: counts ? source_app : null });
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
     return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
   }, rows.length > 0);

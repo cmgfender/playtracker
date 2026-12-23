@@ -456,12 +456,14 @@ export function appJson(j) {
   if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
   return null;
 }
+// (lists someone fills in, where a larger total is a correction or another play through)
+const BY_HAND = new Set(['Grouvee', 'Gamery', 'HowLongToBeat']);
 function finish(source_app, out) {
   // (a name with nothing to see in it, only spaces or control characters, is no game's)
   const read = out.rows.filter((r) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(r.title));
   const rows = together(read);
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This library has ${rows.length.toLocaleString('en-US')} played games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}.`);
-  return { notes: [], ...out, left_out: (out.left_out || 0) + out.rows.length - read.length, source_app, rows };
+  return { notes: [], ...out, left_out: (out.left_out || 0) + out.rows.length - read.length, source_app, counts: !BY_HAND.has(source_app), rows };
 }
 
 /** The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }. */
