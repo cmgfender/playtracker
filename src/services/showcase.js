@@ -11,7 +11,7 @@
 
 import { knownLaunch, copyRelease, calendarDay } from './release-evidence.js';
 import { scanRows } from '../util.js';
-import { recordBasics, punchcard, timeline } from './insights.js';
+import { recordBasics, punchcard, timeline, quietEra } from './insights.js';
 import { trophyCase } from './trophies.js';
 import { franchiseList } from './franchises.js';
 import { legends } from './legends.js';
@@ -413,13 +413,11 @@ export function legendsShowcase(db, settings, { now = Date.now() } = {}) {
   // the career in chapters: the run of months a game led (or a varied stretch, or a break), oldest first
   // (a chapter a hidden game led is one of varied play: its hours stay, its name does not)
   const hidden = hiddenGames(db);
-  const seen = (list) => (list || []).filter((g) => !hidden.has(g.game_id));
-  const quiet = (e) => (e.kind === 'game' && hidden.has(e.game_id) ? { ...e, kind: 'variety', game_id: null, title: null, cover_url: null, ordinal: null, games: e.alongside } : e);
   const t = timeline(db, { range: 'all', group: 'month', limit: 1, now });
-  const chapters = (t.eras || []).map(quiet).filter((e) => e.kind !== 'break' || e.months >= 3).slice(-12).map((e) => ({
+  const chapters = (t.eras || []).map(quietEra(hidden)).filter((e) => e.kind !== 'break' || e.months >= 3).slice(-12).map((e) => ({
     kind: e.kind, game_id: e.game_id, title: e.title, name: e.kind === 'game' ? eraName(e.title, e.months) : null, cover: bigCover(e.cover_url), from: e.from, to: e.to, months: e.months,
     minutes: e.minutes, total_minutes: e.total_minutes, share: e.share, ordinal: e.ordinal,
-    games: seen(e.kind === 'game' ? e.alongside : e.games).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes, cover: bigCover(g.cover_url) })),
+    games: (e.kind === 'game' ? e.alongside : e.games).map((g) => ({ game_id: g.game_id, title: g.title, minutes: g.minutes, cover: bigCover(g.cover_url) })),
   }));
   return { eras, legends: out, chapters };
 }

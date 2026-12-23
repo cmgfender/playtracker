@@ -72,6 +72,9 @@ export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform,
   + `${SESSION_ACH_DOC} }`;
 
 export const ESTIMATES = new Set(['include', 'exclude', 'only']);
+/** `hidden=unnamed`: for what is shown to others, as Year in review: hidden games count in the figures and are not named. */
+export const namedParam = (q) => q.hidden === 'unnamed';
+export const HIDDEN_Q = 'unnamed = hidden games count in the figures and are not named';
 export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.estimates : settings.get('stats_estimates') || 'include');
 
 // An explicit Sync now still works for a platform with scheduled checks
