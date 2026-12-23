@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { ReportError, address, request } from './common.js';
 import { gameNames, libraryGames } from './library.js';
 import { normalizeTitle } from '../services/titles.js';
+import { dayKey } from '../services/stats.js';
 
 const STATUS = { playing: 'In progress', beaten: 'Completed', completed: 'Completed', paused: 'Paused', dropped: 'Dropped', backlog: 'Planning', wishlist: 'Planning' };
 const CODES = ['Planning', 'In progress', 'Paused', 'Completed', 'Dropped']; // (it answers with the number)
@@ -101,6 +102,7 @@ export const floppy = {
     'A game you track there with several entries is left alone.',
     'Floppy looks up each game on IGDB, so the first send can take a while.',
     'A game removed from Vestigo stays in Floppy.',
+    'If Floppy already reads your games from Vestigo, leave this off. A game IGDB doesn’t know could end up there twice.',
     'If you use Vestigo on your phone and on a server, turn this on in only one of them.',
     'To bring your Floppy games into Vestigo, export a CSV there and choose the file under Settings › Import. Hours that came from Vestigo stay out.',
   ],
@@ -112,12 +114,14 @@ export const floppy = {
     const names = gameNames({ db, settings });
     const before = new Map();
     for (const r of db.prepare("SELECT key, sig FROM reports_sent WHERE target IN ('floppy', 'floppy:trying')").all()) { const s = parse(r.sig); if (s) before.set(r.key, [...(before.get(r.key) || []), s]); }
+    // (no status: played in the last two weeks is in progress, as Floppy itself has it for what it imports)
+    const recent = dayKey(Date.now() - 14 * 86400_000);
     const seen = new Set(); const rows = [];
     for (const g of libraryGames(db)) {
       const name = g.igdb_id ? `igdb:${g.igdb_id}` : normalizeTitle(g.title) || g.title;
       if (seen.has(name)) continue; // (two copies in the library: Floppy holds a game once)
       seen.add(name);
-      const says = { status: STATUS[g.status] || 'In progress', minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
+      const says = { status: STATUS[g.status] || (g.last_played && g.last_played >= recent ? 'In progress' : 'Paused'), minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
       rows.push({ key: String(g.id), sig: JSON.stringify(says), title: g.title, game: { ...g, name: names.of(g.id) }, says, before: before.get(String(g.id)) || [] });
     }
     return { rows };
