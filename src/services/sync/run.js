@@ -220,7 +220,8 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const recentCounted = db.prepare(`SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'
     AND COALESCE(started_at, window_start) >= ? AND sort_time <= ?`);
   // How long this player's sessions usually are (learned from exactly-observed sessions)
-  const observed = db.prepare(`SELECT s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+  // (from the newest back, stopping at 300: through the index on kind, every session is looked up first)
+  const observed = db.prepare(`SELECT s.minutes FROM sessions s NOT INDEXED CROSS JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.kind = 'play' AND s.confidence = 'exact' ORDER BY s.id DESC LIMIT 300`).all(account.id).map((r) => r.minutes).sort((a, b) => a - b);
   const typical = observed.length >= 5
     ? { median: observed[Math.floor(observed.length / 2)], long: observed[Math.floor(observed.length * 0.9)] }
@@ -410,12 +411,14 @@ function roomInDays(env, ids, loosen) {
   if (!model.single_title || !ids.length) return;
   const all = new Set(ids); // every session whose days this may have changed
   let list = JSON.stringify([...all]);
-  const overfull = db.prepare(`SELECT p.day, SUM(p.minutes) m FROM play_days p JOIN sessions s ON s.id = p.session_id JOIN entries e ON e.id = s.entry_id
-    WHERE e.account_id = ? AND s.kind = 'play' AND p.day IN (SELECT day FROM play_days WHERE session_id IN (SELECT value FROM json_each(?)))
+  // (by the days themselves: left to choose, SQLite walks every session of the library for each read.
+  // excluded and estimated are 0 or 1, named so the index reaches the day)
+  const overfull = db.prepare(`SELECT p.day, SUM(p.minutes) m FROM play_days p INDEXED BY play_days_range CROSS JOIN sessions s ON s.id = p.session_id CROSS JOIN entries e ON e.id = s.entry_id
+    WHERE p.excluded IN (0, 1) AND p.estimated IN (0, 1) AND e.account_id = ? AND s.kind = 'play' AND p.day IN (SELECT day FROM play_days WHERE session_id IN (SELECT value FROM json_each(?)))
     GROUP BY p.day HAVING SUM(p.minutes) > 1380 ORDER BY p.day DESC`);
   // (this read's first, then earlier guesses of the engine's own; never a session you logged, edited or answered)
-  const shares = db.prepare(`SELECT s.id, s.minutes, s.window_start, s.window_end, SUM(p.minutes) share FROM play_days p JOIN sessions s ON s.id = p.session_id JOIN entries e ON e.id = s.entry_id
-    WHERE p.day = ? AND e.account_id = ? AND s.kind = 'play' AND s.source IN ('sync', 'api') AND s.confidence = 'window' AND (s.basis IS NULL OR s.basis = 'gap')
+  const shares = db.prepare(`SELECT s.id, s.minutes, s.window_start, s.window_end, SUM(p.minutes) share FROM play_days p INDEXED BY play_days_range CROSS JOIN sessions s ON s.id = p.session_id CROSS JOIN entries e ON e.id = s.entry_id
+    WHERE p.excluded IN (0, 1) AND p.estimated IN (0, 1) AND p.day = ? AND e.account_id = ? AND s.kind = 'play' AND s.source IN ('sync', 'api') AND s.confidence = 'window' AND (s.basis IS NULL OR s.basis = 'gap')
       AND s.started_at IS NULL AND s.window_start IS NOT NULL AND s.window_end > s.window_start
     GROUP BY s.id ORDER BY s.id IN (SELECT value FROM json_each(?)) DESC, share DESC`);
   const widen = db.prepare('UPDATE sessions SET window_start = ? WHERE id = ?');
