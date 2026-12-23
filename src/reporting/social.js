@@ -24,7 +24,7 @@ function tagsOf(text) {
 const tagList = (config) => (config.tags ? config.tags.split(' ') : []);
 function checkTags(text) {
   const tags = tagsOf(text);
-  if (!tags) throw new ReportError('Use up to five short, plain hashtags, such as #gaming', { status: 400 });
+  if (!tags) throw new ReportError('Use up to five short, plain hashtags, such as #gaming', { status: 400, field: 'tags' });
   return tags.join(' ');
 }
 
@@ -101,7 +101,7 @@ export const mastodon = {
   fields: [
     { key: 'url', label: 'Your Mastodon server', placeholder: 'https://mastodon.social', help: 'The site you sign in to.' },
     { key: 'token', label: 'Access token', secret: true, placeholder: '', help: 'On that site, open Preferences › Development › New application, tick only write:statuses, and copy “Your access token”.' },
-    { key: 'visibility', label: 'Who sees it', optional: true, placeholder: 'public', help: 'public, unlisted or private (followers only). Public, unless you say otherwise.' },
+    { key: 'visibility', label: 'Who sees it', optional: true, options: [['public', 'Everyone'], ['unlisted', 'Everyone, but not in public timelines'], ['private', 'Followers only']], help: 'Who can see each post.' },
     TAGS,
   ],
   notes: NOTES,
@@ -109,7 +109,7 @@ export const mastodon = {
   check(config) {
     const visibility = String(config.visibility || 'public').toLowerCase();
     if (!['public', 'unlisted', 'private'].includes(visibility)) throw new ReportError('Who sees it is public, unlisted or private', { status: 400 });
-    return { url: address(config.url), token: String(config.token || '').replace(/^Bearer\s+/i, ''), visibility, tags: checkTags(config.tags) };
+    return { url: address(config.url, 'https://mastodon.social'), token: String(config.token || '').replace(/^Bearer\s+/i, ''), visibility, tags: checkTags(config.tags) };
   },
   where: (config) => `${new URL(config.url).host}, ${config.visibility}`,
   rows: finished('mastodon'),
@@ -133,7 +133,7 @@ export const mastodon = {
   async test({ config, fetch }) {
     const app = await request(`${config.url}/api/v1/apps/verify_credentials`, { name: 'Mastodon', method: 'GET', fetch, headers: { Authorization: `Bearer ${config.token}` } });
     if (typeof app?.name !== 'string') throw new ReportError('That address answered, but not as Mastodon does');
-    if (Array.isArray(app.scopes) && !app.scopes.some((s) => s === 'write' || s === 'write:statuses')) throw new ReportError('That token can’t post. Tick write:statuses for the application, and copy its token again');
+    if (Array.isArray(app.scopes) && !app.scopes.some((s) => s === 'write' || s === 'write:statuses')) throw new ReportError('That token can’t post. Tick write:statuses for the application, and copy its token again', { field: 'token' });
     return 'Mastodon answered. The next game you finish is posted.';
   },
 };
@@ -173,9 +173,9 @@ export const bluesky = {
 
   check(config) {
     const handle = String(config.handle || '').trim().replace(/^@/, '').toLowerCase();
-    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(handle)) throw new ReportError('A handle looks like you.bsky.social', { status: 400 });
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(handle)) throw new ReportError('A handle looks like you.bsky.social', { status: 400, field: 'handle' });
     // SEC: an app password can be taken back and can't change the account; your own could do both
-    if (!/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/i.test(config.password || '')) throw new ReportError('Use an app password (xxxx-xxxx-xxxx-xxxx), not the one you sign in with', { status: 400 });
+    if (!/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/i.test(config.password || '')) throw new ReportError('Use an app password (xxxx-xxxx-xxxx-xxxx), not the one you sign in with', { status: 400, field: 'password' });
     return { handle, password: config.password, url: address(config.url || 'https://bsky.social'), tags: checkTags(config.tags) };
   },
   where: (config) => `@${config.handle}`,

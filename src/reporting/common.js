@@ -4,19 +4,20 @@ import { addressProblem, baseUrl } from '../providers/address.js';
 export class ReportError extends Error {
   /**
    * @param {string} message
-   * @param {{ status?: number, retryAfter?: number, unsure?: boolean }} [info] status: what our own API answers with;
+   * @param {{ status?: number, retryAfter?: number, unsure?: boolean, field?: string }} [info] status: what our own API answers with;
+   *   field: the box it is about, by its key, or 'address' or 'sign-in' for the one the service has for that;
    *   unsure: it may have arrived all the same (no answer, or one from something in between)
    */
-  constructor(message, { status = 502, retryAfter, unsure = false } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; }
+  constructor(message, { status = 502, retryAfter, unsure = false, field } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; this.field = field; }
 }
 
 /** The host of an address, for messages: a webhook's path is its password, so it is never repeated. */
 export const hostOf = (url) => { try { return new URL(url).host; } catch { return 'the address'; } };
 
-/** A typed address made whole, or a ReportError (400) that says what is wrong with it. */
-export function address(raw) {
+/** A typed address made whole, or a ReportError (400) that says what is wrong with it. example: what one looks like, for a public site. */
+export function address(raw, example) {
   const problem = String(raw || '').trim() ? addressProblem(raw) : 'Add the address first';
-  if (problem) throw new ReportError(problem, { status: 400 });
+  if (problem) throw new ReportError(example ? problem.replace(/http:\/\/192\S+$/, example) : problem, { status: 400, field: 'address' });
   return baseUrl(raw);
 }
 

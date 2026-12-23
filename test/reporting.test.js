@@ -67,6 +67,18 @@ test('starting from now leaves out everything so far', async () => {
   assert.deepEqual(t.got, ['C:playing@T']);
 });
 
+test('a failed try names the box it is about', async () => {
+  const { db, settings } = library(); let error;
+  const r = new Reporting({ db, settings, targets: [shelf({ test: async () => { throw error; } })] });
+  const at = async (e) => { error = e; return r.test('shelf', { url: 'https://shelf.test', token: 'T' }).then(() => null, (err) => err.field); };
+  assert.equal(await at(new ReportError('Shelf turned down the sign-in')), 'token');
+  assert.equal(await at(new ReportError('Could not reach Shelf at shelf.test')), 'url');
+  assert.equal(await at(new ReportError('shelf.test answered with a web page, not Shelf. A sign-in page may be in front of it')), 'url');
+  assert.equal(await at(new ReportError('Wrong folder', { field: 'folder' })), 'folder');
+  assert.equal(await at(new ReportError('Shelf answered with an error (500)')), undefined, 'no box is wrong');
+  await assert.rejects(r.test('shelf', { url: 'https://shelf.test' }), (err) => err.field === 'token');
+});
+
 test('a saved token is kept, hidden, and never goes to another address', async () => {
   const { db, add, settings } = library(); add('A'); const t = shelf();
   const r = new Reporting({ db, settings, targets: [t] });
