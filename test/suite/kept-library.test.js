@@ -163,8 +163,12 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
   const play = all('sessions', ['id', 'entry_id', 'source', 'kind', 'basis', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'sort_time']);
   const unlocks = all('achievements', ['id', 'entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade']);
   const copies = all('entries', ['id', 'game_id', 'platform', 'excluded']);
+  const counted = ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded', 'platform', 'basis', 'ends'];
   const may = {
     playMemo: play, unlockMemo: [...unlocks, ...copies], sittingMemo: [...play, ...copies], listMemo: unlocks, sessionMemo: of('sittings'), titleMemo: of('titles', 'tags'), ownedMemo: [...play, ...unlocks, ...of('owned')],
+    // (of these the days of play too: what tells no game from another names none, a copy's own days not whether it counts)
+    daysMemo: all('play_days', ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded']), countedMemo: [...play, ...all('play_days', counted)],
+    countedSittingMemo: [...play, ...all('entries', ['id', 'platform', 'excluded']), ...all('play_days', counted), ...all('play_hours', ['session_id', 'hour'])],
     // (ach_at, when a list was last read, comes along with a copy's summary and is in none of these answers)
     libraryMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS)), 'entries.ach_at'],
     unmarkedMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS).filter((p) => p !== 'marks')), 'entries.ach_at'],
@@ -172,9 +176,9 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
   const wrong = new Set(); const seen = new Set(); let page = '';
   const limit = Error.stackTraceLimit; Error.stackTraceLimit = 200;
   db.setAuthorizer((action, table, column) => {
-    if (action === 20 && column && /^(games|entries|sessions|achievements|accounts|settings|game_\w+|dismissed_duplicates|suggest_feedback|changes|syncs|snapshots)$/.test(table)) {
+    if (action === 20 && column && /^(games|entries|sessions|achievements|accounts|settings|game_\w+|dismissed_duplicates|suggest_feedback|changes|syncs|snapshots|play_days|play_hours)$/.test(table)) {
       for (const [, rule] of new Error().stack.matchAll(/at (?:Module\.)?(\w+Memo) \(/g)) {
-        if (!may[rule]) continue;
+        if (!may[rule] || (table.startsWith('play_') && !may[rule].some((c) => c.startsWith('play_')))) continue;
         seen.add(rule);
         if (!may[rule].includes(`${table}.${column}`)) wrong.add(`${page}: ${rule} reads ${table}.${column}`);
       }

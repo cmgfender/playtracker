@@ -135,10 +135,19 @@ export const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
 export const playMemo = (db, key, fn) => keptWhile(db, 'play', key, fn);
 /** Is this answer there already? */
 playMemo.has = (db, key) => !!partOf(db, 'play')?.has(key);
+/**
+ * The same for each copy's own days, whatever game it is of and whether it counts: hiding, merging or moving a
+ * copy leaves it. Only for a query of play_days' entry_id, day, minutes and estimated.
+ */
+export const daysMemo = (db, key, fn) => keptWhile(db, 'days', key, fn);
+/** playMemo() for what does not tell one game from another (neither game_id nor anything by game): merging or moving a copy leaves it. */
+const countedMemo = (db, key, fn) => keptWhile(db, 'counted', key, fn);
 /** The same for the unlocks and the copies they are in: achievements' unlocked, unlocked_at, rarity, points and grade; entries' game_id, platform and excluded. */
 export const unlockMemo = (db, key, fn) => keptWhile(db, 'unlocks', key, fn);
 /** The same for sessions' own times and the copies they are of. */
 export const sittingMemo = (db, key, fn) => keptWhile(db, 'sittings', key, fn);
+/** sittingMemo() for what does not tell one game from another, as countedMemo. */
+export const countedSittingMemo = (db, key, fn) => keptWhile(db, 'countedSittings', key, fn);
 /** The same for achievements' own columns alone, whatever copy they are in. */
 export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
 /** The same for sessions' own columns alone, those of no minutes too. */
@@ -169,14 +178,15 @@ export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryM
  * `ofSittings(column)` (a sitting's id) the one that keeps a sitting whole, in the recent part when any of it is (its days
  * are always written together, so one that changes sides changes the past too). One part holding
  * everything when there is nothing to tell them apart by, or no room to hold the past beside the whole.
+ * kept: 'pastdays' for what reads only what daysMemo may, 'pastcounted' for what does not tell one game from another.
  */
-export function playParts(db, key, read) {
-  const past = SMALL ? null : partOf(db, 'past');
+export function playParts(db, key, read, kept = 'past') {
+  const past = SMALL ? null : partOf(db, kept);
   if (!past) return [read(() => '1', () => '1')];
   const { since } = cacheOf(db).state.get();
   const late = `(SELECT session_id FROM play_days WHERE excluded IN (0, 1) AND estimated IN (0, 1) AND day >= '${since}')`;
   return [
-    keptWhile(db, 'past', key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`)),
+    keptWhile(db, kept, key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`)),
     // (estimated named too, so that the index by day is searched for these days, not read through)
     read((p) => `${p}.estimated IN (0, 1) AND ${p}.day >= '${since}'`, (id) => `${id} IN ${late}`),
   ];
@@ -185,11 +195,12 @@ export function playParts(db, key, read) {
 /**
  * What `read(from, to, past)` makes of the sittings before the last few months (kept while those and the copies
  * they are of stay as they are), and of those since, given the first: [past, recent]. By sort_time: from <= it < to, either null.
+ * Only for what does not tell one game from another.
  */
 export function sittingParts(db, key, read) {
-  if (SMALL || !partOf(db, 'early')) return [read(null, null, null)];
+  if (SMALL || !partOf(db, 'earlyCounted')) return [read(null, null, null)];
   const since = startOfDay(parseDay(cacheOf(db).state.get().since));
-  const past = keptWhile(db, 'early', key, () => read(null, since, null));
+  const past = keptWhile(db, 'earlyCounted', key, () => read(null, since, null));
   return [past, read(since, null, past)];
 }
 
@@ -229,7 +240,7 @@ function keptWhile(db, part, key, fn) {
   remember(c, key, v);
   return v;
 }
-const PARTS = { play: (r) => r.play, past: (r) => r.past, early: (r) => `${r.past}|${r.copies}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
+const PARTS = { play: (r) => r.play, past: (r) => r.past, days: (r) => r.days, pastdays: (r) => r.pastdays, counted: (r) => r.counted, pastcounted: (r) => r.pastcounted, earlyCounted: (r) => `${r.pastcounted}|${r.counting}`, countedSittings: (r) => `${r.counted}|${r.counting}`, countedSessions: (r) => `${r.sittings}|${r.counting}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
   lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
   unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
   library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
@@ -342,11 +353,11 @@ export function filter(alias, { fromDay, toDay, gameId, platform, accountId, est
 
 /** Minutes per local day (whole history) - used for streaks. */
 export function dailyTotals(db, { gameId, platform } = {}) {
-  return playMemo(db, `daily:${gameId}:${platform}`, () => {
+  return (gameId ? playMemo : countedMemo)(db, `daily:${gameId}:${platform}`, () => {
     // streaks only count real, tracked play - never inferred history
     const f = filter('p', { gameId, platform, estimates: 'exclude' });
     const read = (where) => db.prepare(`SELECT p.day, SUM(p.minutes) m ${f.sql} AND ${where('p')} GROUP BY p.day`).all(...f.args);
-    const parts = gameId ? [read(() => '1')] : playParts(db, `daily:${platform}`, read);
+    const parts = gameId ? [read(() => '1')] : playParts(db, `daily:${platform}`, read, 'pastcounted');
     return new Map(parts.flat().map((r) => [r.day, r.m]));
   });
 }
@@ -366,7 +377,7 @@ function needsBothDates({ window_start: from, window_end: to, total }) {
  * daily shares. Other windows count on the day with the most minutes
  * unless both dates are required. Map day -> minutes. */
 export function streakDays(db, { gameId, platform } = {}) {
-  return playMemo(db, `streakdays:${gameId}:${platform}`, () => {
+  return (gameId ? playMemo : countedMemo)(db, `streakdays:${gameId}:${platform}`, () => {
     // the tracked days (indexed, already spread), then only the few sittings without real times
     // re-placed: a window's minutes moved onto its largest day
     const out = new Map(dailyTotals(db, { gameId, platform }));
@@ -388,7 +399,7 @@ export function streakDays(db, { gameId, platform } = {}) {
     // and must not come out a hair under it)
     const moved = (own) => db.prepare(`SELECT day, SUM(CASE k WHEN 1 THEN total ELSE 0 END) whole, SUM(minutes) shares FROM (
         SELECT p.day day, p.minutes minutes, s.minutes total, ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.minutes DESC, p.day) k ${from} AND ${own} AND NOT ${close}) GROUP BY day`).all(...f.args);
-    const parts = gameId ? [moved('1')] : playParts(db, `moved:${platform}`, (where, ofSittings) => moved(ofSittings('s.id')));
+    const parts = gameId ? [moved('1')] : playParts(db, `moved:${platform}`, (where, ofSittings) => moved(ofSittings('s.id')), 'pastcounted');
     for (const r of parts.flat()) out.set(r.day, Math.round(((out.get(r.day) || 0) - r.shares + r.whole) * 1e9) / 1e9);
     const rows = db.prepare(`SELECT p.session_id sid, p.day, p.minutes, s.minutes total, s.window_start, s.window_end ${from} AND ${close} ORDER BY p.session_id, p.day`).all(...f.args);
     const top = new Map(); // window sitting -> [day, its share there, all its minutes]
@@ -585,6 +596,14 @@ export function playedGameIds(db) {
   return libraryMemo(db, 'games-played-set', () => new Set(db.prepare(`SELECT g.id FROM games g WHERE ${GAME_PLAYED}`).all().map(r => r.id)));
 }
 
+/** The days with more than 24 hours of play that counts, dated history too, the latest first: [{ day, minutes }]. */
+export const longDays = (db) => countedMemo(db, 'long-days', () => db.prepare('SELECT day, SUM(minutes) minutes FROM play_days WHERE excluded = 0 GROUP BY day HAVING SUM(minutes) > 1440 ORDER BY day DESC').all());
+/** What each copy's sessions add up to: Map entry id -> minutes, kept until a session changes. (NOT INDEXED: reading the table through beats looking each row up from an index.) */
+export const recordedMinutes = (db) => sessionMemo(db, 'recorded', () => new Map(db.prepare('SELECT entry_id, SUM(minutes) m FROM sessions NOT INDEXED GROUP BY entry_id').all().map((r) => [r.entry_id, r.m])));
+/** What the sessions of the copies that count add up to, by kind: { play: { m, n }, estimate: …, baseline: … } (a kind with no session is not there), kept through a merge or a move. */
+export const countedKinds = (db) => keptWhile(db, 'countedSessions', 'kinds', () => Object.fromEntries(db.prepare(`SELECT s.kind, COALESCE(SUM(s.minutes),0) m, COUNT(*) n
+  FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.excluded = 0 GROUP BY s.kind`).all().map(({ kind, ...x }) => [kind, x])));
+
 export function lifetime(db) {
   return libraryMemo(db, 'lifetime', () => {
     const tot = db.prepare(`SELECT
@@ -596,8 +615,7 @@ export function lifetime(db) {
       FROM entries e JOIN games g ON g.id=e.game_id`).get();
     // a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it
     tot.played = playedGameIds(db).size;
-    const kinds = db.prepare('SELECT s.kind, COALESCE(SUM(s.minutes),0) m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.excluded = 0 GROUP BY s.kind').all();
-    const k = Object.fromEntries(kinds.map((x) => [x.kind, x]));
+    const k = countedKinds(db);
     const status = db.prepare('SELECT status, COUNT(*) n FROM games GROUP BY status').all();
     const byPlatform = db.prepare('SELECT platform, COALESCE(SUM(playtime_min),0) minutes, COUNT(DISTINCT game_id) games FROM entries WHERE excluded = 0 GROUP BY platform ORDER BY minutes DESC').all();
     // hours assumed for games a platform reports no time for (services/assumed.js): part of the total, and told apart
