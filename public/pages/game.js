@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, imgSrc, releaseHint, longSpan,
+  undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime, dateReason } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -19,8 +19,6 @@ import { thumb, watchThumbs } from './capture-thumbs.js';
 // =====================================================================
 // Game detail
 // =====================================================================
-// a URL safe inside CSS url('...'): quotes, parentheses, backslashes and newlines percent-encoded
-const cssUrl = (u) => String(u).replace(/['"()\\\s]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 /**
  * A small menu card under `btn` (a sheet on a phone). Escape, a click outside or Tab away closes it
