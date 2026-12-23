@@ -1,0 +1,99 @@
+// A page left open says what was true when you left. With a server, an app opened again the next morning
+// still showed yesterday's hours as today's until you went to another page.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-return.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { seedDemo } from '../../src/demo.js';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, PHONE } from './helpers/ui-e2e-harness.js';
+
+const UI = { skip: skipReason || false };
+const MIN = 60_000;
+let browser; let guard; let S;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  seedDemo(S.app.db);
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+// open a page, leave it, let time pass, come back; `away` runs while it is out of sight
+async function leaveAndReturn(path, ms, { away, ready = () => {} } = {}) {
+  const h = await openPage(browser, S.origin, { viewport: PHONE });
+  const { page } = h;
+  await page.clock.install({ time: Date.now() });
+  await page.goto(S.origin + path); await waitView(page);
+  await page.waitForLoadState('networkidle');
+  await ready(page);
+  await page.evaluate(() => {
+    window.left = document.querySelector('#view');
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await away?.(page);
+  const asked = [];
+  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p !== '/api/v1/timer') asked.push(p); }); // (the sample's timer is always asked for)
+  await page.clock.setSystemTime(Date.now() + ms);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  return { ...h, asked, kept: () => page.evaluate(() => window.left === document.querySelector('#view')) };
+}
+const settled = (page) => page.waitForTimeout(700);
+
+describe('coming back to a page left open', UI, () => {
+  test('Today shows what was played while you were away', async () => {
+    const game = S.app.db.prepare('SELECT id, title FROM games WHERE hidden = 0 ORDER BY id LIMIT 1').get();
+    const h = await leaveAndReturn('/', 45 * MIN, {
+      away: async (page) => { const r = await page.request.post(`${S.origin}/api/v1/sessions`, { data: { game_id: game.id, minutes: 1 }, headers: { Origin: S.origin } }); assert.equal(r.ok(), true, await r.text()); },
+    });
+    try {
+      await h.page.waitForFunction(() => window.left !== document.querySelector('#view'));
+      await waitView(h.page);
+      assert.ok(h.asked.includes('/api/v1/summary'), 'the numbers are asked for again');
+    } finally { await h.close(); }
+  });
+
+  test('a short look elsewhere changes nothing and asks for nothing', async () => {
+    const h = await leaveAndReturn('/', 2 * MIN);
+    try {
+      await settled(h.page);
+      assert.equal(await h.kept(), true);
+      assert.deepEqual(h.asked, []);
+    } finally { await h.close(); }
+  });
+
+  for (const [what, path, ready] of [
+    ['an open sheet', '/', async (page) => { await page.evaluate(() => import('/app.js').then((m) => m.modal({ title: 'Open', body: '<p>Still here</p>' }))); }],
+    ['sessions being picked', '/sessions', async (page) => { await page.evaluate(() => document.querySelector('#s-bulk').classList.remove('hide')); }],
+    ['another kind of page', '/settings', undefined],
+  ]) {
+    test(`${what} stays as it is, even on a new day`, async () => {
+      const h = await leaveAndReturn(path, 26 * 60 * MIN, { ready });
+      try {
+        await settled(h.page);
+        assert.equal(await h.kept(), true);
+        assert.deepEqual(h.asked, []);
+      } finally { await h.close(); }
+    });
+  }
+
+  test('Activity turns over to the new day', async () => {
+    const h = await leaveAndReturn('/stats', 26 * 60 * MIN);
+    try {
+      await h.page.waitForFunction(() => window.left !== document.querySelector('#view'));
+    } finally { await h.close(); }
+  });
+
+  test('a server that does not answer leaves the page readable', async () => {
+    const h = await leaveAndReturn('/', 45 * MIN, { away: (page) => page.route('**/api/**', (r) => r.abort()) });
+    try {
+      await settled(h.page);
+      assert.equal(await h.kept(), true);
+      assert.ok(h.asked.every((p) => p === '/api/v1/auth/status'), h.asked.join(' '));
+      assert.equal(await h.page.locator('#view .empty').count(), 0);
+    } finally { await h.close(); }
+  });
+});

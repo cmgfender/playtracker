@@ -1993,7 +1993,28 @@ document.addEventListener('visibilitychange', () => {
     }
   }
   if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
+  if (document.hidden) leftAt = Date.now(); else cameBack();
 });
+// A page left open says what was true when you left: the next morning Today still showed yesterday's hours.
+// Reading pages only, and never over something open or half written. (The iPhone's own library does this
+// after its check: vestigo-device-check.)
+const LONG_AWAY = 10 * 60_000;
+let leftAt = 0;
+async function cameBack() {
+  const left = leftAt;
+  leftAt = 0;
+  if (!left || state.runtime === 'ios' || state.needLogin || state.offline || state.syncing) return;
+  const newDay = new Date(left).toDateString() !== new Date().toDateString();
+  if (!newDay && Date.now() - left < LONG_AWAY) return;
+  const view = $('#view');
+  const idle = () => view === $('#view') && !document.hidden
+    && safeToRefreshStatus(newDay ? ['dashboard', 'stats', 'sessions', 'you'] : ['dashboard'])
+    && !$$('#view :is(textarea, input:not([type=checkbox], [type=radio], [type=hidden]))').some((f) => f.value !== f.defaultValue);
+  if (!idle()) return;
+  // a server that doesn't answer yet leaves the page as it is: an old page is better than an error
+  const res = await fetch('/api/v1/auth/status', { cache: 'no-store', signal: AbortSignal.timeout(9000) }).catch(() => null);
+  if (res?.ok && !res.headers.get('X-Vestigo-Offline') && idle()) rerender();
+}
 window.addEventListener('online', () => reconnect());
 function reconnect() {
   // A local library never needs a reload when Wi-Fi comes back. The
@@ -2058,9 +2079,9 @@ export function syncStarted(id, since = Date.now(), count) {
   paintSync();
 }
 
-function safeToRefreshStatus() {
-  return ['dashboard', 'accounts'].includes(state.view)
-    && !$('.overlay:not(.closing), #view .phone-sync-help[open], #view .plat-reports[open], #sh-more[aria-expanded="true"]')
+function safeToRefreshStatus(views = ['dashboard', 'accounts']) {
+  return views.includes(state.view)
+    && !$('.overlay:not(.closing), #s-bulk:not(.hide), #view .phone-sync-help[open], #view .plat-reports[open], #sh-more[aria-expanded="true"]')
     && !document.activeElement?.matches('input, textarea, select, [contenteditable]');
 }
 
