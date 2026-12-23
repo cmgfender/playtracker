@@ -297,6 +297,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?)"),
+    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?)"),
+    spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
     // (no last-played date stays none: a 0 would read as "played, in 1970" and count an untouched game as played)
     updEntry: db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = NULLIF(MAX(COALESCE(last_played_at, 0), COALESCE(?, 0)), 0) WHERE id = ?'),
@@ -603,6 +605,29 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     toInfer.add(entryId);
     res.history_choices = (res.history_choices || 0) + 1;
     return true;
+  };
+
+  /**
+   * Sessions the file has that are in no chart (taken out of them, or reported with no day of their own). Their
+   * minutes arrived as history, which would date them again: they come back as those sessions. True if any did.
+   */
+  const fillUncharted = (entryId, row, before = Infinity) => {
+    let { baseline_min: room } = st.getEntry.get(entryId); let any = false;
+    // (a copy that was here: what it has at that time already is that session. Only a synced one can be)
+    const here = before < Infinity && row.uncharted_sessions ? st.spans.all(entryId) : [];
+    for (const s of listOf(row.uncharted_sessions, MAX_IMPORT_ROWS)) {
+      const start = toTime(s?.started_at); const minutes = Number(s?.minutes);
+      if (!start || !Number.isSafeInteger(minutes) || minutes <= 0 || minutes > room) continue;
+      const ended = toTime(s.ended_at) > start ? toTime(s.ended_at) : null;
+      // (no end: only the time by which it had been played is known)
+      const by = ended || Math.max(start, toTime(s.window_end) || 0);
+      if (by > Math.min(now + 5 * MIN, before) || here.some((x) => x.a <= by && x.b >= start)) continue;
+      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, now);
+      st.addHistory.run(-minutes, entryId);
+      room -= minutes; any = true;
+    }
+    if (any) toInfer.add(entryId);
+    return any;
   };
 
   /**
@@ -1033,8 +1058,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           .run(JSON.stringify(h.session_revisions), se.id);
         if (restored) { st.addHistory.run(-restored, se.id); res.tracked_minutes += restored; }
         if (restored || filled) toInfer.add(se.id);
+        const apart = fillUncharted(se.id, row, trackedFrom);
         const chose = fillChoice(se.id, row);
-        const kept = fillRows(se.id, row);
+        const kept = fillRows(se.id, row) || apart;
         res.merged_synced++;
         if (restored || filled || details || chose || kept || (surplus > 0 && !se.excluded)) res.synced_updated++; else res.unchanged++;
         continue;
@@ -1177,6 +1203,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
       }
+      if (!existed && fillUncharted(entry.id, row)) changed = true;
       if (fillChoice(entry.id, row)) changed = true;
       if (fillRows(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
@@ -1264,7 +1291,11 @@ export function* exportChunks(db, format = 'json') {
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
+  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
+  const sessionOf = (s) => ({
+    started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note,
+  });
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
   // only those of copies no account reads (a platform reads its own again; ENGINE-9).
   const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
@@ -1361,11 +1392,11 @@ export function* exportChunks(db, format = 'json') {
       ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
       excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...rowsOf(r), ...playthroughOf(r),
-      sessions: sessions.all(r.id).map((s) => ({
-        started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
-        minutes: s.minutes, source: s.source, note: s.note, ...sessionOrigin(revisions,s),
-      })),
+      sessions: sessions.all(r.id).map((s) => ({ ...sessionOf(s), ...sessionOrigin(revisions,s) })),
     };
+    // (a list of its own: read as sessions, older versions would put them in the charts)
+    const apart = uncharted.all(r.id).map(sessionOf);
+    if (apart.length) rec.uncharted_sessions = apart;
     const ach = achievementsOf(r.id);
     if (ach.length) rec.achievements = ach;
     buf += (first ? '\n' : ',\n') + JSON.stringify(rec);
