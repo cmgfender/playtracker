@@ -1124,9 +1124,10 @@ button.attn-card { width: 100%; text-align: left; font: inherit; color: inherit;
 .swatch { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: var(--c); cursor: pointer; flex: none; }
 .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
 .swatch:focus-visible { outline-offset: 5px; }
-input[type="color"].swatch { border: 1px solid var(--line); background: none; }
-input[type="color"].swatch::-webkit-color-swatch-wrapper { padding: 3px; }
-input[type="color"].swatch::-webkit-color-swatch { border: 0; border-radius: 6px; }
+/* your own color: a ring of every color round the one picked, so it doesn't read as one more of the set */
+input[type="color"].swatch { background: conic-gradient(from 90deg, #f43f5e, #f59e0b, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e); }
+input[type="color"].swatch::-webkit-color-swatch-wrapper { padding: 5px; }
+input[type="color"].swatch::-webkit-color-swatch { border: 2px solid var(--panel); border-radius: 6px; }
 
 /* settings rows: controls drop below the label instead of overflowing */
 .setting { flex-wrap: wrap; }
@@ -1481,6 +1482,8 @@ kbd svg { width: 11px; height: 11px; }
 .rec a.rv:hover, .rec a.rv:focus-visible { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
 .hl { display: flex; flex-direction: column; gap: 9px; margin: 0; padding-left: 18px; font-size: 0.875rem; }
 .hl b { font-variant-numeric: tabular-nums; }
+p, .hl li { text-wrap: pretty; } /* no last line of one short word, where the browser can */
+.hl:has(> li:only-child) { list-style: none; padding-left: 0; } /* one line is not a list */
 /* a name that does not fit wraps onto a second line ("Role-playing (RPG)", "Capcom Development"), never cut */
 .mrow { display: grid; grid-template-columns: minmax(96px, 36%) minmax(40px, 1fr) auto; align-items: center; gap: 10px; margin: 9px 0; font-size: 0.8125rem; }
 .mrow .ml { display: block; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
@@ -2174,7 +2177,6 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 .steam-distribution strong, .duration-fields input { font-variant-numeric: tabular-nums; }
 .steam-track { height: 5px; margin-top: 5px; background: var(--line); border-radius: 99px; }
 .steam-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent-ink); }
-.steam-allocation + .steam-allocation i { background: var(--accent2-ink); }
 .duration-fields { margin-top: 6px; }
 .duration-fields label { flex: 1 1 6rem; min-width: 0; color: var(--muted); }
 .duration-fields .input { display: block; min-width: 0; height: auto; min-height: 44px; padding: 7px 10px; margin-top: 3px; background: var(--panel); color: var(--text); font-size: max(1rem, 16px); }
@@ -2604,7 +2606,7 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
 .page-h .tc-about .link { color: var(--accent-ink); }
 /* the game page's one-row offer of IGDB details */
 .igdb-setup { display: flex; align-items: center; gap: 10px; padding: 0 0 0 14px; min-height: 46px; }
-.igdb-setup .mi { color: var(--accent-ink); display: flex; }
+.igdb-setup .mi { color: var(--accent-ink); }
 .igdb-setup a { display: block; min-width: 0; padding: 12px 0; color: inherit; text-decoration: none; }
 @media (max-width: 640px) { .igdb-setup .igdb-why { display: none; } }
 .igdb-setup a:hover b { text-decoration: underline; }
@@ -4055,6 +4057,9 @@ html.in-app .hero .badge { background: var(--panel2); }
 @media not (prefers-contrast: more) {
   html.in-app :is(.card, .kpi, .hero, .kpis.strip, .more-feature, .chip, .fbtn, .pill, .btn:not(.ghost), .modal, .badge) { border-color: transparent; }
   html.in-app :is(.input, select.input, textarea.input):not(:focus) { border-color: transparent; }
+  html.in-app .rec { border-color: transparent; }
+  /* (a gradient starts at the edge too: from inside a clear border it came round again as a line along the far side) */
+  html.in-app :is(.card, .kpi, .wcard, .hero, .more-feature) { background-origin: border-box; }
 }
 :root.in-app :is(.card, .kpi) { box-shadow: none; }
 /* buttons: capsules, tinted words on a quiet fill; one filled button leads */
@@ -4137,7 +4142,7 @@ html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-
   html.in-app .main { padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
   html.in-app .offline-bar { left: calc(240px + env(safe-area-inset-left, 0px)); padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
 }
-@media (hover: none) { html.in-app .side-search kbd { display: none; } } /* (no keyboard to press it on) */
+@media (hover: none) { html.in-app .side-search kbd, .pal-opt kbd { display: none; } } /* (no keyboard to press it on) */
 /* the largest text: two covers across, so names and badges have room, and a page's line never outgrows its title */
 @media (max-width: 600px) { html.in-app.big-type .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 html.in-app.big-type .page-h p { font-size: min(.9375rem, 28px); }

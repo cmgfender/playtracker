@@ -553,7 +553,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
   modal({
     title: 'Add play: exact times',
     body: `<form class="stack" id="log-form">
-      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game)}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
+      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game, '', 'width:34px')}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
       <div class="field"><label>Duration</label>
         <div class="row"><input class="input" type="number" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
         <input class="input" type="number" min="0" max="59" name="m" value="${minutes % 60}" style="width:90px" aria-label="Duration, minutes"> <span class="muted" aria-hidden="true">m</span></div>
