@@ -57,13 +57,13 @@ export class Reporting {
     for (const f of t.fields) {
       if (next[f.key]) continue;
       if (f.secret && had?.[f.key]) next[f.key] = had[f.key];
-      else if (!f.optional) throw new ReportError(`Add ${f.label[0].toLowerCase() + f.label.slice(1)}`, { status: 400 });
+      else if (!f.optional) throw new ReportError(`Add ${f.label[0].toLowerCase() + f.label.slice(1)}`, { status: 400, field: f.key });
     }
     const whole = t.check(next);
     // SEC: a saved token goes only to the server it was saved for
     const moved = had && open.some((f) => (whole[f.key] || '') !== (had[f.key] || ''));
     const kept = t.fields.find((f) => f.secret && !typed[f.key] && had?.[f.key]);
-    if (moved && kept) throw new ReportError(`Type ${kept.label.toLowerCase()} again for the new address`, { status: 400 });
+    if (moved && kept) throw new ReportError(`Type ${kept.label.toLowerCase()} again for the new address`, { status: 400, field: kept.key });
     return whole;
   }
 
@@ -130,11 +130,23 @@ export class Reporting {
     this.retry.delete(id);
   }
 
+  /** The key of the box a failed try is about, so the page can say it there: undefined when it is no box's doing. */
+  #box(t, err) {
+    const about = err.field || (/turned down|that sign-in|\btoken\b/.test(err.message) ? 'sign-in' : /address|Could not reach|too long to answer|web page/.test(err.message) ? 'address' : null);
+    const place = t.fields.find((f) => f.key === 'url') || t.fields[0];
+    if (about === 'address') return place.key;
+    return about === 'sign-in' ? (t.fields.find((f) => f.secret && f !== place) || place).key : about || undefined;
+  }
   /** Try the saved details, or typed ones, without saving anything. */
   async test(id, config = null) {
     const t = this.target(id);
-    const c = this.#config(t, config);
-    return { ok: true, where: t.where(c), message: await t.test({ config: c, fetch: this.fetch }) };
+    try {
+      const c = this.#config(t, config);
+      return { ok: true, where: t.where(c), message: await t.test({ config: c, fetch: this.fetch }) };
+    } catch (err) {
+      if (err instanceof ReportError) err.field = this.#box(t, err);
+      throw err;
+    }
   }
 
   /** Send what changed (all: everything that may go twice). One at a time per target. */

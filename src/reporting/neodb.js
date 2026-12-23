@@ -39,7 +39,7 @@ export const neodb = {
     'A game NeoDB has never seen is looked up there first, so it can take a second send to arrive.',
   ],
 
-  check: (config) => ({ url: address(config.url), token: String(config.token || '').replace(/^Bearer\s+/i, '') }),
+  check: (config) => ({ url: address(config.url, 'https://neodb.social'), token: String(config.token || '').replace(/^Bearer\s+/i, '') }),
   where: (config) => new URL(config.url).host,
 
   rows({ db }) {

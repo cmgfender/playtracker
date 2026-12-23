@@ -60,7 +60,7 @@ function client(config, fetch) {
     }
   };
 }
-const unshared = () => new ReportError('Notion can’t see that page. Open it in Notion and add your connection under ••• › Connections');
+const unshared = () => new ReportError('Notion can’t see that page. Open it in Notion and add your connection under ••• › Connections', { field: 'page' });
 const unknown = () => new ReportError('Notion gave an answer Vestigo does not know');
 /** The list in an answer. Anything else stops the send: taken for an empty list, it would add everything twice. */
 const results = (data) => { if (!Array.isArray(data?.results)) throw unknown(); return data.results; };
@@ -111,7 +111,7 @@ export const notion = {
 
   check(config) {
     const page = pageId(config.page);
-    if (!page) throw new ReportError('That is not a link to a Notion page. Copy it with Share › Copy link', { status: 400 });
+    if (!page) throw new ReportError('That is not a link to a Notion page. Copy it with Share › Copy link', { status: 400, field: 'page' });
     return { page, token: String(config.token || '') };
   },
   where: (config) => `page ${config.page.slice(0, 8)}…`,

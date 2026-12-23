@@ -71,7 +71,7 @@ export const questarr = {
   async test({ config, fetch }) {
     const r = await ask(config, 'GET', '/ping', { fetch });
     if (r?.service !== 'questarr') throw new ReportError('That address answered, but not as Questarr does');
-    if (r.usingApiKey && r.scope && !['library:write', 'all'].includes(r.scope)) throw new ReportError('That Questarr key can’t add sessions. Make one that can write to the library');
+    if (r.usingApiKey && r.scope && !['library:write', 'all'].includes(r.scope)) throw new ReportError('That Questarr key can’t add sessions. Make one that can write to the library', { field: 'key' });
     return 'Questarr answered. Sessions can be sent.';
   },
 };

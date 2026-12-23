@@ -78,7 +78,7 @@ export const obsidian = {
 
   check(config) {
     const folder = String(config.folder || 'Games').split('/').map((s) => s.trim()).filter(Boolean);
-    if (folder.some((s) => /^\.|[\\:*?"<>|#^[\]]/.test(s))) throw new ReportError('Use a plain folder name, such as Games', { status: 400 });
+    if (folder.some((s) => /^\.|[\\:*?"<>|#^[\]]/.test(s))) throw new ReportError('Use a plain folder name, such as Games', { status: 400, field: 'folder' });
     return { url: address(config.url), key: String(config.key || '').replace(/^Bearer\s+/i, ''), folder: folder.join('/') || 'Games' };
   },
   where: (config) => `${new URL(config.url).host}, folder ${config.folder}`,
@@ -150,7 +150,7 @@ export const obsidian = {
   },
   async test({ config, fetch }) {
     const r = await request(`${config.url}/`, { name: NAME, method: 'GET', headers: auth(config), fetch });
-    if (r?.authenticated === false) throw new ReportError('Obsidian turned down the API key');
+    if (r?.authenticated === false) throw new ReportError('Obsidian turned down the API key', { field: 'key' });
     if (r?.authenticated !== true) throw new ReportError('That address answered, but it is not Obsidian’s Local REST API plugin');
     return 'Obsidian answered. Your notes are ready to be sent.';
   },

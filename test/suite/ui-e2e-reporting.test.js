@@ -31,4 +31,28 @@ describe('Vestigo web UI, report to other apps', { skip: skipReason || false }, 
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  test('what a service turns down is said at the box it is about', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/settings#reporting`);
+      await waitView(page);
+      const cases = [
+        ['mastodon', { url: 'not a site', token: 'abc' }, 'url', 'That is not a web address. It looks like https://mastodon.social.'],
+        ['bluesky', { handle: 'me', password: 'x' }, 'handle', 'A handle looks like you.bsky.social.'],
+        ['notion', { page: 'my page', token: 'abc' }, 'page', 'That is not a link to a Notion page. Copy it with Share › Copy link.'],
+      ];
+      for (const [id, values, at, words] of cases) {
+        const one = page.locator(`#reporting [data-rep="${id}"]`);
+        await one.locator('summary').first().click();
+        for (const [k, v] of Object.entries(values)) await one.locator(`[name="${k}"]`).fill(v);
+        await one.getByRole('button', { name: 'Save & test' }).click();
+        await one.locator('.field', { has: page.locator(`[name="${at}"]`) }).getByText(words).waitFor();
+        assert.equal(await one.locator(`[name="${at}"]`).getAttribute('aria-invalid'), 'true');
+      }
+      assert.equal(await page.locator('.toast').count(), 0);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
 });

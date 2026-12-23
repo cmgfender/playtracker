@@ -5,7 +5,7 @@ import { HttpError } from '../../util.js';
 /** Registers this file's routes on r. */
 export function register(r, app) {
   const { reporting } = app;
-  const plain = (err) => { if (err instanceof ReportError) throw new HttpError(err.status, err.message); throw err; };
+  const plain = (err) => { if (err instanceof ReportError) throw new HttpError(err.status, err.message, err.field ? { field: err.field } : undefined); throw err; };
   const run = (fn) => { try { const v = fn(); return typeof v?.then === 'function' ? v.catch(plain) : v; } catch (err) { return plain(err); } };
   const STATUS = '{ id, label, about, site, notes, fields: [{ key, label, secret, set, value (never a secret one), placeholder, help }], configured, on, where, pending (rows a send would carry), unmatched (games left out for want of an IGDB match), last: { at, ok, sent, titles?, error? }, busy }';
 

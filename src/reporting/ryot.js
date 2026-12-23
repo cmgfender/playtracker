@@ -52,7 +52,7 @@ export const ryot = {
 
   check(config) {
     const url = address(config.url);
-    if (!/\/_i\/[^/]+$/.test(new URL(url).pathname)) throw new ReportError('A Ryot integration link has /_i/ in it. Copy it from Ryot again', { status: 400 });
+    if (!/\/_i\/[^/]+$/.test(new URL(url).pathname)) throw new ReportError('A Ryot integration link has /_i/ in it. Copy it from Ryot again', { status: 400, field: 'url' });
     return { url };
   },
   where: (config) => new URL(config.url).host,

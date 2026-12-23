@@ -150,7 +150,11 @@ export function bindReporting(list, stale) {
       const r = await api(url(id, '/test'), { method: 'POST', body: { config } });
       redraw(await put(id, { config }));
       toast(r.message);
-    } catch (err) { fail(err); b.disabled = false; b.innerHTML = label; }
+    } catch (err) {
+      const at = f.elements[err.data?.details?.field];
+      if (at) fieldProblem(f, at, `${err.message.replace(/[.\s]*$/, '')}.`); else fail(err);
+      b.disabled = false; b.innerHTML = label;
+    }
   });
   box.addEventListener('input', (e) => { const f = e.target.closest('[data-rep-form]'); if (f) fieldProblem(f); });
   box.addEventListener('change', async (e) => {
