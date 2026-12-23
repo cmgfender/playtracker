@@ -1,6 +1,6 @@
-// In the app, Back to a Library scrolled far down: only the games in sight are read and drawn, in the
-// place they were, and the ones above come as you scroll up to them.
-// Run: node --test test/suite/ui-e2e-library-back.test.js
+// Back to a long page puts you where you left it. In the app, a Library scrolled far down reads and draws
+// only the games in sight, in the place they were, and the ones above come as you scroll up to them.
+// Run: node --test test/suite/ui-e2e-back-place.test.js
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
@@ -160,5 +160,68 @@ test('A long Library refreshed in place • far down stays far down', UI, async 
     await waitView(page);
     assert.ok(Math.abs(await page.evaluate(() => scrollY) - y) <= 1);
     assert.ok(await page.locator('#lib-items [data-game]', { hasText: 'Garden 1430' }).isVisible());
+  } finally { await h.close(); }
+});
+
+for (const app of [true, false]) {
+  test(`Back to Sessions scrolled far down • ${app ? 'in the app' : 'in a browser'}: the same session, at the same height`, UI, async () => {
+    const many = await startApp();
+    let h;
+    try {
+      await many.ok('/import', { method: 'POST', body: { games: Array.from({ length: 12 }, (_, i) => ({ title: `Harbor ${i}`, platform: 'PC', playtime_minutes: 0 })) } });
+      const ids = many.db.prepare('SELECT id FROM games ORDER BY id').all().map((g) => g.id);
+      const start = Date.now() - 86400e3;
+      for (let i = 0; i < 520; i++) await many.ok('/sessions', { method: 'POST', body: { game_id: ids[i % 12], minutes: 20 + (i % 50), started_at: start - i * 7 * 3600e3, note: i % 9 ? undefined : `Note ${i}` } });
+      h = await openPage(browser, many.origin, { viewport: app ? { width: 390, height: 780 } : { width: 1200, height: 800 }, reducedMotion: 'reduce' });
+      const { page } = h;
+      if (app) await page.addInitScript(() => { window.vestigoApp = { mode: 'server', nav() {}, haptic() {}, openSettings() {} }; });
+      await page.goto(`${many.origin}/sessions`);
+      await waitView(page);
+      for (const n of [300, 450]) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForFunction((want) => document.querySelectorAll('#s-list .item').length >= want, n);
+      }
+      const row = page.locator('#s-list > .item').nth(400);
+      await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(150);
+      const id = await row.getAttribute('data-sid');
+      const top = () => page.locator(`#s-list > .item[data-sid="${id}"]`).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      const was = await top();
+      for (let again = 0; again < 2; again++) {
+        await page.locator(`#s-list > .item[data-sid="${id}"] a.ttl`).click();
+        await page.waitForFunction(() => location.pathname.startsWith('/game/'));
+        await waitView(page);
+        await page.evaluate(() => history.back());
+        await page.locator(`#s-list > .item[data-sid="${id}"]`).waitFor({ state: 'attached' });
+        await waitView(page);
+        await page.waitForTimeout(150);
+        near(await top(), was, `time ${again + 1}`);
+      }
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h?.close(); await many.close(); }
+  });
+}
+
+test('Back in a browser • a page that fills in late is still at its place, once', UI, async () => {
+  const h = await openPage(browser, lib.origin, { viewport: { width: 1000, height: 600 }, reducedMotion: 'reduce' });
+  const { page } = h;
+  try {
+    await page.goto(`${lib.origin}/stats`);
+    await waitView(page);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.scrollTo(0, 700));
+    const y = await page.evaluate(() => Math.round(scrollY));
+    assert.ok(y > 300, 'a page long enough to scroll');
+    await page.evaluate(() => document.querySelector('.nav a[href="/you"], a[href="/you"]').click());
+    await page.waitForFunction(() => location.pathname === '/you');
+    await waitView(page);
+    // slower than the browser is willing to wait before it scrolls
+    await page.route('**/api/v1/stats/**', async (route) => { await new Promise((go) => { setTimeout(go, 400); }); await route.continue(); });
+    await page.evaluate(() => { window.scrollTo(0, 0); history.back(); });
+    await page.waitForFunction(() => location.pathname === '/stats');
+    await waitView(page);
+    await page.waitForTimeout(200);
+    near(await page.evaluate(() => Math.round(scrollY)), y, 'the place');
+    assert.equal(await page.evaluate(() => history.state?.viewY), undefined, 'used once');
   } finally { await h.close(); }
 });

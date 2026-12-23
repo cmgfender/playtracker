@@ -29,7 +29,7 @@ function libState() {
 
 export async function library(view, stale) {
   const st = libState();
-  const back = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.list?.games)
+  const back = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.list?.rows)
     ? { ...history.state.list, y: history.state.y } : null;
   const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
   const accounts = linked || [];
@@ -131,10 +131,10 @@ export async function library(view, stale) {
   /** What decides how tall a page of games is: a list left at another one is drawn whole. */
   const shape = () => [window.innerWidth, getComputedStyle(document.documentElement).fontSize,
     document.documentElement.dataset.covers, document.documentElement.dataset.coverTitles, st.view].join('/');
-  state.libraryList = () => {
+  state.longList = { now: () => {
     const grid = box.firstElementChild;
     if (stale() || !loaded || !tiles().length) return undefined;
-    const list = { games: loaded };
+    const list = { rows: loaded };
     const style = getComputedStyle(grid);
     // (a page ends its last row only when the columns divide it)
     if (view.hidden || first || (st.view === 'grid' && PAGE % style.gridTemplateColumns.split(' ').length)) return list;
@@ -142,7 +142,7 @@ export async function library(view, stale) {
     for (let i = 0; i < grid.children.length; i += grid.children[i].matches('.lib-gap') ? 1 : PAGE) starts.push(grid.children[i].getBoundingClientRect().top);
     const space = parseFloat(style.rowGap) || 0;
     return { ...list, shape: shape(), shelves: box.getBoundingClientRect().top - $('#lib-shelves').getBoundingClientRect().top, space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
-  };
+  } };
   /** The pages of a list left at `back` that were in sight, as [first, last], or null when all are needed. */
   const inSight = () => {
     if (!back?.tall?.length || back.shape !== shape()) return null;
@@ -819,7 +819,7 @@ export async function library(view, stale) {
   // shelves above the screen keep the height they had, so the games needn't wait for them
   const shelved = sight && back.y > back.top;
   if (shelved) Object.assign(shelfBox.style, { height: `${back.shelves}px`, overflow: 'clip' });
-  await load(offset, back?.games, sight);
+  await load(offset, back?.rows, sight);
   if (back && !shelved) await rows;
   // Once the page is at its place (it begins at the top, where every gap would be near):
   if (sight) setTimeout(async () => {

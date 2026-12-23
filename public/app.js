@@ -1051,7 +1051,7 @@ export function navigate(path, { replace = false, focus = true, root = false, ba
   // tab: which tab's pages these are, so the app's tabs each keep their own (see switchTab)
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
   const tab = root ? tabOf(path) : history.state?.tab;
-  if (!replace && !root) keepPlace(); // where this page was scrolled to, for Back
+  if (!replace && !root) { keepPlace(); markPlace(); } // where this page was scrolled to, for Back
   const next = { n, tab };
   if (!root && path.startsWith('/librarian/') && (replace ? history.state?.lrHome : current() === '/librarian')) next.lrHome = true;
   if (replace || root) history.replaceState(next, '', path); else history.pushState(next, '', path);
@@ -1074,9 +1074,9 @@ function tabOf(path) {
 export function keepPlace() {
   if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
-  // Returning to a long list needs it as long as it was before WebKit can restore the old scroll
-  // offset. Save how many games it held and how tall each page of them was, never game data.
-  const list = current() === '/library' ? state.libraryList?.() : undefined;
+  // Returning to a long list needs it as long as it was before the old scroll offset can be restored.
+  // Save how many rows it held (and how tall the Library's pages were), never what is in them.
+  const list = state.longList?.now();
   history.replaceState({ ...history.state, y, list }, '');
   const tab = history.state?.tab || tabOf(current());
   const n = history.state?.n || 0;
@@ -1090,6 +1090,22 @@ export function keepPlace() {
   if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
   stack[n] = entry;
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
+}
+/**
+ * The same in a browser, for the page a link leads away from. The browser puts Back's scroll in place
+ * before a page's content is there, so a long one ended up somewhere else. Used once: Back and Forward
+ * without a link in between are the browser's own. (The Library finds the game you opened by itself.)
+ */
+function markPlace() {
+  if (window.vestigoApp || current() === '/library') return;
+  history.replaceState({ ...history.state, viewY: Math.round(window.scrollY), list: state.longList?.now() }, '');
+}
+/** Where markPlace left this page, forgotten as it is read. */
+function markedPlace() {
+  const { viewY, list, ...rest } = history.state || {};
+  if (window.vestigoApp || viewY === undefined) return null;
+  history.replaceState(rest, '');
+  return viewY ? { y: viewY, list } : null;
 }
 /**
  * A tap on a tab in the iOS app. Another tab: back where you left it (its page and scroll). The tab
@@ -1117,11 +1133,15 @@ async function switchTab(href) {
 }
 
 async function returnToPage(y) {
+  const list = history.state?.list; // (the page notes its own place once it is drawn)
   const pending = route({ focus:true });
   const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
-  if (revision === routed && window.vestigoApp && !state.needLogin && y != null) {
-    scrollBack(y);
+  if (revision !== routed || state.needLogin) return;
+  const marked = markedPlace();
+  if (marked) scrollBack(marked.y, marked.list);
+  else if (window.vestigoApp && y != null) {
+    scrollBack(y, list);
     keepPlace();
   }
 }
@@ -1449,21 +1469,26 @@ async function startMove() {
   return move;
 }
 let lastMove = null;
-/** To a place the page was left at. Rows off screen only guess their height, so all are measured first, or it lands rows away. */
-function scrollBack(y) {
+/**
+ * To a place the page was left at. Rows off screen only guess their height, so all are measured first,
+ * or it lands rows away; `list` says which row of a long list was at the top, wherever that is by now.
+ */
+function scrollBack(y, list) {
   const view = $('#view');
   if (y) {
     view?.classList.add('measured');
     requestAnimationFrame(() => requestAnimationFrame(() => view?.classList.remove('measured')));
   }
   window.scrollTo({ top: y });
+  const row = y && list?.at !== undefined && state.longList?.row?.(list.at);
+  if (row) window.scrollBy(0, row.getBoundingClientRect().top - list.top);
 }
 /** Put the new page in place, at the scroll it opens at when it slides in. */
 function swapPage(view, move) {
   showView(view);
   if (!move || move.done) return;
   move.done = true;
-  scrollBack(move.y);
+  scrollBack(move.y, history.state?.list);
   coversReady(view).then(move.release);
 }
 /** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
@@ -1743,7 +1768,8 @@ function focusKey(el) {
 /** Render the current page again in place: scroll position and keyboard focus stay where they were. */
 export function rerender() {
   const y = window.scrollY;
-  if (state.view === 'library') keepPlace(); // (its games are drawn again as far down as they were)
+  const list = state.longList?.now();
+  if (list) { keepPlace(); markPlace(); } // (as many of its rows are drawn again as there were)
   const key = focusKey(document.activeElement);
   // Keep a Tidy up search through a save or reversal on this same page.
   // A different page or login must never receive the previous title.
@@ -1759,7 +1785,8 @@ export function rerender() {
         field.dispatchEvent(new Event('input', {bubbles:true}));
       }
     }
-    scrollBack(y);
+    markedPlace();
+    scrollBack(y, list);
     if (!key || document.activeElement?.closest('.overlay')) return;
     const view = $('#view');
     const same = [...view.querySelectorAll(key.sel)].find((x) => key.text === undefined || x.textContent.trim() === key.text);
