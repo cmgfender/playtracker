@@ -8,7 +8,7 @@ export default {
     ['Need for Speed: Most Wanted (2012)', 'Criterion and Ghost', 'Open worlds again, from Most Wanted to Unbound'],
   ],
   guide: {
-    about: "EA's arcade racing series: police chases in Hot Pursuit, street racing and tuning in Underground, open cities from Most Wanted on. Different studios, Criterion and Ghost among them, have taken turns making it.",
+    about: "EA's arcade racing series: police chases in Hot Pursuit, street racing and tuning in Underground, open cities from Underground 2 on. Different studios, Criterion and Ghost among them, have taken turns making it.",
     start: 'No story carries over: start with any of them.',
     lines: [
       ['Hot Pursuit', 'Racers against the police', ['Need for Speed III: Hot Pursuit', 'Need for Speed: Hot Pursuit 2', 'Need for Speed: Hot Pursuit']],

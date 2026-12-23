@@ -11,7 +11,7 @@ export default {
     start: 'Stories do not carry over, except New Dawn, which follows Far Cry 5.',
     lines: [
       ['Hope County', "Montana's cult, and the same county seventeen years after the bombs", ['Far Cry 5', 'Far Cry New Dawn']],
-      ['Instincts', 'The first game remade for Xbox and Wii', ['Far Cry Instincts', 'Far Cry Instincts: Evolution', 'Far Cry Vengeance']],
+      ['Instincts', 'The first game reworked for Xbox, and the follow-up that Wii got too', ['Far Cry Instincts', 'Far Cry Instincts: Evolution', 'Far Cry Vengeance']],
     ],
   },
   look: ['#a83a1f', '#e3b23c'],
