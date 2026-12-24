@@ -898,7 +898,10 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   onMount?.(m, close);
   // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
   // its value can change (typing, a picker, a chip that fills it in)
-  const months = () => m.querySelectorAll('input[type="month"]').forEach((i) => i.classList.toggle('mo-empty', !i.value));
+  const months = () => m.querySelectorAll('input[data-month]').forEach((i) => {
+    i.classList.toggle('mo-empty', !i.value);
+    if (i.type !== 'month') i.placeholder = 'June 2004'; // (Firefox, and Safari on a Mac: a plain box, see readMonth)
+  });
   months();
   for (const ev of ['input', 'change', 'focusout']) m.addEventListener(ev, months);
   m.addEventListener('click', () => setTimeout(months, 0));

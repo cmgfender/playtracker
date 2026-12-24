@@ -1,6 +1,7 @@
 import { esc, icon, api, modal, fail } from '../app.js';
 import { expectedGame, fixSheet, fixCall } from './fix.js';
 import { BRAND } from '../brand.js';
+import { readMonth } from '../playtext.js';
 
 // =====================================================================
 // When you started, beat, completed (100%) and dropped a game, and what each status means.
@@ -79,12 +80,13 @@ function boxFor(r, p, on) {
   const max = p === 'year' ? today.getFullYear() : p === 'month' ? `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}` : today.toLocaleDateString('en-CA');
   return p === 'year'
     ? `<input class="input" id="sd-${r.kind}" type="number" inputmode="numeric" min="1950" max="${max}" placeholder="Year" value="${esc(v)}">`
-    : `<input class="input" id="sd-${r.kind}" type="${p === 'month' ? 'month' : 'date'}" min="1950-01${p === 'day' ? '-01' : ''}" max="${max}" ${p === 'month' ? 'placeholder="YYYY-MM"' : ''} value="${esc(v)}">`;
+    : `<input class="input" id="sd-${r.kind}" type="${p === 'month' ? 'month" data-month="' : 'date'}" min="1950-01${p === 'day' ? '-01' : ''}" max="${max}" ${p === 'month' ? 'placeholder="June 2004"' : ''} value="${esc(v)}">`;
 }
 /** What a date's box holds, as the server takes it ('' = no date; null = not a date). */
 function valueOf(box) {
   const s = box.value.trim();
   if (!s) return '';
+  if ('month' in box.dataset) return readMonth(s); // (a plain box in Firefox, and in Safari on a Mac)
   if (box.type === 'number') return /^\d{4}$/.test(s) ? s : null;
   return /^\d{4}-\d{1,2}(-\d{1,2})?$/.test(s) ? s : null;
 }
@@ -96,7 +98,8 @@ export function datesSheet(g, focus = null) {
     const body = {}; let bad = false;
     for (const box of el.querySelectorAll('.sd-edit')) {
       const v = valueOf(box.querySelector('input'));
-      if (v === null || (v!==box.dataset.was && !box.querySelector('input').validity.valid)) { bad = true; continue; }
+      const field = box.querySelector('input');
+      if (v === null || (v!==box.dataset.was && (!field.validity.valid || (v.length===field.max.length && v>field.max)))) { bad = true; continue; }
       if (v !== box.dataset.was) body[box.dataset.col] = v || null;
     }
     return bad ? null : body;
@@ -119,12 +122,13 @@ export function datesSheet(g, focus = null) {
           function validate() {
             const field=box.querySelector('input'), message=box.querySelector('.sd-message');
             const floor=g.earliest_release;
-            const min = floor ? (floor+'-01-01').slice(0,field.type==='number'?4:field.type==='month'?7:10) : null;
+            const min = floor ? (floor+'-01-01').slice(0,field.type==='number'?4:'month' in field.dataset?7:10) : null;
             if (min) field.min=min;
-            const earlier=field.value && min && field.value.length===min.length && field.value<min;
+            const typed=valueOf(field);
+            const earlier=typed && min && typed.length===min.length && typed<min;
             const warn = earlier ? 'This game came out '+(floor.length===4 ? 'in ' : 'on ')+dateWords(floor)+'. Check the date or leave it blank.' :
-              field.validity.rangeOverflow ? 'Choose today or an earlier date.' :
-              field.validity.badInput || !field.validity.valid || (field.value && valueOf(field)===null) ? 'Enter a valid date or clear the field.' : '';
+              field.validity.rangeOverflow || (typed && typed.length===field.max.length && typed>field.max) ? 'Choose today or an earlier date.' :
+              field.validity.badInput || !field.validity.valid || typed===null ? 'Enter a valid date or clear the field.' : '';
             message.textContent=warn;
             if (warn) {
               field.setAttribute('aria-invalid','true');

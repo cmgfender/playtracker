@@ -682,3 +682,11 @@ describe('which game: a name that may be longer than the one found', () => {
     assert.equal(findGame('portal 2 for 2 hours', lib)?.id, 2);
   });
 });
+
+test('a month typed by hand, where the browser has no month field (Firefox, Safari on a Mac)', async () => {
+  const { readMonth } = await import('../public/playtext.js');
+  for (const text of ['2004-06', '2004-6', 'June 2004', 'jun 2004', 'june, 2004', '2004 June', '6/2004', '06.2004']) assert.equal(readMonth(text), '2004-06', text);
+  assert.equal(readMonth('Sept. 1999'), '1999-09');
+  for (const text of ['', '  ', null, undefined]) assert.equal(readMonth(text), '');
+  for (const text of ['2004', 'June', 'ma 2004', '13/2004', '0/2004', '1/6/2004', 'June 20', 'soon', '?']) assert.equal(readMonth(text), null, text);
+});
