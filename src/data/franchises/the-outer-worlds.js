@@ -3,8 +3,8 @@ export default {
   id: 'the-outer-worlds', name: 'The Outer Worlds', aliases: ['The Outer Worlds'],
   prefix: ['the outer worlds'],
   guide: {
-    about: "Obsidian's role-playing games about colonies at the edge of space that belong to companies, people included.",
-    start: 'Each is set in a different colony with new people, so either is a fine start.',
+    about: "Obsidian's role-playing games in a future where giant companies run much of life in space.",
+    start: 'Either one: the second has a new star system and new people.',
   },
   look: ['#1b4a4f', '#f29b4b'],
   entries: [

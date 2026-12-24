@@ -3,7 +3,7 @@ export default {
   id: 'overcooked', name: 'Overcooked', aliases: ['Overcooked', 'Overcooked!'],
   prefix: ['overcooked'],
   guide: {
-    about: 'Up to four cooks in kitchens that will not stay still, made for friends in the same room.',
+    about: 'Up to four cooks in kitchens that will not stay still. Best with friends in the same room.',
     start: 'All You Can Eat holds both games and their extra kitchens.',
   },
   look: ['#8a3a12', '#ffd35c'],

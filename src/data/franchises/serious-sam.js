@@ -7,7 +7,7 @@ export default {
     ['Serious Sam 4', 'Serious Sam 4', 'Serious Sam 4, Siberian Mayhem and the Shatterverse roguelite'],
   ],
   guide: {
-    about: "Croteam's shooters: wide open spaces and enemies by the hundred.",
+    about: "Croteam's shooters: wide open spaces and enemies by the hundred, all running at you.",
     start: 'The First Encounter, also out as an HD version.',
   },
   entries: [

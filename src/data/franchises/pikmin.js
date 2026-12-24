@@ -7,8 +7,8 @@ export default {
     ['Pikmin Bloom', 'Bloom and Pikmin 4', 'Walking with Pikmin on phones, and Pikmin 4 on Switch'],
   ],
   guide: {
-    about: "Nintendo's strategy games seen from very low down: throw plant-like Pikmin at everything, and get as much done as you can before sunset.",
-    start: 'Any of them. Pikmin 4 is made to be easy to begin with.',
+    about: "Nintendo's strategy games in a garden seen from very low down: throw plant-like Pikmin at everything, and get them home before dark.",
+    start: 'Any of them. Pikmin 4 is the gentlest to begin with.',
   },
   look: ['#2f6b2a', '#e0483a'],
   entries: [

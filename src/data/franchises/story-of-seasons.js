@@ -9,7 +9,7 @@ export default {
   ],
   guide: {
     about: 'Farm life at your own pace: crops, animals, festivals and perhaps a wedding. In the West the series was called Harvest Moon until 2014.',
-    start: 'Friends of Mineral Town or A Wonderful Life, both remade. Each stands alone.',
+    start: 'Friends of Mineral Town, a remake, or A Wonderful Life.',
   },
   look: ['#3f7a2f', '#e8a83a'],
   entries: [

@@ -2,7 +2,7 @@
 export default {
   id: 'shenmue', name: 'Shenmue', aliases: ['Shenmue'], prefix: ['shenmue'],
   guide: {
-    about: "Yu Suzuki's story of Ryo Hazuki, looking for the man who killed his father, in a world where shops open and close by the clock.",
+    about: "Yu Suzuki's story of Ryo Hazuki, looking for the man who killed his father. Known for its everyday life: shops, jobs and a clock.",
     start: 'Shenmue, then II and III: one story, not yet finished.',
   },
   look: ['#2a3f5a', '#b8863a'],

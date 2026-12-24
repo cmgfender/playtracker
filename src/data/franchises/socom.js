@@ -3,8 +3,8 @@ export default {
   id: 'socom', name: 'SOCOM', aliases: ['SOCOM', 'SOCOM: U.S. Navy SEALs'],
   prefix: ['socom'],
   guide: {
-    about: "Sony's tactical shooters, led by voice through a headset; the second had one of the biggest online crowds on PlayStation 2.",
-    start: 'Their online servers are long gone, so what is left is the campaigns. SOCOM 4 is the last.',
+    about: "Sony's tactical shooters by Zipper Interactive, among the early games to use the PlayStation 2's online service.",
+    start: 'Start with any. SOCOM 4 is the last.',
   },
   look: ['#2c3a3a', '#c9b36b'],
   entries: [

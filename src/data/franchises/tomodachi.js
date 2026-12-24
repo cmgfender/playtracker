@@ -2,8 +2,8 @@
 export default {
   id: 'tomodachi', name: 'Tomodachi', aliases: ['Tomodachi', 'Tomodachi Life', 'Tomodachi Collection'], prefix: ['tomodachi life', 'tomodachi collection'],
   guide: {
-    about: "Nintendo's island of Miis, who fall in love, quarrel and sing without asking you.",
-    start: 'The newest one: there is no story to follow.',
+    about: "Nintendo's island of Miis, who fall in love and quarrel.",
+    start: 'The newest, Living the Dream.',
   },
   entries: [
     [2009, 'Tomodachi Collection'],

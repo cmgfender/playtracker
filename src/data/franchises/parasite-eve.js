@@ -3,8 +3,8 @@ export default {
   id: 'parasite-eve', name: 'Parasite Eve', aliases: ['Parasite Eve'],
   prefix: ['parasite eve'],
   guide: {
-    about: "Square's mix of role-playing and horror after a Japanese novel: Aya Brea, a New York police officer, against cells that have turned on people.",
-    start: 'Play the first two in order; The 3rd Birthday, on PSP, goes its own way.',
+    about: "Square's mix of role-playing and survival horror: Aya Brea against creatures whose mitochondria have turned on people. The first follows on from a Japanese novel.",
+    start: 'The first two, in order.',
   },
   look: ['#2a2348', '#d9566b'],
   entries: [

@@ -4,7 +4,7 @@ export default {
   prefix: ['shantae'],
   guide: {
     about: "WayForward's platformers about a half-genie who guards Scuttle Town, whips with her hair and dances into other shapes.",
-    start: "The first, or Pirate's Curse, the third.",
+    start: "Pirate's Curse is a good first one; the stories follow each other loosely.",
   },
   look: ['#5a1f6a', '#ffb84a'],
   entries: [
