@@ -544,7 +544,7 @@ registerChart('erastrip', ({ eras, from, to, through }, opts, box) => {
   if (mw * 3 >= 40) for (let i = 1; i < n; i++) if ([3, 6, 9].includes((start + i) % 12)) items.push({ i, text: month((start + i) % 12) });
   const placed = [];
   for (const it of items) {
-    const tw = textWidth(it.text);
+    const tw = textWidth(it.text) * (it.yr ? 1.1 : 1); // (the years are bold)
     const x = Math.max(0, Math.min(W - tw, it.i * mw + (it.i ? 4 : 1)));
     if (placed.some((p) => x < p.r + 8 && x + tw > p.l - 8)) continue;
     placed.push({ l: x, r: x + tw, ...it, x });
