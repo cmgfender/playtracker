@@ -236,7 +236,7 @@ function sourceBadge(s) {
     return `<span class="badge basis-b" title="${esc(BASIS.find(([x]) => x === k)[2])}${k === 'estimated' && CONF[s.confidence] ? ` (${esc(CONF[s.confidence][2])})` : ''}"><i class="dot basis-${k}" aria-hidden="true"></i>${esc(label)}</span>`;
   }
   if (s.source === 'manual') return '<span class="badge accent">manual</span>';
-  if (s.day_confirmed) return s.device ? deviceBadge(s.device) : '';
+  if (s.day_confirmed && (s.device || s.source === 'sync')) return s.device ? deviceBadge(s.device) : '';
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
