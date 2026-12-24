@@ -38,8 +38,9 @@ import { trilium } from './trilium.js';
 import { silverbullet } from './silverbullet.js';
 import { savepoint } from './savepoint.js';
 import { slaanesh } from './slaanesh.js';
+import { trmnl } from './trmnl.js';
 import { floppy } from './floppy.js';
 import { solidtime } from './solidtime.js';
 import { beaverhabits } from './beaverhabits.js';
 
-export const targets = [homeassistant, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix];
