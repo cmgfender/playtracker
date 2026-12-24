@@ -52,6 +52,13 @@ test('a same-named copy IGDB does not know never takes the place of the one it k
   s.writes = 0; await r.send('floppy', { all: true }); assert.equal(s.writes, 0);
 });
 
+test('a game renamed here gets no second entry, and one with a deleted game’s number gets its own', async () => {
+  const s = net(); const { db, add, r, set } = start(s); const a = add('Wrong', { minutes: 600 }); const c = add('Gone', { status: 'backlog', minutes: 0 }); await r.send('floppy');
+  set(a, "title = 'Right'"); db.exec('UPDATE entries SET playtime_min = playtime_min + 60 WHERE playtime_min > 0'); await r.send('floppy'); assert.equal(s.entries.length, 2); assert.equal(s.entries.find((e) => e.item.title === 'Wrong').progress, 660);
+  db.exec(`DELETE FROM entries WHERE game_id = ${c}; DELETE FROM games WHERE id = ${c}`); assert.equal(add('New', { status: 'backlog', minutes: 0 }), c); set(c, 'created_at = 2');
+  await r.send('floppy'); assert.equal(s.entries.length, 3); assert.equal(s.game('New').length, 1);
+});
+
 test('a game you track there gets no second entry, and only gains', async () => {
   const s = net(); const { add, r } = start(s); add('Hades', { minutes: 600, rating: 9, status: 'dropped' }); add('Celeste', { minutes: 60, rating: 9 }); add('Braid', { minutes: 600 }); add('Doom', { igdb: 5 });
   s.add({ title: 'HADES' }, { progress: 100 }); s.add({ title: 'Celeste' }, { progress: 900, score: 5, status: 3 }); s.add({ title: 'Braid' }, { progress: 10 }); s.add({ title: 'Braid', media_id: 'm4' }, { progress: 20 }); s.entries[3].item = s.entries[2].item; s.add({ source: 'igdb', media_id: '6', title: 'Doom' });
@@ -76,6 +83,12 @@ test('what is wrong is said plainly', async () => {
   const s = net(); const { r } = start(s); assert.match((await r.test('floppy', CONFIG)).message, /It has 0 games/);
   await assert.rejects(r.test('floppy', { ...CONFIG, token: 'no' }), (e) => /turned down the token/.test(e.message) && e.field === 'token');
   r.fetch = async () => new Response('no', { status: 404 }); await assert.rejects(r.test('floppy', CONFIG), /not found at that address/);
+});
+
+test('a title longer than it keeps is still found there', async () => {
+  const s = net(); const { db, add, r } = start(s); const a = add('Long '.repeat(100).trim()); await r.send('floppy');
+  for (const { item } of s.entries) assert.ok(item.title.length <= 255);
+  db.prepare("UPDATE games SET rating = 8 WHERE id = ?").run(a); db.prepare('DELETE FROM reports_sent').run(); await r.send('floppy'); assert.equal(s.entries.length, 1);
 });
 
 test('whatever it answers, every game is there once', async () => {
