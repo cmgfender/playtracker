@@ -73,6 +73,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
   - **A habit:** [Beaver Habits](https://github.com/daya0576/beaverhabits) ticks a habit of yours on each day you played.
+  - **A time tracker:** [solidtime](https://www.solidtime.io) gets your play sessions from the last 30 days as time entries, with their real start and end.
   - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), never for anything from before you turned it on.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
