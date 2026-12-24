@@ -6,7 +6,7 @@ import { exactPlaytime, dateReason } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
 import { monthColumns, spanWords } from '../curve-spans.js';
 import { startTimer } from './timer.js';
-import { showHours, arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose } from './shared.js';
+import { showHours, arrow, seriesLabel, seriesName, kpi, sessionRows, groupByDay, rarityText, achIcon, addPlaySheet, bindSessionEdits, dayKey, BASIS, prose, HAVE, haveText, money } from './shared.js';
 import { whenDialog, conflictList, sureWord } from './when.js';
 import { franchiseCard } from './franchises.js';
 import { addPlaySteps } from './addplay.js';
@@ -351,6 +351,9 @@ export async function game(view, id, stale) {
       : bestYear && bestYear.rank <= 5 ? `<span class="badge" data-st="year"><b>#${bestYear.rank}</b> of ${bestYear.year}</span>` : '',
     st?.series?.rank === 1 ? `<a class="badge" data-st="series" href="/legend/series/${encodeURIComponent(st.series.id)}" data-link><b>${st.series.share}%</b> of your time with ${esc(st.series.name)}</a>` : '',
   ].filter(Boolean).slice(0, 3);
+  // and what an hour of it cost, once you say what you paid (the menu's "How you have it")
+  const cur = state.settings?.currency || 'USD';
+  if (g.paid > 0 && s.total_minutes >= 60) stand.push(`<span class="badge" data-st="cost"><b>${esc(money(g.paid / (s.total_minutes / 60), cur))}</b> an hour</span>`);
   // the four figures under the cover: what is known of this game, never a row of zeros. A game with
   // tracked sessions leads with them; one known from history (most of a long career) with its place,
   // its years and what it left; one not played yet with what to expect of it.
@@ -359,6 +362,7 @@ export async function game(view, id, stale) {
   const fc = separateEdition ? null : forecast;
   const ttb = separateEdition ? null : g.meta?.time_to_beat;
   const typical = ttb?.main || ttb?.extra || null;
+  const subs = () => state.settings?.subscriptions || {};
   const tiles = [];
   if (s.sessions > 0) {
     tiles.push(kpi('Tracked', fmtMin(s.tracked_minutes), 'since tracking began'), kpi('Avg session', fmtMin(s.avg_session_minutes), plural(s.sessions, 'session')),
@@ -659,6 +663,7 @@ export async function game(view, id, stale) {
     { id: 'g-timer', title: 'Start a timer', sub: 'Time this game while you play it', ic: 'clock', symbol: 'timer', run: () => startTimer(g) },
     { id: 'g-edit', title: 'Name and cover', ic: 'edit', symbol: 'pencil', run: () => editGame() },
     { id: 'g-merge', title: 'Same game as another…', ic: 'merge', symbol: 'arrow.triangle.merge', run: () => openFix(g, 'merge') },
+    { id: 'g-have', title: 'How you have it', sub: [haveText(g), g.paid != null ? (g.paid ? money(g.paid, cur) : 'Free') : ''].filter(Boolean).join(' · ') || 'Bought, a subscription, borrowed or a disc', ic: 'key', symbol: 'bag', run: () => haveSheet() },
     { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: !!g.hidden, group: 'keep',
       run: () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')) },
     { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: !!g.merge_locked, group: 'keep',
@@ -669,7 +674,7 @@ export async function game(view, id, stale) {
   ];
   const runItem = (key) => moreItems().find((m) => m.id === key)?.run();
   const itemHtml = (m) => {
-    const words = `<span class="grow">${m.title}${m.sub ? `<span class="d">${m.sub}</span>` : ''}</span>`;
+    const words = `<span class="grow">${m.title}${m.sub ? `<span class="d">${esc(m.sub)}</span>` : ''}</span>`;
     return m.on === undefined
       ? `<button class="mitem${m.danger ? ' danger' : ''}" id="${m.id}" role="menuitem">${icon(m.ic)}${words}</button>`
       : `<button class="mitem" id="${m.id}" role="menuitemcheckbox" aria-checked="${m.on}"><span class="mcheck" aria-hidden="true">${icon('check')}</span>${words}</button>`;
@@ -714,6 +719,74 @@ export async function game(view, id, stale) {
           return toast(`This game is now called “${now.title}”: it was renamed somewhere else. Save again to use what you typed.`, { bad: true });
         }
         close(); changeToast(r.change, rerender, f.title.value.trim() !== g.title ? `Renamed to ${f.title.value.trim()}` : 'Saved'); rerender();
+      });
+    },
+  });
+  // how you have it: one of four ways or nothing, and from what where that says something
+  const haveSheet = () => modal({
+    title: 'How you have it',
+    cls: 'fx-sheet',
+    body: `<div class="fx-choices" role="radiogroup" aria-label="How you have it" id="gh-ways">${[...Object.entries(HAVE), ['', { label: 'Not said', desc: '' }]].map(([k, v]) => `<button type="button" class="fx-choice" role="radio" data-have="${k}" aria-checked="${(g.have || '') === k}"><span class="fx-radio" aria-hidden="true"></span><span class="grow"><span class="fx-label">${v.label}</span>${v.desc ? `<span class="fx-desc">${v.desc}</span>` : ''}</span></button>`).join('')}</div>
+      <div class="field" id="gh-via-f" hidden><label for="gh-via"></label><input class="input" id="gh-via" maxlength="60" autocomplete="off" value="${esc(g.have_via || '')}"></div>
+      <div class="field" id="gh-price-f" hidden><label for="gh-price"></label><input class="input" id="gh-price" inputmode="decimal" autocomplete="off" maxlength="10" placeholder="${esc(money(0, cur).replace(/[\d.,\s]/g, '') || cur)}"></div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="gh-save">Save</button>',
+    onMount(el, close) {
+      const ways = [...el.querySelectorAll('[data-have]')];
+      const via = el.querySelector('#gh-via'); const field = el.querySelector('#gh-via-f');
+      const picked = () => ways.find((b) => b.getAttribute('aria-checked') === 'true')?.dataset.have || '';
+      const price = el.querySelector('#gh-price'); const priceF = el.querySelector('#gh-price-f');
+      // a price is what you paid for a game of your own, or what a subscription costs a month
+      const priced = (k) => (k === 'subscription' ? 'monthly' : k === 'borrowed' ? '' : 'paid');
+      const monthly = () => { const c = subs()[via.value.replace(/\s+/g, ' ').trim().toLowerCase()]?.monthly; return c == null ? null : c / 100; };
+      const show = (n) => (n == null ? '' : String(n));
+      let shownFor = null; // the kind of price the box was last filled for
+      const drawPrice = () => {
+        const kind = priced(picked());
+        priceF.hidden = !kind;
+        priceF.querySelector('label').textContent = kind === 'monthly' ? 'What it costs a month (optional)' : 'What you paid (optional)';
+        if (shownFor !== kind) { price.value = show(kind === 'monthly' ? monthly() : kind === 'paid' ? g.paid : null); shownFor = kind; }
+      };
+      // a subscription already given a price shows it as soon as it is named
+      via.addEventListener('change', () => { if (priced(picked()) === 'monthly' && !price.value) price.value = show(monthly()); });
+      const draw = () => {
+        const way = HAVE[picked()];
+        drawPrice();
+        field.hidden = !way?.via;
+        if (way?.via) { field.querySelector('label').textContent = `${way.via} (optional)`; via.placeholder = way.hint; }
+        for (const b of ways) b.tabIndex = b.getAttribute('aria-checked') === 'true' ? 0 : -1;
+      };
+      const pick = (b, focus = false) => {
+        // ("Game Pass" is no lender: another way starts with an empty box)
+        if (b.dataset.have !== picked()) via.value = b.dataset.have === (g.have || '') ? g.have_via || '' : '';
+        for (const x of ways) x.setAttribute('aria-checked', String(x === b));
+        draw();
+        if (focus) b.focus();
+      };
+      el.querySelector('#gh-ways').addEventListener('click', (e) => { const b = e.target.closest('[data-have]'); if (b) pick(b); });
+      el.querySelector('#gh-ways').addEventListener('keydown', (e) => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        pick(ways[(ways.indexOf(document.activeElement) + step + ways.length) % ways.length], true);
+      });
+      draw();
+      el.querySelector('#gh-save').addEventListener('click', async () => {
+        const have = picked() || null;
+        const kind = priced(have || ''); const typed = price.value.trim(); const before = g.paid;
+        const body = { expected_game: expectedGame(g), have, have_via: have && HAVE[have].via ? via.value : null, paid: kind === 'paid' && typed ? typed : null };
+        if (kind === 'monthly' && typed && !via.value.trim()) { toast('Name the subscription to give it a price.', { bad: true }); via.focus(); return; }
+        let r;
+        try {
+          r = await api(`/games/${id}`, { method: 'PATCH', body });
+          // the subscription's price belongs to the subscription: every game you have through it shares it
+          if (kind === 'monthly' && r.have_via && typed !== show(monthly())) {
+            const out = await api('/subscriptions', { method: 'PUT', body: { name: r.have_via, monthly: typed || null } });
+            if (state.settings) state.settings.subscriptions = Object.fromEntries(out.subscriptions.map((x) => [x.name.toLowerCase(), { name: x.name, monthly: Math.round(x.monthly * 100) }]));
+          }
+        } catch (e) { return fail(e); }
+        Object.assign(g, { have: r.have, have_via: r.have_via, paid: r.paid });
+        close(); toast(haveText(g) ? `Saved: ${haveText(g)}` : 'Saved');
+        if (r.paid !== before) rerender(); // the hour's cost stands on the cover
       });
     },
   });

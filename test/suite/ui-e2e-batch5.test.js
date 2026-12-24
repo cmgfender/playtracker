@@ -300,7 +300,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#g-status-sel option').first().innerText(), 'No status');
       await page.locator('#g-more').click();
       assert.equal(await page.locator('#g-more').getAttribute('aria-expanded'), 'true');
-      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
+      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'How you have it', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
       assert.ok(await page.locator('#g-timer').evaluate((e) => e === document.activeElement), 'the first item has focus');
       await page.keyboard.press('ArrowDown');
       assert.ok(await page.locator('#g-edit').evaluate((e) => e === document.activeElement), 'arrow keys move along the menu');

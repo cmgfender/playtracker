@@ -58,7 +58,7 @@ const RENUMBERED = new Set(['sessions', 'achievements', 'snapshots']);
 // after an addition. Ignore bookkeeping and derived history, including
 // updated_at, so reversing an edit makes the original Undo usable again.
 const USER_FIELDS = {
-  games: ['title', 'notes', 'favorite', 'rating', 'cover_url', 'status', 'hidden', 'merge_locked', ...DATE_FIELDS],
+  games: ['title', 'notes', 'favorite', 'rating', 'cover_url', 'status', 'hidden', 'merge_locked', 'have', 'have_via', 'paid', ...DATE_FIELDS],
   entries: ['game_id', 'title', 'platform', 'excluded', 'playtime_min', 'baseline_min', 'meta', 'hist'],
   sessions: ['entry_id', 'kind', 'minutes', 'started_at', 'ended_at', 'window_start', 'window_end', 'note'],
 };

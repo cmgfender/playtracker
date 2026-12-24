@@ -62,6 +62,7 @@ export const DEFAULT_SETTINGS = {
   library_view: 'grid',       // 'grid' | 'list'
   library_hide_unplayed: false,
   time_format: 'hm',          // 'hm' (1h 5m) | 'decimal' (1.1h)
+  currency: 'USD',            // what prices you type are in (ISO 4217: USD, EUR, GBP, ...)
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
   // home sections in order; a leading '-' hides one
   dashboard_layout: 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog',
@@ -207,6 +208,7 @@ export function validateSettings(patch) {
   }
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');
+  if ('currency' in out) { out.currency = out.currency.trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(out.currency)) errors.push('currency must be three letters, like USD or EUR'); }
   if ('dashboard_layout' in out) {
     const parts = out.dashboard_layout.split(',').map((x) => x.trim()).filter(Boolean);
     const names = parts.map((x) => x.replace(/^-/, ''));
