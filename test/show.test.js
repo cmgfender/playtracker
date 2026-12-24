@@ -47,6 +47,18 @@ test('the pages’ words: chapters and findings without the hidden part', () => 
   } finally { globalThis.document = was; }
 });
 
+test('a suggestion’s reasons leave out what is hidden, and keep the rest', () => {
+  const was = globalThis.document;
+  const off = (v) => { globalThis.document = { documentElement: { dataset: { hide: v } } }; };
+  const all = ['finish', 'rating', 'forecast', 'length', 'time_to_beat', 'recent', 'fit'].map((id) => ({ id, text: id }));
+  const left = () => page.shownReasons(all).map((r) => r.id);
+  try {
+    off(''); assert.deepEqual(page.shownReasons(all), all);
+    off('achievements'); assert.deepEqual(left(), ['rating', 'forecast', 'length', 'time_to_beat', 'recent', 'fit']);
+    off('ratings lengths'); assert.deepEqual(left(), ['finish', 'recent', 'fit']);
+  } finally { globalThis.document = was; }
+});
+
 describe('the widgets and the TV', () => {
   let h; let whole;
   const NOW = local(2026, 3, 18, 15);
