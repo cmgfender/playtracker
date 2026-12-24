@@ -127,3 +127,97 @@ for (const runtime of ['server','ios']) for (const order of ['old first','curren
     }
   });
 }
+
+const startAt = Date.parse(original);
+const play = (lib, note, start = startAt, minutes = 60) => lib.call('POST', '/sessions', {
+  game_id: 1, minutes, note, started_at: start, ended_at: start + minutes * 60000,
+});
+async function snapshot(lib) {
+  const game = (await lib.file()).games[0];
+  const { total_minutes, tracked_minutes } = await lib.call('GET', '/stats/lifetime');
+  const rows = (list = []) => list.map(s => [s.note, s.minutes, s.started_at]).sort();
+  return { total_minutes, tracked_minutes, charted: rows(game.sessions), uncharted: rows(game.uncharted_sessions) };
+}
+async function replayTwice(lib, file, expected) {
+  const before = await snapshot(lib);
+  const preview = await lib.call('POST', '/import?dry_run=true', file);
+  assert.deepEqual(await snapshot(lib), before, 'preview changed the library');
+  await lib.call('POST', '/import?if_preview=' + preview.preview_id, file);
+  assert.deepEqual(await snapshot(lib), expected, 'after confirmation');
+  await lib.call('POST', '/import', file);
+  assert.deepEqual(await snapshot(lib), expected, 'on repeat');
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const same of [false, true]) {
+    const next = same ? startAt : startAt + 86400000;
+    const name = runtime + (same ? ' • identical times' : ' • different days');
+    for (const action of ['delete', 'shorten', 'hide', 'shorten then hide']) {
+      test(name + ' • ' + action + ', undo, redo and read the old file', async t => {
+        const a = library(t, runtime);
+        await a.create('console');
+        const first = await play(a, 'First');
+        await play(a, 'Second', next);
+        const old = await a.file();
+        const path = '/sessions/' + first.id;
+        if (action === 'shorten then hide') await a.call('PATCH', path, { minutes: 15 });
+        const before = await snapshot(a);
+        const { change } = action === 'delete' ? await a.call('DELETE', path)
+          : await a.call('PATCH', path, action === 'shorten' ? { minutes: 15 } : { kind: 'baseline' });
+        const expected = await snapshot(a);
+        assert.equal(expected.total_minutes, action === 'delete' ? 60 : action === 'hide' ? 120 : 75);
+        const undone = await a.call('POST', '/changes/' + change.id + '/undo', {});
+        assert.deepEqual(await snapshot(a), before);
+        await a.call('POST', '/changes/' + undone.change.id + '/undo', {});
+        assert.deepEqual(await snapshot(a), expected);
+        await replayTwice(a, old, expected);
+        // An export contains no record of deletions on another device.
+        if (action === 'delete') return;
+        const moved = library(t, runtime);
+        await moved.call('POST', '/import', await a.file());
+        assert.deepEqual(await snapshot(moved), expected);
+        await replayTwice(moved, old, expected);
+      });
+    }
+    for (const action of ['add', 'add hidden', 'add shortened', 'add shortened and hidden']) {
+      test(name + ' • partial library, then ' + action + ' in a newer export', async t => {
+        const a = library(t, runtime), b = library(t, runtime);
+        await a.create('untagged');
+        await play(a, 'First');
+        await b.call('POST', '/import', await a.file());
+        const second = await play(a, 'Second', next);
+        const path = '/sessions/' + second.id;
+        if (action.includes('shortened')) await a.call('PATCH', path, { minutes: 15 });
+        if (action.includes('hidden')) await a.call('PATCH', path, { kind: 'baseline' });
+        const file = await a.file();
+        file.games[0].sessions.reverse();
+        await replayTwice(b, file, await snapshot(a));
+      });
+    }
+  }
+}
+
+for (const runtime of ['server', 'ios']) {
+  for (const action of ['delete', 'shorten', 'hide']) {
+    test(runtime + ' • an older twin, a local ' + action + ' and a new play outside charts', async t => {
+      const a = library(t, runtime), b = library(t, runtime);
+      await a.create('untagged');
+      const first = await play(a, 'First');
+      await play(a, 'Second');
+      const old = await a.file();
+      await b.call('POST', '/import', old);
+      const third = await play(b, 'Third', startAt + 86400000, 30);
+      await b.call('PATCH', '/sessions/' + third.id, { kind: 'baseline' });
+      const path = '/sessions/' + first.id;
+      if (action === 'delete') await a.call('DELETE', path);
+      else await a.call('PATCH', path, action === 'shorten' ? { minutes: 15 } : { kind: 'baseline' });
+      const expected = await snapshot(a);
+      expected.total_minutes += 30;
+      expected.uncharted.push(...(await snapshot(b)).uncharted);
+      const newer = await b.file();
+      newer.games[0].sessions.reverse();
+      await replayTwice(a, newer, expected);
+      await replayTwice(a, old, expected);
+    });
+  }
+}

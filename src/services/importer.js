@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { sessionReplay, sessionOrigin } from './session-revisions.js';
+import { matchExportSessions, sessionReplay, sessionOrigin } from './session-revisions.js';
 import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
@@ -306,6 +306,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
+    savedSessions: db.prepare(`SELECT COALESCE(started_at, window_start, window_end) started_at, minutes, kind, note
+      FROM sessions WHERE entry_id = ? AND (kind = 'play' OR (kind = 'baseline' AND source != 'inferred'))`),
     insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?)"),
     spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
@@ -629,21 +631,27 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return true;
   };
 
-  /**
-   * Sessions the file has that are in no chart (taken out of them, or reported with no day of their own). Their
-   * minutes arrived as history, which would date them again: they come back as those sessions. True if any did.
-   */
-  const fillUncharted = (entryId, row, before = Infinity) => {
-    let { baseline_min: room } = st.getEntry.get(entryId); let any = false;
-    // (a copy that was here: what it has at that time already is that session. Only a synced one can be)
-    const here = before < Infinity && row.uncharted_sessions ? st.spans.all(entryId) : [];
+  const unchartedOf = (row) => {
+    const rows = [];
     for (const s of listOf(row.uncharted_sessions, MAX_IMPORT_ROWS)) {
       const start = toTime(s?.started_at); const minutes = Number(s?.minutes);
-      if (!start || !Number.isSafeInteger(minutes) || minutes <= 0 || minutes > room) continue;
+      if (!start || !Number.isSafeInteger(minutes) || minutes <= 0 || minutes > MAX_ROW_MINUTES) continue;
       const ended = toTime(s.ended_at) > start ? toTime(s.ended_at) : null;
-      // (no end: only the time by which it had been played is known)
+      // No end: only the time by which it had been played is known.
       const by = ended || Math.max(start, toTime(s.window_end) || 0);
-      if (by > Math.min(now + 5 * MIN, before) || here.some((x) => x.a <= by && x.b >= start)) continue;
+      if (by <= now + 5 * MIN) rows.push({ s, started_at: start, minutes, ended, by, kind: 'baseline', note: str(s.note) });
+    }
+    return rows;
+  };
+  // The minutes of plays kept out of charts arrive as history. On an existing
+  // manual copy, never use unrelated history to pay for an incoming play.
+  const fillUncharted = (entryId, rows, before = Infinity, limit = Infinity) => {
+    if (!rows.length || limit <= 0) return false;
+    let room = Math.min(limit, st.getEntry.get(entryId).baseline_min);
+    let any = false;
+    const here = before < Infinity ? st.spans.all(entryId) : [];
+    for (const { s, started_at: start, minutes, ended, by } of rows) {
+      if (minutes > room || by > before || here.some((x) => x.a <= by && x.b >= start)) continue;
       st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, now);
       st.addHistory.run(-minutes, entryId);
       room -= minutes; any = true;
@@ -1080,7 +1088,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           .run(JSON.stringify(h.session_revisions), se.id);
         if (restored) { st.addHistory.run(-restored, se.id); res.tracked_minutes += restored; }
         if (restored || filled) toInfer.add(se.id);
-        const apart = fillUncharted(se.id, row, trackedFrom);
+        const apart = fillUncharted(se.id, unchartedOf(row), trackedFrom);
         const chose = fillChoice(se.id, row);
         const kept = fillRows(se.id, row) || apart;
         res.merged_synced++;
@@ -1128,33 +1136,44 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       let sessionMinutes = 0;
       let earliestSession = Infinity;
-      // re-imports are idempotent: skip sessions already present (same start + length)
-      const existing = sessions.length && existed ? st.existing.all(entry.id) : [];
-      const have = new Set(existing.map(x => `${x.started_at}:${x.minutes}`));
-      // (two sittings between the same two syncs can be equally long: Vestigo's own file means both)
-      const twins = ownExport && !existing.length;
-      const history = JSON.parse(entry.hist || '{}');
-      const replay = sessions.length ? sessionReplay(history,existing,sessions,{ apart: twins }) : null;
-      let latestNew = 0;
-      for (const s of sessions) {
+      // A Vestigo export lists individual sittings, including those kept
+      // out of charts. A spreadsheet may instead repeat one line many times.
+      const incoming = sessions.map(s => {
         const start = toTime(s.started_at || s.date || s.start);
         const minutes = lengthOf(s, start);
-        if (minutes <= 0 || !start) continue;
-        const end = endOf(s, start, minutes);
+        return { s, started_at: start, minutes, kind: 'play', note: str(s.note), end: endOf(s, start, minutes) };
+      });
+      if (ownExport) for (const off of unchartedOf(row)) incoming.push(off);
+      const existing = !existed || !incoming.length ? []
+        : ownExport ? st.savedSessions.all(entry.id) : st.existing.all(entry.id);
+      if (ownExport) matchExportSessions(existing, incoming);
+      const have = ownExport ? null : new Set(existing.map(x => `${x.started_at}:${x.minutes}`));
+      const history = JSON.parse(entry.hist || '{}');
+      const replay = incoming.length ? sessionReplay(history, existing, incoming.map(x => x.s), { apart: ownExport }) : null;
+      // Reserve matched originals before looking at any incoming edits.
+      // A shortened twin can occur before its unchanged sibling in the file.
+      if (ownExport && replay) {
+        for (const item of incoming) if (item.match) replay.exact(item.started_at, item.minutes);
+      }
+      const uncharted = [];
+      let latestNew = 0;
+      for (const item of incoming) {
+        const { s, started_at: start, minutes, end, match, kind } = item;
         const k = `${start}:${minutes}`;
-        // joined to hand-logged play: a session mostly covering one you logged is that one
-        if (have.has(k)) { replay?.exact(start,minutes); continue; }
-        if (hand && sameAsLogged(entry.id, start, end)) continue;
-        if (!twins) have.add(k);
-        if (replay?.conflict(s,start,minutes)) {
-          // A superseded or deleted session must not sneak back as baseline
-          // minutes, or reset the date on a game the person corrected.
+        if (match?.kind === kind) continue;
+        if (have?.has(k)) { replay?.exact(start, minutes); continue; }
+        if (!match && kind === 'play' && hand && sameAsLogged(entry.id, start, end)) continue;
+        have?.add(k);
+        if (match || replay?.conflict(s, start, minutes)) {
+          // Keep the local chart choice, edit or deletion. Do not let
+          // superseded minutes come back as history or reset the date.
           if (lastPlayed === end) lastPlayed = null;
           res.kept_sessions = (res.kept_sessions || 0) + 1;
           const titles = res.kept_session_titles ||= [];
           if (titles.length < 5 && !titles.includes(title)) titles.push(title);
           continue;
         }
+        if (kind === 'baseline') { uncharted.push(item); continue; }
         latestNew = Math.max(latestNew,end);
         st.insPlay.run(entry.id, minutes, ...placed(s, start, end), now);
         sessionMinutes += minutes;
@@ -1226,7 +1245,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
       }
-      if (!existed && fillUncharted(entry.id, row)) changed = true;
+      if (ownExport ? fillUncharted(entry.id, uncharted, Infinity, baseline)
+        : !existed && fillUncharted(entry.id, unchartedOf(row))) changed = true;
       if (fillChoice(entry.id, row)) changed = true;
       if (fillRows(entry.id, row)) changed = true;
       if (existed) { if (changed) res.entries_updated++; else res.unchanged++; }
@@ -1422,7 +1442,7 @@ export function* exportChunks(db, format = 'json') {
       sessions: sessions.all(r.id).map((s) => ({ ...sessionOf(s), ...sessionOrigin(revisions,s) })),
     };
     // (a list of its own: read as sessions, older versions would put them in the charts)
-    const apart = uncharted.all(r.id).map(sessionOf);
+    const apart = uncharted.all(r.id).map(s => ({ ...sessionOf(s), ...sessionOrigin(revisions, s) }));
     if (apart.length) rec.uncharted_sessions = apart;
     const ach = achievementsOf(r.id);
     if (ach.length) rec.achievements = ach;
