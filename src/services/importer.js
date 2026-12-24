@@ -274,7 +274,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.meta, e.playtime_min, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? ORDER BY e.id`),
-    gamesNamed: db.prepare('SELECT g.id, g.status, m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.norm_title = ?'),
+    gamesNamed: db.prepare('SELECT g.id, g.status, m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.norm_title = ? ORDER BY g.id'),
     copiesOf: db.prepare(`SELECT id, game_id, account_id, platform, ext_id, playtime_min, excluded FROM entries
       WHERE game_id = ? AND ext_id NOT LIKE 'assumed:%' AND platform <> 'wishlist' ORDER BY id`),
     consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
@@ -657,8 +657,47 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(titleOf(row)));
   }
 
-  return tx(db, () => {
+  // Games of one title that Vestigo kept apart, in a tracker's file: each row is a game of its own
+  // (whole_key: the id Vestigo gave a game IGDB has no match for). A row goes to the game here that
+  // holds its hours, and the rows left over become games of their own.
+  const gameMeant = new Map(); // row -> the game it is
+  const splitTwins = () => {
+    const titles = new Map();
     for (const row of rows) {
+      if (!row?.whole_game || flag(row.separate_play)) continue;
+      const norm = normalizeTitle(titleOf(row));
+      titles.set(norm, [...(titles.get(norm) || []), row]);
+    }
+    const apart = new Map();
+    for (const [norm, all] of titles) {
+      if (all.length < 2 || !all.some((row) => row.whole_key)) continue;
+      const free = st.gamesNamed.all(norm).map((g) => ({ ...g, minutes: st.copiesOf.all(g.id).reduce((n, e) => n + (e.excluded ? 0 : e.playtime_min), 0) }));
+      const take = (row, g) => { gameMeant.set(row, g.id); free.splice(free.indexOf(g), 1); };
+      const known = (row) => free.find((g) => g.igdb_id && g.igdb_id === row.whole_game);
+      const minutes = (row) => Number(row.playtime_minutes) || 0;
+      for (const row of all) if (known(row)) take(row, known(row));
+      const open = all.filter((row) => !gameMeant.has(row) && row.whole_key).sort((a, b) => minutes(b) - minutes(a));
+      for (const row of open) {
+        const fits = free.filter((g) => !g.igdb_id && g.minutes >= minutes(row)).sort((a, b) => a.minutes - b.minutes)[0];
+        if (fits) take(row, fits);
+      }
+      // (none here yet: the first row makes the game that goes by the title)
+      let main = all.some((row) => !row.whole_key || gameMeant.has(row));
+      for (const row of open) {
+        if (gameMeant.has(row)) continue;
+        const grown = free.find((g) => !g.igdb_id);
+        if (grown) take(row, grown);
+        else if (!main) main = true;
+        else apart.set(row, { ...row, account: `yamtrack ${row.whole_key}`, separate_play: true, vestigo_group: 2 ** 52 + apart.size, whole_game: undefined });
+      }
+    }
+    return apart;
+  };
+
+  return tx(db, () => {
+    const ownGames = splitTwins();
+    for (const given of rows) {
+      const row = ownGames.get(given) || given;
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
       const title = titleOf(row);
       if (!title) { res.skipped++; continue; }
@@ -849,30 +888,34 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const file = `import:${acc ? `${acc}:` : ''}${norm}`; // the copy this row fills
         const minutesIn = (list) => list.reduce((n, e) => n + (e.excluded ? 0 : e.playtime_min), 0);
         const named = st.gamesNamed.all(norm).map((g) => ({ ...g, copies: st.copiesOf.all(g.id) }));
-        // of several games with one title: the ones with its IGDB id. Else the one whose hours it fits
-        // best, or the one an earlier file is in
-        let here = wholeId ? named.filter((g) => g.igdb_id === wholeId) : [];
-        if (!here.length && !separate) {
+        // of several games with one title: the ones with its IGDB id, or the first, which is given that
+        // id. A row without one is the game an earlier file is in; Vestigo's own, the one its hours fit
+        let here = named.filter((g) => (gameMeant.has(row) ? g.id === gameMeant.get(row) : wholeId && g.igdb_id === wholeId));
+        if (!here.length && !separate && named.length > 1) {
           const open = named.filter((g) => !g.igdb_id);
-          here = open.length && !wholeId ? open : named;
-          if (here.length > 1) {
-            const fits = here.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies));
-            const earlier = st.findEntry.get(platform, file)?.game_id;
-            here = fits.length ? fits.slice(0, 1) : here.filter((g) => g.id === earlier);
-          }
-        }
+          const pool = row.whole_key && open.length ? open : named;
+          const earlier = pool.filter((g) => g.id === st.findEntry.get(platform, file)?.game_id);
+          const fits = pool.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies)).slice(0, 1);
+          here = wholeId ? named.slice(0, 1) : row.whole_key ? (fits.length ? fits : earlier) : earlier.length ? earlier : fits;
+        } else if (!here.length && !separate) here = named;
         const copies = here.flatMap((g) => g.copies).sort((a, b) => a.excluded - b.excluded || b.playtime_min - a.playtime_min);
         const sum = minutesIn(copies);
+        const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         const wish = here.length === 1 && here[0].status === 'wishlist' && !reported && str(row.status).toLowerCase() === 'backlog';
-        if (wish || (copies.length > (separate || named.length > 1 ? 0 : 1) && reported <= sum)) {
+        if (wish || (copies.length && reported <= sum)) {
           const details = fillGame(wish ? here[0].id : copies[0].game_id, wish ? { ...row, status: '' } : row);
-          const filled = !wish && fillEvidence(copies[0].id, { ...evidenceOf(row), last_played_at: undefined });
-          if (filled) toInfer.add(copies[0].id);
-          if (details || filled) res.entries_updated++; else res.unchanged++;
+          // (dates belong to the copy an earlier file made, so the same file again changes nothing)
+          const dated = (own || copies[0])?.id;
+          const filled = !wish && fillEvidence(dated, { ...evidenceOf(row), last_played_at: undefined });
+          if (filled) toInfer.add(dated);
+          const ofAccount = copies[0]?.account_id != null;
+          if (ofAccount) res.merged_synced++;
+          if (!details && !filled) res.unchanged++;
+          else if (ofAccount) res.synced_updated++;
+          else res.entries_updated++;
           continue;
         }
         // (more hours than all its copies together: only what is beyond them is new)
-        const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         if (own) reported = own.playtime_min + reported - sum;
       }
       // A Vestigo transfer carries the displayed total. Keep the source
