@@ -40,7 +40,10 @@ test('scores: fractions, percents, stars, and a column out of 10 left as it is',
   const scores = (...v) => sheet(`title,rating\n${v.map((x, i) => `G${i},"${x}"`).join('\n')}`).rows.map((r) => r.rating);
   assert.deepEqual(scores('8/10', '4.5/5', '85%', '★★★★½', '★★★☆☆', '11/10', ''), [8, 9, 8.5, 9, 6, '11/10', '']);
   assert.deepEqual(scores('9', '8,5', '10'), ['9', '8,5', '10']);
-  assert.deepEqual(scores('90', '65', '8'), [9, 6.5, 0.8]);
+  assert.deepEqual(scores('90', '65', '72', '8'), [9, 6.5, 7.2, 0.8], 'a column out of 100');
+  assert.deepEqual(scores('90', '65', '8'), [9, 6.5, '8'], 'too few to call the 8 one');
+  assert.deepEqual(scores('7', '15'), ['7', '15'], 'one slip changes nothing');
+  assert.deepEqual(scores('7', '9', '85'), ['7', '9', 8.5]);
 });
 
 test('a status Vestigo doesn’t know is named in the preview', () => {

@@ -24,7 +24,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
 /** A score out of 10: "8/10", "4.5/5", "85%", "★★★★½", or a plain number (out of 100 when the column is). */
-function ratingOf(value, hundred) {
+function ratingOf(value, high, hundred) {
   const s = text(value);
   const of = /^([\d.,]+)\s*\/\s*(\d+)$/.exec(s);
   if (of) return Number(of[2]) > 0 && numberOf(of[1]) <= Number(of[2]) ? (numberOf(of[1]) / Number(of[2])) * 10 : null;
@@ -32,7 +32,7 @@ function ratingOf(value, hundred) {
   const stars = /^([★⭐]\uFE0F?)+(½?)☆*$/u.exec(s);
   if (stars) return (s.match(/[★⭐]/gu).length + (stars[2] ? 0.5 : 0)) * 2;
   const n = numberOf(s);
-  return n <= 100 && (hundred || n > 10) ? n / 10 : null;
+  return n <= 100 && (hundred || (high && n > 10)) ? n / 10 : null;
 }
 
 /** The rows of a spreadsheet as importer.js reads them, and what the preview should say about them. */
@@ -53,9 +53,11 @@ export function personalSheet(rows) {
     if (n > 0) scores.push(n);
   }
   const order = dayFirst === monthFirst ? null : dayFirst ? 'day' : 'month';
-  // half the scores over 10: all of them are out of 100. A single one over 10 is, by itself.
-  const high = scores.filter((n) => n > 10 && n <= 100);
-  const hundred = high.length > 0 && high.length * 2 >= scores.length;
+  // Scores over 10 are out of 100 once one is over 20 (a 15 alone is a slip, or out of 20). Those of
+  // 10 and less are too only when nearly all the others are: a slip never turns a 7 into 0.7.
+  const over = scores.filter((n) => n > 10 && n <= 100);
+  const high = over.some((n) => n > 20) ? over : [];
+  const hundred = high.length >= 3 && high.length * 4 >= scores.length * 3;
   let unsure = null; const unknown = new Set();
   const year2 = new Date().getFullYear() % 100;
 
@@ -83,7 +85,7 @@ export function personalSheet(rows) {
     const next = { ...row };
     for (const k of PLAY_DATES) if (text(row[k])) next[k] = dateOf(row[k], false);
     for (const k of STATUS_DATES) if (text(row[k])) next[k] = dateOf(row[k], true);
-    const rating = ratingOf(row.rating, hundred);
+    const rating = ratingOf(row.rating, high.length > 0, hundred);
     if (rating != null) next.rating = Math.round(rating * 10) / 10;
     const said = text(row.status).toLowerCase().replace(/[\s_-]+/g, ' ');
     if (said) {
