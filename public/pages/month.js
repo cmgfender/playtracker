@@ -11,7 +11,8 @@ const at = (key) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 
 /** "May 2026" */
 export const monthName = (key) => at(key).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const monthOnly = (key) => at(key).toLocaleDateString(undefined, { month: 'long' });
-const dayWords = (day) => fmtDate(new Date(`${day}T12:00`).getTime(), { month: 'long', day: 'numeric' });
+// (a day of the month on the page: it does not say the year again)
+const dayWords = (t) => new Date(typeof t === 'string' ? `${t}T12:00` : t).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 const time = (m) => fmtMin(m, { precise: true });
 
 export async function month(view, asked, stale) {
@@ -20,7 +21,9 @@ export async function month(view, asked, stale) {
   const now = new Date();
   // a month still to come has nothing to say: the latest one instead
   const want = asked === 'month' || asked > `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` ? 'latest' : asked;
-  const w = await api(`/stats/month/${want}?estimates=${est}`);
+  const get = (m) => api(`/stats/month/${m}?estimates=${est}`);
+  // (a new month here that the server's clock has not reached yet: the latest one too)
+  const w = await get(want).catch((e) => { if (e.status !== 400 || want === 'latest') throw e; return get('latest'); });
   if (stale()) return;
   const key = w.month;
   if (key !== asked) history.replaceState(history.state, '', `/wrapped/${key}${location.search}`);
@@ -59,7 +62,7 @@ export async function month(view, asked, stale) {
       ${w.longest_streak ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayWords(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
       ${w.tracked_minutes ? `<div class="wcard wr-cal-card"><div class="muted">Day by day</div>${calendar(w)}</div>` : ''}
       <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${[`${w.new_games || 'none'} for the first time`, w.finished ? `${w.finished} finished` : ''].filter(Boolean).join(' · ')}</div></div>
-      ${L ? `<a class="wcard" href="/game/${L.game_id}" data-link><div class="muted">Longest session</div><div class="big">${bigTime(fmtMin(L.minutes))}</div><div class="muted">${esc(L.title)} · ${fmtDate(L.ended_at, { month: 'long', day: 'numeric' })}</div></a>` : ''}
+      ${L ? `<a class="wcard" href="/game/${L.game_id}" data-link><div class="muted">Longest session</div><div class="big">${bigTime(fmtMin(L.minutes))}</div><div class="muted">${esc(L.title)} · ${dayWords(L.ended_at)}</div></a>` : ''}
       ${w.platforms.length ? `<div class="wcard"><div class="muted">Played on</div><div class="big wr-mid">${esc(plat(w.platforms[0].platform).label)}</div><div class="muted">${share(w.platforms[0].minutes)}% of the month</div>
         <div class="split-bar" style="margin-top:14px" aria-hidden="true">${w.platforms.map((p) => `<i style="width:${(p.minutes / Math.max(1, w.total_minutes)) * 100}%;background:${plat(p.platform).color}"></i>`).join('')}</div>
         <div class="legend">${w.platforms.slice(0, 4).map((p) => `<span><i class="dot" style="background:${plat(p.platform).color}"></i>${esc(plat(p.platform).label)} ${time(p.minutes)}</span>`).join('')}</div></div>` : ''}

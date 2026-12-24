@@ -296,6 +296,13 @@ export async function dashboard(view, stale) {
   const layout = parseLayout(state.settings?.dashboard_layout);
   const on = new Set(layout.filter((x) => x.on).map((x) => x.key));
   const year = new Date().getFullYear();
+  // (on January 1 the new year is blank: the calendar stays on the year just over until there is play in this one)
+  const calendar = async () => {
+    const h = await api(`/stats/heatmap?year=${year}`);
+    if (Object.keys(h.days).length || new Date().getMonth()) return h;
+    const before = await api(`/stats/heatmap?year=${year - 1}`);
+    return Object.keys(before.days).length ? before : h;
+  };
   // What the sections need is asked for with the summary, not after it has answered. A device
   // still showing the first-run checklist may have an empty library, which draws none of it:
   // there it waits for the summary to say so. The server works out one answer at a time, and of
@@ -304,7 +311,7 @@ export async function dashboard(view, stale) {
   // for only once the rest has answered, and the page is drawn without waiting for them; they fill
   // their places as they come in.
   const fast = () => Promise.all([
-    on.has('heatmap') ? api(`/stats/heatmap?year=${year}`).catch(() => null) : null,
+    on.has('heatmap') ? calendar().catch(() => null) : null,
     on.has('backlog') ? api('/games?status=playing,backlog&sort=recent&limit=16').catch(() => null) : null,
     api('/duplicates?summary=true').catch(() => null),
     api('/history/summary').catch(() => null),
@@ -421,7 +428,7 @@ export async function dashboard(view, stale) {
           ${!a.enabled ? '<span class="badge">Paused</span>' : a.push ? '<span class="badge" title="Totals are pushed through the API">API</span>' : `<span class="tiny muted nowrap">${a.next_sync_at ? (state.runtime === 'ios' ? 'Automatic' : `next ${soon(a.next_sync_at)}`) : 'Manual'}</span>`}</div>`).join('') || '<p class="muted">No accounts linked.</p>'}
         </div>
         <div class="row" style="margin-top:12px"><button class="btn sm" data-action="sync-all">${icon('sync')}<span class="lbl">Sync now</span></button><a class="btn sm ghost" href="/accounts?add=1" data-link>${icon('plus')}Add</a></div></div>`,
-    heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
+    heatmap: () => (heat ? `<div class="card"><div class="card-h"><h2>${heat.year} at a glance</h2><a href="/stats" data-link>Activity${arrow()}</a></div>${heatmap(heat.year, heat.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: heat.estimated_days || {} })}</div>` : ''),
     recap: () => (ready.recap ? recapCard(ready.recap.v) : slot('recap')),
     almost: () => (ready.almost ? almostCard(ready.almost.v) : slot('almost')),
     week: () => weekCard(brief),
@@ -631,13 +638,17 @@ const slot = (k) => `<div class="card dash-slot" data-dash-slot="${k}" aria-busy
 const reviewYear = () => { const now = new Date(); return { 11: now.getFullYear(), 0: now.getFullYear() - 1 }[now.getMonth()]; };
 /**
  * December and January: the year's review, one tap from Today (it otherwise lives under You), as a link
- * on the line under the brief (the pick keeps the first screen), until it has been opened once. Never
+ * on the line under the brief (the pick keeps the first screen), until it has been opened once
+ * (and once more when the year is whole). Never
  * for a year without play: it opened on an empty page.
  */
 function reviewLink() {
   const year = reviewYear();
   if (!year || (state.playedYears && !state.playedYears.includes(year))) return '';
-  try { if (localStorage.getItem(`vestigo-wr-seen-${year}`)) return ''; } catch { /* private mode */ }
+  try {
+    const seen = localStorage.getItem(`vestigo-wr-seen-${year}`);
+    if (seen === 'whole' || (seen && year === new Date().getFullYear())) return '';
+  } catch { /* private mode */ }
   return `<a class="dash-year" href="/wrapped/${year}" data-link>${icon('trail', 'ic-inline')}Your ${year} in review is ready${icon('chevR', 'ic-inline')}</a>`;
 }
 function suggestPrompt({total,counts}) {
