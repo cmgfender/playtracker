@@ -918,6 +918,10 @@ document.addEventListener('focusin', (e) => {
 // where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
 let lastFocus = null;
 document.addEventListener('focusin', (e) => { if (e.target instanceof Element && !e.target.closest('.overlay')) lastFocus = e.target; });
+// The open sheets, the top one last: how each is left by Back
+const sheets = [];
+// a field whose words are lost when its sheet goes (a search has nothing to lose, a setting saves itself, Add play keeps its sentence)
+const WRITTEN = 'textarea:not([data-kept]), input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [role=combobox], [data-str], [data-num])';
 export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '' }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
@@ -934,6 +938,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const close = () => {
     if (!ov.isConnected || ov.classList.contains('closing')) return;
     document.removeEventListener('keydown', onKey);
+    if (sheets.includes(sheet)) sheets.splice(sheets.indexOf(sheet), 1);
+    sheet.drop();
     // a sheet slides back down (and the dimming fades) before it goes; with Reduce Motion it goes at once
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (still) ov.remove();
@@ -951,9 +957,42 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if ((document.activeElement === document.body || ov.contains(document.activeElement)) && !$('.overlay:not(.closing)')) $('#view')?.focus({ preventScroll: true }); // never lost on <body>
     onClose?.(); // (however it was closed: a button, Escape, a tap beside it)
   };
+  // Its own buttons close it at once. A tap beside it, a swipe, Escape and Back can be an accident: with
+  // something written and not saved, they ask first.
+  const written = new Set();
+  const saver = () => m.querySelector('.mf .btn.primary');
+  let savable = false;
+  m.addEventListener('input', (e) => {
+    if (cls === 'palette' || !e.target.matches(WRITTEN)) return;
+    written.add(e.target);
+    savable = !!saver();
+  });
+  // (a sheet that stays open to show what it made has taken its Save button away: those words are saved)
+  const unsaved = () => !(savable && !saver()) && [...written].some((f) => f.isConnected && f.value.trim() && f.value !== f.defaultValue);
+  let asking = false;
+  const leave = async () => {
+    if (asking) return;
+    if (unsaved()) {
+      asking = true;
+      m.style.transform = '';
+      const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
+      asking = false;
+      if (!go) { watchBack(); return; }
+    }
+    close();
+  };
+  // Back on an Android phone closes the sheet, not the page under it (elsewhere: the popstate listener)
+  let watcher = null;
+  const sheet = { leave, drop: () => watcher?.destroy() };
+  const watchBack = () => {
+    if (typeof window.CloseWatcher !== 'function' || !matchMedia('(pointer: coarse)').matches || !ov.isConnected || ov.classList.contains('closing')) return;
+    sheet.drop();
+    watcher = new window.CloseWatcher();
+    watcher.onclose = () => { leave(); };
+  };
   const onKey = (e) => {
     if (!top()) return;
-    if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); return; }
+    if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); leave(); return; }
     // Ctrl+Enter (⌘+Enter on a Mac) anywhere in a sheet: its main button, without tabbing to it
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
       const go = m.querySelector('.mf .btn.primary, .mf .btn.danger.solid');
@@ -968,7 +1007,20 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (!m.contains(a)) { if (!a?.closest('#toasts')) { e.preventDefault(); first.focus(); } return; }
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
-  ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  // (words selected with the mouse and let go beside the sheet are no tap beside it, and on a phone the
+  // first tap there only puts the keyboard away)
+  let down = null; let typing = false;
+  ov.addEventListener('pointerdown', (e) => {
+    down = e.target;
+    typing = e.pointerType !== 'mouse' && unsaved() && !!document.activeElement?.matches(WRITTEN) && m.contains(document.activeElement);
+  });
+  ov.addEventListener('click', (e) => {
+    const beside = e.target === ov && (!down || down === ov);
+    down = null;
+    if (e.target.closest('[data-close]')) close();
+    else if (beside && typing) document.activeElement?.blur?.();
+    else if (beside) leave();
+  });
   // a bottom sheet (phone width) follows a drag down from its top bar, and closes past a third of its
   // height or on a quick flick; let go sooner and it springs back
   const mh = m.querySelector('.mh');
@@ -990,15 +1042,17 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     drag = null;
     m.classList.remove('dragging');
     const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
-    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); close(); } else m.style.transform = '';
+    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); leave(); } else m.style.transform = '';
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
-  if (window.vestigoApp) dragSheet(m, close, haptic);
+  if (window.vestigoApp) dragSheet(m, leave, haptic);
   document.addEventListener('keydown', onKey);
+  sheets.push(sheet);
   document.body.append(ov);
   holdPage(true);
   onMount?.(m, close);
+  watchBack();
   // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
   // its value can change (typing, a picker, a chip that fills it in)
   const months = () => m.querySelectorAll('input[type="month"]').forEach((i) => i.classList.toggle('mo-empty', !i.value));
@@ -1596,6 +1650,7 @@ function goBack() {
 
 // ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
 // (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
+let depth = 0; // how many pages deep the page on screen is (history.state.n)
 let slide = null; // { way: 'push' | 'pop', y }: the next page's move, used once
 const sliding = (way, y = 0) => {
   slide = window.vestigoApp && typeof document.startViewTransition === 'function'
@@ -1677,6 +1732,7 @@ export async function route({ focus = false } = {}) {
     const h = history.state;
     history.replaceState(h?.tab === '/more' ? { ...h, tab:'/library' } : h, '', '/librarian/' + oldSection + location.search + location.hash);
   }
+  depth = history.state?.n || 0;
   state.onPop = null;
   // what the page being left listens to outside itself (a listener on the window's width keeps the whole page in memory)
   state.onLeave?.();
@@ -1988,6 +2044,7 @@ function render() {
     clearTimeout(pollTimer);
     state.syncing = false;
     state.badges = {};
+    for (const gone of sheets.splice(0)) gone.drop();
     $$('.overlay').forEach((o) => o.remove());
     holdPage(false);
     setTitle('Sign in');
@@ -2498,8 +2555,14 @@ document.addEventListener('click', (e) => {
 });
 // Back: in the iOS app the page goes back to where it was scrolled (kept in the history entry).
 // A page that moves within itself (Settings opening a section) answers Back on its own: state.onPop returns true.
+// With a sheet open, Back closes the sheet and the page under it stays: the step is taken back.
+let staying = 0;
 window.addEventListener('popstate', async () => {
   const tapped = backTapped; backTapped = false;
+  if (Date.now() - staying < 1000) { staying = 0; return; }
+  const steps = depth - (history.state?.n || 0);
+  if (steps && sheets.length) { staying = Date.now(); history.go(steps); sheets.at(-1).leave(); return; }
+  depth -= steps;
   if (state.onPop?.()) return;
   if (tapped) sliding('pop', history.state?.y || 0); else slide = null;
   await returnToPage(history.state?.y);

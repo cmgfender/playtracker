@@ -44,7 +44,10 @@ for(const runtime of ['server','ios']) for(const scenario of ['cancel','change f
       await form.locator('[name=cfg_api_key]').fill('a'.repeat(32));
       await save.click();
       await seen.promise;
-      if(scenario==='cancel') await p.keyboard.press('Escape');
+      if(scenario==='cancel') {
+        await p.keyboard.press('Escape');
+        await p.getByRole('button',{name:'Discard'}).click();
+      }
       if(scenario.startsWith('change')) await login.fill('76561198000000002');
       const returned=p.waitForResponse(r=>r.url().endsWith('/accounts/test'));
       release.resolve();
