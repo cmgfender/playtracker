@@ -724,7 +724,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
     const unknown = unknownZone();
-    if (unknown) log.warn(`TZ "${unknown}" is not a time zone - daily stats use UTC. Use a name such as America/New_York.`);
+    if (unknown) log.warn(`TZ "${unknown}" was not applied - daily stats use ${tz}. Use a name such as America/New_York.`);
     // Bonjour, so the iPhone app finds this server on the home network (needs host networking)
     if (env('MDNS') !== 'false') {
       import('./services/mdns.js').then(({ advertise }) => { instance.mdns = advertise({ port: actual, version: pkg.version, log }); })
