@@ -112,7 +112,7 @@ export function checkSelectedGame(db, id, expected) {
   const row = db.prepare('SELECT title, created_at FROM games WHERE id = ?').get(id);
   if (!row || !expected || expected.title !== row.title ||
       (expected.created_at !== undefined && expected.created_at !== row.created_at)) {
-    throw new HttpError(409, 'This game changed or was removed. Pick it again before saving.');
+    throw new HttpError(409, 'This game changed or was removed. Pick it again before saving.', { code: 'game_changed' });
   }
 }
 
