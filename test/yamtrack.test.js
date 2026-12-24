@@ -90,6 +90,15 @@ describe('reading Yamtrack', () => {
     copy(later, 'import', 'import:doom', 'Doom', 300);
     for (let i = 0; i < 2; i++) read(yamtrackCsv(yamtrackRows(db)));
     assert.deepEqual([shape(old).minutes, shape(later).minutes, db.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Doom'").get().n], [45, 388, 2]);
+    // a copy you stopped counting, and a game of the same title IGDB has no match for
+    const off = game('Halo: Reach', 'paused'); db.prepare("UPDATE games SET norm_title = 'halo reach' WHERE id = ?").run(off);
+    copy(off, 'steam', '1064220', 'Halo: Reach', 1396, steam); copy(off, 'psn', 'import:halo reach', 'Halo: Reach', 50);
+    db.prepare("UPDATE entries SET excluded = 1 WHERE game_id = ? AND platform = 'psn'").run(off);
+    const loose = game('Doom', 'dropped'); copy(loose, 'steam', '208200', 'Doom', 20, steam);
+    read(yamtrackCsv(yamtrackRows(db)));
+    assert.equal(db.prepare('SELECT SUM(playtime_min) n FROM entries WHERE game_id = ? AND excluded = 0').get(off).n, 1396);
+    assert.deepEqual([old, later, loose].map((id) => shape(id).minutes), [45, 388, 20]);
+    assert.equal(db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(loose), undefined);
     // played on in Yamtrack: only the hours beyond all the copies are new
     const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
 "1","igdb","game","Tunic","","","","","10h 00min","Completed","","","","",""`;
