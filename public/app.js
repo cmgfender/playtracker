@@ -1699,13 +1699,14 @@ export async function route({ focus = false } = {}) {
     }, 150);
     // The section's tabs come with the page's title. Added once the page had finished loading, they pushed
     // a page already on screen down.
-    const bar = isPushed(name) ? '' : sectionBar(p);
+    // (written when they are added: the year in "Year in review" can come in while the page loads)
+    const bar = !isPushed(name) && sectionBar(p) !== '';
     const addTabs = (done) => {
       if (!bar || !view.firstElementChild || view.querySelector(':scope > :is(.subnav, .sk)')) return;
       // in the iOS app it's a segmented control under the page's large title, not tabs above it
       const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
       if (window.vestigoApp && !head && !done) return;
-      (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', bar);
+      (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', sectionBar(p));
       applyBadges();
     };
     const drawn = new MutationObserver(() => { if (!stale()) addTabs(); });
