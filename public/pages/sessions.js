@@ -57,6 +57,10 @@ export async function sessions(view, stale) {
   };
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
+  // Page cursors order sessions by time. An edit can move a row behind the
+  // cursor, and a deletion can let another game reuse its id. Never replace
+  // a version the user selected with one from a later page.
+  const displayed = new Map();
   const range = () => periodRange(f.period, f);
   const fetchPage = (reset, limit = PAGE) => {
     const p = new URLSearchParams({ limit: String(limit), kind: f.kind, versions: '1' });
@@ -193,6 +197,7 @@ export async function sessions(view, stale) {
     more.firstElementChild.onclick = () => load(retry);
   };
   const load = async (reset = true, initial = null) => {
+    if (stale()) return;
     if (reset) clearTimeout(t);
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
@@ -206,11 +211,25 @@ export async function sessions(view, stale) {
       list.inert = true;
       if (all.length) outdated(true, list, $('#s-count'));
     }
-    try { r = initial ?? await fetchPage(reset); }
-    catch (err) {
+    try {
+      r = initial ?? await fetchPage(reset);
+      if (my !== seq || stale()) return;
+      if (reset) displayed.clear();
+      for (const row of r.items) {
+        if (displayed.has(row.id)) {
+          // Includes restoring multiple pages on Back. Retry from one fresh
+          // page only, even if the server keeps returning duplicate rows.
+          if (reset && !initial) throw new Error('Could not load a consistent list of sessions.');
+          fail(sel.size ? 'Sessions changed while you were scrolling. Select your plays again.' : 'Sessions changed. Reloading the list.');
+          return load();
+        }
+        displayed.set(row.id, row);
+      }
+    } catch (err) {
       if (my !== seq || stale()) return;
       retry = reset;
       if (reset) {
+        displayed.clear();
         all = []; total = 0; totalMin = 0;
         list.inert = false;
         list.replaceChildren();
@@ -356,10 +375,10 @@ export async function sessions(view, stale) {
     const b = e.target.closest('[data-bulk]'); if (!b || !sel.size || list.inert) return;
     const action = b.dataset.bulk;
     const ids = [...sel];
-    const picked = all.filter((x) => sel.has(x.id));
+    const picked = ids.map(id => displayed.get(id));
     const versions = Object.fromEntries(picked.map(x => [x.id, x.version]));
     const n = plural(ids.length, 'session');
-    const done = () => { toggleSelect(false); load(); };
+    const done = () => { if (!stale()) { toggleSelect(false); load(); } };
     if (action === 'delete') {
       const synced = picked.filter(x => x.source === 'sync' || (x.source === 'inferred' && x.account_id != null)).length;
       const linked = picked.filter(x => x.source === 'import' && x.account_id != null).length;
