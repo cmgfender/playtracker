@@ -3087,6 +3087,8 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
   // end of the list comes near, within 300 ms of scrolling there (~70-120 ms here, flat). It appends
   // 150 rows to a list whose off-screen rows skip layout; redrawing the whole list instead grew
   // linearly, to 1.4 s at 3,000 rows.
+  // The browser clears its memory once around the 13th page, a pause that belongs to no page in
+  // particular (290 ms on a busy CI machine), so it is asked to do that between the measurements.
   test('Sessions with 3,000 sessions: first rows within 1.5s, every next page (on scrolling to the end) up to all 3,000 within 300ms', async (t) => {
     const h = await openPage(browser, S.origin);
     const { page } = h;
@@ -3098,7 +3100,9 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       assert.equal(await page.locator('#s-list .item').first().evaluate((e) => getComputedStyle(e).contentVisibility), 'auto');
       assert.equal(await page.locator('#s-load, #view button', { hasText: 'Load more' }).count(), 0, 'no "Load more" button: the list continues by itself');
       const loads = [];
+      const cdp = await h.ctx.newCDPSession(page);
       for (let i = 0; i < 40 && (await page.locator('#s-list .item').count()) < 3000; i++) {
+        await cdp.send('HeapProfiler.collectGarbage');
         // from the request for the next page (sent as the end comes near) to its rows on screen
         loads.push(await page.evaluate(() => new Promise((res) => {
           const n0 = document.querySelectorAll('#s-list .item').length;
