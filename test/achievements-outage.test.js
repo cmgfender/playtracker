@@ -3,6 +3,7 @@
 // history was never dated by them.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { psn } from '../src/providers/psn.js';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { SyncService } from '../src/services/sync.js';
@@ -90,4 +91,115 @@ test('one game that keeps failing among others that are read gets its three atte
   await lib.run(); await lib.run();
   assert.equal(lib.given(), 4);
   lib.stop();
+});
+
+for (const [label, change] of [
+  ['a missing title', titles => titles.shift()],
+  ['no trophy list', titles => { delete titles[0].trophyTitles; }],
+  ['a null list', titles => { titles[0].trophyTitles = null; }],
+  ['a malformed list', titles => { titles[0].trophyTitles = {}; }],
+  ['a set without an id', titles => { titles[0].trophyTitles = [{}]; }],
+  ['a blank set id', titles => { titles[0].trophyTitles = [{ npCommunicationId: ' ' }]; }],
+  ['a broken row', titles => { titles[0] = null; }],
+]) {
+  test('psn • retry only the game with ' + label + ' in a partial batch', async t => {
+    globalThis.setTimeout = quick;
+    const lib = library('psn', 2);
+    t.after(() => lib.stop());
+    const asked = [];
+    globalThis.fetch = async url => {
+      const u = String(url);
+      if (u.includes('/trophyTitles?')) {
+        const { titles } = await good(u).json();
+        change(titles);
+        return json(200, { titles });
+      }
+      if (u.includes('/users/me/npCommunicationIds/')) asked.push(u.split('/npCommunicationIds/')[1].split('/')[0]);
+      return good(u);
+    };
+    await lib.run();
+    assert.deepEqual(asked, ['NP1002']);
+    assert.deepEqual([lib.given(), lib.read(), lib.dated()], [1, 1, 1]);
+    const retry = [];
+    globalThis.fetch = async url => {
+      const u = String(url);
+      if (u.includes('/trophyTitles?')) retry.push(new URL(u).searchParams.get('npTitleIds'));
+      return good(u);
+    };
+    await lib.run();
+    assert.deepEqual(retry, ['1001']);
+    assert.deepEqual([lib.given(), lib.read(), lib.dated()], [2, 2, 2]);
+    assert.equal(lib.db.prepare('SELECT SUM(playtime_min) n FROM entries').get().n, 1800);
+  });
+}
+
+test('psn • an empty mapping stays due through an outage, an explicit empty set list finishes', async t => {
+  globalThis.setTimeout = quick;
+  const lib = library('psn', 2);
+  t.after(() => lib.stop());
+  globalThis.fetch = async () => json(200, { titles: [] });
+  for (let i = 0; i < 4; i++) await lib.run();
+  assert.equal(lib.given(), 0);
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.includes('/trophyTitles?')) {
+      const { titles } = await good(u).json();
+      titles[0].trophyTitles = [];
+      return json(200, { titles });
+    }
+    return good(u);
+  };
+  await lib.run();
+  assert.deepEqual([lib.given(), lib.read(), lib.dated()], [2, 1, 1]);
+});
+
+test('psn • every distinct trophy set counts, including the third', async t => {
+  globalThis.setTimeout = quick;
+  const lib = library('psn', 1);
+  t.after(() => lib.stop());
+  const reads = [];
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.includes('/trophyTitles?')) return json(200, { titles: [{
+      npTitleId: '1001', trophyTitles: ['A', 'B', 'B', 'C'].map(id => ({ npCommunicationId: id }))
+    }] });
+    if (u.includes('/users/me/npCommunicationIds/')) reads.push(u.split('/npCommunicationIds/')[1].split('/')[0]);
+    return good(u);
+  };
+  await lib.run();
+  assert.deepEqual(reads, ['A', 'B', 'C']);
+  const saved = lib.db.prepare('SELECT ach_id FROM achievements ORDER BY ach_id').all();
+  assert.deepEqual(saved.map(r => r.ach_id), ['A:0', 'B:0', 'C:0']);
+});
+
+test('psn • a bad lookup is never cached as no trophies, and a call limit leaves work pending', async () => {
+  globalThis.setTimeout = quick;
+  const account = { state: { access_token: 'a', access_expires_at: Date.now() + 9e9 } };
+  const game = { id: 7, ext_id: '1001' };
+  const cache = new Map();
+  const calls = [];
+  let sets = null;
+  const ctx = {
+    cache: { get: key => cache.get(key), set: (key, value) => cache.set(key, { value }) },
+    knownAchievements: () => ['A', 'B', 'C'].map(id => ({ ach_id: id + ':0', named: true })),
+    http: async u => {
+      calls.push(u);
+      if (u.includes('/trophyTitles?')) return { titles: [{ npTitleId: game.ext_id, trophyTitles: sets }] };
+      return good(u).json();
+    },
+  };
+  const read = async maxCalls => (await psn.achievements(account, [game], ctx, { maxCalls })).updates[0];
+  assert.equal((await read(4)).done, false);
+  assert.equal(cache.has('psn:sets:1001'), false);
+  sets = ['A', 'B', 'C'].map(npCommunicationId => ({ npCommunicationId }));
+  calls.length = 0;
+  const short = await read(3);
+  assert.equal(calls.length, 3);
+  assert.equal(short.done, false);
+  assert.deepEqual(short.achievements.map(x => x.id), ['A:0', 'B:0']);
+  calls.length = 0;
+  const next = await read(3);
+  assert.equal(next.done, true);
+  assert.deepEqual(next.achievements.map(x => x.id), ['A:0', 'B:0', 'C:0']);
+  assert.equal(calls.filter(u => u.includes('/trophyTitles?')).length, 0);
 });
