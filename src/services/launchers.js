@@ -365,6 +365,44 @@ function lutris(list) {
   return { rows, left_out: left };
 }
 
+/**
+ * The sittings in a title's events, as the Switch logged them: opened to closed, `minutes` the time
+ * the game was on screen (the HOME menu and sleep are not play). The console's clock can be set
+ * back, so lengths come from its steady timer, which cannot. One with no "Closed" (a crash, a
+ * power cut, a game still open) ends with its last event.
+ */
+function switchSessions(events) {
+  const out = [];
+  let open = null;
+  const close = () => {
+    if (open && open.seconds > 0 && open.end > open.start) out.push(open);
+    open = null;
+  };
+  for (const e of Array.isArray(events) ? events : []) {
+    const at = Number(e?.clockTimestamp); const steady = Number(e?.steadyTimestamp);
+    if (!unixTime(at) || !Number.isFinite(steady)) continue;
+    if (e.type === 'Launched') { close(); open = { start: at, end: at, seconds: 0, since: null }; }
+    if (!open) continue;
+    if (e.type === 'Gained Focus') open.since ??= steady;
+    if (e.type === 'Lost Focus' || e.type === 'Closed') {
+      if (open.since != null) open.seconds += Math.max(0, steady - open.since);
+      open.since = null;
+      open.end = Math.max(open.end, at);
+    }
+    if (e.type === 'Closed') close();
+  }
+  close();
+  // Whole minutes that add up to the time played: each sitting is rounded with what the ones before
+  // it left over, so a later export gives the same ones again
+  let seconds = 0; let given = 0;
+  return out.map((s) => {
+    seconds += Math.min(s.seconds, s.end - s.start);
+    const mins = Math.floor(seconds / 60) - given;
+    given += mins;
+    return { started_at: unixTime(s.start), ended_at: unixTime(s.end), minutes: mins };
+  }).filter((s) => s.minutes > 0);
+}
+
 function switchLog(users) {
   // one console, several people: only the one who played most comes in, never a family's hours as one
   const people = users.map((u) => {
@@ -376,7 +414,9 @@ function switchLog(users) {
   const rows = []; let left = 0;
   for (const t of me?.titles || []) {
     const s = t?.summary || {};
-    const row = { title: typeof t?.name === 'string' ? t.name.trim() : '', platform: 'switch', playtime_minutes: minutes(s.playtime), play_count: Number(s.launches) || undefined,
+    const sessions = switchSessions(t?.events);
+    const row = { title: typeof t?.name === 'string' ? t.name.trim() : '', platform: 'switch', sessions: sessions.length ? sessions : undefined,
+      playtime_minutes: Math.max(minutes(s.playtime), sessions.reduce((a, x) => a + x.minutes, 0)), play_count: Number(s.launches) || undefined,
       first_played: unixTime(s.firstPlayed), last_played: unixTime(s.lastPlayed) };
     if (row.title && worth(row)) rows.push(row); else left++;
   }
