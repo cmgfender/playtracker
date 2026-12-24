@@ -147,7 +147,8 @@ function timeChart(l, color = 'var(--accent-mark)') {
       stack: [{ key: 'tracked', value: tracked, color }, { key: 'estimated', value: r.estimated, color: BASIS_FILL.estimated }] };
   });
   const title = `${l.name}, hours by ${byMonth ? 'month' : 'year'}`;
-  return `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${byMonth ? 'Month by month' : 'Year by year'}</h2><span class="tiny muted">${rows.some((r) => r.estimated) ? 'hatched: dated from history before tracking' : ''}</span></div>
+  // (the hatched part is drawn in the accent: in a chart of another color, that color stands in for it)
+  return `<div class="card" style="margin-top:16px${color === 'var(--accent-mark)' ? '' : `;--accent-mark:${color}`}"><div class="card-h"><h2>${byMonth ? 'Month by month' : 'Year by year'}</h2><span class="tiny muted">${rows.some((r) => r.estimated) ? 'hatched: dated from history before tracking' : ''}</span></div>
     ${barChart(items, { size: 'page', title })}</div>`;
 }
 
