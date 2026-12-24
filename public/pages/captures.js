@@ -262,7 +262,7 @@ export async function captures(view, stale) {
         <div class="capture-bar">${maybe.slice(0,everyGuess ? 60 : 6).map(([id,files]) => `<button type="button" class="btn" data-guess="${id}">${esc(games.get(id).title)} · ${n(files.length)}</button>`).join('')}
         ${!everyGuess && maybe.length > 6 ? `<button type="button" class="btn ghost" data-every-guess>${n(maybe.length - 6)} more</button>` : ''}</div></section>` : ''}
       ${sits.length ? `<section class="card capture-guesses" aria-label="Taken together"><h3>Taken together</h3>
-        <p>Captures from one evening are often of one game. Choose it once for all of them.</p>
+        <p>Captures taken around the same time are often of one game. Choose it once for all of them.</p>
         <div class="capture-bar">${sits.slice(0,6).map(files => `<button type="button" class="btn" data-sitting="${files[0].id}"><span>${together(files)} · <span class="whole">${n(files.length)} captures</span></span></button>`).join('')}</div>
         ${sits.length > 6 ? `<p>${n(sits.length - 6)} more come up as you go.</p>` : ''}</section>` : ''}
       ${!data.games.length ? '<p>Add or sync a game before matching your captures.</p>':''}
