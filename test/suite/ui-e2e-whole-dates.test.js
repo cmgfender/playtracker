@@ -129,6 +129,32 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
     } finally { name.run(title, id); }
   });
 
+  test('two stretches without a sync are told apart on the game page', async () => {
+    const e = S.app.db.prepare("SELECT e.id, e.account_id a, e.game_id g FROM entries e JOIN games g ON g.id = e.game_id WHERE g.title = 'Hades' AND e.platform = 'steam'").get();
+    const day = 864e5; const noon = new Date().setHours(12, 0, 0, 0);
+    const add = S.app.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, basis, confidence, note, created_at) VALUES (?, 'sync', 'play', 40, ?, ?, 'gap', 'window', '', ?)");
+    const made = [30, 15].map((ago) => add.run(e.id, noon - ago * day, noon - (ago - 10) * day, noon - (ago - 10) * day).lastInsertRowid);
+    try {
+      const { page, close } = await phone(`/game/${e.g}`, 390);
+      try {
+        const rows = await page.locator('[data-fx^="days:"]').evaluateAll((l) => l.map((x) => x.innerText));
+        assert.equal(rows.length, 2);
+        assert.notEqual(rows[0], rows[1]);
+        assert.doesNotMatch(rows[0], /at once by/);
+        assert.match(rows[0], /11 days without a sync \([A-Z][a-z]{2} \d+ – [A-Z][a-z]{2} \d+\)/);
+      } finally { await close(); }
+      // two accounts over the same days: each says which it is
+      const other = S.app.db.prepare("INSERT INTO entries(game_id, account_id, platform, ext_id, ext_title, playtime_min, baseline_min, first_seen_at, last_synced_at) SELECT game_id, (SELECT id FROM accounts WHERE platform = 'psn'), 'psn', 'gap-twin', ext_title, 40, 0, first_seen_at, last_synced_at FROM entries WHERE id = ?").run(e.id).lastInsertRowid;
+      made.push(add.run(other, noon - 15 * day, noon - 5 * day, noon - 5 * day).lastInsertRowid);
+      const two = await phone(`/game/${e.g}`, 390);
+      try {
+        const rows = await two.page.locator('[data-fx^="days:"]').evaluateAll((l) => l.map((x) => x.innerText));
+        assert.equal(new Set(rows).size, 3, rows.join('\n'));
+        assert.ok(rows.some((x) => /at once by Demo Steam/.test(x)) && rows.some((x) => /at once by Demo PlayStation/.test(x)), rows.join('\n'));
+      } finally { await two.close(); S.app.db.prepare('DELETE FROM sessions WHERE entry_id = ?').run(other); S.app.db.prepare('DELETE FROM entries WHERE id = ?').run(other); }
+    } finally { for (const id of made) S.app.db.prepare('DELETE FROM sessions WHERE id = ?').run(id); }
+  });
+
   test('a search field keeps room for its words, and a hint too long for it ends in an ellipsis', async () => {
     const { page, close } = await phone('/legends/series', 601);
     try {
