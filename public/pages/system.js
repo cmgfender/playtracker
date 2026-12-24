@@ -205,14 +205,22 @@ export async function system(view, stale) {
   const drawLogs = (items) => {
     $('#log-list').innerHTML = items.length ? items.map((l) => `<details class="log-row"><summary><span class="lvl lvl-${l.level}">${l.level}</span><span class="tiny muted nowrap">${fmtDate(l.time)} ${fmtTime(l.time)}</span><span class="tiny dim nowrap">${esc(l.source)}</span><span class="grow small" style="word-break:break-word">${esc(plainText(l.message))}</span></summary>
       ${l.context ? `<pre class="code">${esc(JSON.stringify(l.context, null, 2))}</pre>` : ''}${l.stack ? `<pre class="code">${esc(l.stack)}</pre>` : ''}</details>`).join('')
-      : `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>All clear</h2><p>No ${level === 'warn' ? 'warnings' : 'errors'} logged.</p></div>`;
+      : `<div class="empty" style="padding:24px"><div class="em-ic">${icon(q ? 'search' : 'check')}</div>${q ? `<h2>No matches</h2><p>Nothing in the log matches “${esc(q)}”.</p>` : `<h2>All clear</h2><p>No ${level === 'warn' ? 'warnings' : 'errors'} logged.</p>`}</div>`;
   };
   drawLogs(logs.items);
-  const reload = async () => drawLogs((await api(`/logs?level=${level}&limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`)).items);
+  // (only the newest answer is drawn, and none once the page is left)
+  let asked = 0;
+  const reload = async () => {
+    const n = ++asked;
+    try {
+      const { items } = await api(`/logs?level=${level}&limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+      if (n === asked && !stale()) drawLogs(items);
+    } catch (e) { if (n === asked && !stale()) fail(e); }
+  };
   $('#log-lvl').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (!b) return; level = b.dataset.l; $$('#log-lvl button').forEach((x) => x.classList.toggle('on', x === b)); reload(); });
   let t;
   $('#log-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); reload(); }, 250); });
-  $('#log-clear').addEventListener('click', async () => { if (await confirmBox('Every stored log entry will be deleted. This cannot be undone.', { ok: 'Clear', danger: true, title: 'Clear the log?' })) { await api('/logs', { method: 'DELETE' }); rerender(); } });
+  $('#log-clear').addEventListener('click', async () => { if (await confirmBox('Every stored log entry will be deleted. This cannot be undone.', { ok: 'Clear', danger: true, title: 'Clear the log?' })) { try { await api('/logs', { method: 'DELETE' }); rerender(); } catch (e) { fail(e); } } });
   $('#sys-reinfer').addEventListener('click', async () => { try { const r = await api('/history/reinfer', { method: 'POST' }); toast(`Re-dated history for ${r.entries} titles`); } catch (e) { fail(e); } });
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-enrich]');

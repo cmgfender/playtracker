@@ -45,11 +45,13 @@ function weekOf(t) {
 
 export async function sessions(view, stale) {
   const q0 = new URLSearchParams(location.search);
+  // (a day that isn't one, in an address typed by hand, is no limit)
+  const dayOf = (k) => { const d = q0.get(k) || ''; return /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d)) ? d : ''; };
   const f = {
     platform: q0.get('platform') || '', game_id: q0.get('game_id') || '',
     // the source chips, history and the search are in the URL like the rest: a reload or a link keeps them
     source: SOURCES.some(([k]) => k === q0.get('source')) ? q0.get('source') : '', q: q0.get('q') || '', kind: q0.get('kind') === 'baseline' ? 'baseline' : 'play',
-    period: PERIODS_S.some(([k]) => k === q0.get('period')) ? q0.get('period') : 'all', from: q0.get('from') || '', to: q0.get('to') || '',
+    period: PERIODS_S.some(([k]) => k === q0.get('period')) ? q0.get('period') : 'all', from: dayOf('from'), to: dayOf('to'),
   };
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();

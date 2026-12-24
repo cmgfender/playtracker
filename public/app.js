@@ -143,7 +143,7 @@ const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net'
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
-  if (PLATFORMS[p]) return PLATFORMS[p];
+  if (Object.hasOwn(PLATFORMS, p)) return PLATFORMS[p];
   let h = 0; for (const c of String(p)) h = (h * 31 + c.charCodeAt(0)) % 360;
   if (Object.hasOwn(CONSOLE_HUE, p)) h = CONSOLE_HUE[p];
   const own = (names) => (Object.hasOwn(names, p) ? names[p] : '');
