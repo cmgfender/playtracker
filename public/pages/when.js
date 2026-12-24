@@ -202,7 +202,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
     return `<div class="hm-row"><span class="hm-l"><i class="hm-k k-${m.key}"></i>${esc(m.label)}</span>
       <span class="hm-v"><b>${day(m.at)}</b>${m.detail ? ` · “${esc(m.detail)}”` : ''}${m.source ? ` <span class="muted">· ${esc(m.source)}</span>` : ''}</span><span class="hm-b">${btn}</span></div>`;
   };
-  const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
+  const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} <span class="whole">${fmtDate(o.window[0], MONF)} –</span> <span class="whole">${fmtDate(o.window[1], MONF)}</span>` : ''}</div>`).join('');
   const memory = entry?.kind === 'playthrough';
   const hrsShort = (x) => memory ? exactPlaytime(x) : fmtMin(x, { short: x >= 600 });
   // played in stretches ("100 hours in 2024, then 1 in 2026"): a row each, oldest first

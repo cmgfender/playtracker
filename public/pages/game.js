@@ -968,7 +968,7 @@ function fixPanel(g) {
   }
   // marked Playing, not played in 3 months
   if (g.which_days?.length) {
-    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once`, `For ${w.days.length} days without a sync, ${BRAND.name} guessed the days. Say which days you played`, { warn: true }))]);
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once${new Set(g.which_days.map((x) => x.entry_id)).size > 1 ? ` by ${esc(g.entries.find((e) => (e.entry_id ?? e.id) === w.entry_id)?.account_name || plat(w.platform).label)}` : ''}`, `For ${w.days.length} days without a sync (<span class="whole">${fmtDate(w.from)} –</span> <span class="whole">${fmtDate(w.to)}</span>), ${BRAND.name} guessed the days. Say which days you played`, { warn: true }))]);
   }
   if (g.still_playing) {
     const sp = g.still_playing;

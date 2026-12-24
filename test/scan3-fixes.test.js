@@ -328,6 +328,9 @@ describe('Dated history deleted by hand stays deleted', () => {
     const second = lastChange(h);
     const out = 3000 - one.minutes - two.minutes;
     assert.equal(charted(), out);
+    // said at once, not only once it is dated again
+    const { estimated, undated } = JSON.parse(q(h, `SELECT hist FROM entries WHERE id = ${entry.id}`)[0].hist).inference;
+    assert.deepEqual([estimated, undated], [out, 3000 - out]);
     // dated again, by a new version or a learned style, and with its estimate confirmed
     await h.post('/history/reinfer', {});
     assert.equal(charted(), out);

@@ -54,7 +54,7 @@ export function datesCard(g) {
     const val = d.on ? `<b>${esc(dateWords(d.on))}</b>` : d.counted ? `<b>${esc(dateWords(d.clue.on))}</b>` : '<span class="muted">No date</span>';
     const showClue = d.clue && !(leftOpen && r.kind!=='started' && d.clue.from==='last_play');
     const hint = d.counted ? '<span class="tiny muted">The day your last achievement unlocked</span>'
-      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: ${esc(dateWords(d.clue.on))}</span>` : '';
+      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: <span class="whole">${esc(dateWords(d.clue.on))}</span></span>` : '';
     return `<button type="button" class="sd-row${miss === r ? ' warn' : ''}" data-sd="${r.kind}">
       <span class="grow sd-val"><span class="sd-top"><span class="sd-label">${r.label}</span>${val}</span>${hint}</span>${miss === r ? '<span class="badge warn">Add</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`;
   }).join('');
@@ -71,7 +71,7 @@ function dateInput(r, on, clue) {
     <div class="sd-edit-h"><label class="sd-label" for="sd-${r.kind}">${r.label}</label><div class="seg sd-prec" aria-label="${r.label}: how exact">${seg}</div></div>
     <div class="row sd-edit-in">${boxFor(r, p, on)}<button type="button" class="btn ghost sm" data-clear ${on ? '' : 'hidden'}>Clear</button></div>
     <div class="sd-message" role="status" id="sd-note-${r.kind}"></div>
-    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${clueLabel(clue)}: ${esc(dateWords(clue.on))}. Use it</button>` : ''}
+    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${clueLabel(clue)}: <span class="whole">${esc(dateWords(clue.on))}</span>. Use it</button>` : ''}
   </div>`;
 }
 function boxFor(r, p, on) {
