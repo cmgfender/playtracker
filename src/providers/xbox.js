@@ -970,10 +970,11 @@ export const xbox = {
     // server, from what the hour has over the enrichment's reserve
     let dated = null;
     if (!phone && !deferred && account.last_sync_at) {
-      const reserve = Math.ceil(this.hourlyLimit(account) * 0.3);
+      // (half the hour stays free: achievements and live checks come before old history)
+      const keep = Math.ceil(this.hourlyLimit(account) * 0.5);
       const got = await readActivity({ base: API, state: account.state, xuid: xuidNow, unwrap,
         tokenOf: (r) => pagingOf(r).token ?? (typeof unwrap(r)?.continuationToken === 'string' && unwrap(r).continuationToken ? unwrap(r).continuationToken : null),
-        left: () => (ctx.stopped?.() ? 0 : (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) - reserve),
+        left: () => (ctx.stopped?.() ? 0 : (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) - keep),
         ask: (url) => ctx.http(url, { headers }, { retries: 0, bodyStatus: envelopeCode }) });
       if (got) { state.activity = got.activity; dated = got.dated; }
     }
