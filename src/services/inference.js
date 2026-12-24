@@ -698,6 +698,9 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
   const acc = account || (entry.account_id ? prepared(db, 'SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
+  // the hours changed since (corrected, uploaded late, added by a file): the stretches you set keep
+  // their dates and their shares of them, and the gaps between them stay empty
+  if (manual?.stretches?.length && entry.baseline_min > 0) manual.stretches = scaled(manual.stretches, entry.baseline_min);
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
   // Keep the original file intact for review. Only bound automatic estimates
   // for this copy, never measured sessions, user edits or synced account play.
@@ -755,6 +758,20 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated + res.chunks.reduce((a, c) => a + c.minutes, 0) - estimated, estimated, at: now };
   prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
+}
+
+/** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
+function scaled(stretches, minutes) {
+  const sum = stretches.reduce((a, s) => a + s[2], 0);
+  if (sum === minutes || !(sum > 0)) return stretches;
+  let before = 0; let given = 0;
+  return stretches.map(([start, end, m]) => {
+    before += m;
+    const upTo = Math.round((before / sum) * minutes);
+    const part = upTo - given;
+    given = upTo;
+    return [start, end, part];
+  });
 }
 
 /**

@@ -307,20 +307,6 @@ function ownHours(db, platform, { times, genresOf }) {
   return { scale: ownScale(ratios, scaleInUse(db, platform)), games: ratios.length };
 }
 
-/** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
-function scaled(stretches, minutes) {
-  const sum = stretches.reduce((a, s) => a + s[2], 0);
-  if (sum === minutes || !(sum > 0)) return stretches;
-  let before = 0; let given = 0;
-  return stretches.map(([start, end, m]) => {
-    before += m;
-    const upTo = Math.round((before / sum) * minutes);
-    const part = upTo - given;
-    given = upTo;
-    return [start, end, part];
-  });
-}
-
 /** What turning it on would add (or adds now): { enabled, games, minutes, no_typical, tuned: [{ platform, scale, games }] (see ownScale), by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. */
 export function assumedSummary(db, settings) {
   const { items, no_typical: noTypical, tuned } = planAssumed(db);
@@ -377,8 +363,6 @@ export function reconcileAssumed(db, settings, { log = null, game = null } = {})
       if (same) continue;
       // a confirmed estimate is kept row by row while it adds up: other hours need other rows
       if (hist.manual?.chunks && old.baseline_min !== w.minutes) { delete hist.manual.chunks; delete hist.manual.undated; }
-      // the stretches you set keep their dates and their shares of the hours
-      if (hist.manual?.stretches) hist.manual.stretches = scaled(hist.manual.stretches, w.minutes);
       upd.run(w.game_id, w.title, w.icon_url, w.cover_url, w.minutes, w.minutes, w.last_played_at, JSON.stringify(hist), meta, old.id);
       touched.push(old.id);
       out.updated++;
