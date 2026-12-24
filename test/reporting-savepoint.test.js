@@ -51,6 +51,13 @@ test('a game with its hours by year, changed in place, and nothing sent twice', 
   s.writes = 0; await r.send('savepoint', { all: true }); assert.equal(s.writes, 0); assert.equal(s.games.size, 2);
 });
 
+test('a same-named copy IGDB does not know never takes the place of the one it knows', async () => {
+  const s = net(); const { add, r } = start(s); add('Hades', { minutes: 6000, igdb: 11 }); add('Hades', { minutes: 90 });
+  await r.send('savepoint'); const [g, ...more] = s.games.values();
+  assert.equal(more.length, 0); assert.equal(g.periods.reduce((h, p) => h + p.hours, 0), 100);
+  s.writes = 0; await r.send('savepoint', { all: true }); assert.equal(s.writes, 0);
+});
+
 test('what you wrote there stays: a status, a rating, your own hours', async () => {
   const s = net(); const { db, add, r } = start(s); const a = add('Hades', { rating: 9 }); const b = add('Celeste'); add('Doom', { igdb: 5 });
   s.add({ title: 'HADES', status: 'dropped', periods: [{ start_year: 2020, hours: 40 }] }); s.add({ title: 'Doom', igdb_id: 6 });
