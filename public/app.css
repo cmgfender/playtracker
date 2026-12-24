@@ -619,20 +619,17 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .list.dated > .day-h:first-child + .item { border-top: 0; }
   .sess .cover { width: 30px; }
   .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
-  .sess .sub { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; font-size: 0.75rem; }
+  .sess .sub { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; overflow: hidden; font-size: 0.75rem; }
   .sess .sub > * { flex: none; }
   .sess .sub .when, .sess .sub .note { display: none; }
-  /* the time is what the row is for: it keeps its room, and a badge gives way (shrinks to its end) */
+  /* the time is what the row is for: it keeps its room, and a badge without room beside it takes a second
+     line whole ("manual" was cut to "manu" on a phone 360px wide) */
   .sess .sub .when-c { display: inline; flex: none; }
-  .sess .sub .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; }
-  .sess .sub .badge.good { flex: none; }
+  .sess .sub .badge { flex: none; padding-inline: 6px; }
   /* short badges, so the row's one line holds them: exact is its green dot alone (its title says it), the console
-     its model ("X|S": the row's dot already says Xbox); one that still can't fit ends in "…" inside the row */
+     its model ("X|S": the row's dot already says Xbox) */
   .sess .sub .badge .lg { display: none; }
   .sess .sub .badge.good { background: none; border: 0; padding: 0 2px; }
-  /* and on the narrowest phones an exact row that still can't hold them takes a second line, rather than cut one off */
-  .list > .sess .sub:has(.badge.good) { flex-wrap: wrap; row-gap: 2px; }
-  .list > .sess .sub:has(.badge.good) .badge { flex: none; }
   /* a game's sessions have no title line: the day and time get line 1 whole, the badges wrap under it */
   .list.dated > .sess .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
   .list.dated > .sess .sub .badge { flex: none; }
