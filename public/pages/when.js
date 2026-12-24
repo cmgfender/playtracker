@@ -124,13 +124,14 @@ function unlockLine(u) {
 /** One line of evidence for a list row: "Released 2017 · achievements Jul 2017 – Sep 2017 (21) · last played Dec 2023 (Xbox)". */
 export function evidenceLine(it) {
   const m = Object.fromEntries((it.marks || []).map((x) => [x.key, x]));
+  const month = (t) => fmtDate(t, MONF).replace(/ /g, '\u00a0'); // "Mar 2026" stays on one line
   const rel = m.release || m.release_igdb;
   const parts = [
     rel && `released ${new Date(rel.at).getFullYear()}`,
-    m.added && `added ${fmtDate(m.added.at, MONF)}`,
-    m.first_played && `first played ${fmtDate(m.first_played.at, MONF)}`,
-    m.first_unlock && (m.last_unlock ? `achievements ${fmtDate(m.first_unlock.at, MONF)} – ${fmtDate(m.last_unlock.at, MONF)} (${it.unlocks?.before_tracking})` : `an achievement ${fmtDate(m.first_unlock.at, MONF)}`),
-    m.last_played && `last played ${fmtDate(m.last_played.at, MONF)}`,
+    m.added && `added ${month(m.added.at)}`,
+    m.first_played && `first played ${month(m.first_played.at)}`,
+    m.first_unlock && (m.last_unlock ? `achievements ${month(m.first_unlock.at)} – ${month(m.last_unlock.at)} (${it.unlocks?.before_tracking})` : `an achievement ${month(m.first_unlock.at)}`),
+    m.last_played && `last played ${month(m.last_played.at)}`,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ').replace(/^./, (c) => c.toUpperCase()) : '';
 }

@@ -127,7 +127,7 @@ function trophy(x) {
   const g = GRADE[x.grade] || GRADE.bronze;
   return `<li class="tc-tr m-${g.key}${x.basis === 'estimated' ? ' est' : ''}">
     <div class="tc-obj">${cup(g.key)}<span class="tc-plinth">${figure(x)}</span></div>
-    <div class="tc-cap"><span class="tc-metal">${g.label}</span><span class="tc-capt">${words(x)}</span><span class="tiny muted">${esc(whenReached(x, { short: true }))}</span></div>
+    <div class="tc-cap"><span class="tc-metal">${g.label}</span><span class="tc-capt">${words(x)}</span><span class="tiny muted whole">${esc(whenReached(x, { short: true }))}</span></div>
   </li>`;
 }
 
@@ -136,7 +136,7 @@ function setTile(x) {
   const when = x.done_at ? dayName(dayKey(x.done_at)) : '';
   return `<li class="tc-set"><a href="/game/${x.game_id}" data-link class="tc-set-a">${cover(x, 'tc-set-cover')}
     <span class="tc-set-badge ${plat ? 'plat' : 'full'}" title="${plat ? 'Platinum' : 'Every achievement'}">${plat ? `${cup('platinum')}` : '100%'}</span></a>
-    <div class="tc-cap"><span class="tc-capt"><a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a></span><span class="tiny muted">${plat ? 'Platinum' : `All ${num(x.achievements)}`}${when ? ` · ${when}` : ''}</span></div></li>`;
+    <div class="tc-cap"><span class="tc-capt"><a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a></span><span class="tiny muted">${plat ? 'Platinum' : `All ${num(x.achievements)}`}${when ? ` · <span class="whole">${when}</span>` : ''}</span></div></li>`;
 }
 
 function rareTile(a) {
@@ -187,7 +187,7 @@ function recordsGrid(life, r) {
   if (r?.longest_streak) {
     const x = r.longest_streak;
     cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest streak</div><div class="tc-fig">${num(x.days)}<small> days</small></div>
-      <div class="tc-what">In a row</div><div class="tiny muted">${dayName(x.from)} to ${dayName(x.to)}</div></div>`);
+      <div class="tc-what">In a row</div><div class="tiny muted"><span class="whole">${dayName(x.from)}</span> to <span class="whole">${dayName(x.to)}</span></div></div>`);
   }
   if (r?.biggest_day) {
     cards.push(`<div class="tc-rec"><div class="tc-lbl">Biggest day</div><div class="tc-fig">${bigTime(fmtMin(r.biggest_day.minutes))}</div>
@@ -222,7 +222,7 @@ export async function milestonesPage(view, stale) {
   const g = m.grades || {};
   const medals = METALS.filter((k) => g[k]).map((k) => `${num(g[k])} ${GRADE[k].label.toLowerCase()}`).join(', ');
   const coming = m.coming.filter((x) => x.current > 0).slice(0, 6);
-  view.innerHTML = `${metalDefs()}<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">${BRAND.name}’s own awards for your play, not PlayStation trophies or Xbox achievements: those are under <a class="link" href="/achievements" data-link>Achievements</a>.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with ${BRAND.name}.`, {
+  view.innerHTML = `${metalDefs()}<div class="page-h tc-head"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">${BRAND.name}’s own awards for your play, not PlayStation trophies or Xbox achievements: those are under <a class="link" href="/achievements" data-link>Achievements</a>.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with ${BRAND.name}.`, {
     kicker: 'My trophy case', foot: 'Every platform, all time', big: num(m.total), bigLabel: m.total === 1 ? 'trophy for my gaming life' : 'trophies for my gaming life', title: medals ? medals[0].toUpperCase() + medals.slice(1) : '',
     rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
   }) : ''}</div>

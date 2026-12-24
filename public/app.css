@@ -4470,3 +4470,19 @@ html.big-type .hero-act .pop-wrap { order: 0; margin-left: auto; }
   html.big-type .list > .sess:not(:has(.cover)) > .grow { flex: 1 1 calc(100% - 48px); }
   html.big-type .list > .sess:not(:has(.cover)) > .amt { margin-left: auto; }
 }
+/* a date or a count stays on one line: "Platinum ·" over "Dec 21, 2026", never "Dec" over "21, 2026" */
+.whole { white-space: nowrap; }
+html.big-type .whole { white-space: normal; }
+@media (max-width: 600px) {
+  .plat-how { display: block; margin-top: 2px; }
+  /* in the app, Share and the Sections menu sit beside the page's name, not alone on a line of their own */
+  html.in-app:not(.big-type) .tc-head { position: relative; }
+  html.in-app:not(.big-type) .tc-head > [data-share] { position: absolute; top: -4px; right: -8px; margin: 0; }
+  html.in-app:not(.big-type) .lr-nav { position: absolute; right: 14px; margin: -4px 0 0; z-index: 8; }
+  html.in-app:not(.big-type) .lr-nav ~ .page-h h1 { padding-right: 6.5rem; }
+}
+@media (max-width: 600px) {
+  /* Add a game: with no eras of your own the three ways to say when fit on one line */
+  html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) { flex-wrap: nowrap; }
+  html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) button { flex: 1 1 auto; padding-inline: 6px; }
+}
