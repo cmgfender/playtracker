@@ -26,7 +26,28 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.1.0 (2026-12-23)&#xD;
+  <Changes>### 1.1.1 (2026-12-24)&#xD;
+- Import a newer file from Playnite, RetroArch, Lutris or LaunchBox and only the play since the last one is added, on the right days. Time you logged yourself is no longer counted twice.&#xD;
+- Changing an account's sign-in never mixes in another person's hours, and the same account can't be connected twice.&#xD;
+- A GameTrack ZIP is read again, and so is any single list inside a ZIP.&#xD;
+- Your own spreadsheets can have dates with the day first, scores such as 85, 8/10 or 4.5/5, and statuses in your own words.&#xD;
+- Library opens in half the time, and going back to a long Library lands where you were at once. Sheets and menus open without a wait over a long page.&#xD;
+- The first big sync or import no longer stops the server for up to 30 seconds.&#xD;
+- Backups take about a third of the space, a quiet server gives memory back, and the health check no longer starts a second program every minute.&#xD;
+- Year in review stays on 2026 through January, and a new year says it has just begun.&#xD;
+- Year in review and Month in review count a streak as every other page does, so it can be shorter than before.&#xD;
+- Undo always brings back what you deleted, and what you change on dated history stays.&#xD;
+- Pages stand still while they load, and a tap shows it was heard when the server is slow.&#xD;
+- A phone turned on its side keeps its tab bar. Many screens on phones, tablets and desktops are tidied up.&#xD;
+- A half-filled sheet asks before it closes, and Back closes the sheet, not the page under it.&#xD;
+- More captures find their game: the time in a file name is compared with your sessions and achievements. Captures has its own page in Settings.&#xD;
+- Hidden games are no longer named in messages, widgets, dashboards, on the Apple TV or in Year in review.&#xD;
+- Release dates on series pages are the right day in the Americas, and Xbox titles that share a name are matched to the game for their console.&#xD;
+- Vestigo opens in browsers from before 2022, and dates and numbers are in English in every browser language.&#xD;
+- Behind a reverse proxy or a sign-in page, a restart or an expired sign-in says what happened and the page comes back by itself.&#xD;
+- Pages that are open during this update need one reload. New backups end in .db.gz: unpack one with gunzip before putting it back by hand.&#xD;
+&#xD;
+### 1.1.0 (2026-12-23)&#xD;
 - Play timer: start it when you sit down with a game no platform reports, and stop it on any device. The time is saved as a session.&#xD;
 - Captures: point Vestigo at a read-only folder and see your screenshots and clips by month or by game, full screen, and on each game's page.&#xD;
 - Captures reads the game from file names by Steam, Xbox, PlayStation, NVIDIA, AMD, RetroArch and more, and asks when it isn't sure. Fix one or many at once; your choices stay when a file moves or a game is renamed. On this day brings back captures from earlier years. Your files are never changed.&#xD;
