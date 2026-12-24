@@ -112,6 +112,25 @@ describe('arranging and picking in the iPhone app', { skip: skipReason || false 
     }
   });
 
+  test('picking games: a fifth thing to do with them goes on a line of its own, and a message stands clear of the bar', async () => {
+    for (const width of [320, 393, 430]) {
+      const { page, close } = await visit('/library', { width });
+      try {
+        await page.locator('#lib-select').click();
+        await page.locator('#lib-bulk').waitFor();
+        const m = await page.evaluate(async () => {
+          const acts = document.querySelector('.lib-bulk-acts');
+          if (!acts.querySelector('[data-bulk="have"]')) acts.insertAdjacentHTML('beforeend', '<button class="btn sm" data-bulk="have">How you have them</button>');
+          (await import('/app.js')).toast('Saved');
+          const box = (e) => { const { left, right, top, bottom, height } = e.getBoundingClientRect(); return { left, right, top, bottom, height }; };
+          return { bar: box(document.querySelector('#lib-bulk')), buttons: [...acts.children].map(box), message: box(document.querySelector('.toasts')) };
+        });
+        for (const b of m.buttons) assert.ok(b.left >= m.bar.left && b.right <= m.bar.right && b.height < 60, `${width}: ${JSON.stringify(b)}`);
+        assert.ok(m.message.bottom <= m.bar.top, `${width}: ${JSON.stringify([m.message, m.bar])}`);
+      } finally { await close(); }
+    }
+  });
+
   test('a sheet with × has no Cancel as well; a question keeps it', async () => {
     const { page, close } = await visit('/legends');
     try {
