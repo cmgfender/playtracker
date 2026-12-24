@@ -3020,7 +3020,8 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 @media (hover: hover) { .sl-card:hover .sl-art img { transform: scale(1.04); } .sl-card:hover { box-shadow: 0 0 0 2px var(--sp-mark); } }
 @media (prefers-reduced-motion: reduce) { .sl-art img { transition: none; } .sl-card:hover .sl-art img { transform: none; } }
 .sl-sort { margin-left: auto; }
-@media (max-width: 600px) { .sl-sort { margin-left: 0; } .sl-grid { grid-template-columns: 1fr; gap: 12px; } .sl-card { min-height: 176px; padding: 14px 16px; } }
+@media (max-width: 600px) { .sl-sort { margin-left: 0; } .sl-grid { grid-template-columns: 1fr; gap: 12px; } .sl-card { min-height: 176px; padding: 14px 16px; } .sl-card.plain { min-height: 0; } }
+html.big-type .sl-n .nowrap { white-space: normal; }
 
 /* one game of a series: a cover, lit when played */
 .sp-t { display: block; position: relative; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
