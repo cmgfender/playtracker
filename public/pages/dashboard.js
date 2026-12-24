@@ -403,7 +403,7 @@ export async function dashboard(view, stale) {
       <div class="carousel">${jump.map((g) => `<a class="tile" href="/game/${g.id}" data-link>${cover(g)}<div class="t">${esc(g.title)}</div><div class="m">${g.platforms.map(platDot).join('')} ${fmtMin(g.recent_minutes)} in 2 wks</div></a>`).join('')}</div></div>` : ''),
     chart: () => `<div class="card"><div class="card-h"><h2>Last 30 days</h2><a href="/stats" data-link>Activity${arrow()}</a></div>
         ${barChart(stackedSeries(mo), { size: 'card', title: 'Playtime per day, last 30 days' })}${platformLegend(mo.platforms, estimatedLegend(mo))}</div>`,
-    top: () => `<div class="card"><div class="card-h"><h2>Top this month</h2></div>
+    top: () => `<div class="card"><div class="card-h"><h2>Top games, last 30 days</h2></div>
         ${mo.top_games.length ? topList(mo.top_games, { coverFn: (g) => cover(g), limit: 6 }) : '<p class="muted">No play in the last 30 days.</p>'}</div>`,
     recent: () => `<div class="card"><div class="card-h"><h2>Recent sessions</h2><a href="/sessions" data-link>All sessions${arrow()}</a></div>
         <div class="list dated" id="dash-recent">${d.recent_sessions.length ? groupByDay(d.recent_sessions.slice(0, 6)).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { dated: true })}`).join('') : '<p class="muted">No sessions yet. Use Add play to log a session. Past hours on their own don’t create sessions.</p>'}</div></div>`,
@@ -516,7 +516,7 @@ const DASH_SECTIONS = {
   almost: { label: 'Trophy case', desc: 'Your newest trophy and the milestones you are closest to', half: true },
   week: { label: 'Last 7 days', desc: 'Each day against your usual day', half: true },
   chart: { label: 'Last 30 days', desc: 'Daily chart', half: true },
-  top: { label: 'Top this month', desc: 'Most played games', half: true },
+  top: { label: 'Top games, last 30 days', desc: 'Most played games', half: true },
   recent: { label: 'Recent sessions', desc: '', half: true },
   accounts: { label: 'Accounts', desc: 'Sync status', half: true },
   heatmap: { label: 'Year heatmap', desc: 'Every day of this year' },

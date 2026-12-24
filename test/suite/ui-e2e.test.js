@@ -870,7 +870,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     try {
       const h0 = await headings();
       assert.ok(h0.includes('Recent sessions') && !h0.includes('Accounts') && !h0.includes('Last 30 days'), `default home: ${h0}`);
-      assert.ok(h0.indexOf('Top this month') < h0.indexOf('Recent sessions'));
+      assert.ok(h0.indexOf('Top games, last 30 days') < h0.indexOf('Recent sessions'));
       assert.ok(!h0.some((x) => /at a glance/.test(x)), 'heatmap is off by default');
       await page.locator('#dash-custom').click();
       await page.locator('.modal', { hasText: 'Customize home' }).waitFor();
@@ -884,7 +884,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       const check = async () => {
         const hs = await headings();
         assert.ok(!hs.includes('Recent sessions'), 'hidden section is gone');
-        assert.ok(hs.indexOf('Accounts') < hs.indexOf('Top this month'), `Accounts turned on and moved above Top this month: ${hs}`);
+        assert.ok(hs.indexOf('Accounts') < hs.indexOf('Top games, last 30 days'), `Accounts turned on and moved above the top games: ${hs}`);
         assert.ok(hs.some((x) => x === `${YEAR} at a glance`), 'heatmap turned on');
       };
       await check();
@@ -896,7 +896,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await waitUntil(async () => (await headings()).includes('Accounts'), { message: 'home rendered after reload' });
       await check();
       const fresh = await visit('/'); // another device / browser
-      try { const hs = (await fresh.page.locator('#view .dash .card-h h2').allInnerTexts()).map((x) => x.trim()); assert.ok(!hs.includes('Recent sessions') && hs.indexOf('Accounts') < hs.indexOf('Top this month')); } finally { await fresh.close(); }
+      try { const hs = (await fresh.page.locator('#view .dash .card-h h2').allInnerTexts()).map((x) => x.trim()); assert.ok(!hs.includes('Recent sessions') && hs.indexOf('Accounts') < hs.indexOf('Top games, last 30 days')); } finally { await fresh.close(); }
 
       // hide everything -> explanatory message with a way back
       await page.locator('#dash-custom').click();
