@@ -73,8 +73,8 @@ export const beaverhabits = {
       if (r.sig === 'yours') return;
       const want = r.sig === 'done';
       if (r.was === r.sig) return; // (sent before: what you changed there since is yours)
-      if (want === ticked.has(r.key)) { if (want && r.was === null) settled.push(r.key); return; }
-      if (!want && r.was === null) return;
+      if (want === ticked.has(r.key)) { if (want && r.was == null) settled.push(r.key); return; }
+      if (!want && r.was == null) return;
       const answer = await ask(config, 'POST', path, { fetch, body: { date: r.key, date_fmt: '%Y-%m-%d', done: want } });
       if (answer.status === 404 || answer.data?.done !== want) throw unknown();
     }));
