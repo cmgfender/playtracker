@@ -95,6 +95,18 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
     }
   });
 
+  test('Add a game: the three ways to say when are on one line, whole', async () => {
+    for (const width of [360, 390]) {
+      const { page, close } = await phone('/library', width);
+      try {
+        await page.locator('#lib-add, [data-add-game]').filter({ visible: true }).first().click();
+        await page.locator('#ag-mode').waitFor();
+        const o = await page.locator('#ag-mode').evaluate((e) => ({ rows: new Set([...e.children].map((b) => Math.round(b.getBoundingClientRect().top))).size, over: e.scrollWidth - e.clientWidth, tall: Math.min(...[...e.children].map((b) => b.getBoundingClientRect().height)) }));
+        assert.ok(o.rows === 1 && o.over <= 0 && o.tall >= 36, `${width}: ${JSON.stringify(o)}`);
+      } finally { await close(); }
+    }
+  });
+
   test('the largest text still wraps instead of running off the screen', async () => {
     for (const path of ['/milestones', '/librarian/dates', '/sessions']) {
       const { page, close } = await phone(path, 390, 40);

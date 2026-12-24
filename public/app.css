@@ -4479,3 +4479,8 @@ html.big-type .whole { white-space: normal; }
   html.in-app:not(.big-type) .lr-nav { position: absolute; right: 14px; margin: -4px 0 0; z-index: 8; }
   html.in-app:not(.big-type) .lr-nav ~ .page-h h1 { padding-right: 6.5rem; }
 }
+@media (max-width: 600px) {
+  /* Add a game: with no eras of your own the three ways to say when fit on one line */
+  html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) { flex-wrap: nowrap; }
+  html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) button { flex: 1 1 auto; padding-inline: 6px; }
+}
