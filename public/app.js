@@ -1242,10 +1242,13 @@ const NAV = [
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
   { path: '/captures', label: 'Captures', icon: 'captures', group: 'Track', server: true },
-  { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
-  { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
-  { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
-  { path: '/api', label: 'API', icon: 'code', group: 'Advanced', server: true }, // (no API to call on the iPhone's own engine)
+  // On a wide screen Settings is the one entry below the pages: accounts and the system tools are rows of
+  // its list (pages/settings.js), so the sidebar names where you go every day and one way to everything else.
+  // (A phone's More page still lists them all, by group.)
+  { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup', under: '/settings' },
+  { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup', foot: true, badge: 'errors', match: /^\/(?:settings|accounts|system|api)$/ },
+  { path: '/system', label: 'System', icon: 'system', group: 'Advanced', under: '/settings' },
+  { path: '/api', label: 'API', icon: 'code', group: 'Advanced', under: '/settings', server: true }, // (no API to call on the iPhone's own engine)
 ];
 export const NAV_GROUPS = ['Track', 'Setup', 'Advanced'];
 /** The palette's modifier key as the keyboard shows it. */
@@ -1378,7 +1381,7 @@ const tabsUnderTitle = () => !!window.vestigoApp && matchMedia('(max-width: 600p
 function markNav(p) {
   // in the iOS app the tab bar shows the tab these pages belong to (a page pushed from Today keeps Today lit)
   const tab = window.vestigoApp && history.state?.tab;
-  $$('.side-nav a, .tabbar a, .topbar .top-more').forEach((a) => {
+  $$('.side-nav a, .side-foot a, .tabbar a, .topbar .top-more').forEach((a) => {
     const on = tab && a.closest('.tabbar') ? a.dataset.nav === tab : navActive(p, a.dataset.nav);
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1400,10 +1403,10 @@ function shell() {
       ${brand({ sub: true })}
       <button class="side-search" data-action="palette" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
       <nav class="side-nav" aria-label="Main">
-        ${NAV_GROUPS.map((g, i) => `<div class="nav-sec" data-sec="${g.toLowerCase().replace(/\W+/g, '-')}" role="group" aria-labelledby="ng-${i}"><div class="nav-group" id="ng-${i}">${g}</div>
-          ${items.filter((n) => n.group === g).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}</div>`).join('')}
+        ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>
       <div class="side-foot col">
+        ${items.filter((n) => n.foot).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}
         <button class="btn" data-action="sync-all" id="sync-all-btn">${icon('sync')}<span class="lbl">Sync all</span></button>
       </div>
     </aside>

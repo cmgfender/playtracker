@@ -1,7 +1,7 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
@@ -288,7 +288,7 @@ const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' 
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
  * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
  */
-function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version }) {
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version, accs = null }) {
   const split = view.querySelector('#set-split');
   const list = view.querySelector('#set-list');
   const hits = view.querySelector('#set-hits');
@@ -322,9 +322,24 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
   });
   const row = ({ id, name, ic, c }, v) => `<button type="button" class="item set-row" data-open="${id}"><span class="mi set-ic" style="--c:${c}">${icon(ic, 'ic-16')}</span><span class="grow ttl">${esc(name)}</span><span class="set-val" data-val="${id}">${v[id] || ''}</span>${icon('chevR', 'ic-16 chev')}</button>`;
   const v0 = values(s);
+  // The pages beside Settings (your accounts, the system tools): rows of this list, so a wide screen's
+  // sidebar needs one entry for all of setup.
+  const PAGE_ROW = {
+    '/accounts': ['var(--accent)', () => (!accs ? '' : accs.length ? plural(accs.length, 'account') : warn('None yet'))],
+    '/system': ['var(--muted)', () => '<span class="badge bad hide" data-count="errors"></span>'],
+    '/api': ['var(--muted)', () => 'Docs'],
+  };
+  const pageRow = (n) => `<a class="item set-row set-link" href="${n.href}" data-link><span class="mi set-ic" style="--c:${PAGE_ROW[n.path][0]}">${icon(n.icon, 'ic-16')}</span><span class="grow ttl">${esc(n.label)}</span><span class="set-val">${PAGE_ROW[n.path][1]()}</span>${icon('chevR', 'ic-16 chev')}</a>`;
+  const pageGroup = (group, title, id) => {
+    const pages = navItems().filter((n) => n.under === '/settings' && n.group === group && PAGE_ROW[n.path]);
+    return pages.length ? `<section class="set-group" aria-labelledby="${id}"><h2 class="nav-group" id="${id}">${title}</h2><div class="card pad-0">${pages.map(pageRow).join('')}</div></section>` : '';
+  };
   list.innerHTML = `${secFirst ? `<button type="button" class="set-alert" data-open="security">${icon('lock', 'ic-16')}<span><b>No password set.</b> Anyone on your network can open ${BRAND.name}. Set one.</span></button>` : ''}
-    ${groups.map(([g, rows], i) => `<section class="set-group"${g ? ` aria-labelledby="sg-${i}"` : ''}>${g ? `<h2 class="nav-group" id="sg-${i}">${g}</h2>` : ''}<div class="card pad-0">${rows.map(([id]) => row(meta[id], v0)).join('')}</div></section>`).join('')}`;
-  const rows = [...list.querySelectorAll('.set-row')];
+    ${pageGroup('Setup', 'Your accounts', 'sg-accounts')}
+    ${groups.map(([g, rows], i) => `<section class="set-group"${g ? ` aria-labelledby="sg-${i}"` : ''}>${g ? `<h2 class="nav-group" id="sg-${i}">${g}</h2>` : ''}<div class="card pad-0">${rows.map(([id]) => row(meta[id], v0)).join('')}</div></section>`).join('')}
+    ${pageGroup('Advanced', 'Advanced', 'sg-advanced')}`;
+  applyBadges();
+  const rows = [...list.querySelectorAll('.set-row[data-open]')];
 
   // ---- search: every row, field, button and heading of every section, found by its words or the section's
   const index = [];
@@ -498,7 +513,8 @@ export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
   const [s, tokens, auth, bk, ig, yt, health, reports, home] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null), api('/homeassistant').catch(() => null)]);
   if (stale()) return;
-  const assumed = await api('/history/assumed').catch(() => null);
+  // (for the row that leads to Accounts: how many are connected)
+  const [assumed, accs] = await Promise.all([api('/history/assumed').catch(() => null), api('/accounts').catch(() => null)]);
   if (stale()) return;
   const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
@@ -706,7 +722,7 @@ Celeste,PC,1:30</pre>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
-  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version });
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version, accs });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
