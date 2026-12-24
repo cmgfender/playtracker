@@ -138,6 +138,26 @@ export function yamtrackGames(text) {
 }
 
 /**
+ * Different games with one title (Doom of 1993 and of 2016: two IGDB entries). One of them goes by the
+ * title, as any row does; the others are returned, to be games of their own.
+ */
+function sameTitles(db, games) {
+  const by = new Map();
+  for (const g of games) if (g.igdb_id) { const k = normalizeTitle(g.title); by.set(k, [...(by.get(k) || []), g]); }
+  // the one an earlier file, or an account, already has under that title
+  const here = db.prepare(`SELECT m.igdb_id FROM games g JOIN game_meta m ON m.game_id = g.id JOIN entries e ON e.game_id = g.id
+    WHERE g.norm_title = ? AND m.igdb_id IS NOT NULL ORDER BY e.ext_id = 'import:' || g.norm_title DESC, e.account_id IS NULL, g.id`);
+  const apart = new Set();
+  for (const [norm, list] of by) {
+    if (list.length < 2) continue;
+    const known = here.all(norm).map((r) => r.igdb_id).find((id) => list.some((g) => g.igdb_id === id));
+    const main = list.find((g) => g.igdb_id === known) || list.reduce((a, b) => (b.playtime_minutes > a.playtime_minutes ? b : a));
+    for (const g of list) if (g !== main) apart.add(g);
+  }
+  return apart;
+}
+
+/**
  * Import a Yamtrack CSV: its games join the library as any import does (empty details filled,
  * totals only grow, untracked hours become dated history), and a game new here, or one IGDB has
  * not matched yet, takes Yamtrack's IGDB entry.
@@ -145,7 +165,11 @@ export function yamtrackGames(text) {
 export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   if (!isYamtrackCsv(text)) throw new HttpError(400, 'That is not a Yamtrack CSV: export it in Yamtrack under Settings › Import / Export › Export CSV');
   const { games, otherMedia, rows, warnings } = yamtrackGames(text);
-  const res = importRows(db, games.map(({ igdb_id: _, ...g }) => g), { settings, now });
+  const apart = sameTitles(db, games);
+  const res = importRows(db, [...games].sort((a, b) => apart.has(a) - apart.has(b)).map((g) => {
+    const { igdb_id: id, ...row } = g;
+    return { ...row, ...(apart.has(g) && { account: `igdb ${id}`, separate_play: true, vestigo_group: id }) };
+  }), { settings, now });
   Object.assign(res, warnings);
   res.yamtrack_rows = rows;
   res.yamtrack_games = games.length;
@@ -157,9 +181,11 @@ export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
     ON CONFLICT(game_id) DO UPDATE SET igdb_id = excluded.igdb_id, matched_by = 'import', fetched_at = 0, tries = 0, name = NULL, slug = NULL, url = NULL, summary = NULL,
       release_date = NULL, rating = NULL, rating_count = NULL, ttb_main = NULL, ttb_extra = NULL, ttb_complete = NULL, cover_image = NULL`);
   const dropTags = db.prepare('DELETE FROM game_tags WHERE game_id = ?');
+  const apartOf = db.prepare("SELECT game_id id FROM entries WHERE ext_id = ?");
   for (const g of games) {
     if (!g.igdb_id) continue;
-    const id = gameOf.get(normalizeTitle(g.title))?.id;
+    const norm = normalizeTitle(g.title);
+    const id = (apart.has(g) ? apartOf.get(`import:igdb ${g.igdb_id}:${norm}`) : gameOf.get(norm))?.id;
     if (!id) continue;
     const m = metaOf.get(id);
     // only where IGDB has nothing yet, or matched by the title alone; a match you picked stays

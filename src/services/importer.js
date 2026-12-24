@@ -334,7 +334,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // a row joined before keeps joining, whatever was logged or excluded since
         for (const k of JSON.parse(e.hist || '{}').joined || []) if (!byHand.has(`joined|${k}`)) byHand.set(`joined|${k}`, [e]);
       }
-      const keys = [`${e.platform}|${e.acc || ''}|${norm}`];
+      // (a game kept apart from another of its name, yamtrack.js: never the one a row means by the title alone)
+      const keys = /^import:igdb \d+:/.test(e.ext_id || '') ? [] : [`${e.platform}|${e.acc || ''}|${norm}`];
       if (e.account_id == null && e.ext_id?.startsWith('import:')) keys.push(`${e.platform}|${importedAccount(e.ext_id, e.title)}|${norm}`);
       for (const k of keys) if (!index.has(k)) index.set(k, [e]); else if (e.platform === 'manual') index.get(k).push(e);
       if (e.account_id != null) for (const sk of [`${copyFamily(e.platform, e.meta)}|${norm}`, `*|${norm}`]) {
@@ -1330,6 +1331,8 @@ export function* exportChunks(db, format = 'json') {
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
+  // a game kept apart from another of its name (yamtrack.js): said, so that a restore keeps it the same one
+  const keptApart = (r) => (r.account_id == null && /^import:(igdb \d+):/.exec(r.ext_id || '')?.[1]) || null;
   // which copy of which account this is (importRows: linkedById)
   const keys = new Map();
   const sourceOf = (r) => {
@@ -1358,6 +1361,7 @@ export function* exportChunks(db, format = 'json') {
     let buf = '';
     const seenCsv = new Map();
     for (const r of scanRows(db, rowQuery)) {
+      r.account_name ||= keptApart(r);
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
@@ -1387,6 +1391,7 @@ export function* exportChunks(db, format = 'json') {
   // an import keeps them apart again. Without it a restore folded them into one and lost the smaller total.
   const seen = new Map();
   for (const r of scanRows(db, rowQuery)) {
+    r.account_name ||= keptApart(r);
     const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
     const revisions = JSON.parse(r.hist || '{}').session_revisions;
     const copy = (seen.get(key) || 0) + 1;

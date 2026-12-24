@@ -138,6 +138,9 @@ export function dateReader(values) {
   };
 }
 
+// the furthest along wins: a finished game played again is still finished
+const STATUS_RANK = ['wishlist', 'backlog', 'dropped', 'paused', 'playing', 'beaten', 'completed'];
+
 /** One row a game and platform: two discs, two regions or two cores of one game are one copy, their time together. */
 function together(rows) {
   const by = new Map();
@@ -151,7 +154,12 @@ function together(rows) {
     if (r.last_played && (!had.last_played || r.last_played > had.last_played)) had.last_played = r.last_played;
     if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
     had.favorite ||= r.favorite;
-    had.status ||= r.status;
+    if (STATUS_RANK.indexOf(r.status) > STATUS_RANK.indexOf(had.status)) had.status = r.status;
+    if (r.notes && !String(had.notes || '').includes(r.notes)) had.notes = had.notes ? `${had.notes}\n\n${r.notes}` : r.notes;
+    had.hidden &&= r.hidden;
+    for (const k of ['started_on', 'beaten_on', 'completed_on', 'dropped_on', 'date_added']) if (r[k] && (!had[k] || r[k] < had[k])) had[k] = r[k];
+    // (anything else only one of them has: a rating, a cover)
+    for (const k of Object.keys(r)) if (k !== 'hidden' && (had[k] == null || had[k] === '')) had[k] = r[k];
   }
   return [...by.values()];
 }
