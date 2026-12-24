@@ -6,6 +6,7 @@
 //  - Vestigo's playthrough carries a comment that says so, and only that one is changed. A game with
 //    playthroughs of your own gets none, because the hours would count twice.
 //  - A status is only changed while it is still what Vestigo last sent: one you set there stays.
+import { dayKey } from '../services/stats.js';
 import { ReportError, address, each, request } from './common.js';
 import { libraryGames } from './library.js';
 
@@ -119,7 +120,7 @@ export const slaanesh = {
         if (own) { if (may && g.game_status !== want) await ask('PUT', `/games/${g.igdb_id}`, { status: want, comment: g.comment, owned_vaults: g.owned_vaults }); return; }
         const status = may ? want : g.game_status;
         if (!played.has(status) || !g.platforms.length) return;
-        const play = { date: says.date || ours?.date || new Date().toISOString().slice(0, 10), status_id: ending[says.status], time_played_minutes: says.minutes, rating: says.rating, version: ours?.version ?? null, comment: NOTE,
+        const play = { date: says.date || ours?.date || dayKey(Date.now()), status_id: ending[says.status], time_played_minutes: says.minutes, rating: says.rating, version: ours?.version ?? null, comment: NOTE,
           platform: ours?.platform || g.platforms.find((p) => r.game.platforms.some((f) => FAMILY[f]?.test(p))) || g.platforms[0] };
         if (!ours) await ask('POST', '/playthroughs', { igdb_id: g.igdb_id, ...play, game_status: status });
         else if (!same(ours, play) || g.game_status !== status) await ask('PUT', `/playthroughs/${ours.uuid}`, { ...play, game_status: status });
