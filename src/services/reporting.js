@@ -75,7 +75,7 @@ export class Reporting {
     // (one that left and never got an answer: what the service has now is not known, so it goes again,
     // also when it is back to what was sent before)
     const open = new Set(this.db.prepare('SELECT key FROM reports_sent WHERE target = ?').all(`${t.id}:trying`).map((r) => r.key));
-    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))) };
+    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))).map((r) => ({ ...r, was: sent.get(r.key) })) };
   }
   /** Forget what a target was sent, and what left without an answer, unless it must stay known (keep). */
   #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
