@@ -332,6 +332,19 @@ Lishogi runs on a fork of Lichess' software and gives the same answers, so it is
 
 Vestigo is not affiliated with Lishogi.
 
+## Tachi (Kamaitachi and Bokutachi)
+
+**Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.
+
+- **Sessions** are the site's own: scores less than two hours apart, from the first to the last. Each is written once, three hours after its last score, when it can no longer grow.
+- **One game each:** single and double play, or pad and keyboard, count as one game.
+
+**Limitations:**
+- A break of up to two hours between songs counts as play, and the song before the first score does not.
+- A session with a single score has no length and is left out.
+
+Vestigo is not affiliated with Tachi.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.

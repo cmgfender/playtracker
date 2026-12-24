@@ -28,7 +28,7 @@ export const MANY_CONSOLES = new Set(['retroachievements', 'romm', 'zaparoo', 'm
 export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
 
 /** Services other apps (Vestigo too, for RomM and Questarr) report play to: the same sitting can be in another copy here. */
-export const RETELLS = new Set(['romm', 'questarr', 'activitywatch', 'gamescrobbler', 'rescuetime', 'homeassistant', 'zaparoo', 'muos']);
+export const RETELLS = new Set(['romm', 'questarr', 'activitywatch', 'gamescrobbler', 'rescuetime', 'homeassistant', 'zaparoo', 'muos', 'tachi']);
 
 /**
  * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game
