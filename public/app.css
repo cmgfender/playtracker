@@ -1864,9 +1864,14 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 
 /* Windows' contrast themes drop fills: what a fill alone says (the chosen segment or chip, a switch, a bar) keeps a mark */
 @media (forced-colors: active) {
-  :is(.seg button, .chip, .set-row, .nav-link, .tabbar a):is(.on, .active) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .switch span, .bar, .bar > i, .dot, .hbar .bar > * { forced-color-adjust: none; }
-  .skip:focus, .toast, .modal, .card { border: 1px solid CanvasText; }
+  /* (!important: the light theme's own rule for a chosen button would put white under the white text) */
+  :is(.seg button, .chip, .set-row, .nav-link, .tabbar a):is(.on, .active) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+  :is(.chip, .subnav a, .nav-link).active .badge, .chip.on .badge { background: Canvas !important; color: CanvasText !important; }
+  /* a bar or a dot is nothing but its color, so it keeps it */
+  .switch span, .bar, .bar > i, .dot, .hbar .bar > *, .tc-dot, :is(.track, .split-bar, .meter, .mbar, .ms-bar, .wk7-c, .wr-months) i { forced-color-adjust: none; }
+  .stars button { color: GrayText; }
+  .stars button.on { color: Highlight; }
+  .skip:focus, .toast, .modal, .card, .wcard { border: 1px solid CanvasText; }
 }
 /* ---------- on paper ---------- */
 /* dark ink on white whatever the theme, without the bars and buttons that only work on a screen; a card or a row is not cut in two */
@@ -1884,6 +1889,8 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   .main { margin: 0 !important; padding: 0 !important; max-width: none !important; }
   .card, .kpi, .wcard { box-shadow: none; }
   .item, .kpi, .wcard, .tile, .sess, tr, .chart, svg { break-inside: avoid; }
+  .chart > svg { max-width: 100%; height: auto; } /* drawn for the screen, wider than the paper */
+  .skel { display: none; } /* a part that had not loaded yet */
   h1, h2, h3, .card-h, .day-h { break-after: avoid; position: static; }
 }
 
