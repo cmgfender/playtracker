@@ -33,7 +33,8 @@ async function leaveAndReturn(path, ms, { away, ready = () => {} } = {}) {
   });
   await away?.(page);
   const asked = [];
-  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p !== '/api/v1/timer') asked.push(p); }); // (the sample's timer is always asked for)
+  // (always asked for: the sample's timer, and the page itself, to see whether the server was updated)
+  page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p !== '/api/v1/timer' && p !== '/') asked.push(p); });
   await page.clock.setSystemTime(Date.now() + ms);
   await page.evaluate(() => {
     delete document.hidden;
