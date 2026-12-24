@@ -11,6 +11,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
+import { personalSheet } from '../../services/spreadsheet.js';
 import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
@@ -102,8 +103,13 @@ export function register(r, app, ctx) {
     // a CSV another app wrote (Playnite, GOG Galaxy's export script, Grouvee, HowLongToBeat) means other things by its columns
     const known = c.rawType === 'csv' || typeof c.body?.csv === 'string' ? appCsv(rows) : null;
     if (known) return importApp(c, known);
+    // (Vestigo's own CSV already says everything its own way)
+    const typed = (c.rawType === 'csv' || typeof c.body?.csv === 'string') && !(rows[0] && 'vestigo_group' in rows[0]);
+    const sheet = typed ? personalSheet(rows) : { rows, warnings: [] };
+    rows = sheet.rows;
     return importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      if (sheet.warnings.length) res.warnings = [...sheet.warnings, ...(res.warnings || [])];
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return dry(c) ? { ...res, ...describeFile(rows) } : res;
     }, rows.length > 0);
