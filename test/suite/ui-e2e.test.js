@@ -688,6 +688,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       s = await S.ok(`/sessions/${s0.id}`);
       assert.deepEqual([s.started_at, s.ended_at, s.minutes], [beforeBad.started_at, beforeBad.ended_at, beforeBad.minutes], 'times and minutes unchanged');
       await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Discard' }).click();
 
       // "lifetime total only": leaves the play list, keeps lifetime; the sheet says what changes first
       await openEdit();
