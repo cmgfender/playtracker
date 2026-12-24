@@ -893,7 +893,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         let here = named.filter((g) => (gameMeant.has(row) ? g.id === gameMeant.get(row) : wholeId && g.igdb_id === wholeId));
         if (!here.length && !separate && named.length > 1) {
           const open = named.filter((g) => !g.igdb_id);
-          const pool = open.length ? open : named;
+          const pool = row.whole_key && open.length ? open : named;
           const earlier = pool.filter((g) => g.id === st.findEntry.get(platform, file)?.game_id);
           const fits = pool.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies)).slice(0, 1);
           here = wholeId ? named.slice(0, 1) : row.whole_key ? (fits.length ? fits : earlier) : earlier.length ? earlier : fits;
@@ -902,13 +902,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const sum = minutesIn(copies);
         const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         const wish = here.length === 1 && here[0].status === 'wishlist' && !reported && str(row.status).toLowerCase() === 'backlog';
-        if (wish || (copies.length > (separate || named.length > 1 ? 0 : 1) && reported <= sum)) {
+        if (wish || (copies.length && reported <= sum)) {
           const details = fillGame(wish ? here[0].id : copies[0].game_id, wish ? { ...row, status: '' } : row);
-          // (its dates belong to the copy an earlier file made, so the same file again changes nothing)
+          // (dates belong to the copy an earlier file made, so the same file again changes nothing)
           const dated = (own || copies[0])?.id;
           const filled = !wish && fillEvidence(dated, { ...evidenceOf(row), last_played_at: undefined });
           if (filled) toInfer.add(dated);
-          if (details || filled) res.entries_updated++; else res.unchanged++;
+          const ofAccount = copies[0]?.account_id != null;
+          if (ofAccount) res.merged_synced++;
+          if (!details && !filled) res.unchanged++;
+          else if (ofAccount) res.synced_updated++;
+          else res.entries_updated++;
           continue;
         }
         // (more hours than all its copies together: only what is beyond them is new)
