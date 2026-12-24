@@ -143,7 +143,8 @@ function together(rows) {
   const by = new Map();
   for (const r of rows) {
     // ("Pokémon" and "Pokemon" are one game to the importer too, which would keep only the longer time)
-    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}`;
+    // (a number is its IGDB id: two games with one title stay two)
+    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}|${Number.isInteger(r.whole_game) ? r.whole_game : ''}`;
     const had = by.get(k);
     if (!had) { by.set(k, { ...r }); continue; }
     if (had.playtime_minutes != null || r.playtime_minutes != null) had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
@@ -475,9 +476,10 @@ function slaanesh(games) {
     const status = NAMED[lower(g.game_status)] || (on(g, 'playing') ? 'playing' : on(g, 'played') ? 'beaten' : on(g, 'wishlist') ? 'wishlist' : on(g, 'backlog') ? 'backlog' : undefined);
     const rated = plays.map((p) => Number(p.rating)).filter((n) => n > 0 && n <= 100);
     const consoles = [...new Set(plays.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    const minutes = Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0));
     rows.push({
       title: g.name.trim(), platform: consoles.length === 1 ? platformKey(consoles[0]) || 'import' : 'import', status,
-      playtime_minutes: Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0)),
+      playtime_minutes: minutes, ...(!minutes && { whole_game: Number.isSafeInteger(g.igdb_id) && g.igdb_id > 0 ? g.igdb_id : true }), // (one Vestigo sent is a game you have already)
       rating: rated.length ? Math.max(1, Math.round(rated.reduce((a, b) => a + b, 0) / rated.length / 10)) : undefined,
       notes: [g.comment, ...plays.map((p) => p.comment)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
       ...(days.length ? { last_played: days.at(-1) } : {}),
