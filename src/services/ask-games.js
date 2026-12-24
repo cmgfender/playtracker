@@ -1,0 +1,152 @@
+// A few plain words for "What should I play?": "90s RPGs", "short co-op", "something like Hades but not
+// horror". Fixed rules, no language model and nothing sent anywhere: the words only narrow the library.
+// What was understood is said back, and so is any word nothing in the library matches.
+import { HttpError } from '../util.js';
+
+/** What a word asks for: its name, the words for it, and the IGDB tags that fit it (any of them). */
+const TAGS = [
+  ['Role-playing', /\b(?:j|c|a)?rpgs?\b|\brole[- ]?playing\b/, ['Role-playing (RPG)']],
+  ['Shooter', /\b(?:shooters?|fps)\b/, ['Shooter']],
+  ['Platformer', /\bplatform(?:ers?|ing)\b/, ['Platform']],
+  ['Puzzle', /\bpuzz(?:les?|lers?)\b/, ['Puzzle']],
+  ['Racing', /\b(?:racing|racers?|driving)\b/, ['Racing']],
+  ['Strategy', /\b(?:strateg(?:y|ic)|tactic(?:s|al)|rts|4x|turn[- ]based)\b/, ['Strategy', 'Real Time Strategy (RTS)', 'Turn-based strategy (TBS)', 'Tactical', '4X (explore, expand, exploit, and exterminate)']],
+  ['Simulation', /\b(?:sims?|simulat(?:ors?|ion))\b/, ['Simulator']],
+  ['Sports', /\bsports?\b/, ['Sport']],
+  ['Fighting', /\b(?:fight(?:ing|ers?)|beat ?'?em ups?)\b/, ['Fighting', "Hack and slash/Beat 'em up"]],
+  ['Point-and-click', /\bpoint[- ](?:and|&|n)[- ]click\b/, ['Point-and-click']],
+  ['Visual novel', /\bvisual novels?\b/, ['Visual Novel']],
+  ['Card or board', /\b(?:cards?|deck[- ]?builders?|board)\b/, ['Card & Board Game']],
+  ['Music', /\b(?:music|rhythm)\b/, ['Music']],
+  ['Arcade', /\barcade\b/, ['Arcade']],
+  ['Indie', /\bindies?\b/, ['Indie']],
+  ['Adventure', /\badventures?\b/, ['Adventure']],
+  ['Action', /\baction\b/, ['Action']],
+  ['Horror', /\b(?:horror|scary|spooky|creepy)\b/, ['Horror']],
+  ['Survival', /\bsurvival\b/, ['Survival']],
+  ['Stealth', /\b(?:stealth|sneaky)\b/, ['Stealth']],
+  ['Open world', /\bopen[- ]world\b/, ['Open world']],
+  ['Sandbox', /\bsandbox\b/, ['Sandbox']],
+  ['Fantasy', /\bfantasy\b/, ['Fantasy']],
+  ['Science fiction', /\b(?:sci[- ]?fi|science fiction|space)\b/, ['Science fiction']],
+  ['Comedy', /\b(?:funny|comed(?:y|ies)|hilarious)\b/, ['Comedy']],
+  ['Mystery', /\b(?:myster(?:y|ies)|detectives?)\b/, ['Mystery']],
+  ['Historical', /\bhistor(?:y|ical)\b/, ['Historical']],
+  ['War', /\b(?:war|military)\b/, ['Warfare']],
+  ['Party', /\bparty\b/, ['Party']],
+  ['For kids', /\b(?:kids?|children|family)\b/, ['Kids']],
+  ['Co-op', /\bco[- ]?op(?:erative)?\b/, ['Co-operative']],
+  ['Split screen', /\b(?:split[- ]?screen|couch)\b/, ['Split screen']],
+  ['Single player', /\b(?:single[- ]?player|solo)\b/, ['Single player']],
+  ['Multiplayer', /\b(?:multi[- ]?player|online|with friends)\b/, ['Multiplayer', 'Co-operative', 'Split screen', 'Massively Multiplayer Online (MMO)', 'Battle Royale']],
+  ['First person', /\bfirst[- ]person\b/, ['First person']],
+  ['Third person', /\bthird[- ]person\b/, ['Third person']],
+  ['Isometric', /\b(?:isometric|top[- ]down)\b/, ['Bird view / Isometric']],
+  ['Side view', /\b(?:side[- ]?scroll(?:ers?|ing)|2d)\b/, ['Side view']],
+  ['VR', /\b(?:vr|virtual reality)\b/, ['Virtual Reality']],
+];
+const FILLER = new Set(('a an the and or of in on at to for from with by about that which is are was were be it its this some any something anything '
+  + 'i im me my we us you want wanna need find give get gimme recommend suggest pick please play playing tonight now really very quite kind sort bit little '
+  + 'more most lot stuff thing things one ones good game games videogame videogames mood feel feeling like there have not but no made what should can could lets just').split(' '));
+const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** -> { from, to (years), min, max (minutes of a typical main story), any: [[tags]], without: [tag], like, terms, chips: [text] } */
+export function parseAsk(raw, year) {
+  if (typeof raw !== 'string' || !fold(raw)) throw new HttpError(400, 'Say what you’re after, like “90s RPGs”.');
+  if (raw.length > 160) throw new HttpError(400, 'Keep it under 160 characters.');
+  const q = { from: null, to: null, min: null, max: null, any: [], without: [], like: null, terms: [], chips: [] };
+  let text = ` ${raw.toLowerCase().replace(/’/g, "'").replace(/[–—]/g, '-')} `;
+  const take = (re) => {
+    const m = re.exec(text);
+    if (m) text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
+    return m;
+  };
+  const like = take(/(?:^ *|\b(?:games?|something|anything|stuff|more) )(?:similar to|like) (.+?)(?=,| but | from the | from \d| under | $)/);
+  if (like) q.like = fold(like[1]);
+
+  const decade = take(/\b(early |late )?(19|20)?(\d)0'?s\b/);
+  let m;
+  if (decade) {
+    const d = Number(decade[3]) * 10;
+    const start = (decade[2] ? Number(decade[2]) * 100 : d > year % 100 ? 1900 : 2000) + d;
+    [q.from, q.to] = decade[1] === 'early ' ? [start, start + 3] : decade[1] === 'late ' ? [start + 6, start + 9] : [start, start + 9];
+  } else if ((m = take(/\b((?:19|20)\d\d) ?(?:-|to|and) ?((?:19|20)\d\d)\b/))) [q.from, q.to] = [Number(m[1]), Number(m[2])].sort((a, b) => a - b);
+  else if ((m = take(/\b(?:before|older than) ((?:19|20)\d\d)\b/))) q.to = Number(m[1]) - 1;
+  else if ((m = take(/\b(after|since|newer than) ((?:19|20)\d\d)\b/))) q.from = Number(m[2]) + (m[1] === 'since' ? 0 : 1);
+  else if ((m = take(/\bfrom ((?:19|20)\d\d)\b/))) q.from = q.to = Number(m[1]); // a bare year may be a title: "2048"
+  else if (take(/\b(?:recent|new|newer|latest)\b/)) q.from = year - 2;
+  else if (take(/\b(?:retro|classics?|old(?:er)?)\b/)) q.to = year - 20;
+  if (q.from || q.to) q.chips.push(q.from && q.to ? (q.from === q.to ? `${q.from}` : `${q.from} to ${q.to}`) : q.from ? `${q.from} or later` : `Up to ${q.to}`);
+
+  if ((m = take(/\b(?:under|less than|shorter than|up to|within) (\d{1,3}) ?(?:hours?|hrs?|h)\b/))) q.max = Number(m[1]) * 60;
+  else if ((m = take(/\b(?:over|more than|longer than|at least) (\d{1,3}) ?(?:hours?|hrs?|h)\b/))) q.min = Number(m[1]) * 60;
+  else if (take(/\b(?:short|quick)\b/)) q.max = 600;
+  else if (take(/\b(?:long|huge|epic)\b/)) q.min = 2400;
+  if (q.max) q.chips.push(`Up to ${q.max / 60} h to finish`);
+  if (q.min) q.chips.push(`${q.min / 60} h or more to finish`);
+
+  // what it must not be, before what it should be
+  for (let guard = 0; guard < 6; guard++) {
+    const no = /\b(?:not|no|without|nothing|isn't|except)(?: (?:too|a|an|any|very|really))* /.exec(text);
+    if (!no) break;
+    const rest = text.slice(no.index + no[0].length);
+    const hit = TAGS.map(([label, re, names]) => ({ label, names, m: re.exec(rest) })).find((g) => g.m?.index === 0);
+    if (hit) { q.without.push(...hit.names); q.chips.push(`No ${hit.label.toLowerCase()}`); }
+    text = `${text.slice(0, no.index)} ${hit ? rest.slice(hit.m[0].length) : rest}`;
+  }
+  const either = [];
+  for (const [label, re, names] of TAGS) {
+    if (!re.exec(text)) continue;
+    const or = new RegExp(`(?:${re.source})\\s+or\\b`).test(text) || new RegExp(`\\bor\\s+(?:${re.source})`).test(text);
+    if (or) either.push({ label, names }); else { q.any.push(names); q.chips.push(label); }
+    for (let i = 0; i < 4 && take(re); i++); // every time it is said
+  }
+  if (either.length) { q.any.push(either.flatMap((g) => g.names)); q.chips.push(either.map((g) => g.label).join(' or ')); }
+  q.terms = [...new Set(fold(text).split(' ').filter((w) => w.length > 1 && !FILLER.has(w)))].slice(0, 6);
+  return q;
+}
+
+/**
+ * Which of these games ({ id, title }) fit the words. What is not known about a game is not a yes.
+ * { ids: Set, understood: [text], ignored: [word] }: with nothing understood, no game fits.
+ */
+export function askGames(db, raw, games, now = Date.now()) {
+  const q = parseAsk(raw, new Date(now).getFullYear());
+  const meta = new Map(db.prepare('SELECT game_id, release_date, ttb_main, summary FROM game_meta').all().map((m) => [m.game_id, m]));
+  const tags = new Map();
+  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'mode', 'perspective', 'franchise', 'developer', 'publisher')").iterate()) {
+    if (!tags.has(t.game_id)) tags.set(t.game_id, { kinds: new Set(), all: [] });
+    const g = tags.get(t.game_id);
+    if (['genre', 'theme'].includes(t.kind) && t.name !== 'Indie') g.like = (g.like || new Set()).add(t.name);
+    if (!['franchise', 'developer', 'publisher'].includes(t.kind)) g.kinds.add(t.name);
+    g.all.push(t.name);
+  }
+  const NONE = { kinds: new Set(), all: [] };
+  const named = q.like ? games.filter((g) => fold(g.title) === q.like || fold(g.title).startsWith(`${q.like} `)).sort((a, b) => a.title.length - b.title.length || a.id - b.id)[0] : null;
+  const its = named && tags.get(named.id)?.like;
+  let pool = games.filter((g) => {
+    const m = meta.get(g.id);
+    const t = tags.get(g.id) || NONE;
+    if (q.from || q.to) {
+      const y = m?.release_date ? new Date(m.release_date).getUTCFullYear() : null;
+      if (y == null || y < (q.from || 0) || y > (q.to || 9999)) return false;
+    }
+    if ((q.min || q.max) && !(m?.ttb_main > 0 && m.ttb_main >= (q.min || 0) && m.ttb_main <= (q.max || Infinity))) return false;
+    if (!q.any.every((names) => names.some((n) => t.kinds.has(n)))) return false;
+    if (q.without.length && (!t.kinds.size || q.without.some((n) => t.kinds.has(n)))) return false;
+    if (q.like) {
+      if (!its || g.id === named.id || !t.like) return false;
+      if ([...its].filter((n) => t.like.has(n)).length < Math.max(1, Math.ceil(its.size / 2))) return false;
+    }
+    return true;
+  });
+  const used = []; const ignored = [];
+  for (const term of q.terms) {
+    const forms = [` ${term} `, ` ${term}s `, ...(term.length > 4 && term.endsWith('s') ? [` ${term.slice(0, -1)} `] : [])];
+    const hits = pool.filter((g) => { const words = ` ${fold([g.title, meta.get(g.id)?.summary, ...(tags.get(g.id)?.all || [])].join(' '))} `; return forms.some((f) => words.includes(f)); });
+    if (hits.length) { pool = hits; used.push(`“${term}”`); } else ignored.push(term);
+  }
+  if (q.like && !named) ignored.push(q.like);
+  const understood = [...q.chips, ...(named ? [`Like ${named.title}`] : []), ...used];
+  return { ids: new Set(understood.length ? pool.map((g) => g.id) : []), understood, ignored };
+}

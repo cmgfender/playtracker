@@ -42,6 +42,8 @@ import { gameDays } from './play-months.js';
 import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
+import { leanAway, tonight } from './tonight.js';
+import { askGames } from './ask-games.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -392,7 +394,7 @@ function forecastWhy(f, all) {
 /**
  * Picks for the given time and mode.
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
- *         chase (include beaten games with achievements left), now }
+ *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"), now }
  */
 export function suggest(db, opts = {}) {
   const now = opts.now ?? Date.now();
@@ -412,11 +414,14 @@ export function suggest(db, opts = {}) {
 
   const { rows, lengths, overall, known, weekly } = libraryRows(db, now);
   const fb = feedbackMap(db, now);
+  const mood = tonight(db, now);
+  const away = new Set(mood?.games.map((g) => g.id));
+  const asked = opts.q != null && opts.q !== '' ? askGames(db, opts.q, rows.filter((g) => !g.hidden && !g.all_excluded), now) : null;
   // the game played most in the last three days is left for "Keep going"
   let justPlayed = null;
-  if (mode !== 'keep') for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
+  if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
@@ -425,7 +430,7 @@ export function suggest(db, opts = {}) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
         : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
-          : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+          : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);
@@ -461,6 +466,7 @@ export function suggest(db, opts = {}) {
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
+  const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -492,6 +498,11 @@ export function suggest(db, opts = {}) {
     if (over) {
       c.score = clamp01(c.score - over.less);
       c.x.why.passed = { text: `Suggested first on ${over.days} days and not taken up, so it moved down for now`, value: over.days, negative: true };
+    }
+    const off = lean.get(c.g.id);
+    if (off) {
+      c.score = clamp01(c.score - off.less);
+      if (off.less >= 0.05) c.x.why.tonight = { text: `A bit like ${off.title}, which you’re not in the mood for tonight`, value: null, negative: true };
     }
     c.rank = c.score + (mode === 'surprise' ? 0 : (hash01(seed, c.g.id) - 0.5) * 0.04);
   }
@@ -530,6 +541,8 @@ export function suggest(db, opts = {}) {
     typical_session_minutes: overall != null ? Math.round(overall) : null,
     picks: picks.map((c) => pickOut(c, def)),
     considered: scored.length,
+    asked: asked && { understood: asked.understood, ignored: asked.ignored },
+    tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)
     forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
@@ -547,6 +560,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
+  if (x.why.tonight) reasons.push({ id: 'tonight', text: x.why.tonight.text, value: x.why.tonight.value });
   return {
     game_id: g.id,
     title: g.title,
