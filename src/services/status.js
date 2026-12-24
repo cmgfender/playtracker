@@ -24,7 +24,7 @@ export function lastPlayOf(db, gameId, { counted = false, before = null } = {}) 
   const ex = counted ? ' AND excluded = 0' : '';
   // before: only play that ended by then (what had happened at that moment)
   // (and only days known: the days a lump over a gap was spread on are Vestigo's guess, not when you played)
-  const by = (t) => (before == null ? '' : ` AND ${t} <= ${Math.floor(Number(before))}${t === end ? " AND COALESCE(s.basis, '') <> 'gap'" : ''}`);
+  const by = (t) => (before == null ? '' : ` AND ${t} <= ${Math.floor(Number(before))}${t === end ? " AND COALESCE(s.basis, '') NOT IN ('gap', 'spread')" : ''}`);
   const end = 'COALESCE(s.ended_at, s.started_at, s.window_end)';
   const r = db.prepare(`SELECT MAX(t) t FROM (
       SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0${ex}${by('last_played_at')}
