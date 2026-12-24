@@ -86,10 +86,12 @@ const STEP = { f: 's-finished', p: 's-played', o: 's-owned', '-': 's-missing' };
 function card(f) {
   const m = f.mainline; const p = f.pick;
   const say = p?.why === 'finish' ? 'Every main game played' : p && `${p.why === 'line' ? `Next in ${esc(p.line)}` : FIRST_WORD[p.why] || 'Next'}: <b>${esc(shortTitle(p.title, f.name))}</b>`;
-  return `<a class="fr-card sl-card" style="${lookVars(f)}" href="/legend/series/${encodeURIComponent(f.id)}" data-link>
+  // (nothing to show behind it: on a phone the card is only as tall as its words)
+  const plain = !f.covers.length && !f.launch_days;
+  return `<a class="fr-card sl-card${plain ? ' plain' : ''}" style="${lookVars(f)}" href="/legend/series/${encodeURIComponent(f.id)}" data-link>
     <span class="sl-art" aria-hidden="true">${f.covers.slice(0, 3).reverse().map((u) => `<img ${imgSrc(u)} alt="" loading="lazy" data-fail="remove">`).join('')}</span>
     <span class="ttl">${esc(f.name)}</span>
-    <span class="sl-n">${f.minutes ? `<b>${fmtMin(f.minutes, { short: f.minutes >= 600 })}</b> · ` : ''}${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · ${played(f)}` : ''}</span>
+    <span class="sl-n">${f.minutes ? `<b>${fmtMin(f.minutes, { short: f.minutes >= 600 })}</b> · ` : ''}${(m && mainGamesWords(m, f.played)) || plural(f.games, 'game')}${played(f) ? ` · <span class="nowrap">${played(f)}</span>` : ''}</span>
     ${f.launch_days ? `<span class="sl-star"><span aria-hidden="true">★</span> ${f.launch_days} on launch day</span>` : ''}
     ${f.steps?.length > 1 ? `<span class="sp-steps" aria-hidden="true">${[...f.steps].map((c) => `<i class="${STEP[c]}"></i>`).join('')}</span>` : ''}
     ${say ? `<span class="sl-next">${say}</span>` : ''}</a>`;
