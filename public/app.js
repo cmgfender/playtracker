@@ -1254,10 +1254,10 @@ export function keepPlace() {
 /**
  * The same in a browser, for the page a link leads away from. The browser puts Back's scroll in place
  * before a page's content is there, so a long one ended up somewhere else. Used once: Back and Forward
- * without a link in between are the browser's own. (The Library finds the game you opened by itself.)
+ * without a link in between are the browser's own.
  */
 function markPlace() {
-  if (window.vestigoApp || current() === '/library') return;
+  if (window.vestigoApp) return;
   history.replaceState({ ...history.state, viewY: Math.round(window.scrollY), list: state.longList?.now() }, '');
 }
 /** Where markPlace left this page, forgotten as it is read. */
