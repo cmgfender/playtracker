@@ -168,7 +168,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     chapter('now', 'Where it is now', quiet <= 14 && g.state === 'finished' ? 'You finished it, and still go back: ' : state,
       quiet <= 14 ? [g.state === 'finished' ? 'you' : 'It is still going: you', ' last played it ', when(l, false), '.']
       : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${quiet < 30 ? count(Math.round(quiet / 7), 'week') : count(Math.max(1, Math.floor(quiet / 30.44)), 'month')} ago.`]
-        : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? `${Math.floor(quiet / 365.25)} years` : 'over a year'}.`]);
+        : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? count(Math.floor(quiet / 365.25), 'year') : 'over a year'}.`]);
   } else if (g.state === 'finished') chapter('now', 'Where it is now', 'You finished it.');
   return { standing, span, chapters };
 }

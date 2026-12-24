@@ -477,6 +477,16 @@ function upcomingNote(u) {
   return `${next.length ? `<p><b>${plural(next.length, 'game')} to come.</b> Next: ${next.slice(0, 3).map((r) => `${esc(r.title)} (${esc(day(r))})`).join(', ')}.</p>` : '<p><b>No game with a release date yet.</b> New ones show up on their own.</p>'}${u.undated ? `<p>${plural(u.undated, 'more game')} ${u.undated === 1 ? 'has' : 'have'} no month or day yet and ${u.undated === 1 ? 'is' : 'are'} added once ${u.undated === 1 ? 'it does' : 'they do'}.</p>` : ''}${u.steam && !u.steam.games ? '<p>Steam shows no wishlist. If yours is not empty, set your Steam profile to Public.</p>' : ''}`;
 }
 
+/**
+ * Copies `text`, which `at` shows. A page on plain http, as most home servers are, has no clipboard of its own:
+ * the text is put where it is shown, selected and copied from there.
+ */
+async function copyFrom(at, text) {
+  let done = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+  if (!done) { at.textContent = text; getSelection().selectAllChildren(at); done = document.execCommand('copy'); }
+  toast(done ? 'Copied' : 'Select the text and copy it');
+}
+
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
   const [s, tokens, auth, bk, ig, yt, health, reports] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null)]);
@@ -763,7 +773,7 @@ Celeste,PC,1:30</pre>
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
       ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(added.reduce((n, a) => n + a.minutes, 0))} added${i.sessions ? `, ${plural(i.sessions, 'diary session')} on their days` : ''}${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
-      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${r.anchored_entries} games` : ''}`)}
+      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
       ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
@@ -1231,7 +1241,7 @@ Celeste,PC,1:30</pre>
           const r = await api('/tokens', { method: 'POST', body: { name: el.querySelector('#tok-name').value || 'API token', scope: el.querySelector('#tok-read').checked ? 'read' : 'full' } });
           ev.target.remove();
           el.querySelector('#tok-out').innerHTML = `<p class="small muted">Copy it now — it won’t be shown again.</p><pre class="code" style="white-space:pre-wrap;word-break:break-all">${esc(r.token)}</pre><button class="btn sm" id="tok-copy">Copy</button>`;
-          el.querySelector('#tok-copy').addEventListener('click', () => navigator.clipboard?.writeText(r.token).then(() => toast('Copied')));
+          el.querySelector('#tok-copy').addEventListener('click', () => copyFrom(el.querySelector('#tok-out pre'), r.token));
           made = true;
         } catch (e) { fail(e); }
       });
@@ -1263,12 +1273,7 @@ Celeste,PC,1:30</pre>
           el.querySelector('#cal-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="cal-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
             <div class="row wrap" style="gap:8px"><button class="btn sm" id="cal-copy">Copy</button>${window.vestigoApp ? '' : `<a class="btn sm" id="cal-open" href="${esc(url.replace(/^https?:/, 'webcal:'))}">Open in your calendar app</a>`}</div>
             <p class="small muted" style="margin-top:10px">${https ? 'Google Calendar and Outlook.com fetch it from the internet, so this address must be reachable from outside your home.' : 'This address is not https. Apple Calendar and Thunderbird can use it on your own network. Google Calendar and Outlook.com fetch it from the internet, so they need an address that is reachable from outside your home.'}</p>`;
-          el.querySelector('#cal-copy').addEventListener('click', async () => {
-            // (a page on plain http, as most home servers are, has no clipboard of its own: select the link and copy that)
-            let done = await navigator.clipboard?.writeText(url).then(() => true, () => false);
-            if (!done) { getSelection().selectAllChildren(el.querySelector('#cal-url')); done = document.execCommand('copy'); }
-            toast(done ? 'Copied' : 'Select the link and copy it');
-          });
+          el.querySelector('#cal-copy').addEventListener('click', () => copyFrom(el.querySelector('#cal-url'), url));
           made = true;
         } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
       });
@@ -1292,12 +1297,7 @@ Celeste,PC,1:30</pre>
           el.querySelector('#sheet-out').innerHTML = `<p class="small muted">Copy it now. It won’t be shown again.</p><pre class="code" id="sheet-url" style="white-space:pre-wrap;word-break:break-all">${esc(url)}</pre>
             <div class="row wrap" style="gap:8px"><button class="btn sm" id="sheet-copy">Copy link</button><button class="btn sm" id="sheet-formula">Copy for Google Sheets</button></div>
             <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>Excel: Data › From Web, then paste the link.</li><li>Google Sheets: paste what the second button copies into an empty cell. Google fetches it from the internet, so this address must be reachable from outside your home.</li></ul>`;
-          const copy = async (text) => {
-            // (a page on plain http has no clipboard of its own: put it where the link is, select it and copy that)
-            let done = await navigator.clipboard?.writeText(text).then(() => true, () => false);
-            if (!done) { const at = el.querySelector('#sheet-url'); at.textContent = text; getSelection().selectAllChildren(at); done = document.execCommand('copy'); }
-            toast(done ? 'Copied' : 'Select the text and copy it');
-          };
+          const copy = (text) => copyFrom(el.querySelector('#sheet-url'), text);
           el.querySelector('#sheet-copy').addEventListener('click', () => copy(url));
           el.querySelector('#sheet-formula').addEventListener('click', () => copy(formula));
           made = true;

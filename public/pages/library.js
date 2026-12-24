@@ -652,10 +652,10 @@ export async function library(view, stale) {
     if (focus) m.btn.focus();
   };
   const bindMenu = (root, kind) => {
-    root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
-    root.querySelector('[data-status-suggest]')?.addEventListener('click', async () => {
-      closeMenu();
-      suggestStatuses();
+    // (heard on the menu itself: a choice made in it draws these two anew)
+    root.addEventListener('click', (e) => {
+      if (e.target.closest('[data-status-guide]')) statusGuide();
+      else if (e.target.closest('[data-status-suggest]')) { closeMenu(); suggestStatuses(); }
     });
     root.addEventListener('change', (e) => {
       const i = e.target;

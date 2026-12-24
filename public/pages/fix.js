@@ -1,5 +1,5 @@
 import { esc, icon, api, toast, fail, modal, rerender, cover, ago, plat, navigate, gameIdentity, releaseHint } from '../app.js';
-import { dayWords, exactPlaytime, readMonth, readPlayText, playBody, playWords } from '../playtext.js';
+import { dayWords, exactPlaytime, hoursADay, readMonth, readPlayText, playBody, playWords } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -881,7 +881,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
           ${f('to', 'To', `<input class="input" data-f="to" type="date" value="${dayIn(p.to)}" max="${todayKey()}">`)}
           ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" value="${p.minutes != null ? Math.round((p.minutes / 60) * 10) / 10 : ''}" placeholder="None">`, p.minutes_by)}
         </div>
-        <div class="say-meta tiny muted">${w.perDay && w.perDay >= 0.1 ? `<span data-perday>About ${w.perDay} hours a day</span>` : '<span data-perday></span>'}${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</div>
+        <div class="say-meta tiny muted">${w.perDay && w.perDay >= 0.1 ? `<span data-perday>About ${hoursADay(w.perDay)}</span>` : '<span data-perday></span>'}${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</div>
       </li>`;
     }).join('');
     const why = r.plays.flatMap((p) => p.why);
@@ -950,7 +950,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     const duration = x.closest('.say-play').querySelector('[data-exact-duration]');
     if (duration) duration.textContent = p.minutes ? exactPlaytime(p.minutes) : 'Enter a duration';
     const per = x.closest('.say-play').querySelector('[data-perday]');
-    if (per) per.textContent = p.from && p.to && p.minutes ? `About ${Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10} hours a day` : '';
+    if (per) per.textContent = p.from && p.to && p.minutes ? `About ${hoursADay(Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10)}` : '';
     clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('change', (e) => {

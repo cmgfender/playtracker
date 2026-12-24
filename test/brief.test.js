@@ -71,6 +71,11 @@ describe('the brief', () => {
         clock.set(local(y, 6, 20, 15));
         assert.equal((await h.get('/summary/brief')).text, `Nothing played in the last 7 days. The last time was Borealis, ${said}.`);
       }
+      // the first day of each: one month, one year
+      for (const [days, said] of [[59, '59 days ago'], [60, '1 month ago'], [61, '2 months ago'], [729, '23 months ago'], [730, 'about 1 year ago'], [731, 'about 2 years ago']]) {
+        clock.set(local(2026, 3, 18 + days, 15));
+        assert.equal((await h.get('/summary/brief')).text, `Nothing played in the last 7 days. The last time was Borealis, ${said}.`);
+      }
     } finally { clock.set(NOW); }
   });
 

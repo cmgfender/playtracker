@@ -484,7 +484,22 @@ function tapWaits(save) {
   };
 }
 
-export async function api(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
+/** Saves on their way to the server, by what they say. */
+const saving = new Map();
+
+/**
+ * Asks the server (see `send`). A save sent again while the same one is still on its way is a second tap on
+ * a slow button: both get the one answer, and the change is made once.
+ */
+export function api(path, options = {}) {
+  const { method = 'GET', body } = options;
+  if (method === 'GET' || typeof body === 'string' || body instanceof Blob || body instanceof ArrayBuffer) return send(path, options);
+  const key = `${method} ${path} ${JSON.stringify(body)}`;
+  if (!saving.has(key)) saving.set(key, send(path, options).finally(() => saving.delete(key)));
+  return saving.get(key);
+}
+
+async function send(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only. Subscribe to make changes.'), { status: 403 });
   let generation = sessionGeneration;
