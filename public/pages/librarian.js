@@ -1,6 +1,6 @@
 import { backupLabels } from './backups.js';
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint } from '../app.js';
+import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint, stillWanted } from '../app.js';
 import { expectedGame, changeToast, correction, editPlayHours, playLabels, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
@@ -64,8 +64,9 @@ export function review(items) {
 }
 
 export async function tools(id, issue, stale = () => false) {
+  const wanted = stillWanted();
   const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
-  if (stale()) return;
+  if (stale() || !wanted()) return;
   const en = g.entries.find(e => e.id === issue?.entry);
   if (issue?.launch) return navigate('/librarian/checkup/game/'+id);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
@@ -380,7 +381,9 @@ function restoreComparison(file, preview, selected) {
 }
 
 async function restorePoints(notice = '') {
+  const wanted = stillWanted();
   const list = await api('/backups');
+  if (!wanted()) return;
   if (!list.dir) return toast('Recovery requires a library saved on disk.');
   if (!list.can_download) return toast(`Sign in or open ${BRAND.name} on the server to restore a library.`);
   const files = list.files;

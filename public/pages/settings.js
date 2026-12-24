@@ -1,7 +1,7 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
@@ -1153,8 +1153,9 @@ Celeste,PC,1:30</pre>
   });
   $('#wk-preview').addEventListener('click', async () => {
     try {
+      const wanted = stillWanted();
       const w = await api('/summary/week?weeks_ago=1');
-      modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
+      if (wanted()) modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
     } catch (e) { fail(e); }
   });
   $('#wk-send').addEventListener('click', async (e) => {

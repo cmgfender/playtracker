@@ -1,4 +1,4 @@
-import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges } from '../app.js';
+import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges, stillWanted } from '../app.js';
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, REVIEW_PAGE_SIZE, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
@@ -388,7 +388,9 @@ async function findingAct(id, act, x, gid) {
     fixSheet({ onRefresh:rerender, title: 'Exclude this copy?', lead: `<b>${title}</b> · ${esc(copySource(x.why))}<br>${x.why.minutes ? 'Your total will drop by '+fmtMin(x.why.minutes)+'.' : 'Future play on this copy won’t count.'} Your history stays saved.`,
       choices: [{ id: 'stop', label: '', cta: 'Exclude copy', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true, expected_copy:x.why.copy_version } }) }] });
   } else if (act === 'add-play') {
-    playthroughSheet(await api(`/games/${gid}`));
+    const wanted = stillWanted();
+    const g = await api(`/games/${gid}`);
+    if (wanted()) playthroughSheet(g);
   }
 }
 

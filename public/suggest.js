@@ -5,7 +5,7 @@
 // pick. A game already has a status and a rating, so most of it sets those (I want to play this:
 // Backlog; I played it already: Beaten, Completed, Dropped or Playing); only "Not for me" and "Too
 // long for now" are kept by the picker itself.
-import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state } from './app.js';
+import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state, stillWanted } from './app.js';
 import { logSessionModal, addPlaySheet } from './pages.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
@@ -235,7 +235,9 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
 
 /** The picker in a dialog: from the command palette, the P key, or anywhere Home's card is hidden. */
 export async function suggestModal() {
+  const wanted = stillWanted();
   const lt = await api('/stats/lifetime').catch(() => null);
+  if (!wanted()) return;
   modal({
     title: 'What should I play?',
     wide: true,
@@ -353,8 +355,10 @@ function cameOf(o) {
 
 /** Games snoozed or never suggested, each with a way back. */
 async function manageModal(onChange) {
+  const wanted = stillWanted();
   let list;
   try { list = await api('/suggest/feedback'); } catch (e) { return fail(e); }
+  if (!wanted()) return;
   const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : f.action === 'less' ? 'Not for you' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
   modal({
     title: 'Set aside',

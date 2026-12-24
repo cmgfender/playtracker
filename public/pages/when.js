@@ -2,7 +2,7 @@
 // the library, first and last played, the first and last achievement, the first tracked session -
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
-import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender, stillWanted } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
@@ -356,7 +356,9 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
 // ---------------------------------------------------------------------
 /** `title`: filled in for you (an original you played, from its remake's page); `note`: a line above it. */
 export async function addGameModal({ title: preset = '', note = '' } = {}) {
+  const wanted = stillWanted();
   const ig = await api('/igdb/status').catch(() => null);
+  if (!wanted()) return;
   const igdbOn = !!(ig?.configured && ig?.enabled !== false);
   const thisYear = new Date().getFullYear();
   let picked = null; // the IGDB game chosen
