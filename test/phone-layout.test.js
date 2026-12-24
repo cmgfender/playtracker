@@ -54,6 +54,7 @@ test('a rejected password followed by success leaves no error on the library', a
     pollTimer: null, setTitle() {}, BRAND: { name: 'Vestigo' }, brand: () => '', tagline: () => '', linkLabels() {}, holdPage() {},
     api: async () => { if (!attempts++) throw Error('Wrong password'); },
     fail: (e) => globalErrors.push(e.message), boot: async () => { opened = true; },
+    sheets: [],
   };
   const draw = new Function(...Object.keys(deps), render + '\nreturn render;')(...Object.values(deps));
   draw();
