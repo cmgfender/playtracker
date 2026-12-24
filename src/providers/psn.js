@@ -306,6 +306,7 @@ export const psn = {
             if (ctx.stopped?.() && x.partial) break batches;
             items.push(...x.items);
             if (x.partial) u.partial = true;
+            if (x.groups) u.groups = { ...u.groups, ...x.groups };
           }
         }
         // read: the trophies, or none at all (no set, or every set refused)
@@ -340,13 +341,43 @@ export const psn = {
         else partial = true;
       }
     }
-    return { items: parsePsnTrophies(earned, list, comm, order), partial };
+    const items = parsePsnTrophies(earned, list, comm, order);
+    return { items, partial, groups: await this.groupNames(e, comm, svc, items, ctx, { headers, gap, budget }) };
+  },
+
+  /**
+   * What a set's add-on groups are called ({ "<set>:<group id>": name }), asked once per set that
+   * has add-ons with a trophy unlocked whose names are not stored with the copy yet (meta.trophy_groups). undefined:
+   * nothing to ask, or not now. The names are a nicety: a refusal is not asked again for a day and
+   * never fails the read.
+   */
+  async groupNames(e, comm, svc, items, ctx, { headers, gap, budget }) {
+    // (only add-ons with something unlocked are shown, so only those are worth a request)
+    const ids = [...new Set(items.filter((i) => i.unlocked).map((i) => i.group).filter((g) => g && g !== 'default'))];
+    if (!ids.length) return undefined;
+    let known = {};
+    try { known = JSON.parse(e.meta || '{}').trophy_groups || {}; } catch { /* none stored */ }
+    if (ids.every((g) => known[`${comm}:${g}`]) || ctx.cache?.get(`psn:nogroups:${comm}`)) return undefined;
+    if (budget.calls >= budget.max || ctx.stopped?.()) return undefined;
+    await gap();
+    if (ctx.stopped?.()) return undefined;
+    budget.calls++;
+    const groups = {};
+    try {
+      const r = await ctx.http(`${M}/trophy/v1/npCommunicationIds/${encodeURIComponent(comm)}/trophyGroups?npServiceName=${svc}`, { headers }, { retries: 1 });
+      for (const g of Array.isArray(r?.trophyGroups) ? r.trophyGroups : []) {
+        const id = text(g?.trophyGroupId, 20); const name = text(g?.trophyGroupName, 200)?.trim();
+        if (id && id !== 'default' && name) groups[`${comm}:${id}`] = name;
+      }
+    } catch { /* asked again tomorrow */ }
+    if (!ids.every((g) => groups[`${comm}:${g}`])) ctx.cache?.set(`psn:nogroups:${comm}`, true, DAY);
+    return Object.keys(groups).length ? groups : undefined;
   },
 
   /** Read titles' trophies again (played since, or never read): the requests of enrichment, sets mapped recently reused. */
   async achievements(account, entries, ctx, { maxCalls = 120 } = {}) {
     const { updates, state } = await this.enrich(account, entries, ctx, { maxCalls, knownSets: true });
-    return { updates: updates.map(({ entryId, achievements, done, partial }) => ({ entryId, achievements, done, partial })), state };
+    return { updates: updates.map(({ entryId, achievements, done, partial, groups }) => ({ entryId, achievements, done, partial, ...(groups ? { groups } : {}) })), state };
   },
 
   async presence(account, ctx) {

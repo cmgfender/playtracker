@@ -127,7 +127,25 @@ function achGroups(items) {
 const ACH_SHOWN = 8; // unlocks in the timeline before "Show all"
 /** The first `n` unlocks of the groups (a group may be cut short). */
 const firstUnlocks = (groups, n) => { const out = []; for (const gr of groups) { if (n <= 0) break; out.push({ ...gr, total: gr.items.length, items: gr.items.slice(0, n) }); n -= gr.items.length; } return out; };
-/** The achievements card: progress (count, %, gamerscore or trophy grades, completion date), the unlock timeline, the locked ones folded away. */
+/** "Mar 11 – Mar 14, 2026", "Dec 30, 2025 – Jan 2, 2026", or one day, as HTML: each date stays whole where the line wraps. */
+function daySpan(a, b) {
+  const full = { year: 'numeric', month: 'short', day: 'numeric' };
+  const whole = (t) => `<span class="whole">${esc(t)}</span>`;
+  if (dayKey(a) === dayKey(b)) return whole(fmtDate(a, full));
+  const [x, y] = [new Date(a), new Date(b)];
+  if (x.getFullYear() !== y.getFullYear()) return `${whole(fmtDate(a, full))} – ${whole(fmtDate(b, full))}`;
+  return `${whole(fmtDate(a, { month: 'short', day: 'numeric' }))} – ${whole(fmtDate(b, full))}`;
+}
+/** One add-on of the game: its name, how much of it is unlocked and when, and about how long it took (an estimate, said as one). */
+function expansionRow(x, alone) {
+  const a = x.achievements;
+  const when = x.first_unlock_at ? daySpan(x.first_unlock_at, x.last_unlock_at) : '';
+  const took = x.minutes > 0 ? `<span class="small" data-exp-min>about ${fmtMin(x.minutes)}</span>${x.basis === 'tracked' ? '' : '<span class="tiny muted">partly before tracking</span>'}` : '';
+  return `<div class="item ach-exp-row"><div class="grow"><div class="ttl ellipsis">${esc(x.name || (alone ? 'Add-on' : `Add-on ${x.number}`))}</div>
+    <div class="sub">${a.unlocked} of ${a.total}${when ? ` · ${when}` : ''}</div></div>
+    ${took ? `<div class="ach-meta">${took}</div>` : ''}</div>`;
+}
+/** The achievements card: progress (count, %, gamerscore or trophy grades, completion date), what each add-on took, the unlock timeline, the locked ones folded away. */
 function achBlock(ach) {
   const sm = ach.summary;
   const groups = achGroups(ach.items);
@@ -135,6 +153,7 @@ function achBlock(ach) {
   const plat = sm.grades?.platinum;
   const grades = sm.grades ? ['platinum', 'gold', 'silver', 'bronze'].filter((k) => sm.grades[k] || k !== 'platinum').map((k) => `<span class="grade g-${k}" title="${k}">${sm.grades[k]}<span class="vh"> ${k}</span></span>`).join('') : '';
   const per = ach.entries.filter((e) => e.achievements?.total);
+  const addons = ach.expansions || [];
   return `<div class="card ach-card" id="g-ach"><div class="card-h"><h2>Achievements</h2>${sm.completed ? `<span class="badge good">${icon('check')}${plat ? 'Platinum' : '100%'}</span>` : ''}</div>
     <div class="ach-prog">
       <div class="ap-num"><b>${sm.unlocked.toLocaleString()}</b><span class="muted">of ${sm.total.toLocaleString()}</span></div>
@@ -143,6 +162,8 @@ function achBlock(ach) {
     </div>
     ${sm.completed_at ? `<p class="small ach-done">${icon('trophy', 'ic-16')}${plat ? 'Platinum' : 'Completed'} on ${fmtDate(sm.completed_at, { year: 'numeric', month: 'long', day: 'numeric' })}</p>` : ''}
     ${per.length > 1 ? `<div class="ach-entries">${per.map((e) => `<span class="small">${platDot(e.platform)}${esc(e.account_name || e.platform)} · ${e.achievements.unlocked}/${e.achievements.total}${e.excluded ? ' <span class="muted">(excluded)</span>' : ''}</span>`).join('')}</div>` : ''}
+    ${addons.length ? `<h3 class="ach-h">Add-ons</h3><div class="list" id="g-ach-exp">${addons.map((x) => expansionRow(x, addons.length === 1)).join('')}</div>
+      ${addons.some((x) => x.minutes > 0) ? '<p class="tiny muted ach-exp-note">The hours are an estimate, from when its trophies unlocked.</p>' : ''}` : ''}
     ${groups.length ? `<h3 class="ach-h">Unlock timeline</h3><div class="ach-tl" id="g-ach-tl">${firstUnlocks(groups, ACH_SHOWN).map(achGroup).join('')}</div>
       ${sm.unlocked > ACH_SHOWN ? `<button class="btn sm" data-ach-more>Show all ${plural(sm.unlocked, 'unlock')}</button>` : ''}` : '<p class="small muted">Nothing unlocked yet.</p>'}
     ${locked.length ? `<details class="ach-locked"><summary><span>${plural(locked.length, 'locked achievement')}</span>${locked.some((x) => x.hidden) ? `<span class="tiny muted">${locked.filter((x) => x.hidden).length} hidden</span>` : ''}</summary><div class="list" data-locked></div></details>` : ''}
