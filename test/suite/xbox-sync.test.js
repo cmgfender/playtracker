@@ -158,7 +158,8 @@ describe('title history import', () => {
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       const spent = x.callsSince(before);
-      assert.deepEqual(spent.map((c) => c.ep).filter((e) => e !== 'screenshots' && e !== 'gameclips' && e !== 'achievements'), ['titleHistory'], 'one request: the title list');
+      assert.deepEqual(spent.map((c) => c.ep).filter((e) => e !== 'screenshots' && e !== 'gameclips' && e !== 'achievements' && e !== 'activity'), ['titleHistory'], 'one request: the title list');
+      assert.equal(x.count('activity'), 1, 'the activity history is asked for once');
       assert.deepEqual(h.entries(acc.id).map((e) => e.playtime_min), totals);
       assert.equal(r.body.sessions_created, 0);
       assert.equal(h.playSessions(acc.id).length, 0);

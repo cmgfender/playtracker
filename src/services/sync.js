@@ -25,6 +25,7 @@ import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PL
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 import { placeExact } from './sync/exact.js';
+import { placeDated } from './sync/dated.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -979,7 +980,7 @@ export class SyncService {
       let info = null;
       let complete = !pushedItems;
       let capped = false;
-      let steamEchoes = []; let retired = 0;
+      let steamEchoes = []; let retired = 0; let dated = null;
       if (!items) {
         if (account.platform === 'xbox' && !account.state?.guesses_checked) askGuessedAgain(db, account);
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
@@ -990,6 +991,7 @@ export class SyncService {
         if (res.complete === false) complete = false;
         capped = !!res.capped;
         steamEchoes = res.steamEchoes || [];
+        dated = res.dated || null;
         if (res.warning) warnings.push(res.warning);
         if (!items) throw new Error('This account receives data through the API (POST /api/v1/accounts/:id/report)');
       }
@@ -1043,6 +1045,10 @@ export class SyncService {
         }
         // with the state fetched in this sync (e.g. the account creation date that bounds history)
         const s = applyItems(db, { ...account, state: { ...account.state, ...(state || {}) } }, items, { settings: this.settings.all(), now, syncId, initial, source: 'sync', complete });
+        if (dated?.length) {
+          const placed = placeDated(db, account, dated, { settings: this.settings.all(), now, syncId });
+          if (placed.count) info = { ...(info || {}), history_dated_minutes: placed.minutes };
+        }
         // learned last-played semantics (from presence) accumulate per account
         if (s.calibration.start || s.calibration.end) {
           const prevCal = state?.calibration?.last_played || account.state?.calibration?.last_played || { start: 0, end: 0 };

@@ -69,6 +69,7 @@ export function publicAccount(a, sync) {
     hourly_limit: p?.hourlyLimit ? p.hourlyLimit(a) : null,
     // outlines of platform responses that had no playtime (diagnostics)
     missing_minutes_samples: a.state?.missing_minutes_samples || undefined,
+    activity_history: a.state?.activity ? (({ token, ...x }) => ({ ...x, more: !!token }))(a.state.activity) : undefined,
     history_model: p ? modelFor(p, a).describe() : null,
     profile: a.state?.persona ? { name: a.state.persona, avatar: a.state.avatar, account_created_at: a.state.account_created_at || null } : null,
     // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in

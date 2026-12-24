@@ -80,6 +80,7 @@ function endpointOf(p) {
   if (p.startsWith('/api/v2/achievements/player/')) return 'achievements';
   if (p === '/api/v2/dvr/screenshots') return 'screenshots';
   if (p === '/api/v2/dvr/gameclips') return 'gameclips';
+  if (p === '/api/v2/activity/history') return 'activity';
   return 'unknown';
 }
 

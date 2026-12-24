@@ -632,14 +632,16 @@ export function relearnStyle(db, { settings = null, log = null, now = Date.now()
 /** Evidence object for an entry row (+ account context). */
 export function evidenceFor(entry, account, trackingStart) {
   const h = typeof entry.hist === 'string' ? JSON.parse(entry.hist || '{}') : (entry.hist || {});
+  // the platform dated everything from this day on (sync/dated.js): what is left is from before it
+  const before = h.dated_from ?? Infinity;
   return {
     minutes: entry.baseline_min,
-    trackingStart: h.tracking_start || trackingStart || entry.first_seen_at,
-    lastPlayedAt: h.last_played_at ?? null,
+    trackingStart: Math.min(h.tracking_start || trackingStart || entry.first_seen_at, before),
+    lastPlayedAt: h.last_played_at ? Math.min(h.last_played_at, before) : null,
     firstPlayedAt: h.first_played_at ?? null,
     playCount: h.play_count ?? null,
     anchors: h.anchors || [],
-    recent: h.recent_min ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
+    recent: h.recent_min && !h.dated_seen ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
     dateAdded: h.date_added ?? null,
     releaseAt: h.release_at ?? null,
     accountCreatedAt: account?.state?.account_created_at ?? h.account_created_at ?? null,

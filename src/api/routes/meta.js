@@ -11,12 +11,12 @@ export function register(r, app, ctx) {
 
   // ---------- meta ----------
   r.get('/api/v1/health', () => ({ ok: true, app: BRAND.id, runtime, version, revision, time: Date.now(), tz: zoneName() }), { summary: 'Health check', public: true });
-  r.get('/api/v1/platforms', () => providerInfo(offered), { summary: 'Supported platforms and their credential fields' });
+  r.get('/api/v1/platforms', () => providerInfo(offered, { onDevice: runtime === 'ios' }), { summary: 'Supported platforms and their credential fields' });
   r.get('/api/v1/platforms/:id/sign-in', (c) => {
     const p = providers[c.params.id];
     if (!p?.signInUrl) throw new HttpError(404, 'This platform has no sign-in link');
-    return p.signInUrl(Date.now(), signIns);
-  }, { summary: 'A sign-in link for a platform account (Nintendo): open it, sign in, and paste the link it ends on into the account\'s sign-in field', returns: '{ url, expires_at }' });
+    return p.signInUrl(Date.now(), signIns, c.query.for);
+  }, { summary: 'A sign-in link for a platform account (Nintendo): open it, sign in, and paste the link it ends on into the account\'s sign-in field', query: { for: 'parental: the second Nintendo sign-in, for older days (Parental Controls app)' }, returns: '{ url, expires_at }' });
 
   // ---------- auth ----------
   // password_env (the variable that sets the password) is configuration detail: signed-in callers only

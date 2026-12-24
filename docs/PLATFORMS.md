@@ -102,6 +102,11 @@ Microsoft has no public consumer API, so Vestigo uses [OpenXBL](https://xbl.io).
 - A title played since its achievements were read is read again after the sync (1 request per page, at most 5 titles per run), also only above that 30% reserve.
 - Titles read before achievements were kept are back-filled once: at most a quarter of the hourly limit per clock hour, never into the reserve, so presence and syncs always have room.
 
+**Session history (server only, tried once):** OpenXBL has an activity history (`activity/history`), and an old example of it shows sessions with a start, an end and a length. Whether Xbox still fills it isn't documented.
+- After the library is imported, Vestigo reads it: 1 request a page, at most 8 a sync, only while more than half the hour's budget is left.
+- If it holds sessions, they take the place of estimated history at their real times. Totals don't change.
+- If it's empty or refused, it isn't asked for again. After a failure it is tried again a day later. The account's diagnostics say which (`activity_history`).
+
 **Large first import:**
 - Titles that don't fit in the hour's budget are **deferred** to the next sync.
 - Their time is filed as history, not as new play.
@@ -124,6 +129,14 @@ Nintendo has no public API. Vestigo reads the play history the Nintendo Store ap
 Vestigo exchanges the link for a session token, which lasts about two years. The code verifier behind the link never leaves the server. If you already have a session token for the Nintendo Store app (My Nintendo) from another tool, you can paste it instead; one for the Nintendo Switch Online app does not work here.
 
 **Calls per sync:** 3 requests. One renews the access token, one reads the play history (`app-api.znej.nintendo.com`, `play_histories`), and one reads your nickname. The play history service moved in 2025: the addresses older tools use answer a maintenance page (590) or nothing.
+
+**Older days (optional, server only):** the play history service gives the last 7 days. If your console is linked to Nintendo's free **Parental Controls** app, that app's service has more: minutes per game per day for about a month, and a report for each month it lists.
+- It needs a second sign-in, under **Get the days you played before the last week** in the account form. It asks to read the console list and the two reports, and nothing that changes a limit or a setting.
+- The days replace estimated dates of play from before tracking. Your totals don't change: it is the same play.
+- What is left of a game's history is then estimated before the first day Nintendo has, unless the game's own dates say otherwise. Dates you set yourself are kept.
+- It is read once, in 3 requests plus 1 for each monthly report (for one console). If it fails, the normal sync carries on and it is tried again a day later.
+- If several people play on the console, only yours count: by the name you type, else the only player there, else the one with your Nintendo nickname.
+- Whether the app has days from before the console was linked to it is not known.
 
 **What it gives:**
 - Total minutes, first played and last played for every Switch and Switch 2 title you've played. A title played on both consoles is one game, its minutes added. Titles come in English.

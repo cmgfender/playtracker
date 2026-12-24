@@ -2,6 +2,7 @@ import { minutesValue } from '../util.js';
 import { noAnswer, ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { readActivity } from './xbox-activity.js';
 
 const API = 'https://xbl.io/api/v2';
 // Xbox Home / dashboard / app shells; 704208617 is the Xbox app on Windows (reported as "Online")
@@ -992,6 +993,18 @@ export const xbox = {
     state.beyond_cap_tokens = beyondTokens;
     delete state.beyond_cap_token;
     const deferred = state.deferred_titles.length;
+    // Sessions Xbox may have kept from before tracking: once the library itself is read, on the
+    // server, from what the hour has over the enrichment's reserve
+    let dated = null;
+    if (!phone && !deferred && account.last_sync_at) {
+      // (half the hour stays free: achievements and live checks come before old history)
+      const keep = Math.ceil(this.hourlyLimit(account) * 0.5);
+      const got = await readActivity({ base: API, state: account.state, xuid: xuidNow, unwrap,
+        tokenOf: (r) => pagingOf(r).token ?? (typeof unwrap(r)?.continuationToken === 'string' && unwrap(r).continuationToken ? unwrap(r).continuationToken : null),
+        left: () => (ctx.stopped?.() ? 0 : (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) - keep),
+        ask: (url) => ctx.http(url, { headers }, { retries: 0, bodyStatus: envelopeCode }) });
+      if (got) { state.activity = got.activity; dated = got.dated; }
+    }
     const retrying = deferredIds.some((id) => statFailures[id]);
     const wait = retrying
       ? `Xbox could not confirm playtime. ${deferred} ${deferred === 1 ? 'title' : 'titles'} deferred until the next sync.`
@@ -1011,7 +1024,7 @@ export const xbox = {
       } catch { /* it is asked again at the next sync */ }
     }
     const complete = deferred === 0 && !capped && [...unconfirmed].every(id => onPage.has(id));
-    return { items, state, warning, complete, capped, steamEchoes: echoes, info: { titles: pageSize, ...(unresolved ? { unresolved } : {}), missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
+    return { items, state, warning, complete, capped, steamEchoes: echoes, ...(dated?.length ? { dated } : {}), info: { titles: pageSize, ...(unresolved ? { unresolved } : {}), missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {
