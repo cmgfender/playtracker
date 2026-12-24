@@ -7,8 +7,8 @@ export default {
     ['Ridge Racer 3D', '3DS, Vita and Unbounded', "Ridge Racer 3D, the Vita game and Bugbear's Unbounded"],
   ],
   guide: {
-    about: "Namco's arcade racing, all long drifts and electronic music. It came with the first PlayStation in 1994.",
-    start: 'Any of them: there is no story to follow.',
+    about: "Namco's arcade racing, all long drifts. It was there when the first PlayStation launched in 1994.",
+    start: 'Any of them.',
   },
   entries: [
     [1993, 'Ridge Racer'],

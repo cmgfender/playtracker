@@ -7,8 +7,8 @@ export default {
     ['Serious Sam 4', 'Serious Sam 4', 'Serious Sam 4, Siberian Mayhem and the Shatterverse roguelite'],
   ],
   guide: {
-    about: "Croteam's shooters: wide open spaces and enemies by the hundred, all running at you.",
-    start: 'The First Encounter, best as the HD version. The rest can be played in any order.',
+    about: "Croteam's shooters: wide open spaces and enemies by the hundred.",
+    start: 'The First Encounter, also out as an HD version.',
   },
   entries: [
     [2001, 'Serious Sam: The First Encounter', 'main', { aka: ['Serious Sam Classic: The First Encounter'] }],

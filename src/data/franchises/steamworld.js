@@ -3,8 +3,8 @@ export default {
   id: 'steamworld', name: 'SteamWorld', aliases: ['SteamWorld'],
   prefix: ['steamworld'],
   guide: {
-    about: 'Steam-driven robots in a different kind of game each time: digging, bouncing bullets off walls, cards, city-building.',
-    start: 'Dig 2 and Heist are the favourites; the stories barely touch each other.',
+    about: 'Steam-driven robots in many kinds of game: platformers in Dig, turn-based fights in Heist, cards in Quest and building in Build.',
+    start: 'Dig or Heist.',
   },
   look: ['#5a3518', '#58c4b8'],
   map: {

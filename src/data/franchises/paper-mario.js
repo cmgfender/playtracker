@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: 'Mario as a paper cut-out. The first games are role-playing games with turn-based battles, and later ones are adventures built on stickers, paint and origami.',
-    start: 'Paper Mario: The Thousand-Year Door. Each story stands alone.',
+    start: 'Paper Mario: The Thousand-Year Door, the second game.',
   },
   look: ['#a3281c', '#e8c04a'],
   entries: [

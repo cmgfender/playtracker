@@ -3,8 +3,8 @@ export default {
   id: 'risk-of-rain', name: 'Risk of Rain', aliases: ['Risk of Rain'],
   prefix: ['risk of rain'],
   guide: {
-    about: 'Runs across a hostile planet that gets harder every minute you stay. The first is flat, the second is in 3D.',
-    start: 'Risk of Rain 2 is the usual start; Returns is the first game made anew.',
+    about: 'Runs that get harder every minute you stay. The first is flat, the second is in 3D.',
+    start: 'Risk of Rain 2, or the first for 2D.',
   },
   look: ['#3b2f5e', '#8fd3e8'],
   entries: [

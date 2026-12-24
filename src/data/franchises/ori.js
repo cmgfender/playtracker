@@ -2,7 +2,7 @@
 export default {
   id: 'ori', name: 'Ori', aliases: ['Ori'], prefix: ['ori and the blind forest', 'ori and the will of the wisps'],
   guide: {
-    about: "Moon Studios' hand-painted platform games about a small spirit of light in a dying forest.",
+    about: "Moon Studios' platform games about Ori, a white guardian spirit.",
     start: 'Ori and the Blind Forest, then Will of the Wisps, which follows on.',
   },
   look: ['#1c3f73', '#7fc4d9'],

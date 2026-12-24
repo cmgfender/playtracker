@@ -3,8 +3,8 @@ export default {
   id: 'planet-coaster', name: 'Planet Coaster and Planet Zoo', aliases: ['Planet Coaster', 'Planet Zoo'],
   prefix: ['planet coaster', 'planet zoo'],
   guide: {
-    about: "Frontier's building games, made by people who worked on RollerCoaster Tycoon 3: parks and coasters piece by piece, and zoos in the same way.",
-    start: 'Nothing carries over: choose parks or animals.',
+    about: "Frontier's building games, from the studio that made RollerCoaster Tycoon 3: theme parks with coasters of your own design, and zoos in Planet Zoo.",
+    start: 'Choose parks or animals.',
   },
   look: ['#1f4f6e', '#ff8f5a'],
   entries: [

@@ -3,7 +3,7 @@ export default {
   id: 'splatoon', name: 'Splatoon', aliases: ['Splatoon'], prefix: ['splatoon'],
   guide: {
     about: "Nintendo's team shooter with ink: the side that paints the most ground wins, and you swim through your own colour.",
-    start: 'The newest one for playing online. The stories for one player stand well enough alone.',
+    start: 'Splatoon 3 for playing online. Every main game has a story for one player as well.',
   },
   look: ['#6a1f9a', '#d9e021'],
   entries: [

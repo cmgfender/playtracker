@@ -6,7 +6,7 @@ export default {
     ['S.T.A.L.K.E.R. 2: Heart of Chornobyl', 'Heart of Chornobyl', 'The Unreal Engine 5 sequel'],
   ],
   guide: {
-    about: "GSC Game World's shooters in the Zone around Chornobyl, full of anomalies, mutants and other people as scared as you.",
+    about: "GSC Game World's shooters in the Zone around Chornobyl, full of anomalies, artifacts and mutants.",
     start: 'Shadow of Chornobyl or Heart of Chornobyl. Clear Sky is set before the first.',
   },
   look: ['#4f5a2a', '#c08a2e'],

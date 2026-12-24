@@ -15,7 +15,7 @@ export default {
     ['Shin Megami Tensei V', 'Shin Megami Tensei V and after', 'V and Vengeance, Soul Hackers 2 and Raidou remastered'],
   ],
   guide: {
-    about: "Atlus's role-playing games about talking demons into joining you, in a Tokyo at the end of the world. Persona began as a spin-off.",
+    about: "Atlus's role-playing games about talking demons into joining you, often in Tokyo and often after the end of the world. Persona began as a spin-off.",
     start: 'Shin Megami Tensei V: Vengeance or III Nocturne. Most of the numbered games stand alone.',
   },
   look: ['#5a1424', '#c4a24a'],

@@ -3,7 +3,7 @@ export default {
   id: 'sly-cooper', name: 'Sly Cooper', aliases: ['Sly Cooper'], prefix: ['sly cooper', 'sly 2', 'sly 3', 'sly raccoon'],
   guide: {
     about: "Sucker Punch's games about a thieving raccoon and his gang. Sanzaru made the fourth.",
-    start: 'Thievius Raccoonus, then 2, 3 and Thieves in Time: one story.',
+    start: 'Thievius Raccoonus, then 2, 3 and Thieves in Time.',
   },
   look: ['#1c3f7a', '#e0b03a'],
   entries: [

@@ -6,8 +6,8 @@ export default {
     ['Sniper Elite III', 'Open levels', 'Larger, more open maps from Sniper Elite III on, and VR spin-offs'],
   ],
   guide: {
-    about: "Rebellion's Second World War games about sniper Karl Fairburne, known for long shots and an X-ray view of where they land.",
-    start: 'Sniper Elite 4 or 5. Each mission stands alone.',
+    about: "Rebellion's Second World War games about sniper Karl Fairburne, known since V2 for an X-ray view of where the shots land.",
+    start: 'Sniper Elite 4 or 5.',
   },
   entries: [
     [2005, 'Sniper Elite'],

@@ -3,8 +3,8 @@ export default {
   id: 'outlast', name: 'Outlast', aliases: ['Outlast'],
   prefix: ['outlast'],
   guide: {
-    about: "Red Barrels' horror games in which you cannot fight: hide, run, and see in the dark through a camera or goggles that eat batteries.",
-    start: 'Each story stands on its own; the first is the usual start. The Trials is for up to four players and is set before the others.',
+    about: "Red Barrels' horror games in which fighting is no way out: hide, run, and see in the dark for as long as the batteries last.",
+    start: 'Start with the first. The Trials is for up to four players and is set before the others.',
   },
   look: ['#1f3d2b', '#9fe07a'],
   entries: [

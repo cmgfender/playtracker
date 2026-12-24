@@ -2,7 +2,7 @@
 export default {
   id: 'pillars-of-eternity', name: 'Pillars of Eternity', aliases: ['Pillars of Eternity'], prefix: ['pillars of eternity'],
   guide: {
-    about: "Obsidian's role-playing games in the manner of Baldur's Gate, set in Eora, the same world as Avowed.",
+    about: "Obsidian's role-playing games set in Eora, the same world as Avowed.",
     start: 'Pillars of Eternity, then Deadfire, which follows the same hero.',
   },
   entries: [

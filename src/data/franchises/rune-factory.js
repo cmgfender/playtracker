@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: 'Farming with monsters and swords, begun as a spin-off of Harvest Moon, now called Story of Seasons.',
-    start: 'Rune Factory 4 Special or Guardians of Azuma. Each stands alone.',
+    start: 'Rune Factory 4 Special or Guardians of Azuma.',
   },
   look: ['#2f6a4a', '#e8a04a'],
   entries: [

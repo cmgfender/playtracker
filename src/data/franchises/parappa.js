@@ -3,8 +3,8 @@ export default {
   id: 'parappa', name: 'PaRappa the Rapper', aliases: ['PaRappa the Rapper', 'PaRappa'],
   prefix: ['parappa the rapper', 'um jammer lammy'],
   guide: {
-    about: 'A paper-thin dog raps his way through life, repeating after his teachers. One of the first rhythm games.',
-    start: 'The first one, remastered in 2017, is where to start.',
+    about: 'A paper-thin dog raps his way through life, answering his teachers line by line. The first is often called the first true rhythm game.',
+    start: 'The first one, remastered in 2017.',
   },
   look: ['#8a4a12', '#f7d24a'],
   entries: [

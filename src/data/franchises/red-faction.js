@@ -4,7 +4,7 @@ export default {
   prefix: ['red faction'],
   guide: {
     about: "Volition's shooters about an uprising of miners on Mars, known for walls and buildings you can knock down.",
-    start: 'Guerrilla, the open-world one, stands on its own and is the one most people know.',
+    start: 'The first, or Guerrilla, the open-world one.',
   },
   look: ['#7a2d14', '#f0b04c'],
   entries: [

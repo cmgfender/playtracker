@@ -3,8 +3,8 @@ export default {
   id: 'space-marine', name: 'Warhammer 40,000: Space Marine', aliases: ['Warhammer 40,000: Space Marine', 'Space Marine'],
   prefix: ['warhammer 40,000: space marine', 'warhammer 40k: space marine'],
   guide: {
-    about: 'Captain Titus of the Ultramarines, with a chainsword and very little cover, first against Orks and then against Tyranids.',
-    start: 'Start with the first: the second is set long afterwards and is about what it did to him.',
+    about: 'Captain Titus of the Ultramarines, first against Orks and then against Tyranids.',
+    start: 'Start with the first: Titus returns in the second.',
   },
   look: ['#123a7a', '#d9b24a'],
   entries: [

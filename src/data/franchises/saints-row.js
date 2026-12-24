@@ -7,8 +7,8 @@ export default {
     ['Saints Row (2022)', 'Reboot', 'A new crew of Saints in Santo Ileso'],
   ],
   guide: {
-    about: "Volition's open-world gang games, which got sillier each time: from street crime to superpowers and an alien invasion.",
-    start: 'Saints Row: The Third, or 2 for the older style. The 2022 game starts over with new people.',
+    about: "Volition's open-world gang games, which got sillier with time: from turf wars to superpowers and an alien empire.",
+    start: 'Saints Row: The Third, or 2 for the older style. The 2022 game starts over.',
   },
   look: ['#5b2a86', '#c9a227'],
   map: {
