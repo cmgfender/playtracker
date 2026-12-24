@@ -35,10 +35,11 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
+    'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
     "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
     'const watchSync = () => {}, refreshYear = () => {}, refreshTimer = () => {}, paintTimer = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
-    apiSource, bootSource, 'return {api, boot, state};',
+    apiSource, bootSource, 'return {api, boot, state, puts};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
   return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
@@ -55,6 +56,21 @@ test('startup without an auth answer does not assume sign-in or start library re
     assert.ok(c.calls.every(p => p === '/auth/status'));
     assert.match(c.main.innerHTML, /Try again/);
   }
+});
+
+test('a page loaded again is put back where it was once it is drawn, and never behind a sign-in form', async () => {
+  const list = { from: 480 };
+  const left = () => ({ state: { y: 900, list }, replaceState() {} });
+  const c = client({ send: ok, history: left() });
+  await c.boot();
+  assert.deepEqual(c.puts, [[900, list]]);
+  const top = client({ send: ok });
+  await top.boot();
+  assert.deepEqual(top.puts, [], 'a first visit starts at the top');
+  const out = client({ send: p => p === '/auth/status' ? { body: { auth_enabled: true, authenticated: false } } : { status: 401 }, history: left() });
+  await out.boot();
+  assert.equal(out.main.innerHTML, 'login');
+  assert.deepEqual(out.puts, []);
 });
 
 test('a saved library still opens when the phone takes three seconds to open its store', async () => {
