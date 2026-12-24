@@ -134,7 +134,9 @@ describe('what should I play? knows a game is not a film', () => {
     const db = h.db;
     const score = (game, title, rating, votes) => db.prepare("INSERT OR REPLACE INTO game_meta(game_id, igdb_id, matched_by, name, rating, rating_count, fetched_at) VALUES (?, ?, 'title', ?, ?, ?, 1)").run(game.id, 9000 + game.id, title, rating, votes);
     const tags = { genre: ['Role-playing (RPG)', 'Indie'], theme: ['Mystery'] };
-    const made = [add('Loved One', { status: 'beaten', rating: 9, minutes: 900, last: local(2022, 1, 1), tags }), add('Near Miss', { tags }), add('Plain One', { tags: { genre: ['Racing'] } }), add('Praised One'), add('Panned One'), add('Barely Rated')];
+    const made = [add('Loved One', { status: 'beaten', rating: 9, minutes: 900, last: local(2022, 1, 1), tags }), add('Near Miss', { tags }), add('Plain One', { tags: { genre: ['Racing'] } }), add('Praised One'), add('Panned One'), add('Barely Rated'),
+      add('Hundred Hours', { status: 'completed', minutes: 6000, last: local(2022, 1, 1), tags: { genre: ['Simulator', 'Sandbox'] } }), add('Another Farm', { tags: { genre: ['Simulator', 'Sandbox'] } }),
+      add('Low Rated', { status: 'completed', rating: 3, minutes: 6000, last: local(2022, 1, 1), tags: { genre: ['Racing', 'Sport'] } }), add('Another Race', { tags: { genre: ['Racing', 'Sport'] } })];
     const [, , , praised, panned, barely] = made;
     score(praised, 'Praised One', 93, 800); score(panned, 'Panned One', 50, 800); score(barely, 'Barely Rated', 100, 1);
     const all = () => pick({ mode: 'new', count: '10', exclude: Object.values(g).map((x) => x.id).join() });
@@ -144,7 +146,9 @@ describe('what should I play? knows a game is not a film', () => {
       assert.deepEqual([titles(r)[0], titles(r)[1], titles(r).at(-1)], ['Near Miss', 'Praised One', 'Panned One']);
       assert.ok(of(r, 'Near Miss').reasons.some((x) => x.id === 'like_liked' && x.text === 'Much like Loved One, which you rated 4.5 of 5'));
       assert.ok(of(r, 'Praised One').reasons.some((x) => x.text === 'IGDB’s players rate it 93 of 100'));
-      for (const t of ['Plain One', 'Panned One', 'Barely Rated']) assert.ok(!of(r, t).reasons.some((x) => ['like_liked', 'igdb_score'].includes(x.id)), t);
+      assert.ok(of(r, 'Another Farm').reasons.some((x) => x.text === 'Much like Hundred Hours, which you played for 100h'), JSON.stringify(of(r, 'Another Farm').reasons));
+      // hours say nothing against your own stars
+      for (const t of ['Another Race', 'Plain One', 'Panned One', 'Barely Rated']) assert.ok(!of(r, t).reasons.some((x) => ['like_liked', 'igdb_score'].includes(x.id)), t);
       // enough ratings to test a forecast on: these clues step aside, whatever the test says
       const many = Array.from({ length: 40 }, (_, i) => add('Rated ' + i, { status: 'completed', rating: (i % 5) * 2 + 1 }));
       made.push(...many);

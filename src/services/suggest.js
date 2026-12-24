@@ -23,7 +23,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // decide, and it is said as a forecast, apart from the 0-100 score.
 //
 // Before there are enough ratings to test a forecast on, two plainer clues order the games new to you:
-// how much one is like a game you rated 4 of 5 or more or made a favorite, and how IGDB's players
+// how much one is like a game you rated 4 of 5 or more, made a favorite or played for 20 hours, and how IGDB's players
 // rate it. Both are smaller than a forecast's lift. Once there are enough ratings they step aside,
 // also when the forecast fails its check: then your ratings say such clues do not order your picks.
 //
@@ -67,6 +67,8 @@ const FORECAST_FULL = 1.5; // out of 10
 const TRIED_BAR = 1; // out of 10
 // with few ratings: the lift for being like a game you liked, and for IGDB's score
 const LIKED = 0.08;
+const PLAYED_LOT = 20 * 60; // minutes: nobody plays a game that long without liking something about it
+const PLAYED_SHARE = 0.75; // ... which says a little less than stars do
 const LIKED_MOST = 40; // games it is compared with
 const SCORE_CAP = 0.05;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
@@ -434,8 +436,8 @@ export function suggest(db, opts = {}) {
   const alike = likeness(db, fresh.map((c) => c.g.id), [...fb].filter(([, f]) => f.action === 'less').map(([id]) => id));
   const titles = new Map(rows.map((g) => [g.id, g.title]));
   const early = fresh.length > 0 && rows.filter((g) => g.rating > 0 && g.status !== 'wishlist').length < MIN_RATINGS;
-  const loved = early ? rows.filter((g) => !g.hidden && !['wishlist', 'dropped'].includes(g.status) && fb.get(g.id)?.action !== 'less' && (g.rating >= 8 || (g.favorite && g.rating == null)))
-    .sort((a, b) => (b.rating ?? 8) - (a.rating ?? 8) || a.id - b.id).slice(0, LIKED_MOST) : [];
+  const loved = early ? rows.filter((g) => !g.hidden && !['wishlist', 'dropped'].includes(g.status) && fb.get(g.id)?.action !== 'less' && (g.rating >= 8 || (g.rating == null && (g.favorite || g.minutes >= PLAYED_LOT))))
+    .sort((a, b) => (b.rating ?? (b.favorite ? 8 : 0)) - (a.rating ?? (a.favorite ? 8 : 0)) || b.minutes - a.minutes || a.id - b.id).slice(0, LIKED_MOST) : [];
   const lovedBy = new Map(loved.map((g) => [g.id, g]));
   const near = likeness(db, fresh.filter((c) => !c.x.edition && !lovedBy.has(c.g.id)).map((c) => c.g.id), [...lovedBy.keys()]);
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
@@ -450,8 +452,9 @@ export function suggest(db, opts = {}) {
     const to = near.get(c.g.id);
     if (to) {
       const l = lovedBy.get(to.id);
-      c.score = clamp01(c.score + LIKED * to.share);
-      c.x.why.near = { text: `Much like ${l.title}, ${l.rating != null ? `which you rated ${l.rating / 2} of 5` : 'one of your favorites'}`, value: l.id, id: 'like_liked', first: 2 };
+      const said = l.rating != null || l.favorite;
+      c.score = clamp01(c.score + LIKED * to.share * (said ? 1 : PLAYED_SHARE));
+      c.x.why.near = { text: `Much like ${l.title}, ${l.rating != null ? `which you rated ${l.rating / 2} of 5` : l.favorite ? 'one of your favorites' : `which you played for ${fmt(l.minutes)}`}`, value: l.id, id: 'like_liked', first: 2 };
     }
     const m = general.get(c.g.id);
     if (m) {
