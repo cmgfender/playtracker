@@ -332,7 +332,8 @@ Use JPG, PNG, WebP, AVIF, GIF, BMP, MP4, M4V, MOV or WebM. Playback depends on t
 Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
 in filenames from Xbox, PlayStation, NVIDIA and Windows. When a name carries only a time, as on Nintendo Switch, that time decides if it falls inside one tracked session or
 within five minutes of an achievement, and no other game was played within the hour. Anything less certain waits in
-**Review**, where captures that probably show the same game can be confirmed together. A modified date can
+**Review**, where captures that probably show the same game, or were taken together, can be answered at once. A capture taken between
+two others of one game, each within half an hour, takes that game too. A modified date can
 change when you copy a file, so it only suggests a game. Choose **Select** on several items
 to assign them together. **Not from a game** keeps the item in **All** and removes it from
 **Review** until you restore automatic matching. Search by title and platform together,

@@ -4032,8 +4032,10 @@ img[data-thumb]:not([src]) { visibility:hidden }
 .capture-strip :is(strong, small) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .capture-strip small { color:var(--muted) }
 .capture-guesses { display:grid; gap:10px; min-width:0 }
+.capture-find .input { flex:1 1 180px; min-width:0 }
+.capture-find select.input { flex:0 1 170px }
 .capture-guesses :is(h3, p) { margin:0 }
-.capture-guesses .btn { max-width:100%; white-space:normal; text-align:start }
+.capture-guesses .btn { max-width:100%; height:auto; white-space:normal; text-align:start }
 .capture-detail .capture-strip > span { cursor:default }
 .capture-albums { grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr)) }
 @media (min-width:900px) { .capture-albums { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)) } }

@@ -355,4 +355,56 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
       await done();
     }
   });
+
+  test('captures taken together get one answer, and what lies between them follows', async () => {
+    await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Braid', merge: false }) });
+    const d = new Date(now.getFullYear() - 4, 2, 8, 21, 5, 9);
+    const file = (min) => { const x = new Date(d.getTime() + min * 60000); return path.join(root, `${x.getFullYear()}${pad(x.getMonth() + 1)}${pad(x.getDate())}${pad(x.getHours())}${pad(x.getMinutes())}09_1.png`); };
+    const added = [0, 9, 30].map(file);
+    added.forEach((f, i) => fs.writeFileSync(f, Buffer.concat([PNG, Buffer.alloc(300 + i)])));
+    const { page, errors, done } = await open('/captures?show=review', 390, { touch: true });
+    try {
+      await page.locator('[data-sitting]').waitFor();
+      assert.match(await page.locator('[data-sitting]').innerText(), / · 9:05\sPM · 3 captures/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator('[data-sitting]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.capture-detail .capture-strip img').length === 3);
+      assert.equal(await page.locator('.capture-detail', { hasText: 'including previous matches' }).count(), 0);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.capture-detail'));
+      // the first and the last by hand: the one between needs no answer
+      for (const f of [added[0], added[2]]) await page.locator(`[data-pick][aria-label="Select ${path.basename(f)}"]`).check();
+      await page.locator('[data-batch]').click();
+      await page.locator('.capture-detail [data-search]').fill('braid');
+      await page.locator('.capture-detail [data-results] [data-game]').click();
+      await page.waitForFunction((name) => !document.querySelector(`[data-pick][aria-label="Select ${name}"]`), path.basename(added[1]));
+      await page.locator('[data-filter=games]').click();
+      assert.match(await page.locator('.capture-albums article', { hasText: 'Braid' }).innerText(), /3 captures/);
+      assert.deepEqual(errors, []);
+    } finally { added.forEach((f) => fs.rmSync(f)); await done(); }
+  });
+
+  test('a long list of games can be searched and put in order', async () => {
+    const titles = ['Abzu', 'Balatro', 'Cuphead', 'Dredge', 'Echo', 'Fez', 'Gris'];
+    for (const title of titles) await fetch(`${origin}/api/v1/games`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, merge: false }) });
+    const added = titles.flatMap((title, i) => Array.from({ length: title === 'Fez' ? 5 : 1 }, (_, k) => path.join(root, `${title} ${now.getFullYear() - 1}-01-${pad(i + 1)} 10-00-${pad(k)}.png`)));
+    added.forEach((f, i) => fs.writeFileSync(f, Buffer.concat([PNG, Buffer.alloc(400 + i)])));
+    const { page, errors, done } = await open('/captures?show=games', 390, { touch: true });
+    const names = () => page.locator('.capture-albums article strong').allInnerTexts();
+    try {
+      await page.locator('[data-order]').waitFor();
+      await page.locator('[data-order]').selectOption('most');
+      assert.equal((await names())[0], 'Fez');
+      await page.locator('[data-order]').selectOption('name');
+      assert.deepEqual((await names()).filter((x) => titles.includes(x)), titles);
+      await page.locator('[data-find]').pressSequentially('gri');
+      assert.deepEqual(await names(), ['Gris']);
+      assert.equal(await page.evaluate(() => document.activeElement.matches('[data-find]')), true, 'the box keeps its focus');
+      await page.locator('[data-find]').fill('zzz');
+      assert.deepEqual(await names(), []);
+      assert.match(await page.locator('[data-albums]').innerText(), /No captures of a game by that name/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(errors, []);
+    } finally { added.forEach((f) => fs.rmSync(f)); await done(); }
+  });
 });

@@ -269,8 +269,7 @@ export function captureMatcher(catalog) {
     }
     // No name to go by, or one that fits several games: the time decides when it leaves no doubt.
     // That is one tracked session, or an achievement earned within five minutes, with no other
-    // game touched for an hour either way. (Tried on 5,211 moments of a real library:
-    // 1,252 named, one of them wrong.) A file's modified time is when it was copied, so it never decides.
+    // game touched for an hour either way. A file's modified time is when it was copied, so it never decides.
     if (automatic==null && named!=null && !conflict && !parsed.copied && !camera.test(relative.split('/').pop())) {
       const hourly = around.filter(m=>m.away<=hour).map(m=>m.id);
       const sure = playing.size===1 ? [...playing][0] : !playing.size && around[0]?.firm<=5*minute ? around[0].id : null;
@@ -278,10 +277,50 @@ export function captureMatcher(catalog) {
       if (sure!=null && fits && hourly.every(id=>id===sure)) automatic=sure;
     }
     const suggestions = [...choices.values()].sort((a,b)=>order.indexOf(a.reason)-order.indexOf(b.reason) || (a.away||0)-(b.away||0) || a.id-b.id);
-    // The one to name on the tile while it waits: right nine times in ten within two hours.
+    // The one to name on the tile while it waits: right nine times in ten within two hours. Between
+    // two games of the same evening it is a coin toss once neither is within half an hour: then none.
     const [first,second] = suggestions;
-    const likely = automatic==null && first && order.indexOf(first.reason)<=order.indexOf('similar') &&
+    const torn = first?.reason==='near' && first.away>hour/2 && second?.reason==='near' && second.away<=2*hour;
+    const likely = automatic==null && first && !torn && order.indexOf(first.reason)<=order.indexOf('similar') &&
       (first.reason==='near' ? first.away<=2*hour : second?.reason!==first.reason) && (named!=null || !['session','near','tracked'].includes(first.reason)) ? first.id : null;
-    return { automatic, likely, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12) };
+    // Whether the captures beside it may say what it shows, and which games its name leaves open ([] for any).
+    const open = automatic!=null || named==null || conflict || parsed.copied || !(exact.size || plain) ||
+      camera.test(relative.split('/').pop()) ? null : [...exact];
+    return { automatic, likely, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12), open };
   };
+}
+
+/**
+ * Captures that say nothing themselves, by the ones taken before and after them. Between two of one
+ * game, each at most half an hour away, a capture is of that game; beside one within two hours it
+ * probably is. A game played in between, or tracked at that moment, speaks against it. Only times
+ * from file names count, and only captures that have their game without this. Changes the items it is given.
+ */
+export function besideCaptures(items) {
+  const known = items.filter(f=>f.assigned!=null && f.timeSource==='filename').map(f=>({time:f.time,game:f.assigned})).sort((a,b)=>a.time-b.time);
+  if (!known.length) return;
+  for (const f of items) {
+    if (f.assigned!=null || f.dismissed || f.manual || f.hidden || !f.open) continue;
+    let lo = 0, hi = known.length;
+    while (lo < hi) { const mid = (lo+hi) >> 1; if (known[mid].time < f.time) lo = mid+1; else hi = mid; }
+    // (one taken in the same second stands on both sides, unless others of that second differ)
+    let after = known[lo], before = after?.time===f.time ? after : known[lo-1];
+    for (let i=lo; known[i]?.time===f.time; i++) after = known[i].game===before.game ? after : known[i];
+    if (before && f.time-before.time > 2*hour) before = undefined;
+    if (after && after.time-f.time > 2*hour) after = undefined;
+    const game = (before || after)?.game;
+    if (game==null || (before && after && before.game!==after.game) || (f.open.length && !f.open.includes(game))) continue;
+    const others = f.suggestions.filter(s=>s.id!==game);
+    if (others.some(s=>s.reason==='session' || s.reason==='tracked')) continue;
+    const away = Math.min(before ? f.time-before.time : Infinity, after ? after.time-f.time : Infinity);
+    const between = before && after && f.time-before.time<=hour/2 && after.time-f.time<=hour/2 &&
+      !others.some(s=>s.reason==='near' && s.start>=before.time && s.start<=after.time);
+    if (between) f.automatic = f.assigned = game;
+    else {
+      const now = f.suggestions.find(s=>s.id===f.likely);
+      if (f.likely!=null && f.likely!==game && (now?.reason!=='near' || now.away<=away)) continue;
+    }
+    f.likely = between ? null : game;
+    f.suggestions = [{id:game,reason:'beside',start:(before || after).time,end:(after || before).time,away},...others].slice(0,12);
+  }
 }
