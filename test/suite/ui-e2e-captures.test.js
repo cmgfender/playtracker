@@ -88,6 +88,8 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await box.locator('a[href="/captures?show=games"]').waitFor();
     assert.equal(reads.length, 1, 'the folder is read once, when the page opens');
     assert.match(await box.innerText(), /^5 of 7 captures matched to 2 games\. 2 still need a game\./);
+    // (a row the browser has not painted yet has no text: content-visibility)
+    await page.waitForFunction(() => [...document.querySelectorAll('#cap-st .list a')].every((a) => a.innerText.trim()));
     assert.deepEqual((await box.locator('.list a').allInnerTexts()).map((t) => t.split(/\s*\n\s*/).filter(Boolean)), [['Hades', '4 captures'], ['Celeste', '1 capture']]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await box.locator('a[href="/captures?show=review"]').click();
