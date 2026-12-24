@@ -1,0 +1,104 @@
+// On a phone a date, a time or a count never breaks in the middle ("Dec" over "21, 2026"), a menu shows its whole
+// choice, and in the app Share and the Sections menu sit beside the page's name.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-whole-dates.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, overflow } from './helpers/ui-e2e-harness.js';
+import { seedDemo } from '../../src/demo.js';
+
+let browser; let guard; let S;
+before(async () => {
+  if (skipReason) return;
+  guard = installFetchGuard();
+  browser = await chromium.launch();
+  S = await startApp();
+  seedDemo(S.app.db);
+});
+after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
+
+async function phone(path, width, root) {
+  const h = await openPage(browser, S.origin, { viewport: { width, height: 844 }, colorScheme: 'dark' });
+  await h.page.addInitScript(() => {
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, server: location.origin, version: '1.0', openSettings() {}, share() {}, haptic() {}, nav() {} });
+  });
+  await h.page.goto(`${S.origin}${path}`);
+  await waitView(h.page);
+  if (root) await h.page.addStyleTag({ content: `html.in-app{font-size:${root}px !important}` });
+  await h.settle();
+  return h;
+}
+
+async function noSideways(page, where) {
+  const o = await overflow(page);
+  assert.ok(o.doc <= o.client + 1, `${where}: ${JSON.stringify(o)}`);
+}
+
+/** Dates, times and counts whose words are on two lines. */
+const broken = (page, within) => page.evaluate((sel) => {
+  const out = [];
+  const re = /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s(?:\d{1,2},\s)?\d{4}\b|\b\d{1,2}(?::\d\d)?\s[AP]M\b|\b\d+\s(?:achievements?|rare|days?)\b/g;
+  for (const box of document.querySelectorAll(sel)) {
+    const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      const n = w.currentNode;
+      if (!n.parentElement.checkVisibility()) continue;
+      for (const m of n.data.matchAll(re)) {
+        const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) out.push(m[0]);
+      }
+    }
+  }
+  return out;
+}, within);
+
+describe('Dates, times and counts on a phone', { skip: skipReason || false }, () => {
+  test('stay whole on every page that lists them', async () => {
+    const id = S.app.db.prepare("SELECT id FROM games WHERE title = 'Hades'").get().id;
+    for (const width of [375, 390]) {
+      for (const [path, within] of [['/milestones', '.tc-cap, .tc-rec'], [`/game/${id}`, '.src-line, .ach-line, .when-c'], ['/sessions', '.ach-line, .when-c'],
+        ['/librarian/dates', '.hist-row, .dc-item'], [`/wrapped/${new Date().getFullYear()}`, '.wcard.g1'], ['/settings', '.set-val']]) {
+        const { page, close } = await phone(path, width);
+        try {
+          assert.ok(await page.locator(within).count(), `${path}: something to look at`);
+          assert.deepEqual(await broken(page, within), [], `${path} at ${width}`);
+          await noSideways(page, `${path} at ${width}`);
+        } finally { await close(); }
+      }
+    }
+  });
+
+  test('Activity: "This month" is not cut in its menu', async () => {
+    const { page, close } = await phone('/stats?range=month', 390);
+    try {
+      const m = await page.locator('#st-year').evaluate((s) => {
+        const g = getComputedStyle(s); const c = document.createElement('canvas').getContext('2d'); c.font = g.font;
+        return { needs: c.measureText(s.selectedOptions[0].text).width, has: s.clientWidth - parseFloat(g.paddingLeft) - parseFloat(g.paddingRight) };
+      });
+      assert.ok(m.has >= m.needs, JSON.stringify(m));
+    } finally { await close(); }
+  });
+
+  test('in the app, Share and Sections are beside the name and clear of it', async () => {
+    for (const width of [320, 390]) {
+      for (const [path, sel] of [['/milestones', '.tc-head > [data-share]'], ['/librarian/dates', '.lr-nav summary'], ['/librarian/checkup', '.lr-nav summary'], ['/librarian/duplicates', '.lr-nav summary']]) {
+        const { page, close } = await phone(path, width);
+        try {
+          const o = await page.evaluate((q) => {
+            const h = document.querySelector('#view h1'); const r = document.createRange(); r.selectNodeContents(h);
+            const b = document.querySelector(q).getBoundingClientRect();
+            const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+            return { h: h.getBoundingClientRect().top, b: b.top, tap: b.height, over: [...r.getClientRects()].some((x) => x.right > b.left && x.bottom > b.top && x.top < b.bottom), hit: !!hit?.closest(q), right: b.right };
+          }, sel);
+          assert.ok(Math.abs(o.h - o.b) < 14 && !o.over && o.hit && o.tap >= 44 && o.right <= width, `${path} at ${width}: ${JSON.stringify(o)}`);
+        } finally { await close(); }
+      }
+    }
+  });
+
+  test('the largest text still wraps instead of running off the screen', async () => {
+    for (const path of ['/milestones', '/librarian/dates', '/sessions']) {
+      const { page, close } = await phone(path, 390, 40);
+      try { await noSideways(page, path); } finally { await close(); }
+    }
+  });
+});

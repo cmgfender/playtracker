@@ -301,7 +301,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
     library: st.library_view === 'list' ? 'List' : 'Covers',
     // (on the iPhone checks come while the app is open and when iOS allows: a clock time it can't keep is not shown)
-    schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)),
+    schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)).replace(/ (?=[AP]M\b)/g, '\u00a0'),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
