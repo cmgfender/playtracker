@@ -4571,3 +4571,46 @@ html.in-app .setting .t + .d { margin-top: 2px; }
   /* a section's tabs line up with the page */
   html.in-app .subnav .chips { margin-inline: 0; }
 }
+
+/* ---------- the iPhone app: sheets, lists you arrange, picking several ---------- */
+/* Today page: the switch at the end of its row, then a handle that drags the row; the arrows are for VoiceOver and a keyboard */
+html.in-app .layout-row { gap: 12px; }
+html.in-app .layout-row .grow { order: -1; }
+html.in-app .layout-row + .layout-row::before { left: 0; }
+html.in-app .layout-row .btn.icon:not(:focus-visible) { position: absolute; width: 1px !important; min-width: 0 !important; height: 1px !important; min-height: 0 !important; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+.lay-grip { flex: none; display: grid; place-items: center; align-self: stretch; width: 44px; min-height: 44px; margin: -10px -10px -10px -8px; touch-action: none; }
+.lay-grip i { width: 20px; height: 10px; border: solid var(--dim); border-width: 1.5px 0; background: linear-gradient(var(--dim), var(--dim)) center / 100% 1.5px no-repeat; }
+html.in-app:not([data-theme="light"]) .sorting .layout-row.held { background: var(--panel2); }
+@media (prefers-color-scheme: light) { html.in-app:not([data-theme="dark"]) .sorting .layout-row.held { background: var(--panel); } }
+.sorting .layout-row { transition: transform .2s ease; }
+.sorting .layout-row.held { z-index: 2; margin-inline: -10px; padding-inline: 10px; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 .5px var(--line), 0 6px 22px rgb(0 0 0 / .22); transition: none; }
+html.in-app .sorting .layout-row.held::before, html.in-app .sorting .layout-row.held + .layout-row::before { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .sorting .layout-row { transition: none; } }
+/* a sheet that has × needs no Cancel under it as well (a question keeps its Cancel) */
+html.in-app .modal .mf:not(:has([data-ok], .danger.solid)) > .btn[data-close]:not(.primary) { display: none; }
+html.in-app .modal .mf:not(:has([data-ok], .danger.solid)):not(:has(> .btn:not([hidden], .hide, [data-close]), > .btn.primary:not([hidden], .hide), > :not(.btn, .grow))) { display: none; }
+/* a text box grows with its words; it has no corner to pull */
+html.in-app textarea.input { resize: none; field-sizing: content; max-height: 50vh; }
+/* what to pick in a sheet: filled, not outlined */
+@media not (prefers-contrast: more) { html.in-app .ap-opt:not(.pick) { border-color: transparent; background: var(--panel2); } html.in-app .set-alert { border-color: transparent; } }
+/* a button without a fill is in the tint, and its words start where the text above them does */
+html.in-app .main .btn.ghost:not(.icon, .danger, .hero-act *) { color: var(--accent-ink); }
+html.in-app :is(#g-story-more, #log-clear) { margin-left: -14px; }
+html.in-app .acct-acts .btn { justify-content: center; }
+html.in-app .acct-acts .btn.ghost { background: var(--panel2); }
+html.in-app .server-notes[open] > summary { background: none; }
+@media (max-width: 600px) {
+  html.in-app:not(.big-type) .main .card-h > .row > .seg { display: flex; flex: 1 1 100%; }
+  html.in-app:not(.big-type) .main .card-h > .row > .seg button { flex: 1 1 auto; }
+  /* picking several: what to do with them stands at the bottom, over the tabs */
+  html.in-app .bulk-bar { position: fixed; z-index: 27; top: auto; left: 10px; right: 10px; bottom: calc(var(--nav-h) + var(--safe-b) + 7px); margin: 0; padding: 10px 14px; border-radius: 24px; box-shadow: 0 0 0 .5px var(--line-strong), 0 6px 26px rgb(0 0 0 / .2); }
+  html.in-app body:has(.main .bulk-bar:not(.hide, [hidden])) .toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 20px + 7.5rem); }
+  html.in-app .main:has(.bulk-bar:not(.hide, [hidden])) { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 40px + 10rem); }
+  html.in-app .bulk-bar .btn:not(.primary) { flex: 1 1 auto; padding-inline: 6px; }
+  html.in-app #s-bulk .row::before { content: ""; order: 2; flex: 1 1 100%; height: 0; margin-bottom: -8px; }
+  html.in-app #s-bulk #s-bulk-x { flex: none; margin-right: -4px; }
+  html.in-app #s-bulk [data-bulk] svg { display: none; }
+  html.in-app #s-bulk [data-bulk] { order: 3; font-size: .8125rem; }
+  html.in-app .lib-bulk-acts { flex: 1 1 100%; flex-wrap: nowrap; }
+  html.in-app.big-type .lib-bulk-acts { flex-wrap: wrap; }
+}

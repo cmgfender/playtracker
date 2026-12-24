@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, syncMessage, importing, plural, dayLabel, refreshYear,
+  rerender, state, syncMessage, importing, plural, dayLabel, refreshYear, haptic,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
@@ -543,6 +543,59 @@ export function parseLayout(str) {
 }
 const layoutString = (list) => list.map((x) => (x.on ? x.key : `-${x.key}`)).join(',');
 
+// (the arrows stay for VoiceOver, Switch Control and a keyboard)
+const GRIP = '<span class="lay-grip" data-noswipe aria-hidden="true"><i></i></span>';
+
+/** The iPhone app: a row held by its handle follows the finger, and the others make room. `drop(from, to)` once it is let go. */
+function dragRows(host, drop) {
+  const EDGE = 110; // this close to an end of the screen the list scrolls along
+  host.addEventListener('touchstart', (e) => {
+    const row = e.target.closest('.lay-grip')?.closest('.layout-row');
+    if (!row || e.touches.length !== 1) return;
+    e.preventDefault(); // (no scroll, no pull to refresh)
+    const rows = [...host.querySelectorAll('.layout-row')];
+    const from = rows.indexOf(row);
+    const tops = rows.map((r) => r.offsetTop);
+    const sheet = host.closest('.modal');
+    const at = () => (sheet ? sheet.scrollTop : window.scrollY);
+    const y0 = e.touches[0].clientY; const s0 = at(); const h = row.offsetHeight;
+    let y = y0; let to = from; let frame = 0;
+    const place = () => {
+      const last = rows.length - 1;
+      const dy = Math.max(tops[0] - tops[from], Math.min(tops[last] + rows[last].offsetHeight - h - tops[from], y - y0 + at() - s0));
+      const top = tops[from] + dy;
+      // it takes the place of each row whose middle it has passed
+      let n = from;
+      while (n < last && top + h > tops[n + 1] + rows[n + 1].offsetHeight / 2) n++;
+      while (n > 0 && top < tops[n - 1] + rows[n - 1].offsetHeight / 2) n--;
+      if (n !== to) { to = n; haptic('selection'); }
+      rows.forEach((r, i) => {
+        r.style.transform = i === from ? `translateY(${dy}px)` : i > from && i <= to ? `translateY(${-h}px)` : i < from && i >= to ? `translateY(${h}px)` : '';
+      });
+    };
+    const roll = () => {
+      const by = y < EDGE + 50 ? (y - EDGE - 50) / 9 : y > innerHeight - EDGE ? (y - innerHeight + EDGE) / 9 : 0;
+      if (by) { (sheet || window).scrollBy(0, by); place(); }
+      frame = requestAnimationFrame(roll);
+    };
+    const move = (ev) => { ev.preventDefault(); y = ev.touches[0].clientY; place(); };
+    const end = (ev) => {
+      cancelAnimationFrame(frame);
+      row.removeEventListener('touchmove', move); row.removeEventListener('touchend', end); row.removeEventListener('touchcancel', end);
+      host.classList.remove('sorting');
+      rows.forEach((r) => { r.classList.remove('held'); r.style.transform = ''; });
+      if (ev.type === 'touchend' && to !== from) drop(from, to);
+    };
+    row.addEventListener('touchmove', move, { passive: false });
+    row.addEventListener('touchend', end);
+    row.addEventListener('touchcancel', end);
+    host.classList.add('sorting');
+    row.classList.add('held');
+    haptic('light');
+    frame = requestAnimationFrame(roll);
+  }, { passive: false });
+}
+
 /** Show/hide and reorder home sections; calls onChange(layoutString) on every edit. */
 export function layoutEditor(host, layout, onChange) {
   const list = layout.map((x) => ({ ...x }));
@@ -550,7 +603,7 @@ export function layoutEditor(host, layout, onChange) {
     host.innerHTML = `<div class="layout-list">${list.map((x, i) => `<div class="layout-row ${x.on ? '' : 'off'}" data-i="${i}">
       <label class="switch"><input type="checkbox" data-on ${x.on ? 'checked' : ''} aria-label="Show ${esc(DASH_SECTIONS[x.key].label)}"><span></span></label>
       <div class="grow">${esc(DASH_SECTIONS[x.key].label)}${DASH_SECTIONS[x.key].desc || DASH_SECTIONS[x.key].half ? ` <span class="d">${esc(DASH_SECTIONS[x.key].desc || '')}${DASH_SECTIONS[x.key].half ? `<i>${DASH_SECTIONS[x.key].desc ? ' · ' : ''}half width</i>` : ''}</span>` : ''}</div>
-      <button class="btn icon ghost sm" data-up ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button><button class="btn icon ghost sm" data-down ${i === list.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button></div>`).join('')}</div>
+      <button class="btn icon ghost sm" data-up ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button><button class="btn icon ghost sm" data-down ${i === list.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button>${window.vestigoApp ? GRIP : ''}</div>`).join('')}</div>
       <p class="tiny muted layout-half" style="margin:8px 0 0">Half-width sections next to each other share two columns.</p>`;
   };
   // the list is redrawn on every edit: focus goes back to the control used, in the row's new place
@@ -574,6 +627,7 @@ export function layoutEditor(host, layout, onChange) {
     list[Number(row.dataset.i)].on = e.target.checked;
     draw(); refocus(row.dataset.i, '[data-on]'); onChange(layoutString(list));
   });
+  if (window.vestigoApp) dragRows(host, (from, to) => { list.splice(to, 0, ...list.splice(from, 1)); draw(); onChange(layoutString(list)); });
   draw();
 }
 
