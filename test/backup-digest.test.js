@@ -548,6 +548,20 @@ test('a fast backup disk does not trigger repeated copies every minute', async t
   assert.ok(a.backups.nextAt(now) < now + 26 * 3600e3);
 });
 
+test('nor does a slow one, a day or years behind', async t => {
+  const {a, close, dir} = app();
+  t.after(async () => { await close(); fs.rmSync(dir,{recursive:true, force:true}); });
+  const now = Date.now();
+  for (const behind of [2 * 86400e3, 20 * 365 * 86400e3]) {
+    const saved = a.backups.run();
+    const slow = new Date(now - behind);
+    fs.utimesSync(path.join(dir,'backups',saved.name), slow, slow);
+    a.backups.saved({name:saved.name, t0:now}, saved.bytes, 'schedule');
+    assert.ok(a.backups.nextAt(now) > now, `${behind / 86400e3} days`);
+    assert.ok(a.backups.nextAt(now + 26 * 3600e3) <= now + 26 * 3600e3, 'the next day it is due again');
+  }
+});
+
 describe('compressed backups', () => {
   const served = async (t) => {
     const dir = tmpDir();
