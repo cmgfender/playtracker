@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp } from './suite/helpers/library-harness.js';
+import { providers } from '../src/providers/index.js';
 import { gameExpansions, groupKey } from '../src/services/expansions.js';
 import { psn } from '../src/providers/psn.js';
 
@@ -130,6 +131,29 @@ test('the names a read brings are kept with the copy, and the answer uses them',
   const meta = JSON.parse(t.db.prepare('SELECT meta FROM entries WHERE id = ?').get(g.entry).meta);
   assert.equal(meta.played_on, 'PS5');
   assert.deepEqual(meta.trophy_groups, { 'NPWR7_00:001': 'Burial at Sea', 'NPWR7_00:002': 'Second' });
+});
+
+test('reading the library again, played since or not, keeps the names', async () => {
+  const psn = providers.psn; const { fetchLibrary, enrich, achievements } = psn;
+  const now = Date.now(); const day = 86_400_000;
+  const item = { extId: 'PPSA07777_00', title: 'Exp Kept Names', playtimeMin: 600, playCount: 4, firstPlayedAt: now - 90 * day, lastPlayedAt: now - 5 * day, meta: { concept: 7 } };
+  psn.fetchLibrary = async () => ({ items: [item] });
+  // (no trophies are read in between: the names have to outlast the library alone)
+  psn.enrich = psn.achievements = async () => ({ updates: [] });
+  try {
+    const sync = t.inst.app.sync;
+    const account = Number(t.db.prepare("INSERT INTO accounts(platform, name, config, created_at, enabled) VALUES ('psn', 'Names', '{}', ?, 1)").run(now).lastInsertRowid);
+    const row = () => t.db.prepare('SELECT id, playtime_min, meta FROM entries WHERE account_id = ?').get(account);
+    await sync.sync(account, 'manual');
+    const names = { 'NPWR77_00:001': 'The Frozen Wilds' };
+    sync.readAchievements({ entryId: row().id, groups: names }, now);
+    await sync.sync(account, 'manual');
+    assert.deepEqual(JSON.parse(row().meta), { concept: 7, trophy_groups: names }, 'nothing played');
+    Object.assign(item, { playtimeMin: 660, playCount: 5, lastPlayedAt: now - 1000, meta: { concept: 8 } });
+    await sync.sync(account, 'manual');
+    assert.equal(row().playtime_min, 660);
+    assert.deepEqual(JSON.parse(row().meta), { concept: 8, trophy_groups: names }, 'played, and what the library says is new');
+  } finally { Object.assign(psn, { fetchLibrary, enrich, achievements }); }
 });
 
 test('many made-up games: no add-on gets more than was played, no sitting is counted twice, and nothing changes', async () => {
