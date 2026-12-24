@@ -22,6 +22,11 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // games that are otherwise close. It is capped, so what you have time for and what you marked still
 // decide, and it is said as a forecast, apart from the 0-100 score.
 //
+// Before there are enough ratings to test a forecast on, two plainer clues order the games new to you:
+// how much one is like a game you rated 4 of 5 or more or made a favorite, and how IGDB's players
+// rate it. Both are smaller than a forecast's lift. Once there are enough ratings they step aside,
+// also when the forecast fails its check: then your ratings say such clues do not order your picks.
+//
 // A game is not a film: it is tried, played for weeks, dropped, finished or never finished, and the
 // library already says which (status, rating, play). So what you say about a pick goes there (the
 // picker's dialog sets Backlog, Dropped, Paused, Beaten for you) and only what a status cannot say is
@@ -33,7 +38,7 @@ import { HttpError, fmtMinutes } from '../util.js';
 import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
 import { achievementTotals } from './ach-totals.js';
 import { gameDays } from './play-months.js';
-import { forecasts } from './enjoyment.js';
+import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { BRAND } from '../brand.js';
 
@@ -60,6 +65,10 @@ const FORECAST_CAP = 0.12;
 const FORECAST_FULL = 1.5; // out of 10
 // a game you tried and left has to look half a star better than one you never opened to get the same lift
 const TRIED_BAR = 1; // out of 10
+// with few ratings: the lift for being like a game you liked, and for IGDB's score
+const LIKED = 0.08;
+const LIKED_MOST = 40; // games it is compared with
+const SCORE_CAP = 0.05;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
 const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', paused: 'Marked Paused' };
 // What is kept about a pick, one line a game:
@@ -192,15 +201,15 @@ function feedbackMap(db, now) {
 }
 
 /**
- * For each of these games, the game you called not for you that it is most like: { id, share (0..1) }.
+ * For each of these games, the one of `others` (called not for you, or liked) that it is most like: { id, share (0..1) }.
  * 1 in the same series, else the share of genres and themes the two have in common, from half of them
  * up. A single shared genre is no likeness: "Adventure" is on half of any library.
  */
-function likeness(db, ids, turnedDown) {
+function likeness(db, ids, others) {
   const out = new Map();
-  if (!ids.length || !turnedDown.length) return out;
+  if (!ids.length || !others.length) return out;
   const tags = new Map();
-  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'franchise') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify([...ids, ...turnedDown]))) {
+  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'franchise') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify([...ids, ...others]))) {
     let g = tags.get(t.game_id);
     if (!g) tags.set(t.game_id, g = { series: new Set(), kinds: new Set() });
     (t.kind === 'franchise' ? g.series : g.kinds).add(t.name);
@@ -209,9 +218,9 @@ function likeness(db, ids, turnedDown) {
     const g = tags.get(id);
     if (!g) continue;
     let most = null;
-    for (const no of turnedDown) {
+    for (const no of others) {
       const x = tags.get(no);
-      if (!x) continue;
+      if (!x || no === id) continue;
       let share = 0;
       if ([...g.series].some((n) => x.series.has(n))) share = 1;
       else {
@@ -424,6 +433,13 @@ export function suggest(db, opts = {}) {
   const lift = (value, bar = 0) => Math.max(-1, Math.min(1, (value - ahead.usual - bar) / FORECAST_FULL)) * FORECAST_CAP;
   const alike = likeness(db, fresh.map((c) => c.g.id), [...fb].filter(([, f]) => f.action === 'less').map(([id]) => id));
   const titles = new Map(rows.map((g) => [g.id, g.title]));
+  const early = fresh.length > 0 && rows.filter((g) => g.rating > 0 && g.status !== 'wishlist').length < MIN_RATINGS;
+  const loved = early ? rows.filter((g) => !g.hidden && !['wishlist', 'dropped'].includes(g.status) && fb.get(g.id)?.action !== 'less' && (g.rating >= 8 || (g.favorite && g.rating == null)))
+    .sort((a, b) => (b.rating ?? 8) - (a.rating ?? 8) || a.id - b.id).slice(0, LIKED_MOST) : [];
+  const lovedBy = new Map(loved.map((g) => [g.id, g]));
+  const near = likeness(db, fresh.filter((c) => !c.x.edition && !lovedBy.has(c.g.id)).map((c) => c.g.id), [...lovedBy.keys()]);
+  const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -431,6 +447,19 @@ export function suggest(db, opts = {}) {
       const why = forecastWhy(c.forecast, ahead);
       if (why) c.x.why.forecast = why;
     } else if (ahead?.ranks && c.x.edition?.rating != null && isNew(c)) c.score = clamp01(c.score + lift(c.x.edition.rating));
+    const to = near.get(c.g.id);
+    if (to) {
+      const l = lovedBy.get(to.id);
+      c.score = clamp01(c.score + LIKED * to.share);
+      c.x.why.near = { text: `Much like ${l.title}, ${l.rating != null ? `which you rated ${l.rating / 2} of 5` : 'one of your favorites'}`, value: l.id, id: 'like_liked', first: 2 };
+    }
+    const m = general.get(c.g.id);
+    if (m) {
+      // few votes say little: pulled to an ordinary 75, as the forecast reads it
+      const above = ((m.score - 75) / 15) * Math.sqrt(m.votes / (m.votes + 20));
+      c.score = clamp01(c.score + Math.max(-1, Math.min(1, above)) * SCORE_CAP);
+      if (above >= 0.5) c.x.why.general = { text: `IGDB’s players rate it ${Math.round(m.score)} of 100`, value: Math.round(m.score), id: 'igdb_score', first: 0.6 };
+    }
     const like = alike.get(c.g.id);
     if (like) {
       c.score = clamp01(c.score - ALIKE * like.share);
