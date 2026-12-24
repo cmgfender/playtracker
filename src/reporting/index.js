@@ -44,7 +44,8 @@ import { slaanesh } from './slaanesh.js';
 import { trmnl } from './trmnl.js';
 import { videogametrackarr } from './videogametrackarr.js';
 import { floppy } from './floppy.js';
+import { habitica } from './habitica.js';
 import { solidtime } from './solidtime.js';
 import { beaverhabits } from './beaverhabits.js';
 
-export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, videogametrackarr, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub];
+export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, videogametrackarr, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub, ...(habitica.creator ? [habitica] : [])];
