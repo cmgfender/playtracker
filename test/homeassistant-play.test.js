@@ -89,6 +89,16 @@ test('a sensor that sticks for days never comes back as a shorter play', async (
   });
 });
 
+test('play is not lost when Home Assistant has no history to give for a while', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { svc, id, plays } = service('sensor.pc'); s.play('sensor.pc', NOW - 5 * HOUR, 60, 'Control'); const whole = s.fetch;
+  await on(s, async () => {
+    await svc.sync(id); assert.equal(plays().length, 1); s.play('sensor.pc', NOW + HOUR, 60, 'Hades'); t.mock.timers.tick(4 * HOUR);
+    for (const nothing of [[], [[null]]]) { globalThis.fetch = async (u, o) => (String(u).includes('/history/') ? Response.json(nothing) : whole(u, o)); await svc.sync(id).catch(() => {}); assert.equal(plays().length, 1); }
+    globalThis.fetch = whole; await svc.sync(id); assert.deepEqual(plays().map((p) => p.t), ['Control', 'Hades']);
+  });
+});
+
 test('a copy without the token is one that waits for its sign-in', () => {
   assert.equal(missingSignIn({ platform: 'homeassistant', config: { url: 'ha.lan' } }), true); assert.equal(missingSignIn({ platform: 'homeassistant', config: { token: 't' } }), false);
 });
