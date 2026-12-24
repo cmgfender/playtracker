@@ -87,7 +87,7 @@ export function editPlayHours(g, e, move = false) {
   };
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
-    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
+    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" inputmode="numeric" min="1950"></label></div>Move to${pick.input}` : ''}`;
   const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected_copy: e.copy_version, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), expected_target: pick.expected(), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ onRefresh:rerender, title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
@@ -666,7 +666,7 @@ export function playthroughFields(id, { release = null, hint = null } = {}) {
     <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
       <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
     ${whenSug ? `<div data-when="months" class="play-when-sug">${whenSug}</div>` : ''}
-    <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
+    <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" inputmode="numeric" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
     <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
     ${hint?.assumed ? `<label class="row small" style="gap:8px"><input type="checkbox" name="keep_assumed"> Keep the ${exactPlaytime(hint.assumed)} assumed from its achievements too: this was other play</label>` : ''}
   </div>`;

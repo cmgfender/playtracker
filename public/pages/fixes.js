@@ -76,8 +76,8 @@ export async function fixesPage(view, stale) {
     <div class="lr-switches lr-log-filter" role="group" aria-label="Filter fixes"></div>
     <section class="card" id="fix-log"></section>
     <details class="lr-retain"><summary>Keep up to ${settings.fixes_keep} fixes for ${settings.fixes_days} days</summary>
-      <form><div class="lr-fields"><label>Fixes<input required class="input" name="fixes_keep" type="number" min="20" max="2000" value="${settings.fixes_keep}"></label>
-      <label>Days<input required class="input" name="fixes_days" type="number" min="7" max="3650" value="${settings.fixes_days}"></label></div>
+      <form><div class="lr-fields"><label>Fixes<input required class="input" name="fixes_keep" type="number" inputmode="numeric" min="20" max="2000" value="${settings.fixes_keep}"></label>
+      <label>Days<input required class="input" name="fixes_days" type="number" inputmode="numeric" min="7" max="3650" value="${settings.fixes_days}"></label></div>
       <p class="small muted">Shortening these limits removes older undo records the next time you make a fix.</p><button class="btn">Save limits</button></form></details>
     `;
   view.querySelector('form').onsubmit = async ev => {

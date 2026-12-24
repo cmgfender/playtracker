@@ -52,9 +52,9 @@ export function scheduleFields(s, prefix = '') {
   const mode = s.schedule_mode || 'daily';
   return `<div class="field"><label>Frequency</label><select class="input" name="${prefix}schedule_mode">${SCHED_MODES.map(([v, l]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="grid grid-2">
-      <div class="field" data-when="days hours"><label>Every</label><input class="input" type="number" min="1" max="365" name="${prefix}schedule_every" value="${s.schedule_every ?? 2}"></div>
+      <div class="field" data-when="days hours"><label>Every</label><input class="input" type="number" inputmode="numeric" min="1" max="365" name="${prefix}schedule_every" value="${s.schedule_every ?? 2}"></div>
       <div class="field" data-when="weekly"><label>Weekday</label><select class="input" name="${prefix}schedule_weekday">${WD.map((d, i) => `<option value="${i}" ${Number(s.schedule_weekday) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
-      <div class="field" data-when="monthly"><label>Day of month</label><input class="input" type="number" min="1" max="28" name="${prefix}schedule_monthday" value="${s.schedule_monthday ?? 1}"></div>
+      <div class="field" data-when="monthly"><label>Day of month</label><input class="input" type="number" inputmode="numeric" min="1" max="28" name="${prefix}schedule_monthday" value="${s.schedule_monthday ?? 1}"></div>
       <div class="field" data-when="daily days weekly monthly"><label>Time</label><input class="input" type="time" name="${prefix}schedule_time" value="${esc(s.schedule_time || '04:00')}"></div>
     </div>`;
 }
