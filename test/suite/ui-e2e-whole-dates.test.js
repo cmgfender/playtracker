@@ -67,6 +67,19 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
     }
   });
 
+  test('a span of dates breaks between its two dates only, at any width and in any font', async () => {
+    const { page, close } = await phone('/librarian/dates', 390);
+    try {
+      for (const font of ['', 'Liberation Sans', 'DejaVu Sans']) {
+        if (font) await page.addStyleTag({ content: `*{font-family:"${font}" !important}` });
+        for (const width of [320, 360, 390, 412, 440]) {
+          await page.setViewportSize({ width, height: 844 });
+          assert.deepEqual(await broken(page, '.hist-row'), [], `${font || 'own font'} at ${width}`);
+        }
+      }
+    } finally { await close(); }
+  });
+
   test('Activity: "This month" is not cut in its menu', async () => {
     const { page, close } = await phone('/stats?range=month', 390);
     try {

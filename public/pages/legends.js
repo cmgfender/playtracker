@@ -55,7 +55,7 @@ export async function legendsPage(view, stale) {
   const range = (s) => `${monthYear(s.from)} – ${s.to ? monthYear(s.to) : 'today'}`;
   const suggested = (l.suggested || []).length ? `<div class="lg-sug" id="lg-suggested"><div class="tiny muted lg-sug-h">Found in your play</div>
     ${l.suggested.map((s, i) => `<div class="lg-sug-row" data-sug="${i}">${s.game?.cover_url ? `<img ${imgSrc(s.game.cover_url)} alt="" loading="lazy" data-ph="lg-sug-ph" data-h="${coverHue(s.name)}" data-mono="${esc(monogram(s.name.replace(/^The /, '')))}" data-fail="vg">` : `<span class="lg-sug-ph" style="--ph-h:${coverHue(s.name)}">${esc(monogram(s.name.replace(/^The /, '')))}</span>`}
-      <div class="grow"><div class="ttl">${esc(s.name)}</div><div class="tiny muted">${esc(range(s))} · ${hours(s.minutes)} · ${esc(s.why)}</div></div>
+      <div class="grow"><div class="ttl">${esc(s.name)}</div><div class="tiny muted">${range(s).split(/ (?=– )/).map((x) => `<span class="whole">${esc(x)}</span>`).join(' ')} · <span class="whole">${hours(s.minutes)}</span> · ${esc(s.why)}</div></div>
       <button class="btn sm" data-sug-add="${i}">${icon('plus')}Add</button><button class="btn sm ghost icon" data-sug-no="${i}" aria-label="Not an era: ${esc(s.name)}" title="Not an era">${icon('x')}</button></div>`).join('')}</div>` : '';
   const eras = l.eras.length ? `<div class="fr-grid">${l.eras.map(card).join('')}</div>`
     : `<div class="card lg-empty"><p><b>Name a stretch of your life</b>, such as college, a first job or the year in another city, and see what you played in it: the games that defined it, what was new, how it ended.</p>

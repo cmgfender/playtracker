@@ -41,7 +41,7 @@ export async function historyPage(view, stale) {
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
         <div class="tiny">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
-          ? `${BRAND.name}’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
+          ? `${BRAND.name}’s guess: <b><span class="whole">${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} –</span> <span class="whole">${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</span></b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
           : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
         ${ev ? `<div class="tiny muted">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
@@ -60,7 +60,7 @@ export async function historyPage(view, stale) {
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
-        <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.manual.confirmed ? 'you confirmed' : 'you set'} <b>${it.manual.start ? fmtDate(it.manual.start, { year: 'numeric', month: 'short' }) : '…'} – ${it.manual.end ? fmtDate(it.manual.end, { year: 'numeric', month: 'short' }) : '…'}</b></div>
+        <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.manual.confirmed ? 'you confirmed' : 'you set'} <b><span class="whole">${it.manual.start ? fmtDate(it.manual.start, { year: 'numeric', month: 'short' }) : '…'} –</span> <span class="whole">${it.manual.end ? fmtDate(it.manual.end, { year: 'numeric', month: 'short' }) : '…'}</span></b></div>
         ${evidenceLine(it) ? `<div class="tiny">${esc(evidenceLine(it))}</div>` : ''}
         ${conflictList(it.conflicts)}
         <div class="row wrap" style="gap:6px"><button class="btn sm primary" data-exact>${icon('edit')}Check dates</button>
