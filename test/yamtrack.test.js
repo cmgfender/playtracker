@@ -82,6 +82,14 @@ describe('reading Yamtrack', () => {
       assert.deepEqual(shape(consoles), { status: 'playing', minutes: 560, copies: 2 });
       assert.deepEqual(shape(wish), { status: 'wishlist', minutes: 0, copies: 1 });
     }
+    // two games with one title: the hours are compared with the one the row means
+    const old = game('Doom', 'paused'); const later = game('Doom', 'paused');
+    for (const [id, igdb] of [[old, 673], [later, 7351]]) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (?, ?, 'user', 1)").run(id, igdb);
+    copy(old, 'steam', '2280', 'Doom', 45, steam);
+    copy(later, 'steam', '379720', 'Doom', 88, steam);
+    copy(later, 'import', 'import:doom', 'Doom', 300);
+    for (let i = 0; i < 2; i++) read(yamtrackCsv(yamtrackRows(db)));
+    assert.deepEqual([shape(old).minutes, shape(later).minutes, db.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Doom'").get().n], [45, 388, 2]);
     // played on in Yamtrack: only the hours beyond all the copies are new
     const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
 "1","igdb","game","Tunic","","","","","10h 00min","Completed","","","","",""`;
