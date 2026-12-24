@@ -55,7 +55,7 @@ describe('Vestigo web UI: what a new user finds', UI, () => {
       const ask = async (q) => {
         await page.keyboard.press('Control+k');
         await page.locator('#pal-q').fill(q);
-        await page.waitForFunction((v) => document.querySelector('#pal-q')?.value === v && document.querySelector('#pal-list [role=option], #pal-list .pal-none'), q);
+        await page.waitForFunction((v) => document.querySelector('#pal-q')?.value === v && document.querySelector('#pal-list [role=option], #pal-list .pal-none:not(.pal-wait)'), q);
         await page.waitForTimeout(300);
         return page.locator('#pal-list [role=option]').allInnerTexts();
       };
