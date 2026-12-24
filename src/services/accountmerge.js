@@ -74,6 +74,23 @@ export function samePlayer(db, a) {
 }
 
 /**
+ * Accounts of this platform that are plainly another player's or another device's: both are known by
+ * their player and it is not the same one, or by the address of their own server and it is another.
+ */
+export function othersHere(db, a) {
+  const key = playerKey(a);
+  const at = place(a.config);
+  return db.prepare('SELECT id, platform, config, state FROM accounts WHERE platform = ? AND id IS NOT ?').all(a.platform, a.id ?? null)
+    .filter((row) => {
+      const o = { ...row, config: safeJson(row.config, {}), state: safeJson(row.state, {}) };
+      const theirs = playerKey(o);
+      if (key && theirs) return key !== theirs;
+      const there = place(o.config);
+      return !!at && !!there && at !== there;
+    }).map((o) => o.id);
+}
+
+/**
  * The account that already counts this one's hours, if any. A new token looks like a new account until
  * the platform says whose it is. Of two linked before this was checked one goes on: the one with games,
  * then the one that is not paused, then the oldest.
