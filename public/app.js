@@ -1325,6 +1325,13 @@ function sectionBar(p) {
   return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${sec.items().map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${re.test(p) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></nav>`;
 }
 
+/**
+ * On an iPhone the tabs are a segmented control right under the page's large title; on wider screens and in a
+ * browser they are above it. Either way they are never below what a page says about itself: that is longer on
+ * one page than on the next, and the tab you tapped moved away from under your finger.
+ */
+const tabsUnderTitle = () => !!window.vestigoApp && matchMedia('(max-width: 600px)').matches;
+
 /** Move the highlight in the sidebar and tab bar (the shell stays: rebuilding it would drop focus and the leaving view). */
 function markNav(p) {
   // in the iOS app the tab bar shows the tab these pages belong to (a page pushed from Today keeps Today lit)
@@ -1469,9 +1476,10 @@ export const loadingShape = (name) => `<div class="sk" aria-hidden="true" inert>
 /** `p`: the address. The page's tabs stand where they will be (above its name; in the app, under it). */
 function skeleton(name, p) {
   const called = name === 'wrapped' ? `${p.split('/')[2]} in review` : PAGE_TITLES[name];
-  const title = called ? `<div class="page-h"><div class="grow"><div class="sk-title">${esc(called)}</div>${sk('min(60%, 260px)', 12, 'margin-top:10px')}</div></div>` : '';
   const tabs = isPushed(name) ? '' : sectionBar(p);
-  return `<div class="sk" aria-hidden="true" inert>${window.vestigoApp ? title + tabs : tabs + title}${(SKELETONS[name] || SKELETONS.default)()}</div>`;
+  const under = tabsUnderTitle() ? tabs : '';
+  const title = called ? `<div class="page-h"><div class="grow"><div class="sk-title">${esc(called)}</div>${under}${sk('min(60%, 260px)', 12, 'margin-top:10px')}</div></div>` : under;
+  return `<div class="sk" aria-hidden="true" inert>${under ? title : tabs + title}${(SKELETONS[name] || SKELETONS.default)()}</div>`;
 }
 
 /**
@@ -1787,10 +1795,9 @@ export async function route({ focus = false } = {}) {
     // (written when they are added: the year in "Year in review" can come in while the page loads)
     const bar = !isPushed(name) && sectionBar(p) !== '';
     const addTabs = (done) => {
-      if (!bar || !view.firstElementChild || view.querySelector(':scope > :is(.subnav, .sk)')) return;
-      // in the iOS app it's a segmented control under the page's large title, not tabs above it
-      const head = window.vestigoApp && view.querySelector(':scope > .page-h, :scope > .wr > .wr-head');
-      if (window.vestigoApp && !head && !done) return;
+      if (!bar || !view.firstElementChild || view.querySelector('.subnav, :scope > .sk')) return;
+      const head = tabsUnderTitle() && view.querySelector(':scope > .page-h h1, :scope > .wr > .wr-head h1');
+      if (tabsUnderTitle() && !head && !done) return;
       (head || view).insertAdjacentHTML(head ? 'afterend' : 'afterbegin', sectionBar(p));
       applyBadges();
     };

@@ -126,4 +126,48 @@ describe('nothing moves once it is on screen', UI, () => {
       assert.equal(await h.page.locator('#lib-jump:visible').count(), 0);
     } finally { await h.close(); }
   });
+
+  // from one page of a section to the next: what each says below its title is longer or shorter
+  const SECTION_PAGES = [['/library', '/librarian'], ['/stats', '/sessions'], ['/milestones', '/achievements'], ['/you', '/insights', '/legends', '/wrapped/' + new Date().getFullYear()]];
+  const goTo = async (page, path) => {
+    await page.evaluate(async (to) => { (await import('/app.js')).navigate(to, { root: true }); }, path);
+    await page.waitForFunction((to) => location.pathname === to && document.querySelector('#view:not([hidden]) .subnav [aria-current]'), path);
+    await waitView(page);
+  };
+  for (const [what, viewport, big] of [['on an iPhone', PHONE], ['on an iPhone, at the largest text size', PHONE, true], ['on an iPad', { width: 1024, height: 1100 }]]) {
+    test(`a section's tabs stay under your finger from page to page (${what})`, async () => {
+      const h = await open('/', { viewport });
+      try {
+        if (big) await h.page.evaluate(() => { document.documentElement.style.fontSize = '40px'; document.dispatchEvent(new Event('visibilitychange')); });
+        if (big) assert.equal(await h.page.evaluate(() => document.documentElement.classList.contains('big-type')), true);
+        for (const paths of SECTION_PAGES) {
+          const tops = [];
+          for (const path of paths) {
+            await goTo(h.page, path);
+            assert.equal(await h.page.locator('#view .subnav').count(), 1, path);
+            tops.push(await top(h.page, '#view .subnav'));
+            const labels = await h.page.locator('#view .subnav .chip').evaluateAll((chips) => chips.map((c) => {
+              const r = document.createRange(); r.selectNodeContents(c); const t = r.getBoundingClientRect(); const b = c.getBoundingClientRect();
+              return { name: c.textContent, cut: t.left < b.left - 1 || t.right > b.right + 1 || b.right > innerWidth };
+            }));
+            assert.deepEqual(labels.filter((l) => l.cut), [], `${path}: every label fits its tab`);
+          }
+          assert.deepEqual(tops, tops.map(() => tops[0]), paths.join(' '));
+        }
+      } finally { await h.close(); }
+    });
+  }
+
+  test('the tabs of a page still loading are where the page will have them', async () => {
+    const h = await open('/');
+    try {
+      const release = await hold(h.page, /^\/api\/v1\/(stats|summary|milestones)/);
+      await h.page.evaluate(async () => { (await import('/app.js')).navigate('/milestones', { root: true }); });
+      await h.page.locator('#view .sk .subnav').waitFor();
+      const before = await top(h.page, '#view .sk .subnav');
+      release(); await waitView(h.page);
+      await h.page.waitForFunction(() => !document.querySelector('#view .sk') && document.querySelector('#view .subnav'));
+      assert.equal(await top(h.page, '#view .subnav'), before);
+    } finally { await h.close(); }
+  });
 });
