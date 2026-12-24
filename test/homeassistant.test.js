@@ -14,9 +14,9 @@ const WEBHOOK = 'http://ha.test:8123/api/webhook/abc';
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, scoped() { return quiet; } };
 
 /** A server with a password, someone signed in, and Home Assistant paired. */
-async function home(t, { changes = true } = {}) {
+async function home(t, { changes = true, password = 'correct horse' } = {}) {
   const prev = globalThis.fetch; const pushed = [];
-  const { server, app, close } = createApp({ dbFile: ':memory:', password: 'correct horse', log: createLogger({ quiet: true, file: '' }), scheduler: false });
+  const { server, app, close } = createApp({ dbFile: ':memory:', password, log: createLogger({ quiet: true, file: '' }), scheduler: false });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   globalThis.fetch = async (url, o) => { if (String(url) !== WEBHOOK) throw new Error(`unexpected ${url}`); pushed.push(JSON.parse(o.body)); return Response.json({ vestigo: true, version: '1.0.0' }); };
   t.after(() => { globalThis.fetch = prev; close(); });
@@ -29,7 +29,7 @@ async function home(t, { changes = true } = {}) {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
-  assert.equal((await call(null, 'POST', '/auth/login', { password: 'correct horse' })).status, 200);
+  if (password) assert.equal((await call(null, 'POST', '/auth/login', { password })).status, 200);
   const p = (await call(null, 'POST', '/pair', { name: 'Home Assistant', for: 'homeassistant' })).body;
   assert.equal((await call(null, 'GET', `/pair/${p.id}`)).body.status, 'pending');
   const ok = await call('me', 'POST', '/pair/approve', { code: p.code, changes });
@@ -58,6 +58,15 @@ test('its key opens its own part of the API and nothing else', async (t) => {
   assert.match(h.db.prepare("SELECT token_hash FROM api_tokens WHERE scope = 'home'").get().token_hash, /^home:/);
   assert.ok(!JSON.stringify((await h.call('me', 'GET', '/tokens')).body).includes(h.key.token));
 });
+
+for (const password of ['correct horse', '']) {
+  test(`a key that ended is refused ${password ? 'with a password' : 'without one'}`, async (t) => {
+    const h = await home(t, { password });
+    assert.equal((await h.call('me', 'DELETE', '/homeassistant')).status, 200);
+    assert.equal((await h.ha('GET', '/homeassistant/state')).status, 401);
+    assert.equal((await h.ha('PUT', '/homeassistant/link', { url: WEBHOOK, name: 'Home', version: '1.0.0' })).status, 401);
+  });
+}
 
 test('changes wait for the switch', async (t) => {
   const h = await home(t, { changes: false }); const id = h.game('Example Quest');

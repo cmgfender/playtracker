@@ -319,7 +319,7 @@ Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Pus
 - `recent_minutes` and `recent_days`
 - `device`
 
-Reports are compared with the previous one exactly like platform syncs. To get exact session times, send presence to `POST /api/v1/accounts/:id/presence` (for example from a Home Assistant automation).
+Reports are compared with the previous one exactly like platform syncs. To get exact session times, send presence to `POST /api/v1/accounts/:id/presence` (for example from a Home Assistant automation). For a console on a smart plug you need none of this: the [Home Assistant integration](https://github.com/cmgfender/vestigo-homeassistant) watches the plug and Vestigo asks which game it was.
 
 ## History models: each platform's reporting semantics, built into the design
 

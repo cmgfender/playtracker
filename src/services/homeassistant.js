@@ -24,7 +24,8 @@ const NEWS_DAYS = 3;             // how long a piece of news is repeated (a Home
 const NEWS_MOST = 60;
 
 const iso = (t) => new Date(t).toISOString();
-const label = (platform) => providers[platform]?.label || PLAYED_ON[platform] || platform;
+const OWN = { manual: 'Added by hand', custom: 'Imported' };
+const label = (platform) => OWN[platform] || providers[platform]?.label || PLAYED_ON[platform] || platform;
 const parse = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
 
 // ---------- what is kept: the switch, and console play waiting for its game ----------
@@ -120,11 +121,14 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
   const game = db.prepare('SELECT g.hidden, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
   const picture = (g) => (g ? widgetCover(g.cover_url, g.cover_image) : null);
   const forecast = (gameId) => { const f = gameId == null ? null : finishForecast(db, gameId, { now }); return f?.available ? { percent: f.percent, remaining_minutes: f.remaining_minutes, text: f.text } : null; };
+  // a game added by hand is played on the console it says, or on none that is known
+  const console = db.prepare("SELECT json_extract(meta, '$.played_on') name FROM entries WHERE game_id = ? AND platform = ? AND json_valid(meta) ORDER BY last_played_at DESC LIMIT 1");
+  const where = (p) => (OWN[p.platform] ? (p.game_id == null ? null : console.get(p.game_id, p.platform)?.name || null) : label(p.platform));
   const on = [];
   for (const p of playing) {
     const g = p.game_id == null ? null : game.get(p.game_id);
     if (g?.hidden) continue; // hidden games are nobody else's business
-    on.push({ title: p.title, platform: label(p.platform), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
+    on.push({ title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
   }
   const t = timerState(db, now);
   const tg = t.running && t.game ? game.get(t.game.id) : null;

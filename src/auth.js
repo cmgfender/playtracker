@@ -148,7 +148,8 @@ export class Auth {
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
         return { ok: true, via: 'token', scope: row.scope || 'full', token_id: row.id };
       }
-      if (this.enabled()) return { ok: false, via: 'token' };
+      // Home Assistant's key that you ended is refused without a password too: it then asks to be let in again
+      if (this.enabled() || url.pathname.includes('/api/v1/homeassistant/')) return { ok: false, via: 'token' };
     }
     if (!this.enabled()) return { ok: true, via: 'open' };
     const c = cookies[BRAND.cookie];
