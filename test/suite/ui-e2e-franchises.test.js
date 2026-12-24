@@ -37,6 +37,42 @@ describe('Vestigo web UI: legends and series', UI, () => {
     assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
   };
 
+  test('a series you have nothing of is found by its names, browsed on request, and Back returns to the list as it was', async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      const asked = []; page.on('request', (r) => { if (r.url().endsWith('/franchises/not-yours')) asked.push(1); });
+      await page.goto(`${S.origin}/franchises`);
+      await waitView(page);
+      await page.locator('#fr-others [data-others]').waitFor();
+      assert.equal(asked.length, 0, 'not asked for until it is wanted');
+      await page.locator('#fr-q').fill('biohazard');
+      const re = page.locator('.sl-new', { hasText: 'Resident Evil' });
+      await re.waitFor();
+      assert.match(await page.locator('#fr-list').innerText(), /None of your series match/);
+      await page.locator('#fr-q').fill('no such series');
+      assert.match(await page.locator('#fr-list').innerText(), /No series match/);
+      assert.equal(asked.length, 1, 'asked for once');
+      await page.locator('#fr-q').fill('');
+      await page.locator('[data-others="1"]').click();
+      const some = await page.locator('.sl-new').count();
+      await page.locator('[data-others="all"]').click();
+      const all = await page.locator('.sl-new').count();
+      assert.ok(all > some && all === (await S.ok('/franchises/not-yours')).total, `${some}, ${all}`);
+      assert.deepEqual(await labelViolations(page), []);
+      const wide = await overflow(page, PHONE_SMALL.width);
+      assert.ok(wide.doc <= wide.client, JSON.stringify(wide));
+      await page.locator('.sl-new', { hasText: 'Resident Evil' }).click();
+      await page.waitForURL(/\/legend\/series\/resident-evil$/);
+      await waitView(page);
+      await page.goBack();
+      await waitView(page);
+      await page.locator('.sl-new').first().waitFor();
+      assert.equal(await page.locator('.sl-new').count(), all);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
   for (const [name, viewport] of [['a 360px phone', PHONE_SMALL], ['a desktop', DESKTOP]]) {
     test(`the list and a franchise in release order, on ${name}`, async () => {
       const h = await openPage(browser, S.origin, { viewport });

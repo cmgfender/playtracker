@@ -325,3 +325,20 @@ describe('a series counted the same on every page', () => {
     assert.deepEqual([next.target, next.current], [50, 26]);
   });
 });
+
+test('the curated series you have nothing of, and a series that keeps its address once it is curated', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    await addGame(h, 'Halo 3');
+    const list = await h.get('/franchises');
+    const rest = await h.get('/franchises/not-yours');
+    assert.equal(rest.total, list.known - 1);
+    assert.ok(!rest.items.some((f) => f.id === 'halo'));
+    const re = rest.items.find((f) => f.id === 'resident-evil');
+    assert.deepEqual([re.name, re.from, re.main > 8, re.aliases.includes('Resident Evil')], ['Resident Evil', 1996, true, false]);
+    // known before only from the titles: the old address still opens it
+    assert.equal((await h.get('/franchises/s-halo')).id, 'halo');
+    assert.equal((await h.get('/legends/series/s-resident-evil')).series_detail.id, 'resident-evil');
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});

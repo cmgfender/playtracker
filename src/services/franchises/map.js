@@ -45,14 +45,16 @@ const RECENT_DAYS = 90;
  *  - newest: the newest main game, out already, not played
  *  - recent: the same, with a newer one this year that may not be out yet
  *  - start / order: nothing played yet, the first; else the next in release order
+ *  - after / before: with only one of those, what else you have not reached or skipped, the nearest first
  *  - finish: every main game played: the one with the most hours not marked finished
  */
 export function picksOf(items, { lines = [], next = null, now = Date.now() } = {}) {
   const thisYear = new Date(now).getFullYear();
   const byKey = new Map(items.map((it) => [it.key, it]));
   const done = (it) => PLAYED.has(it.state);
-  // out: this year's games can be still to come, so only one you have counts as out
-  const out = (it) => it.year != null && (it.year < thisYear || (it.year === thisYear && (it.state !== 'missing' && it.state !== 'wanted')));
+  // out: this year's games can be still to come, so only a curated one (a file lists only what is out)
+  // or one you have counts as out
+  const out = (it) => it.year != null && (it.year < thisYear || (it.year === thisYear && (it.curated || (it.state !== 'missing' && it.state !== 'wanted'))));
   const mains = items.filter((it) => it.kind === 'main' || (it.kind === 'remake' && it.partial));
   // (in a collection you played: it may well be played, so it is suggested only as one you have)
   // (a remake you have not played but whose remaster you have is played: the 2002 Resident Evil, in HD)
@@ -89,6 +91,8 @@ export function picksOf(items, { lines = [], next = null, now = Date.now() } = {
   const last = mains.reduce((a, it, i) => (done(it) ? i : a), -1);
   const named = next && mains.find((x) => x.title === next.title && x.year === next.year && open(x));
   add(named || (next && (mains.slice(last + 1).find(buy) || mains.slice(0, Math.max(last, 0)).reverse().find(buy))), items.some(done) ? 'order' : 'start');
+  // only one so far: more of what you skipped or have not reached, the nearest to the last you played first
+  if (next && picks.length === 1 && items.some(done)) for (const it of [...mains.slice(last + 1), ...mains.slice(0, Math.max(last, 0)).reverse()].filter(buy)) add(it, mains.indexOf(it) > last ? 'after' : 'before');
   if (!picks.length) {
     const f = mains.filter((it) => done(it) && it.state !== 'finished' && it.state !== 'dropped' && it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes)[0];
     if (f) add(f, 'finish', { minutes: f.game.minutes });
