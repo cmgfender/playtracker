@@ -3,8 +3,8 @@ export default {
   id: 'hot-wheels-unleashed', name: 'Hot Wheels Unleashed', aliases: ['Hot Wheels Unleashed'],
   prefix: ['hot wheels unleashed'],
   guide: {
-    about: "Milestone's arcade racers with toy cars on orange track, laid through rooms and gardens.",
-    start: 'No story carries over; the second adds jumps and more kinds of vehicle.',
+    about: "Milestone's arcade racers with toy cars on orange track, laid through rooms such as a garage and a kitchen.",
+    start: 'Either one.',
   },
   look: ['#8a1f12', '#ffb52e'],
   entries: [

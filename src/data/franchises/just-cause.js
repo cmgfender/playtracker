@@ -3,7 +3,7 @@ export default {
   id: 'just-cause', name: 'Just Cause', aliases: ['Just Cause'], prefix: ['just cause'],
   guide: {
     about: "Avalanche's open worlds made to be blown up, with Rico Rodriguez, a grappling hook and an endless parachute.",
-    start: 'Any of them: a new country and dictator each time.',
+    start: 'Any of them: each has an island nation of its own.',
   },
   look: ['#8f3414', '#f0b23a'],
   entries: [

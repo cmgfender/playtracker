@@ -7,8 +7,8 @@ export default {
     ['Guilty Gear -Strive-', 'Strive', 'Rebuilt in Unreal Engine 4, with rollback netcode'],
   ],
   guide: {
-    about: "Arc System Works' loud, rock-inspired fighting games. Strive draws 3D models so that they look like hand-drawn animation.",
-    start: 'Guilty Gear -Strive-, the newest. The story runs through all of them.',
+    about: "Arc System Works' loud fighting games, full of rock and heavy metal.",
+    start: 'Guilty Gear -Strive-, the newest. The story goes on from game to game.',
   },
   look: ['#8a1414', '#e6a21f'],
   entries: [

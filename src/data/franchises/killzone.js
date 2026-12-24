@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Guerrilla's shooters for PlayStation about the war between the ISA and the Helghast.",
-    start: 'Killzone 2, then 3. Shadow Fall is set thirty years later.',
+    start: 'Start with the first. Shadow Fall is set nearly thirty years after Killzone 3.',
   },
   entries: [
     [2004, 'Killzone'],
