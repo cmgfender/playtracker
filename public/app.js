@@ -8,7 +8,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, swipeRows } from './touch.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -2671,7 +2671,7 @@ if (typeof window.vestigoApp?.gameMenu === 'function') {
   window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
   setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
-if (window.vestigoApp) swipeRows(haptic);
+if (window.vestigoApp) { swipeRows(haptic); returnKeys(); }
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
 const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
 if (nativePull) {

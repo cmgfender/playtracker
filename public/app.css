@@ -4614,3 +4614,20 @@ html.in-app .server-notes[open] > summary { background: none; }
   html.in-app .lib-bulk-acts { flex: 1 1 100%; flex-wrap: nowrap; }
   html.in-app.big-type .lib-bulk-acts { flex-wrap: wrap; }
 }
+
+/* ---------- the iPhone app: what a finger is on answers at once ---------- */
+/* a row or a wide card goes gray; every other link, button and fold-out fades, as a plain iOS button does */
+html.in-app :is(a[href], button, summary):active:not(:disabled, .on, .tile, .shelf-tile, .li, .set-row, .set-hit, .more-row, .more-feature, .mitem, .pal-opt, .attn-card, .fix-item, .fx-choice, .ap-opt, .sd-row, .lr-destination, .plat-pick button) { opacity: .5; }
+html.in-app :is(.more-feature, .lr-destination, .sd-row, .ap-opt):active { background: var(--panel2); }
+html.in-app :is(.ap-opt, .lr-destination.lr-destination):active { opacity: .7; }
+html.in-app label:has(> input[type="checkbox"]):not(.switch):active { opacity: .5; }
+html.in-app select.input:active { opacity: .6; }
+/* a switch's thumb stretches under the finger */
+html.in-app .switch span::after { transition: transform .2s, width .2s; }
+html.in-app .switch:active span::after { width: 33px; }
+html.in-app .switch:active input:checked + span::after { transform: translateX(14px); }
+@media (prefers-reduced-motion: reduce) { html.in-app .switch span::after { transition: none; } }
+@media (max-width: 600px) {
+  /* a row of filters runs to the screen's edges and off them */
+  html.in-app .main .chips:not(.subnav *, .card *, .modal *) { margin-inline: -14px; padding-inline: 14px; scroll-padding-inline: 14px; -webkit-mask-image: none; mask-image: none; }
+}
