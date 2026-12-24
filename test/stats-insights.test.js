@@ -330,7 +330,7 @@ describe('insights on a hand-built library', () => {
       'Longest streak: 4 days in a row (March 14, 2026 to March 17, 2026).',
       'Alpha was 49% of your play time (14h).',
       'You play most on Tuesdays (49% of tracked play).',
-      'Most of your timed play is in the evening (18:00-24:00): 78%.',
+      'Most of your timed play is in the evening (6 PM to midnight): 78%.',
       'First tracked session: Gamma on March 18, 2025.',
     ]);
     assert.deepEqual(r.highlights[0], { id: 'longest_session', text: r.highlights[0].text, value: 300, unit: 'minutes', game_id: ids.g.beta, day: '2026-03-10', session_id: ids.s.s4 });

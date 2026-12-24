@@ -802,6 +802,7 @@ export function yearOverYear(db, { years, gameId = null, platform = null, estima
 // 8. records and highlights
 // =====================================================================================
 const PARTS = [[0, 6, 'night'], [6, 12, 'morning'], [12, 18, 'afternoon'], [18, 24, 'evening']];
+const CLOCK = { 0: 'midnight', 6: '6 AM', 12: 'noon', 18: '6 PM', 24: 'midnight' }; // (where the parts begin and end, in words)
 const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 const addDays = (day, n) => { const d = new Date(parseDay(day)); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -922,7 +923,7 @@ function timeOfDay(hours) {
   const parts = PARTS.map(([a, b, name]) => ({ name, from: a, to: b, m: hours.slice(a, b).reduce((s, v) => s + v, 0) }));
   const top = parts.reduce((a, b) => (b.m > a.m ? b : a));
   const part = pct(top.m, hsum);
-  return { id: 'time_of_day', text: `Most of your timed play is in the ${top.name} (${String(top.from).padStart(2, '0')}:00-${String(top.to).padStart(2, '0')}:00): ${part}%.`, value: part, unit: 'percent', part: top.name, from_hour: top.from, to_hour: top.to };
+  return { id: 'time_of_day', text: `Most of your timed play is in the ${top.name} (${CLOCK[top.from]} to ${CLOCK[top.to]}): ${part}%.`, value: part, unit: 'percent', part: top.name, from_hour: top.from, to_hour: top.to };
 }
 
 /** One-line highlights from fixed templates, each with the numbers behind it. */
