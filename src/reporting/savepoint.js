@@ -13,6 +13,7 @@ const STATUS = { playing: 'playing', beaten: 'finished', completed: 'finished', 
 export const NOTE = 'From Vestigo';
 const PAGE = 1000;
 const unknown = () => new ReportError('Savepoint gave an answer Vestigo does not know');
+const LONG = 300; // (the longest title it takes)
 const parse = (sig) => { try { return JSON.parse(sig); } catch { return null; } };
 /** Two games that IGDB tells apart are never one, whatever they are called. */
 const differ = (a, b) => !!(a && b && a !== b);
@@ -42,7 +43,7 @@ function matcher(all) {
   const byIgdb = new Map(all.filter((g) => g.igdb_id).map((g) => [g.igdb_id, g]));
   const byTitle = new Map();
   for (const g of all) for (const t of [g.title, ...(Array.isArray(g.alt_titles) ? g.alt_titles : [])]) { const k = normalizeTitle(String(t)); if (k && !byTitle.has(k)) byTitle.set(k, []); if (k) byTitle.get(k).push(g); }
-  return (g) => byIgdb.get(g.igdb_id) || (byTitle.get(normalizeTitle(g.title)) || []).find((x) => !differ(x.igdb_id, g.igdb_id)) || null;
+  return (g) => byIgdb.get(g.igdb_id) || (byTitle.get(normalizeTitle(g.title.slice(0, LONG))) || []).find((x) => !differ(x.igdb_id, g.igdb_id)) || null;
 }
 
 const same = (a, b) => ['start_year', 'start_month', 'end_year', 'end_month', 'hours'].every((k) => (a[k] ?? null) === (b[k] ?? null));
@@ -111,7 +112,7 @@ export const savepoint = {
       }
       const undated = +((g.minutes - known) / 60).toFixed(1);
       if (undated > 0) list.unshift({ hours: undated, note: NOTE });
-      const says = { of: names.of(g.id), title: g.title.slice(0, 300), igdb_id: g.igdb_id, status: STATUS[g.status] || null, rating: g.rating ? Math.max(1, Math.round(g.rating)) / 2 : null, periods: list };
+      const says = { of: names.of(g.id), title: g.title.slice(0, LONG), igdb_id: g.igdb_id, status: STATUS[g.status] || null, rating: g.rating ? Math.max(1, Math.round(g.rating)) / 2 : null, periods: list };
       const sent = (before.get(String(g.id)) || []).filter((b) => b.of === says.of); // (a deleted game's number is used again)
       // (what it was called and matched to before, unless that is another game of yours now)
       const earlier = sent.filter((b) => b.title && (b.igdb_id ? !ids.has(b.igdb_id) : !titles.has(normalizeTitle(b.title))));
@@ -129,7 +130,7 @@ export const savepoint = {
       const { game: g, says } = r;
       let there = find(g) || r.earlier.map(find).find(Boolean); // (renamed or matched again here: still the same game there)
       if (!there) {
-        const body = { title: g.title.slice(0, 300), ...(says.status ? { status: says.status } : {}), ...(says.rating ? { rating: says.rating } : {}), genres: g.genres.slice(0, 30).map((x) => x.slice(0, 60)),
+        const body = { title: g.title.slice(0, LONG), ...(says.status ? { status: says.status } : {}), ...(says.rating ? { rating: says.rating } : {}), genres: g.genres.slice(0, 30).map((x) => x.slice(0, 60)),
           ...(g.developers[0] ? { developer: g.developers.join(', ').slice(0, 200) } : {}), ...(g.released >= 1950 ? { release_year: g.released } : {}), ...(g.cover ? { cover_url: g.cover } : {}), ...(g.igdb_id ? { igdb_id: g.igdb_id } : {}), periods: says.periods };
         // (autofill off: Savepoint would look every game up first)
         let { status, data } = await ask('POST', '/games?autofill=0', body, [409]);
