@@ -64,7 +64,7 @@ export function register(r, app, ctx) {
     if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
     try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
-  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
