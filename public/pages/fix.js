@@ -1,5 +1,5 @@
 import { esc, icon, api, toast, fail, modal, rerender, cover, ago, plat, navigate, gameIdentity, releaseHint } from '../app.js';
-import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
+import { exactPlaytime, readMonth, readPlayText, playBody, playWords } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -663,8 +663,8 @@ export function playthroughFields(id, { release = null, hint = null } = {}) {
     </div>
     <div class="field"><label for="${id}-when">When</label><select class="input" id="${id}-when" name="when">
       <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getUTCFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
-    <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
-      <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
+    <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" data-month max="${yr}-12"></div>
+      <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" data-month max="${yr}-12"></div></div>
     ${whenSug ? `<div data-when="months" class="play-when-sug">${whenSug}</div>` : ''}
     <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
     <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
@@ -694,6 +694,18 @@ export function mountPlaythroughFields(el, id, refresh) {
   });
   sync();
 }
+/** The two months of the form as "2004-06" ('' = blank, null = not a month). A year alone is all of it. */
+function formMonths(el, id) {
+  return [['from', '01'], ['to', '12']].map(([name, m]) => {
+    const typed = el.querySelector(`[data-pt="${id}"] [name=${name}]`).value.trim();
+    return /^(19|20)\d\d$/.test(typed) ? `${typed}-${m}` : readMonth(typed);
+  });
+}
+/** What is wrong with the months typed, or ''. */
+function monthsProblem(el, id) {
+  if (el.querySelector(`[data-pt="${id}"] [name=when]`).value !== 'months') return '';
+  return formMonths(el, id).includes(null) ? 'Write each month like June 2004.' : '';
+}
 export function readPlaythroughForm(el, id) {
   const f = el.querySelector(`[data-pt="${id}"]`);
   const v = (n) => f.querySelector(`[name=${n}]`).value.trim();
@@ -705,7 +717,8 @@ export function readPlaythroughForm(el, id) {
   if (w === 'release') body.at_release = true;
   else if (w === 'year' && v('year')) body.year = Number(v('year'));
   else if (w === 'months') {
-    const [a, b] = [v('from'), v('to') || v('from')];
+    const [a, z] = formMonths(el, id);
+    const b = z || (/^\d{4}$/.test(v('from')) ? `${v('from')}-12` : a);
     if (a) {
       const [ya, ma] = a.split('-').map(Number); const [yb, mb] = b.split('-').map(Number);
       body.first_played_at = new Date(ya, ma - 1, 1, 12).toISOString();
@@ -881,7 +894,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
       if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">${BRAND.name}’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
       if (a.kind === 'release') return `<p class="small muted">${BRAND.name} doesn’t know when this game came out. Say a year instead, like “in 1998”.</p>`;
-      if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
+      if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" data-month max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
       return '';
     }).join('');
     // a guessed console can be changed with a tap
@@ -940,7 +953,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   });
   read.addEventListener('change', (e) => {
     const an = e.target.closest('.say-anchor');
-    if (an) { if (/^\d{4}-\d{2}$/.test(an.value)) { state.answers.anchors[an.dataset.anchor] = an.value; render(true); } return; }
+    if (an) { const month = readMonth(an.value); if (month) { state.answers.anchors[an.dataset.anchor] = month; render(true); } return; }
     const x = e.target.closest('.say-era');
     if (!x) return;
     const name = x.dataset.era;
@@ -1027,8 +1040,12 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
       input: `${sayField(id)}<details class="say-fields" data-say-fields="${id}" open><summary class="small">Or fill it in field by field</summary>${playthroughFields(id, { release: g.meta?.release_date || null, hint })}</details>`,
-      ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim()),
-      get waiting() { return sayOn() ? say.waiting() : hint.on ? `Say where you played it. Tap a suggestion to fill it in.` : 'Say where you played it.'; },
+      ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim() && !monthsProblem(el, id)),
+      waiting: (el) => {
+        if (sayOn()) return say.waiting();
+        if (el.querySelector(`#${id}-on`).value.trim()) return monthsProblem(el, id);
+        return hint.on ? 'Say where you played it. Tap a suggestion to fill it in.' : 'Say where you played it.';
+      },
       mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show, { ctx: { sessions: false } }); },
       request: async (dry, el) => {
         const fromSay = sayOn();

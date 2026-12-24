@@ -44,6 +44,19 @@ const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** "29 Jun 1998" */
 export const dayWords = (s) => { const [y, m, d] = parts(s); return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`; };
+/**
+ * A month typed by hand, as "2004-06": Firefox, and Safari on a Mac, have no month field and show a plain
+ * box instead. Reads "June 2004", "jun 2004", "6/2004" and "2004-06". '' = nothing typed, null = not a month.
+ */
+export function readMonth(text) {
+  const words = String(text || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
+  if (!words.length) return String(text || '').trim() ? null : '';
+  const year = words.find((w) => /^(19|20)\d\d$/.test(w));
+  const [m, more] = words.filter((w) => w !== year);
+  if (!year || !m || more) return null;
+  const n = /^\d{1,2}$/.test(m) ? Number(m) : m.length >= 3 ? MONTHS.findIndex((x) => x.toLowerCase().startsWith(m)) + 1 : 0;
+  return n >= 1 && n <= 12 ? `${year}-${String(n).padStart(2, '0')}` : null;
+}
 
 // ---------------------------------------------------------------------------------------------
 // words
