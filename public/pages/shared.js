@@ -769,11 +769,12 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   let namesP = null;
   const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
   let names = []; let found = null; let loading = false; let lookup = 0;
+  let namesIn = false; // read at least once: until then no title in the sentence is known to be missing
   let namesDown = false; // the library's names could not be read (the server is out of reach)
   // words the sentence names that no title matches whole ("stardew", "witcher 3"): the games the
   // search palette finds for them (the same search, /games?q=), offered before "add as a new game"
   const near = new Map(); let nearHit = null;
-  let alias = null; // { id, title, phrase }: "stardew" is Stardew Valley, once you said so
+  let alias = null; // { id, title, sure, phrase } or { choices, phrase }: "stardew" is Stardew Valley, once you said so
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   // a game that is not in the library is added together with its play, never before: Cancel leaves nothing
@@ -837,7 +838,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (!byHand && (found?.choices || found?.longer)) { nearHit = null; newTitle = ''; return; }
           if (!byHand && found?.fresh) { nearHit = null; newTitle = ''; freshNote(found.title); return; }
           // (with the library out of reach, a game you have would be offered as new: nothing is offered)
-          newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
+          newTitle = picked || byHand || loading || namesDown || !namesIn ? '' : sentenceTitle(say?.unused() || []);
           const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
           if (newTitle && !hits) lookNear(newTitle);
           nearHit = hits?.[0] || null;
@@ -855,7 +856,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         };
         // that game, named by these words: marked in the sentence as a title found there is
         const useNear = () => {
-          alias = { id: nearHit.id, title: nearHit.title, phrase: newTitle };
+          // (two editions of one name: which of them is asked, as for a title the sentence names whole)
+          const twins = near.get(newTitle.toLowerCase()).filter((g) => plainName(g.title) === plainName(nearHit.title)).map((g) => ({ id: g.id, title: g.title }));
+          alias = { ...(twins.length > 1 ? { choices: twins } : { id: nearHit.id, title: nearHit.title, sure: true }), phrase: newTitle };
           delete note.dataset.offer;
           say.redo(); follow();
         };
@@ -897,7 +900,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             const { phrase } = found.longer;
             asked.set(phrase.toLowerCase(), which.dataset.longer === 'new' ? 'new' : 'same');
             const other = which.dataset.longer !== 'new' && (near.get(phrase.toLowerCase()) || []).find((g) => String(g.id) === which.dataset.longer);
-            if (other && other.id !== found.id) alias = { id: other.id, title: other.title, phrase };
+            if (other && other.id !== found.id) alias = { id: other.id, title: other.title, sure: true, phrase };
             delete note.dataset.offer;
             say.redo(); follow();
             return;
@@ -911,6 +914,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         el.addEventListener('input', (e) => { if (e.target === box) fresh = ''; }, true);
         say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
           ctx: { nowDefault: true },
+          ready: () => { if (gp && el.isConnected && box.value.trim()) follow(); },
           nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
           // the game the sentence names: highlighted, and its words not read as when or where
           pre: (text) => {
@@ -918,7 +922,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             const newAt = at(fresh) || [...asked].filter(([, v]) => v === 'new').map(([k]) => at(k)).find(Boolean);
             const same = alias && at(alias.phrase);
             found = newAt ? { fresh: true, title: asTitle(text.slice(newAt.start, newAt.end)), ...newAt }
-              : same ? { id: alias.id, title: alias.title, sure: true, ...same } : findGame(text, names);
+              : same ? { ...alias, ...same } : findGame(text, names);
             const use = found && (!byHand || (picked && (found.id === picked.id || found.choices?.some(c => c.id === picked.id))));
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
@@ -1008,7 +1012,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         };
         let retry = null;
         const readNames = () => gameNames().then((xs) => {
-          namesDown = !xs; names = xs || [];
+          namesDown = !xs; names = xs || []; namesIn ||= !!xs;
           if (el.isConnected && box.value.trim()) { say.redo(); follow(); }
           show();
           // out of reach: asked again every few seconds while the sheet is open, not only as you type
