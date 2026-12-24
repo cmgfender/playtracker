@@ -35,18 +35,23 @@ function split(text) {
 }
 const keyOf = (line) => /^["']?([\w-]+)["']?[ \t]*:/.exec(line)?.[1] ?? null;
 
-/** A note's text with these properties set; only the empty ones and KEPT when it is a note of yours. */
-export function withProperties(text, props, { mine = false } = {}) {
+/** A note's text with these properties set and those gone taken out; only the empty ones and KEPT are set when it is a note of yours. */
+export function withProperties(text, props, { mine = false, gone = [] } = {}) {
   const { eol, lines: had, rest } = split(text);
   const lines = [...(had || [])];
+  // (a list or a long text goes on under its name)
+  const endOf = (at) => { let end = at + 1; while (end < lines.length && /^(?:[ \t]+\S|-(?:[ \t]|$))/.test(lines[end])) end++; return end; };
   for (const [key, value] of Object.entries(props)) {
     const line = `${key}: ${yaml(value)}`;
     const at = lines.findIndex((l) => keyOf(l) === key);
     if (at < 0) { lines.push(line); continue; }
-    let end = at + 1; // (a list or a long text goes on under its name)
-    while (end < lines.length && /^(?:[ \t]+\S|-(?:[ \t]|$))/.test(lines[end])) end++;
+    const end = endOf(at);
     const empty = end === at + 1 && /^[^:]*:\s*(?:""|''|\[\s*\]|null|~)?\s*$/.test(lines[at]);
     if (!mine || KEPT.has(key) || empty) lines.splice(at, end - at, line);
+  }
+  for (const key of mine ? [] : gone) {
+    const at = lines.findIndex((l) => keyOf(l) === key);
+    if (at >= 0) lines.splice(at, endOf(at) - at);
   }
   return `---${eol}${lines.join(eol)}${eol}---${eol}${rest}`;
 }
@@ -144,7 +149,10 @@ export const obsidian = {
       // (yours unless it holds an id of ours, for this game or for one that is gone)
       const mine = text !== null && !property(text, 'vestigo_id');
       taken.add(path.toLowerCase());
-      const next = withProperties(text ?? (r.props.cover ? `![|260](${r.props.cover})\n` : ''), { ...r.props, [mine ? 'vestigo_link' : 'vestigo_id']: r.id }, { mine });
+      // what the last send wrote and the game no longer has (a rating or a finish taken back)
+      let before = {}; try { before = JSON.parse(r.was)[1] || {}; } catch { /* never sent */ }
+      const gone = Object.keys(before).filter((k) => !(k in r.props));
+      const next = withProperties(text ?? (r.props.cover ? `![|260](${r.props.cover})\n` : ''), { ...r.props, [mine ? 'vestigo_link' : 'vestigo_id']: r.id }, { mine, gone });
       if (next !== text) await ask(noteUrl(config, path), { method: 'PUT', headers: { 'Content-Type': 'text/markdown' }, raw: true, body: next });
     });
   },

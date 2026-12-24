@@ -17,6 +17,7 @@
 //   unit         what a row is, when it is not a game ('session')
 //   offer        said with the count when it is turned on, when not every row will go
 //   keep         what was sent is remembered after disconnecting too (its keys then name the server)
+//                (each row comes to send with was: the sig last sent for its key)
 //   send(rows, { config, fetch, memo })   resolves to what is settled: keys, or { key, sig?, passed? } to
 //                remember another sig, or a row it has no place for (passed). memo is a Map for one whole send
 //   test({ config, fetch })         resolves to a sentence, or throws a ReportError
