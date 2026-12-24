@@ -1,0 +1,93 @@
+// A platform that turns requests away, or answers with nothing, says nothing about a game: its achievements
+// stay due. One short block during the first import used to mark hundreds of games as having none, and their
+// history was never dated by them.
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.js';
+import { Settings } from '../src/services/settings.js';
+import { SyncService } from '../src/services/sync.js';
+
+const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+const realFetch = globalThis.fetch;
+const realTimeout = globalThis.setTimeout;
+const realNow = Date.now;
+// (requests are spaced by seconds)
+const quick = (fn, ms, ...a) => realTimeout(fn, ms >= 20_000 ? ms : ms / 500, ...a);
+afterEach(() => { globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout; Date.now = realNow; });
+
+const UNLOCK = Date.UTC(2023, 10, 14);
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const BAD = {
+  'its network turns requests away': () => new Response('<html><head><title>Access Denied</title></head><body>Access Denied</body></html>', { status: 403, headers: { 'content-type': 'text/html' } }),
+  'it answers with nothing': () => json(200, {}),
+  'it is down': () => json(503, {}),
+  'it asks for a pause': () => json(429, {}),
+};
+
+function good(u) {
+  if (/GetPlayerAchievements/.test(u)) return json(200, { playerstats: { success: true, achievements: [{ apiname: 'A', name: 'A', achieved: 1, unlocktime: UNLOCK / 1000 }] } });
+  if (/trophyTitles/.test(u)) return json(200, { titles: new URL(u).searchParams.get('npTitleIds').split(',').map((id) => ({ npTitleId: id, trophyTitles: [{ npCommunicationId: `NP${id}`, npServiceName: 'trophy' }] })) });
+  if (/trophies\?/.test(u)) return json(200, { trophies: [{ trophyId: 0, trophyName: 'A', trophyType: 'bronze', earned: true, earnedDateTime: new Date(UNLOCK).toISOString() }] });
+  if (/GetGameInfoAndUserProgress/.test(u)) return json(200, { ID: Number(new URL(u).searchParams.get('g')), NumDistinctPlayers: 9, Achievements: { 1: { ID: 1, Title: 'A', DateEarned: '2023-11-14 00:00:00', NumAwarded: 3, BadgeName: '1', DisplayOrder: 1 } } });
+  return json(200, {});
+}
+
+function library(platform, games = 4) {
+  const db = openDb(':memory:');
+  const svc = new SyncService({ db, settings: new Settings(db), log: quiet });
+  const state = { steamid64: '76561198000000000', access_token: 'a', access_expires_at: Date.now() + 9e9, profile_at: Date.now() };
+  const acc = Number(db.prepare('INSERT INTO accounts(platform, name, created_at, config, state, last_sync_at) VALUES (?, ?, 0, ?, ?, ?)')
+    .run(platform, 'me', JSON.stringify({ api_key: 'key-of-mine', username: 'me' }), JSON.stringify(state), Date.now()).lastInsertRowid);
+  for (let i = 1; i <= games; i++) {
+    const g = Number(db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(`Game ${i}`, `game ${i}`).lastInsertRowid);
+    db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_played_at) VALUES (?, ?, ?, ?, ?, 900, 900, ?, ?)')
+      .run(acc, g, platform, String(1000 + i), `Game ${i}`, Date.now(), Date.UTC(2024, 5, 1));
+  }
+  const count = (where) => db.prepare(`SELECT COUNT(*) n FROM entries WHERE ${where}`).get().n;
+  return {
+    db, svc, given: () => count('enriched_at IS NOT NULL OR ach_v > 0'),
+    dated: () => count("json_extract(hist, '$.anchors') IS NOT NULL"), read: () => db.prepare('SELECT COUNT(DISTINCT entry_id) n FROM achievements').get().n,
+    run: () => svc.enrich(acc), stop: () => { svc.stopping = true; db.close(); },
+  };
+}
+
+const GAME = /GetPlayerAchievements|trophies\?|GetGameInfoAndUserProgress/;
+
+for (const platform of ['steam', 'psn', 'retroachievements']) {
+  for (const [what, bad] of Object.entries(BAD)) {
+    test(`${platform}: ${what} for a while, and every game is still read and dated after it`, async () => {
+      globalThis.setTimeout = quick;
+      const lib = library(platform);
+      globalThis.fetch = async (u) => (GAME.test(String(u)) ? bad() : good(String(u)));
+      for (let i = 0; i < 4; i++) await lib.run(); // (more often than the three attempts a game gets)
+      assert.equal(lib.given(), 0, 'no game is taken to have none');
+      lib.svc.quota.clear(); // (the pause it asked for is over)
+      globalThis.fetch = async (u) => good(String(u));
+      await lib.run();
+      assert.deepEqual([lib.read(), lib.dated()], [4, 4]);
+      lib.stop();
+    });
+  }
+}
+
+test('games that can never be read still come to an end', async () => {
+  globalThis.setTimeout = quick;
+  const lib = library('steam');
+  globalThis.fetch = async (u) => (GAME.test(String(u)) ? json(500, {}) : good(String(u)));
+  let shift = 0;
+  Date.now = () => realNow() + shift;
+  for (let i = 0; i < 3; i++) { await lib.run(); shift += 7 * 3_600_000; }
+  assert.equal(lib.given(), 4);
+  lib.stop();
+});
+
+test('one game that keeps failing among others that are read gets its three attempts, as before', async () => {
+  globalThis.setTimeout = quick;
+  const lib = library('steam');
+  globalThis.fetch = async (u) => (/appid=1001&/.test(String(u)) ? json(500, {}) : good(String(u)));
+  await lib.run();
+  assert.equal(lib.given(), 3);
+  await lib.run(); await lib.run();
+  assert.equal(lib.given(), 4);
+  lib.stop();
+});

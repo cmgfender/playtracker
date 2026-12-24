@@ -24,6 +24,9 @@ export class ProviderError extends Error {
   }
 }
 
+/** Did the platform itself fail to answer (turned away, down, no connection, an empty reply)? That says nothing about the game asked for. */
+export const noAnswer = (err) => err instanceof ProviderError && !!(err.blocked || err.rateLimited || !err.status || err.status >= 500);
+
 const SECRET_PARAM = /^(y|key|.*(api_?key|token|secret|password))$/i;
 const SECRET_HEADER = /^(authorization|x-authorization|cookie|.*(key|token|secret))$/i;
 

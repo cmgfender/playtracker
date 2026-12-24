@@ -40,6 +40,8 @@ const ACH_STALE_AFTER = 30 * 24 * 3_600_000;
 // Xbox titles with fewer unlocks stored than Xbox reports: read again this often, this many per run
 const XBOX_SHORT_EVERY = 7 * 24 * 3_600_000;
 const XBOX_SHORT_MAX = 3;
+// a platform that answers for no title at all: its runs count as one failed attempt in this long (countsAsTry)
+const AWAY_EVERY = 6 * 3_600_000;
 // a total lower than ours this many reports in a row, over a day or more, is the platform's own
 // correction, not a glitch (see applyItems: platform_offset)
 const LOW_SYNCS = 3;
@@ -667,6 +669,7 @@ export class SyncService {
     this.generation = new Map(); // accountId -> changed when deleted or reconnected
     this.enrichTries = new Map(); // entryId -> failed enrichment attempts
     this.achTries = new Map(); // entryId -> failed achievement reads
+    this.awayAt = new Map(); // account id -> when a run in which the platform answered nothing last counted as an attempt
     this.achHour = new Map(); // accountId -> { hour, calls }: Xbox back-fill requests this clock hour
     this.platformCache = new TtlCache(1000); // platform data all accounts share (Steam schemas, rarity)
     this.soon = new Map();
@@ -798,6 +801,7 @@ export class SyncService {
     this.enriching.clear();
     this.enrichTries.clear();
     this.achTries.clear();
+    this.awayAt.clear();
     this.soon.clear();
     this.presencePolls.clear();
     this.presenceState.clear();
@@ -1158,6 +1162,7 @@ export class SyncService {
         const { updates: replies, state } = await provider.enrich(account, entries, this.ctxFor(account, { counters, optional: true }));
         if (!live()) return null; // the account was deleted meanwhile
         const updates = this.stillThere(account.id, entries, replies);
+        const counts = this.countsAsTry(account.id, updates);
         let anchored = 0;
         tx(this.db, () => {
           // refreshed tokens (PSN) are kept
@@ -1167,11 +1172,11 @@ export class SyncService {
             if (u.anchors?.length) anchored++;
             // a title that keeps failing is given up after 3 attempts (no endless retry loop); one
             // the budget cut short (resume: read on from there) is no failed attempt
-            const tries = u.done ? 0 : (this.enrichTries.get(u.entryId) || 0) + (u.resume ? 0 : 1);
+            const tries = u.done ? 0 : (this.enrichTries.get(u.entryId) || 0) + (u.resume || !counts ? 0 : 1);
             if (u.done || tries >= 3) { this.db.prepare('UPDATE entries SET enriched_at = ? WHERE id = ?').run(Date.now(), u.entryId); this.enrichTries.delete(u.entryId); } else this.enrichTries.set(u.entryId, tries);
             if (u.done || tries >= 3 || u.resume) progressed++;
             // the same replies carry the achievements themselves (given up along with the title)
-            this.readAchievements(u, t0, { giveUp: !u.done && tries >= 3 });
+            this.readAchievements(u, t0, { giveUp: !u.done && tries >= 3, counts });
           }
           flushRollups(this.db);
           reinferMany(this.db, updates.map((u) => u.entryId), { account, settings: this.settings.all() });
@@ -1220,6 +1225,22 @@ export class SyncService {
     return updates.filter((u) => ext.has(u.entryId) && row.get(u.entryId, accountId)?.ext_id === ext.get(u.entryId));
   }
 
+  /**
+   * Is a failed read held against its title (given up after three)? Not while the platform answers for no
+   * title at all: three syncs during an outage gave up a whole library, and its history was never dated by
+   * its achievements. Such runs count as one attempt in AWAY_EVERY, so titles that can never be read
+   * still come to an end. away (on an update): the platform did not answer (http.js noAnswer);
+   * 'all': it turns every request away.
+   */
+  countsAsTry(accountId, updates) {
+    const all = updates.length >= 3 && updates.every((u) => u.away);
+    if (!all && !updates.some((u) => u.away === 'all')) return true;
+    const last = this.awayAt.get(accountId); const now = Date.now();
+    if (last != null && now >= last && now - last < AWAY_EVERY) return false;
+    this.awayAt.set(accountId, now);
+    return true;
+  }
+
   // ---------- achievements / trophies (background) ----------
   /**
    * Store the achievements a provider read for one title (an update { entryId, achievements, done,
@@ -1230,14 +1251,14 @@ export class SyncService {
    * a failed attempt. total = how many the platform says the title has (undefined: not said).
    * Never touches sessions, totals or history.
    */
-  readAchievements(u, at, { giveUp = false } = {}) {
+  readAchievements(u, at, { giveUp = false, counts = true } = {}) {
     const db = this.db;
     const read = u.achievements !== undefined && u.done !== false && !u.partial;
     // a full list (not only its last pages) drops what an import listed that the platform does not
     if (Array.isArray(u.achievements)) storeAchievements(db, u.entryId, u.achievements, { complete: read && u.whole !== false });
     if (u.total !== undefined && (read || u.total != null)) db.prepare('UPDATE entries SET ach_total = ? WHERE id = ?').run(amount(u.total), u.entryId);
     if (u.resume && !read) return false;
-    const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + 1;
+    const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + (counts ? 1 : 0);
     if (read || giveUp || tries >= 3) {
       db.prepare('UPDATE entries SET ach_v = ?, ach_at = ? WHERE id = ?').run(ACH_VERSION, at, u.entryId);
       this.achTries.delete(u.entryId);
@@ -1303,10 +1324,11 @@ export class SyncService {
       const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
       const updates = this.stillThere(account.id, [...played, ...back], replies);
+      const counts = this.countsAsTry(account.id, updates);
       tx(db, () => {
         if (state) db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ...state }), account.id);
         for (const u of updates) {
-          const ok = this.readAchievements(u, t0);
+          const ok = this.readAchievements(u, t0, { counts });
           if (u.resume && !ok) resumed++;
           if (ok) read++;
           // the hourly share counts requests (an Xbox title of several pages takes one per page)

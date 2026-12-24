@@ -1,4 +1,4 @@
-import { ProviderError, spacer } from './http.js';
+import { ProviderError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 
@@ -273,12 +273,13 @@ export const psn = {
         calls++;
         try {
           const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
-          titles = new Map((r?.titles || []).map((t) => [t.npTitleId, t.trophyTitles || []]));
+          if (!Array.isArray(r?.titles)) throw new ProviderError('PlayStation returned no trophy sets');
+          titles = new Map(r.titles.map((t) => [t.npTitleId, t.trophyTitles || []]));
           for (const e of batch) ctx.cache?.set(`psn:sets:${e.ext_id}`, titles.get(e.ext_id) || [], DAY);
         } catch (err) {
           if (err.rateLimited || err.auth || err.blocked) break;
           const none = err.status === 404 || err.status === 400;
-          for (const e of batch) updates.push({ entryId: e.id, anchors: [], done: none, ...(none ? { achievements: null } : {}) });
+          for (const e of batch) updates.push({ entryId: e.id, anchors: [], done: none, away: noAnswer(err), ...(none ? { achievements: null } : {}) });
           continue;
         }
       }
@@ -296,10 +297,13 @@ export const psn = {
           let r = null;
           try {
             r = await ctx.http(`${M}/trophy/v1/users/me/npCommunicationIds/${encodeURIComponent(set.npCommunicationId)}/trophyGroups/all/trophies?npServiceName=${svc}`, { headers }, { retries: 1 });
+            // (an empty answer says nothing about the trophies)
+            if (!Array.isArray(r?.trophies)) { r = null; u.done = false; u.away = true; }
             u.anchors.push(...earnedTimes(r));
           } catch (err) {
-            if (err.rateLimited) { u.done = false; break; }
-            if (!(err.status === 404 || err.status === 400 || err.status === 403)) u.done = false;
+            // Sony turning every request away for a while says nothing about this game: it stays due
+            if (err.rateLimited || err.blocked) { updates.push({ entryId: e.id, anchors: u.anchors, done: false, away: 'all' }); break batches; }
+            if (!(err.status === 404 || err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); }
           }
           if (r) {
             const x = await this.trophyList(e, set.npCommunicationId, svc, r, ctx, { headers, gap, budget: details, order: k * 10_000 });
@@ -336,7 +340,7 @@ export const psn = {
       try {
         list = await ctx.http(`${M}/trophy/v1/npCommunicationIds/${encodeURIComponent(comm)}/trophyGroups/all/trophies?npServiceName=${svc}`, { headers }, { retries: 1 });
       } catch (err) {
-        if (err.status === 404 || err.status === 400 || err.status === 403) ctx.cache?.set(`psn:nolist:${comm}`, true, DAY);
+        if (!err.blocked && (err.status === 404 || err.status === 400 || err.status === 403)) ctx.cache?.set(`psn:nolist:${comm}`, true, DAY);
         else partial = true;
       }
     }
@@ -346,7 +350,7 @@ export const psn = {
   /** Read titles' trophies again (played since, or never read): the requests of enrichment, sets mapped recently reused. */
   async achievements(account, entries, ctx, { maxCalls = 120 } = {}) {
     const { updates, state } = await this.enrich(account, entries, ctx, { maxCalls, knownSets: true });
-    return { updates: updates.map(({ entryId, achievements, done, partial }) => ({ entryId, achievements, done, partial })), state };
+    return { updates: updates.map(({ entryId, achievements, done, partial, away }) => ({ entryId, achievements, done, partial, away })), state };
   },
 
   async presence(account, ctx) {
