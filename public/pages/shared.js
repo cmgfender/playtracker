@@ -1016,6 +1016,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           clearTimeout(retry);
           if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
         });
+        box.dataset.kept = ''; // (closing the sheet doesn't lose it, so it doesn't ask)
         box.addEventListener('input', () => {
           addDrafts.set(draftKey, box.value);
           if (namesDown) readNames(); else follow(); // (out of reach: asked again as you type)
