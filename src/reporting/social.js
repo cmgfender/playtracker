@@ -1,4 +1,4 @@
-// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game.
+// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game. (micropub.js posts to a blog the same way.)
 //
 //  - Posts are public, so nothing from before it was turned on ever goes (fromNow), whatever is imported,
 //    shown again or dated later. A finish older than a week doesn't either, and three posts a day is
@@ -40,7 +40,7 @@ export function words(g, tags = [], as = (s) => s) {
  * its title and its copies, so a rename, a merge into another copy or a number used again changes nothing.
  * all: every finished game, to mark what is there when posting is turned on.
  */
-const finished = (target) => ({ db, all = false }) => {
+export const finished = (target) => ({ db, all = false }) => {
   const from = new Date(); from.setDate(from.getDate() - DAYS);
   const today = dayKey(Date.now());
   const since = Number(db.prepare("SELECT sig FROM reports_sent WHERE target = ? AND key = 'since'").get(target)?.sig) || null;
@@ -82,7 +82,7 @@ const finished = (target) => ({ db, all = false }) => {
 };
 
 const TAGS = { key: 'tags', label: 'Hashtags', optional: true, placeholder: '#gaming', help: 'Added to the end of each post. Up to five.' };
-const NOTES = [
+export const NOTES = [
   'Only games you finish after you turn this on. Nothing from before is posted, and neither is a game you finished over a week ago.',
   'A post says “I finished Hades after 23 hours. My rating: 9/10.” The rating is only there if you gave one before it went.',
   'One post per game, and at most three posts a day. More games finished that day are not posted later.',
@@ -209,7 +209,7 @@ export const bluesky = {
 };
 
 /** One post per row to a place that can't be asked what it already has: one left in doubt is never sent again. */
-const onceEach = (rows, trying, post) => each(rows, async (r) => {
+export const onceEach = (rows, trying, post) => each(rows, async (r) => {
   if (r.left) return;
   trying?.([{ key: r.key, sig: r.sig }]);
   try { await post(r); } catch (err) {
