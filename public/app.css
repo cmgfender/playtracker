@@ -601,6 +601,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .sess .sub .badge[title^="Exact time unknown"] { display: none; }
 }
 .item .amt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.picking .sess { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .item.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .item svg:where(:not([width], [class*="ic-"])) { width: 16px; height: 16px; flex: none; } /* an unsized icon never grows to the row */
 .item .btn svg { width: 17px; height: 17px; }

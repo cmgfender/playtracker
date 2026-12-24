@@ -1,6 +1,7 @@
 import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, fail, state, plural } from '../app.js';
 import { sessionItem, sessionRows, sameLaunches, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
+import { haptic } from '../app.js';
 
 // =====================================================================
 // Sessions
@@ -268,7 +269,7 @@ export async function sessions(view, stale) {
       setPeriod('all');
     }
   });
-  const toggleSelect = (on) => { selecting = on; sel.clear(); lastPick = null; $('#s-bulk').classList.toggle('hide', !on); draw(); };
+  const toggleSelect = (on) => { selecting = on; sel.clear(); lastPick = null; $('#s-bulk').classList.toggle('hide', !on); list.classList.toggle('picking', on); draw(); };
   $('#s-select').addEventListener('click', () => toggleSelect(!selecting));
   // Done hides the bar it is in: focus goes back to Select, which opened it
   $('#s-bulk-x').addEventListener('click', () => { toggleSelect(false); $('#s-select').focus(); });
@@ -286,6 +287,15 @@ export async function sessions(view, stale) {
       b.indeterminate = !b.checked && rows.some(x => sel.has(x.id));
     }
   };
+  // while selecting, a session is picked wherever its row is pressed: its game's page would drop the selection
+  // (before the page's own link handler; a press with Ctrl or Cmd still opens the game in a new tab)
+  list.addEventListener('click', (e) => {
+    const box = selecting && !e.ctrlKey && !e.metaKey && !e.target.closest('[data-sel]') && e.target.closest('.sess')?.querySelector('[data-sel]');
+    if (!box) return;
+    e.preventDefault(); e.stopPropagation();
+    box.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: e.shiftKey }));
+    haptic('selection');
+  }, true);
   // shift-click: everything between the last ticked row and this one takes this one's state
   list.addEventListener('click', (e) => {
     const box = e.target.closest('[data-sel]');
