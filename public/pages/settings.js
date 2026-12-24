@@ -517,7 +517,7 @@ Celeste,PC,1:30</pre>
             <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
             <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
-            <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
+            <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. Every session the console logged comes in at its real time. If several people play, only the one who played most comes in.</p>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>

@@ -216,6 +216,29 @@ Unreadable,GOG,PC (Windows),a while,,
     assert.equal(list()[0].last, 1577888350_000);
   });
 
+  test('Switch (NX Activity Log): every sitting it logged, at its own times; a newer export adds only the new ones', async () => {
+    const T = 1700000000; // clock and steady timer run apart by a fixed amount, as on the console
+    const e = (type, s, steady = s) => ({ type, clockTimestamp: T + s, steadyTimestamp: 5000 + steady });
+    const sit = (from, on, off = 0) => [e('Launched', from), e('Gained Focus', from), e('Lost Focus', from + on), ...(off ? [e('Gained Focus', from + on + off), e('Lost Focus', from + on + off + 600)] : []), e('Closed', from + on + off + (off ? 600 : 0))];
+    const file = (events, playtime) => JSON.stringify({ exportString: 'x', exportTimestamp: T + 9e6, exportVersion: '1.4.0', users: [{ name: 'Me', titles: [
+      { id: '0100', name: 'Hades', events, summary: { firstPlayed: T, lastPlayed: T + 200000, launches: 3, playtime } }] }] });
+    // 60m 30s; 30 minutes, an hour asleep, 10 more;
+    // a crash with no Closed; and noise that says nothing
+    const events = [...sit(0, 3630), ...sit(86400, 1800, 3600), e('Launched', 180000), e('Gained Focus', 180000), e('Unknown', 180100), { type: 'Lost Focus', clockTimestamp: 'x' }, e('Lost Focus', 181830),
+      ...sit(200000, 1200), null, e('Closed', 300000)];
+    const plays = () => db.prepare("SELECT started_at s, ended_at e, minutes m FROM sessions WHERE kind = 'play' ORDER BY started_at").all().map((x) => [x.s / 1000 - T, x.e / 1000 - T, x.m]);
+    const { body } = await post('/import', file(events, 3630 + 2400 + 1830 + 1200 + 36000), 'application/json');
+    assert.equal(body.sessions, 4, JSON.stringify(body));
+    const want = [[0, 3630, 60], [86400, 92400, 40], [180000, 181830, 31], [200000, 201200, 20]];
+    assert.deepEqual(plays(), want);
+    assert.deepEqual(brief(), [['Hades', 'switch', 751]], 'the total is the console’s: what the log no longer holds is history');
+    await post('/import', file(events, 3630 + 2400 + 1830 + 1200 + 36000), 'application/json');
+    assert.deepEqual(plays(), want, 'the same file again adds nothing');
+    await post('/import', file([...events, ...sit(400000, 600)], 3630 + 2400 + 1830 + 1200 + 36000 + 600), 'application/json');
+    assert.deepEqual(plays(), [...want, [400000, 400600, 10]]);
+    assert.deepEqual(brief(), [['Hades', 'switch', 761]]);
+  });
+
   test('Cemu: only the game list is read, by the name you gave a game', async () => {
     const e = (name, custom, s, last) => `<Entry><title_id>1</title_id><name>${name}</name><custom_name>${custom}</custom_name><time_played>${s}</time_played><last_played>${last}</last_played><favorite>false</favorite></Entry>`;
     const { body } = await apps({ 'cemu/settings.xml': `<?xml version="1.0"?><content><RecentLaunchFiles><Entry>C:\\a.rpx</Entry></RecentLaunchFiles><GameCache>${e('MARIO KART 8', '', 36000, 1605034148)}${e('The Legend of Zelda\nBreath of the Wild', '', 7200, 1605034148)}${e('BAYO2', 'Bayonetta 2', 60, 1605034148)}${e('Never', '', 0, 0)}</GameCache></content>` });
