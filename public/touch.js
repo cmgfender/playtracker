@@ -127,3 +127,17 @@ export function returnKeys() {
     if (what === 'next') { e.preventDefault(); nextField(f).focus(); } else setTimeout(() => f.blur()); // (a form of one field is sent first)
   });
 }
+
+/** Scrolling what a search found puts the keyboard away, as it does in iOS's own lists. The words stay. */
+export function scrollHidesKeyboard() {
+  let y = null;
+  document.addEventListener('touchstart', (e) => {
+    const f = document.activeElement;
+    y = e.touches.length === 1 && f?.matches?.('input') && (f.type === 'search' || f.closest('.search')) && f.getAttribute('role') !== 'combobox' && e.target !== f ? e.touches[0].clientY : null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (y === null || Math.abs(e.touches[0].clientY - y) < 12) return;
+    y = null;
+    document.activeElement?.blur?.();
+  }, { passive: true });
+}

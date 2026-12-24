@@ -8,7 +8,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, scrollHidesKeyboard, swipeRows } from './touch.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -1350,7 +1350,7 @@ function sectionBar(p) {
  * browser they are above it. Either way they are never below what a page says about itself: that is longer on
  * one page than on the next, and the tab you tapped moved away from under your finger.
  */
-const tabsUnderTitle = () => !!window.vestigoApp && matchMedia('(max-width: 600px)').matches;
+const tabsUnderTitle = () => !!window.vestigoApp && matchMedia('(max-width: 600px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse)').matches;
 
 /** Move the highlight in the sidebar and tab bar (the shell stays: rebuilding it would drop focus and the leaving view). */
 function markNav(p) {
@@ -1838,8 +1838,8 @@ export async function route({ focus = false } = {}) {
         setTitle('Not found');
         view.innerHTML = notFoundState(name === 'game' ? 'This game isn’t in your library. It may have been deleted or merged into another.' : 'It may have been deleted or merged.');
       } else if (e.proxySignIn) view.innerHTML = proxySignInState();
-      else view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
-        : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
+      else { nameUnopened(name); view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
+        : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`; }
     } finally {
       if (loadingView === load) loadingView = null;
       drawn.disconnect();
@@ -1862,6 +1862,12 @@ export async function route({ focus = false } = {}) {
   swapPage(view, move);
   view.removeAttribute('aria-busy');
   if (focus) focusPage(view);
+}
+
+/** A game's or a series' page is named by what it loads: one that didn't open says what it is, not the first page's name. */
+function nameUnopened(name) {
+  const what = { game: 'Game', franchise: 'Series', legend: 'Legend' }[name];
+  if (what && document.title === APP) setTitle(what);
 }
 
 /** The one "not found" page: an unknown address, and a game or item that isn't there. */
@@ -2671,7 +2677,7 @@ if (typeof window.vestigoApp?.gameMenu === 'function') {
   window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
   setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
-if (window.vestigoApp) { swipeRows(haptic); returnKeys(); }
+if (window.vestigoApp) { swipeRows(haptic); returnKeys(); scrollHidesKeyboard(); }
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
 const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
 if (nativePull) {
@@ -3127,7 +3133,8 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   const settings = await api('/settings', { opening: true }).catch(() => ({}));
   if (generation !== sessionGeneration || state.needLogin) return;
   state.settings = settings;
-  applyTheme(state.settings);
+  // (settings that didn't come through leave the look of last time, which index.html already put back)
+  if (settings.theme) applyTheme(settings);
   // follow the theme when it is 'auto' and the system switches (once, however often you sign in)
   if (!themeWatch) matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (state.settings?.theme === 'auto') applyTheme(state.settings); });
   themeWatch = true;
