@@ -215,8 +215,14 @@ export function sessionRow(s) {
   };
 }
 
-export const SESSION_SELECT = `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, g.title, g.cover_url
+// Only edit-capable reads need the copy identity. Keep private columns out
+// of sessionRow and skip metadata extraction on ordinary history reads.
+const sessionSelect = (extra) => `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, g.title, g.cover_url${extra}
   FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id`;
+export const SESSION_SELECT = sessionSelect('');
+export const VERSIONED_SESSION_SELECT = sessionSelect(`,
+    g.created_at game_created_at, a.created_at account_created_at, e.first_seen_at, e.ext_id, e.excluded,
+    CASE WHEN e.account_id IS NULL AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END played_on`);
 
 /** tag=a|b: the items, with "\\|" and "\\\\" inside a name standing for | and \\ (names are free text). */
 export function splitTags(v) {
