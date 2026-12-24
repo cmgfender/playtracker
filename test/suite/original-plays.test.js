@@ -206,6 +206,29 @@ describe('what "Add a play" offers (play-options): the same on the web and the i
     } finally { h.close(); }
   });
 
+  test('no IGDB and no release year: the systems your own copies are on, not an empty list', async () => {
+    const h = await fresh();
+    try {
+      const { ids } = await store(h, [['Nobody Knows This One', 60]]);
+      const id = ids['Nobody Knows This One'];
+      const ons = async (platform, meta = '{}') => {
+        h.db.prepare('UPDATE entries SET platform = ?, meta = ? WHERE game_id = ?').run(platform, meta, id);
+        const o = await h.get(`/games/${id}/play-options`);
+        assert.equal(o.releases[0].year, null);
+        return o.releases[0].consoles;
+      };
+      assert.deepEqual(await ons('steam'), [{ platform: 'pc', label: 'PC' }]);
+      assert.deepEqual(keys(await ons('psn')), ['ps5', 'ps4'], 'PlayStation did not say which: both');
+      assert.deepEqual(keys(await ons('psn', '{"category":"ps4_game"}')), ['ps4']);
+      assert.deepEqual(keys(await ons('xbox', '{"devices":["Xbox360"]}')), ['x360']);
+      assert.deepEqual(keys(await ons('nintendo')), ['switch']);
+      assert.deepEqual(await ons('custom'), [], 'a copy that does not say');
+      const { platform } = (await ons('steam'))[0];
+      const r = await h.post(`/games/${id}/playthroughs`, { platform, year: 2020, minutes: 5 * H });
+      assert.equal(r.game_id, id, 'and what is offered can be saved');
+    } finally { h.close(); }
+  });
+
   // IGDB answers as a real library got them (Dec 2026): each port is an entry of its own
   const hit = (name, year, platforms) => ({ name, year, platforms });
   const keys = (cs) => cs.map((c) => c.platform);
