@@ -162,9 +162,10 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const l = [last, g.last_day, openedDay].filter(Boolean).sort().at(-1);
     const quiet = Math.round((new Date(`${today}T12:00`) - new Date(`${l}T12:00`)) / DAY);
     const state = g.state === 'finished' ? 'You finished it. ' : g.state === 'dropped' ? 'You set it down. ' : '';
+    // (weeks, then full months: as the top of the page says it)
     chapter('now', 'Where it is now', quiet <= 14 && g.state === 'finished' ? 'You finished it, and still go back: ' : state,
       quiet <= 14 ? [g.state === 'finished' ? 'you' : 'It is still going: you', ' last played it ', when(l, false), '.']
-      : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${count(Math.max(1, Math.round(quiet / 30.44)), 'month')} ago.`]
+      : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${quiet < 30 ? count(Math.round(quiet / 7), 'week') : count(Math.max(1, Math.floor(quiet / 30.44)), 'month')} ago.`]
         : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? `${Math.floor(quiet / 365.25)} years` : 'over a year'}.`]);
   } else if (g.state === 'finished') chapter('now', 'Where it is now', 'You finished it.');
   return { standing, span, chapters };
