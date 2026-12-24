@@ -4,7 +4,7 @@ import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, overflow, labelViolations, sampleContrasts, PHONE } from './helpers/ui-e2e-harness.js';
 
-const ALL = 'achievements,rarity,streaks,comparisons,devices,ratings,notes,lengths,genres,captures,tidy';
+const ALL = 'achievements,rarity,streaks,comparisons,devices,ratings,notes,lengths,genres,captures,tidy,addons,have,cost';
 
 describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
   let S; let browser; let guard; let id;
@@ -46,7 +46,7 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
       await page.locator('#show-all').click();
       await waitUntil(async () => (await hidden()) === '', { message: 'everything' });
       await waitUntil(() => captures.isVisible(), { message: 'Captures is back' });
-      assert.equal(await page.locator('#show [data-show]:checked').count(), 11);
+      assert.equal(await page.locator('#show [data-show]:checked').count(), 14);
       assert.equal(await page.locator('[data-show="rarity"]').isDisabled(), false);
       clean(h);
     } finally { await h.close(); }
@@ -92,6 +92,34 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
       await see('/milestones');
       assert.equal(await page.locator('.subnav').count(), 0, 'no bar for a single page');
       assert.equal(await page.locator('#view h1').innerText(), 'Trophy case');
+      clean(h);
+    } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
+  });
+
+  test('add-ons, how you have a game and what an hour cost each go on their own', async () => {
+    await S.ok(`/games/${id}`, { method: 'PATCH', body: { have: 'bought', paid: 30 } });
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    // (is there: the badge on the cover, the menu's line, Library's filter and Insights' section)
+    const seen = async () => {
+      await page.goto(`${S.origin}/game/${id}`); await waitView(page);
+      const badge = await page.locator('[data-st="cost"]').count();
+      await page.locator('#g-more').click();
+      const line = page.locator('#g-have');
+      const menu = await line.count() ? await line.innerText() : '';
+      await page.goto(`${S.origin}/insights`); await waitView(page);
+      return { badge, menu, cost: /What an hour cost/i.test(await page.locator('#view').innerText()) };
+    };
+    try {
+      let x = await seen();
+      assert.equal(x.badge, 1); assert.match(x.menu, /Bought · \$30/); assert.equal(x.cost, true);
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: 'cost' } });
+      x = await seen();
+      assert.equal(x.badge, 0); assert.match(x.menu, /Bought$/); assert.equal(x.cost, false);
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: 'have,cost' } });
+      assert.deepEqual(await seen(), { badge: 0, menu: '', cost: false });
+      await page.goto(`${S.origin}/library`); await waitView(page);
+      assert.equal(await page.locator('[data-info="have"]:visible').count(), 0);
       clean(h);
     } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
   });

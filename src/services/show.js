@@ -4,7 +4,7 @@
 // kinds); the widgets and the Apple TV draw what one answer holds (/glance, /showcase), so those
 // two answers leave them out here. Every other API answer, export and alert stays whole.
 
-export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy'];
+export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy', 'addons', 'have', 'cost'];
 
 /** Vestigo's own trophies that count achievements, and those that count days in a row (services/milestones.js). */
 const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums']);

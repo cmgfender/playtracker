@@ -83,7 +83,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* `hidden` beats any display rule (e.g. .list) */
 /* Settings › What to show (show.js): an element marked with a kind that is off */
-:is([data-hide~="achievements"] [data-info~="achievements"], [data-hide~="devices"] [data-info~="devices"], [data-hide~="ratings"] [data-info~="ratings"], [data-hide~="notes"] [data-info~="notes"], [data-hide~="captures"] [data-info~="captures"]) { display: none !important; }
+:is([data-hide~="achievements"] [data-info~="achievements"], [data-hide~="devices"] [data-info~="devices"], [data-hide~="ratings"] [data-info~="ratings"], [data-hide~="notes"] [data-info~="notes"], [data-hide~="captures"] [data-info~="captures"], [data-hide~="have"] [data-info~="have"]) { display: none !important; }
 /* type is in rem, so it follows the reader's own text size: the browser's setting on the web, and
    Dynamic Type inside the iOS app (html.in-app takes the system body size) */
 /* (turning an iPhone sideways and back would leave some words enlarged) */

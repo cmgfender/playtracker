@@ -57,7 +57,7 @@ export async function insights(view, stale) {
   const shown = ([id]) => !(id === 'ach' && !shows('achievements')) && !(id === 'genres' && !shows('genres')) && !(id === 'yoy' && !shows('comparisons'));
   const SECS = (ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS).filter(shown);
   // what an hour cost: only once a price has been typed (a game's menu, How you have it)
-  if (money0 && (money0.games.length || money0.subscriptions.some((x) => x.monthly != null))) SECS.push(['cost', 'What an hour cost', 'From the prices you typed · whatever the range', 420]);
+  if (money0 && shows('cost') && (money0.games.length || money0.subscriptions.some((x) => x.monthly != null))) SECS.push(['cost', 'What an hour cost', 'From the prices you typed · whatever the range', 420]);
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;

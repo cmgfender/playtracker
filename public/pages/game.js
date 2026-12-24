@@ -153,7 +153,7 @@ function achBlock(ach) {
   const plat = sm.grades?.platinum;
   const grades = sm.grades ? ['platinum', 'gold', 'silver', 'bronze'].filter((k) => sm.grades[k] || k !== 'platinum').map((k) => `<span class="grade g-${k}" title="${k}">${sm.grades[k]}<span class="vh"> ${k}</span></span>`).join('') : '';
   const per = ach.entries.filter((e) => e.achievements?.total);
-  const addons = ach.expansions || [];
+  const addons = shows('addons') ? ach.expansions || [] : [];
   return `<div class="card ach-card" id="g-ach"><div class="card-h"><h2>Achievements</h2>${sm.completed ? `<span class="badge good">${icon('check')}${plat ? 'Platinum' : '100%'}</span>` : ''}</div>
     <div class="ach-prog">
       <div class="ap-num"><b>${sm.unlocked.toLocaleString()}</b><span class="muted">of ${sm.total.toLocaleString()}</span></div>
@@ -377,7 +377,7 @@ export async function game(view, id, stale) {
   ].filter(Boolean).slice(0, 3);
   // and what an hour of it cost, once you say what you paid (the menu's "How you have it")
   const cur = state.settings?.currency || 'USD';
-  if (g.paid > 0 && s.total_minutes >= 60) stand.push(`<span class="badge" data-st="cost"><b>${esc(money(g.paid / (s.total_minutes / 60), cur))}</b> an hour</span>`);
+  if (shows('cost') && g.paid > 0 && s.total_minutes >= 60) stand.push(`<span class="badge" data-st="cost"><b>${esc(money(g.paid / (s.total_minutes / 60), cur))}</b> an hour</span>`);
   // the four figures under the cover: what is known of this game, never a row of zeros. A game with
   // tracked sessions leads with them; one known from history (most of a long career) with its place,
   // its years and what it left; one not played yet with what to expect of it.
@@ -680,7 +680,7 @@ export async function game(view, id, stale) {
     { id: 'g-timer', title: 'Start a timer', sub: 'Time this game while you play it', ic: 'clock', symbol: 'timer', run: () => startTimer(g) },
     { id: 'g-edit', title: 'Name and cover', ic: 'edit', symbol: 'pencil', run: () => editGame() },
     { id: 'g-merge', title: 'Same game as another…', ic: 'merge', symbol: 'arrow.triangle.merge', run: () => openFix(g, 'merge') },
-    { id: 'g-have', title: 'How you have it', sub: [haveText(g), g.paid != null ? (g.paid ? money(g.paid, cur) : 'Free') : ''].filter(Boolean).join(' · ') || 'Bought, a subscription, borrowed or a disc', ic: 'key', symbol: 'bag', run: () => haveSheet() },
+    shows('have') && { id: 'g-have', title: 'How you have it', sub: [haveText(g), g.paid != null && shows('cost') ? (g.paid ? money(g.paid, cur) : 'Free') : ''].filter(Boolean).join(' · ') || 'Bought, a subscription, borrowed or a disc', ic: 'key', symbol: 'bag', run: () => haveSheet() },
     { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: !!g.hidden, group: 'keep',
       run: () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')) },
     { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: !!g.merge_locked, group: 'keep',
@@ -688,7 +688,7 @@ export async function game(view, id, stale) {
     { id: 'g-checkup', title: 'Check this game', ic: 'check', symbol: 'checklist', run: () => navigate(`/librarian/checkup/game/${id}`) },
     { id: 'g-fixes', title: 'Recent fixes', ic: 'undo', symbol: 'arrow.uturn.backward', run: () => navigate('/librarian/fixes') },
     { id: 'g-del', title: 'Delete…', ic: 'trash', symbol: 'trash', danger: true, group: 'delete', run: () => deleteGame() },
-  ];
+  ].filter(Boolean);
   const runItem = (key) => moreItems().find((m) => m.id === key)?.run();
   const itemHtml = (m) => {
     const words = `<span class="grow">${m.title}${m.sub ? `<span class="d">${esc(m.sub)}</span>` : ''}</span>`;

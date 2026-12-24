@@ -10,6 +10,7 @@ export const SHOW_GROUPS = [
   ['Achievements', [
     ['achievements', 'Achievements', 'Platform achievements and trophies, on every page and in Vestigo’s own trophies'],
     ['rarity', 'How rare they are', 'The share of players who have an achievement, and your rarest'],
+    ['addons', 'Add-ons', 'What you unlocked in each add-on, and about how long it took'],
   ]],
   ['Your play', [
     ['streaks', 'Streaks', 'Days in a row with play'],
@@ -21,6 +22,8 @@ export const SHOW_GROUPS = [
     ['notes', 'Notes', 'Your notes on games and sessions'],
     ['lengths', 'Game lengths', 'Time to beat, the finish forecast and how you compare'],
     ['genres', 'Genres and details', 'Genres, makers, engines and the rest of About'],
+    ['have', 'How you have it', 'Bought, a subscription, borrowed or a disc: on a game’s menu and in Library'],
+    ['cost', 'What an hour cost', 'On a game and in Insights, from the prices you typed'],
   ]],
   ['Around Vestigo', [
     ['captures', 'Captures', 'Screenshots and clips, in the menu and on games', 'server'],
