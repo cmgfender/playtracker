@@ -1,5 +1,5 @@
 import { minutesValue } from '../util.js';
-import { ProviderError, spacer } from './http.js';
+import { noAnswer, ProviderError, spacer } from './http.js';
 import { otherPlayer } from './serveruser.js';
 import { text, percent } from '../services/achievements.js';
 
@@ -276,7 +276,8 @@ export const retroachievements = {
   /** One game's achievements, or null when it has none; throws what the request threw. */
   async readGame(account, e, ctx) {
     const r = await this.ask(account, ctx, 'GetGameInfoAndUserProgress', { g: e.ext_id }, { retries: 1 });
-    if (String(r?.ID ?? '') !== String(e.ext_id)) return null;
+    // (an empty answer, or one for another game, says nothing about this one's)
+    if (String(r?.ID ?? '') !== String(e.ext_id)) throw new ProviderError(`RetroAchievements returned no details for ${e.title}`);
     const list = parseRaAchievements(r);
     return list.length ? list : null;
   },
@@ -299,7 +300,7 @@ export const retroachievements = {
         updates.push({ entryId: e.id, achievements: await this.readGame(account, e, ctx), done: true });
       } catch (err) {
         if (err.auth || err.rateLimited) break;
-        updates.push({ entryId: e.id, done: false });
+        updates.push({ entryId: e.id, done: false, away: noAnswer(err) });
       }
     }
     return { updates };

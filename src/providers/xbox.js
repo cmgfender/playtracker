@@ -1,5 +1,5 @@
 import { minutesValue } from '../util.js';
-import { ProviderError, spacer } from './http.js';
+import { noAnswer, ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 
@@ -1067,7 +1067,7 @@ export const xbox = {
       } catch (err) {
         if (err.rateLimited || err.auth || err.blocked) break;
         const none = err.status === 404 || err.status === 400; // the title has no achievements
-        updates.push({ entryId: e.id, anchors: captures.get(String(e.ext_id)) || [], done: none, ...(none ? { achievements: null, total: null } : {}) });
+        updates.push({ entryId: e.id, anchors: captures.get(String(e.ext_id)) || [], done: none, away: noAnswer(err), ...(none ? { achievements: null, total: null } : {}) });
       }
     }
     return { updates, ...(JSON.stringify(pages) !== JSON.stringify(account.state.ach_pages || {}) ? { state: { ach_pages: pages } } : {}) };
@@ -1280,7 +1280,7 @@ export const xbox = {
       } catch (err) {
         if (err.rateLimited || err.auth || err.blocked) break;
         const none = err.status === 404 || err.status === 400;
-        updates.push({ entryId: e.id, done: none, calls: budget.calls - calls0, ...(none ? { achievements: null, total: null } : {}) });
+        updates.push({ entryId: e.id, done: none, away: noAnswer(err), calls: budget.calls - calls0, ...(none ? { achievements: null, total: null } : {}) });
       }
     }
     return { updates, ...(JSON.stringify(pages) !== JSON.stringify(account.state.ach_pages || {}) ? { state: { ach_pages: pages } } : {}) };
