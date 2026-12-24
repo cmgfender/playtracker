@@ -8,11 +8,11 @@ import { dayKey } from '../src/services/stats.js';
 
 const CONFIG = { url: 'http://memos.local:5230', token: 'PAT', tag: '#gaming' };
 const ago = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dayKey(d.getTime()); };
-function net(root = '/api/v1') {
+function net(root = '/api/v1', gone = 404) {
   const s = { notes: new Map(), made: 0, changed: 0 };
   s.fetch = async (url, o) => {
     const u = new URL(url); const say = (d, status = 200) => Response.json(d, { status });
-    if (!u.pathname.startsWith(`${root}/`)) return new Response('', { status: 404 });
+    if (!u.pathname.startsWith(`${root}/`) || (gone === 410 && u.pathname.startsWith('/api/v1/'))) return new Response('', { status: gone });
     if (o.headers.Authorization !== 'Bearer PAT') return new Response('', { status: 401 });
     const path = u.pathname.slice(root.length); const b = o.body && JSON.parse(o.body);
     if (path === '/auth/me') return say({ user: { name: 'users/me' } });
@@ -66,6 +66,19 @@ test('a newer Memos that moved its API is found, and what is wrong is said plain
   r.fetch = async () => new Response('', { status: 404 }); await assert.rejects(r.test('memos', CONFIG), /version 0\.26 or newer/);
   assert.throws(() => memos.check({ ...CONFIG, tag: 'two words' }), (e) => e.status === 400 && e.field === 'tag');
   assert.ok(noteOf({ games: Array.from({ length: 60 }, (_, i) => ({ title: `G${i}`, minutes: 1 })), finished: [] }).endsWith('- 10 more'));
+});
+
+test('a Memos that says its old address is gone (410) is asked at the new one', async () => {
+  const s = net('/api', 410); const { add, r, play } = start(s); play(add('A'), ago(1), 60);
+  await r.test('memos', CONFIG); r.configure('memos', { config: CONFIG, on: true }); await r.send('memos'); assert.equal(s.notes.size, 1);
+});
+
+test('a long day of titles with dashes is compared at once', async () => {
+  const s = net(); const { db, add, r, play } = start(s); const day = ago(2);
+  for (let i = 0; i < 24; i++) play(add(`Saga - Part ${i}`), day, 10);
+  r.configure('memos', { config: CONFIG, on: true }); await r.send('memos'); s.on(day).content += '\n\nMine - too';
+  db.prepare('DELETE FROM reports_sent').run(); db.prepare('UPDATE play_days SET minutes = 20').run(); // (as after an older copy: what was sent is not known)
+  const t = performance.now(); await r.send('memos'); assert.ok(performance.now() - t < 2000); assert.ok(s.on(day).content.endsWith('Mine - too'));
 });
 
 test('whatever it answers, every day has one right note in the end', async () => {
