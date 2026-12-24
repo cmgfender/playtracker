@@ -8,7 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { openDb, SCHEMA_VERSION } from './db.js';
+import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
@@ -506,7 +506,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         apiLog.warn(`Slow request ${req.method} ${pathname} took ${ms}ms`, { query: q.toString() || undefined });
       }
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
-    } catch (err) {
+    } catch (error) {
+      const err = fullDisk(error);
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
       // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
       if (req.destroyed && !req.complete) {
