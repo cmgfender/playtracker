@@ -13,7 +13,7 @@ for (const type of [Array, String, Object.getPrototypeOf(Int8Array)]) {
   });
 }
 
-const MIXES = typeof document === 'undefined' || !!globalThis.CSS?.supports?.('color', 'color-mix(in srgb, red, blue)');
+const MIXES = typeof CSS === 'undefined' || CSS.supports('color', 'color-mix(in srgb, red, blue)');
 
 /** The arguments of a CSS function: "var(--a, var(--b)) 30%, #fff" is two. */
 function args(text) {
