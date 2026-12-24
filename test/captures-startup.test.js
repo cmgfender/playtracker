@@ -7,6 +7,7 @@ test('loading the Captures route with the other pages reaches sign-in before any
   const requests = [];
   globalThis.window = { addEventListener() {} };
   globalThis.addEventListener = () => {};
+  globalThis.history = { state: null };
   globalThis.MutationObserver = class { observe() {} };
   globalThis.document = {
     addEventListener() {},
