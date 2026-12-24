@@ -902,16 +902,18 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         }
         const copies = here.flatMap((g) => g.copies).sort((a, b) => a.excluded - b.excluded || b.playtime_min - a.playtime_min);
         const sum = minutesIn(copies);
+        const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         const wish = here.length === 1 && here[0].status === 'wishlist' && !reported && str(row.status).toLowerCase() === 'backlog';
         if (wish || (copies.length > (separate || named.length > 1 ? 0 : 1) && reported <= sum)) {
           const details = fillGame(wish ? here[0].id : copies[0].game_id, wish ? { ...row, status: '' } : row);
-          const filled = !wish && fillEvidence(copies[0].id, { ...evidenceOf(row), last_played_at: undefined });
-          if (filled) toInfer.add(copies[0].id);
+          // (its dates belong to the copy an earlier file made, so the same file again changes nothing)
+          const dated = (own || copies[0])?.id;
+          const filled = !wish && fillEvidence(dated, { ...evidenceOf(row), last_played_at: undefined });
+          if (filled) toInfer.add(dated);
           if (details || filled) res.entries_updated++; else res.unchanged++;
           continue;
         }
         // (more hours than all its copies together: only what is beyond them is new)
-        const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         if (own) reported = own.playtime_min + reported - sum;
       }
       // A Vestigo transfer carries the displayed total. Keep the source
