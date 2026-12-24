@@ -5,6 +5,7 @@ import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE }
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet, changeToast } from './fix.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Library
@@ -45,7 +46,7 @@ export async function library(view, stale) {
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
-  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
+  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
       <div class="row wrap h-acts"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
@@ -68,7 +69,7 @@ export async function library(view, stale) {
     </div>
     <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
       <b id="lib-bulk-n" role="status">0 selected</b><button class="link linkbtn small" id="lib-bulk-all">Select all</button><span class="grow"></span>
-      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button><button class="btn sm" data-bulk="have">How you have them</button></div>
+      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating" data-info="ratings">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button><button class="btn sm" data-bulk="have" data-info="have">How you have them</button></div>
       <button class="btn sm primary" id="lib-bulk-x">Done</button></div></div>
     <div id="lib-shelves"></div>
     <div id="lib-items"></div>
@@ -605,7 +606,7 @@ export async function library(view, stale) {
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
       <div class="row wrap st-help" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>
-      <fieldset><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
+      <fieldset data-info="have"><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
   const star = $('#lib-favorites');
@@ -683,7 +684,7 @@ export async function library(view, stale) {
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
-    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...HAVE_OPTS.map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
+    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
   };
   const suggestStatuses = async () => {

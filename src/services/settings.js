@@ -1,5 +1,6 @@
 import { BRAND } from '../brand.js';
 import { destination } from './webhook.js';
+import { INFO_KINDS } from './show.js';
 
 export const DEFAULT_SETTINGS = {
   // Sync schedule: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'days' | 'hours' | 'off'
@@ -66,6 +67,7 @@ export const DEFAULT_SETTINGS = {
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
   // home sections in order; a leading '-' hides one
   dashboard_layout: 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog',
+  hide_info: '',              // kinds of information not shown, comma separated: services/show.js
 };
 
 export const DASHBOARD_SECTIONS = ['kpis', 'live', 'facts', 'jump', 'suggest', 'recap', 'chart', 'top', 'recent', 'accounts', 'heatmap', 'backlog', 'almost', 'week'];
@@ -219,6 +221,11 @@ export function validateSettings(patch) {
     if (names.some((n) => !DASHBOARD_SECTIONS.includes(n)) || new Set(names).size !== names.length) errors.push(`dashboard_layout sections: ${DASHBOARD_SECTIONS.join(', ')}`);
     // sections added in later versions appear (hidden) at the end
     else out.dashboard_layout = [...parts, ...DASHBOARD_SECTIONS.filter((n) => !names.includes(n)).map((n) => `-${n}`)].join(',');
+  }
+  if ('hide_info' in out) {
+    const names = out.hide_info.split(',').map((x) => x.trim()).filter(Boolean);
+    if (names.some((n) => !INFO_KINDS.includes(n))) errors.push(`hide_info kinds: ${INFO_KINDS.join(', ')}`);
+    else out.hide_info = INFO_KINDS.filter((n) => names.includes(n)).join(',');
   }
   return { values: out, errors };
 }

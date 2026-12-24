@@ -8,6 +8,7 @@ import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { youCards, rarestCard } from './series-you.js';
 import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords } from './franchises.js';
+import { shownStories } from '../show.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
 const hours = (m) => fmtMin(m, { short: m >= 600 });
@@ -131,7 +132,7 @@ function storyCards(l, f, chart) {
   // with none of it played there is no story of yours to tell
   if (!l.totals.played) return about ? `<div class="sp-two one">${about}</div>` : '';
   const story = `<div class="card lg-story"><div class="card-h"><h2>Your story in it</h2></div>
-    ${l.chapters.length ? l.chapters.map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('') : '<p class="muted">There is nothing to tell yet: none of it has been played.</p>'}</div>`;
+    ${l.chapters.length ? shownStories(l.chapters).map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('') : '<p class="muted">There is nothing to tell yet: none of it has been played.</p>'}</div>`;
   return `<div class="sp-two${about || chart ? '' : ' one'}">${story}<div class="sp-side">${about}${chart}</div></div>`;
 }
 

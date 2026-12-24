@@ -4,6 +4,7 @@ import { eraStrip } from '../insights.js';
 import { dateWords, statusGuide } from './statusdates.js';
 import { hourLabel, checkFirstImport, emptyState, fmtRarity, achIcon, shareButton, bindShare, artGlow, addPlaySheet } from './shared.js';
 import { BRAND } from '../brand.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Year in review
@@ -48,7 +49,7 @@ export async function wrapped(view, year, stale) {
   const favDay = rec?.highlights?.find((h) => h.id === 'favorite_weekday');
   const tod = rec?.highlights?.find((h) => h.id === 'time_of_day');
   const parts = [w.tracked_minutes && `${fmtMin(w.tracked_minutes,{precise:true})} tracked`, w.estimated_minutes && `${fmtMin(w.estimated_minutes,{precise:true})} from before tracking`].filter(Boolean);
-  const rarest = ach?.rarest?.[0];
+  const rarest = shows('rarity') ? ach?.rarest?.[0] : null;
   // (no Back link: the You tabs above it lead out, and the iPhone app's top bar has its own Back)
   const head = `<div class="wr-head">
       <span class="brand-mark wr-mark">${MARK}</span>
@@ -101,7 +102,7 @@ export async function wrapped(view, year, stale) {
     <div class="wrapped fade-in">
       <div class="wcard g1"><div class="muted">You played</div><div class="big">${bigTime(fmtMin(w.total_minutes,{precise:true}))}</div><div class="muted">${w.sessions ? `${w.estimated_minutes ? `${fmtMin(w.tracked_minutes,{precise:true})} ` : ''}in ${plural(w.sessions, 'tracked session')} on <span class="whole">${plural(w.days_played, 'day')}</span>` : 'before tracking began'}${w.estimated_minutes && w.sessions ? ` + ${fmtMin(w.estimated_minutes,{precise:true})} from before tracking` : ''}</div></div>
       ${top ? `<a class="wcard g2 wr-top" href="/game/${top.game_id}" data-link style="--ph-h:${coverHue(top.title)}">${artGlow(top)}${cover(top)}<div style="min-width:0"><div class="muted">${favorite}</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · <span class="whole">${plural(top.sessions, 'session')}</span>` : ''}</div></div></a>` : ''}
-      ${w.tracked_minutes ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayOf(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
+      ${w.tracked_minutes ? !shows('streaks') ? (w.busiest_day ? `<div class="wcard g3"><div class="muted">Biggest day</div><div class="big">${bigTime(fmtMin(w.busiest_day.minutes))}</div><div class="muted">${dayOf(w.busiest_day.day)}</div></div>` : '') : `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayOf(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
       <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played.toLocaleString()}</div><div class="muted">${[`${w.new_games ? w.new_games.toLocaleString() : 'none'} started fresh ${inYear}`, (w.finished ?? w.completed) ? `${w.finished ?? w.completed} finished` : ''].filter(Boolean).join(' · ')}</div></div>
       ${early ? '' : `<div class="wcard"><div class="muted">${byTracked ? 'Best tracked month' : 'Best month'}</div><div class="big">${w.best_month ? L1(w.best_month.month).toLocaleDateString(undefined, { month: 'long' }) : '—'}</div><div class="muted">${w.best_month ? fmtMin(w.best_month.minutes) : ''}</div>
         <div class="wr-months" aria-hidden="true">${months12.map((m) => `<div title="${m.month}: ${fmtMin(m.minutes)}"><i style="height:${m.minutes ? Math.max(4, (m.minutes / maxM) * 46) : 0}px" class="${m.month === w.best_month?.month ? 'best' : ''}"></i><span>${L1(m.month).toLocaleDateString(undefined, { month: 'narrow' })}</span></div>`).join('')}</div></div>`}
@@ -110,13 +111,13 @@ export async function wrapped(view, year, stale) {
       ${w.platforms?.length ? `<div class="wcard"><div class="muted">Played on</div><div class="big wr-mid">${esc(plat(w.platforms[0].platform).label)}</div><div class="muted">${Math.round((w.platforms[0].minutes / Math.max(1, w.total_minutes)) * 100)}% of the year</div>
         <div class="split-bar" style="margin-top:14px" aria-hidden="true">${w.platforms.map((p) => `<i style="width:${(p.minutes / Math.max(1, w.total_minutes)) * 100}%;background:${plat(p.platform).color}"></i>`).join('')}</div>
         <div class="legend">${w.platforms.slice(0, 4).map((p) => `<span><i class="dot" style="background:${plat(p.platform).color}"></i>${esc(plat(p.platform).label)} ${fmtMin(p.minutes,{precise:true})}</span>`).join('')}</div></div>` : ''}
-      ${ach && (ach.unlocked || ach.completed_count) ? `<div class="wcard wr-ach"><div class="muted">Achievements</div><div class="big">${ach.unlocked.toLocaleString()}</div><div class="muted">unlocked${ach.points ? ` · ${ach.points.toLocaleString()}G` : ''}${ach.grades?.platinum ? ` · ${plural(ach.grades.platinum, 'platinum')}` : ''} · <span class="whole">${plural(ach.completed_count, 'game')} completed</span></div>
+      ${ach && shows('achievements') && (ach.unlocked || ach.completed_count) ? `<div class="wcard wr-ach"><div class="muted">Achievements</div><div class="big">${ach.unlocked.toLocaleString()}</div><div class="muted">unlocked${ach.points ? ` · ${ach.points.toLocaleString()}G` : ''}${ach.grades?.platinum ? ` · ${plural(ach.grades.platinum, 'platinum')}` : ''} · <span class="whole">${plural(ach.completed_count, 'game')} completed</span></div>
         ${rarest ? `<div class="wr-rare">${achIcon(rarest, { size: 30 })}<div style="min-width:0"><div class="ellipsis"><b>${esc(rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(rarest.title)} · the rarest, ${fmtRarity(rarest.rarity ?? 0)} of players</div></div></div>` : ''}</div>` : ''}
     </div>
     ${monthLinks(w, y, q)}
     ${!early && tl?.eras?.some((e) => e.kind === 'game') ? `<div class="card wr-eras" style="margin-top:16px"><div class="card-h"><h2>The reigns of ${y}</h2><span class="tiny muted">who led each month</span></div>${eraStrip(tl, { through: `${y}-12` })}</div>` : ''}
     ${finishedCard(w, y)}
-    ${ach?.completed?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · <span class="whole">${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</span></div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
+    ${ach?.completed?.length && shows('achievements') ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Every achievement in ${y}</h2><span class="tiny muted">from the platforms</span></div><div class="list">${ach.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · <span class="whole">${fmtDate(x.completed_at, { month: 'long', day: 'numeric' })}</span></div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div></div>` : ''}
     <div class="grid grid-2" style="margin-top:16px">
       ${w.top_games.length ? `<div class="card"><div class="card-h"><h2>Top 10</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>` : ''}
       <div class="card"><div class="card-h"><h2>New ${inYear}</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || `<p class="muted">No game was new to you ${inYear}.</p>`}</div></div>
@@ -138,7 +139,7 @@ function finishedCard(w, y) {
   const undated = w.finished_undated || 0;
   if (!list.length && !undated) return '';
   const KIND = { beaten: ['Beaten', ''], completed: ['100%', 'good'] };
-  const items = list.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${esc(dateWords(x.on))}${x.from === 'achievements' ? ' · the day the last achievement unlocked' : ''}</div></div><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span></a>`).join('');
+  const items = list.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${esc(dateWords(x.on))}${x.from === 'achievements' && shows('achievements') ? ' · the day the last achievement unlocked' : ''}</div></div><span class="badge ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span></a>`).join('');
   return `<div class="card" id="wr-finished" style="margin-top:16px"><div class="card-h"><h2>Finished in ${y}</h2><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}Beaten or 100%?</button></div>
     ${items ? `<div class="list">${items}</div>` : `${w.finished ? '' : `<p class="muted">No game has a beaten or completed date in ${y}.</p>`}`}
     ${undated ? `<p class="small muted" style="margin:10px 0 0">${plural(undated, 'finished game')} ${undated === 1 ? 'has' : 'have'} no date yet, so ${undated === 1 ? 'it counts' : 'they count'} in no year. Add one on each game’s page, under Your progress: a year is enough.</p>` : ''}</div>`;
@@ -167,7 +168,7 @@ function shareCardOf(w, y, top) {
     rows: [
       ['Games played', (w.games_played || 0).toLocaleString()],
       fin ? ['Finished', String(fin)] : null,
-      w.longest_streak > 1 ? ['Longest streak', `${w.longest_streak} days`] : null,
+      w.longest_streak > 1 && shows('streaks') ? ['Longest streak', `${w.longest_streak} days`] : null,
       w.platforms?.length ? ['Mostly on', plat(w.platforms[0].platform).label] : null,
     ].filter(Boolean).slice(0, 3),
     foot: `${y} in review`,

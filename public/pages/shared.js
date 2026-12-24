@@ -8,6 +8,7 @@ import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
 import { LOCALE } from '../device.js';
+import { shows } from '../show.js';
 
 // The display name is editable and need not be unique. Use the stable local
 // account number for lookalikes, including names that mimic a numbered label.
@@ -231,6 +232,7 @@ export const deviceName = (d) => (d ? DEVICES[String(d).toLowerCase().replace(/[
 const SHORT = { 'Xbox Series X|S': 'X|S', 'Xbox Series X': 'Series X', 'Xbox Series S': 'Series S', 'Xbox One': 'One', 'Xbox One S': 'One S', 'Xbox One X': 'One X', 'Xbox 360': '360', 'iPhone or iPad': 'iOS', 'Cloud gaming': 'Cloud', 'Steam Deck': 'Deck', 'Browser': 'Web' };
 /** A device badge: its whole name, and a short one that phone rows show instead (CSS picks). */
 function deviceBadge(d) {
+  if (!shows('devices')) return '';
   const name = deviceName(d), short = SHORT[name];
   return short ? `<span class="badge" title="${esc(name)}"><span class="lg">${esc(name)}</span><span class="sm" aria-hidden="true">${esc(short)}</span></span>` : `<span class="badge">${esc(name)}</span>`;
 }
@@ -283,7 +285,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${sourceBadge(s) ? ' has-b' : ''}">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${sourceBadge(s) ? ' has-b' : ''}">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" data-info="notes" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
@@ -420,7 +422,7 @@ export const RARE = 10;
 export const fmtRarity = (r) => `${r < 0.05 ? '<0.1' : r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
 /** "4.2%" with a "rare" marker under RARE, or nothing when the platform gives no rarity. */
 export function rarityText(x) {
-  if (x.rarity == null) return '';
+  if (x.rarity == null || !shows('rarity')) return '';
   const rare = x.rarity < RARE;
   return `<span class="rar${rare ? ' rare' : ''}" title="${esc(`${fmtRarity(x.rarity)} of players have it`)}">${rare ? '<span class="rare-tag">rare</span>' : ''}${fmtRarity(x.rarity)}</span>`;
 }
@@ -432,8 +434,8 @@ export function achIcon(x, { size = 36, locked = false } = {}) {
 /** "3 achievements · 1 rare (4.2%)" with up to three tiny icons, under a session row that has unlocks. */
 function sessionAchLine(s) {
   const a = s.achievements;
-  if (!a?.count) return '';
-  const rare = a.items.filter((x) => x.rarity != null && x.rarity < RARE);
+  if (!a?.count || !shows('achievements')) return '';
+  const rare = !shows('rarity') ? [] : a.items.filter((x) => x.rarity != null && x.rarity < RARE);
   const rarest = Math.min(...rare.map((x) => x.rarity));
   const names = a.items.map((x) => x.name).filter(Boolean);
   return `<div class="ach-line" title="${esc(names.join(', ') + (a.count > names.length ? '…' : ''))}">${a.items.slice(0, 3).map((x) => achIcon(x, { size: 16 })).join('')}<span><span class="whole">${plural(a.count, 'achievement')}</span>${rare.length ? ` · <span class="whole">${rare.length} rare (${fmtRarity(rarest)})</span>` : ''}</span></div>`;
@@ -1180,7 +1182,7 @@ async function editSessionModal(id, onDone = rerender) {
     title: esc(s.title),
     cls: 'fx-sheet',
     body: `<div class="row wrap">${platTag(s.platform)} ${sourceBadge(s)} ${!local && !inferred && s.window_start && !s.precise ? '' /* the sentence below gives its exact window: no rounded one beside it */ : `<span class="muted small">${esc(sessionWhen(s))}</span>`}</div>
-      ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
+      ${s.achievements?.count && shows('achievements') ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
         : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank. To choose days again, undo this change in <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.`

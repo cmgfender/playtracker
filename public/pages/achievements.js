@@ -1,6 +1,7 @@
 import { esc, icon, api, plat, platDot, plural, cover, fmtDate } from '../app.js';
 import { achIcon, rarityText, emptyState, whoShort } from './shared.js';
 import { BRAND } from '../brand.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Achievements: every achievement and trophy across games (GET /achievements/overview). What an
@@ -36,7 +37,7 @@ export async function achievementsPage(view, stale) {
     </section>
     <div class="grid grid-2 ao-grid">
       ${card('ao-recent', 'Latest unlocks', '', o.recent.length ? `<div class="list">${o.recent.map(achRow).join('')}</div>` : '')}
-      ${card('ao-rarest', 'Rarest', 'fewest players have these', o.rarest.length ? `<div class="list">${o.rarest.map(achRow).join('')}</div>` : '')}
+      ${!shows('rarity') ? '' : card('ao-rarest', 'Rarest', 'fewest players have these', o.rarest.length ? `<div class="list">${o.rarest.map(achRow).join('')}</div>` : '')}
       ${card('ao-close', 'Closest to 100%', 'fewest left first', o.closest.length ? `<div class="list">${o.closest.map((g) => gameRow(g, `${platDot(g.platform)}${g.account_label ? `${esc(whoShort(g))} · ` : ''}${g.left === 1 ? 'One left' : `${g.left} left`} · ${g.unlocked} of ${g.total}`)).join('')}</div>` : '')}
       ${card('ao-done', 'Platinums and 100%', '', o.completed.length ? `<div class="list">${o.completed.map((g) => gameRow(g, `${(g.platforms || [g.platform]).map(platDot).join('')}${g.platinum ? 'Platinum' : `All ${g.total}`}${g.completed_at ? ` · ${fmtDate(g.completed_at, { month: 'short', year: 'numeric' })}` : ''}`)).join('')}</div>` : '')}
     </div>

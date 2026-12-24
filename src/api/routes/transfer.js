@@ -371,7 +371,7 @@ export function register(r, app, ctx) {
     summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
     returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
       + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
-      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked), '
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], plain_parts (the same without the comparison), text (null before anything is tracked), '
       + 'last_year: { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null (the same 7 days a year ago, when one game held an hour of them; estimated history said with "about") }',
   });
 }

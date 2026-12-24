@@ -9,6 +9,7 @@ import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
 import { BRAND } from '../brand.js';
 import { PHONE_LAYOUT } from '../device.js';
+import { shows, showsTrophy, showsFact, allTrophies } from '../show.js';
 
 // =====================================================================
 // Dashboard
@@ -231,8 +232,10 @@ function weekLine(d) {
   for (let i = 0; i < days; i++) before += tracked.get(dayKey(today.getTime() - (7 + i) * D)) || 0;
   const diff = Math.round(wk.total_minutes - before);
   if (!diff && !wk.total_minutes && !wk.sessions) return `${plural(d.lifetime.games, 'game')} in your library`;
+  const played = `${plural(wk.games_played, 'game')} · ${plural(wk.sessions, 'session')}`;
+  if (!shows('comparisons')) return played;
   const delta = diff ? `${icon(diff > 0 ? 'up' : 'down', 'ic-inline')}<span class="vh">${diff > 0 ? 'up' : 'down'}</span> ${fmtMin(Math.abs(diff))} vs last week` : 'Same as last week';
-  return `${delta} · ${plural(wk.games_played, 'game')} · ${plural(wk.sessions, 'session')}`;
+  return `${delta} · ${played}`;
 }
 // A library can already be full on a new browser. Reuse the summary here so
 // the first useful action never has to wait for another library search.
@@ -324,7 +327,7 @@ export async function dashboard(view, stale) {
   const slow = () => ({
     recap: on.has('recap') ? api('/summary/week?weeks_ago=1').catch(() => null) : null,
     facts: on.has('facts') ? api('/stats/facts?limit=4').catch(() => null) : null,
-    almost: on.has('almost') ? api('/stats/milestones?limit=1').catch(() => null) : null,
+    almost: on.has('almost') ? api(`/stats/milestones?limit=${allTrophies() ? 1 : 40}`).catch(() => null) : null,
   });
   const summary = api('/summary');
   const years = reviewYear() ? refreshYear() : null; // (whether that year has play to review)
@@ -390,7 +393,7 @@ export async function dashboard(view, stale) {
       : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are in your Backlog or On hold`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
-  ].filter(Boolean);
+  ].filter(Boolean).filter(([href]) => shows('tidy') || href === '/accounts' || href === '/system');
   const isNotice = ([href]) => !sample && (href === '/accounts' || href === '/system');
   const noTracked = !wk.sessions && !mo.tracked_minutes;
   // Jump back in: games with real play in the last two weeks; a 1-minute launch is not one to jump back into
@@ -399,11 +402,11 @@ export async function dashboard(view, stale) {
   const jump = d.now_playing.some((g) => g.recent_minutes >= JUMP_MIN) ? d.now_playing.filter((g) => g.recent_minutes >= JUMP_MIN) : d.now_playing;
   const playingNow = (d.playing_now || []).filter((p) => p.source !== 'timer');
   const html = {
-    kpis: () => `<div class="kpis fade-in">
+    kpis: () => `<div class="kpis${shows('streaks') ? '' : ' k4'} fade-in">
       ${kpi(wk.range?.from && new Date().getDay() !== new Date(wk.range.from).getDay() ? `Since ${new Date(wk.range.from).toLocaleDateString(undefined, { weekday: 'long' })}` : 'This week', fmtMin(wk.total_minutes), noTracked ? 'Sessions appear after you play' : `${plural(wk.sessions, 'session')} · ${plural(wk.games_played, 'game')}`, sparkline(Array.from({ length: 7 }, (_, i) => wk.series[i]?.minutes ?? 0)), 'feature')}
       ${kpi('Today', fmtMin(d.today.total_minutes), d.today.top_games[0] ? esc(d.today.top_games[0].title) : 'Nothing yet')}
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
-      ${streak ? kpi('Streak', `${streak.toLocaleString()}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
+      ${!shows('streaks') ? '' : streak ? kpi('Streak', `${streak.toLocaleString()}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
         : kpi('Best streak', `${mo.streaks.longest.toLocaleString()}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
       ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
@@ -661,7 +664,8 @@ export function layoutModal() {
 
 /** Did you know (GET /stats/facts): only while there is something to say, so a day without facts shows no empty card. */
 function factsCard(facts) {
-  return facts?.facts?.length ? `<div class="card" id="dash-facts"><div class="card-h"><h2>Did you know</h2><a href="/insights" data-link>Insights${arrow()}</a></div><ul class="hl">${facts.facts.map((f) => `<li>${factLine(f)}</li>`).join('')}</ul></div>` : '';
+  const list = (facts?.facts || []).filter(showsFact);
+  return list.length ? `<div class="card" id="dash-facts"><div class="card-h"><h2>Did you know</h2><a href="/insights" data-link>Insights${arrow()}</a></div><ul class="hl">${list.map((f) => `<li>${factLine(f)}</li>`).join('')}</ul></div>` : '';
 }
 
 /** Last week in numbers (GET /summary/week): what the weekly webhook summary sends, on Home. */
@@ -670,13 +674,14 @@ function recapCard(w) {
   const day = (k) => new Date(`${k}T12:00`).getTime();
   const span = `${fmtDate(day(w.week.start_day))} – ${fmtDate(day(w.week.end_day))}`;
   const ch = w.change_percent;
-  const change = ch == null ? (w.minutes ? 'nothing the week before' : '') : ch === 0 ? 'same as the week before'
+  const change = !shows('comparisons') ? '' : ch == null ? (w.minutes ? 'nothing the week before' : '') : ch === 0 ? 'same as the week before'
     : `${icon(ch > 0 ? 'up' : 'down', 'ic-inline')}<span class="vh">${ch > 0 ? 'up' : 'down'}</span> ${Math.abs(ch)}% vs the week before`;
   const a = w.achievements;
+  const busiest = w.busiest_day;
   const extra = [
     w.new_games.length && `New: ${w.new_games.slice(0, 3).map((g) => `<a class="link" href="/game/${g.game_id}" data-link>${esc(g.title)}</a>`).join(', ')}${w.new_games.length > 3 ? ` and ${w.new_games.length - 3} more` : ''}`,
-    a.rarest && `Rarest unlock: <a class="link" href="/game/${a.rarest.game_id}" data-link>${esc(a.rarest.name || 'Hidden')}</a> (${a.rarest.rarity < 10 ? a.rarest.rarity.toFixed(1) : Math.round(a.rarest.rarity)}%)`,
-    w.busiest_day && `Busiest: ${esc(w.busiest_day.weekday)}, ${fmtMin(w.busiest_day.minutes)}`,
+    a.rarest && shows('rarity') && `Rarest unlock: <a class="link" href="/game/${a.rarest.game_id}" data-link>${esc(a.rarest.name || 'Hidden')}</a> (${a.rarest.rarity < 10 ? a.rarest.rarity.toFixed(1) : Math.round(a.rarest.rarity)}%)`,
+    busiest && shows('achievements') && `Busiest: ${esc(busiest.weekday)}, ${fmtMin(busiest.minutes)}`,
   ].filter(Boolean);
   return `<div class="card recap"><div class="card-h"><h2>Week of ${fmtDate(day(w.week.start_day))}</h2><a href="/sessions?from=${w.week.start_day}&to=${w.week.end_day}" data-link>${span}${arrow()}</a></div>
     ${w.minutes ? `<div class="recap-b">
@@ -684,10 +689,10 @@ function recapCard(w) {
         ${kpi('Played', hoursVal(w.minutes), change)}
         ${kpi('Sessions', String(w.sessions), plural(w.days_played, 'day'))}
         ${kpi('Games', String(w.games_played), w.new_games.length ? `${w.new_games.length} new` : '')}
-        ${kpi('Achievements', String(a.unlocked), a.points ? `${a.points.toLocaleString()} G` : a.platinums.length ? `${plural(a.platinums.length, 'platinum')}` : '')}
+        ${!shows('achievements') ? busiest ? kpi('Busiest', fmtMin(busiest.minutes), esc(busiest.weekday)) : '' : kpi('Achievements', String(a.unlocked), a.points ? `${a.points.toLocaleString()} G` : a.platinums.length ? `${plural(a.platinums.length, 'platinum')}` : '')}
       </div>${extra.length ? `<p class="small muted recap-x">${extra.join(' · ')}</p>` : ''}</div>
       <div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 3 })}</div>
-    </div>` : `<p class="muted small" style="margin:0">No tracked play last week (${fmtMin(w.previous_minutes)} the week before).</p>`}</div>`;
+    </div>` : `<p class="muted small" style="margin:0">No tracked play last week${shows('comparisons') ? ` (${fmtMin(w.previous_minutes)} the week before)` : ''}.</p>`}</div>`;
 }
 
 /** The place a slow section fills when it answers: as tall as a short card, so the page does not jump far. */
@@ -730,7 +735,7 @@ function briefText(parts) {
 }
 /** Home's heading: the brief as the title, today and the streak under it. Before any tracked play, this week's figure as before. */
 function briefHead(b, greeting, d, wk) {
-  const streak = d.month.streaks.current;
+  const streak = shows('streaks') ? d.month.streaks.current : 0;
   const t = d.today;
   // (the brief names no hidden game: played most today, it is not named here either)
   const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] && t.top_games[0].game_id === b?.today?.game_id ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
@@ -741,7 +746,7 @@ function briefHead(b, greeting, d, wk) {
   if (!b?.text) return `<div class="eyebrow">${greeting}</div><h1>${wk.total_minutes ? `${fmtMin(wk.total_minutes)} this week` : 'Nothing played this week yet'}</h1><p>${weekLine(d)}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
   // (and this week a year ago, when there was one to remember)
   const ago = b.last_year?.parts ? `<p class="brief-ago small muted">${briefText(b.last_year.parts)}</p>` : '';
-  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(b.parts)}</h1><p>${sub}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>${ago}`;
+  return `<div class="eyebrow">${greeting}</div><h1 class="brief">${briefText(!shows('comparisons') && b.plain_parts || b.parts)}</h1><p>${sub}${reviewLink() ? ` · ${reviewLink()}` : ''}</p>${ago}`;
 }
 /** A tracking problem as a quick fix, in plain words: [what, what to do]. */
 function healthFix(h, accounts) {
@@ -753,9 +758,9 @@ function healthFix(h, accounts) {
 }
 /** The milestones nearest to being reached (GET /stats/milestones' coming), with what is left. */
 function almostCard(m) {
-  const near = (m?.coming || []).filter((x) => x.current > 0 && x.percent >= 50).slice(0, 3);
+  const near = (m?.coming || []).filter((x) => x.current > 0 && x.percent >= 50 && showsTrophy(x)).slice(0, 3);
   // the newest trophy, while it is new (the last 30 days)
-  const latest = m?.reached?.[0];
+  const latest = m?.reached?.find(showsTrophy);
   const fresh = latest?.day && (Date.now() - new Date(`${latest.day}T12:00`).getTime()) / 86_400_000 <= 30 ? latest : null;
   if (!near.length && !fresh) return '';
   const left = (x) => {
@@ -775,7 +780,7 @@ function almostCard(m) {
 /** The last 7 days, a bar each, against the usual day (a dashed line). */
 function weekCard(b) {
   if (!b?.days?.length || !b.minutes) return '';
-  const usual = b.usual_day_minutes || 0;
+  const usual = shows('comparisons') ? b.usual_day_minutes || 0 : 0;
   const top = Math.max(usual, ...b.days.map((x) => x.minutes), 1);
   const wd = (k) => new Date(`${k}T12:00`).toLocaleDateString(undefined, { weekday: 'short' });
   return `<div class="card" id="dash-week"><div class="card-h"><h2>Last 7 days</h2><a href="/stats?range=7d" data-link>Activity${arrow()}</a></div>
@@ -784,6 +789,6 @@ function weekCard(b) {
       ${b.days.map((x, i) => `<div class="wk7-c"><i class="${i === b.days.length - 1 ? 'on' : ''}" style="height:${x.minutes ? Math.max(3, (x.minutes / top) * 100) : 0}%"></i></div>`).join('')}
     </div>
     <div class="wk7-d">${b.days.map((x) => `<span>${wd(x.day).slice(0, 2)}</span>`).join('')}</div>
-    <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : 'After two weeks of play, a line shows your usual day.'}</p>
+    <p class="small muted" style="margin:10px 0 0">${usual ? `The dashed line is your usual day, about ${fmtMin(usual)}.` : shows('comparisons') ? 'After two weeks of play, a line shows your usual day.' : ''}</p>
     ${b.games?.length ? `<ol class="wk7-top" aria-label="Most played in the last 7 days">${b.games.slice(0, 3).map((g) => `<li><a href="/game/${g.game_id}" data-link class="ellipsis">${esc(g.title)}</a><span>${fmtMin(g.minutes)}</span></li>`).join('')}</ol>` : ''}</div>`;
 }

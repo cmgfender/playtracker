@@ -14,6 +14,7 @@ import { exactPlaytime } from '../playtext.js';
 import { appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
+import { SHOW_GROUPS } from '../show.js';
 import { startTimerSheet } from './timer.js';
 
 // =====================================================================
@@ -130,6 +131,20 @@ export function ytStatus(st) {
   const waiting = st.pending == null ? '' : st.pending ? ` ${plural(st.pending, 'game')} changed since${st.auto ? ', sent after the next sync' : ''}.` : (l?.ok ? ' Nothing new since.' : '');
   return `<p style="margin:0">${last}${waiting}</p>
     <div class="row wrap" style="margin-top:10px"><button class="btn sm${st.pending ? ' primary' : ''}" id="yt-send" ${st.busy ? 'disabled' : ''}>${icon('sync')}${st.pending ? `Send ${plural(st.pending, 'game')} now` : 'Send now'}</button>${l?.ok && l.sent ? '<button class="btn sm ghost" id="yt-all">Send every game again</button>' : ''}</div>`;
+}
+
+/** What to show: a switch for each kind of information (show.js), and what charts count from before tracking. */
+function showPane(s, onDevice) {
+  const off = (s.hide_info || '').split(',');
+  const row = ([kind, name, desc, where]) => (where === 'server' && onDevice ? '' : `<div class="setting"><div><div class="t">${name}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-show="${kind}" ${off.includes(kind) ? '' : 'checked'} ${kind === 'rarity' && off.includes('achievements') ? 'disabled' : ''} aria-label="${name}"><span></span></label></div>`);
+  const groups = SHOW_GROUPS.map(([g, rows]) => [g, rows.map(row).join('')]).filter(([, html]) => html);
+  return `<div class="card set-pane" id="show"><div class="card-h"><h2>What to show</h2></div>
+          <p class="small muted" style="margin-top:-6px">Turn off what you don’t want to see here, in widgets and on Apple TV. Nothing is deleted, and it all comes back when you turn it on again.</p>
+          ${groups.map(([g, html]) => `<h3 class="ach-h">${g}</h3>${html}`).join('')}
+          <h3 class="ach-h">Charts</h3>
+          <div class="setting"><div><div class="t">Hours before ${BRAND.name}</div><div class="d">Start charts and reviews with the estimated play from before tracking. Your lifetime total always counts it</div></div><label class="switch"><input type="checkbox" id="show-est" ${s.stats_estimates === 'exclude' ? '' : 'checked'} aria-label="Hours before ${BRAND.name}"><span></span></label></div>
+          <button type="button" class="btn" id="show-all" style="margin-top:12px" ${s.hide_info ? '' : 'hidden'}>Show everything</button>
+        </div>`;
 }
 
 const ACCENTS = BRAND.accents;
@@ -250,6 +265,7 @@ export const SETTINGS_INDEX = [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
     ['home', 'Today page', 'home', '#f59e0b', 'home dashboard sections order show hide'],
+    ['show', 'What to show', 'eye', '#06b6d4', 'hide show turn off information display achievements trophies rarity streaks comparisons devices ratings stars notes time to beat genres captures suggestions estimated hours clutter simple'],
   ]],
   ['Tracking', [
     ['schedule', 'Sync schedule', 'sync', '#22c55e', 'how often check accounts interval hourly daily weekly automatic'],
@@ -307,6 +323,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
     appearance: `${THEME_NAME[st.theme] || 'Auto'} · ${(ACCENTS.find(([c]) => c === accentOf(st))?.[1] || 'Custom').replace(' (default)', '')}`,
     library: st.library_view === 'list' ? 'List' : 'Covers',
     // (on the iPhone checks come while the app is open and when iOS allows: a clock time it can't keep is not shown)
+    show: st.hide_info ? `${st.hide_info.split(',').length} hidden` : 'Everything',
     schedule: state.runtime === 'ios' ? 'While the app is open' : esc(clockWords(st.schedule_label)).replace(/ (?=[ap]m\b)/gi, '\u00a0'),
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
@@ -559,6 +576,7 @@ export async function settings(view, stale) {
           <p class="small muted" style="margin-top:-6px" id="lay-h">Which sections the Today page shows, and in what order.</p>
           <div id="set-layout"></div>
         </div>
+        ${showPane(s, onDevice)}
         <div class="card set-pane" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
           <p class="small muted" style="margin-top:-6px">${onDevice ? `How often ${BRAND.name} checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.` : `How often ${BRAND.name} checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.`}</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
@@ -739,6 +757,23 @@ Celeste,PC,1:30</pre>
   schedF.addEventListener('submit', (e) => e.preventDefault());
   schedF.addEventListener('change', (e) => save(readSchedule(view), e.target, 'Sync schedule'));
   $$('[data-set]', view).forEach((el) => el.addEventListener('change', () => save({ [el.dataset.set]: el.checked }, el)));
+  // what to show: one setting names the kinds that are off; one save at a time, each from the switches as they stand
+  const showBoxes = $$('[data-show]', view);
+  const saveShow = async (at) => {
+    // (a kind this page has no switch for, such as Captures on the iPhone's own library, stays as it is)
+    const kept = (state.settings?.hide_info || '').split(',').filter((k) => k && !showBoxes.some((el) => el.dataset.show === k));
+    const off = showBoxes.filter((el) => !el.checked).map((el) => el.dataset.show);
+    showBoxes.forEach((el) => { el.disabled = true; });
+    await save({ hide_info: [...kept, ...off].join(',') }, at, 'What to show');
+    // (as saved: a save that failed puts the switch back)
+    const now = (state.settings?.hide_info || '').split(',').filter(Boolean);
+    for (const el of showBoxes) { el.checked = !now.includes(el.dataset.show); el.disabled = el.dataset.show === 'rarity' && now.includes('achievements'); }
+    $('#show-all').hidden = !now.length;
+    (at.hidden ? showBoxes[0] : at).focus({ preventScroll: true });
+  };
+  showBoxes.forEach((el) => el.addEventListener('change', () => saveShow(el)));
+  $('#show-all').addEventListener('click', (e) => { showBoxes.forEach((el) => { el.checked = true; }); saveShow(e.currentTarget); });
+  $('#show-est').addEventListener('change', (e) => save({ stats_estimates: e.target.checked ? 'include' : 'exclude' }, e.target, 'Charts'));
   // assumed hours: the line under the switch says what it just did
   $('#as-on').addEventListener('change', async (e) => {
     const el = e.currentTarget;

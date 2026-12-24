@@ -89,6 +89,8 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* `hidden` beats any display rule (e.g. .list) */
+/* Settings › What to show (show.js): an element marked with a kind that is off */
+:is([data-hide~="achievements"] [data-info~="achievements"], [data-hide~="devices"] [data-info~="devices"], [data-hide~="ratings"] [data-info~="ratings"], [data-hide~="notes"] [data-info~="notes"], [data-hide~="captures"] [data-info~="captures"], [data-hide~="have"] [data-info~="have"]) { display: none !important; }
 /* type is in rem, so it follows the reader's own text size: the browser's setting on the web, and
    Dynamic Type inside the iOS app (html.in-app takes the system body size) */
 /* (turning an iPhone sideways and back would leave some words enlarged) */
@@ -455,6 +457,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .switch span::after { content: ''; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(18px); background: var(--on-accent); }
+[data-hide~="achievements"] .switch [data-show="rarity"] + span { opacity: .45; } /* waits for achievements */
 .switch input:focus-visible + span { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
 .setting:first-of-type, .card-h + .setting { border-top: 0; }
@@ -1702,13 +1705,13 @@ html.big-type .card .kpis.k4.strip .kpi .value { white-space: normal; } /* (at t
 /* beside the ring on a phone there is room for the name and the share; the hours are in the legend above */
 @media (max-width: 600px) { html:not(.big-type) .st-plat > .muted { display: none; } }
 .st-plat.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.hl-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.hl-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 20px; }
 .hlc { min-width: 0; }
 .hlc .rv { display: block; margin: 4px 0 2px; font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: inherit; text-decoration: none; }
 .hlc a.rv:focus-visible { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; }
 @media (hover: hover) { .hlc a.rv:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 4px; } }
 .hlc .list { margin-top: 6px; }
-@media (max-width: 800px) { .hl-cols { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
+@media (max-width: 800px) { .hl-cols { grid-auto-flow: row; gap: 16px; } }
 /* Home: last week */
 .recap-b { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .recap .kpis.k4.strip { margin-bottom: 0; }
@@ -2888,6 +2891,10 @@ html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:n
   .hero-act .sd-status #g-status-sel { flex: 1 1 auto; min-width: 0; width: auto; }
   .hero-act .pop-wrap { order: -1; margin-left: 4px; }
   .hero-act .stars { margin-right: auto; }
+  /* without the stars (Settings › What to show): favorite and note still go together, beside Add play if it is alone */
+  [data-hide~="ratings"] .hero-act .sd-status { flex-basis: calc(100% - 60px); }
+  [data-hide~="ratings"] .hero-act #g-fav { margin-left: auto; }
+  [data-hide~="ratings"][data-hide~="captures"] .hero-act .hero-play { flex: 1 1 114px; }
 }
 /* P10: on a phone the range and filters of Activity and Insights scroll away with the page (they held a quarter
    of the screen pinned); Library's filter buttons are one sideways row, so its pinned bar is two short rows */

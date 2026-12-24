@@ -6,6 +6,7 @@ import { esc, fmtDate, fmtMin, plural, imgSrc } from '../app.js';
 import { registerChart, chart, textWidth } from '../charts.js';
 import { achIcon, fmtRarity } from './shared.js';
 import { nameIn, shortTitle } from './franchises.js';
+import { shows } from '../show.js';
 
 const hours = (m) => fmtMin(m, { short: m >= 600 });
 const MIN_GAMES = 3; // fewer make no picture
@@ -136,7 +137,7 @@ function thereCard(f) {
 
 /** The achievements of the series fewest players have: at least three, or nothing. */
 export function rarestCard(f) {
-  const r = f.rarest;
+  const r = shows('rarity') ? f.rarest : null;
   if (!(r?.items.length >= MIN_GAMES)) return '';
   const metal = (x) => (x < 1 ? 'platinum' : x < 5 ? 'gold' : x < 15 ? 'silver' : 'bronze');
   const when = (x) => (x.unlocked_at ? ` · ${fmtDate(x.unlocked_at, { month: 'short', year: 'numeric' })}` : '');
