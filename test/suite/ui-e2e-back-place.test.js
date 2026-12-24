@@ -154,9 +154,9 @@ test('A long Library refreshed in place • far down stays far down', UI, async 
   const { page } = h;
   try {
     await page.locator('#lib-items [data-game]', { hasText: 'Garden 1430' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    // back online, the page is drawn again
+    // the page is drawn again, as after a save or when the server is back
     const y = await page.evaluate(() => scrollY);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.evaluate(async () => (await import('/app.js')).rerender());
     await page.waitForTimeout(600);
     await waitView(page);
     assert.ok(Math.abs(await page.evaluate(() => scrollY) - y) <= 1);
