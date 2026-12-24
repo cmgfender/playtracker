@@ -152,6 +152,7 @@ function together(rows) {
     if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
     had.favorite ||= r.favorite;
     had.status ||= r.status;
+    had.whole_game &&= r.whole_game;
   }
   return [...by.values()];
 }
@@ -447,9 +448,10 @@ function savepoint(games) {
     const ends = spans.filter((p) => !p.ongoing).map((p) => when(p.end_year, p.end_month)).filter(Boolean).sort();
     const on = [...new Set(spans.map((p) => String(p.platform || '').trim()).filter(Boolean))];
     const status = STATUS[g.status]; const last = ends.at(-1);
+    const minutes = Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0));
     rows.push({
       title: String(g.title || ''), platform: on.length === 1 ? platformKey(on[0]) || 'import' : 'import',
-      playtime_minutes: Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0)),
+      playtime_minutes: minutes, ...(!minutes && { whole_game: true }), // ("want to play" may be your wishlist's)
       status, rating: Number(g.rating) > 0 && Number(g.rating) <= 5 ? Number(g.rating) * 2 : undefined,
       notes: [g.review, g.liked && `Liked: ${g.liked}`, g.disliked && `Disliked: ${g.disliked}`, g.notes, ...spans.map((p) => p.note)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
       ...(g.favorite === true ? { favorite: true } : {}),
