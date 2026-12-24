@@ -42,6 +42,7 @@ export function missingSignIn({ platform, config = {}, state = {} }) {
     case 'xbox': return !config.api_key;
     case 'drop':
     case 'gamescrobbler':
+    case 'homeassistant':
     case 'romm': return !config.token;
     case 'gamevault': return !config.password;
     case 'questarr':
