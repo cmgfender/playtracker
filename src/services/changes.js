@@ -12,6 +12,7 @@
 // you press the button.
 // =====================================================================
 import { tx, inTx } from '../db.js';
+import { timerTarget, reverseTimerMove } from './timer.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
 import { DATE_FIELDS, datesInOrder, restampStatusDates } from './statusdates.js';
@@ -123,7 +124,8 @@ function capture(db, scope) {
     }
     out[t.name] = rows;
   }
-  return { rows: out, entries: entryIds };
+  // Only a change involving multiple games can redirect the timer.
+  return { rows: out, entries: entryIds, timer: gameIds.length > 1 ? timerTarget(db) : null };
 }
 
 // Dated history is worked out from what you set (hist.manual, the history total) and what the
@@ -251,6 +253,9 @@ function prune(db) {
 
 function save(db, { kind, label, scope, before, after, ids, m0, m1, reverts = null }) {
   const data = diff(db, before, after, ids, scope, kind === 'undo');
+  if (before.timer && before.timer.timer_id === after.timer?.timer_id && before.timer.id !== after.timer.id) {
+    data.timer_move = { before: before.timer, after: after.timer };
+  }
   const effect = effectOf(m0, m1);
   const games = [...new Set([...scope.games, ...Object.keys(m1.games).map(Number)])];
   // SQLite would otherwise reuse id 1 when a restore empties Recent fixes.
@@ -348,6 +353,10 @@ function giveNewIds(db, data, gameIds) {
       if (row.entry_id != null) row.entry_id = entries.get(row.entry_id) ?? row.entry_id;
       if (t.name === 'dismissed_duplicates') row.key = row.key.replace(/^stamp:(\d+):/, (all, id) => `stamp:${games.get(Number(id)) ?? id}:`);
     }
+  }
+  if (data.timer_move) {
+    const target = data.timer_move.before;
+    target.id = games.get(target.id) ?? target.id;
   }
   for (const id of games.values()) forgetAnswers(db, id);
   return gameIds.map((id) => games.get(id) ?? id);
@@ -652,6 +661,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       const { before, after } = JSON.parse(c.effect).total;
       if (counted() - initial !== before - after) conflict();
     }
+    if (data.timer_move) reverseTimerMove(db, data.timer_move);
     db.prepare('UPDATE changes SET undone_at = ? WHERE id = ?').run(Date.now(), id);
     return null;
   });
