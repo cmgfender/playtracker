@@ -119,7 +119,7 @@ export function register(r, app, ctx) {
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
     body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });

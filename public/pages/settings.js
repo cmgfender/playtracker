@@ -490,7 +490,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -509,7 +509,7 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
+          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, PCSX2, Dolphin, LaunchBox, Playnite…</span></summary>
             <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
@@ -519,6 +519,11 @@ Celeste,PC,1:30</pre>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
+            <p><b>PCSX2 and DuckStation</b> · Choose the emulator’s data folder. Its <code>playtime.dat</code> has the hours and <code>gamelist.cache</code> the names.</p>
+            <p><b>Dolphin</b> · Choose the <code>Dolphin Emulator</code> folder, with <code>Config</code> and <code>Cache</code> in it.</p>
+            <p><b>PPSSPP</b> · Choose the <code>PSP</code> folder. Names come from your saves, so a game with no save may be left out.</p>
+            <p><b>RPCS3</b> · Choose its folder, with <code>GuiConfigs</code> in it.</p>
+            <p><b>OpenEmu</b> · Close OpenEmu, then choose the <code>Game Library</code> folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
           <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted">· Gaming Gaiden, Vaultime, Onion, PlayTime…</span></summary>
@@ -890,9 +895,11 @@ Celeste,PC,1:30</pre>
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   // what the server reads of another app's folder: never a ROM, a save or a sign-in
-  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$/i.test(name);
-  // a database is not text: it goes as base64
-  const isDatabase = (name) => /\.(db|sqlite)$/i.test(name);
+  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$/i.test(name);
+  // a database or an emulator's list is not text: it goes as base64
+  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml)$/i.test(name);
+  // PPSSPP keeps its sign-ins beside its play times: only the play times are sent
+  const readText = async (file, name) => { const t = await file.text(); return /ppsspp\.ini$/i.test(name) ? /^\[PlayTime\][^[]*/im.exec(t)?.[0] || '' : t; };
   const base64 = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ''));
@@ -907,7 +914,7 @@ Celeste,PC,1:30</pre>
     if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
-    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isDatabase(x.name) ? { name: x.name, base64: await base64(x.f) } : { name: x.name, text: await x.f.text() }))) }); } catch {
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isText(x.name) ? { name: x.name, text: await readText(x.f, x.name) } : { name: x.name, base64: await base64(x.f) }))) }); } catch {
       if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
       return;
     }
@@ -927,14 +934,14 @@ Celeste,PC,1:30</pre>
     // (a phone and a drag offer every kind of file, whatever the button asks for)
     const kind = chosen.length === 1 && otherKind(f.name);
     if (kind) { selection++; showProblem(kind); return; }
-    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     if (/\.zip$/i.test(f.name)) {
       // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
       let names = '';
       try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
       if (!current(id)) return;
-      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg|gaminggaiden\.db|play_activity_db\.sqlite|storage\.db/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
+      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg|gaminggaiden\.db|play_activity_db\.sqlite|storage\.db|playtime\.dat|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|library\.storedata/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
     }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;

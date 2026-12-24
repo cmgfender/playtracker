@@ -39,14 +39,36 @@ function columnsOf(sql) {
   return { names: names.map((n) => n.name), rowid };
 }
 
+/** The newest whole version of each page in a write-ahead log ("-wal"), which holds what is not yet in the file itself. */
+function newerPages(wal, size) {
+  const pages = new Map();
+  if (!wal || wal.length < 32 || (wal.readUInt32BE(0) & ~1) >>> 0 !== 0x377f0682 || wal.readUInt32BE(8) !== size) return pages;
+  let waiting = [];
+  for (let at = 32; at + 24 + size <= wal.length; at += 24 + size) {
+    if (wal.compare(wal, 16, 24, at + 8, at + 16)) break; // (left from before the log began again)
+    waiting.push([wal.readUInt32BE(at), wal.subarray(at + 24, at + 24 + size)]);
+    if (!wal.readUInt32BE(at + 4)) continue; // not the end of a change yet
+    for (const [n, page] of waiting) pages.set(n, page);
+    waiting = [];
+  }
+  return pages;
+}
+
 /** An open file: `tables` (their names, in lower case) and `rows(table)`, each row as { column: value }. */
-export function readSqlite(buf) {
+export function readSqlite(buf, wal = null) {
   if (!isSqlite(buf)) throw new HttpError(400, 'This is not a SQLite database.');
   const size = buf.readUInt16BE(16) === 1 ? 65536 : buf.readUInt16BE(16);
   const usable = size - buf[20];
   if (size < 512 || size & (size - 1) || usable < 480) throw damaged();
   const encoding = { 2: 'utf16le', 3: 'utf16be' }[buf.readUInt32BE(56)] || 'utf8';
-  const pages = Math.floor(buf.length / size);
+  const newer = newerPages(wal, size);
+  const whole = Math.floor(buf.length / size);
+  const pageAt = (n) => {
+    const page = newer.get(n) ?? (n >= 1 && n <= whole ? buf.subarray((n - 1) * size, n * size) : null);
+    if (!page) throw damaged();
+    return page;
+  };
+  const most = buf.length + (wal?.length || 0);
   const words = (b) => (encoding === 'utf16be' ? Buffer.from(b.subarray(0, b.length & ~1)).swap16().toString('utf16le') : b.toString(encoding));
 
   const varint = (b, at) => {
@@ -67,9 +89,9 @@ export function readSqlite(buf) {
     const stack = [root];
     while (stack.length) {
       const n = stack.pop();
-      if (!(n >= 1 && n <= pages) || seen.has(n)) throw damaged();
+      if (seen.has(n)) throw damaged();
       seen.add(n);
-      const page = buf.subarray((n - 1) * size, n * size);
+      const page = pageAt(n);
       const head = n === 1 ? 100 : 0;
       const kind = page[head];
       const count = page.readUInt16BE(head + 3);
@@ -89,13 +111,13 @@ export function readSqlite(buf) {
       for (let i = 0; i < count; i++) {
         let at = page.readUInt16BE(first + i * 2); let length; let rowid;
         [length, at] = varint(page, at); [rowid, at] = varint(page, at);
-        if (length < 0 || length > buf.length) throw damaged();
-        const most = usable - 35;
+        if (length < 0 || length > most) throw damaged();
+        const inside = usable - 35;
         let here = length;
-        if (length > most) {
+        if (length > inside) {
           const least = Math.floor(((usable - 12) * 32) / 255) - 23;
           const k = least + ((length - least) % (usable - 4));
-          here = k <= most ? k : least;
+          here = k <= inside ? k : least;
         }
         if (at + here + (here < length ? 4 : 0) > size) throw damaged();
         if (here === length) { yield [rowid, page.subarray(at, at + length)]; continue; }
@@ -103,8 +125,7 @@ export function readSqlite(buf) {
         const chain = [page.subarray(at, at + here)];
         let next = page.readUInt32BE(at + here);
         for (let left = length - here; left > 0;) {
-          if (!(next >= 1 && next <= pages)) throw damaged();
-          const more = buf.subarray((next - 1) * size, next * size);
+          const more = pageAt(next);
           const take = Math.min(left, usable - 4);
           chain.push(more.subarray(4, 4 + take)); left -= take;
           next = more.readUInt32BE(0);

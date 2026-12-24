@@ -13,6 +13,7 @@ import { parseCsv, numberOf, readDuration, MAX_IMPORT_ROWS } from './importer.js
 import { normalizeTitle } from './titles.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { isSqlite, readSqlite } from './sqlitefile.js';
+import { emulatorRows, emulatorsIn } from './emulators.js';
 
 const MAX_FILES = 20_000;
 const MAX_TEXT = 64 * 1024 * 1024;
@@ -571,11 +572,12 @@ export function appFiles(files) {
   if (files.reduce((a, f) => a + sizeOf(f), 0) > MAX_TEXT) throw new HttpError(413, 'These files are too large to import at once.');
   const named = (re) => files.filter((f) => re.test(parts(f.name).at(-1) || ''));
   const lrtl = named(/\.lrtl$/i);
+  const emulators = emulatorsIn(files);
   const lists = named(/^gamelist.*\.xml$/i);
   const boxes = named(/\.xml$/i).filter((f) => /<LaunchBox[\s>]/.test(f.text.slice(0, 2000)));
   const wiiu = named(/^settings\.xml$/i).filter((f) => f.text.includes('<GameCache>'));
   const instances = named(/^instance\.cfg$/i);
-  const dbs = files.filter((f) => f.data && isSqlite(f.data)).map((f) => readSqlite(f.data));
+  const dbs = files.filter((f) => f.data && isSqlite(f.data) && !/\.storedata$/i.test(f.name)).map((f) => readSqlite(f.data));
   const gaiden = dbs.find((d) => d.has('games', 'name', 'play_time', 'last_play_date'));
   const miyoo = dbs.find((d) => d.has('rom', 'id', 'name', 'file_path') && d.has('play_activity', 'rom_id', 'play_time'));
   const deck = dbs.filter((d) => d.has('play_time', 'date_time', 'duration', 'game_id') && d.has('game_dict', 'game_id', 'name'));
@@ -589,9 +591,10 @@ export function appFiles(files) {
     named(/^timestamp\.json$/i).length && ['Heroic', () => heroic(files)],
     wiiu.length && ['Cemu', () => cemu(wiiu)],
     instances.length && ['Prism Launcher or MultiMC', () => minecraft(instances)],
+      ...emulators.map(([app, read]) => [app, () => emulatorRows(read(), romTitle)]),
   ].filter(Boolean);
   if (found.length > 1) throw new HttpError(400, `This folder has files from ${found.map((x) => x[0]).join(' and ')}. Import one app at a time.`);
-  if (found.length) return finish(found[0][0], found[0][1]());
+  if (found.length) { const { app, ...out } = found[0][1](); return finish(app || found[0][0], out); }
   const csv = named(/\.(csv|tsv|txt)$/i);
   const json = named(/\.json$/i);
   const out = csv.length === 1 ? appCsv(parseCsv(appHeader(csv[0].text))) : json.length === 1 ? appJson(readJson(json[0])) : null;
