@@ -1,4 +1,4 @@
-import { esc, icon, api, state, plural, fmtMin, refreshYear } from '../app.js';
+import { esc, icon, api, state, plural, fmtMin, knownYears } from '../app.js';
 import { prose, emptyState, checkFirstImport } from './shared.js';
 
 
@@ -15,7 +15,7 @@ export async function you(view, stale) {
     api(`/stats/findings?range=${early ? '365d' : 'year'}&limit=3`).catch(() => null),
     api('/stats/milestones?limit=1').catch(() => null),
     api('/stats/lifetime').catch(() => null),
-    state.playedYears ? null : refreshYear(), // (opened first: which year has play)
+    knownYears(), // (which year there is to review)
   ]);
   if (stale()) return;
   const year = state.latestYear || new Date().getFullYear();
@@ -41,7 +41,7 @@ export async function you(view, stale) {
     ${excluded ? `<a class="card you-year" href="/librarian/review" data-link><span class="grow"><b>Review games</b><span class="small muted">${excluded}</span></span>${icon('chevR','ic-16')}</a>` : ''}
     ${life?.baseline_minutes && life.baseline_minutes === life.total_minutes
       ? `<a class="card you-year" href="/librarian/dates" data-link><span class="mi">${icon('history','ic-18')}</span><span class="grow"><b>Date old games</b><span class="small muted">Your hours count. Add dates to see which year they belong to.</span></span>${icon('chevR','ic-16')}</a>`
-      : `<a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">The trail you left this year, month by month</span></span>${icon('chevR', 'ic-16')}</a>
+      : `<a class="card you-year" href="/wrapped/${year}" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>${year} in review</b><span class="small muted">${year === new Date().getFullYear() ? 'The trail you left this year, month by month' : `The trail you left in ${year}, month by month`}</span></span>${icon('chevR', 'ic-16')}</a>
       <a class="card you-year" href="/wrapped/month" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>Month in review</b><span class="small muted">Your last full month, with a picture to share</span></span>${icon('chevR', 'ic-16')}</a>`}
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out ${early ? 'in the last 12 months' : 'this year'}</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
       <div class="ins-findings">${found.map((x) => `<div class="ins-finding"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div></section>` : ''}

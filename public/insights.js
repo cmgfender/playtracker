@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
+import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, knownYears } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
 import { checkFirstImport, prose } from './pages/shared.js';
@@ -50,11 +50,13 @@ export async function insights(view, stale) {
     years: (q.get('years') || '').split(',').map(Number).filter((y) => y > 1970),
     yoy: q.get('yoy') === 'total' ? 'total' : 'month',
   };
-  const [lt, years, ig] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null)]);
+  const [lt, years, ig] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null), knownYears()]);
   if (stale()) return;
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
   const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
-  if (!f.years.length) f.years = years.slice(0, 2).reverse();
+  // the two years compared unless asked: this one joins with its first play
+  const pair = (years.length > 2 && !state.playedYears?.includes(years[0]) && state.playedYears?.length ? years.slice(1, 3) : years.slice(0, 2)).reverse();
+  if (!f.years.length) f.years = pair;
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
   if (!lt.games) {
@@ -336,7 +338,8 @@ export async function insights(view, stale) {
       const a = sofar ? cur.to_date.minutes : cur.total_minutes; const b = sofar ? prev.to_date.minutes : prev.total_minutes;
       const d = b ? Math.round(((a - b) / b) * 100) : null;
       const by = sofar ? ` by ${through}` : '';
-      lead = `<p class="ins-lead"><b>${fmtMin(a, { short: a >= 600 })}</b> in ${cur.year}${sofar ? ' so far' : ''} — ${d == null ? (sofar ? `nothing by ${through} ${prev.year}` : `nothing in ${prev.year}`) : d === 0 ? `the same as ${prev.year}${by}` : `${Math.abs(d)}% ${d > 0 ? 'more' : 'less'} than ${prev.year}${by} (${fmtMin(b, { short: b >= 600 })})`}.</p>`;
+      lead = sofar && !a ? `<p class="ins-lead">Nothing in ${cur.year} yet. ${prev.year} came to <b>${fmtMin(prev.total_minutes, { short: prev.total_minutes >= 600 })}</b>.</p>`
+        : `<p class="ins-lead"><b>${fmtMin(a, { short: a >= 600 })}</b> in ${cur.year}${sofar ? ' so far' : ''} — ${d == null ? (sofar ? `nothing by ${through} ${prev.year}` : `nothing in ${prev.year}`) : d === 0 ? `the same as ${prev.year}${by}` : `${Math.abs(d)}% ${d > 0 ? 'more' : 'less'} than ${prev.year}${by} (${fmtMin(b, { short: b >= 600 })})`}.</p>`;
     }
     const chart = any ? `${lineChart({ labels, series }, { mode: f.yoy === 'total' ? 'lines' : 'bars', size: 'page', title: f.yoy === 'total' ? 'Running total by month' : 'Playtime per month', keys: 'Years side by side; arrow keys read each month', summary: () => `${f.yoy === 'total' ? 'Running total by month' : 'Playtime per month'}: ${list.map((yr) => `${yr.year} ${fmtMin(yr.total_minutes)}`).join(', ')}` })}
       <div class="legend">${list.map((yr, i) => `<span><i class="dot" style="background:${color(i)}"></i>${yr.year} · ${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? ` (${fmtMin(yr.estimated_minutes, { short: true })} est.)` : ''}</span>`).join('')}${f.yoy === 'month' && list.some((yr) => yr.estimated_minutes) ? '<span><i class="dot hatch-dot"></i>Before tracking, hatched</span>' : ''}</div>` : none('No play recorded in these years.');
@@ -402,7 +405,7 @@ export async function insights(view, stale) {
     if (f.estimates !== (state.settings?.stats_estimates || 'include')) p.set('estimates', f.estimates);
     if (f.by !== 'platform') p.set('by', f.by);
     if (f.yoy !== 'month') p.set('yoy', f.yoy);
-    if (f.years.join(',') !== years.slice(0, 2).reverse().join(',')) p.set('years', f.years.join(','));
+    if (f.years.join(',') !== pair.join(',')) p.set('years', f.years.join(','));
     history.replaceState({}, '', `/insights${p.toString() ? `?${p}` : ''}`);
     // sections on or near the screen redraw now; the others when they come into view again
     for (const s of $$('[data-sec]', view)) { if (near(s)) load(s.dataset.sec); else loaded.delete(s.dataset.sec); }

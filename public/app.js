@@ -1487,7 +1487,7 @@ export async function route({ focus = false } = {}) {
   document.body.classList.remove('fab-away');
   // a year in review without its year (typed, or an old bookmark): the latest one
   if (/^\/wrapped\/?$/.test(location.pathname)) {
-    if (!state.playedYears) await refreshYear();
+    await knownYears();
     history.replaceState(history.state, '', `/wrapped/${state.latestYear || new Date().getFullYear()}${location.search}`);
   }
   // Old bookmarks, transfer reviews and direct game corrections stay reachable.
@@ -2169,16 +2169,23 @@ async function refreshDupeBadge() {
   applyBadges();
 }
 
-/** Year in review points at the latest year with play: in the first days of January, the year just over. */
+/**
+ * Year in review points at the latest year with play, and all through January at the year just over: a few
+ * hours into a new year there is nothing to review yet, and last year's has only now become whole.
+ */
 export async function refreshYear() {
   try {
     state.playedYears = await api('/stats/years?played=true');
-    const y = state.playedYears[0];
+    const now = new Date();
+    const over = now.getMonth() === 0 && state.playedYears.includes(now.getFullYear() - 1) ? now.getFullYear() - 1 : null;
+    const y = over || state.playedYears[0];
     if (!y || y === state.latestYear) return;
     state.latestYear = y;
     $$('[data-nav="/wrapped"], .subnav a[href^="/wrapped/"]').forEach((a) => a.setAttribute('href', `/wrapped/${y}`));
   } catch { /* ignore */ }
 }
+/** The same, asked again only while this year may have had its first play since. */
+export const knownYears = () => (state.playedYears?.includes(new Date().getFullYear()) && new Date().getMonth() ? null : refreshYear());
 
 // ---------- global events ----------
 // a selection tick, as iOS gives one, when a choice changes: a segmented control, a switch, an accent

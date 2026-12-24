@@ -33,7 +33,7 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
       assert.match(await page.locator('.wcard.g3').innerText(), /3 days/);
       assert.equal(await page.locator('.wr-cal i').count(), 31);
       assert.equal(await page.locator('.wr-cal i[class]:not([class=""])').count(), 4, 'four days with play');
-      assert.match(await page.locator('.wr-cal i.l4').getAttribute('title'), /May 2, 2025: 4h/);
+      assert.match(await page.locator('.wr-cal i.l4').getAttribute('title'), /May 2: 4h/);
       assert.match(await page.locator('#wr-finished').innerText(), /Beta Racer/);
       // April had no play: Back steps to March
       await page.locator('.wr-years a[href="/wrapped/2025-03"]').click();
@@ -87,6 +87,58 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
         clean(h);
       } finally { await h.close(); }
     }
+  });
+
+  test('January, with the first play of the new year: last year stays the one offered, the new one is told as just begun', async () => {
+    const own = await startApp();
+    const g = await own.ok('/games', { method: 'POST', body: { title: 'Alpha Quest' } });
+    const play = (day, minutes) => own.ok('/sessions', { method: 'POST', body: { game_id: g.id ?? g.game?.id, started_at: new Date(`${day}T14:00:00`).getTime(), minutes } });
+    await play('2024-11-02', 90); await play('2025-03-10', 100); await play('2025-11-10', 200);
+    const h = await openPage(browser, own.origin, { viewport: PHONE });
+    const { page } = h;
+    const go = async (path) => { await page.goto(`${own.origin}${path}`); await waitView(page); await h.settle(); };
+    const view = page.locator('#view');
+    try {
+      // looked at in December, the review is offered once more when the year is whole
+      await page.clock.setFixedTime(new Date('2025-12-30T12:00:00'));
+      await go('/wrapped/2025');
+      assert.match(await view.innerText(), /Game of the year/);
+      await go('/');
+      assert.equal(await page.locator('#view .dash-year').count(), 0);
+
+      await page.clock.setFixedTime(new Date('2026-01-01T00:10:00'));
+      await go('/');
+      assert.deepEqual(await page.locator('#view .dash-year').allInnerTexts(), ['Your 2025 in review is ready']);
+      await go('/wrapped/2026');
+      assert.match(await view.innerText(), /2026 has just begun/);
+      assert.doesNotMatch(await view.innerText(), /Date old games/);
+      assert.equal(await page.locator('#view .empty a.primary').getAttribute('href'), '/wrapped/2025');
+      await page.locator('#wr-add').click();
+      await page.getByRole('dialog').waitFor();
+
+      await play('2026-01-02', 45);
+      await page.clock.setFixedTime(new Date('2026-01-03T12:00:00'));
+      await go('/you');
+      assert.match(await page.locator('#view a[href="/wrapped/2025"]:not(.subnav a)').innerText(), /The trail you left in 2025/);
+      await go('/wrapped');
+      assert.equal(new URL(page.url()).pathname, '/wrapped/2025');
+      assert.match(await view.innerText(), /started fresh in 2025/);
+      assert.match(await view.innerText(), /Biggest day: November 10 \(/);
+      await go('/');
+      assert.equal(await page.locator('#view .dash-year').count(), 0, 'read once it was whole');
+      await go('/wrapped/2026');
+      const text = await view.innerText();
+      assert.match(text, /The trail so far in 2026: 45m/);
+      assert.match(text, /Most played so far/);
+      assert.doesNotMatch(text, /Game of the year|Best month|The reigns of/);
+      assert.equal(await page.locator('#view .wr-head a.link').getAttribute('href'), '/wrapped/2025');
+      assert.equal((await overflow(page, PHONE.width)).culprit ?? null, null);
+
+      await page.clock.setFixedTime(new Date('2026-02-01T12:00:00'));
+      await go('/wrapped');
+      assert.equal(new URL(page.url()).pathname, '/wrapped/2026', 'from February on, this year');
+      clean(h);
+    } finally { await h.close(); own.close(); }
   });
 
   test('the ways in: a year lists its months, You opens the last full one, a month to come opens the latest', async () => {

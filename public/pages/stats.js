@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref } from '../app.js';
+import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref, knownYears } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
 import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirstImport, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
 import { BRAND } from '../brand.js';
@@ -78,9 +78,12 @@ export async function stats(view, stale) {
   let platform = q.get('platform') || '';
   let estimates = q.get('estimates') || state.settings?.stats_estimates || 'include';
   // offline (or a failing years call): the current year still gives the page its controls
-  const [years, lt] = await Promise.all([api('/stats/years').catch(() => [new Date().getFullYear()]), api('/stats/lifetime')]);
+  const [years, lt] = await Promise.all([api('/stats/years').catch(() => [new Date().getFullYear()]), api('/stats/lifetime'), knownYears()]);
   if (stale()) return;
-  let heatYear = /^year:\d{4}$/.test(range) && years.includes(Number(range.slice(5))) ? Number(range.slice(5)) : years[0];
+  // the calendar opens on the latest year with play: on January 1 the new one is blank
+  const latest = years.find((y) => state.playedYears?.includes(y)) || years[0];
+  const review = years.includes(state.latestYear) ? state.latestYear : latest;
+  let heatYear = /^year:\d{4}$/.test(range) && years.includes(Number(range.slice(5))) ? Number(range.slice(5)) : range === 'year' ? years[0] : latest;
   let weekdayMode = 'avg';
   if (!lt.total_minutes) {
     const pending = lt.games ? null : await checkFirstImport();
@@ -100,7 +103,7 @@ export async function stats(view, stale) {
   }
   view.innerHTML = `
     <div class="page-h"><div><h1>Activity</h1><p title="Tracked = seen by ${BRAND.name}. From before tracking = play before ${BRAND.name} started, dated from first/last played, achievements and release dates. Undated hours count toward your lifetime total. You can add dates in Library › Tidy up.">${[`Lifetime ${fmtMin(lt.total_minutes,{precise:true})}`, `${fmtMin(lt.tracked_minutes,{precise:true})} tracked`, lt.estimated_minutes ? `${fmtMin(lt.estimated_minutes,{precise:true})} from before tracking` : '', lt.baseline_minutes ? `${fmtMin(lt.baseline_minutes,{precise:true})} undated` : ''].filter(Boolean).join(' · ')}</p></div>
-      <div class="row wrap st-links"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${years[0]}" data-link>${icon('trail')}${years[0]} in review</a></div></div>
+      <div class="row wrap st-links"><a class="btn" href="/insights" data-link>${icon('insights')}Insights</a><a class="btn" href="/wrapped/${review}" data-link>${icon('trail')}${review} in review</a></div></div>
     <div class="toolbar"><div class="row wrap">
       <div class="row wrap" style="gap:8px">
         <div class="seg" id="st-range" aria-label="Range">${[['7d', '7 days', '7d'], ['30d', '30 days', '30d'], ['90d', '90 days', '90d'], ['365d', '12 months', '12m']].map(([v, l, sh]) => `<button data-r="${v}" class="${range === v ? 'on' : ''}" title="Last ${l}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>
