@@ -52,7 +52,7 @@ export function channelProblem(kind, { url = '', token = '', chat = '' }) {
 }
 function channelForm(kind, s) {
   const c = CHANNEL[kind];
-  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
   const saved = s.webhook_kind === kind;
   const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `<form class="stack" autocomplete="off">
@@ -635,8 +635,8 @@ Celeste,PC,1:30</pre>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
-            <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" spellcheck="false"></div>
-            <div class="field"><label for="ig-secret">Client secret</label><input class="input" id="ig-secret" type="password" placeholder="${s.igdb_secret_set ? 'Saved (type a new one to replace it)' : ''}" spellcheck="false"></div>
+            <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div class="field"><label for="ig-secret">Client secret</label><input class="input" id="ig-secret" type="password" autocomplete="new-password" placeholder="${s.igdb_secret_set ? 'Saved (type a new one to replace it)' : ''}" spellcheck="false"></div>
             <details><summary class="small muted" style="cursor:pointer">How to get these (free, 2 minutes)</summary><ol class="small" style="margin:6px 0 0;padding-left:18px">
               <li>Sign in at <a class="link" href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a> (a Twitch account with two-factor authentication).</li>
               <li><b>Register Your Application</b>: any name, OAuth redirect URL <code>http://localhost</code>, category <b>Application Integration</b>, client type <b>Confidential</b>.</li>
