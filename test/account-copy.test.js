@@ -9,7 +9,7 @@ import { exportChunks, importRows } from '../src/services/importer.js';
 import { providers } from '../src/providers/index.js';
 
 /** What each platform's sync keeps to know whose account it is. */
-const WHO = { steam: 'steamid64', xbox: 'xuid', psn: 'account_id', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', chesscom: 'user_id', tetrio: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', drop: 'drop_user', gaseous: 'gaseous_user', onlinego: 'user_id', homeassistant: 'homeassistant_user' };
+const WHO = { steam: 'steamid64', xbox: 'xuid', psn: 'account_id', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', chesscom: 'user_id', tetrio: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', drop: 'drop_user', gaseous: 'gaseous_user', onlinego: 'user_id', homeassistant: 'homeassistant_user', lishogi: 'user_id' };
 /** One person per account, and none to tell apart: Nintendo and ActivityWatch keep no name of their own, a custom account is typed in. */
 const NONE = new Set(['nintendo', 'activitywatch', 'rescuetime', 'muos', 'zaparoo', 'custom']);
 

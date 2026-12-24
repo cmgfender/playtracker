@@ -324,6 +324,14 @@ Vestigo is not affiliated with Online-Go.com.
 - A dashboard with a password cannot be read.
 - Once a game has sessions, later play of it that muOS lists no session for is not added.
 
+## Lishogi
+
+**Calls per sync:** `GET /api/user/{name}`, and the latest game when the total changed. With presence on, `GET /api/users/status` every 2 minutes. No key.
+
+Lishogi runs on a fork of Lichess' software and gives the same answers, so it is read as [Lichess](#lichess-official-api) is: `playTime.total` is the seconds spent playing, compared from one sync to the next.
+
+Vestigo is not affiliated with Lishogi.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.
