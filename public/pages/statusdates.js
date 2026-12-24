@@ -1,4 +1,4 @@
-import { esc, icon, api, modal, fail } from '../app.js';
+import { esc, icon, api, modal, fail, stillWanted } from '../app.js';
 import { expectedGame, fixSheet, fixCall } from './fix.js';
 import { BRAND } from '../brand.js';
 
@@ -178,7 +178,9 @@ export function datesEffectHtml(p) {
 let guide = null;
 /** "What do these mean?": every status in a sentence, and how Beaten, Completed and 100% differ. */
 export async function statusGuide() {
+  const wanted = stillWanted();
   try { guide ??= await api('/statuses'); } catch (e) { return fail(e); }
+  if (!wanted()) return;
   const row = (s) => `<div class="sg-row"><div class="sg-h"><b>${esc(s.label)}</b><span class="muted small">${esc(s.short)}</span></div><p class="small">${esc(s.text)}</p></div>`;
   const order = ['backlog', 'playing', 'paused', 'beaten', 'completed', 'dropped', 'wishlist', 'unset'];
   const list = order.map((id) => guide.statuses.find((s) => s.id === id)).filter(Boolean);

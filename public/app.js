@@ -936,6 +936,20 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   return { el: m, close };
 }
 
+let sheetAsks = 0;
+/**
+ * A sheet that needs something from the server first opens only where it was asked for: not over the page
+ * you went to meanwhile, nor over another sheet you opened instead.
+ * `const wanted = stillWanted(); const x = await api(…); if (!wanted()) return;`
+ */
+export function stillWanted() {
+  const mine = ++sheetAsks;
+  const page = location.pathname;
+  const open = () => [...document.querySelectorAll('.overlay:not(.closing)')];
+  const before = open();
+  return () => mine === sheetAsks && page === location.pathname && open().every((o) => before.includes(o));
+}
+
 export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?' } = {}) {
   // the iPhone app asks with iOS's own alert; an older app, or one that can't show it, leaves it to the page
   if (typeof window.vestigoApp?.ask === 'function') {
@@ -2376,12 +2390,29 @@ function download(href) {
   a.href = href; a.download = '';
   document.body.append(a); a.click(); a.remove();
 }
+/** Add a game, wherever it is asked for without its code here yet. */
+export async function openAddGame(preset) {
+  const wanted = stillWanted();
+  try {
+    const { addGameModal } = await import('./pages/when.js');
+    if (wanted()) await addGameModal(preset);
+  } catch (e) { fail(e); }
+}
+async function openStatusSuggestions() {
+  const wanted = stillWanted();
+  try {
+    const r = await api('/statuses/suggestions');
+    const { statusSuggestSheet } = await import('./pages/fix.js');
+    if (!wanted()) return;
+    if (r.total) statusSuggestSheet(r); else toast('Nothing to suggest right now');
+  } catch (e) { fail(e); }
+}
 const ACTIONS = () => [
   { label: 'Add play', kw: 'log a session record time minutes hours played yesterday manually', icon: 'plus', keys: 'N', run: () => addPlaySheet() },
   { label: 'Start a timer', kw: 'time play stopwatch now playing session record live', icon: 'clock', sub: 'Time a game while you play it', run: () => startTimerSheet() },
-  { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => import('./pages/when.js').then((w) => w.addGameModal()).catch(fail) },
+  { label: 'Add a game', kw: 'new game manually by hand without play', icon: 'plus', sub: 'Without play: wishlist, backlog', run: () => openAddGame() },
   { label: 'What should I play?', kw: 'recommend a game next suggestion pick', icon: 'compass', keys: 'P', sub: 'A pick for the time you have', run: () => suggestModal() },
-  { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => api('/statuses/suggestions').then((r) => (r.total ? import('./pages/fix.js').then((f) => f.statusSuggestSheet(r)) : toast('Nothing to suggest right now'))).catch(fail) },
+  { label: 'Suggest statuses', icon: 'library', sub: 'Playing, finished or waiting: what your platforms say', run: () => openStatusSuggestions() },
   { label: 'Sync all', kw: 'refresh reload update check now accounts new games play', icon: 'sync', run: () => syncAll() },
   { label: 'Customize home', icon: 'sliders', run: () => layoutModal() },
   { label: 'Connect an account', kw: 'link account sign in', icon: 'plus', run: () => navigate('/accounts?add=1') },
@@ -2470,7 +2501,7 @@ export function palette(text = '') {
             label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
             href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
           });
-          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => import('./pages/when.js').then((w) => w.addGameModal({ title: q })).catch(fail) }] : [];
+          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => openAddGame({ title: q }) }] : [];
           if (add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
           const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
           const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
@@ -2483,8 +2514,11 @@ export function palette(text = '') {
         if (!o || !el.isConnected || el.closest('.overlay.closing')) return;
         close();
         if (o.game) {
-          if (shift) addPlaySheet(await api(`/games/${o.game.id}`).catch(() => o.game));
-          else navigate(`/game/${o.game.id}`);
+          if (shift) {
+            const wanted = stillWanted();
+            const g = await api(`/games/${o.game.id}`).catch(() => o.game);
+            if (wanted()) addPlaySheet(g);
+          } else navigate(`/game/${o.game.id}`);
         } else if (o.href) navigate(o.href);
         else o.run();
       };

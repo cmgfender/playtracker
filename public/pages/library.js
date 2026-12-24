@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
+import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
 import { addGameModal } from './when.js';
@@ -636,8 +636,10 @@ export async function library(view, stale) {
     return null; // (genres and themes: too many names for a menu)
   };
   const suggestStatuses = async () => {
+    const wanted = stillWanted();
     try {
       const r = await api('/statuses/suggestions');
+      if (!wanted()) return;
       if (r.total) statusSuggestSheet(r); else toast('No status suggestions right now. You can set a status on any game.');
     } catch (e) { fail(e); }
   };

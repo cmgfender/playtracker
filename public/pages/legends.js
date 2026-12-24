@@ -1,7 +1,7 @@
 // Legends: the stories in your career. Insights digs for findings and Milestones hands out badges;
 // a legend follows one thread - a series, a maker, a console generation, a trend, a genre, a platform,
 // an era of your own - from where it began to where it stands, and says where it stands among its kind.
-import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, fieldProblem, confirmBox, imgSrc } from '../app.js';
+import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, fieldProblem, confirmBox, imgSrc, stillWanted } from '../app.js';
 import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
 import { emptyState, prose, mainGamesWords } from './shared.js';
 import { lookVars } from './franchises.js';
@@ -81,11 +81,12 @@ export async function legendsPage(view, stale) {
     const s = l.suggested?.[(add || no)?.dataset[add ? 'sugAdd' : 'sugNo']];
     if (!s) return;
     (add || no).disabled = true;
+    const wanted = stillWanted();
     try {
       if (add) {
         const era = await api('/legends/eras', { method: 'POST', body: { name: s.name.slice(0, 60), from: s.from, to: s.to || '' } });
         toast('Era added');
-        navigate(`/legend/era/${era.id}`);
+        if (wanted()) navigate(`/legend/era/${era.id}`);
       } else {
         await api('/legends/eras/suggestions/dismiss', { method: 'POST', body: { key: s.key } });
         const row = (add || no).closest('.lg-sug-row'); const box = row.parentElement;
@@ -204,7 +205,8 @@ export async function legendPage(view, kind, id, stale) {
   view.querySelector('#lg-edit')?.addEventListener('click', () => eraModal(era));
   view.querySelector('#lg-del')?.addEventListener('click', async () => {
     if (!await confirmBox('Only the era goes: your games and play stay as they are.', { ok: 'Remove', danger: true, title: `Remove the era "${era.name}"?` })) return;
-    try { await api(`/legends/eras/${era.id}`, { method: 'DELETE' }); toast('Era removed'); navigate('/legends'); } catch (err) { fail(err); }
+    const wanted = stillWanted();
+    try { await api(`/legends/eras/${era.id}`, { method: 'DELETE' }); toast('Era removed'); if (wanted()) navigate('/legends'); } catch (err) { fail(err); }
   });
 }
 

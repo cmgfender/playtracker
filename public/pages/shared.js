@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized, stillWanted, openAddGame,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
@@ -791,7 +791,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   };
   const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
   // a game you have not played yet (a wishlist or backlog game) is one tap away wherever the + opens
-  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => import('./when.js').then((m) => m.addGameModal({ title: typed || '' })).catch(fail) };
+  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => openAddGame({ title: typed || '' }) };
   const timed = { label: 'Playing it now? Start a timer', run: () => import('./timer.js').then((m) => (game ? m.startTimer(game) : m.startTimerSheet())).catch(fail) };
   const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly]), timed];
   return fixSheet({
@@ -1132,8 +1132,10 @@ export async function restoreSession(s) {
 }
 
 async function editSessionModal(id, onDone = rerender) {
+  const wanted = stillWanted();
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
+  if (!wanted()) return;
   const explain = error => ({
     'ended_at must be after started_at': 'Choose an end time after the start time.',
     'minutes do not fit between started_at and ended_at': 'Choose a longer time range or reduce the minutes played.',
