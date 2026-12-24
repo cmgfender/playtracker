@@ -979,7 +979,10 @@ select.input.sm { padding-right: 26px; }
 .sg-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .sg-ctl .sg-sel { width: auto; min-height: 38px; }
 .sg-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 280px); gap: 14px 22px; align-items: start; }
-.sg-body > .sg-nomatch, .sg-body > .sg-foot, .sg-body > .sg-empty { grid-column: 1 / -1; margin: 0; }
+.sg-ask { display: flex; gap: 6px; flex: 1 1 220px; min-width: 0; max-width: 380px; }
+.sg-ask .input { flex: 1; min-width: 0; min-height: 38px; }
+.sg-note { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.sg-body > .sg-note, .sg-body > .sg-nomatch, .sg-body > .sg-foot, .sg-body > .sg-empty { grid-column: 1 / -1; margin: 0; }
 .sg-main { display: grid; grid-template-columns: 112px minmax(0, 1fr); grid-template-areas: "cover info" "cover act"; gap: 6px 18px; align-items: start; min-width: 0; }
 .sg-main.sg-skel { display: flex; gap: 18px; }
 .sg-main.sg-skel .cover { width: 112px; }
