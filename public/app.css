@@ -3359,7 +3359,6 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   html.in-app .lib-sort-control > svg, html.in-app .lib-row1 .btn.icon svg { display: block; width: 21px; height: 21px; }
   html.in-app .lib-row2 .fbtn, html.in-app .lib-row2 .pill, html.in-app .topbar .btn.icon,
   html.in-app .lib-row2 .pill-clear, html.in-app #lib-items .empty button, html.in-app #lib-more button { min-height: 44px; min-width: 44px; }
-  html.in-app #lib-items .li .amt { max-width: 34%; white-space: normal; text-align: right; }
   html.in-app .lib-tb { padding-bottom: 6px; }
 }
 /* The tablet has room for two secondary destinations. Let text reflow at large sizes. */
