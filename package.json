@@ -1,6 +1,6 @@
 {
   "name": "vestigo",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Vestigo Play Tracker \u2014 self-hosted playtime and session tracker for Steam, Xbox and PlayStation",
   "type": "module",
   "main": "src/server.js",
