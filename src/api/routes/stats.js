@@ -266,7 +266,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/stats/cost', () => costOverview(db, settings), {
     summary: 'What an hour cost you: what you paid for games over the hours you played them, and each subscription you gave a monthly price over the hours of the games you have through it. Empty until you type a price',
     tag: 'stats',
-    returns: '{ currency (the "currency" setting), games: [{ id, title, cover_url, paid, minutes, per_hour | null (not played) }] (dearest hour first, without hidden games), bought: { games, paid, minutes, per_hour | null } (hidden games included), '
+    returns: '{ currency (the "currency" setting), games: [{ id, title, cover_url, paid, minutes, per_hour | null (not played) }] (dearest hour first), bought: { games, paid, minutes, per_hour | null }, '
       + 'subscriptions: [{ name, monthly | null (no price given), months (months with play on a game you have through it), cost | null (monthly x months), minutes, games, per_hour | null }] }',
   });
   r.put('/api/v1/subscriptions', (c) => {

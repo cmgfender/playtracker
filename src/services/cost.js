@@ -52,14 +52,14 @@ export const currencyOf = (settings) => (/^[A-Z]{3}$/.test(settings.get('currenc
 
 /**
  * { currency, games: [{ id, title, cover_url, paid, minutes, per_hour | null (under a minute played) }]
- * (dearest hour first, unplayed last; hidden games are left out), bought: { games, paid, minutes, per_hour },
+ * (dearest hour first, unplayed last), bought: { games, paid, minutes, per_hour },
  * subscriptions: [{ name, monthly | null (no price given), months, cost | null, minutes, games, per_hour | null }] }.
- * A hidden game is not named, but its price and hours count, as everywhere; a copy that does not count adds no hours.
+ * A game hidden from the library is listed and counted like any other; a copy that does not count adds no hours.
  */
 export function costOverview(db, settings) {
-  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.paid, g.hidden,
+  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.paid,
       COALESCE((SELECT SUM(e.playtime_min) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0), 0) minutes
-    FROM games g WHERE g.paid IS NOT NULL`).all().map((g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, paid: money(g.paid), minutes: g.minutes, per_hour: perHour(g.paid, g.minutes), cents: g.paid, hidden: g.hidden }));
+    FROM games g WHERE g.paid IS NOT NULL`).all().map((g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, paid: money(g.paid), minutes: g.minutes, per_hour: perHour(g.paid, g.minutes), cents: g.paid }));
   games.sort((a, b) => (a.per_hour == null) - (b.per_hour == null) || (b.per_hour ?? 0) - (a.per_hour ?? 0) || b.paid - a.paid || a.id - b.id);
   const paid = games.reduce((n, g) => n + g.cents, 0); const minutes = games.reduce((n, g) => n + g.minutes, 0);
   const priced = subscriptions(settings);
@@ -86,7 +86,7 @@ export function costOverview(db, settings) {
   }).sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || a.name.localeCompare(b.name));
   return {
     currency: currencyOf(settings),
-    games: games.filter((g) => !g.hidden).map(({ cents: _c, hidden: _h, ...g }) => g),
+    games: games.map(({ cents: _c, ...g }) => g),
     bought: { games: games.length, paid: money(paid), minutes, per_hour: perHour(paid, minutes) },
     subscriptions: subs,
   };

@@ -156,20 +156,6 @@ test('a library from before has the column after the update, and no prices', asy
   assert.ok(cols.includes('paid'));
 });
 
-test('a game hidden from the library is not named, its price and hours still count', async () => {
-  const shown = await t.createGame('Cost Shown'); await t.logSession(shown.id, 60, Date.now() - DAY);
-  const hidden = await t.createGame('Cost Hidden'); await t.logSession(hidden.id, 60, Date.now() - DAY);
-  await t.patch(`/games/${shown.id}`, { paid: 10 });
-  await t.patch(`/games/${hidden.id}`, { paid: 30 });
-  const was = (await t.get('/stats/cost')).data;
-  assert.ok(was.games.some((x) => x.id === hidden.id));
-  await t.patch(`/games/${hidden.id}`, { hidden: true });
-  const c = (await t.get('/stats/cost')).data;
-  assert.deepEqual(c.games, was.games.filter((x) => x.id !== hidden.id));
-  assert.deepEqual(c.bought, was.bought);
-  for (const g of [shown, hidden]) await t.patch(`/games/${g.id}`, { paid: null });
-});
-
 test('one subscription, whatever the capitals of its name, accents too', async () => {
   const a = await t.createGame('Cost Club A'); const b = await t.createGame('Cost Club B');
   await t.logSession(a.id, 60, at('2026-03-10')); await t.logSession(b.id, 60, at('2026-03-12'));
