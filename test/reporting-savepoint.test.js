@@ -5,6 +5,7 @@ import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { savepoint } from '../src/reporting/savepoint.js';
 import { appJson } from '../src/services/launchers.js';
+import { importRows } from '../src/services/importer.js';
 
 const CONFIG = { url: 'http://journal.local:8787/api', token: 'TOK' };
 function net() {
@@ -107,4 +108,11 @@ test('its export comes in, without the hours Vestigo wrote there', () => {
   assert.equal(out.source_app, 'Savepoint'); assert.equal(out.left_out, 2); const [h, soon] = out.rows;
   assert.deepEqual([h.playtime_minutes, h.status, h.rating, h.platform, h.started_on, h.beaten_on, h.favorite], [750, 'beaten', 9, 'switch', '2021-02', '2021-05', true]); assert.match(h.notes, /Liked: the story\n\nn\n\non the train/);
   assert.deepEqual([soon.status, soon.playtime_minutes, soon.platform], ['backlog', 0, 'import']);
+});
+
+test('a wish you sent there stays a wish when its export comes in', async () => {
+  const s = net(); const { db, add, r } = start(s); const wish = add('Later', { status: 'wishlist' }); await r.send('savepoint');
+  const rows = appJson({ app: 'savepoint', version: 1, games: [...s.games.values()] }).rows; const copies = () => db.prepare('SELECT COUNT(*) n FROM entries').get().n; const before = copies();
+  importRows(db, rows, { settings: {} });
+  assert.equal(db.prepare('SELECT status FROM games WHERE id = ?').get(wish).status, 'wishlist'); assert.equal(copies(), before);
 });

@@ -143,7 +143,8 @@ function together(rows) {
   const by = new Map();
   for (const r of rows) {
     // ("Pokémon" and "Pokemon" are one game to the importer too, which would keep only the longer time)
-    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}`;
+    // (a number is its IGDB id: two games with one title stay two)
+    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}|${Number.isInteger(r.whole_game) ? r.whole_game : ''}`;
     const had = by.get(k);
     if (!had) { by.set(k, { ...r }); continue; }
     if (had.playtime_minutes != null || r.playtime_minutes != null) had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
@@ -152,6 +153,7 @@ function together(rows) {
     if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
     had.favorite ||= r.favorite;
     had.status ||= r.status;
+    had.whole_game &&= r.whole_game;
   }
   return [...by.values()];
 }
@@ -447,9 +449,10 @@ function savepoint(games) {
     const ends = spans.filter((p) => !p.ongoing).map((p) => when(p.end_year, p.end_month)).filter(Boolean).sort();
     const on = [...new Set(spans.map((p) => String(p.platform || '').trim()).filter(Boolean))];
     const status = STATUS[g.status]; const last = ends.at(-1);
+    const minutes = Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0));
     rows.push({
       title: String(g.title || ''), platform: on.length === 1 ? platformKey(on[0]) || 'import' : 'import',
-      playtime_minutes: Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0)),
+      playtime_minutes: minutes, ...(!minutes && { whole_game: true }), // ("want to play" may be your wishlist's)
       status, rating: Number(g.rating) > 0 && Number(g.rating) <= 5 ? Number(g.rating) * 2 : undefined,
       notes: [g.review, g.liked && `Liked: ${g.liked}`, g.disliked && `Disliked: ${g.disliked}`, g.notes, ...spans.map((p) => p.note)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
       ...(g.favorite === true ? { favorite: true } : {}),
@@ -473,9 +476,10 @@ function slaanesh(games) {
     const status = NAMED[lower(g.game_status)] || (on(g, 'playing') ? 'playing' : on(g, 'played') ? 'beaten' : on(g, 'wishlist') ? 'wishlist' : on(g, 'backlog') ? 'backlog' : undefined);
     const rated = plays.map((p) => Number(p.rating)).filter((n) => n > 0 && n <= 100);
     const consoles = [...new Set(plays.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    const minutes = Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0));
     rows.push({
       title: g.name.trim(), platform: consoles.length === 1 ? platformKey(consoles[0]) || 'import' : 'import', status,
-      playtime_minutes: Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0)),
+      playtime_minutes: minutes, ...(!minutes && { whole_game: Number.isSafeInteger(g.igdb_id) && g.igdb_id > 0 ? g.igdb_id : true }), // (one Vestigo sent is a game you have already)
       rating: rated.length ? Math.max(1, Math.round(rated.reduce((a, b) => a + b, 0) / rated.length / 10)) : undefined,
       notes: [g.comment, ...plays.map((p) => p.comment)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
       ...(days.length ? { last_played: days.at(-1) } : {}),
