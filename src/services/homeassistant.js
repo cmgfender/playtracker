@@ -95,7 +95,7 @@ function figures(db, weekStartsOn, now) {
     return {
       year_minutes: Math.round(g.year.minutes || 0), finished_this_year: g.year.finished, trophies_week: trophies,
       up_next: g.up_next ? { game_id: g.up_next.game_id, title: g.up_next.title, reason: g.up_next.reason, cover: g.up_next.cover } : null,
-      next_release: next ? { title: next.title, on: span(next.on).first, about: next.date_text, url: next.url || null } : null,
+      next_release: next ? { title: next.title, on: span(next.on).first, exact: next.precision === 'day', about: next.date_text, url: next.url || null } : null,
       backlog: { games: b.games, minutes: b.remaining_minutes },
       platforms: all.map((r) => ({ id: r.platform, label: label(r.platform), week_minutes: Math.round(week.get(r.platform) || 0), total_minutes: Math.round(r.m) })),
     };
