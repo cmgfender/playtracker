@@ -4582,10 +4582,10 @@ html.in-app .layout-row .btn.icon:not(:focus-visible) { position: absolute; widt
 .lay-grip i { width: 20px; height: 10px; border: solid var(--dim); border-width: 1.5px 0; background: linear-gradient(var(--dim), var(--dim)) center / 100% 1.5px no-repeat; }
 html.in-app:not([data-theme="light"]) .sorting .layout-row.held { background: var(--panel2); }
 @media (prefers-color-scheme: light) { html.in-app:not([data-theme="dark"]) .sorting .layout-row.held { background: var(--panel); } }
-.sorting .layout-row { transition: transform .2s ease; }
-.sorting .layout-row.held { z-index: 2; margin-inline: -10px; padding-inline: 10px; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 .5px var(--line), 0 6px 22px rgb(0 0 0 / .22); transition: none; }
+html.in-app .sorting .layout-row { transition: transform .2s ease; }
+html.in-app .sorting .layout-row.held { z-index: 2; margin-inline: -10px; padding-inline: 10px; border-radius: 14px; background: var(--panel); box-shadow: 0 0 0 .5px var(--line), 0 6px 22px rgb(0 0 0 / .22); transition: none; }
 html.in-app .sorting .layout-row.held::before, html.in-app .sorting .layout-row.held + .layout-row::before { opacity: 0; }
-@media (prefers-reduced-motion: reduce) { .sorting .layout-row { transition: none; } }
+@media (prefers-reduced-motion: reduce) { html.in-app .sorting .layout-row { transition: none; } }
 /* a sheet that has × needs no Cancel under it as well (a question keeps its Cancel) */
 html.in-app .modal .mf:not(:has([data-ok], .danger.solid)) > .btn[data-close]:not(.primary) { display: none; }
 html.in-app .modal .mf:not(:has([data-ok], .danger.solid)):not(:has(> .btn:not([hidden], .hide, [data-close]), > .btn.primary:not([hidden], .hide), > :not(.btn, .grow))) { display: none; }
