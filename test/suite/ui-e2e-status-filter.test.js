@@ -29,8 +29,8 @@ describe('the status filter', () => {
         await page.getByRole('heading', { name: 'What the statuses mean' }).waitFor();
         await tick();
         await page.locator('[data-status-suggest]').click();
-        await page.waitForFunction(() => location.pathname !== '/library' || /Suggested status|No status suggestions/i.test(document.body.innerText));
-        assert.equal(await page.locator('input[name=status]').count(), 0, 'the filter has closed');
+        await page.waitForURL('**/librarian/checkup/check/statuses');
+        await page.locator('input[name=status]').first().waitFor({ state: 'detached' });
         assert.deepEqual(h.rec.pageErrors, []);
       } finally { await h.close(); }
     });
