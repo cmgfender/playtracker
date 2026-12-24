@@ -51,6 +51,21 @@ describe('reading Yamtrack', () => {
     assert.equal(hb.status, 'paused');
   });
 
+  test('a day entered without a time is that day in every time zone; a real time is read as one', () => {
+    const own = process.env.TZ;
+    const row = (start, end) => `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes"\n"1","igdb","game","Hades","","","","","3h","Completed","${start}","${end}",""`;
+    const days = (start, end) => { const [g] = yamtrackGames(row(start, end)).games; return [g.started_on, g.completed_on]; };
+    try {
+      for (const tz of ['America/Los_Angeles', 'America/New_York', 'UTC', 'Asia/Kathmandu', 'Pacific/Kiritimati']) {
+        process.env.TZ = tz;
+        assert.deepEqual(days('2024-03-01 00:00:00+00:00', '2024-04-01T00:00:00Z'), ['2024-03-01', '2024-04-01'], tz);
+        assert.deepEqual(days('2024-03-01', '2024-04-01'), ['2024-03-01', '2024-04-01'], tz);
+      }
+      process.env.TZ = 'America/New_York';
+      assert.deepEqual(days('2024-03-01 05:00:00+00:00', '2024-04-02 01:30:00+00:00'), ['2024-03-01', '2024-04-01']);
+    } finally { if (own === undefined) delete process.env.TZ; else process.env.TZ = own; }
+  });
+
   test('manual ids are UUIDs, stable per game and library', () => {
     assert.match(manualId(7, 'a'), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(manualId(7, 'a'), manualId(7, 'a'));

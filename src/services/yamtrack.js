@@ -71,7 +71,9 @@ const RANK = { completed: 5, playing: 4, paused: 3, dropped: 2, backlog: 1 };
 const date = (v) => {
   const s = String(v ?? '').trim();
   if (!s) return null;
-  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00` : s.replace(' ', 'T'));
+  // (a day entered without a time comes out as midnight UTC, the evening before anywhere west of Greenwich)
+  const day = /^(\d{4}-\d{2}-\d{2})(?:[ T]00:00:00(?:\.0+)?(?:Z|\+00:?00))?$/.exec(s);
+  const t = Date.parse(day ? `${day[1]}T12:00:00` : s.replace(' ', 'T'));
   return Number.isFinite(t) && t > Date.UTC(1971, 0, 1) ? t : null;
 };
 const VESTIGO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
