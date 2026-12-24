@@ -297,6 +297,8 @@ export const psn = {
     const gap = spacer(3200);
     const updates = [];
     let calls = 0;
+    // (asked as the player signed in: another account's answer can lack a set only this one has)
+    const setsKey = (e) => `psn:sets:${account.id}:${e.ext_id}`;
     // trophy lists (names, icons) are read once per set, capped on their own per run
     const details = { calls: 0, max: maxCalls };
     // A phone lock during a pacing delay must not start another request.
@@ -306,7 +308,7 @@ export const psn = {
       const batch = entries.slice(i, i + 5);
       let titles;
       // reading achievements again (knownSets): trophy sets mapped within the last day are reused
-      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(`psn:sets:${e.ext_id}`)) : [];
+      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(setsKey(e))) : [];
       if (knownSets && mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
       else {
         await gap();
@@ -324,7 +326,7 @@ export const psn = {
           }
           for (const e of batch) {
             const sets = titles.get(e.ext_id);
-            if (sets) ctx.cache?.set(`psn:sets:${e.ext_id}`, sets, DAY);
+            if (sets) ctx.cache?.set(setsKey(e), sets, DAY);
           }
         } catch (err) {
           if (err.rateLimited || err.auth || err.blocked) break;
