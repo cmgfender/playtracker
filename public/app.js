@@ -817,7 +817,7 @@ document.addEventListener('focusin', (e) => { if (e.target instanceof Element &&
 // The open sheets, the top one last: how each is left by Back
 const sheets = [];
 // a field whose words are lost when its sheet goes (a search has nothing to lose, a setting saves itself, Add play keeps its sentence)
-const WRITTEN = 'textarea:not([data-kept]), input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [role=combobox], [data-str], [data-num])';
+const WRITTEN = 'textarea:not([data-kept]), input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [role=combobox], [data-search], [data-str], [data-num])';
 export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '' }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
@@ -1443,6 +1443,8 @@ function appChrome(name, loading = false) {
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
 export function appCanGoBack() {
+  // A Settings pane pushes a step without drawing the page again (left alone while a step is being taken back)
+  if (Date.now() - staying >= 1000) depth = history.state?.n || 0;
   // (for the app's own bars: which tab's pages these are, and how deep)
   if (window.vestigoApp) $('#app .topbar')?.setAttribute('data-at', `${history.state?.tab || ''} ${history.state?.n || 0}`);
   // A Settings pane pushes a step without rerendering the whole page.

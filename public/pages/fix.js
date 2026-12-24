@@ -1054,7 +1054,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
   let selection = null;
   return {
     expected: () => selection,
-    input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
+    input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" data-search aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
     ready: (el) => !!el.querySelector(`[data-gp-list="${id}"]`)?.dataset.picked,
     picked: (el) => Number(el.querySelector(`[data-gp-list="${id}"]`).dataset.picked),
     mount(el, refresh) {

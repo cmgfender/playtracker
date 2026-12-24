@@ -126,6 +126,44 @@ describe('Leaving a sheet', UI, () => {
     });
   }
 
+  test('Back with a sheet over a Settings section, on a phone: the section stays, and the next Back leaves it', UI, async () => {
+    const h = await openPage(browser, S.origin, { viewport: PHONE, reducedMotion: 'reduce' });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/`);
+      await waitView(page);
+      await page.evaluate(async () => (await import('/app.js')).navigate('/settings'));
+      await waitView(page);
+      await page.locator('[data-open="tokens"]').click();
+      await page.waitForFunction(() => location.hash === '#tokens');
+      await page.evaluate(async () => { (await import('/app.js')).modal({ title: 'A note', body: '<p>One</p>' }); });
+      const at = () => page.evaluate(() => [location.pathname + location.hash, document.querySelectorAll('.overlay:not(.closing)').length]);
+      await page.evaluate(() => history.back());
+      await page.waitForTimeout(400);
+      assert.deepEqual(await at(), ['/settings#tokens', 0]);
+      await page.waitForTimeout(700);
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() => location.pathname === '/settings' && !location.hash);
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() => location.pathname === '/');
+    } finally { await h.close(); }
+  });
+
+  test('a search inside a sheet has nothing to lose: it closes at once', UI, async () => {
+    const h = await openPage(browser, S.origin, { viewport: DESKTOP, reducedMotion: 'reduce' });
+    const { page } = h;
+    try {
+      const g = (await S.ok('/games?limit=1')).items[0];
+      await page.goto(`${S.origin}/game/${g.id}`);
+      await waitView(page);
+      await page.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: /Same game as another/ }).or(page.getByRole('button', { name: /Same game as another/ })).first().click();
+      await page.getByLabel('Search your games').fill('amb');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.overlay:not(.closing)').count(), 0);
+    } finally { await h.close(); }
+  });
+
   test('Android: its Back button is heard by the sheet that is open, and by none once it is closed', UI, async () => {
     const h = await open(PHONE);
     try {
