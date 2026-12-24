@@ -8,6 +8,7 @@ import { findOrCreateGame } from './library.js';
 import { normalizeTitle, givenTitle, importedAccount } from './titles.js';
 import { scanRows, toTime, launchCount, HttpError, safeJson } from '../util.js';
 import { playerOf } from './accountmerge.js';
+import { fileOwner } from './fileowner.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
 import { mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
@@ -436,6 +437,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const usedLinked = new Set(); // synced copies a title id of this file already named
   const usedHere = new Set(); // entries this file already filled: another row is another copy, never the same one
   const wholeGame = new Set(); // titles whose platform-less row stands for every synced copy together
+  // (rows that name no account are one person's: with two PlayStation accounts here, the one they fit)
+  const fileOwners = new Map();
+  const ownerIn = (family) => {
+    if (!fileOwners.has(family)) {
+      const copies = [...synced].filter(([k]) => k.startsWith(`${family}|`)).flatMap(([k, list]) => list.map((e) => ({ account_id: e.account_id, id: e.ext_id, norm: k.slice(family.length + 1), minutes: e.playtime_min })));
+      const several = new Set(copies.map((c) => c.account_id)).size > 1;
+      fileOwners.set(family, fileOwner(copies, !several ? [] : rows.flatMap((r) => {
+        const title = r && typeof r === 'object' && !String(r.account ?? '').trim() ? TITLE_COLUMNS.map((k) => r[k]).find((v) => v != null && String(v).trim()) : null;
+        if (!title || familyOf(canonicalPlatform(String(r.platform || r.source || 'import')) || 'import') !== family) return [];
+        return [{ norm: normalizeTitle(String(title)), minutes: minutesOf(r, { warnings: Array(5) }, '') || 0 }];
+      })));
+    }
+    return fileOwners.get(family);
+  };
   const syncedFor = (platform, acc, norm, minutes) => {
     if (!synced) build();
     // by platform family: a file's Switch games are the Nintendo account's, its PS4 and PS5 games
@@ -443,7 +458,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const same = synced.get(`${familyOf(platform)}|${norm}`) || [];
     // a row that names an account none of yours is (Bob's PS5, beside your PSN account) is a copy
     // of its own: Bob's account takes it when it is linked
-    if (same.length) return acc ? (same.find((e) => e.acc === acc) || (same.some((e) => e.acc) ? null : same[0])) : same[0];
+    if (same.length) return acc ? (same.find((e) => e.acc === acc) || (same.some((e) => e.acc) ? null : same[0])) : same.find((e) => e.account_id === ownerIn(familyOf(platform))) || same[0];
     // no platform in the file: the one synced copy of this title, when the file's hours fit it
     // (more hours than the platform reports means a different copy, e.g. another console)
     if (GENERIC.has(platform)) {

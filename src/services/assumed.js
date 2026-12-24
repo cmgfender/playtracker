@@ -195,10 +195,11 @@ function xboxGen(e) {
   return devices.map(String).includes('Xbox360') ? '360' : 'modern';
 }
 
-// The game's other copies on the platform that report time. (+account_id: left to itself SQLite reads
+// The game's other copies on the platform that report time, on the same account: another person's time in
+// it says nothing of this one's play. A file's copy names no account, so any of them counts it. (+account_id: left to itself SQLite reads
 // every synced entry for it, the whole library once per game.)
 export const OTHER_BUILDS = `SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND +account_id IS NOT NULL
-  AND excluded = 0 AND playtime_min > 0`;
+  AND excluded = 0 AND playtime_min > 0 AND COALESCE(?, +account_id) = +account_id`;
 
 /** The scale the library's assumptions of a platform were made with (see ownScale). */
 function scaleInUse(db, platform) {
@@ -211,7 +212,7 @@ function scaleInUse(db, platform) {
 
 /** `game`: only what one game calls for, with the scales in use (nothing about one game's marks changes them). */
 export function planAssumed(db, { game = null } = {}) {
-  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
+  const rows = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
       (g.status IN ('beaten', 'completed') OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL) ever_finished,
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
@@ -253,7 +254,7 @@ export function planAssumed(db, { game = null } = {}) {
     const earlier = r.playtime_min > 0;
     const gen = r.platform === 'xbox' ? xboxGen(r) : null;
     if (earlier && gen !== '360') continue;
-    if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
+    if (gen && timed.all(r.game_id, r.platform, r.id, r.account_id).some((x) => xboxGen(x) === gen)) continue;
     const all = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
     const unlocks = earlier ? all.filter((t) => t < XBOX_COUNTS_FROM) : all;
     if (earlier && !unlocks.length) continue;

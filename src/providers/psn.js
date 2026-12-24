@@ -71,6 +71,16 @@ function playerIn(token) {
   return /^\d+$/.test(id) ? id : null;
 }
 
+/** With several accounts here, the player's online ID tells them apart. Nice to have: a sync never fails on it. */
+async function nameOf(state, ctx) {
+  if (state.persona || !state.account_id || !ctx.several?.() || ctx.background?.()) return;
+  try {
+    const me = await ctx.http(`${M}/userProfile/v1/internal/users/${state.account_id}/profiles`, { headers: { Authorization: `Bearer ${state.access_token}` } }, { retries: 0 });
+    const name = text(me?.onlineId, 40);
+    if (name) state.persona = name;
+  } catch { /* it is asked again at the next sync */ }
+}
+
 /** A sign-in for this account. Another person's is refused: their totals would be taken for play. */
 async function getToken(account, ctx) {
   const tok = await signIn(account, ctx);
@@ -251,6 +261,7 @@ export const psn = {
       if (offset && seen.size === before && data.titles.length) throw incomplete();
       if (data.nextOffset == null) {
         if (expected != null && expected !== items.length) throw incomplete();
+        await nameOf(state, ctx);
         return { items, state };
       }
       const next = Number(data.nextOffset);

@@ -1,6 +1,7 @@
 // Platform accounts, syncs and what is being played now.
 import { createHash, randomBytes } from 'node:crypto';
 import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts, signInKeys, playerOf, samePlayer, connectedTwice } from '../../services/accountmerge.js';
+import { freeName, namesake } from '../../services/accountnames.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { identityOf } from '../../providers/serveruser.js';
@@ -151,7 +152,7 @@ export function register(r, app, ctx) {
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
-    const name = String(c.body.name || providers[platform].label).slice(0, 80);
+    const name = freeName(db, platform, String(c.body.name || providers[platform].label).slice(0, 80));
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     let schedule = null;
     if (objectField(c.body, 'schedule')) {
@@ -207,6 +208,9 @@ export function register(r, app, ctx) {
         throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
     if (changed.size) checkTwice(a.platform, config, a.id);
+    const name = String(b.name ?? a.name).slice(0, 80);
+    const taken = name !== a.name && namesake(db, a.platform, name, a.id);
+    if (taken) throw new HttpError(409, `Another ${providers[a.platform]?.label || a.platform} account is called “${taken.name}”. Choose a different name, so you can tell them apart.`);
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
     const creds = (cfg) => JSON.stringify((providers[a.platform]?.fields || []).filter((f) => f.required || f.type === 'password').map((f) => cfg[f.key] ?? null));
@@ -272,7 +276,7 @@ export function register(r, app, ctx) {
         if (enabled) state = { ...state, presence_resumed_at: Date.now() };
       }
       db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
-        .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+        .run(name, JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
     };
     if (trackerToggle || (sync.onDevice && (replaced || !!enabled !== !!a.enabled))) {
       tx(db, () => { save(); accountChange(); });
@@ -285,14 +289,16 @@ export function register(r, app, ctx) {
 
   // accounts linked twice (audit WEB-2): the server folds them once at start; this does it again, or previews it
   r.get('/api/v1/accounts/duplicates', () => ({ groups: duplicateAccounts(db) }), {
-    summary: 'Accounts that are one account linked twice (the same SteamID, or the same sign-in typed twice)',
+    summary: 'Accounts that are one account linked twice (the same player there, or the same sign-in typed twice)',
     returns: '{ groups: [{ keep, twins: [account ids], platform, name }] }',
   });
   r.post('/api/v1/accounts/fold-duplicates', (c) => {
-    const out = foldDuplicateAccounts(db, { dryRun: dry(c) });
+    const out = foldDuplicateAccounts(db, { dryRun: dry(c), keep: c.query.keep === undefined ? null : routeId(c.query.keep) });
     for (const g of out) for (const id of g.folded || []) sync.forget(id);
+    if (!dry(c) && out.length) for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     return { dry_run: dry(c), folds: out };
   }, {
+    query: { keep: 'Only the group whose oldest account this is (default: all of them)' },
     summary: 'Fold accounts linked twice into the oldest: copies only a twin has move to it, a copy both have is kept once. Each fold is in Recent fixes (undoable). dry_run=true measures without changing anything',
     returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
   });

@@ -6,6 +6,7 @@ import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { countedBy, connectedTwice } from './accountmerge.js';
+import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
@@ -1056,6 +1057,7 @@ export class SyncService {
           .run(now, warning ? 'warning' : 'ok', warning, account.id));
         return s;
       });
+      nameAfterPlayer(db, account, state?.persona);
       this.refreshNext(account.id);
       this.presenceSessions(account.id, { fallbacks: items.filter((i) => i.unmeteredPlayAt).map((i) => ({ extId: String(i.extId), at: i.unmeteredPlayAt, prev: i.prevPlayedAt })) });
       // play this sync brought that ended before you marked a game Beaten, Completed or Dropped: the date it gave moves up
@@ -1721,7 +1723,7 @@ export class SyncService {
   nowPlaying() {
     if (this.presencePaused) return [];
     const now = Date.now();
-    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name, a.schedule,
+    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name, ${accountLabelSql('a')} account_label, a.schedule,
         e.game_id, g.title, g.cover_url
       FROM presence p JOIN accounts a ON a.id = p.account_id
       LEFT JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id LEFT JOIN games g ON g.id = e.game_id
@@ -1931,9 +1933,10 @@ export function sameTitleFamily(a, b) {
 function playedElsewhere(db, entry, from, to) {
   if (entry.excluded || !(to > from)) return false;
   // A reporting window can span days. Only a measured sitting on another
-  // account that covers the entire interval can replace this observation.
+  // account that covers the entire interval can replace this observation. One of the same platform
+  // is another person's: each reports its own play, also at the same time.
   return !!db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id=s.entry_id
-    WHERE e.game_id=? AND e.account_id<>? AND e.excluded=0 AND e.missing_since IS NULL
+    WHERE e.game_id=? AND e.platform<>(SELECT platform FROM accounts WHERE id=?) AND e.account_id IS NOT NULL AND e.excluded=0 AND e.missing_since IS NULL
       AND s.kind='play' AND s.source='sync' AND s.confidence='exact'
       AND s.started_at<=? AND s.ended_at>=? AND s.minutes>=? LIMIT 1`)
     .get(entry.game_id, entry.account_id, from, to, Math.round((to - from) / MIN));

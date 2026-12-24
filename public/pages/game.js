@@ -101,11 +101,11 @@ function achGroupHead(gr) {
   if (gr.kind === 'day') return `<span>Unlocked on ${esc(fmtDate(gr.at, { year: 'numeric', month: 'short', day: 'numeric' }))} <span class="muted">· no session matched</span></span>`;
   return '<span>Unlocked <span class="muted">· time unknown</span></span>';
 }
-function achRow(x, dated = false) {
+function achRow(x, dated = false, who = '') {
   const secret = x.hidden && !x.unlocked;
   return `<div class="item ach-row${secret ? ' secret' : ''}">${achIcon(x, { size: 36, locked: !x.unlocked })}
     <div class="grow"><div class="ttl ellipsis">${secret ? `<span class="blur" aria-hidden="true">${esc(x.name || 'Hidden')}</span><span class="vh">Hidden achievement</span>` : esc(x.name || 'Achievement')}</div>
-      ${x.description ? `<div class="sub">${secret ? `<span class="blur" aria-hidden="true">${esc(x.description)}</span>` : esc(x.description)}</div>` : ''}</div>
+      ${x.description ? `<div class="sub">${secret ? `<span class="blur" aria-hidden="true">${esc(x.description)}</span>` : esc(x.description)}</div>` : ''}${who ? `<div class="sub muted">${esc(who)}</div>` : ''}</div>
     <div class="ach-meta">${rarityText(x)}${x.points ? `<span class="tiny muted">${x.points}G</span>` : ''}${x.unlocked && x.unlocked_at ? `<span class="tiny muted">${dated ? `${fmtDate(x.unlocked_at)}, ` : ''}${fmtTime(x.unlocked_at)}</span>` : ''}</div>
     ${secret ? '<button class="btn ghost sm" data-reveal>Reveal</button>' : ''}</div>`;
 }
@@ -160,18 +160,23 @@ function achBlock(ach) {
     ${per.length > 1 ? `<div class="ach-entries">${per.map((e) => `<span class="small">${platDot(e.platform)}${esc(e.account_name || e.platform)} · ${e.achievements.unlocked}/${e.achievements.total}${e.excluded ? ' <span class="muted">(excluded)</span>' : ''}</span>`).join('')}</div>` : ''}
     ${addons.length ? `<h3 class="ach-h">Add-ons</h3><div class="list" id="g-ach-exp">${addons.map((x) => expansionRow(x, addons.length === 1)).join('')}</div>
       ${addons.some((x) => x.minutes > 0) ? '<p class="tiny muted ach-exp-note">The hours are an estimate, from when its trophies unlocked.</p>' : ''}` : ''}
-    ${groups.length ? `<h3 class="ach-h">Unlock timeline</h3><div class="ach-tl" id="g-ach-tl">${firstUnlocks(groups, ACH_SHOWN).map(achGroup).join('')}</div>
+    ${groups.length ? `<h3 class="ach-h">Unlock timeline</h3><div class="ach-tl" id="g-ach-tl">${firstUnlocks(groups, ACH_SHOWN).map(achGroup(achWho(ach.entries))).join('')}</div>
       ${sm.unlocked > ACH_SHOWN ? `<button class="btn sm" data-ach-more>Show all ${plural(sm.unlocked, 'unlock')}</button>` : ''}` : '<p class="small muted">Nothing unlocked yet.</p>'}
     ${locked.length ? `<details class="ach-locked"><summary><span>${plural(locked.length, 'locked achievement')}</span>${locked.some((x) => x.hidden) ? `<span class="tiny muted">${locked.filter((x) => x.hidden).length} hidden</span>` : ''}</summary><div class="list" data-locked></div></details>` : ''}
   </div>`;
 }
-const achGroup = (gr) => `<section class="ach-g"><div class="ach-gh">${achGroupHead(gr)}<span class="tiny muted">${gr.total ?? gr.items.length}</span></div><div class="list">${gr.items.map((x) => achRow(x, gr.kind === 'history')).join('')}</div></section>`;
+/** Whose unlock it is, by copy, where two accounts of one platform have the game. */
+function achWho(entries) {
+  const several = (e) => entries.some((x) => x.platform === e.platform && x.account_id !== e.account_id && x.account_id != null);
+  return new Map(entries.filter((e) => e.account_id != null && several(e)).map((e) => [e.entry_id, e.account_name]));
+}
+const achGroup = (who) => (gr) => `<section class="ach-g"><div class="ach-gh">${achGroupHead(gr)}<span class="tiny muted">${gr.total ?? gr.items.length}</span></div><div class="list">${gr.items.map((x) => achRow(x, gr.kind === 'history', who.get(x.entry_id))).join('')}</div></section>`;
 function bindAch(root, ach) {
   const card = root.querySelector('#g-ach');
   if (!card) return;
   card.addEventListener('click', (e) => {
     const more = e.target.closest('[data-ach-more]');
-    if (more) { card.querySelector('#g-ach-tl').innerHTML = achGroups(ach.items).map(achGroup).join(''); more.remove(); return; }
+    if (more) { card.querySelector('#g-ach-tl').innerHTML = achGroups(ach.items).map(achGroup(achWho(ach.entries))).join(''); more.remove(); return; }
     const rv = e.target.closest('[data-reveal]');
     if (rv) {
       const row = rv.closest('.ach-row');
@@ -184,7 +189,7 @@ function bindAch(root, ach) {
   // the locked list is drawn when it is opened
   card.querySelector('.ach-locked')?.addEventListener('toggle', (e) => {
     const host = e.target.querySelector('[data-locked]');
-    if (e.target.open && !host.childElementCount) host.innerHTML = ach.items.filter((x) => !x.unlocked).map((x) => achRow(x)).join('');
+    if (e.target.open && !host.childElementCount) host.innerHTML = ach.items.filter((x) => !x.unlocked).map((x) => achRow(x, false, achWho(ach.entries).get(x.entry_id))).join('');
   });
 }
 

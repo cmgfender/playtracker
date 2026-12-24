@@ -1,5 +1,5 @@
 import { esc, icon, api, plat, platDot, plural, cover, fmtDate } from '../app.js';
-import { achIcon, rarityText, emptyState } from './shared.js';
+import { achIcon, rarityText, emptyState, whoShort } from './shared.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -24,7 +24,7 @@ export async function achievementsPage(view, stale) {
   // when, points and grade: a line may end after a dot, never inside a date or in front of a dot
   const tail = (x) => [x.unlocked_at && fmtDate(x.unlocked_at, { month: 'short', day: 'numeric', year: 'numeric' }).replace(/ /g, '\u00a0'), x.points && `${x.points}G`, x.grade && esc(x.grade[0].toUpperCase() + x.grade.slice(1))]
     .filter(Boolean).map((t) => `\u00a0· ${t}`).join('');
-  const achRow = (x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x, { size: 36 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub ach-sub"><span class="ach-t">${platDot(x.platform)}${esc(x.title)}</span><span>${tail(x)}</span></div></div>${rarityText(x)}</a>`;
+  const achRow = (x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x, { size: 36 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub ach-sub"><span class="ach-t">${platDot(x.platform)}${esc(x.title)}${x.account_label ? ` · ${esc(whoShort(x))}` : ''}</span><span>${tail(x)}</span></div></div>${rarityText(x)}</a>`;
   const gameRow = (g, sub) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${sub}</div></div>${icon('chevR', 'ic-16 chev')}</a>`;
   const card = (id, title, sub, body) => (body ? `<section class="card" id="${id}"><div class="card-h"><h2>${title}</h2>${sub ? `<span class="tiny muted">${sub}</span>` : ''}</div>${body}</section>` : '');
   view.innerHTML = `${head}
@@ -37,7 +37,7 @@ export async function achievementsPage(view, stale) {
     <div class="grid grid-2 ao-grid">
       ${card('ao-recent', 'Latest unlocks', '', o.recent.length ? `<div class="list">${o.recent.map(achRow).join('')}</div>` : '')}
       ${card('ao-rarest', 'Rarest', 'fewest players have these', o.rarest.length ? `<div class="list">${o.rarest.map(achRow).join('')}</div>` : '')}
-      ${card('ao-close', 'Closest to 100%', 'fewest left first', o.closest.length ? `<div class="list">${o.closest.map((g) => gameRow(g, `${platDot(g.platform)}${g.left === 1 ? 'One left' : `${g.left} left`} · ${g.unlocked} of ${g.total}`)).join('')}</div>` : '')}
+      ${card('ao-close', 'Closest to 100%', 'fewest left first', o.closest.length ? `<div class="list">${o.closest.map((g) => gameRow(g, `${platDot(g.platform)}${g.account_label ? `${esc(whoShort(g))} · ` : ''}${g.left === 1 ? 'One left' : `${g.left} left`} · ${g.unlocked} of ${g.total}`)).join('')}</div>` : '')}
       ${card('ao-done', 'Platinums and 100%', '', o.completed.length ? `<div class="list">${o.completed.map((g) => gameRow(g, `${(g.platforms || [g.platform]).map(platDot).join('')}${g.platinum ? 'Platinum' : `All ${g.total}`}${g.completed_at ? ` · ${fmtDate(g.completed_at, { month: 'short', year: 'numeric' })}` : ''}`)).join('')}</div>` : '')}
     </div>
     <p class="small muted" style="margin-top:16px">Looking for ${BRAND.name}’s own awards for your play? They are in the <a class="link" href="/milestones" data-link>Trophy case</a>.</p>`;

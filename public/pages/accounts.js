@@ -6,7 +6,7 @@ import {
 import { WD, emptyState, clockWords, accountLabels } from './shared.js';
 import { exactPlaytime } from '../playtext.js';
 
-import { reviewSave, uncertainSave } from './fix.js';
+import { fixCall, fixSheet, reviewSave, uncertainSave } from './fix.js';
 import { BRAND } from '../brand.js';
 import { DEVICE } from '../device.js';
 
@@ -101,8 +101,9 @@ const FOR = {
   gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
 };
-export function pickGroups(list) {
-  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
+export function pickGroups(list, linked = []) {
+  const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };
+  const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
   const stores = list.filter((p) => p.group === 'store');
   const own = list.filter((p) => p.group === 'server');
   const more = list.filter((p) => !stores.includes(p) && !own.includes(p));
@@ -110,7 +111,15 @@ export function pickGroups(list) {
     + (own.length ? `<details class="plat-own"><summary>Servers and tools you run yourself <span class="muted">(${own.length})</span></summary><div>${own.map(row).join('')}</div></details>` : '');
 }
 
-export async function accountModal(platforms, existing = null, label = existing?.name) {
+/** What to know before a second account of a service: the browser is still signed in to the first. */
+function secondAccount(info, names) {
+  const how = { xbox: 'It needs an OpenXBL key of its own: sign in at xbl.io with that Microsoft account in a private browser window, and copy the key from there.',
+    steam: 'Enter the other person’s Steam profile. Your API key can read it when their game details are public. Otherwise they need a key of their own.' }[info.id]
+    ?? (['psn', 'nintendo'].includes(info.id) ? 'Your browser may still be signed in to the first one. Open the sign-in in a private window, so you connect the other account.' : 'Sign in as the other person.');
+  return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
+}
+
+export async function accountModal(platforms, existing = null, label = existing?.name, linked = []) {
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
@@ -120,6 +129,7 @@ export async function accountModal(platforms, existing = null, label = existing?
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
         ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
+        ${!existing && !info.push && linked.some((x) => x.platform === p) ? secondAccount(info, linked.filter((x) => x.platform === p).map((x) => x.name)) : ''}
         ${a.sign_in?.waiting ? '<p class="small">Waiting for iCloud Keychain. You can rename this account now. To change connection settings, wait for your sign-in or enter a new one below.</p>' : ''}
         <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>
         ${info.fields.map((f) => `<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || f.sign_in ? '' : ' <span class="dim">(optional)</span>'}</label>
@@ -341,8 +351,8 @@ export async function accountModal(platforms, existing = null, label = existing?
   if (existing) return pick(existing.platform);
   modal({
     title: 'Connect an account',
-    body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like.</p>
-      <div class="plat-pick">${pickGroups(platforms.filter((p) => !p.push))}</div>
+    body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like, also two or more of the same service.</p>
+      <div class="plat-pick">${pickGroups(platforms.filter((p) => !p.push), linked)}</div>
       ${state.runtime === 'ios' ? '<p class="small muted" style="margin:14px 0 0">Something else? Add games and play by hand, or bring them in from a file under Settings › Import.</p>' : platforms.filter((p) => p.push).map((p) => `<p class="small muted" style="margin:14px 0 0">Something else? <button class="link" data-p="${p.id}">Use a Custom account</button> and send totals from a script or tool, or add games and play by hand.</p>`).join('')}`,
     onMount(el, close) { el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => { close(); pick(b.dataset.p); })); },
   });
@@ -400,9 +410,19 @@ function accountBadge(a) {
   return a.last_sync_at ? '<span class="badge good">OK</span>' : '<span class="badge">New</span>';
 }
 
+/** One account connected twice: one is kept, with every game either had, each hour counted once. */
+function joinSheet(g, labels) {
+  const call = fixCall(`/accounts/fold-duplicates?keep=${g.keep}`);
+  fixSheet({
+    title: 'Join these accounts?',
+    lead: `“${esc(labels.get(g.keep))}” stays, with every game either of them has. A game both have is counted once.`,
+    choices: [{ id: 'join', label: 'Join them', cta: 'Join accounts', request: async (dry) => (await call(dry)).folds[0] }],
+  });
+}
+
 export async function accounts(view, stale) {
-  const [accs, platforms, historyRows] = await Promise.all([
-    api('/accounts'), api('/platforms'), api('/syncs?limit=40', { opening: state.runtime === 'ios' }).catch(() => null),
+  const [accs, platforms, twice, historyRows] = await Promise.all([
+    api('/accounts'), api('/platforms'), api('/accounts/duplicates').then((r) => r.groups, () => []), api('/syncs?limit=40', { opening: state.runtime === 'ios' }).catch(() => null),
   ]);
   const syncs = Array.isArray(historyRows) ? historyRows : [];
   // a check that found nothing (no new play, game or error) folds away: the ones with news stay in view
@@ -425,9 +445,10 @@ export async function accounts(view, stale) {
       <p>Your saved games stay on this ${DEVICE}. If a service keeps a playtime total, ${BRAND.name} can catch up at the next sync. The exact times of separate sessions may be missing.</p>
       <p>iOS decides when to check in the background. If you swipe ${BRAND.name} away, open it again to resume checks. Tap <b>Sync now</b> below to check an account right away.</p></details>` : ''}
     ${accs.some(a => labels.get(a.id) !== a.name) ? '<p class="small muted">Use Games to check which library belongs to each account. Choose Edit to give it a name you’ll recognize.</p>' : ''}
+    ${twice.map((g) => `<div class="card row wrap acc-twice" style="margin-bottom:14px"><div class="grow"><b>${esc(plat(g.platform).label)} account connected ${g.twins.length === 1 ? 'twice' : `${g.twins.length + 1} times`}</b><div class="small">${[g.keep, ...g.twins].map((id) => `“${esc(labels.get(id))}”`).join(' and ')} are the same account, so its hours count more than once.</div></div><button class="btn primary" data-join="${g.keep}">Join them…</button></div>`).join('')}
     ${accs.length ? `<div class="grid grid-2">${accs.map((a) => `<div class="card acct">
       <div class="row">${platIcon(a.platform, 44)}
-        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div></div>
+        <div class="grow"><h2>${esc(labels.get(a.id))}</h2><div class="small muted">${esc(plat(a.platform).label)} · ${a.push ? 'API push' : !a.enabled ? 'Automatic checks paused' : esc(cardSchedule(a))}${a.schedule && a.enabled && state.runtime !== 'ios' ? ' <span class="badge">custom</span>' : ''}</div>${a.profile && !a.name.includes(a.profile.name) && accs.some((x) => x.platform === a.platform && x.id !== a.id) ? `<div class="small muted">Signed in as ${esc(a.profile.name)}</div>` : ''}</div>
         ${accountBadge(a)}</div>
       ${a.enabled && a.sign_in?.waiting ? '<div class="small">Your library is here. This sign-in is still coming from iCloud Keychain. Tap <b>Sync now</b> to check again, or edit this account to sign in here.</div>' : ''}
       ${!a.syncing && a.last_status === 'pending' ? `<div class="small muted">${esc(pendingSignIn(a))}</div>` : ''}
@@ -471,12 +492,13 @@ export async function accounts(view, stale) {
     e.currentTarget.setAttribute('aria-expanded', String(all));
     e.currentTarget.textContent = all ? 'Show only syncs with news' : `${plural(nQuiet, 'check')} found nothing new · Show`;
   });
-  $('#acc-add')?.addEventListener('click', () => accountModal(platforms));
-  $('#acc-add2')?.addEventListener('click', () => accountModal(platforms));
-  if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms); }
+  $('#acc-add')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
+  $('#acc-add2')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
+  if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs); }
   view.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-sync],[data-edit],[data-toggle]');
+    const b = e.target.closest('[data-sync],[data-edit],[data-toggle],[data-join]');
     if (!b) return;
+    if (b.dataset.join) return joinSheet(twice.find((g) => g.keep === Number(b.dataset.join)), labels);
     try {
       if (b.dataset.sync) {
         if (b.disabled) return;

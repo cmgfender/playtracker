@@ -28,6 +28,7 @@ async function psn(u, o) {
   const { sub } = JSON.parse(Buffer.from(o.headers.Authorization.split('.')[1], 'base64url'));
   const me = Object.values(people).find((p) => p.psn === sub);
   if (u.pathname.includes('gamelist')) return Response.json({ titles: Object.entries(me.minutes).map(([name, m]) => ({ titleId: `PPSA0${IDS[name]}_00`, name, category: 'ps5_native_game', playDuration: `PT${m}M`, playCount: 5, firstPlayedDateTime: iso(90), lastPlayedDateTime: iso(1) })), totalItemCount: Object.keys(me.minutes).length });
+  if (u.pathname.endsWith('/profiles')) return Response.json({ onlineId: `${Object.keys(people).find((k) => people[k] === me)}_ps` });
   if (u.pathname.includes('trophyTitles')) return Response.json({ titles: [] });
   return Response.json({ basicPresence: { primaryPlatformInfo: { onlineStatus: 'offline' } } });
 }
@@ -40,6 +41,7 @@ function nintendo(u, o) {
 function xbox(u, o) {
   const me = who(o.headers['X-Authorization']);
   if (u.pathname.endsWith('/presence')) return Response.json([{ xuid: me.xbox, state: 'Offline' }]);
+  if (u.pathname.endsWith('/account')) return Response.json({ profileUsers: [{ id: me.xbox, settings: [{ id: 'Gamertag', value: `${Object.keys(people).find((k) => people[k] === me)} XL` }] }] });
   if (u.pathname.endsWith('/player/titleHistory')) return Response.json({ ...(silent ? {} : { xuid: me.xbox }), titles: Object.keys(me.minutes).map((name) => ({ titleId: IDS[name], name, devices: ['XboxSeries'], titleHistory: { lastTimePlayed: iso(1) } })) });
   if (u.pathname.includes('/achievements/stats/') || u.pathname.includes('stats')) {
     const id = u.pathname.split('/').pop(); const name = Object.keys(IDS).find((k) => IDS[k] === id);
@@ -159,6 +161,21 @@ test('Nintendo tokens that name nobody: the profile says who it is', async (t) =
   await h.patch(`/accounts/${a}`, { config: cfg('nintendo', 'ben-1') });
   assert.match(await sync(a), /another player’s Nintendo/);
   assert.equal(total(), 690);
+});
+
+test('a second account nobody named is called after its player; the first and given names stay', async (t) => {
+  t.after(async () => { down = null; await wipe(); });
+  const names = () => h.db.prepare('SELECT name FROM accounts ORDER BY id').all().map((r) => r.name);
+  const make = async (platform, token, name) => { const { id } = await h.post('/accounts', { platform, name, config: cfg(platform, token), sync: false }); assert.equal(await sync(id), null); return id; };
+  await make('psn', 'anna-1');
+  down = '/profiles'; // (the name is nice to have: without it the account still reads)
+  const ben = await make('psn', 'ben-1');
+  assert.deepEqual(names(), ['PlayStation', 'PlayStation (2)']);
+  down = null;
+  assert.equal(await sync(ben), null);
+  await make('psn', 'cleo-1', 'Cleo');
+  await make('xbox', 'anna-1'); await make('xbox', 'ben-1');
+  assert.deepEqual(names(), ['PlayStation', 'PlayStation (ben_ps)', 'Cleo', 'Xbox', 'Xbox (ben XL)']);
 });
 
 test('two servers number their users alike: user 1 on each is a person of their own', async () => {

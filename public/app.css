@@ -602,6 +602,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
    badge (≈) the limit keeps room on the line for that too */
 .sess .sub .when { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 14px); }
 .sess .sub .when.has-b { max-width: calc(100% - 52px); }
+/* whose account it was on, where a platform has several: it gives way before the time does */
+.sess .sub .who { flex: 0 1 auto; min-width: 3em; max-width: 14em; }
 /* a split sync's launches, folded under one row; its "2 of 3 launches" wraps under the time, never cut to a stub */
 .sess .sub .badge.launches { flex: none; }
 .sess-group .sub, .list.dated > .sess-group .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
@@ -621,6 +623,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
   .sess .sub { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; overflow: hidden; font-size: 0.75rem; }
   .sess .sub > * { flex: none; }
+  .sess .sub .who { flex: 0 1 auto; max-width: 9em; }
   .sess .sub .when, .sess .sub .note { display: none; }
   /* the time is what the row is for: it keeps its room, and a badge without room beside it takes a second
      line whole ("manual" was cut to "manu" on a phone 360px wide) */
