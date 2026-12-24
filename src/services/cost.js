@@ -52,31 +52,41 @@ export const currencyOf = (settings) => (/^[A-Z]{3}$/.test(settings.get('currenc
 
 /**
  * { currency, games: [{ id, title, cover_url, paid, minutes, per_hour | null (under a minute played) }]
- * (dearest hour first, unplayed last), bought: { games, paid, minutes, per_hour },
+ * (dearest hour first, unplayed last; hidden games are left out), bought: { games, paid, minutes, per_hour },
  * subscriptions: [{ name, monthly | null (no price given), months, cost | null, minutes, games, per_hour | null }] }.
- * Hidden games and copies that do not count are left out of the hours, as everywhere.
+ * A hidden game is not named, but its price and hours count, as everywhere; a copy that does not count adds no hours.
  */
 export function costOverview(db, settings) {
-  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.paid,
+  const games = db.prepare(`SELECT g.id, g.title, g.cover_url, g.paid, g.hidden,
       COALESCE((SELECT SUM(e.playtime_min) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0), 0) minutes
-    FROM games g WHERE g.paid IS NOT NULL`).all().map((g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, paid: money(g.paid), minutes: g.minutes, per_hour: perHour(g.paid, g.minutes), cents: g.paid }));
+    FROM games g WHERE g.paid IS NOT NULL`).all().map((g) => ({ id: g.id, title: g.title, cover_url: g.cover_url, paid: money(g.paid), minutes: g.minutes, per_hour: perHour(g.paid, g.minutes), cents: g.paid, hidden: g.hidden }));
   games.sort((a, b) => (a.per_hour == null) - (b.per_hour == null) || (b.per_hour ?? 0) - (a.per_hour ?? 0) || b.paid - a.paid || a.id - b.id);
   const paid = games.reduce((n, g) => n + g.cents, 0); const minutes = games.reduce((n, g) => n + g.minutes, 0);
   const priced = subscriptions(settings);
-  // each subscription's games, the months with play on any of them, and their hours
-  const rows = db.prepare(`SELECT LOWER(TRIM(g.have_via)) k, MIN(g.have_via) name, COUNT(*) games FROM games g
-    WHERE g.have = 'subscription' AND g.have_via IS NOT NULL GROUP BY k`).all();
-  const played = db.prepare(`SELECT COUNT(DISTINCT substr(d.day, 1, 7)) months, COALESCE(SUM(d.minutes), 0) minutes FROM play_days d
-    JOIN games g ON g.id = d.game_id WHERE d.excluded = 0 AND g.have = 'subscription' AND LOWER(TRIM(g.have_via)) = ?`);
-  const subs = rows.map((r) => {
-    const key = subKey(r.name); const p = priced[key];
-    const { months, minutes: m } = played.get(r.k);
-    const cost = p ? p.monthly * months : null;
-    return { name: p?.name || r.name, monthly: money(p?.monthly ?? null), months, cost: money(cost), minutes: Math.round(m), games: r.games, per_hour: perHour(cost, m) };
+  // each subscription's games, the months with play on any of them, and their hours (its spellings are
+  // brought together here: SQLite's LOWER leaves accented letters as they are)
+  const found = new Map();
+  for (const r of db.prepare(`SELECT have_via name, COUNT(*) games FROM games
+    WHERE have = 'subscription' AND have_via IS NOT NULL GROUP BY have_via ORDER BY have_via`).all()) {
+    const key = subKey(r.name);
+    const s = found.get(key) || { name: r.name, games: 0, months: new Set(), minutes: 0 };
+    s.games += r.games;
+    found.set(key, s);
+  }
+  for (const r of db.prepare(`SELECT g.have_via name, substr(d.day, 1, 7) month, SUM(d.minutes) minutes FROM play_days d
+    JOIN games g ON g.id = d.game_id WHERE d.excluded = 0 AND g.have = 'subscription' AND g.have_via IS NOT NULL GROUP BY 1, 2`).all()) {
+    const s = found.get(subKey(r.name));
+    s.months.add(r.month);
+    s.minutes += r.minutes;
+  }
+  const subs = [...found].map(([key, s]) => {
+    const p = priced[key];
+    const cost = p ? p.monthly * s.months.size : null;
+    return { name: p?.name || s.name, monthly: money(p?.monthly ?? null), months: s.months.size, cost: money(cost), minutes: Math.round(s.minutes), games: s.games, per_hour: perHour(cost, s.minutes) };
   }).sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1) || a.name.localeCompare(b.name));
   return {
     currency: currencyOf(settings),
-    games: games.map(({ cents: _c, ...g }) => g),
+    games: games.filter((g) => !g.hidden).map(({ cents: _c, hidden: _h, ...g }) => g),
     bought: { games: games.length, paid: money(paid), minutes, per_hour: perHour(paid, minutes) },
     subscriptions: subs,
   };
