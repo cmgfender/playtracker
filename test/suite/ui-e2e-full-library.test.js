@@ -221,8 +221,12 @@ scenario('Back returns to the same title after browsing several pages', {path:'/
   const restored = p.locator('#lib-items a[href="'+href+'"]');
   const box = await restored.boundingBox();
   assert.ok(box.y > 48 && box.y < 730);
-  await p.getByRole('button',{name:'Load earlier games'}).click();
-  await p.waitForFunction(() => document.querySelectorAll('#lib-items a[data-link]').length >= 240);
+  // the games above it come as you scroll up to them
+  for(let i=0;i<40 && await p.locator('.lib-gap').count();i++){
+    await p.evaluate(() => window.scrollBy(0,-1500));
+    await p.waitForTimeout(80);
+  }
+  await p.waitForFunction(() => document.querySelectorAll('#lib-items a[data-link]').length >= 480);
   const paths = await links.evaluateAll(rows => rows.map(a => a.getAttribute('href')));
   assert.equal(new Set(paths).size,paths.length);
   assert.ok(paths.includes(href));

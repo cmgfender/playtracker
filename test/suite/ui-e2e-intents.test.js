@@ -408,7 +408,7 @@ test('Desktop Library restores deep results and rebuilt shelves, without leaving
   await page.waitForFunction(p => document.activeElement.getAttribute('href') === p, path);
   const pos = await page.locator('#lib-items a:focus').boundingBox();
   assert.ok(pos && pos.y > 0 && pos.y + pos.height <= 760);
-  await page.getByRole('button',{name:'Load earlier games'}).click();
+  await page.evaluate(() => window.scrollTo(0,0)); // (the games above come as you reach them)
   await discs.nth(239).waitFor({state:'attached'});
   const links = await discs.evaluateAll(all => all.map(a=>a.href));
   assert.equal(new Set(links).size,links.length);
