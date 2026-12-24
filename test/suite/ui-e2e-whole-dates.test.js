@@ -144,7 +144,7 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
         assert.match(rows[0], /11 days without a sync \([A-Z][a-z]{2} \d+ – [A-Z][a-z]{2} \d+\)/);
       } finally { await close(); }
       // two accounts over the same days: each says which it is
-      const other = S.app.db.prepare("INSERT INTO entries(game_id, account_id, platform, ext_id, ext_title, playtime_min, baseline_min, first_seen_at, last_synced_at) SELECT game_id, (SELECT id FROM accounts WHERE platform = 'psn'), 'psn', 'gap-twin', ext_title, 40, 0, first_seen_at, last_synced_at FROM entries WHERE id = ?").run(e.id).lastInsertRowid;
+      const other = S.app.db.prepare("INSERT INTO entries(game_id, account_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at, last_synced_at) SELECT game_id, (SELECT id FROM accounts WHERE platform = 'psn'), 'psn', 'gap-twin', title, 40, 0, first_seen_at, last_synced_at FROM entries WHERE id = ?").run(e.id).lastInsertRowid;
       made.push(add.run(other, noon - 15 * day, noon - 5 * day, noon - 5 * day).lastInsertRowid);
       const two = await phone(`/game/${e.g}`, 390);
       try {
