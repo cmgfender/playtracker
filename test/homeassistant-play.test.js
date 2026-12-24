@@ -5,6 +5,7 @@ import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { SyncService, applyItems } from '../src/services/sync.js';
 import { httpJson } from '../src/providers/http.js';
+import { missingSignIn } from '../src/services/secrets.js';
 import { homeassistant, sensorsOf, spellsOf } from '../src/providers/homeassistant.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
@@ -76,6 +77,20 @@ test('two sensors that see the same play count it once, and other accounts keep 
     await svc.sync(id); assert.equal(plays().at(-1).s, NOW + 5 * MIN, 'a sensor that is gone holds up no other');
     assert.match(db.prepare('SELECT error FROM syncs ORDER BY id DESC LIMIT 1').get().error, /no sensor called sensor\.tv right now/);
   });
+});
+
+test('a sensor that sticks for days never comes back as a shorter play', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { svc, id, plays } = service('sensor.pc'); s.says('sensor.pc', NOW - HOUR, 'Control');
+  await on(s, async () => {
+    for (let i = 0; i < 8; i++) { await svc.sync(id); t.mock.timers.tick(6 * HOUR); }
+    s.says('sensor.pc', NOW + 47 * HOUR, 'off'); s.play('sensor.pc', NOW + 47.2 * HOUR, 30, 'Hades'); await svc.sync(id);
+    assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Hades', 30]]);
+  });
+});
+
+test('a copy without the token is one that waits for its sign-in', () => {
+  assert.equal(missingSignIn({ platform: 'homeassistant', config: { url: 'ha.lan' } }), true); assert.equal(missingSignIn({ platform: 'homeassistant', config: { token: 't' } }), false);
 });
 
 test('what a sensor can say, and what is asked before it is saved', async () => {
