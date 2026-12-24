@@ -242,6 +242,35 @@ test('The iPhone sheet cannot save to a replacement game with the same ID', UI, 
   assert.equal((await app.ok('/games/'+other.id)).status,'wishlist');
 });
 
+// Whatever comes last, the sheet asks which of two editions was played and never picks one itself.
+for (const [what, late, words] of [
+  ['the names come late', '/games/names', '37 minutes of God of War today'],
+  ['the consoles come late', '/playthroughs/platforms', '37 minutes of God of War today'],
+  ['the eras come late', '/legends/eras', '37 minutes of God of War today'],
+  ['the title is among the words for when', null, 'beat God of War yesterday 37 minutes'],
+]) test('Add play • two editions are asked about when ' + what, UI, async t => {
+  const {app,page,open,run,rec} = await launch(t,'server');
+  for (const played_on of ['PS2','PS4']) await app.ok('/games',{method:'POST',body:{title:'God of War',played_on,history:{minutes:120},merge:false}});
+  let release; const held = new Promise(r => { release = r; });
+  let asked = false;
+  if (late) await page.route('**/api/v1' + late + '*', async route => { asked = true; await held; await route.continue().catch(() => {}); });
+  await open();
+  assert.ok((await run({action:'more'})).ok);
+  const modal = page.locator('.overlay:not(.closing) .modal');
+  await modal.locator('textarea').fill(words);
+  if (late) {
+    // long enough for all the others, and for a search of the library
+    await page.waitForTimeout(900);
+    assert.ok(asked);
+    assert.ok(await modal.locator('#fx-go').isDisabled(),'nothing is picked meanwhile');
+    release();
+  }
+  await modal.locator('[data-edition]').filter({hasText:'PlayStation 4'}).waitFor();
+  assert.equal(await modal.locator('[data-edition]').count(),2);
+  assert.ok(await modal.locator('#fx-go').isDisabled());
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
 for (const runtime of ['ios','server']) test('Add play • a sentence with two editions requires a console choice • '+runtime,UI,async t=>{
   const {app,page,open,run,rec} = await launch(t,runtime);
   await page.setViewportSize({width:375,height:667});
