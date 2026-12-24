@@ -5,7 +5,7 @@
 import { ReportError } from '../../reporting/common.js';
 import { libraryId } from '../../reporting/library.js';
 import { providers } from '../../providers/index.js';
-import { HttpError, fmtMinutes, recordId, toInt } from '../../util.js';
+import { HttpError, fmtMinutes, recordId } from '../../util.js';
 import { findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
 import { familyOf } from '../../services/platforms.js';
 import { consoleKey, playedOnList } from '../../services/playedon.js';
@@ -127,7 +127,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/homeassistant/plays/:play', (c) => {
     may(c);
     const p = waitingPlay(db, c.params.play);
-    const g = named(c.body);
+    const g = c.auth?.scope !== 'home' && c.body.game_id != null ? visibleGame(db, recordId(c.body.game_id), true) : named(c.body);
     const by = c.body.anyway === true ? [] : countedBy(db, g.id);
     if (by.length) throw new HttpError(409, `${[...new Set(by.map((a) => a.label))].join(' and ')} already counts your hours in ${g.title}.`, { code: 'already_counted' });
     const minutes = Math.max(1, Math.round((p.ended_at - p.started_at) / 60_000));

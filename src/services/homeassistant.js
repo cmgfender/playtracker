@@ -180,9 +180,9 @@ export function findGames(db, q, limit = 8) {
       last_played: r.last_played ? iso(r.last_played) : null, platforms: (r.platforms || '').split(',').filter(Boolean).map(label), cover: widgetCover(r.cover_url, r.cover_image) }));
 }
 
-/** A game Home Assistant may name: hidden ones are answered as if they were not there. */
-export function visibleGame(db, id) {
-  const g = Number.isSafeInteger(id) && id > 0 ? db.prepare('SELECT id, title, created_at FROM games WHERE id = ? AND hidden = 0').get(id) : null;
+/** A game Home Assistant may name: hidden ones are answered as if they were not there (`all`: you, in the app). */
+export function visibleGame(db, id, all = false) {
+  const g = Number.isSafeInteger(id) && id > 0 ? db.prepare(`SELECT id, title, created_at FROM games WHERE id = ?${all ? '' : ' AND hidden = 0'}`).get(id) : null;
   if (!g) throw new HttpError(404, 'Game not found');
   return g;
 }
