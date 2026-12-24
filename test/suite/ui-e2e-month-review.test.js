@@ -137,6 +137,11 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
       await page.clock.setFixedTime(new Date('2026-02-01T12:00:00'));
       await go('/wrapped');
       assert.equal(new URL(page.url()).pathname, '/wrapped/2026', 'from February on, this year');
+
+      // New Year's Eve here, and the server (in another time zone) already has play in the year to come
+      await page.clock.setFixedTime(new Date('2025-12-31T21:00:00'));
+      await go('/wrapped');
+      assert.equal(new URL(page.url()).pathname, '/wrapped/2025');
       clean(h);
     } finally { await h.close(); own.close(); }
   });

@@ -2178,7 +2178,8 @@ export async function refreshYear() {
     state.playedYears = await api('/stats/years?played=true');
     const now = new Date();
     const over = now.getMonth() === 0 && state.playedYears.includes(now.getFullYear() - 1) ? now.getFullYear() - 1 : null;
-    const y = over || state.playedYears[0];
+    // (a server whose clock is ahead may already be a year on: not here yet)
+    const y = over || state.playedYears.find((x) => x <= now.getFullYear()) || state.playedYears[0];
     if (!y || y === state.latestYear) return;
     state.latestYear = y;
     $$('[data-nav="/wrapped"], .subnav a[href^="/wrapped/"]').forEach((a) => a.setAttribute('href', `/wrapped/${y}`));
