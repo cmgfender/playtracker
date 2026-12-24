@@ -60,6 +60,18 @@ describe('where messages go', () => {
     assert.equal(sent[1].body.text, 'Vestigo · sync failed for Me: Steam is down');
   });
 
+  test('Apprise: its own shape, the login and the tag only when there is one, and a key with nothing saved is no success', async () => {
+    const sent = catchSent();
+    await sendSummary({ kind: 'apprise', url: 'http://a.local:8000/notify/me/', token: '', chat: '' }, {}, 'Vestigo · your week (Jun 1 – Jun 7)\n1. Pokémon — 3h');
+    assert.deepEqual(sent[0], { url: 'http://a.local:8000/notify/me', redirect: 'manual', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: { title: 'Your week (Jun 1 – Jun 7)', body: '1. Pokémon — 3h', type: 'info', format: 'text' } });
+    await sendAlerts({ kind: 'apprise', url: 'http://a.local/notify/me', token: 'joe:é', chat: 'phone' }, [], 'x');
+    assert.deepEqual([sent[1].headers.Authorization, sent[1].body.tag], [`Basic ${Buffer.from('joe:é').toString('base64')}`, 'phone']);
+    for (const [status, says] of [[204, /nothing is saved under this key/], [401, /login is wrong/], [424, /could not be reached, or no service has this tag/]]) {
+      globalThis.fetch = async () => new Response(status === 204 ? null : '{}', { status });
+      await assert.rejects(sendAlerts({ kind: 'apprise', url: 'http://a.local/notify/me', token: 'joe:SECRET', chat: '' }, [], 'x'), (e) => says.test(e.message) && !e.message.includes('SECRET'));
+    }
+  });
+
   test('a failure says what to check, and never carries the token', async () => {
     catchSent(401);
     await assert.rejects(sendAlerts({ kind: 'telegram', token: 'SECRET', chat: '1' }, [], 'x'), (e) => /bot token is wrong/.test(e.message) && !e.message.includes('SECRET'));
@@ -73,6 +85,12 @@ describe('settings', () => {
     assert.deepEqual(validateSettings({ webhook_kind: 'ntfy', webhook_url: 'https://ntfy.sh/topic' }).errors, []);
     for (const bad of [{ webhook_kind: 'ntfy', webhook_url: 'https://ntfy.sh' }, { webhook_kind: 'pager' }, { webhook_chat: 'my chat' }, { webhook_kind: 'gotify', webhook_url: 'gotify.local' }]) assert.equal(validateSettings(bad).errors.length, 1, JSON.stringify(bad));
     assert.deepEqual(validateSettings({ webhook_chat: '-100123' }).errors, []);
+  });
+
+  test('Apprise: an address with a key, and a tag in place of a chat id', () => {
+    const at = 'http://a.local:8000/notify/my-key';
+    for (const good of [{ webhook_url: at }, { webhook_url: `${at}/`, webhook_chat: 'phone' }, { webhook_url: 'https://h.example/apprise/notify/k' }]) assert.deepEqual(validateSettings({ webhook_kind: 'apprise', ...good }).errors, []);
+    for (const bad of [{ webhook_url: 'http://a.local:8000' }, { webhook_url: `${at}?x=1` }, { webhook_url: at, webhook_chat: '<b>' }]) assert.equal(validateSettings({ webhook_kind: 'apprise', ...bad }).errors.length, 1, JSON.stringify(bad));
   });
 
   test('the token is never sent out, and another address drops it; a test saves nothing', async () => {

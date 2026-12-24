@@ -22,10 +22,10 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram'
-  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server
-  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token; never sent to the browser
-  webhook_chat: '',           // Telegram chat id
+  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise'
+  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server, Apprise's /notify/ address with its key
+  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token, Apprise login (optional, name:password); never sent to the browser
+  webhook_chat: '',           // Telegram chat id, Apprise tag (optional)
   webhook_on: 'sessions',     // 'sessions' | 'always' | 'errors'
   alert_milestones: true,     // a message for a milestone, a game at 100% and a sign-in about to end (services/alerts.js)
   alert_completed: true,
@@ -82,7 +82,7 @@ const ENUMS = {
   start_page: ['home', 'library', 'sessions', 'stats'],
   default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
   stats_estimates: ['include', 'exclude'],
-  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram'],
+  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
 };
@@ -202,7 +202,9 @@ export function validateSettings(patch) {
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
   if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
-  if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
+  if (out.webhook_kind === 'apprise' && out.webhook_url && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be Apprise’s address with /notify/ and your key, like http://apprise.local:8000/notify/my-key');
+  if (out.webhook_kind === 'apprise') { if (out.webhook_chat && !/^[\w\-, ]{1,100}$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be an Apprise tag, like phone'); }
+  else if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
   if (out.yamtrack_url) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
