@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, bigTime, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
+  undoToast, fail, failOnGame, gameChanged, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime, dateReason } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -533,7 +533,7 @@ export async function game(view, id, stale) {
   const undoable = async (key, value, show, msg) => {
     const was = g[key];
     g[key] = value; show(value);
-    try { await patchDetail(g, { [key]: value }); } catch (e) { g[key] = was; show(was); return fail(e); }
+    try { await patchDetail(g, { [key]: value }); } catch (e) { g[key] = was; show(was); return failOnGame(e); }
     undoToast(msg, async () => { await patchDetail(g, { [key]: was }); g[key] = was; show(was); });
   };
   const statusSel = $('#g-status-sel');
@@ -560,7 +560,7 @@ export async function game(view, id, stale) {
     const before = Object.fromEntries(DATE_ROWS.map((r) => [r.col, g.dates?.[r.kind]?.on ?? null]));
     showStatus(st);
     let res;
-    try { res = await patchDetail(g, { status: st }); } catch (e) { showStatus(was); return fail(e); }
+    try { res = await patchDetail(g, { status: st }); } catch (e) { showStatus(was); return failOnGame(e); }
     redrawDates(res);
     // hours guessed for a copy follow what you say of the game: every figure here is said anew
     if (res.minutes !== g.minutes) rerender();
@@ -652,7 +652,7 @@ export async function game(view, id, stale) {
   // quick toggles: made at once, and their toast takes them back
   const flip = async (key, msg) => {
     const v = !g[key];
-    try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; changeToast(r.change, rerender, msg(v)); } catch (err) { fail(err); }
+    try { const r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), [key]: v } }); g[key] = v; changeToast(r.change, rerender, msg(v)); } catch (err) { failOnGame(err); }
   };
   // one list for both menus (iOS's own in the app, the page's elsewhere): `ic` is the page's icon, `symbol` iOS's
   const moreItems = () => [
@@ -705,7 +705,13 @@ export async function game(view, id, stale) {
         if (!f.title.value.trim()) return fieldProblem(f, f.title, 'Enter a title');
         // a save that fails leaves the dialog open, with what was typed
         let r;
-        try { r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) { return fail(e); }
+        try { r = await api(`/games/${id}`, { method: 'PATCH', body: { expected_game: expectedGame(g), title: f.title.value, cover_url: f.cover_url.value } }); } catch (e) {
+          // renamed on another device meanwhile: what was typed can still be saved over it
+          const now = gameChanged(e) ? await api(`/games/${id}?sessions=0`, { live: true }).catch(() => null) : null;
+          if (now?.created_at !== g.created_at) return fail(e);
+          g.title = now.title;
+          return toast(`This game is now called “${now.title}”: it was renamed somewhere else. Save again to use what you typed.`, { bad: true });
+        }
         close(); changeToast(r.change, rerender, f.title.value.trim() !== g.title ? `Renamed to ${f.title.value.trim()}` : 'Saved'); rerender();
       });
     },

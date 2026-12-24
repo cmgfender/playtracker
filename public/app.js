@@ -855,6 +855,13 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   return { el, dismiss };
 }
 export const fail = (e) => toast(e?.message || String(e), { bad: true });
+export const gameChanged = (e) => e?.data?.details?.code === 'game_changed';
+/** fail(), for a change made right on a game's page or its menu. Renamed or removed on another device since: there is nothing to pick again, so the page is drawn as the game is now. */
+export function failOnGame(e) {
+  if (!gameChanged(e)) return fail(e);
+  toast('This game was changed somewhere else, so that was not saved. The page now shows it as it is.', { bad: true });
+  rerender();
+}
 
 /**
  * What is wrong with one field, said right under it and read aloud, with the field in view and
