@@ -96,4 +96,71 @@ describe('coming back to a page left open', UI, () => {
       assert.equal(await h.page.locator('#view .empty').count(), 0);
     } finally { await h.close(); }
   });
+
+  // a page that is never out of sight, and then it is another day
+  async function stayOpen(path, origin = S.origin) {
+    const h = await openPage(browser, origin, { viewport: PHONE });
+    await h.page.clock.install({ time: Date.now() });
+    await h.page.goto(origin + path); await waitView(h.page);
+    await h.page.waitForLoadState('networkidle');
+    await h.page.evaluate(() => { window.left = document.querySelector('#view'); });
+    return { ...h, kept: () => h.page.evaluate(() => window.left === document.querySelector('#view')) };
+  }
+  const nextDay = (page) => page.clock.setSystemTime(Date.now() + 26 * 60 * MIN);
+  const turned = (page) => page.waitForFunction(() => window.left !== document.querySelector('#view'), null, { timeout: 5000 });
+
+  test('a page that stays open past midnight turns over by itself, once', async () => {
+    const h = await stayOpen('/sessions');
+    try {
+      await h.page.clock.runFor(3 * MIN);
+      await settled(h.page);
+      assert.equal(await h.kept(), true, 'the same day: nothing happens');
+      await nextDay(h.page);
+      await h.page.clock.runFor(MIN + 1000);
+      await turned(h.page);
+      await waitView(h.page);
+      await h.page.evaluate(() => { window.left = document.querySelector('#view'); });
+      await h.page.clock.runFor(3 * MIN);
+      await settled(h.page);
+      assert.equal(await h.kept(), true, 'once');
+    } finally { await h.close(); }
+  });
+
+  test('past midnight, a server that was asleep is asked again, and words being typed stay', async () => {
+    const h = await stayOpen('/sessions');
+    try {
+      await h.page.route('**/api/**', (r) => r.abort());
+      await nextDay(h.page);
+      await h.page.clock.runFor(MIN + 1000);
+      await settled(h.page);
+      assert.equal(await h.kept(), true, 'no answer: the page stays');
+      await h.page.unroute('**/api/**');
+      await h.page.evaluate(() => document.querySelector('#view input').focus());
+      await h.page.clock.runFor(MIN);
+      await settled(h.page);
+      assert.equal(await h.kept(), true, 'someone is typing');
+      await h.page.evaluate(() => document.activeElement.blur());
+      await h.page.clock.runFor(MIN);
+      await turned(h.page);
+    } finally { await h.close(); }
+  });
+
+  test('On this iPhone, every page that says Today turns over after the check on a new day', async () => {
+    const own = await startApp({ runtime: 'ios' });
+    seedDemo(own.app.db);
+    try {
+      for (const path of ['/sessions', '/stats', '/you']) {
+        const h = await stayOpen(path, own.origin);
+        const check = () => h.page.evaluate(() => { document.dispatchEvent(new Event('vestigo-device-check')); });
+        try {
+          await check();
+          await settled(h.page);
+          assert.equal(await h.kept(), true, path + ': the same day');
+          await nextDay(h.page);
+          await check();
+          await turned(h.page).catch(() => { throw new Error(path + ' still shows yesterday'); });
+        } finally { await h.close(); }
+      }
+    } finally { own.close(); }
+  });
 });
