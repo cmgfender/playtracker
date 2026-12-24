@@ -40,6 +40,23 @@ test('it stays on its day and in order, however long, and never runs into the fu
   assert.equal(dayOf((await h.get(`/games/${g}`)).entries[0].last_played_at), '2026-03-18');
 });
 
+test('twelve hours or more on a day are that day’s, wherever the day is named', async () => {
+  const g = await addGame(h, 'Factorio');
+  await onDay(g, '2026-03-01', 30);
+  for (const [day, minutes] of [['2026-03-04', 720], ['2026-03-05', 900], ['2026-03-06', 1440]]) {
+    const s = await onDay(g, day, minutes);
+    const game = await h.get(`/games/${g}`);
+    assert.equal(dayOf(game.entries[0].last_played_at), day, 'last played');
+    assert.equal(game.story.chapters.find((c) => c.id === 'played').parts.find((p) => p.d).d, day, 'the longest');
+    assert.equal((await h.get(`/stats/heatmap?year=2026&game_id=${g}`)).days[day], minutes);
+    assert.equal(s.window_end - s.window_start, minutes * MIN - 1);
+  }
+  await h.post('/import', { games: [{ title: 'Satisfactory', platform: 'switch', playtime_minutes: 930, sessions: [{ date: '2026-03-04', minutes: 900 }, { date: '2026-03-01', minutes: 30 }] }] });
+  const file = (await h.get('/games?q=satisfactory')).items[0].id;
+  assert.equal((await h.get(`/games/${file}`)).story.chapters.find((c) => c.id === 'played').parts.find((p) => p.d).d, '2026-03-04');
+  assertInvariants(h);
+});
+
 test('a time added later makes it exact; one of the two is enough', async () => {
   const g = await addGame(h, 'Tunic');
   const [a, b] = [await onDay(g, '2026-03-10', 120), await onDay(g, '2026-03-11', 45)];
