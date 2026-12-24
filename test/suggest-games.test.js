@@ -158,6 +158,25 @@ describe('what should I play? knows a game is not a film', () => {
     }
   });
 
+  test('the first pick day after day, never taken up, moves down and says so; a closer look starts it over', async () => {
+    const seen = (what = 'seen') => h.post('/suggest/seen', { game_id: g.untouched.id, what });
+    const score = async () => of(await pick({ mode: 'new' }), 'Never Opened');
+    const first = await score();
+    try {
+      for (let day = 0; day < 4; day++) {
+        await seen(); await seen(); // twice a day counts once
+        assert.ok(day === 3 || !(await score()).reasons.some((r) => r.id === 'passed'));
+        if (day < 3) clock.advance(DAY);
+      }
+      const down = await score();
+      assert.equal(first.score - down.score, 3);
+      assert.ok(down.reasons.some((r) => r.id === 'passed' && r.text === 'Suggested first on 4 days and not taken up, so it moved down for now'));
+      assert.ok(!('suggest_seen' in await h.get('/settings')));
+      await seen('opened');
+      assert.equal((await score()).score, first.score);
+    } finally { clock.advance(-3 * DAY); h.db.prepare("DELETE FROM settings WHERE key = 'suggest_seen'").run(); }
+  });
+
   test('a pick you took up: what came of it, from play since that day', async () => {
     const took = async (title, opts) => { const x = add(title, opts); await h.post('/suggest/feedback', { game_id: x.id, action: 'wanted' }); return x; };
     const w = { idle: await took('Took Idle'), stuck: await took('Took Stuck', { ttb: 3000 }), short: await took('Took Short', { ttb: 240 }), once: await took('Took Once'), done: await took('Took Done'), bounce: await took('Took Bounce') };

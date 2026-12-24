@@ -68,6 +68,9 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   const say = (t) => { live.textContent = ''; requestAnimationFrame(() => { live.textContent = t; }); };
 
   const fresh = () => ({ key: roundKey(p), seed: null, first: null, seen: [], data: null, order: null });
+  const told = new Set(); // games this page has said were on screen
+  let looking = null;
+  let watcher = null;
   let round = card && homeRound?.key === roundKey(p) ? homeRound : fresh();
   if (card) homeRound = round;
 
@@ -125,7 +128,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick)
-    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status'].includes(r.id)) || a.reasons[0])?.text || '';
+    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status', 'passed'].includes(r.id)) || a.reasons[0])?.text || '';
     body.innerHTML = `${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
@@ -133,7 +136,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <h3 class="sg-title"><a href="/game/${m.game_id}" data-link>${esc(m.title)}</a></h3>
           <div class="sg-meta small muted">${metaLine(m)}</div>
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || r.id === 'alike' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            const info = r.id === 'fit_long' || r.id === 'alike' || r.id === 'passed' || (r.id === 'fit' && m.typical_session_source !== 'game');
             return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}</span></li>`;
           }).join('')}</ul>
         </div>
@@ -154,6 +157,27 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
         ${cover(a).replace('<div class="cover', '<div aria-hidden="true" class="cover')}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(line(a))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
       ${foot}`;
     restoreFocus(keep);
+    look(m);
+  }
+
+  // the main pick, on screen for a moment: one shown day after day and never taken up moves down
+  // (services/passed.js). Nothing here is needed, so a failure is silent
+  const tell = (game, what) => api('/suggest/seen', { method: 'POST', body: { game_id: game.game_id, what } }).catch(() => {});
+  function look(game) {
+    clearTimeout(looking);
+    watcher?.disconnect();
+    const box = body.querySelector('.sg-main');
+    if (!box || told.has(game.game_id) || typeof IntersectionObserver !== 'function') return;
+    watcher = new IntersectionObserver(([e]) => {
+      clearTimeout(looking);
+      if (!e.isIntersecting) return;
+      looking = setTimeout(() => {
+        if (!host.isConnected || document.hidden || told.has(game.game_id)) return;
+        told.add(game.game_id);
+        tell(game, 'seen');
+      }, 1200);
+    }, { threshold: 0.6 });
+    watcher.observe(box);
   }
 
   // focus survives a redraw: the same action, or the same alternate slot
@@ -169,6 +193,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   }
 
   const main = () => round.data?.picks[round.order?.[0]];
+  const taken = (game) => { if (game) { told.add(game.game_id); tell(game, 'opened'); } };
   async function feedback(action, game) {
     try {
       await api('/suggest/feedback', { method: 'POST', body: { game_id: game.game_id, action, ...(action === 'snooze' ? { days: SNOOZE_DAYS } : {}) } });
@@ -182,7 +207,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   host.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-sg-min], [data-sg-chase], [data-sg-act], [data-sg-swap], a[data-link]');
     if (!t || !host.contains(t)) return;
-    if (t.matches('a[data-link]')) { if (close) { e.preventDefault(); close(); navigate(t.getAttribute('href')); } return; }
+    if (t.matches('a[data-link]')) { taken(main()); if (close) { e.preventDefault(); close(); navigate(t.getAttribute('href')); } return; }
     if (t.dataset.sgMin) {
       host.querySelectorAll('[data-sg-min]').forEach((b) => b.classList.toggle('on', b === t));
       p.minutes = t.dataset.sgMin === 'long' ? 'long' : Number(t.dataset.sgMin);
@@ -201,6 +226,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (act === 'retry') return load();
     if (act === 'manage') return manageModal(() => host.isConnected && load({ announce: true }));
     if (!m) return;
+    if (['log', 'play', 'tell'].includes(act)) taken(m);
     if (act === 'again') {
       round.seen.push(...round.data.picks.map((x) => x.game_id));
       round.seed += 1;

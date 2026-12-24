@@ -40,6 +40,7 @@ import { achievementTotals } from './ach-totals.js';
 import { gameDays } from './play-months.js';
 import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
+import { passedOver } from './passed.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -442,6 +443,7 @@ export function suggest(db, opts = {}) {
   const near = likeness(db, fresh.filter((c) => !c.x.edition && !lovedBy.has(c.g.id)).map((c) => c.g.id), [...lovedBy.keys()]);
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
+  const passed = mode === 'keep' ? new Map() : passedOver(db, now);
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -467,6 +469,12 @@ export function suggest(db, opts = {}) {
     if (like) {
       c.score = clamp01(c.score - ALIKE * like.share);
       c.x.why.alike = { text: `Much like ${titles.get(like.id)}, which you said is not for you`, value: like.id, negative: true };
+    }
+    // the first pick day after day, and never taken up (services/passed.js). Not a game you're playing
+    const over = c.g.status !== 'playing' && !(c.x.s.recent > 0) ? passed.get(c.g.id) : null;
+    if (over) {
+      c.score = clamp01(c.score - over.less);
+      c.x.why.passed = { text: `Suggested first on ${over.days} days and not taken up, so it moved down for now`, value: over.days, negative: true };
     }
     c.rank = c.score + (mode === 'surprise' ? 0 : (hash01(seed, c.g.id) - 0.5) * 0.04);
   }
@@ -521,6 +529,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
+  if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
   return {
     game_id: g.id,
     title: g.title,
