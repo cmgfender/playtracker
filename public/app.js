@@ -461,6 +461,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     }
   }
   if (generation !== sessionGeneration) throw new Error('Session changed');
+  if (globalThis.vestigoProxySignIn(res)) throw Object.assign(new Error('Your sign-in has run out. Reload this page to sign in again.'), { proxySignIn: true });
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
     showSignIn(Boolean(offlineLibrary));
     throw Object.assign(new Error('Login required'), { status: 401 });
@@ -1333,10 +1334,21 @@ const offlineState = () => {
         : 'This page opens again by itself when you’re back online.'}</p>
   <button class="btn" data-action="retry">Retry</button></div>`;
 };
+/** A sign-in page in front of the server wants to be seen first, and only a full page load shows it. */
+const proxySignInState = () => `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Sign in again</h2>
+  <p style="max-width:440px;margin:0 auto 16px">The sign-in page in front of your ${BRAND.name} server needs you again. This page opens after that.</p>
+  <button class="btn primary" data-reload>Sign in</button></div>`;
+async function proxyWantsSignIn() {
+  try {
+    return globalThis.vestigoProxySignIn(await fetch('/api/v1/health', { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(9000) }));
+  } catch { return false; }
+}
 // while a page says the server is out of reach, ask it now and then, and open the page once it answers
 let serverWait = null;
 function waitForServer() {
   if (serverWait) return;
+  // the browser reports a redirect to another site as a lost connection too: tell the two apart once
+  proxyWantsSignIn().then((wants) => { if (wants && $('#view [data-offline-state]')) $('#view').innerHTML = proxySignInState(); });
   serverWait = setInterval(async () => {
     if (!$('#view [data-offline-state]')) { clearInterval(serverWait); serverWait = null; return; }
     try {
@@ -1552,7 +1564,8 @@ export async function route({ focus = false } = {}) {
       if (e.status === 404 && !e.offline) {
         setTitle('Not found');
         view.innerHTML = notFoundState(name === 'game' ? 'This game isn’t in your library. It may have been deleted or merged into another.' : 'It may have been deleted or merged.');
-      } else view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
+      } else if (e.proxySignIn) view.innerHTML = proxySignInState();
+      else view.innerHTML = e.offline || (e instanceof TypeError && !navigator.onLine) ? offlineState()
         : `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Something went wrong</h2><p>${esc(e.message)}</p><button class="btn" data-reload>Reload</button></div>`;
     } finally {
       if (loadingView === load) loadingView = null;
@@ -2217,7 +2230,11 @@ document.addEventListener('click', (e) => {
   if (act.dataset.action === 'palette') palette();
   if (act.dataset.action === 'back') goBack();
   if (act.dataset.action === 'add-play') $('#view :is(.fab, #g-log)')?.click();
-  if (act.dataset.action === 'retry') rerender();
+  if (act.dataset.action === 'retry') {
+    rerender();
+    // saved pages hide it when a sign-in page in front of the server is what's in the way
+    proxyWantsSignIn().then((wants) => { if (wants) location.reload(); });
+  }
   if (act.dataset.action === 'logout') {
     if (act.disabled) return;
     const current = sessionGuard();

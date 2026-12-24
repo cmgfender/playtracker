@@ -141,3 +141,9 @@ globalThis.vestigoServerAway = function (res) {
   const proxy = status === 404 || (status >= 502 && status <= 504) || (status >= 520 && status <= 527) || status === 530;
   return proxy && !/json/i.test(res.headers.get('Content-Type') || '');
 };
+
+// A sign-in page in front of the server (Cloudflare Access, Authelia) whose own session ran out: it turns
+// every request away, with a redirect to itself or a 401 that isn't the server's JSON.
+globalThis.vestigoProxySignIn = function (res) {
+  return res.type === 'opaqueredirect' || (res.status === 401 && !/json/i.test(res.headers.get('Content-Type') || ''));
+};

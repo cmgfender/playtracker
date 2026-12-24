@@ -75,6 +75,18 @@ test('a proxy answering for a stopped server counts as a lost connection, and th
   await assert.rejects(c.api('/games/1'), e => !e.offline && e.status === 502 && e.message === 'IGDB is unavailable');
 });
 
+test('a sign-in page in front of the server that ran out never brings up the server\'s own password form', async () => {
+  let reply = ok;
+  const c = client({ send: path => reply(path) });
+  await c.boot();
+  reply = () => ({ status: 401, text: '<a href="https://sign-in.example/">401 Unauthorized</a>' });
+  await assert.rejects(c.api('/games/1'), e => e.proxySignIn === true && /Reload this page to sign in again/.test(e.message));
+  assert.equal(c.main.innerHTML, 'library', 'the page stays');
+  reply = () => ({ status: 401, body: { error: 'Unauthorized' } });
+  await assert.rejects(c.api('/games/1'), e => e.status === 401 && !e.proxySignIn);
+  assert.equal(c.main.innerHTML, 'login', 'the server\'s own sign-in still asks');
+});
+
 test('a saved library still opens when the phone takes three seconds to open its store', async () => {
   const stores = {db:new Map(), storage:new Map()};
   const c = client({...stores, send:ok});
