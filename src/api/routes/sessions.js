@@ -44,8 +44,9 @@ const DAY_ALONE = /^\d{4}-\d{2}-\d{2}$/;
  */
 function placeInDay(day, minutes, now) {
   const long = minutes * MIN;
-  const start = Math.max(dayBound(day, false), Math.min(parseDay(day), dayBound(day, true) + 1 - long, now - long));
-  return [start, start + long];
+  const last = dayBound(day, true); // (its last millisecond: an end at midnight reads as played on the next day)
+  const start = Math.max(dayBound(day, false), Math.min(parseDay(day), last + 1 - long, now - long));
+  return [start, start + long === last + 1 ? last : start + long];
 }
 
 // Both single and combined Add play use the same release, date and identity
@@ -68,7 +69,7 @@ export function prepareSession(ctx, b, now = Date.now()) {
   if (!started && ended) started = ended - minutes * MIN;
   if (!started) { ended = now; started = now - minutes * MIN; }
   if (ended <= started) throw new HttpError(400, 'ended_at must be after started_at');
-  if (minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
+  if (!dayOnly && minutes * MIN > ended - started) throw new HttpError(400, 'minutes do not fit between started_at and ended_at');
   if (ended > now + 5 * MIN) throw new HttpError(400, 'A session cannot end in the future');
   checkSessionDay(ctx, gameId, started);
   const save = () => {
