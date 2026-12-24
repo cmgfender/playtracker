@@ -610,12 +610,12 @@ export function undoChange(db, id, { settings = null } = {}) {
     // old timestamp alone would lose that date, or the date of a delayed report.
     const restoreDate = db.prepare(`UPDATE entries SET last_played_at = (
       SELECT MAX(played) FROM (
-        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        SELECT COALESCE(ended_at, window_end) AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
         UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
         UNION ALL SELECT entries.last_played_at WHERE entries.last_played_at IS NOT ?
       )
     ) WHERE id = ? AND platform = 'manual' AND account_id IS NULL`);
-    for (const row of removedManual) restoreDate.run(row.ended_at, row.entry_id);
+    for (const row of removedManual) restoreDate.run(row.ended_at ?? row.window_end, row.entry_id);
     const settle = new Set([...redate, ...touchedEntries]);
     for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
     for (const id of settle) {

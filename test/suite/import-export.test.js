@@ -455,7 +455,8 @@ describe('JSON import: totals, sessions, body shapes, time zones', () => {
     assert.equal(play.length, 1);
     assert.equal(play[0].minutes, 120);
     assert.equal(play[0].source, 'import');
-    assert.equal(dayOf(play[0].started_at), dayOf(day));
+    assert.equal(dayOf(play[0].window_start), dayOf(day));
+    assert.equal(play[0].started_at, null, 'the file gave a date and no time');
     const heat = await t.ok(t.get('/stats/heatmap', { year: new Date(day).getFullYear(), game_id: g.id, estimates: 'exclude' }));
     assert.equal(heat.days[dayOf(day)], 120, 'the session counts on its own day');
     const life = await t.lifetime();

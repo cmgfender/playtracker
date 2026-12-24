@@ -518,12 +518,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
   // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
   // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
-  // (day_only: the file knows the day and not the hour, so no hour is claimed)
+  // (day_only, or a date alone: the file knows the day and not the hour, so no hour is claimed. A date alone
+  // stands at noon, a day of play like one logged without a time)
   const placed = (s, start, end, latest = Infinity) => {
     const by = ownExport && !toTime(s.ended_at) ? Math.min(toTime(s.window_end) || 0, latest) : 0;
     const loose = by >= start;
-    const times = loose || s.day_only === true ? [null, null] : [start, end];
-    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, (ownExport && BASIS_IN[s.basis]) || null];
+    const dayAlone = /^\d{4}-\d{2}-\d{2}$/.test(str(s.started_at || s.date || s.start)) && !toTime(s.ended_at);
+    const times = loose || dayAlone || s.day_only === true ? [null, null] : [start, end];
+    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null];
   };
   // the same session as one already here: they overlap by at least half of the shorter one
   const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
