@@ -24,6 +24,9 @@ const TURN = 20_000;  // between two turns
 const MISSES = 5;     // turns lost to others in a row, before it is left to the next ordinary send
 let missed = 0;
 
+/** Did the last send carry a rating? One taken back since goes; one only NeoDB ever had stays. */
+const rated = (was) => { try { return !!JSON.parse(was)[1]; } catch { return false; } };
+
 function client(config, fetch) {
   return (method, path, { body, also } = {}) => request(`${config.url}/api${path}`, { name: 'NeoDB', method, body, also, fetch, timeout: 30_000, headers: { Authorization: `Bearer ${config.token}` } });
 }
@@ -90,7 +93,7 @@ export const neodb = {
       const when = same ? mark.created_time : r.shelf === 'complete' && r.finished ? noon(r.finished) : null;
       const sent = await ask('POST', `/me/shelf/item/${id}`, { also: [307], body: {
         shelf_type: r.shelf, visibility: mark?.visibility ?? ONLY_YOU, comment_text: mark?.comment_text || '', tags: mark?.tags || [],
-        rating_grade: r.rating ? Math.min(10, Math.max(1, Math.round(r.rating))) : mark?.rating_grade || 0,
+        rating_grade: r.rating ? Math.min(10, Math.max(1, Math.round(r.rating))) : rated(r.was) ? 0 : mark?.rating_grade || 0,
         ...(when ? { created_time: when } : {}), post_to_fediverse: false,
       } });
       return sent.status !== 307;
