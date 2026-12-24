@@ -1,11 +1,10 @@
 // Month in review (GET /stats/month/:month): Year in review for one month. Same rules as the year:
 // history from before tracking counts in the total and is told apart, days, streaks and sessions
 // rest on tracked play, and a finish counts by its date, never by when the record was edited.
-import { memo, computeStats, comparePeriod, periodHighlights, firstPlayedIn, dayKey, parseDay } from './stats.js';
+import { memo, computeStats, comparePeriod, periodHighlights, firstPlayedIn, streakBetween, dayKey, parseDay } from './stats.js';
 import { finishedIn } from './statusdates.js';
 import { HttpError } from '../util.js';
 
-const DAY = 86_400_000;
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** The month to open first: the last one that is over and has play, else the current one. */
@@ -13,17 +12,6 @@ export function latestMonth(db, now = Date.now()) {
   const cur = dayKey(now).slice(0, 7);
   const last = db.prepare('SELECT MAX(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day < ?').get(`${cur}-01`).d;
   return last ? last.slice(0, 7) : cur;
-}
-
-/** The longest run of days in a row among `days` (YYYY-MM-DD, in order). */
-function longestRun(days) {
-  let best = 0; let run = 0; let prev = null;
-  for (const k of days) {
-    const t = parseDay(k);
-    run = prev != null && Math.round((t - prev) / DAY) === 1 ? run + 1 : 1;
-    best = Math.max(best, run); prev = t;
-  }
-  return best;
 }
 
 export function monthInReview(db, month, { weekStartsOn = 1, estimates = 'include' } = {}) {
@@ -57,7 +45,7 @@ export function monthInReview(db, month, { weekStartsOn = 1, estimates = 'includ
       days,
       busiest_day: s.busiest_day,
       longest_session: s.longest_session,
-      longest_streak: longestRun(days.filter((x) => x.minutes >= 1).map((x) => x.day)),
+      longest_streak: streakBetween(db, from, to),
       new_games: fresh.length,
       new_game_list: fresh.slice(0, 20).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first: parseDay(g.first) })),
       achievements: h.achievements,

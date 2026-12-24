@@ -456,6 +456,9 @@ export function computeStreaks(dayMinutes, now = Date.now()) {
   return { current, longest, longest_end: longestEnd };
 }
 
+/** The most days in a row with play from `fromDay` to `toDay`, both included (see streakDays). */
+export const streakBetween = (db, fromDay, toDay) => computeStreaks(new Map([...streakDays(db)].filter(([d]) => d >= fromDay && d <= toDay))).longest;
+
 /** The first day with play that `opts` ({ gameId, platform, estimates }, as filter) counts, or null. */
 export function firstPlayDay(db, opts = {}) {
   const f = filter('p', typeof opts === 'string' ? { estimates: opts } : opts);
@@ -755,12 +758,8 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
     const finishYears = new Set();
     const done = finishedIn(db, from, to, finishYears);
     const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
-    let longestStreak = 0; let run = 0; let prev = null;
-    for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
-      const t = parseDay(k);
-      run = prev != null && Math.round((t - prev) / DAY) === 1 ? run + 1 : 1;
-      longestStreak = Math.max(longestStreak, run); prev = t;
-    }
+    // (days you are known to have played on, as every other streak counts them: see streakDays)
+    const longestStreak = streakBetween(db, from, to);
     return {
       year: y,
       total_minutes: s.total_minutes,
