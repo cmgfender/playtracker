@@ -64,6 +64,15 @@ export function showHours(life, { title, copies } = {}) {
 export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
 
 export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** How you have a game (GET /games have): the words for each way, and what "from what" asks. */
+export const HAVE = {
+  bought: { label: 'Bought', desc: 'A download you own.' },
+  subscription: { label: 'Subscription', desc: 'It came with Game Pass, PS Plus or another service.', via: 'Which one', hint: 'Game Pass' },
+  borrowed: { label: 'Borrowed', desc: 'From a friend, or from a family library.', via: 'From whom', hint: 'A name' },
+  disc: { label: 'Disc or cartridge', desc: 'A physical copy you own.' },
+};
+/** "Subscription · Game Pass", "Borrowed · Sam", "Bought"; '' when the game does not say. */
+export const haveText = (g) => (HAVE[g?.have] ? `${HAVE[g.have].label}${g.have_via ? ` · ${g.have_via}` : ''}` : '');
 // time-of-day axis: 12a / 6a / 12p / 6p, or 00 / 06 / 12 / 18 where the clock is 24-hour
 const H24 = /h2[34]/.test(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle || '');
 export function hourLabel(h) { return H24 ? String(h).padStart(2, '0') : `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`; }

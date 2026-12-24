@@ -15,6 +15,30 @@ export const SUGGESTED = ['completed', 'playing', 'backlog'];
 
 export const MIN = 60_000;
 export const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
+/** How you have a game. No value means you have not said. */
+export const HAVE = ['bought', 'subscription', 'borrowed', 'disc'];
+export const HAVE_VIA_MAX = 60;
+/**
+ * `have` and `have_via` as sent ({ have?, have_via? }) -> the two values to store, or a 400.
+ * Clearing how you have it clears from what; "from what" alone needs a way to have it.
+ */
+export function haveFields(b, cur = {}) {
+  let have = cur.have ?? null; let via = cur.have_via ?? null;
+  if ('have' in b) {
+    if (b.have != null && b.have !== '' && !HAVE.includes(b.have)) throw new HttpError(400, `have must be one of ${HAVE.join(', ')}, or null`);
+    // ("Game Pass" is no lender: another way to have it starts without the old "from what")
+    if ((b.have || null) !== have && !('have_via' in b)) via = null;
+    have = b.have || null;
+  }
+  if ('have_via' in b) {
+    if (b.have_via != null && typeof b.have_via !== 'string') throw new HttpError(400, 'have_via must be text or null');
+    via = (b.have_via || '').replace(/\s+/g, ' ').trim() || null;
+    if (via && via.length > HAVE_VIA_MAX) throw new HttpError(400, `Keep it to ${HAVE_VIA_MAX} characters.`);
+    if (via && !have) throw new HttpError(400, 'Say how you have the game first.');
+  }
+  if (!have) via = null;
+  return { have, have_via: via };
+}
 
 export function mask(v) {
   const s = String(v ?? '');
@@ -140,6 +164,7 @@ export function gameRow(g) {
   return {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
+    have: g.have || null, have_via: g.have ? g.have_via || null : null,
     played: !!g.is_played, minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
     ...(g.excluded_minutes ? { excluded_minutes: g.excluded_minutes } : {}),
     // A manual entry is where future sessions are logged. Keep that source

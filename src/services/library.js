@@ -90,8 +90,9 @@ export function mergeGames(db, targetId, sourceIds) {
     db.prepare(`UPDATE games SET
       cover_url = COALESCE(cover_url, ?), rating = COALESCE(rating, ?),
       notes = CASE WHEN COALESCE(notes,'') = '' THEN ? WHEN COALESCE(?, '') = '' THEN notes ELSE notes || char(10) || ? END,
-      favorite = MAX(favorite, ?), updated_at = ?
-      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, now, targetId);
+      favorite = MAX(favorite, ?),
+      have_via = CASE WHEN have IS NULL THEN ? ELSE have_via END, have = COALESCE(have, ?), updated_at = ?
+      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, src.have_via, src.have, now, targetId);
     // the status: the target's, unless it says less than the other's - no status, a wish, or a
     // backlog the other copy shows you played (a Completed duplicate merged into a Backlog one is
     // Completed). A wish never comes in over play (fulfilWishes runs at the end)

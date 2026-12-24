@@ -16,7 +16,7 @@ import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameD
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 // Fetch just the copies in this page and filter. Do not hydrate game detail
@@ -98,6 +98,17 @@ export function register(r, app, ctx) {
     }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
+    // have=subscription,borrowed | none (you have not said)
+    if (q.have) {
+      const said = q.have.split(',');
+      const bad = said.find((h) => h !== 'none' && !HAVE.includes(h));
+      if (bad !== undefined) throw new HttpError(400, `have must be one of ${HAVE.join(', ')} or none`);
+      const named = said.filter((h) => h !== 'none');
+      const parts = [];
+      if (named.length) { parts.push(`g.have IN (${named.map(() => '?').join(',')})`); args.push(...named); }
+      if (said.includes('none')) parts.push('g.have IS NULL');
+      where.push(`(${parts.join(' OR ')})`);
+    }
     if (q.hidden === 'only') where.push('g.hidden = 1');
     else if (q.hidden !== 'true' && q.hidden !== 'all') where.push('g.hidden = 0');
     const sources = [], values = [];
@@ -148,7 +159,7 @@ export function register(r, app, ctx) {
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
@@ -378,6 +389,10 @@ export function register(r, app, ctx) {
       sets.push('notes = ?'); args.push(b.notes || null);
     }
     for (const f of ['favorite', 'hidden', 'merge_locked']) if (f in b) { sets.push(`${f} = ?`); args.push(flag(b[f])); }
+    if ('have' in b || 'have_via' in b) {
+      const h = haveFields(b, cur);
+      sets.push('have = ?', 'have_via = ?'); args.push(h.have, h.have_via);
+    }
     // dates sent with a status (the status toast's Undo takes back the date the status gave):
     // checked like any change of dates (PATCH /games/{id}/dates is the fix that keeps them undoable)
     const dated = DATE_FIELDS.filter((f) => f in b);
@@ -421,7 +436,7 @@ export function register(r, app, ctx) {
           : `Changed the cover of ${was}`;
     return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
   }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover',
-    body: '{ status?, rating?, notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
+    body: '{ status?, rating?, have? (bought|subscription|borrowed|disc, or null: not said), have_via? (from what or whom, up to 60 characters), notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
     query: FIX_Q,
     returns: `the game, and stamped: the date column a new status filled (status beaten / completed / dropped with play in the last ${STAMP_DAYS} days and no date yet: the day of that play) | null. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
 
@@ -518,10 +533,13 @@ export function register(r, app, ctx) {
     if (picked.size > BULK_MAX) throw new HttpError(400, `Change up to ${BULK_MAX.toLocaleString('en-US')} games at a time.`);
     const b = c.body.set && typeof c.body.set === 'object' && !Array.isArray(c.body.set) ? c.body.set : {};
     const keys = Object.keys(b);
-    if (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0])) throw new HttpError(400, 'set must hold one of status, rating, favorite or hidden');
-    const [field] = keys;
-    let value;
-    if (field === 'status') {
+    // (how you have them may say from what with it: { have: 'subscription', have_via: 'Game Pass' })
+    const haveSet = 'have' in b && keys.every((k) => k === 'have' || k === 'have_via');
+    if (!haveSet && (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0]))) throw new HttpError(400, 'set must hold one of status, rating, favorite, hidden or have');
+    const field = haveSet ? 'have' : keys[0];
+    let value; let via = null;
+    if (haveSet) ({ have: value, have_via: via } = haveFields(b));
+    else if (field === 'status') {
       if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
       value = b.status;
     } else if (field === 'rating') {
@@ -531,23 +549,27 @@ export function register(r, app, ctx) {
       if (value !== null && !(value >= 0 && value <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10, or null');
     } else value = flag(b[field]);
     // gone since they were picked (merged, deleted, or the id is another game's now): left alone
-    const rows = db.prepare(`SELECT id, created_at, ${field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
+    const rows = db.prepare(`SELECT id, created_at, ${haveSet ? "COALESCE(have, '') || char(31) || COALESCE(have_via, '')" : field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
       .filter((g) => picked.get(g.id) === undefined || picked.get(g.id) === g.created_at);
     if (!rows.length) throw new HttpError(409, 'These games changed or were removed. Pick them again.');
     // a game with play is never a wish (as PATCH /games/{id}): it is left as it is, the rest go on
     const played = value === 'wishlist' ? rows.filter((g) => hasPlay(db, g.id)) : [];
     const skip = new Set(played.map((g) => g.id));
-    const ids = rows.filter((g) => g.v !== value && !skip.has(g.id)).map((g) => g.id);
+    // (a way to have them sent without "from what" leaves games already had that way as they are)
+    const isSame = !haveSet ? (g) => g.v === value
+      : 'have_via' in b ? (g) => g.v === `${value || ''}\x1f${via || ''}` : (g) => g.v.split('\x1f')[0] === (value || '');
+    const ids = rows.filter((g) => !isSame(g) && !skip.has(g.id)).map((g) => g.id);
     const n = `${ids.length} game${ids.length === 1 ? '' : 's'}`;
     const label = field === 'status' ? `Set the status of ${n}` : field === 'rating' ? (value == null ? `Cleared the rating of ${n}` : `Rated ${n}`)
-      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites` : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
+      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites`
+        : field === 'have' ? (value ? `Said how you have ${n}` : `Cleared how you have ${n}`) : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
     const rest = { count: ids.length, unchanged: rows.length - ids.length - played.length, played: played.length, gone: picked.size - rows.length };
     if (!ids.length) return { ok: true, ...rest, change: null };
     return fix(c, { kind: 'bulk_games', label, scope: { games: ids } }, () => {
       const now = Date.now();
-      const set = db.prepare(`UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
+      const set = db.prepare(haveSet ? 'UPDATE games SET have = ?, have_via = ?, updated_at = ? WHERE id = ?' : `UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
       for (const id of ids) {
-        set.run(value, now, id);
+        if (haveSet) set.run(value, via, now, id); else set.run(value, now, id);
         if (field !== 'status') continue;
         if (value === 'playing') markPlayingNow(db, id, now);
         else stampStatusDate(db, id, value, { now });
@@ -555,8 +577,8 @@ export function register(r, app, ctx) {
       return { ok: true, ...rest };
     });
   }, {
-    summary: `Set the status, rating, favorite or hidden of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
-    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } }', query: FIX_Q,
+    summary: `Set the status, rating, favorite, hidden or how you have them of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
+    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } | { have: bought|subscription|borrowed|disc|null, have_via?: text } }', query: FIX_Q,
     returns: `{ ok, count (changed), unchanged, played (not made a wish: they have play), gone }.${FIX_RET} change is null when nothing changed.`,
   });
 

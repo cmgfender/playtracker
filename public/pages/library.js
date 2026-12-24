@@ -1,7 +1,7 @@
 import { statusGuide } from './statusdates.js';
 import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
-import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
+import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet, changeToast } from './fix.js';
@@ -23,6 +23,8 @@ function libState() {
     view: state.settings?.library_view || 'grid',
     // null follows the owner's preference. An explicit filter survives reloads.
     played: q.get('played'), hidden: q.get('hidden') || '',
+    // how you have them: bought, subscription, borrowed, disc, or none (not said)
+    have: (q.get('have') || '').split(',').filter((h) => h === 'none' || Object.hasOwn(HAVE, h)),
     ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, q.get(k) === 'true'])),
   };
 }
@@ -38,7 +40,7 @@ export async function library(view, stale) {
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
   // The setting applies to browsing. A deliberate title, source, shelf, status or hidden
   // lookup should find those games too, unless the person explicitly filtered play.
-  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.favorite || st.hidden ? '' : playedDef);
+  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.have.length || st.favorite || st.hidden ? '' : playedDef);
   // the Genre menu and the release sort appear once IGDB has tagged games
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
@@ -66,7 +68,7 @@ export async function library(view, stale) {
     </div>
     <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
       <b id="lib-bulk-n" role="status">0 selected</b><button class="link linkbtn small" id="lib-bulk-all">Select all</button><span class="grow"></span>
-      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button></div>
+      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button><button class="btn sm" data-bulk="have">How you have them</button></div>
       <button class="btn sm primary" id="lib-bulk-x">Done</button></div></div>
     <div id="lib-shelves"></div>
     <button class="btn sm" id="lib-earlier" hidden>Load earlier games</button>
@@ -244,6 +246,10 @@ export async function library(view, stale) {
       bulkSheet(`Status for ${n}`, `<div class="lib-bulk-list">${Object.entries(STATUSES).map(([k, v]) => `<button class="btn" data-v="${k}">${esc(v.long || v.label)}</button>`).join('')}</div>`,
         (v) => applyBulk({ status: v }, (x) => `${x} set to ${STATUSES[v].label}`));
     }
+    if (kind === 'have') {
+      bulkSheet(`How you have ${n}`, `<div class="lib-bulk-list">${Object.entries(HAVE).map(([k, v]) => `<button class="btn" data-v="${k}">${esc(v.label)}</button>`).join('')}<button class="btn ghost" data-v="">Not said</button></div>`,
+        (v) => applyBulk({ have: v || null }, (x) => (v ? `${x} set to ${HAVE[v].label}` : `Cleared on ${x}`)));
+    }
     if (kind === 'rating') {
       bulkSheet(`Rate ${n}`, `<div class="lib-bulk-list">${[5, 4, 3, 2, 1].map((i) => `<button class="btn" data-v="${i * 2}" aria-label="${i} of 5"><span class="lib-bulk-stars" aria-hidden="true">${icon('star').repeat(i)}</span></button>`).join('')}<button class="btn ghost" data-v="">Clear rating</button></div>`,
         (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
@@ -272,6 +278,7 @@ export async function library(view, stale) {
     if (st.account) p.set('account_id', st.account);
     for (const [k] of LIB_FLAGS) if (st[k]) p.set(k, 'true');
     if (st.hidden) p.set('hidden', st.hidden);
+    if (st.have.length) p.set('have', st.have.join(','));
     return p;
   };
   const params = (offset) => {
@@ -539,7 +546,8 @@ export async function library(view, stale) {
   const statusCount = (k) => platforms.status?.[k] || 0;
   const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'No play recorded'], ...(playedDef ? [['unplayed', 'Include games with no recorded play']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
   const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
-  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length });
+  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length });
+  const HAVE_OPTS = [...Object.entries(HAVE).map(([k, v]) => [k, v.label]), ['none', 'Not said']];
   const tagName = (t) => t.slice(t.indexOf(':') + 1);
   const activeCount = () => Object.values(counts()).reduce((a, b) => a + b, 0);
   const check = (name, value, on, label, extra = '', type = 'checkbox') => `<label class="opt"><input type="${type}" class="check${type === 'radio' ? ' radio' : ''}" name="${name}" value="${esc(value)}" ${on ? 'checked' : ''}><span class="grow">${label}</span>${extra}</label>`;
@@ -555,7 +563,8 @@ export async function library(view, stale) {
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
       <div class="row wrap" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
-    return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
+    return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>
+      <fieldset><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
   const star = $('#lib-favorites');
@@ -583,12 +592,13 @@ export async function library(view, stale) {
       ...st.status.map((s) => [`status:${s}`, esc(STATUSES[s]?.label || s)]),
       ...st.tag.map((t) => [`tag:${t}`, esc(tagName(t))]),
       ...MORE.filter(([k]) => moreOn(k)).map(([k, l]) => [`more:${k}`, esc(l)]),
+      ...st.have.map((h) => [`have:${h}`, h === 'none' ? 'Not said how you have it' : esc(HAVE[h].label)]),
     ];
     const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
     $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>` : '';
   };
   const apply = (name, value, on) => {
-    if (name === 'platform' || name === 'status' || name === 'tag') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
+    if (name === 'platform' || name === 'status' || name === 'tag' || name === 'have') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
     else if (name === 'account') st.account = on ? value : '';
     else if (value === 'played') st.played = on ? 'true' : null;
     else if (value === 'never') st.played = on ? 'false' : null;
@@ -599,7 +609,7 @@ export async function library(view, stale) {
     sync();
   };
   const clearAll = () => {
-    Object.assign(st, { platform: [], status: [], tag: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+    Object.assign(st, { platform: [], status: [], tag: [], have: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
     sync();
   };
   let menu = null; // the open popover: { el, btn, close }
@@ -632,7 +642,7 @@ export async function library(view, stale) {
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
-    if (kind === 'more') return MORE.map(([k, l]) => item('more', k, moreOn(k), l));
+    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...HAVE_OPTS.map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
   };
   const suggestStatuses = async () => {
@@ -671,7 +681,7 @@ export async function library(view, stale) {
             if (kind === 'platform') Object.assign(st, { platform: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
-            else Object.assign(st, { played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+            else Object.assign(st, { played: null, hidden: '', have: [], ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
             sync();
             el.querySelector('.fbody').innerHTML = menuBody(kind);
           });
