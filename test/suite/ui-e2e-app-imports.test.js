@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
 
 const lrtl = (runtime) => JSON.stringify({ version: '1.0', runtime, last_played: '2024-05-01 20:15:00' });
@@ -161,6 +162,34 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
         await page.locator('#imp-r').getByText(words).waitFor();
       }
       assert.deepEqual(sent, []);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
+  test('an emulator’s folder and a tracker’s database: read whole, and a sign-in beside the play times stays home', async () => {
+    const put = (name, data) => { const p = path.join(dir, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); };
+    put('PSP/SYSTEM/ppsspp.ini', '[Achievements]\nAchievementsToken = private\n[PlayTime]\nULUS10041 = 3600,1714564800\n[Recent]\nFileName0 = /home/me/private.iso\n');
+    put('PSP/SAVEDATA/ULUS10041DATA/PARAM.SFO', Buffer.concat([Buffer.from('\0PSF'), Buffer.from(Uint32Array.of(0x101, 36, 42, 1).buffer), Buffer.from(Uint16Array.of(0, 0x204, 8, 0, 8, 0, 0, 0).buffer), Buffer.from('TITLE\0'), Buffer.from('Patapon\0')]));
+    put('PSP/SAVEDATA/ULUS10041DATA/SAVE.BIN', 'private');
+    const file = path.join(dir, 'GamingGaiden.db'); const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE games (name TEXT PRIMARY KEY, icon BLOB, play_time INTEGER, last_play_date INTEGER, completed TEXT, platform TEXT); CREATE TABLE session_history (id INTEGER PRIMARY KEY, game_name TEXT, start_time INTEGER, duration INTEGER); INSERT INTO games VALUES ('Tunic', zeroblob(300000), 90, 1714564800, 'FALSE', 'PC'); INSERT INTO session_history VALUES (1, 'Tunic', 1714561200, 90)");
+    db.close();
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import/apps')) sent.push(r.postData()); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      await page.locator('#imp-folder').setInputFiles(path.join(dir, 'PSP'));
+      await page.getByText('Read as a PPSSPP library.').waitFor();
+      assert.doesNotMatch(sent[0], /private|AchievementsToken|SAVE\.BIN/);
+      assert.match(await page.locator('#imp-r').innerText(), /Patapon/);
+      await page.locator('#imp-file').setInputFiles(file);
+      await page.getByText('Read as a Gaming Gaiden library.').waitFor();
+      await page.locator('#imp-apply').click();
+      await page.getByText('✓ Imported GamingGaiden.db').waitFor();
+      assert.equal((await S.ok('/games?q=Tunic')).items[0].minutes, 90);
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

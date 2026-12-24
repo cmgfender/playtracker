@@ -572,7 +572,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,.lss,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -591,7 +591,7 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. For <code>status</code>, use backlog, playing, paused, beaten, completed, dropped or wishlist. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted"><span class="imp-dot">· </span>RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
+          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted"><span class="imp-dot">· </span>RetroArch, PCSX2, Dolphin, LaunchBox, Playnite…</span></summary>
             <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
@@ -601,7 +601,21 @@ Celeste,PC,1:30</pre>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
+            <p><b>PCSX2 and DuckStation</b> · Choose the emulator’s data folder. Its <code>playtime.dat</code> has the hours and <code>gamelist.cache</code> the names.</p>
+            <p><b>Dolphin</b> · Choose the <code>Dolphin Emulator</code> folder, with <code>Config</code> and <code>Cache</code> in it.</p>
+            <p><b>PPSSPP</b> · Choose the <code>PSP</code> folder. Names come from your saves, so a game with no save may be left out.</p>
+            <p><b>RPCS3</b> · Choose its folder, with <code>GuiConfigs</code> in it.</p>
+            <p><b>OpenEmu</b> · Close OpenEmu, then choose the <code>Game Library</code> folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
+          </details>
+          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Gaming Gaiden, Vaultime, Onion, LiveSplit…</span></summary>
+            <p>Each session comes in with its date. Close the app before you copy its file.</p>
+            <p><b>Gaming Gaiden</b> · Choose <code>GamingGaiden.db</code> from its folder, <code>%ALLUSERSPROFILE%\\GamingGaiden</code>.</p>
+            <p><b>Vaultime</b> · Export your sessions as JSON or CSV and choose the file.</p>
+            <p><b>Onion on a Miyoo handheld</b> · On the SD card, choose <code>play_activity_db.sqlite</code> in <code>Saves/CurrentProfile/play_activity</code>.</p>
+            <p><b>PlayTime on a Steam Deck</b> · Choose the plugin’s <code>storage.db</code>. Steam’s own games stay out, because your Steam account has them.</p>
+            <p><b>LiveSplit</b> · Choose your <code>.lss</code> files, or the folder with them. Attempts close together become one session. A game an account already counts stays out.</p>
+            <p><b>GameDiary on a PSP</b> · Make a backup in GameDiary and choose <code>backup.json</code>.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker <span class="muted"><span class="imp-dot">· </span>GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
@@ -965,6 +979,16 @@ Celeste,PC,1:30</pre>
     label, summary: fileSummary,
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
+  // a database or an emulator's list is not text: it goes as base64
+  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml|lss)$/i.test(name);
+  // PPSSPP keeps its sign-ins beside its play times: only the play times are sent
+  const textOf = async (file, name) => { const t = readText(await file.arrayBuffer()); return /ppsspp\.ini$/i.test(name) ? /^\[PlayTime\][^[]*/im.exec(t)?.[0] || '' : t; };
+  const base64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
     const id = ++selection;
@@ -976,7 +1000,7 @@ Celeste,PC,1:30</pre>
     if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
-    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: readText(await x.f.arrayBuffer()) }))) }); } catch {
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isText(x.name) ? { name: x.name, text: await textOf(x.f, x.name) } : { name: x.name, base64: await base64(x.f) }))) }); } catch {
       if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
       return;
     }
@@ -996,7 +1020,7 @@ Celeste,PC,1:30</pre>
     // (a phone and a drag offer every kind of file, whatever the button asks for)
     const kind = chosen.length === 1 && otherKind(f.name);
     if (kind) { selection++; showProblem(kind); return; }
-    if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata|lss)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let bytes; let { name } = f;

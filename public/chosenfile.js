@@ -10,7 +10,7 @@ const folder = (name) => name.slice(0, name.lastIndexOf('/') + 1);
 const extra = (name) => name.endsWith('/') || name.startsWith('__MACOSX/') || last(name).startsWith('._');
 
 /** What the server reads of another app's folder: never a ROM, a save or a sign-in. */
-export const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$/i.test(name);
+export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$/i.test(name);
 
 const isGames = (name) => /^games\.csv$/i.test(last(name));
 const isBeside = (name) => /^(playthroughs|diary|game_lists|steam_games|xbox_games|playstation_games|nintendo_games)\.csv$/i.test(last(name));
