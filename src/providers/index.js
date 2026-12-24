@@ -18,6 +18,7 @@ import { onlinego } from './onlinego.js';
 import { homeassistant } from './homeassistant.js';
 import { rescuetime } from './rescuetime.js';
 import { zaparoo } from './zaparoo.js';
+import { muos } from './muos.js';
 import { modelFor } from '../services/model.js';
 
 // 'custom' accounts have no remote API: playtime is pushed to
@@ -62,7 +63,7 @@ const custom = {
 };
 
 // (looked up by names a request sends: nothing but these)
-export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, gamevault, lichess, guildwars2, questarr, chesscom, activitywatch, gamescrobbler, tetrio, drop, gaseous, onlinego, homeassistant, rescuetime, zaparoo, custom };
+export const providers = { __proto__: null, steam, xbox, psn, nintendo, retroachievements, romm, gamevault, lichess, guildwars2, questarr, chesscom, activitywatch, gamescrobbler, tetrio, drop, gaseous, onlinego, homeassistant, rescuetime, zaparoo, muos, custom };
 
 /** Every platform, or only those in `only` (the iPhone app can offer a subset; custom is always there). */
 export function providerInfo(only = null) {

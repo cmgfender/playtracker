@@ -311,6 +311,19 @@ Vestigo is not affiliated with Online-Go.com.
 - Play whose times Zaparoo only estimated is left out.
 - A device with no clock of its own can keep a wrong date until it is online.
 
+## muOS (your own handheld)
+
+**Calls per sync:** 1. `GET /state/tracker.json` from the handheld's Web Dashboard.
+
+- **Exact sessions:** since Andromeda (2606.0) muOS keeps each session's start and length, and each is written once.
+- **Time with no session:** play from an older version is only in a game's total. It comes in as history without dates. A game with no sessions at all, such as one played in a separate emulator, is compared from one sync to the next.
+- **When it is off** nothing is read and nothing changes. The next sync that finds it on catches up.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- A dashboard with a password cannot be read.
+- Once a game has sessions, later play of it that muOS lists no session for is not added.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.

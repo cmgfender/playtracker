@@ -103,6 +103,7 @@ const FOR = {
   rescuetime: 'PC games, by the program that runs',
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
+  muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
 };
 export function pickGroups(list) {
