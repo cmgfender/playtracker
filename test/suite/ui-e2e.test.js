@@ -3094,10 +3094,12 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
   // linearly, to 1.4 s at 3,000 rows.
   // The browser clears its memory once around the 13th page, a pause that belongs to no page in
   // particular (290 ms on a busy CI machine), so it is asked to do that between the measurements.
+  // About one page in 450 stands still for 400 ms on GitHub's machines, a different one each time. So what is over
+  // the budget is timed again, and counts only if that same page is slow every time: slow code is, a pause isn't.
   test('Sessions with 3,000 sessions: first rows within 1.5s, every next page (on scrolling to the end) up to all 3,000 within 300ms', async (t) => {
-    const h = await openPage(browser, S.origin);
-    const { page } = h;
-    try {
+    /** The whole list opened and scrolled through once: the time to the first rows, and each next page's in its parts. */
+    const through = async (h) => {
+      const { page } = h;
       await page.goto(`${S.origin}/sessions`);
       await page.waitForFunction(viewReady, null, { timeout: 8000, polling: 'raf' });
       const firstMs = await page.evaluate(() => performance.now());
@@ -3116,16 +3118,33 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
             if (document.querySelectorAll('#s-list .item').length <= n0) return requestAnimationFrame(f);
             requestAnimationFrame(() => {
               const req = performance.getEntriesByType('resource').filter((e) => /\/api\/v1\/sessions\?.*before=/.test(e.name)).pop();
-              res(performance.now() - req.startTime);
+              const now = performance.now();
+              res({ ms: now - req.startTime, sent: req.requestStart - req.startTime, answered: req.responseEnd - req.requestStart, drawn: now - req.responseEnd });
             });
           };
           f();
         })));
       }
       assert.equal(await page.locator('#s-list .item').count(), 3000, 'all 3,000 rows');
-      t.diagnostic(`first rows after ${Math.round(firstMs)}ms; next pages: ${loads.map(Math.round).join(', ')} ms`);
-      assert.ok(firstMs < 1500, `first rows after ${Math.round(firstMs)}ms`);
-      assert.ok(Math.max(...loads) < 300, `slowest next page: ${Math.round(Math.max(...loads))}ms`);
+      t.diagnostic(`first rows after ${Math.round(firstMs)}ms; next pages: ${loads.map((l) => Math.round(l.ms)).join(', ')} ms`);
+      loads.forEach((l, i) => { if (l.ms >= 300) t.diagnostic(`next page ${i + 1}: ${Math.round(l.sent)}ms to send, ${Math.round(l.answered)}ms for the answer, ${Math.round(l.drawn)}ms to draw`); });
+      return { firstMs, loads: loads.map((l) => l.ms) };
+    };
+    let h = await openPage(browser, S.origin);
+    try {
+      let { firstMs, loads } = await through(h);
+      const slow = () => firstMs >= 1500 || Math.max(...loads) >= 300;
+      for (let again = 0; again < 2 && slow(); again++) {
+        clean(h); await h.close();
+        h = await openPage(browser, S.origin);
+        const next = await through(h);
+        assert.equal(next.loads.length, loads.length, 'the same pages');
+        firstMs = Math.min(firstMs, next.firstMs);
+        loads = loads.map((ms, i) => Math.min(ms, next.loads[i]));
+      }
+      assert.ok(firstMs < 1500, `first rows after ${Math.round(firstMs)}ms, every time`);
+      assert.ok(Math.max(...loads) < 300, `next page ${loads.indexOf(Math.max(...loads)) + 1}: ${Math.round(Math.max(...loads))}ms, every time`);
+      const { page } = h;
       // a week subtotal ahead of each week, counting every loaded row of it
       const weeks = await page.locator('#s-list .week-h').count();
       assert.ok(weeks > 40, `${weeks} week subtotals`);
