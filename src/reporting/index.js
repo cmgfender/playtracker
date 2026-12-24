@@ -30,6 +30,7 @@ import { neodb } from './neodb.js';
 import { questarr } from './questarr.js';
 import { beeminder } from './beeminder.js';
 import { mastodon, bluesky, discord, slack, matrix } from './social.js';
+import { micropub } from './micropub.js';
 import { airtable } from './airtable.js';
 import { grist } from './grist.js';
 import { baserow } from './baserow.js';
@@ -43,4 +44,4 @@ import { floppy } from './floppy.js';
 import { solidtime } from './solidtime.js';
 import { beaverhabits } from './beaverhabits.js';
 
-export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub];
