@@ -23,6 +23,7 @@ function net() {
     if (path === '/attributes') { assert.ok(b.value); const a = { attributeId: `a${s.next++}`, isInheritable: false, ...b }; s.attrs.set(a.attributeId, a); return say(a, 201); }
     const id = path.split('/').pop();
     if (path.startsWith('/attributes/')) { if (o.method === 'DELETE') { s.attrs.delete(id); return say(null, 204); } Object.assign(s.attrs.get(id), b); return say(s.attrs.get(id)); }
+    if (o.method === 'PATCH') { assert.deepEqual(Object.keys(b), ['title']); Object.assign(s.notes.get(id), b); }
     return s.notes.has(id) ? say(view(id)) : no(404, 'NOTE_NOT_FOUND');
   };
   s.note = (title) => { const [id, n] = [...s.notes].find(([, x]) => x.title === title) || []; return id && { id, ...n, labels: Object.fromEntries([...s.attrs.values()].filter((a) => a.noteId === id).map((a) => [a.name, a.value])), count: [...s.attrs.values()].filter((a) => a.noteId === id).length }; };
@@ -39,6 +40,14 @@ test('a note per game under Games, whose labels follow and whose text is left al
   db.prepare("UPDATE games SET status = 'beaten', beaten_on = '2026-05-21', rating = NULL WHERE id = ?").run(a); await r.send('trilium');
   const n = s.note('My Hades'); assert.deepEqual([n.content, n.labels.status, n.labels.finished, n.labels.rating, n.labels.mood], ['mine', 'beaten', '2026-05-21', undefined, 'good']);
   assert.equal(view.value, 'grid'); assert.equal(s.writes, 3); assert.equal(s.notes.size, 3);
+});
+
+test('a new title follows, also for the game that gets a deleted one’s number', async () => {
+  const s = net(); const { db, add, r } = start(s); const a = add('Wrong'); const b = add('Gone', { status: 'backlog', minutes: 0 }); await r.send('trilium');
+  db.prepare("UPDATE games SET title = 'Right' WHERE id = ?").run(a); await r.send('trilium'); assert.ok(s.note('Right')); assert.equal(s.notes.size, 3);
+  s.notes.get(s.note('Right').id).title = 'Mine'; db.prepare("UPDATE games SET title = 'Other' WHERE id = ?").run(a); await r.send('trilium'); assert.ok(s.note('Mine'));
+  db.exec(`DELETE FROM entries WHERE game_id = ${b}; DELETE FROM games WHERE id = ${b}`); assert.equal(add('New', { status: 'backlog', minutes: 0 }), b); db.exec(`UPDATE games SET created_at = 2 WHERE id = ${b}`);
+  await r.send('trilium'); assert.ok(s.note('New')); assert.ok(s.note('Gone'));
 });
 
 test('a title is written as text, and what is wrong is said plainly', async () => {
