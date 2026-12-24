@@ -58,6 +58,12 @@ test('whatever it answers, the days end up ticked', async () => {
   });
 });
 
+test('a day never sent may come without a "was", and is still yours when ticked already', async () => {
+  const s = net(); s.days.add(day(2));
+  const sent = await beaverhabits.send([{ key: day(2), sig: 'done', was: undefined }, { key: day(1), sig: 'undone', was: undefined }], { config: beaverhabits.check(config), fetch: s.fetch });
+  assert.deepEqual([sent, s.posts], [[{ key: day(2), sig: 'yours' }, day(1)], 0]);
+});
+
 test('what is wrong is said plainly', async () => {
   const s = net(); const { r } = start(s); const says = async (re, c = config) => assert.rejects(r.test('beaverhabits', { ...c }), re);
   assert.match((await r.test('beaverhabits', config)).message, /“Play a game” is ticked/);
