@@ -55,7 +55,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - The PSN account id is read from the token for presence lookups.
 
 **Presence:**
-- `userProfile/v1/internal/users/{id}/basicPresences` is checked every 3 minutes.
+- `userProfile/v1/internal/users/{id}/basicPresences` is checked every minute (Sony allows roughly 300 requests per 15 minutes; this uses 15).
 - When a session ends, a sync runs **15 minutes** later, because Sony's `playDuration` lags.
 
 **Advantages:**
