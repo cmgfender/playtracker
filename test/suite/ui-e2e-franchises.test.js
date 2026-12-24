@@ -342,7 +342,6 @@ describe('Vestigo web UI: legends and series', UI, () => {
       await page.goBack();
       await page.waitForURL(/\/legend\/series\/halo/);
       await page.waitForFunction((was) => Math.abs(window.scrollY - was) < 5, deep);
-      assert.equal(await page.evaluate(() => window.history.state?.viewY), undefined, 'used once');
       clean(h);
     } finally { await h.close(); }
   });

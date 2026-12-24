@@ -1,4 +1,4 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
+import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, untilTouched } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
 import { checkFirstImport, prose } from './pages/shared.js';
@@ -56,7 +56,7 @@ export async function insights(view, stale) {
   const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
   // Back: every section as tall as it was, so the place you left is there before they are drawn
-  const was = (history.state?.y ?? history.state?.viewY) > 0 && Array.isArray(history.state.list?.tall) ? history.state.list : null;
+  const was = history.state?.y > 0 && Array.isArray(history.state.list?.tall) ? history.state.list : null;
   const tall = SECS.map(([, , , ph], i) => (was?.wide === innerWidth && was.tall.length === SECS.length && Number(was.tall[i])) || ph);
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
@@ -453,8 +453,7 @@ export async function insights(view, stale) {
   async function jump(id) {
     const sec = $(`#ins-${id}`);
     const my = jumping = ++jumps;
-    const taken = new AbortController(); // the page is scrolled by hand meanwhile
-    for (const how of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(how, () => taken.abort(), { signal: taken.signal, passive: true });
+    const touched = untilTouched(); // the page is scrolled by hand meanwhile
     const drawn = load(id);
     sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: no-preference)').matches ? 'smooth' : 'auto', block: 'start' });
     sec.querySelector('h2').tabIndex = -1;
@@ -463,8 +462,8 @@ export async function insights(view, stale) {
     if (jumping === my) jumping = 0;
     if (!jumping) for (const s of secs) if (near(s)) load(s.dataset.sec);
     await drawn; // (the last sections: the page is long enough only now)
-    if (!taken.signal.aborted && my === jumps && !stale()) sec.scrollIntoView({ behavior: 'instant', block: 'start' });
-    taken.abort();
+    if (!touched.signal.aborted && my === jumps && !stale()) sec.scrollIntoView({ behavior: 'instant', block: 'start' });
+    touched.abort();
   }
   const io = new IntersectionObserver((es) => { if (!jumping) for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
   const watch = () => secs.forEach((s) => io.observe(s));

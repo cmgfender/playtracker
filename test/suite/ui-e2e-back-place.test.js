@@ -260,7 +260,7 @@ for (const app of [true, false]) {
   });
 }
 
-test('Back in a browser • a page that fills in late is still at its place, once', UI, async () => {
+test('Back in a browser • a page that fills in late is still at its place, each time', UI, async () => {
   const played = await startApp();
   seedDemo(played.app.db);
   const h = await openPage(browser, played.origin, { viewport: { width: 1000, height: 600 }, reducedMotion: 'reduce' });
@@ -282,6 +282,79 @@ test('Back in a browser • a page that fills in late is still at its place, onc
     await waitView(page);
     await page.waitForTimeout(200);
     near(await page.evaluate(() => Math.round(scrollY)), y, 'the place');
-    assert.equal(await page.evaluate(() => history.state?.viewY), undefined, 'used once');
+    // again without following a link: the page noted its place by itself
+    await page.evaluate(() => history.forward());
+    await page.waitForFunction(() => location.pathname === '/you');
+    await waitView(page);
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => location.pathname === '/stats');
+    await waitView(page);
+    await page.waitForTimeout(200);
+    near(await page.evaluate(() => Math.round(scrollY)), y, 'Forward, and Back again');
+  } finally { await h.close(); await played.close(); }
+});
+
+for (const app of [true, false]) {
+  test(`A page loaded again is where it was • ${app ? 'in the app, as iOS does to free memory' : 'in a browser'}`, UI, async () => {
+    const h = await openPage(browser, lib.origin, { viewport: app ? { width: 390, height: 780 } : { width: 1200, height: 800 }, reducedMotion: 'reduce' });
+    const { page } = h;
+    try {
+      if (app) await page.addInitScript(() => { window.vestigoApp = { mode: 'server', nav() {}, haptic() {}, openSettings() {} }; });
+      await page.goto(`${lib.origin}/library?sort=title`);
+      await waitView(page);
+      for (let n = 1; n < 4; n++) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForFunction((want) => document.querySelectorAll('#lib-items [data-game]').length >= want, (n + 1) * 120);
+      }
+      await page.locator('#lib-items [data-game]', { hasText: 'Garden 1300' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await page.waitForTimeout(400); // (it stands still)
+      const was = await at(page, 'Garden 1300');
+      const trail = await page.evaluate(() => history.state?.n);
+      await page.reload();
+      await waitView(page);
+      await page.waitForTimeout(300);
+      near(await at(page, 'Garden 1300'), was, 'after the reload');
+      assert.equal(await page.evaluate(() => history.state?.n), trail, 'as many pages behind it');
+      // a new visit begins at the top
+      await page.evaluate(async () => { (await import('/app.js')).navigate('/library?sort=title&q=Garden'); });
+      await page.waitForFunction(() => location.search.includes('q=Garden'));
+      await waitView(page);
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+}
+
+test('A page whose foot is still on its way: down to the place as it comes, but not once you scroll', UI, async () => {
+  const played = await startApp();
+  seedDemo(played.app.db);
+  const h = await openPage(browser, played.origin, { viewport: { width: 1000, height: 600 }, reducedMotion: 'reduce' });
+  const { page } = h;
+  try {
+    await page.goto(`${played.origin}/stats`);
+    await waitView(page);
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(400);
+    const y = await page.evaluate(() => Math.round(scrollY));
+    const foot = async (touch) => {
+      await page.reload();
+      await page.evaluate(() => { const box = document.createElement('style'); box.id = 'short'; box.textContent = '#view > :last-child { max-height: 20px; overflow: hidden }'; document.head.append(box); });
+      await waitView(page);
+      await page.waitForTimeout(150);
+      const early = await page.evaluate(() => Math.round(scrollY));
+      if (touch) { await page.mouse.move(500, 300); await page.mouse.wheel(0, -200); await page.waitForTimeout(150); }
+      const mine = await page.evaluate(() => Math.round(scrollY));
+      await page.evaluate(() => document.querySelector('#short').remove());
+      await page.waitForTimeout(250);
+      return { early, mine, now: await page.evaluate(() => Math.round(scrollY)) };
+    };
+    const left = await foot(false);
+    assert.ok(left.early < y - 20, `the page was too short at first: ${left.early} of ${y}`);
+    near(left.now, y, 'the place');
+    await page.waitForTimeout(400);
+    const hand = await foot(true);
+    near(hand.now, hand.mine, 'where the hand put it');
   } finally { await h.close(); await played.close(); }
 });

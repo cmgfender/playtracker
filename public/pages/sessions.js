@@ -68,7 +68,7 @@ export async function sessions(view, stale) {
     return api(`/sessions?${p}`);
   };
   // Back to a list scrolled far down: as many sessions as it held, or your place isn't there to return to
-  const kept = (history.state?.y ?? history.state?.viewY) > 0 ? history.state.list?.rows || 0 : 0;
+  const kept = history.state?.y > 0 ? history.state.list?.rows || 0 : 0;
   const upTo = (n) => Math.min(1000, Math.max(PAGE, n)); // (the most the server gives at once)
   const firstPages = async () => {
     try {

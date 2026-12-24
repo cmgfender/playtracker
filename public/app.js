@@ -1051,7 +1051,7 @@ export function navigate(path, { replace = false, focus = true, root = false, ba
   // tab: which tab's pages these are, so the app's tabs each keep their own (see switchTab)
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
   const tab = root ? tabOf(path) : history.state?.tab;
-  if (!replace && !root) { keepPlace(); markPlace(); } // where this page was scrolled to, for Back
+  if (!replace && !root) keepPlace(); // where this page was scrolled to, for Back
   const next = { n, tab };
   if (!root && path.startsWith('/librarian/') && (replace ? history.state?.lrHome : current() === '/librarian')) next.lrHome = true;
   if (replace || root) history.replaceState(next, '', path); else history.pushState(next, '', path);
@@ -1070,14 +1070,14 @@ function tabOf(path) {
   if (p === '/more') return '/more';
   return NAV.find((n) => n.tab && (n.match ? n.match.test(p) : n.path === p))?.path || '/more';
 }
-/** Note this page, and how far down it is, as the current tab's page at its depth. */
+/** Note how far down this page is, for Back and a reload; in the iOS app also as its tab's page at this depth. */
 export function keepPlace() {
-  if (!window.vestigoApp) return;
   const y = Math.round(window.scrollY);
   // Returning to a long list needs it as long as it was before the old scroll offset can be restored.
   // Save how many rows it held (and how tall the Library's pages were), never what is in them.
   const list = state.longList?.now();
   history.replaceState({ ...history.state, y, list }, '');
+  if (!window.vestigoApp) return;
   const tab = history.state?.tab || tabOf(current());
   const n = history.state?.n || 0;
   const stack = (tabStacks[tab] ||= []);
@@ -1090,22 +1090,6 @@ export function keepPlace() {
   if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
   stack[n] = entry;
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
-}
-/**
- * The same in a browser, for the page a link leads away from. The browser puts Back's scroll in place
- * before a page's content is there, so a long one ended up somewhere else. Used once: Back and Forward
- * without a link in between are the browser's own.
- */
-function markPlace() {
-  if (window.vestigoApp) return;
-  history.replaceState({ ...history.state, viewY: Math.round(window.scrollY), list: state.longList?.now() }, '');
-}
-/** Where markPlace left this page, forgotten as it is read. */
-function markedPlace() {
-  const { viewY, list, ...rest } = history.state || {};
-  if (window.vestigoApp || viewY === undefined) return null;
-  history.replaceState(rest, '');
-  return viewY ? { y: viewY, list } : null;
 }
 /**
  * A tap on a tab in the iOS app. Another tab: back where you left it (its page and scroll). The tab
@@ -1129,21 +1113,18 @@ async function switchTab(href) {
     if (n === 0) history.replaceState(page, '', p);
     else history.pushState(page, '', p);
   });
-  await returnToPage(stack[stack.length - 1].y);
+  await returnToPage();
 }
 
-async function returnToPage(y) {
-  const list = history.state?.list; // (the page notes its own place once it is drawn)
+async function returnToPage() {
+  const { y, list } = history.state || {}; // (read first: the page notes its own place once it is drawn)
   const pending = route({ focus:true });
   const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
   if (revision !== routed || state.needLogin) return;
-  const marked = markedPlace();
-  if (marked) scrollBack(marked.y, marked.list);
-  else if (window.vestigoApp && y != null) {
-    scrollBack(y, list);
-    keepPlace();
-  }
+  if (y == null) return;
+  scrollBack(y, list);
+  keepPlace();
 }
 
 function current() {
@@ -1469,6 +1450,12 @@ async function startMove() {
   return move;
 }
 let lastMove = null;
+/** Aborted at the first scroll, tap or key: from then on nothing moves the page but the person. */
+export function untilTouched() {
+  const touched = new AbortController();
+  for (const how of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(how, () => touched.abort(), { signal: touched.signal, passive: true });
+  return touched;
+}
 /**
  * To a place the page was left at. Rows off screen only guess their height, so all are measured first,
  * or it lands rows away; `list` says which row of a long list was at the top, wherever that is by now.
@@ -1482,6 +1469,15 @@ function scrollBack(y, list) {
   window.scrollTo({ top: y });
   const row = y && list?.at !== undefined && state.longList?.row?.(list.at);
   if (row) window.scrollBy(0, row.getBoundingClientRect().top - list.top);
+  if (row || y - window.scrollY < 2) return;
+  // the foot of the page is still on its way (Activity's year): down to the place as it comes
+  const page = routed; const touched = untilTouched();
+  const grows = new ResizeObserver(() => {
+    if (page === routed && !touched.signal.aborted) window.scrollTo({ top: y });
+    if (page !== routed || touched.signal.aborted || y - window.scrollY < 2) grows.disconnect();
+  });
+  grows.observe(view);
+  setTimeout(() => { grows.disconnect(); touched.abort(); }, 3000);
 }
 /** Put the new page in place, at the scroll it opens at when it slides in. */
 function swapPage(view, move) {
@@ -1503,6 +1499,7 @@ function coversReady(view) {
 
 let renderSeq = 0;
 let routed = 0; // pages asked for, counted at once
+let arrived = 0; // the one that is there: while the next is on its way, the scroll is nobody's place
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
   routed++;
@@ -1583,6 +1580,7 @@ export async function route({ focus = false } = {}) {
     view.removeAttribute('aria-busy');
     afterRender(view);
     appChrome(name);
+    arrived = routed;
     keepPlace();
     if (focus) focusPage(view);
     return;
@@ -1769,7 +1767,7 @@ function focusKey(el) {
 export function rerender() {
   const y = window.scrollY;
   const list = state.longList?.now();
-  if (list) { keepPlace(); markPlace(); } // (as many of its rows are drawn again as there were)
+  if (list) keepPlace(); // (as many of its rows are drawn again as there were)
   const key = focusKey(document.activeElement);
   // Keep a Tidy up search through a save or reversal on this same page.
   // A different page or login must never receive the previous title.
@@ -1785,7 +1783,6 @@ export function rerender() {
         field.dispatchEvent(new Event('input', {bubbles:true}));
       }
     }
-    markedPlace();
     scrollBack(y, list);
     if (!key || document.activeElement?.closest('.overlay')) return;
     const view = $('#view');
@@ -2278,9 +2275,18 @@ window.addEventListener('popstate', async () => {
   const tapped = backTapped; backTapped = false;
   if (state.onPop?.()) return;
   if (tapped) sliding('pop', history.state?.y || 0); else slide = null;
-  await returnToPage(history.state?.y);
+  await returnToPage();
 });
-if (window.vestigoApp && 'scrollRestoration' in history) history.scrollRestoration = 'manual';
+// A browser puts Back's scroll in place before a page's content is there, and a long one ended up somewhere
+// else. So every page notes where it stands once it stands still, and is put back there when it is drawn.
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+let standing;
+const notePlace = () => {
+  if (arrived !== routed || state.needLogin || $('.overlay:not(.closing)')) return;
+  try { keepPlace(); } catch { /* Safari takes 100 notes in ten seconds: the next one will do */ }
+};
+window.addEventListener('scroll', () => { clearTimeout(standing); standing = setTimeout(notePlace, 250); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) notePlace(); }); // (iOS may close the page to free memory)
 // iOS draws the bars itself, from what the page's own say (nativebars.js)
 if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
@@ -2733,8 +2739,10 @@ async function boot({ focus = false, afterLogin = false } = {}) {
   // before the first import there is nothing to tidy: the sidebar and More leave that group out
   // (Today keeps this up to date after a sync; here it is right on whatever page opens first)
   api('/games?limit=1&hidden=all').then((r) => document.documentElement.classList.toggle('no-data', !r.total)).catch(() => {});
+  const { y, list } = history.state || {};
   await route({ focus });
   if (generation !== sessionGeneration || state.needLogin) return;
+  if (y) { scrollBack(y, list); keepPlace(); } // loaded again: where it was
   watchSync({ refresh: true });
   refreshDupeBadge();
   refreshYear();
