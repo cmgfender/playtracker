@@ -5,6 +5,7 @@ import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
+import { recordSeen } from '../../services/passed.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam, namedParam, HIDDEN_Q } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
@@ -103,7 +104,7 @@ export function register(r, app, ctx) {
 
   // ---------- what should I play? ----------
   const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long and alike), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike and passed), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
@@ -134,7 +135,7 @@ export function register(r, app, ctx) {
       + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new, tried and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
       + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed, marked never or not for you (POST /suggest/feedback). '
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
-      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). What is installed is unknown.',
+      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). Under 40 ratings, a game new to you gains up to 8 for being much like one you rated 4 of 5 or more or made a favorite (up to 6 for one you played for 20 hours without rating it; reason id like_liked) and moves by up to 5 with its IGDB score (reason id igdb_score). A game that was the first pick on 4 days or more and never taken up loses 3 to 12 (reason id passed; POST /suggest/seen), except one being played. What is installed is unknown.',
   });
   r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
     summary: 'The wish list, the games you would likely rate highest first',
@@ -155,6 +156,11 @@ export function register(r, app, ctx) {
       + '| wanted (you took the pick up: leaves nothing out, GET says what came of it; set the status to backlog yourself) | reset, days? (snooze: 1..365, default 7) }. '
       + 'One line a game: a new action replaces the last. Played it already, dropped it, want to return to it: that is the game\'s status and rating (PATCH /games/{id}).',
     returns: '{ ok, game_id, action, until | null }',
+  });
+  r.post('/api/v1/suggest/seen', (c) => recordSeen(db, settings, c.body), {
+    summary: 'Say that the first pick was on screen, or got a closer look: one shown on 4 days and never taken up moves down for up to six weeks',
+    body: '{ game_id, what: seen (counts once a day) | opened (its count starts over) }',
+    returns: '{ ok }',
   });
 
   // ---------- duplicates ----------
