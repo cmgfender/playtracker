@@ -108,6 +108,27 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
     }
   });
 
+  test('a long game name is clear of the Sections menu and never widens the page', async () => {
+    const { id, title } = S.app.db.prepare("SELECT id, title FROM games WHERE title = 'Stardew Valley'").get();
+    const name = S.app.db.prepare('UPDATE games SET title = ? WHERE id = ?');
+    name.run(`${title}: The Extraordinarily Long Donaudampfschifffahrtsgesellschaft Edition`, id);
+    try {
+      for (const path of [`/librarian/checkup/game/${id}`, '/legends', '/']) {
+        const { page, close } = await phone(path, 320);
+        try {
+          const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+          assert.ok(wide <= 320, `${path}: ${wide}`);
+          const over = await page.evaluate(() => {
+            const b = document.querySelector('.lr-nav summary')?.getBoundingClientRect(); if (!b) return false;
+            const r = document.createRange(); r.selectNodeContents(document.querySelector('#view h1'));
+            return [...r.getClientRects()].some((x) => x.right > b.left && x.bottom > b.top && x.top < b.bottom);
+          });
+          assert.equal(over, false, path);
+        } finally { await close(); }
+      }
+    } finally { name.run(title, id); }
+  });
+
   test('a search field keeps room for its words, and a hint too long for it ends in an ellipsis', async () => {
     const { page, close } = await phone('/legends/series', 601);
     try {
