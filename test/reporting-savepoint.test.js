@@ -85,6 +85,12 @@ test('what is wrong is said plainly', async () => {
   r.fetch = async () => new Response('no', { status: 404 }); await assert.rejects(r.test('savepoint', CONFIG), /not found at that address/);
 });
 
+test('a title longer than it keeps is still found there', async () => {
+  const s = net(); const { db, add, r } = start(s); const a = add('Long '.repeat(100).trim()); await r.send('savepoint');
+  for (const item of s.games.values()) assert.ok(item.title.length <= 300);
+  db.prepare("UPDATE games SET rating = 8 WHERE id = ?").run(a); db.prepare('DELETE FROM reports_sent').run(); await r.send('savepoint'); assert.equal(s.games.size, 1);
+});
+
 test('whatever it answers, every game is there once with its hours once', async () => {
   await damaged(async (spoil, what) => {
     const s = net(); const { db, add, r, play } = start(s); const a = add('A', { minutes: 120 }); play(a, '2024-03-05', 60); add('B');
