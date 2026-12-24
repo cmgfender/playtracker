@@ -15,7 +15,9 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     const path = url.replace('/api/v1', '');
     calls.push(path);
     const reply = await send(path, opts);
-    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: reply.headers });
+    // the server's own answers are JSON; `text` stands for a page that something else sent
+    const type = reply.text === undefined ? 'application/json' : 'text/html';
+    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: { 'Content-Type': type, ...reply.headers } });
   };
   const store = {
     getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k),
@@ -55,6 +57,22 @@ test('startup without an auth answer does not assume sign-in or start library re
     assert.ok(c.calls.every(p => p === '/auth/status'));
     assert.match(c.main.innerHTML, /Try again/);
   }
+});
+
+test('a proxy answering for a stopped server counts as a lost connection, and the server\'s own errors do not', async () => {
+  let reply = ok;
+  const c = client({ send: path => reply(path) });
+  await c.boot();
+  await c.api('/games/1');
+  await tick();
+  reply = () => ({ status: 502, text: '<h1>502 Bad Gateway</h1>' });
+  assert.deepEqual(await c.api('/games/1'), { ok: true }, 'the saved copy');
+  await assert.rejects(c.api('/games/2'), e => e.offline === true && !/HTTP|502/.test(e.message));
+  await assert.rejects(c.api('/games/1', { method: 'PATCH', body: { rating: 5 } }), e => e.offline === true && /reach your server/.test(e.message));
+  reply = () => ({ status: 504, text: '<h1>504 Gateway Time-out</h1>' });
+  await assert.rejects(c.api('/sync', { method: 'POST' }), /took too long to answer. The change may still go through/);
+  reply = () => ({ status: 502, body: { error: 'IGDB is unavailable' } });
+  await assert.rejects(c.api('/games/1'), e => !e.offline && e.status === 502 && e.message === 'IGDB is unavailable');
 });
 
 test('a saved library still opens when the phone takes three seconds to open its store', async () => {

@@ -159,7 +159,10 @@ async function apiResponse(e, url) {
   const logout = url.pathname === '/api/v1/auth/logout' && req.method === 'POST';
   const keep = req.method === 'GET' && !restoring && cacheable(url);
   let res;
-  try { res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req); } catch (err) {
+  try {
+    res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req);
+    if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
+  } catch (err) {
     if (req.method !== 'GET') throw err;
     return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
   }
@@ -247,6 +250,8 @@ self.addEventListener('fetch', (e) => {
   const key = !url.pathname.includes('.') ? '/' : named ? url.pathname : e.request;
   e.respondWith((named ? fetch(e.request) : fetch(e.request, { cache: 'no-cache' })).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(key, copy)); }
+    // a proxy's own "502 Bad Gateway": the app as it was last seen, which says what is going on
+    else if (globalThis.vestigoServerAway(res)) return caches.match(key).then((hit) => hit || res);
     return res;
   }).catch(() => caches.match(key)));
 });
