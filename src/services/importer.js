@@ -200,10 +200,14 @@ function minutesOf(row, report, title) {
 }
 
 const TITLE_COLUMNS = ['title', 'name', 'game'];
+// how you have a game (the API's HAVE: routes/common.js)
+const HAVE_WAYS = new Set(['bought', 'subscription', 'borrowed', 'disc']);
+/** A price in a file (59.99, "59,99") in hundredths; null for anything that is not a plain amount. */
+const paidOf = (v) => { const s = String(v ?? '').trim().replace(',', '.'); return /^\d{1,6}(\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : null; };
 const READ_COLUMNS = new Set(['platform', 'account', 'source', 'playtime_minutes', 'minutes', 'playtime_min', 'time_played_minutes', 'playtime_hours', 'hours', 'hours_played',
   'playtime', 'time_played', 'playtime_seconds', 'seconds_played', 'first_played', 'first_played_at', 'last_played', 'last_played_at', 'played_on', 'played_before', 'date_added', 'added',
   'date_acquired', 'acquired', 'purchased', 'status', 'rating', 'notes', 'favorite', 'cover_url', 'started', 'started_on', 'beaten', 'beaten_on', 'completed', 'completed_on', 'dropped', 'dropped_on',
-  'play_count', 'launches', 'sessions', 'sessions_count', 'history', 'history_start', 'history_end', 'achievements', 'kind', 'hidden', 'excluded', 'copy']);
+  'play_count', 'launches', 'sessions', 'sessions_count', 'history', 'history_start', 'history_end', 'achievements', 'kind', 'hidden', 'excluded', 'copy', 'have', 'have_via', 'paid']);
 
 /**
  * A plain list, one game per line and no columns, as rows; null when the text is anything else (its
@@ -267,8 +271,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
   const st = {
     // imports assist: they fill what is empty and never overwrite what is already set
-    game: db.prepare('SELECT status, rating, notes, favorite FROM games WHERE id = ?'),
-    setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, updated_at = ? WHERE id = ?'),
+    game: db.prepare('SELECT status, rating, notes, favorite, have, have_via, paid FROM games WHERE id = ?'),
+    setGame: db.prepare('UPDATE games SET status = ?, rating = ?, notes = ?, favorite = ?, have = ?, have_via = ?, paid = ?, updated_at = ? WHERE id = ?'),
     // Older builds edited the manual window without rewriting the entry's
     // first/last columns. Compare the window the person actually saved.
     playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.meta, e.playtime_min, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
@@ -520,14 +524,19 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // notes are added to yours (once), never replace them
       notes: !notes ? g.notes : !g.notes ? notes : String(g.notes).includes(notes) ? g.notes : `${g.notes}\n\n${notes}`,
       favorite: Math.max(g.favorite || 0, flag(row.favorite) ? 1 : 0),
+      // how you have it: only for a game that does not say, and only one of the four ways
+      ...(g.have || !HAVE_WAYS.has(str(row.have).trim().toLowerCase()) ? { have: g.have, have_via: g.have_via }
+        : { have: str(row.have).trim().toLowerCase(), have_via: str(row.have_via).replace(/\s+/g, ' ').trim().slice(0, 60) || null }),
+      // what you paid: only for a game with no price, and only a plain amount
+      paid: g.paid ?? paidOf(row.paid),
     };
     // when you started, beat, completed or dropped it: only dates the game has none of
     // (started / beaten / completed / dropped are read too: a spreadsheet's own column names)
     const dated = fillDates(db, gameId, {
       started_on: row.started_on ?? row.started, beaten_on: row.beaten_on ?? row.beaten, completed_on: row.completed_on ?? row.completed, dropped_on: row.dropped_on ?? row.dropped,
     }, { now });
-    const changed = next.status !== g.status || next.rating !== g.rating || next.notes !== g.notes || next.favorite !== (g.favorite || 0);
-    if (changed) st.setGame.run(next.status, next.rating, next.notes, next.favorite, now, gameId);
+    const changed = next.status !== g.status || next.rating !== g.rating || next.notes !== g.notes || next.favorite !== (g.favorite || 0) || next.have !== g.have || next.paid !== g.paid;
+    if (changed) st.setGame.run(next.status, next.rating, next.notes, next.favorite, next.have, next.have_via, next.paid, now, gameId);
     if (changed || dated > 0) detailedGames.add(gameId);
     res.details_filled = detailedGames.size;
     return changed || dated > 0;
@@ -1160,7 +1169,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'have', 'have_via', 'paid'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -1187,7 +1196,7 @@ export function* exportChunks(db, format = 'json') {
   const rowQuery = `SELECT g.id source_game,
       EXISTS (SELECT 1 FROM games other WHERE other.norm_title = g.norm_title AND other.id != g.id) siblings,
       e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name, a.platform account_platform, a.state account_state,
-      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on
+      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on, g.have, g.have_via, g.paid
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
     ORDER BY (+g.title) COLLATE NOCASE, e.id`;
@@ -1219,6 +1228,8 @@ export function* exportChunks(db, format = 'json') {
   };
   // when you started, beat, completed or dropped it (only those it has)
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
+  // how you have it, and from what (only when you said)
+  const haveOf = (r) => ({ ...(r.have ? { have: r.have, ...(r.have_via ? { have_via: r.have_via } : {}) } : {}), ...(r.paid != null ? { paid: r.paid / 100 } : {}) });
   // which copy of which account this is (importRows: linkedById)
   const keys = new Map();
   const sourceOf = (r) => {
@@ -1253,7 +1264,7 @@ export function* exportChunks(db, format = 'json') {
       const rec = { ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name, playtime_minutes: r.playtime_min, playtime_hours: (r.playtime_min / 60).toFixed(1),
         last_played: iso(r.last_played_at), status: r.status, rating: r.rating, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
         excluded: !!r.excluded, sessions: count.get(r.id).n, cover_url: r.cover_url, notes: r.notes,
-        started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on };
+        started_on: r.started_on, beaten_on: r.beaten_on, completed_on: r.completed_on, dropped_on: r.dropped_on, ...haveOf(r) };
       const hx = historyOf(r);
       Object.assign(rec, { separate_play: hx.separate_play, vestigo_source_minutes: hx.vestigo_source_minutes, first_played: hx.first_played, date_added: hx.date_added, history_mode: hx.history?.mode, history_start: hx.history?.start, history_end: hx.history?.end, tracked_from: hx.tracked_from, played_before: hx.played_before });
       if (copy > 1) rec.copy = copy;
@@ -1280,7 +1291,7 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...historyOf(r), ...playthroughOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...haveOf(r), ...historyOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({
         started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end),
         minutes: s.minutes, source: s.source, note: s.note, ...sessionOrigin(revisions,s),
