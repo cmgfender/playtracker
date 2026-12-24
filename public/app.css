@@ -4492,3 +4492,82 @@ html.big-type .whole { white-space: normal; }
   html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) { flex-wrap: nowrap; }
   html:not(.big-type) .ag-hist .seg:not(:has(button:nth-child(4))) button { flex: 1 1 auto; padding-inline: 6px; }
 }
+
+/* ---------- the iPhone app: what still looked like a web page ---------- */
+/* what folds open has iOS's chevron after its words, turning down; never a browser's triangle */
+html.in-app details > summary { list-style: none; }
+html.in-app details > summary::-webkit-details-marker { display: none; }
+html.in-app .main details:not(.plat-reports, .dup-fine, .log-row) > summary:not(:has(svg))::after,
+html.in-app .modal details:not(.log-row) > summary:not(:has(svg))::after {
+  content: ""; display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 5px 0 9px; vertical-align: .12em;
+  border: solid currentColor; border-width: 1.8px 1.8px 0 0; opacity: .75; transform: rotate(45deg); transition: transform .2s ease;
+}
+html.in-app .main details[open]:not(.plat-reports, .dup-fine, .log-row) > summary:not(:has(svg))::after,
+html.in-app .modal details[open]:not(.log-row) > summary:not(:has(svg))::after { transform: rotate(135deg); }
+html.in-app :is(.plat-own, .say-fields) > summary::before { content: none; }
+@media (prefers-reduced-motion: reduce) { html.in-app details > summary::after { transition: none !important; } }
+/* a list of them is a list of rows: the chevron at the end */
+html.in-app #import > details > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 48px; font-size: 1.0625rem; font-weight: 400; }
+html.in-app #import > details > summary::after { grid-area: 1 / 2 / span 2; margin-right: 4px; }
+html.in-app #import > details > summary > .muted { grid-area: 2 / 1; font-size: .8125rem; line-height: 1.35; }
+html.in-app .imp-dot { display: none; }
+/* any tick is round, as in Mail or Photos */
+html.in-app :is(.main, .modal) input[type="checkbox"]:not(.check, .switch input) {
+  -webkit-appearance: none; appearance: none; flex: none; display: inline-grid; place-content: center; width: 22px; height: 22px; margin: 0;
+  border: 1.5px solid var(--line-strong); border-radius: 50%; background: transparent; vertical-align: middle;
+}
+html.in-app :is(.main, .modal) input[type="checkbox"]:not(.check, .switch input):checked { border-color: var(--accent); background: var(--accent); }
+html.in-app :is(.main, .modal) input[type="checkbox"]:not(.check, .switch input):checked::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+/* Check hours: its four lists are a segmented control, not underlined tabs */
+html.in-app:not(.big-type) .lr-nav ~ .lr-grid .lr-states { display: flex; flex-wrap: nowrap; gap: 0; padding: 2px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--text) 9%, transparent); }
+html.in-app:not(.big-type) .lr-nav ~ .lr-grid .lr-states button { flex: 1 1 auto; min-width: 0; min-height: 40px; padding: 0 4px; border: 0; border-radius: 99px; text-align: center; color: var(--text); font-size: .8125rem; font-weight: 500; white-space: nowrap; }
+html.in-app:not(.big-type) .lr-nav ~ .lr-grid .lr-states button[aria-pressed="true"] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
+:root.in-app:not([data-theme="light"], .big-type) .lr-nav ~ .lr-grid .lr-states button[aria-pressed="true"] { background: #636366; color: #fff; }
+/* groups are filled, not outlined */
+@media not (prefers-contrast: more) {
+  html.in-app :is(.lr-destination, .lr-hero, .mem-game, .mem-line, .lr-lookup label, .tidy-search, .lr-aside > summary, .lg-sug, .tc-new, .sg-alt, .sg-fb-opt, .sg-act .btn.ghost, .ag-hist, .fx-preview, .steam-estimate, .steam-day, .wd-row, .imp-upload, .yt-acct > summary) { border-color: transparent; background-origin: border-box; }
+}
+html.in-app .sg-act .btn.ghost { background: var(--panel2); }
+html.in-app .modal :is(.ag-hist, .fx-preview, .steam-estimate, .steam-day, .wd-row) { background: color-mix(in srgb, var(--panel2) 55%, transparent); }
+html.in-app .modal .ag-hist legend { float: left; width: 100%; padding: 0; }
+html.in-app .modal .ag-hist legend + * { clear: both; }
+/* a list to pick from: one group with hairlines, not a box for each */
+html.in-app :is(.plat-pick, .plat-own > div) { gap: 0; }
+html.in-app .plat-pick button { position: relative; padding: 12px 0; border: 0; border-radius: 0; background: none; }
+html.in-app .plat-pick button + button::before { content: ""; position: absolute; top: 0; left: 50px; right: 0; height: .5px; background: var(--line); }
+html.in-app .plat-pick button:active { background: var(--panel2); }
+html.in-app .plat-pick .plat-chev { color: var(--dim); }
+html.in-app .layout-list { gap: 0; }
+html.in-app .layout-row { position: relative; padding: 10px 0; border: 0; border-radius: 0; background: none; }
+html.in-app .layout-row + .layout-row::before { content: ""; position: absolute; top: 0; left: 61px; right: 0; height: .5px; background: var(--line); }
+html.in-app .layout-row .grow { font-size: 1.0625rem; font-weight: 400; }
+html.in-app .layout-row .d { font-size: .8125rem; }
+/* More: the rows Settings has */
+html.in-app .more-row .mi { width: 30px; height: 30px; border-radius: 8px; background: var(--c); color: #fff; }
+html.in-app .more-row .mi svg { width: 17px; height: 17px; }
+html.in-app .more-feature .mi { width: 30px; height: 30px; border-radius: 8px; }
+html.in-app .more-feature .mi svg { width: 17px; height: 17px; }
+html.in-app .more-row { position: relative; padding: 11px 16px; border-top-color: transparent; }
+html.in-app .more-row + .more-row::before { content: ""; position: absolute; top: -1px; left: 58px; right: 0; height: .5px; background: var(--line); }
+html.in-app .more-feature { padding: 11px 16px; }
+html.in-app :is(.more-row, .more-feature) .ttl { font-size: 1.0625rem; font-weight: 400; }
+/* settings: the name on the left, what is chosen on the right */
+html.in-app .setting .t { font-size: 1.0625rem; font-weight: 400; }
+html.in-app .setting .t + .d { margin-top: 2px; }
+@media (max-width: 600px) {
+  html.in-app:not(.big-type) .setting:has(> .input) { flex-wrap: nowrap; }
+  html.in-app:not(.big-type) .setting:has(> .input) > :first-child { flex: 1 1 0; min-width: 5.6rem; }
+  html.in-app:not(.big-type) .setting > select.input { flex: 0 1 auto; max-width: none; margin-right: -8px; padding-left: 0; background-color: transparent; color: var(--muted); text-align: right; text-align-last: right; text-overflow: ellipsis; }
+  html.in-app:not(.big-type) .setting > .seg { display: flex; flex: 1 1 100%; }
+  html.in-app:not(.big-type) .setting > .seg button { flex: 1 1 auto; }
+  /* what a page's own buttons do stands beside its name, as in an iOS title bar */
+  html.in-app:not(.big-type) .page-h:has(> .h-acts) { position: relative; }
+  html.in-app:not(.big-type) .page-h > .h-acts { position: absolute; top: -3px; right: -8px; flex-wrap: nowrap; gap: 0; margin: 0; }
+  html.in-app:not(.big-type) .h-acts > .btn { padding: 0 8px; gap: 4px; background: none; font-size: 1rem; }
+  html.in-app:not(.big-type) .h-acts > #lib-select svg, html.in-app:not(.big-type) .h-acts > #s-select svg { display: none; }
+  html.in-app:not(.big-type) .lr-nav:not(:has(~ .tidy-gh)) { right: 8px; margin-top: -2px; }
+  html.in-app:not(.big-type) .lr-nav summary { gap: 5px; color: var(--accent-ink); font-size: 1rem; }
+  html.in-app:not(.big-type) .lr-nav ~ .page-h h1 { padding-right: 7rem; }
+  /* a section's tabs line up with the page */
+  html.in-app .subnav .chips { margin-inline: 0; }
+}

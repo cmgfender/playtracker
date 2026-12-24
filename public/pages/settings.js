@@ -573,7 +573,7 @@ Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
             <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. For <code>status</code>, use backlog, playing, paused, beaten, completed, dropped or wishlist. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
+          <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted"><span class="imp-dot">· </span>RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
             <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
@@ -585,7 +585,7 @@ Celeste,PC,1:30</pre>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from another tracker <span class="muted">· GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
+          <details class="imp-guide"><summary>Moving from another tracker <span class="muted"><span class="imp-dot">· </span>GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
             <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
             <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>

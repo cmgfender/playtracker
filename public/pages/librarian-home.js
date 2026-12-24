@@ -1,8 +1,9 @@
-import { applyBadges, api, icon, fmtMin, fmtDate, state, plural, esc, gameIdentity } from '../app.js';
+import { applyBadges, api, navigate, icon, fmtMin, fmtDate, state, plural, esc, gameIdentity } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { reviewArt, tools } from './librarian.js';
 import { BRAND } from '../brand.js';
+import { nativeMenu } from '../nativemenu.js';
 
 export const sections = [
   ['review','Check hours','book','library review scan correct fix wrong game hours playtime time total missing details editions restore points explain'],
@@ -13,6 +14,8 @@ export const sections = [
   ['fixes','Recent fixes','undo','undo redo recent changes journal mistake revert last fix'],
 ];
 
+const SYMBOLS = { review: 'book', duplicates: 'square.on.square', dates: 'calendar', remember: 'gamecontroller', checkup: 'checkmark.circle', fixes: 'arrow.uturn.backward' };
+
 // The same routes power the landing page, command palette and section switcher.
 export function sectionNav(view, current) {
   const links = sections.map(([slug,title,ic]) => `<a data-link href="/librarian/${slug}"${slug === current ? ' aria-current="page"' : ''}>${icon(ic)}${title}</a>`).join('');
@@ -20,6 +23,18 @@ export function sectionNav(view, current) {
     <a data-link href="/librarian">${icon('book')}Tidy up</a>
     <details><summary>Sections ${icon('chevR')}</summary><div>${links}</div></details></nav>`);
   const menu = view.querySelector('.lr-nav details');
+  const summary = menu.querySelector('summary');
+  let asked = false; // iOS couldn't show its menu: this press opens the page's own
+  summary.addEventListener('click', async e => {
+    if (typeof window.vestigoApp?.menu !== 'function' || asked || menu.open) return;
+    e.preventDefault();
+    const items = sections.map(([id,title]) => ({ id, title, symbol: SYMBOLS[id], on: id === current }));
+    const shown = await nativeMenu(summary, items, id => { if (id !== current) navigate('/librarian/' + id); });
+    if (shown || !summary.isConnected) return;
+    asked = true;
+    summary.click();
+    asked = false;
+  });
   menu.addEventListener('keydown', e => {
     if (e.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); }
   });

@@ -62,7 +62,7 @@ export function showHours(life, { title, copies } = {}) {
     } });
 }
 
-export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
+export const arrow = () => icon(window.vestigoApp ? 'chevR' : 'arrowR', 'ic-inline'); // trailing "go there" arrow on links (iOS's own is a chevron)
 
 export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 // time-of-day axis: 12a / 6a / 12p / 6p, or 00 / 06 / 12 / 18 where the clock is 24-hour

@@ -93,7 +93,7 @@ export async function sessions(view, stale) {
   const chip = (attr, value, label, on, title = '') => `<button class="chip${on ? ' on' : ''}" ${attr}="${value}"${title ? ` title="${title}"` : ''}>${label}</button>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Sessions</h1><p id="s-count" aria-live="polite">&nbsp;</p></div>
-      <div class="row"><button class="btn${nothing ? ' hide' : ''}" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
+      <div class="row h-acts"><button class="btn${nothing ? ' hide' : ''}" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
     <div class="toolbar${nothing ? ' hide' : ''}">
       <div class="row wrap s-row1">
         <div class="search grow">${icon('search')}<input class="input" id="s-q" type="search" placeholder="Filter by game" aria-label="Filter sessions by game" value="${esc(f.q)}"></div>

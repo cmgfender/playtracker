@@ -5,7 +5,7 @@
 // the games they are versions of, what to play next, the order you played them in, and - where the
 // story is told out of order - the story order.
 import { esc, fmtMin, fmtDate, platDot, icon, api, plural, coverHue, monogram, imgSrc, modal } from '../app.js';
-import { emptyState, mainGamesWords } from './shared.js';
+import { arrow, emptyState, mainGamesWords } from './shared.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
 const KIND = { spinoff: 'Spin-off', remake: 'Remake', remaster: 'Remaster', rerelease: 'Re-release', collection: 'Collection', hub: 'App', other: 'Also in the series' };
@@ -369,7 +369,7 @@ export function franchiseCard(fr) {
   const parts = fr.parts?.length > 1 ? `<div class="fr-parts"><span class="tiny muted">Holds ${fr.parts.length} releases</span>${fr.parts.map((p) => `<div class="fr-part"><span>${esc(p.title)}${yr(p)}</span>
       <span class="tiny muted">${esc(KIND[p.kind] || (p.kind === 'main' ? 'Original' : 'Version'))} · ${p.minutes ? fmtMin(p.minutes) : ['finished', 'playing', 'played'].includes(p.state) ? 'no hours on record' : 'not played'}${p.state === 'finished' ? ' · finished' : p.state === 'playing' ? ' · playing' : ''}</span></div>`).join('')}</div>` : '';
   const era = fr.era && fr.eras > 1 ? `${esc(fr.era.name)}${/\bera$/i.test(fr.era.name) ? '' : ' era'} (${years(fr.era.from, fr.era.to)})` : '';
-  return `<div class="card" id="g-franchise"><div class="card-h"><h2>${esc(fr.name)}</h2><a class="small" href="/legend/series/${encodeURIComponent(fr.id)}" data-link>Whole series${icon('arrowR', 'ic-inline')}</a></div>
+  return `<div class="card" id="g-franchise"><div class="card-h"><h2>${esc(fr.name)}</h2><a class="small" href="/legend/series/${encodeURIComponent(fr.id)}" data-link>Whole series${arrow()}</a></div>
     <p class="small" style="margin-top:-4px">${kind}${fr.year ? `, released ${fr.year}` : ''}${era ? ` · ${era}` : ''}${fr.play ? ` · ${PLAY[fr.play]}` : ''}</p>
     ${fr.lines?.length ? `<p class="small muted fr-in-line" style="margin-top:-6px">${fr.lines.slice(0, 2).map((l) => `<a class="link" href="/legend/series/${encodeURIComponent(fr.id)}?line=${encodeURIComponent(l.index)}" data-link>${esc(l.name)}</a>: the ${ordinal(l.position)} of ${l.of}, ${l.played} played`).join(' · ')}</p>` : ''}
     ${m ? `<p class="small muted" style="margin-top:-6px">You have played ${m.played} of its ${plural(m.total, 'main game')}${m.in_played ? `, and ${m.in_played} more ${m.played_in?.length === 1 && m.played_in[0] === fr.title ? 'are in this collection' : 'are in a collection you played'}, which does not say which of them you played` : ''}.</p>` : ''}

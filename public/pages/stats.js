@@ -68,7 +68,7 @@ function streakReview(streak, platform) {
     <p>Your best streak uses all tracked days${platform ? ' on '+esc(plat(platform).label) : ''}, even outside the chart range. When a service sends only a total, estimated dates can affect the count.</p>
     <a class="btn" data-link href="/sessions?${esc(params.toString())}">
       <span>Review your longest streak<br><span class="small muted">${date(from)}${to === from ? '' : ' – '+date(to)}</span></span>
-      ${icon('arrowR')}
+      ${icon(window.vestigoApp ? 'chevR' : 'arrowR')}
     </a></details>`;
 }
 

@@ -3,7 +3,7 @@
 // an era of your own - from where it began to where it stands, and says where it stands among its kind.
 import { esc, fmtMin, fmtDate, plat, platDot, icon, api, plural, setTitle, cover, coverHue, monogram, navigate, modal, toast, fail, fieldProblem, confirmBox, imgSrc, stillWanted } from '../app.js';
 import { barChart, mountCharts, BASIS_FILL } from '../charts.js';
-import { emptyState, prose, mainGamesWords } from './shared.js';
+import { arrow, emptyState, prose, mainGamesWords } from './shared.js';
 import { lookVars } from './franchises.js';
 import { seriesPage } from './series.js';
 
@@ -63,11 +63,11 @@ export async function legendsPage(view, stale) {
   view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div></div>
     ${c.games ? `<a class="card lg-career" href="/legend/career/all" data-link><div class="eyebrow">Your career</div>
       <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.played ?? c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
-      <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story&nbsp;${icon('arrowR', 'ic-inline')}</div></a>`
+      <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story&nbsp;${arrow()}</div></a>`
     : `<div class="card">${emptyState('trail', 'No legends yet', 'They appear with your library: connect an account or add a game, and the series, makers and console generations in it each get a story.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`}
     ${c.games ? section('eras', 'Your eras', 'Stretches of your life, and what you played in them', eras + suggested, l.eras.length ? `<button class="btn sm" data-era-add>${icon('plus')}Add an era</button>` : '') : ''}
     ${l.series.length ? section('series', 'Series', 'The franchises you followed, each with its timeline and the games you have not played yet', grid(l.series),
-      `<a class="btn sm ghost" href="/legends/series" data-link>${l.series_total > l.series.length ? `All ${l.series_total} series` : 'All series'}${icon('arrowR', 'ic-inline')}</a>`) : ''}
+      `<a class="btn sm ghost" href="/legends/series" data-link>${l.series_total > l.series.length ? `All ${l.series_total} series` : 'All series'}${arrow()}</a>`) : ''}
     ${l.generations.length || l.off_console ? section('generations', 'Console generations', 'What you played on each generation\'s consoles, from when you got one until most of your play moved to the next.', grid(l.generations) + offConsole(l.off_console)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
     ${(l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
@@ -193,7 +193,7 @@ export async function legendPage(view, kind, id, stale) {
     : `<p class="muted">${kind === 'era' ? 'Nothing you played is dated to this era yet. History from before tracking fills in as its dates are set (Dates of old play, under More).' : 'There is nothing to tell yet: none of it has been played.'}</p>`}</div>
     ${timeChart(l)}
     ${kind === 'era' ? eraCompare(l) : ''}
-    ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${icon('arrowR', 'ic-inline')}</a></div>
+    ${kind === 'era' && l.milestones?.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Milestones reached in it</h2><a class="small" href="/milestones" data-link>All milestones${arrow()}</a></div>
       <div class="list two-col">${l.milestones.map((m) => `<div class="item"><span class="mi">${icon('trophy', 'ic-16')}</span><div class="grow"><div class="ttl">${esc(m.text)}</div><div class="sub">${esc(m.precision === 'day' ? fmtDate(dayTime(m.day), { year: 'numeric', month: 'short', day: 'numeric' }) : monthYear(m.day))}</div></div></div>`).join('')}</div></div>` : ''}
     ${l.games.length ? `<div class="card" style="margin-top:16px"><div class="card-h"><h2>${kind === 'era' ? 'What you played' : 'The games'}</h2><span class="tiny muted">most played first</span></div>
       <div class="list" id="lg-games">${l.games.slice(0, SHOWN).map((g) => gameRow(g)).join('')}</div>

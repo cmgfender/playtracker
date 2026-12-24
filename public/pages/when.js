@@ -546,7 +546,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const remote = igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]);
         const lib = await api(`/games?q=${encodeURIComponent(q)}&limit=4&hidden=all&sort=match&identify=true&close=true`).catch(() => null);
         if (my !== seq || !el.isConnected) return;
-        const mine = (lib?.items || []).map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(gameIdentity(g))}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const mine = (lib?.items || []).map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(gameIdentity(g))}</div></div>${icon(window.vestigoApp ? 'chevR' : 'arrowR', 'ic-inline')}</a>`);
         const local = !lib ? '<p class="small muted">Couldn’t check your library. We’ll check again when you save.</p>'
           : mine.length ? `<div class="tiny muted ag-h">${lib.close ? 'Close names in your library' : 'In your library'}</div>${mine.join('')}` : '';
         sugg.innerHTML = local;
