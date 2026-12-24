@@ -4,7 +4,7 @@ export default {
   prefix: ['the escapists'],
   guide: {
     about: 'Prison games where you keep to the timetable by day and dig, craft and steal your way out.',
-    start: 'No story carries over; the second can be played with friends.',
+    start: 'Either one; the second can be played with others.',
   },
   look: ['#33451f', '#f08c2e'],
   entries: [

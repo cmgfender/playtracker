@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Studio Liverpool's anti-gravity racing with weapons and electronic music, on PlayStation since 1995.",
-    start: 'WipEout Omega Collection, which gathers the last ones.',
+    start: 'WipEout Omega Collection, which gathers HD, Fury and 2048.',
   },
   look: ['#14407a', '#f07a1c'],
   entries: [

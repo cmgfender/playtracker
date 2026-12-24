@@ -3,8 +3,8 @@ export default {
   id: 'timesplitters', name: 'TimeSplitters', aliases: ['TimeSplitters'],
   prefix: ['timesplitters'],
   guide: {
-    about: 'Quick, silly shooters by people who made GoldenEye 007 and Perfect Dark, jumping from one century to the next.',
-    start: 'Future Perfect has the fullest story; no need to play the others first.',
+    about: 'Shooters with a sense of humour by people who made GoldenEye 007 and Perfect Dark, set in many periods of history.',
+    start: 'Future Perfect, where the story plays a larger part than before.',
   },
   look: ['#3b2a63', '#8fe06a'],
   entries: [

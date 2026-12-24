@@ -6,7 +6,7 @@ export default {
     ['Thief (2014)', 'Later games', "Eidos-Montréal's reboot, then a VR return to the City"],
   ],
   guide: {
-    about: 'Stealth with a bow and very few friends: Garrett steals from the rich of the City. Looking Glass made the first two.',
+    about: 'Stealth with a bow: Garrett steals from the rich of the City. Looking Glass made the first two.',
     start: 'Thief: The Dark Project, then The Metal Age. The 2014 game starts over.',
   },
   entries: [

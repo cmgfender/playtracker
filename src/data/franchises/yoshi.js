@@ -9,8 +9,8 @@ export default {
     ["Yoshi's Woolly World", 'Good-Feel', "Good-Feel's worlds of yarn and craft, and the Mysterious Book"],
   ],
   guide: {
-    about: "Nintendo's gentlest platform games: throw eggs, flutter and find the flowers, in worlds of crayon, wool and cardboard.",
-    start: "Yoshi's Island for the classic, or Woolly World or Crafted World for the easiest.",
+    about: "Nintendo's platform games with Yoshi: throw eggs, flutter and find the flowers.",
+    start: "Woolly World, which has an easier mode, or Yoshi's Island for the classic.",
   },
   look: ['#2f7a2a', '#f0924a'],
   entries: [

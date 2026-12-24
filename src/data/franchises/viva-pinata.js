@@ -3,8 +3,8 @@ export default {
   id: 'viva-pinata', name: 'Viva Piñata', aliases: ['Viva Piñata', 'Viva Pinata'],
   prefix: ['viva pinata', 'viva piñata'],
   guide: {
-    about: "Rare's garden games: make the garden right and wild paper animals move in, settle and have young.",
-    start: 'Trouble in Paradise does everything the first does and more; both are in Rare Replay.',
+    about: "Rare's games about a garden and its living piñatas.",
+    start: 'The first, then its sequel Trouble in Paradise.',
   },
   look: ['#7a2468', '#ffc83d'],
   entries: [

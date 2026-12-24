@@ -3,8 +3,8 @@ export default {
   id: 'zone-of-the-enders', name: 'Zone of the Enders', aliases: ['Zone of the Enders'],
   prefix: ['zone of the enders'],
   guide: {
-    about: 'Fast robot fights in the air by Konami, produced by Hideo Kojima, with Jehuty as the machine you fly.',
-    start: 'The 2nd Runner is the one to play, and tells you what came before.',
+    about: 'Robot battles in space by Konami, produced by Hideo Kojima, with Jehuty as the machine you fly.',
+    start: 'The first, then The 2nd Runner.',
   },
   look: ['#1f3560', '#6fd3f0'],
   entries: [

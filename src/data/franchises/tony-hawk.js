@@ -8,8 +8,8 @@ export default {
     ["Tony Hawk's Pro Skater 1 + 2", 'Remakes', 'Pro Skater 1 to 4 remade by Vicarious Visions and Iron Galaxy'],
   ],
   guide: {
-    about: 'Skateboarding in two-minute runs, with long chains of tricks. Neversoft made the main games up to 2007.',
-    start: 'Pro Skater 1 + 2 or 3 + 4, which remake the first four.',
+    about: 'Skateboarding for points, with tricks strung together. Neversoft made the main games up to 2007.',
+    start: 'Pro Skater 1 + 2 or 3 + 4, which bring back the first four.',
     lines: [
       ['Pro Skater', 'Two minutes and a list of goals', ["Tony Hawk's Pro Skater", "Tony Hawk's Pro Skater 2", "Tony Hawk's Pro Skater 3", "Tony Hawk's Pro Skater 4", "Tony Hawk's Pro Skater 5"]],
       ['Underground and after', 'A story, and open places to skate', ["Tony Hawk's Underground", "Tony Hawk's Underground 2", "Tony Hawk's American Wasteland", "Tony Hawk's Project 8", "Tony Hawk's Proving Ground"]],

@@ -3,8 +3,8 @@ export default {
   id: 'syberia', name: 'Syberia', aliases: ['Syberia'],
   prefix: ['syberia'],
   guide: {
-    about: "Benoît Sokal's adventures of Kate Walker, a New York lawyer sent to sell a toy factory, and the clockwork train that takes her east.",
-    start: 'The first two are one journey: start there. The first was remade in 2025.',
+    about: "Benoît Sokal's adventures of Kate Walker, a lawyer from New York whose work takes her to a factory of automatons in Europe.",
+    start: 'The first two are one journey: start there. The first was remastered in 2025.',
   },
   look: ['#33475a', '#c79a5a'],
   entries: [

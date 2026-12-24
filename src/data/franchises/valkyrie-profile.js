@@ -3,7 +3,7 @@ export default {
   id: 'valkyrie-profile', name: 'Valkyrie Profile', aliases: ['Valkyrie Profile'],
   prefix: ['valkyrie profile', 'valkyrie elysium'],
   guide: {
-    about: "tri-Ace's role-playing games out of Norse myth: a valkyrie gathers the souls of the fallen for the war at the end of the world.",
+    about: "tri-Ace's role-playing games out of Norse myth, about valkyries and the warriors they lead into the afterlife.",
     start: 'Start with Lenneth, the later version of the first.',
   },
   look: ['#22345c', '#d9c08a'],

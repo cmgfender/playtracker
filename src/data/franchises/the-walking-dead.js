@@ -7,8 +7,8 @@ export default {
     ['The Walking Dead: The Final Season', 'The Final Season', "Clementine's last season, finished by Skybound after Telltale closed"],
   ],
   guide: {
-    about: "Telltale's story games in the world of the comics, where what you say and whom you save matters more than aim.",
-    start: 'Season One. The seasons follow Clementine as she grows up.',
+    about: "Telltale's story games in the world of the comics, shaped by the choices you make.",
+    start: 'Season One, about Lee Everett and the girl Clementine, whom the series then follows.',
   },
   entries: [
     [2012, 'The Walking Dead', 'main', { aka: ['The Walking Dead: Season One'] }],

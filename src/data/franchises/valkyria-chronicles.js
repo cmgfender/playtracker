@@ -7,8 +7,8 @@ export default {
     ['Valkyria Revolution', 'PS4 and after', 'The spin-off Valkyria Revolution and Valkyria Chronicles 4'],
   ],
   guide: {
-    about: "Sega's tactical war games in a Europe much like ours, drawn like pencil sketches.",
-    start: 'Valkyria Chronicles, or 4, which takes place during the same war.',
+    about: "Sega's tactical role-playing games about war in Europa.",
+    start: 'Valkyria Chronicles, the first, or 4.',
   },
   look: ['#3a4f6a', '#c98a4a'],
   entries: [

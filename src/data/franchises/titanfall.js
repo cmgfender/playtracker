@@ -2,7 +2,7 @@
 export default {
   id: 'titanfall', name: 'Titanfall', aliases: ['Titanfall'], prefix: ['titanfall'],
   guide: {
-    about: "Respawn's shooters with wall-running pilots and the giant Titans they call down. Apex Legends is set in the same world.",
+    about: "Respawn's shooters with wall-running pilots and the giant Titans they fight in.",
     start: 'Titanfall 2, the one with a story for one player.',
   },
   look: ['#c4551d', '#4f7f8f'],

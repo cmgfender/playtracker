@@ -2,8 +2,8 @@
 export default {
   id: 'watch-dogs', name: 'Watch Dogs', aliases: ['Watch Dogs', 'Watch_Dogs'], prefix: ['watch dogs'],
   guide: {
-    about: "Ubisoft's open cities where the phone is the weapon: hack cameras, traffic and people. Chicago, San Francisco, then London.",
-    start: 'Watch Dogs 2. Each has a new city and new people.',
+    about: "Ubisoft's open cities where the phone is the weapon: hack what the city runs on. Chicago, San Francisco, then London.",
+    start: 'Any of them: each has a new city and new people.',
   },
   look: ['#1f4e5f', '#d6d13a'],
   map: {
