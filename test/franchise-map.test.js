@@ -253,3 +253,12 @@ test('launch days are counted once in the list, and the rarest achievements are 
     assert.deepEqual((await h.get('/franchises/halo')).rarest.items.map((x) => x.game_id), [h4, h4]);
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });
+
+test('picks: the line you play goes on with its next main game, a spin-off between them only when no main one is left', () => {
+  const now = local(2026, 3, 18, 15);
+  const it = (key, year, state, kind = 'main') => ({ key, year, title: key, kind, state, via: null, of: [], versions: [], game: state === 'missing' ? null : { id: 1, minutes: 600, last_day: '2020-01-01' } });
+  const line = (...items) => picksOf(items, { lines: [{ name: 'L', played: 1, total: items.length, keys: items.map((x) => x.key) }], now }).find((p) => p.why === 'line')?.key;
+  assert.equal(line(it('Breath', 2017, 'played'), it('Calamity', 2020, 'missing', 'spinoff'), it('Tears', 2023, 'missing')), 'Tears');
+  assert.equal(line(it('Breath', 2017, 'played'), it('Calamity', 2020, 'missing', 'spinoff')), 'Calamity', 'nothing else in it is left');
+  assert.equal(line(it('First', 2001, 'missing'), it('Side', 2003, 'missing', 'spinoff'), it('Last', 2005, 'played')), 'First', 'before the last played, the same');
+});
