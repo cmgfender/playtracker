@@ -590,7 +590,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .measured .list > .item { content-visibility: visible; } /* (app.js scrollBack) */
 /* A game shows at most ten recent sessions. Lay them out immediately so
    wrapped dates and badges don't move the content below when scrolling. */
-#g-sessions > .item { content-visibility: visible; }
+#g-sessions > .item, .ins-body .list > .item { content-visibility: visible; } /* (short lists: a guessed height moves what is under them) */
 @media (max-width: 600px) {
   .game-cols { gap: 10px; }
   .game-cols > .stack > * + * { margin-top: 10px; }
@@ -1495,7 +1495,7 @@ kbd svg { width: 11px; height: 11px; }
 
 /* ---------- Insights ---------- */
 .ins-toc { margin: 0 -4px 6px; }
-.ins-sec { margin-top: 28px; scroll-margin-top: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 16px); }
+.ins-sec { overflow-anchor: none; margin-top: 28px; scroll-margin-top: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 16px); }
 .ins-sh { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
 .ins-sh h2 { font-size: 1.25rem; }
 .ins-grid { align-items: start; }

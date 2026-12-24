@@ -55,6 +55,9 @@ export async function insights(view, stale) {
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
   const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
+  // Back: every section as tall as it was, so the place you left is there before they are drawn
+  const was = (history.state?.y ?? history.state?.viewY) > 0 && Array.isArray(history.state.list?.tall) ? history.state.list : null;
+  const tall = SECS.map(([, , , ph], i) => (was?.wide === innerWidth && was.tall.length === SECS.length && Number(was.tall[i])) || ph);
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Activity</a></div>`;
   if (!lt.games) {
@@ -74,13 +77,22 @@ export async function insights(view, stale) {
       <select class="input" id="in-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${f.platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div class="chips ins-toc" role="group" aria-label="Jump to a section">${SECS.map(([id, t]) => `<button class="chip" data-quick data-jump="${id}">${t}</button>`).join('')}</div>
-    ${SECS.map(([id, t, sub, ph]) => `<section class="ins-sec" id="ins-${id}" data-sec="${id}" aria-labelledby="ins-h-${id}">
+    ${SECS.map(([id, t, sub], i) => `<section class="ins-sec" id="ins-${id}" data-sec="${id}" aria-labelledby="ins-h-${id}">
       <div class="ins-sh"><h2 id="ins-h-${id}">${t}</h2>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>
-      <div class="ins-body"><div class="ins-ph" style="height:${ph}px" aria-hidden="true"></div></div></section>`).join('')}`;
+      <div class="ins-body"><div class="ins-ph" style="height:${tall[i]}px" aria-hidden="true"></div></div></section>`).join('')}`;
 
   // ---------------------------------------------------------------- loading
   const loaded = new Map(); // section -> the params it was drawn with
   const sel = (id) => view.querySelector(`[data-sec="${id}"] .ins-body`);
+  const secs = $$('[data-sec]', view);
+  state.longList = {
+    now: () => {
+      if (stale()) return undefined;
+      const at = secs.findIndex((x) => x.getBoundingClientRect().bottom > 160);
+      return { tall: secs.map((x) => sel(x.dataset.sec).offsetHeight), wide: innerWidth, ...(at < 0 ? {} : { at, top: Math.round(secs[at].getBoundingClientRect().top) }) };
+    },
+    row: (at) => (stale() ? null : secs[at]),
+  };
   const params = (extra = {}) => {
     const p = new URLSearchParams({ range: f.range, estimates: f.estimates, ...extra });
     if (f.platform) p.set('platform', f.platform);
@@ -88,6 +100,14 @@ export async function insights(view, stale) {
   };
   const key = (id) => JSON.stringify([id, f.range, f.platform, f.estimates, ...(id === 'what' ? [f.by] : []), ...(id === 'yoy' ? [f.years, f.yoy] : [])]);
   const seq = {};
+  /** Fill a section. One that begins above the screen grows upwards, so what you are reading stays put. */
+  function fill(body, html) {
+    const first = !!body.querySelector('.ins-ph'); // (drawn again, only when it is out of sight: a button in it stays under the finger)
+    const { top, bottom } = body.getBoundingClientRect();
+    body.innerHTML = html;
+    mountCharts(body);
+    if (top < 0 && bottom < (first ? innerHeight : 0)) window.scrollBy({ top: body.getBoundingClientRect().bottom - bottom, behavior: 'instant' });
+  }
   async function load(id) {
     const k = key(id);
     if (loaded.get(id) === k) return;
@@ -98,13 +118,12 @@ export async function insights(view, stale) {
     try {
       const html = await RENDER[id]();
       if (my !== seq[id] || stale()) return;
-      body.innerHTML = html;
-      mountCharts(body);
+      fill(body, html);
       a11y(body); // toggles drawn after the page's first render get their roles and keys too
     } catch (e) {
       if (my !== seq[id] || stale()) return;
       loaded.delete(id);
-      body.innerHTML = none(`Could not load this section: ${esc(e.message)}`);
+      fill(body, none(`Could not load this section: ${esc(e.message)}`));
     } finally { if (my === seq[id]) outdated(false, body); }
   }
   const RENDER = { findings, when, what, style, genres, records, ach, yoy, library };
@@ -404,7 +423,7 @@ export async function insights(view, stale) {
     if (f.by !== 'platform') p.set('by', f.by);
     if (f.yoy !== 'month') p.set('yoy', f.yoy);
     if (f.years.join(',') !== years.slice(0, 2).reverse().join(',')) p.set('years', f.years.join(','));
-    history.replaceState({}, '', `/insights${p.toString() ? `?${p}` : ''}`);
+    history.replaceState(history.state, '', `/insights${p.toString() ? `?${p}` : ''}`);
     // sections on or near the screen redraw now; the others when they come into view again
     for (const s of $$('[data-sec]', view)) { if (near(s)) load(s.dataset.sec); else loaded.delete(s.dataset.sec); }
   };
@@ -426,16 +445,39 @@ export async function insights(view, stale) {
       return;
     }
     const j = e.target.closest('[data-jump]');
-    if (j) {
-      const sec = $(`#ins-${j.dataset.jump}`);
-      load(j.dataset.jump);
-      sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: no-preference)').matches ? 'smooth' : 'auto', block: 'start' });
-      sec.querySelector('h2').tabIndex = -1;
-      sec.querySelector('h2').focus({ preventScroll: true });
-    }
+    if (j) jump(j.dataset.jump);
   });
-  const io = new IntersectionObserver((es) => { for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
-  $$('[data-sec]', view).forEach((s) => io.observe(s));
+  let jumping = 0; // the button being followed: sections passed on the way wait, or they'd grow and push the one asked for away
+  let jumps = 0;
+  /** Resolves when the page stands still. */
+  const still = async () => { for (let y = NaN; y !== scrollY && !stale();) { y = scrollY; await new Promise((ok) => { setTimeout(ok, 120); }); } };
+  async function jump(id) {
+    const sec = $(`#ins-${id}`);
+    const my = jumping = ++jumps;
+    const taken = new AbortController(); // the page is scrolled by hand meanwhile
+    for (const how of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(how, () => taken.abort(), { signal: taken.signal, passive: true });
+    const drawn = load(id);
+    sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: no-preference)').matches ? 'smooth' : 'auto', block: 'start' });
+    sec.querySelector('h2').tabIndex = -1;
+    sec.querySelector('h2').focus({ preventScroll: true });
+    await still();
+    if (jumping === my) jumping = 0;
+    if (!jumping) for (const s of secs) if (near(s)) load(s.dataset.sec);
+    await drawn; // (the last sections: the page is long enough only now)
+    if (!taken.signal.aborted && my === jumps && !stale()) sec.scrollIntoView({ behavior: 'instant', block: 'start' });
+    taken.abort();
+  }
+  const io = new IntersectionObserver((es) => { if (!jumping) for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
+  const watch = () => secs.forEach((s) => io.observe(s));
+  if (secs[was?.at]) {
+    // Back: the sections that were on the screen are part of the first render, the others when you come to them
+    const sight = [];
+    for (let i = was.at, y = was.top; secs[i] && y < innerHeight; y += tall[i++] + 40) sight.push(load(secs[i].dataset.sec));
+    await Promise.all(sight);
+    if (!stale()) watch();
+    return;
+  }
+  watch();
   // the first section is part of the page's first render (no empty card flashing in)
   await load('when');
   // a link to a section (/insights#ins-genres): load it and go there
