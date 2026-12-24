@@ -1,7 +1,8 @@
 // =====================================================================
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
-// Grouvee, Gamery and HowLongToBeat. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
+// Grouvee, Gamery and HowLongToBeat, and play trackers' own files: Gaming Gaiden, Vaultime, Onion,
+// GameDiary and the Steam Deck's PlayTime plugin. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
 // A front end lists every ROM and every game you own. Only games with something to say come in
@@ -11,6 +12,7 @@ import { HttpError } from '../util.js';
 import { parseCsv, numberOf, readDuration, MAX_IMPORT_ROWS } from './importer.js';
 import { normalizeTitle } from './titles.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
+import { isSqlite, readSqlite } from './sqlitefile.js';
 
 const MAX_FILES = 20_000;
 const MAX_TEXT = 64 * 1024 * 1024;
@@ -109,6 +111,12 @@ export function xmlItems(text, tag) {
 }
 
 const parts = (name) => String(name).replace(/\\/g, '/').split('/').filter(Boolean);
+/** A file of an upload: its bytes, and its text once somebody reads it. */
+export function appFile(name, data) {
+  let text = null;
+  return { name, data, get text() { return text ??= data.toString('utf8'); } };
+}
+const sizeOf = (f) => f.data?.length ?? f.text.length;
 const readJson = (f) => { try { return JSON.parse(f.text.replace(/^\uFEFF/, '')); } catch { return null; } };
 /** 20240115T203000, the way EmulationStation writes a moment (local time). */
 const esTime = (v) => {
@@ -150,6 +158,7 @@ function together(rows) {
     had.play_count = (had.play_count || 0) + (r.play_count || 0) || undefined;
     if (r.last_played && (!had.last_played || r.last_played > had.last_played)) had.last_played = r.last_played;
     if (r.first_played && (!had.first_played || r.first_played < had.first_played)) had.first_played = r.first_played;
+    if (r.sessions) had.sessions = [...(had.sessions || []), ...r.sessions];
     had.favorite ||= r.favorite;
     had.status ||= r.status;
   }
@@ -435,6 +444,95 @@ function gamery(csv) {
   return { rows: rows.filter((r) => r.title), left_out: 0 };
 }
 
+// ---------- play trackers: every session with its start ----------
+
+const EARLIEST = Date.UTC(1995, 0, 1); // (a handheld with no clock of its own starts in 1970)
+/**
+ * One game's row from its sessions ([{ start: ms or local time, seconds }]). `total` (seconds) is what the
+ * tracker counts in all: the rest, and a session with no real date, is history without its days.
+ */
+function sessionsRow(title, platform, list, { total = 0, ...more } = {}) {
+  const sessions = []; let sum = 0; let last = null;
+  for (const s of list) {
+    const seconds = Number(s.seconds) || 0;
+    if (seconds <= 0) continue;
+    sum += seconds;
+    const start = typeof s.start === 'number' ? s.start : Date.parse(s.start);
+    if (!(start >= EARLIEST && start < 1e14) || seconds < 30) continue;
+    sessions.push({ started_at: new Date(start).toISOString(), minutes: minutes(seconds), ...(s.note ? { note: s.note } : {}) });
+    last = Math.max(last ?? 0, start + seconds * 1000);
+  }
+  const listed = sessions.reduce((a, s) => a + s.minutes, 0);
+  return { title, platform, playtime_minutes: Math.max(minutes(Math.max(total, sum)), listed), last_played: last ? new Date(last).toISOString() : undefined, ...more, ...(sessions.length ? { sessions } : {}) };
+}
+/** The rows with play or a status in them; the rest are left out. */
+const playedRows = (all) => { const rows = all.filter((r) => r.title && worth(r)); return { rows, left_out: all.length - rows.length }; };
+const grouped = (list, key) => { const by = new Map(); for (const x of list) { const k = key(x); if (by.has(k)) by.get(k).push(x); else by.set(k, [x]); } return by; };
+
+function gamingGaiden(db) {
+  // play time in whole minutes, moments in unix seconds; the history began in a later version, so a total can hold more
+  const plays = grouped(db.rows('session_history'), (s) => lower(s.game_name));
+  const STATUS = { dropped: 'dropped', hold: 'paused', forever: 'playing' };
+  return playedRows([...db.rows('games')].map((g) => {
+    const row = sessionsRow(String(g.name ?? '').trim(), platformKey(g.platform) || 'pc', (plays.get(lower(g.name)) || []).map((s) => ({ start: Number(s.start_time) * 1000, seconds: Number(s.duration) * 60 })),
+      { total: Number(g.play_time) * 60 || 0, play_count: Number(g.session_count) || undefined, status: STATUS[lower(g.status)] || (yes(g.completed) ? 'beaten' : undefined) });
+    return { ...row, last_played: unixTime(g.last_play_date) ?? row.last_played };
+  }));
+}
+
+function onion(db) {
+  // an entry with no date was carried over from an older version; one being played has no time yet
+  const plays = grouped(db.rows('play_activity'), (p) => p.rom_id);
+  return playedRows([...db.rows('rom')].map((r) => {
+    const folder = /(?:^|\/)Roms\/([^/]+)\//i.exec(String(r.file_path || ''))?.[1] || (/^orphan$/i.test(r.type) ? '' : r.type);
+    return sessionsRow(romTitle(r.name ?? ''), HANDHELD[lower(folder)] || FOLDERS[lower(folder)] || platformKey(folder) || 'import', (plays.get(r.id) || []).map((p) => ({ start: Number(p.created_at) * 1000, seconds: p.play_time })));
+  }));
+}
+// Onion's folders, where a front end's names above do not have them
+const HANDHELD = { fc: 'nes', md: 'genesis', ps: 'ps1', ms: 'sms', gg: 'Game Gear', pce: 'PC Engine', pcecd: 'PC Engine CD', ngp: 'Neo Geo Pocket', ws: 'WonderSwan', atari: 'atari2600', vb: 'Virtual Boy' };
+
+function deckPlayTime(dbs) {
+  // each person on the Deck has a database of their own, and an older one may be left beside them
+  const all = dbs.map((db) => { const plays = [...db.rows('play_time')]; return { db, plays, sum: plays.reduce((a, p) => a + (Number(p.duration) || 0), 0) }; }).sort((a, b) => b.sum - a.sum);
+  const { db, plays } = all[0];
+  const by = grouped(plays, (p) => String(p.game_id));
+  // (a shortcut's number is made up, from 2^31 on; a smaller one is Steam's own game, whose time Steam keeps)
+  const steam = (id) => /^\d+$/.test(id) && Number(id) < 2 ** 31;
+  const rows = []; let store = 0;
+  for (const g of db.rows('game_dict')) {
+    const id = String(g.game_id); const list = by.get(id);
+    if (!list) continue;
+    if (steam(id)) { store++; continue; }
+    // (time typed in or carried over has the moment it was entered, not when it was played)
+    const own = list.filter((p) => p.migrated == null); const typed = list.filter((p) => p.migrated != null);
+    rows.push(sessionsRow(String(g.name ?? '').trim(), 'pc', own.map((p) => ({ start: String(p.date_time), seconds: p.duration })), { total: Math.max(0, [...own, ...typed].reduce((a, p) => a + (Number(p.duration) || 0), 0)) }));
+  }
+  const out = playedRows(rows);
+  return { ...out, notes: [
+    ...(store ? [`${store} Steam ${store === 1 ? 'game was' : 'games were'} left out. Connect Steam in Accounts to include ${store === 1 ? 'it' : 'them'}.`] : []),
+    ...(all.filter((x) => x.sum > 0).length > 1 ? ['This folder has more than one person’s play, or an older copy. Only the one with the most hours is included.'] : []),
+  ] };
+}
+
+function vaultime(sessions, games = []) {
+  // counted_*: what the app itself adds up, without time that is counted with another copy
+  const by = grouped(sessions.filter((s) => s && typeof s === 'object' && yes(s.counts_as_play)), (s) => String(s.game_id || s.game));
+  const STATUS = { playing: 'playing', finished: 'beaten', beaten: 'beaten', completed: 'completed', paused: 'paused', on_hold: 'paused', dropped: 'dropped', abandoned: 'dropped', backlog: 'backlog', planned: 'backlog' };
+  const known = new Map(games.filter((g) => g && typeof g === 'object' && !g.counts_as).map((g) => [String(g.id), g]));
+  const earlier = grouped(games.filter((g) => g && typeof g === 'object' && Number(g.earlier_seconds) > 0), (g) => String(g.counts_as || g.id));
+  for (const id of by.keys()) if (!known.has(id)) known.set(id, { id, title: by.get(id)[0].game, launcher: by.get(id)[0].launcher });
+  return playedRows([...known.values()].map((g) => {
+    const list = (by.get(String(g.id)) || []).map((s) => ({ start: String(s.started_at), seconds: Number(s.counted_active_seconds) || 0, note: typeof s.note === 'string' ? s.note : '' }));
+    const before = (earlier.get(String(g.id)) || []).reduce((a, x) => a + Number(x.earlier_seconds), 0);
+    return sessionsRow(typeof g.title === 'string' ? g.title.trim() : '', platformKey(g.launcher) || 'pc', list, { total: before + list.reduce((a, s) => a + s.seconds, 0), status: STATUS[lower(g.status)], hidden: g.hidden === true || undefined });
+  }));
+}
+
+function gameDiary(j) {
+  const plays = grouped(j.sessions.filter((s) => s && typeof s === 'object'), (s) => String(s.game_id));
+  return playedRows(j.games.filter((g) => g && typeof g === 'object').map((g) => sessionsRow(typeof g.name === 'string' ? romTitle(g.name) : '', 'psp', (plays.get(String(g.game_id)) || []).map((s) => ({ start: Number(s.timestamp) * 1000, seconds: s.duration })))));
+}
+
 // ---------- which app a file is from ----------
 
 const has = (row, ...keys) => keys.every((k) => k in row);
@@ -442,6 +540,7 @@ const has = (row, ...keys) => keys.every((k) => k in row);
 export function appCsv(csv) {
   const r = csv?.[0];
   if (!r) return null;
+  if (has(r, 'game', 'started_at', 'counted_active_seconds', 'counts_as_play')) return finish('Vaultime', vaultime(csv));
   if (has(r, 'title') && (has(r, 'gamemins') || has(r, 'platformlist'))) return finish('GOG Galaxy', gogGalaxy(csv));
   if (has(r, 'name', 'shelves') && (has(r, 'giantbomb_id') || has(r, 'dates'))) return finish('Grouvee', grouvee(csv));
   if (has(r, 'name', 'igdb_id', 'library_platforms', 'overall_progress_1_100')) return finish('Gamery', gamery(csv));
@@ -449,11 +548,13 @@ export function appCsv(csv) {
   if (has(r, 'name') && (has(r, 'completion_status') || has(r, 'sources')) && (has(r, 'time_played') || has(r, 'playtime') || has(r, 'last_played'))) return finish('Playnite', playnite(csv));
   return null;
 }
-/** JSON another app wrote (lutris -lj, NX Activity Log's export), or null. */
+/** JSON another app wrote (lutris -lj, NX Activity Log's and Vaultime's exports, GameDiary's backup), or null. */
 export function appJson(j) {
   const g = Array.isArray(j) ? j[0] : null;
   if (g && typeof g === 'object' && has(g, 'name', 'slug', 'runner', 'playtime', 'lastplayed')) return finish('Lutris', lutris(j));
   if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
+  if (j?.format === 'vaultime-sessions' && Array.isArray(j.sessions)) return finish('Vaultime', vaultime(j.sessions, Array.isArray(j.games) ? j.games : []));
+  if (j && Array.isArray(j.games) && Array.isArray(j.sessions) && j.games.some((g) => g && has(Object(g), 'game_id', 'apitype'))) return finish('GameDiary', gameDiary(j));
   return null;
 }
 function finish(source_app, out) {
@@ -467,14 +568,21 @@ function finish(source_app, out) {
 /** The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }. */
 export function appFiles(files) {
   if (files.length > MAX_FILES) throw new HttpError(400, 'Too many files. Choose only the folder this app keeps its play time in.');
-  if (files.reduce((a, f) => a + f.text.length, 0) > MAX_TEXT) throw new HttpError(413, 'These files are too large to import at once.');
+  if (files.reduce((a, f) => a + sizeOf(f), 0) > MAX_TEXT) throw new HttpError(413, 'These files are too large to import at once.');
   const named = (re) => files.filter((f) => re.test(parts(f.name).at(-1) || ''));
   const lrtl = named(/\.lrtl$/i);
   const lists = named(/^gamelist.*\.xml$/i);
   const boxes = named(/\.xml$/i).filter((f) => /<LaunchBox[\s>]/.test(f.text.slice(0, 2000)));
   const wiiu = named(/^settings\.xml$/i).filter((f) => f.text.includes('<GameCache>'));
   const instances = named(/^instance\.cfg$/i);
+  const dbs = files.filter((f) => f.data && isSqlite(f.data)).map((f) => readSqlite(f.data));
+  const gaiden = dbs.find((d) => d.has('games', 'name', 'play_time', 'last_play_date'));
+  const miyoo = dbs.find((d) => d.has('rom', 'id', 'name', 'file_path') && d.has('play_activity', 'rom_id', 'play_time'));
+  const deck = dbs.filter((d) => d.has('play_time', 'date_time', 'duration', 'game_id') && d.has('game_dict', 'game_id', 'name'));
   const found = [
+    gaiden && ['Gaming Gaiden', () => gamingGaiden(gaiden)],
+    miyoo && ['Onion', () => onion(miyoo)],
+    deck.length && ['PlayTime for Steam Deck', () => deckPlayTime(deck)],
     lrtl.length && ['RetroArch', () => retroarch(lrtl)],
     lists.length && ['Batocera or EmulationStation', () => gamelists(lists)],
     boxes.length && ['LaunchBox', () => launchbox(boxes)],

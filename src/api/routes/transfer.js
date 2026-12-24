@@ -21,7 +21,7 @@ import { backupVersion, snapshotAsync, isBackupName } from '../../services/backu
 import { brief } from '../../services/brief.js';
 import { HttpError } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
-import { appCsv, appFiles, appHeader, appJson } from '../../services/launchers.js';
+import { appCsv, appFile, appFiles, appHeader, appJson } from '../../services/launchers.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -107,19 +107,20 @@ export function register(r, app, ctx) {
   r.post('/api/v1/import/apps', (c) => {
     const buf = c.rawBuffer;
     let files;
-    if (isZip(buf)) files = [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => ({ name, text: data.toString('utf8') }));
+    if (isZip(buf)) files = [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => appFile(name, data));
     else {
       let body; try { body = JSON.parse(buf.toString('utf8')); } catch { body = null; }
       files = body?.files;
-      if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f.text !== 'string')) {
-        throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name');
+      if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || (typeof f.text !== 'string' && typeof f.base64 !== 'string'))) {
+        throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name (base64 instead of text for a database)');
       }
+      files = files.map((f) => (typeof f.text === 'string' ? f : appFile(f.name, Buffer.from(f.base64, 'base64'))));
     }
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris and NX Activity Log, go to POST /import.)',
-    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] }',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
+    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });
 

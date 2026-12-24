@@ -490,7 +490,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -520,6 +520,14 @@ Celeste,PC,1:30</pre>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. If several people play, only the one who played most comes in.</p>
             <p><b>Cemu</b> · Choose <code>settings.xml</code> from Cemu’s folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
+          </details>
+          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted">· Gaming Gaiden, Vaultime, Onion, PlayTime…</span></summary>
+            <p>Each session comes in with its date. Close the app before you copy its file.</p>
+            <p><b>Gaming Gaiden</b> · Choose <code>GamingGaiden.db</code> from its folder, <code>%ALLUSERSPROFILE%\\GamingGaiden</code>.</p>
+            <p><b>Vaultime</b> · Export your sessions as JSON or CSV and choose the file.</p>
+            <p><b>Onion on a Miyoo handheld</b> · On the SD card, choose <code>play_activity_db.sqlite</code> in <code>Saves/CurrentProfile/play_activity</code>.</p>
+            <p><b>PlayTime on a Steam Deck</b> · Choose the plugin’s <code>storage.db</code>. Steam’s own games stay out, because your Steam account has them.</p>
+            <p><b>GameDiary on a PSP</b> · Make a backup in GameDiary and choose <code>backup.json</code>.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker <span class="muted">· GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
@@ -882,7 +890,15 @@ Celeste,PC,1:30</pre>
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   // what the server reads of another app's folder: never a ROM, a save or a sign-in
-  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$/i.test(name);
+  const appFile = (name) => /\.lrtl$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$/i.test(name);
+  // a database is not text: it goes as base64
+  const isDatabase = (name) => /\.(db|sqlite)$/i.test(name);
+  const base64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
   /** Several files, or a folder: only what is needed is read, and sent with its folders' names. */
   const readFiles = async (picked, label, needed) => {
     const id = ++selection;
@@ -891,7 +907,7 @@ Celeste,PC,1:30</pre>
     if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
-    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => ({ name: x.name, text: await x.f.text() }))) }); } catch {
+    try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isDatabase(x.name) ? { name: x.name, base64: await base64(x.f) } : { name: x.name, text: await x.f.text() }))) }); } catch {
       if (current(id)) showProblem('Couldn’t read these files. Check that they’re downloaded, then choose them again.');
       return;
     }
@@ -911,14 +927,14 @@ Celeste,PC,1:30</pre>
     // (a phone and a drag offer every kind of file, whatever the button asks for)
     const kind = chosen.length === 1 && otherKind(f.name);
     if (kind) { selection++; showProblem(kind); return; }
-    if (chosen.length > 1 || /\.(xml|lrtl|cfg)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     if (/\.zip$/i.test(f.name)) {
       // the names in a ZIP are written plainly: GameTrack's holds CSV tables only
       let names = '';
       try { names = new TextDecoder('latin1').decode(await f.arrayBuffer()); } catch { /* the upload says what is wrong */ }
       if (!current(id)) return;
-      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
+      return /\.lrtl|\.xml|timestamp\.json|instance\.cfg|gaminggaiden\.db|play_activity_db\.sqlite|storage\.db/i.test(names) ? doApp(f.name, f, 'application/zip') : doGameTrack(f);
     }
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let text;
