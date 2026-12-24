@@ -664,7 +664,11 @@ const hasSpan = (s) => s.source === 'inferred' && s.window_start != null && s.wi
 /** Remember that this row of dated history (a session of source 'inferred') stays out of the charts. */
 export function leaveOut(db, s) {
   if (!hasSpan(s) || s.kind !== 'estimate') return;
-  changeHist(db, s.entry_id, (h) => { h.left_out = [...(h.left_out || []), [s.window_start, s.window_end]].slice(-KEEP_SPANS); });
+  changeHist(db, s.entry_id, (h) => {
+    h.left_out = [...(h.left_out || []), [s.window_start, s.window_end]].slice(-KEEP_SPANS);
+    // (said at once what dating it again would say: these minutes are on no day now)
+    if (h.inference?.estimated >= s.minutes) { h.inference.estimated -= s.minutes; h.inference.undated = (h.inference.undated || 0) + s.minutes; }
+  });
 }
 /** Remember the note or times (`edit`: what you changed) given to this row of dated history. */
 export function keepRowEdit(db, s, edit) {
