@@ -203,6 +203,12 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     try {
       await page.tap('.topbar .top-add');
       await page.waitForSelector('.overlay .modal .mh [data-close]');
+      // (the sheet grows upward as its game list arrives: × is tapped once it stands still)
+      await page.evaluate(() => new Promise((done) => {
+        let top = -1; let still = 0;
+        const look = () => { const t = document.querySelector('.modal').getBoundingClientRect().top; still = t === top ? still + 1 : 0; top = t; if (still > 20) done(); else requestAnimationFrame(look); };
+        look();
+      }));
       await page.tap('.overlay .modal .mh [data-close]');
       await waitUntil(() => page.evaluate(() => !document.querySelector('.overlay')), { message: 'sheet gone' });
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.topbar .top-add')).backgroundColor), 'rgba(0, 0, 0, 0)');
