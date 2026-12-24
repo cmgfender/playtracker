@@ -170,9 +170,9 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
-// Both local and server writes may commit before the reply disappears.
+// Both local and server writes may commit before the reply disappears. (507, a full disk: nothing was saved.)
 export function uncertainSave(err) {
-  return !err?.status || err.status >= 500 || err.status === 408;
+  return !err?.status || (err.status >= 500 && err.status !== 507) || err.status === 408;
 }
 
 export function reviewSave(el, close, button, destination, saved = 0, session = null) {

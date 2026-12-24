@@ -806,8 +806,36 @@ export function plannerStats(db) {
   try {
     db.exec('PRAGMA analysis_limit = 1000');
     const known = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get();
+    if (known) statsOutgrown(db); // (optimize alone passes over tables this connection has not read yet)
     db.exec(known ? 'PRAGMA optimize' : 'ANALYZE');
+    measured.delete(db);
   } catch { /* read-only, or busy: the plans stay as they were */ }
+}
+
+/** The library's size when its statistics were taken. (The highest id, not a count: found at once.) */
+const measured = new WeakMap();
+const sizes = (db) => db.prepare('SELECT (SELECT MAX(id) FROM games) games, (SELECT MAX(id) FROM entries) entries, (SELECT MAX(id) FROM sessions) sessions').get();
+const takenAt = (db) => db.prepare(`SELECT MAX(CASE tbl WHEN 'games' THEN n END) games, MAX(CASE tbl WHEN 'entries' THEN n END) entries, MAX(CASE tbl WHEN 'sessions' THEN n END) sessions
+  FROM (SELECT tbl, CAST(stat AS INTEGER) n FROM sqlite_stat1)`).get();
+
+/**
+ * When a write made the library many times larger (a game or two tried by hand, then Steam's 3,000 or a
+ * CSV): take the statistics again at once, also in the middle of that write. By the old ones every table
+ * still had a row or two, so the planner read all games once for each game: 30 seconds for the Library with
+ * nothing else answered meanwhile, until services/prepare.js found a quiet moment. A library that never
+ * had statistics has none to be stale.
+ */
+export function statsOutgrown(db) {
+  try {
+    if (!measured.has(db)) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get()) return;
+      measured.set(db, takenAt(db));
+    }
+    const was = measured.get(db); const now = sizes(db);
+    if (!Object.keys(now).some((t) => now[t] >= 200 && now[t] > 4 * (was[t] || 0))) return;
+    db.exec('PRAGMA analysis_limit = 1000; ANALYZE');
+    measured.set(db, now);
+  } catch { /* read-only, busy or a full disk: slower, never wrong */ }
 }
 
 /**
@@ -859,6 +887,12 @@ export function libraryReplaced(db) {
 /** Inside a transaction? (db.isTransaction from Node 22.16; tx()'s own depth before that) */
 export const inTx = (db) => db.isTransaction ?? (db._inTx > 0);
 
+/** SQLite's "database or disk is full", in words that say what happened and what to do. Any other error as it is. */
+export function fullDisk(err) {
+  if (err?.errcode !== 13 && !/database or disk is full/.test(err?.message)) return err;
+  return Object.assign(new Error('There is no free space on the disk that holds your library, so this was not saved. Free some space, then try again.', { cause: err }), { status: 507 });
+}
+
 let savepoints = 0;
 const thenable = (v) => v != null && typeof v.then === 'function';
 const notAsync = () => new Error('tx() takes a synchronous function: an async one would commit before its awaits ran');
@@ -891,9 +925,12 @@ export function tx(db, fn, { preview = false } = {}) {
     const out = fn();
     if (thenable(out)) throw notAsync();
     db.exec(preview ? 'ROLLBACK' : 'COMMIT');
+    if (preview) measured.delete(db); else statsOutgrown(db); // (a rollback takes statistics back too)
     return out;
   } catch (err) {
-    db.exec('ROLLBACK');
+    measured.delete(db);
+    // (a full disk ends the transaction by itself: "cannot rollback" would hide what went wrong)
+    if (inTx(db)) try { db.exec('ROLLBACK'); } catch { /* gone already */ }
     throw err;
   } finally {
     db._inTx = 0;

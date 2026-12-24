@@ -4,6 +4,7 @@
 process.env.TZ = 'America/New_York';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { local, startApp, guardNetwork, restoreNetwork, DAY } from './suite/helpers/sessions-stats-harness.js';
 import { providers } from '../src/providers/index.js';
 import { plannerStats } from '../src/db.js';
@@ -12,9 +13,9 @@ const BIG = 1500;
 const known = (db) => Object.fromEntries(db.prepare('SELECT tbl, MAX(CAST(stat AS INTEGER)) n FROM sqlite_stat1 GROUP BY tbl').all().map((r) => [r.tbl, r.n]));
 const csv = `title,hours,platform\n${Array.from({ length: BIG }, (_, i) => `Imported ${i},${i % 90},PC`).join('\n')}`;
 
-async function small(t) {
+async function small(t, dbFile = ':memory:') {
   guardNetwork();
-  const h = await startApp();
+  const h = await startApp({ dbFile });
   t.after(async () => { await h.close(); restoreNetwork(); });
   const g = await h.post('/games', { title: 'The first one', merge: false });
   await h.post('/sessions', { game_id: g.id, started_at: local(2025, 2, 1, 20), minutes: 45 });
@@ -56,6 +57,23 @@ test('a first sync into a library of one game: the library opens at once', async
   await h.post(`/accounts/${acc.id}/sync?wait=true`);
   assert.ok(known(h.db).games > BIG / 2 && known(h.db).sessions > BIG / 2, JSON.stringify(known(h.db)));
   await quick(h);
+});
+
+test('a library saved before its statistics were taken again: right from the moment it is opened', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-stats-'));
+  const dbFile = path.join(dir, 'vestigo.db');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const h = await small(t, dbFile);
+  const old = h.db.prepare('SELECT * FROM sqlite_stat1').all();
+  await h.call('POST', '/import', csv, { 'content-type': 'text/csv' });
+  // as 1.1.0 left it when it was stopped right after the import
+  h.db.exec('DELETE FROM sqlite_stat1');
+  for (const r of old) h.db.prepare('INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES (?, ?, ?)').run(r.tbl, r.idx, r.stat);
+  await h.close();
+  const again = await startApp({ dbFile });
+  t.after(() => again.close());
+  assert.ok(known(again.db).games > BIG / 2, JSON.stringify(known(again.db)));
+  await quick(again);
 });
 
 test('a small change does not take the statistics again', async (t) => {

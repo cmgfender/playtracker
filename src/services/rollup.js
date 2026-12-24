@@ -1,6 +1,6 @@
 import { statementRows } from '../util.js';
 import { spreadByDay, sessionInterval, dayKey, dayCalendar } from './stats.js';
-import { inTx, untracked } from '../db.js';
+import { inTx, statsOutgrown, untracked } from '../db.js';
 
 // Sessions are written in many places (sync, import, API, edits). Triggers put every
 // touched session id into rollup_queue; flushRollups() turns them into per-day and
@@ -33,6 +33,7 @@ const REBUILD = 10_000;
 export function flushRollups(db, { batch = 5000 } = {}) {
   const pending = db.prepare('SELECT 1 FROM rollup_queue LIMIT 1').get() || db.prepare('SELECT 1 FROM rollup_entry_queue LIMIT 1').get();
   if (!pending) return 0;
+  statsOutgrown(db);
   // most of the library at once (a library brought from another device): as a rebuild
   const waiting = db.prepare('SELECT COUNT(*) n FROM rollup_queue').get().n;
   if (waiting >= REBUILD && waiting * 2 > db.prepare('SELECT COUNT(*) n FROM sessions').get().n) { rebuildRollups(db); return waiting; }

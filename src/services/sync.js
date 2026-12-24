@@ -1,6 +1,6 @@
 import { background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
 import { correction } from './changes.js';
-import { tx, libraryLease } from '../db.js';
+import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
@@ -1081,7 +1081,7 @@ export class SyncService {
         if (this.account(accountId)) throw Object.assign(new Error('Sign-in changed during sync'), { status: 409, superseded: true });
         throw Object.assign(new Error('Account not found'), { status: 404, superseded: true });
       }
-      const msg = String(err?.message || err);
+      const msg = String(fullDisk(err)?.message || err);
       if (err?.rateLimited) {
         // quota used up: not a failure of the account; it resumes when the quota resets
         const until = this.blockedUntil(account.id) || Date.now() + 15 * MIN;

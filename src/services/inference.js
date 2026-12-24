@@ -26,7 +26,7 @@
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
 import { knownLaunch, localDay } from './release-evidence.js';
-import { tx, libraryLease } from '../db.js';
+import { tx, libraryLease, statsOutgrown } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay, dayCalendar } from './stats.js';
@@ -799,6 +799,7 @@ function batchOf(db, list, settings) {
 export function reinferMany(db, ids, { account = null, settings = null } = {}) {
   const list = [...ids];
   if (!list.length) return [];
+  statsOutgrown(db);
   const { rows, load, style } = batchOf(db, list, settings);
   return rows.map((r) => reinferEntry(db, r.id, { account, load, settings, style }));
 }
