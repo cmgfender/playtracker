@@ -1,3 +1,4 @@
+import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';

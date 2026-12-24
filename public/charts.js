@@ -1,5 +1,6 @@
 import { esc, fmtMin, plat, navigate } from './app.js';
 import { curveColumns, spanWords } from './curve-spans.js';
+import { cssColor } from './older.js';
 
 /*
  * Charts: hand-written SVG drawn at the real pixel size of their box.
@@ -82,7 +83,7 @@ function draw(c) {
   el.querySelector(':scope > svg')?.remove();
   // SVG references resolve across the entire page, including hidden charts.
   const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
-  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${graphic}</svg>`);
+  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${cssColor(graphic)}</svg>`);
   c.w = w; c.h = el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
   return true;
