@@ -213,7 +213,7 @@ test('Editing a sentence or typing a game overrides a delayed automatic match', 
   await modal.getByRole('option').filter({hasText:'Hades'}).first().click();
   await modal.locator('#fx-go:enabled').waitFor();
   assert.equal(await game.inputValue(),'Hades');
-  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+  await modal.locator('button[data-close]:visible').last().click(); // Cancel; in the app, ×
   assert.equal((await app.ok('/sessions')).total,0);
   assert.deepEqual(rec.pageErrors,[]);
 });

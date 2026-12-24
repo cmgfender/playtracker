@@ -120,7 +120,7 @@ visit('can I pick a few games across pages without changing the others?',async (
   await desk.locator('#tidy-go').click();
   await p.locator('#fx-go:enabled').waitFor();
   assert.equal(await p.locator('.ss-list input:checked').count(),2);
-  await p.getByRole('button',{name:'Cancel',exact:true}).click();
+  await p.locator('.modal button[data-close]:visible').last().click(); // Cancel; in the app, ×
   const countChanged=()=>s.db.prepare("SELECT title FROM games WHERE status<>'unset'").all().map(x=>x.title);
   assert.deepEqual(countChanged(),[]);
   await desk.getByRole('button',{name:'Clear all selections'}).click();

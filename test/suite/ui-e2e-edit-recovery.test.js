@@ -99,7 +99,7 @@ scenario('a missing preview never authorizes a save and retry shows actual total
   await button('Retry preview').click();
   await p.locator('#fx-go:enabled').waitFor();
   assert.match(await p.locator('.fx-body').innerText(),/13h 34m/);
-  await p.locator('.modal [data-close]:visible').last().click(); // Cancel; in the app, ×
+  await p.locator('.modal button[data-close]:visible').last().click(); // Cancel; in the app, ×
   assert.equal((await fixes()).length,0);
 });
 
@@ -113,7 +113,7 @@ scenario('invalid minutes say how to fix them and cancel keeps the old time',asy
   await minutes.fill('0');
   await p.locator('#fx-go:enabled').waitFor();
   assert.notEqual(await minutes.getAttribute('aria-invalid'),'true');
-  await p.locator('.modal [data-close]:visible').last().click(); // Cancel; in the app, ×
+  await p.locator('.modal button[data-close]:visible').last().click(); // Cancel; in the app, ×
   assert.equal(await time(),754);
   assert.equal((await fixes()).length,0);
 });
@@ -257,7 +257,7 @@ scenario('incomplete totals in a preview cannot authorize a correction',async({p
   await p.locator('#lr-hours').fill('22');
   await button('Retry preview').waitFor();
   assert.equal(await p.locator('#fx-go').isDisabled(),true);
-  await p.locator('.modal [data-close]:visible').last().click(); // Cancel; in the app, ×
+  await p.locator('.modal button[data-close]:visible').last().click(); // Cancel; in the app, ×
   assert.equal(await time(),754);
   assert.equal((await fixes()).length,0);
 });

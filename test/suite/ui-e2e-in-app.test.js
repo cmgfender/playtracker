@@ -202,8 +202,8 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     const { page, close } = await inApp('/library');
     try {
       await page.tap('.topbar .top-add');
-      await page.waitForSelector('.overlay .modal .mf [data-close]');
-      await page.tap('.overlay .modal .mf [data-close]');
+      await page.waitForSelector('.overlay .modal .mh [data-close]');
+      await page.tap('.overlay .modal .mh [data-close]');
       await waitUntil(() => page.evaluate(() => !document.querySelector('.overlay')), { message: 'sheet gone' });
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.topbar .top-add')).backgroundColor), 'rgba(0, 0, 0, 0)');
     } finally { await close(); }
