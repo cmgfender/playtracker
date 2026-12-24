@@ -5,6 +5,7 @@ import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
 import { SyncService, applyItems } from '../src/services/sync.js';
 import { httpJson } from '../src/providers/http.js';
+import { missingSignIn } from '../src/services/secrets.js';
 import { rescuetime, partsOf } from '../src/providers/rescuetime.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
@@ -78,4 +79,8 @@ test('what is typed and what goes wrong', async () => {
       s.answer = answer; await assert.rejects(read(), (e) => e.name === 'ProviderError' && e.field === field && !e.message.includes('Bearer'));
     }
   });
+});
+
+test('a copy without the key is one that waits for its sign-in', () => {
+  assert.equal(missingSignIn({ platform: 'rescuetime', config: {} }), true); assert.equal(missingSignIn({ platform: 'rescuetime', config: { key: 'k' } }), false);
 });
