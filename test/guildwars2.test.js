@@ -56,6 +56,26 @@ test('characters add up, and a deleted one keeps its time', async () => {
   });
 });
 
+test('a renamed character is still the same one', async () => {
+  const s = api(); const a = s.make('Tybalt', 100, Date.now() - 20 * DAY); s.make('Rytlock', 40, Date.now() - 30 * DAY, '2015-05-05T10:00:00Z');
+  const { svc, id, entry, plays, earlier } = service();
+  await on(s, async () => {
+    await svc.sync(id);
+    a.name = 'Tybalt Leftpaw'; a.age += 3600; a.last_modified = iso(Date.now() - HOUR);
+    earlier(); await svc.sync(id);
+    assert.equal(entry().playtime_min, 141 * 60);
+    assert.deepEqual(plays().map((p) => p.minutes), [60]);
+
+    // two that swapped names, then one deleted under its new name
+    [s.characters[0].name, s.characters[1].name] = ['Rytlock', 'Tybalt Leftpaw'];
+    earlier(); await svc.sync(id);
+    assert.equal(entry().playtime_min, 141 * 60);
+    s.characters = [a]; earlier(); await svc.sync(id);
+    assert.equal(entry().playtime_min, 141 * 60);
+    assert.equal(plays().length, 1);
+  });
+});
+
 test('an incomplete answer changes nothing', async () => {
   const s = api(); s.make('Tybalt', 100, Date.now() - 20 * DAY);
   const { svc, id, entry } = service();
