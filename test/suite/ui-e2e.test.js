@@ -2234,7 +2234,7 @@ describe('Vestigo web UI (no password)', UI, () => {
       await page.locator('#log-q').fill('sync failure');
       await waitUntil(async () => !/presence warning/.test(await logText()) && /simulated sync failure/.test(await logText()), { message: 'search filter' });
       await page.locator('#log-q').fill('nothing-matches-this');
-      await page.locator('#log-list', { hasText: 'All clear' }).waitFor();
+      await page.locator('#log-list', { hasText: 'Nothing in the log matches “nothing-matches-this”' }).waitFor();
 
       const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#sys-dl').click()]);
       assert.match(dl.suggestedFilename(), /^vestigo-diagnostics-\d{4}-\d{2}-\d{2}\.json$/);
