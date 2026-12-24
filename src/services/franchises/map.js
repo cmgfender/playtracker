@@ -40,7 +40,8 @@ const RECENT_DAYS = 90;
  * What to play next in it, up to three, each with its reason:
  *  - carry_on: one you played lately and have not finished
  *  - yours: one in your library (or in a collection you have) you have not played
- *  - line: the next in the line of the series you have put the most time in (Zelda in 3D)
+ *  - line: the next in the line of the series you have put the most time in (Zelda in 3D), a main
+ *    game before a spin-off
  *  - newest: the newest main game, out already, not played
  *  - recent: the same, with a newer one this year that may not be out yet
  *  - start / order: nothing played yet, the first; else the next in release order
@@ -73,7 +74,10 @@ export function picksOf(items, { lines = [], next = null, now = Date.now() } = {
     .filter((x) => x.minutes > 0 && x.its.some(buy)).sort((a, b) => b.minutes - a.minutes || a.its.length - b.its.length)[0];
   if (best) {
     const last = best.its.reduce((a, it, i) => (done(it) ? i : a), -1);
-    const pick = best.its.slice(last + 1).find(buy) || [...best.its.slice(0, Math.max(last, 0))].reverse().find(buy);
+    // (its next main game before a spin-off that came between: after Breath of the Wild, Tears of the Kingdom)
+    const after = best.its.slice(last + 1); const before = best.its.slice(0, Math.max(last, 0)).reverse();
+    const main = (it) => buy(it) && mains.includes(it);
+    const pick = after.find(main) || after.find(buy) || before.find(main) || before.find(buy);
     add(pick, 'line', { line: best.l.name, played: best.l.played, total: best.l.total });
   }
   // one you have already
