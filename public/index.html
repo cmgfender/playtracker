@@ -25,6 +25,8 @@
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <div class="vh" id="alerts" role="alert"></div>
   <noscript>Vestigo needs JavaScript.</noscript>
+  <!-- a browser from before the autumn of 2020 cannot read the scripts below, and would show the opening screen for ever -->
+  <script>if(!window.Promise||!Promise.any)document.getElementById('app').innerHTML='<div class="empty" style="padding:15vh 24px 0;text-align:center"><h2>This browser is too old for Vestigo</h2><p>Update it, or open this page in a newer Chrome, Edge, Firefox or Safari.</p></div>'</script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

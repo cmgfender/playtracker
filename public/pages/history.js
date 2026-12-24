@@ -3,6 +3,7 @@ import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, 
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
+import { cssColor } from '../older.js';
 
 // =====================================================================
 // Improve history: answer "when did you play this?" for the least certain games, with what is
@@ -14,7 +15,7 @@ export async function historyPage(view, stale) {
   const steam = (accts.items || accts).filter((a) => a.platform === 'steam');
   const m = rev.meter;
   const all = Object.values(m).reduce((a, x) => a + x, 0);
-  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
+  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', cssColor('color-mix(in srgb, var(--good) 45%, var(--panel))'), 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
   // years from the oldest evidence (release, first unlock, first played...) to tracking start;
   // with none, 25 years back (and never later than 1970: an old console's games go back that far)
   const years = (it) => {
