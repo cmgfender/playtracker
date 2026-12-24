@@ -74,6 +74,7 @@ const date = (v) => {
   const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00` : s.replace(' ', 'T'));
   return Number.isFinite(t) && t > Date.UTC(1971, 0, 1) ? t : null;
 };
+const VESTIGO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isoOf = (t) => (t ? new Date(t).toISOString() : '');
 
 /**
@@ -115,8 +116,11 @@ export function yamtrackGames(text) {
     if (!g.image && /^https?:\/\//i.test(r.image || '') && !/\/none\.svg$|img_none/i.test(r.image)) g.image = r.image;
     games.set(key, g);
   }
-  const list = [...games.values()].map((g) => ({
+  // (those IGDB knows first: of two games with one title, the match goes to the first)
+  const list = [...games.values()].sort((a, b) => (b.source === 'igdb') - (a.source === 'igdb')).map((g) => ({
     title: g.title,
+    // (an id Vestigo made, see manualId: a game it kept apart from any other of its title)
+    ...(g.source === 'manual' && VESTIGO_ID.test(g.id) && { whole_key: g.id }),
     // no platform: Yamtrack doesn't say where a game was played, so a game one of your accounts
     // tracks keeps that account's total (the file adds dates and details), as any import
     platform: 'import',
