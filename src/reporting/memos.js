@@ -29,7 +29,7 @@ export function noteOf({ games, finished }) {
 }
 
 /** A note nobody wrote in: all of it is as noteOf writes it. */
-const UNTOUCHED = /^(?:Nothing played\.|Played for [\dhm ]+\.\n\n(?:- [^\n]+\n?)+(?:\n+Finished [^\n]+\.)*|Finished [^\n]+\.(?:\nFinished [^\n]+\.)*)(?:\n\n#\S+)?$/;
+const UNTOUCHED = /^(?:Nothing played\.|Played for [\dhm ]+\.\n\n- [^\n]+(?:\n- [^\n]+)*(?:\n+Finished [^\n]+\.)*|Finished [^\n]+\.(?:\nFinished [^\n]+\.)*)(?:\n\n#\S+)?$/;
 
 /** Asks Memos, at /api/v1 or, from the versions that moved it, at /api. */
 function client(config, fetch, memo = new Map()) {
@@ -37,9 +37,9 @@ function client(config, fetch, memo = new Map()) {
   return async function ask(method, path, body, also = []) {
     if (!memo.has('root')) {
       for (const root of ['/api/v1', '/api']) {
-        const { status, data } = await go(root, 'GET', '/auth/me', undefined, [404]);
+        const { status, data } = await go(root, 'GET', '/auth/me', undefined, [404, 410]);
         if (status === 401 || status === 403) throw new ReportError('Memos turned down the access token', { field: 'token' });
-        if (status === 404) continue;
+        if (status === 404 || status === 410) continue; // (410: versions that dropped the old address say so)
         if (typeof (data?.user ?? data)?.name !== 'string') throw unknown();
         memo.set('root', root); break;
       }
