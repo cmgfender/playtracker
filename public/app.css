@@ -2790,7 +2790,7 @@ html.in-app .wr-head p.wr-story a { color: var(--accent-ink); text-decoration: n
 /* a series you have nothing of: smaller, with no covers to make room for */
 .sl-h { margin: 30px 0 12px; font-size: 1.125rem; }
 .sl-grid.sl-others { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
-.sl-card.sl-new { min-height: 92px; padding: 12px 14px; border-radius: 14px; }
+.sl-card.sl-new { min-height: 92px; padding: 12px 14px; border-radius: 16px; }
 .sl-card.sl-new .ttl { max-width: none; font-size: 1rem; }
 .sl-new .yrs { display: block; }
 html.big-type .sl-grid.sl-others { grid-template-columns: 1fr; }
