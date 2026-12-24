@@ -1,7 +1,7 @@
 // =====================================================================
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
-// Grouvee, Gamery, HowLongToBeat and Savepoint. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
+// Grouvee, Gamery, HowLongToBeat, Savepoint and Slaanesh. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
 // A front end lists every ROM and every game you own. Only games with something to say come in
@@ -460,6 +460,31 @@ function savepoint(games) {
   return { rows: rows.filter((r) => r.title), left_out };
 }
 
+/** Slaanesh's list, as GET /api/games there gives it. The playthroughs Vestigo itself wrote there stay out. */
+function slaanesh(games) {
+  const on = (g, list) => Array.isArray(g.categories) && g.categories.includes(list);
+  const NAMED = { completed: 'beaten', mastered: 'completed', discarded: 'dropped', 'on hold': 'paused' };
+  const rows = []; let left_out = 0;
+  for (const g of games) {
+    if (!g || typeof g !== 'object' || typeof g.name !== 'string') { left_out++; continue; }
+    const plays = (Array.isArray(g.playthrough_info) ? g.playthrough_info : []).filter((p) => p && typeof p === 'object' && p.comment !== 'From Vestigo');
+    const day = (p) => (/^\d{4}-\d\d-\d\d$/.test(p.date) ? p.date : null);
+    const days = plays.map(day).filter(Boolean).sort();
+    const status = NAMED[lower(g.game_status)] || (on(g, 'playing') ? 'playing' : on(g, 'played') ? 'beaten' : on(g, 'wishlist') ? 'wishlist' : on(g, 'backlog') ? 'backlog' : undefined);
+    const rated = plays.map((p) => Number(p.rating)).filter((n) => n > 0 && n <= 100);
+    const consoles = [...new Set(plays.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    rows.push({
+      title: g.name.trim(), platform: consoles.length === 1 ? platformKey(consoles[0]) || 'import' : 'import', status,
+      playtime_minutes: Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0)),
+      rating: rated.length ? Math.max(1, Math.round(rated.reduce((a, b) => a + b, 0) / rated.length / 10)) : undefined,
+      notes: [g.comment, ...plays.map((p) => p.comment)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
+      ...(days.length ? { last_played: days.at(-1) } : {}),
+      ...(days.length && status === 'beaten' ? { beaten_on: days[0] } : {}), ...(days.length && status === 'completed' ? { completed_on: days.at(-1) } : {}), ...(days.length && status === 'dropped' ? { dropped_on: days.at(-1) } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out };
+}
+
 // ---------- which app a file is from ----------
 
 const has = (row, ...keys) => keys.every((k) => k in row);
@@ -474,11 +499,12 @@ export function appCsv(csv) {
   if (has(r, 'name') && (has(r, 'completion_status') || has(r, 'sources')) && (has(r, 'time_played') || has(r, 'playtime') || has(r, 'last_played'))) return finish('Playnite', playnite(csv));
   return null;
 }
-/** JSON another app wrote (lutris -lj, NX Activity Log's export, Savepoint's), or null. */
+/** JSON another app wrote (lutris -lj, NX Activity Log's export, Savepoint's, Slaanesh's), or null. */
 export function appJson(j) {
   const g = Array.isArray(j) ? j[0] : null;
   if (g && typeof g === 'object' && has(g, 'name', 'slug', 'runner', 'playtime', 'lastplayed')) return finish('Lutris', lutris(j));
   if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
+  if (Array.isArray(j) && j.some((g) => g && typeof g === 'object' && has(g, 'igdb_id', 'game_status', 'playthrough_info'))) return finish('Slaanesh', slaanesh(j));
   if (j?.app === 'savepoint' && Array.isArray(j.games)) return finish('Savepoint', savepoint(j.games));
   return null;
 }

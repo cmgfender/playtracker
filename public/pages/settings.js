@@ -202,7 +202,7 @@ export const SETTINGS_INDEX = [
     ['assumed', 'Games with no hours', 'history', '#64748b', 'assumed estimate playtime xbox 360 ps3 vita achievements zero'],
   ]],
   ['Your data', [
-    ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack floppy savepoint switch spreadsheet paste file zip'],
+    ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack floppy savepoint slaanesh switch spreadsheet paste file zip'],
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
@@ -525,6 +525,7 @@ Celeste,PC,1:30</pre>
             <p><b>Grouvee</b> · Export your collection as CSV and choose the file.</p>
             <p><b>Gamery</b> · Export your library as CSV and choose the file as it is, without opening it in a spreadsheet first. It has progress, scores and reviews, but no hours.</p>
             <p><b>HowLongToBeat</b> · Export your games from your profile and choose the CSV file.</p>
+            <p><b>Slaanesh</b> · Open <code>/api/games</code> at its address, save the page as a file and choose it here. Status, hours, dates, ratings and comments come in.</p>
             <p><b>Savepoint</b> · On its Agents page, choose Export JSON and select the file here. Status, ratings, hours and what you wrote come in.</p>
             <p><b>GameTrack</b> · Choose Settings › Export in GameTrack. Select the ZIP file here. Unlock dates help place earlier hours on your timeline.</p>
             <p><b>Floppy</b> · Choose Settings › Data Management, export a CSV and select it here. Vestigo reads your games, time, status, scores, dates and notes.</p>

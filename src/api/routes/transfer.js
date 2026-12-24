@@ -76,7 +76,7 @@ export function register(r, app, ctx) {
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
     let rows;
-    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log, Savepoint
+    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log, Savepoint, Slaanesh
     if (other) return importApp(c, other);
     if (c.rawType === 'csv') rows = plainTitles(c.rawBody) || parseCsv(appHeader(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
