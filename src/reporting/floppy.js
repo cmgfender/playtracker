@@ -101,7 +101,7 @@ export const floppy = {
     'A game you already track in Floppy gets no second entry. Its entry only gains: more time, and a rating or date that was empty.',
     'A game you track there with several entries is left alone.',
     'Floppy looks up each game on IGDB, so the first send can take a while.',
-    'A game removed from Vestigo stays in Floppy.',
+    'A game removed from Vestigo stays in Floppy, and so does the entry of one you match to another game.',
     'If Floppy already reads your games from Vestigo, leave this off. A game IGDB doesn’t know could end up there twice.',
     'If you use Vestigo on your phone and on a server, turn this on in only one of them.',
     'To bring your Floppy games into Vestigo, export a CSV there and choose the file under Settings › Import. Hours that came from Vestigo stay out.',
@@ -119,13 +119,18 @@ export const floppy = {
     const seen = new Set(); const rows = []; const games = libraryGames(db);
     // (a copy IGDB doesn't know is found there by its title, where it would overwrite the one IGDB does know)
     const matched = new Set(games.filter((g) => g.igdb_id).map((g) => normalizeTitle(g.title)));
+    const titles = new Set(games.map((g) => normalizeTitle(g.title)));
     for (const g of games) {
       const title = normalizeTitle(g.title);
-      const name = g.igdb_id ? `igdb:${g.igdb_id}` : title || g.title;
-      if (seen.has(name) || (!g.igdb_id && title && matched.has(title))) continue; // (two copies in the library: Floppy holds a game once)
-      seen.add(name);
+      const which = g.igdb_id ? `igdb:${g.igdb_id}` : title || g.title;
+      if (seen.has(which) || (!g.igdb_id && title && matched.has(title))) continue; // (two copies in the library: Floppy holds a game once)
+      seen.add(which);
       const says = { status: STATUS[g.status] || (g.last_played && g.last_played >= recent ? 'In progress' : 'Paused'), minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
-      rows.push({ key: String(g.id), sig: JSON.stringify(says), title: g.title, game: { ...g, name: names.of(g.id) }, says, before: before.get(String(g.id)) || [] });
+      const name = names.of(g.id);
+      const sent = (before.get(String(g.id)) || []).filter((b) => b.of === name); // (a deleted game's number is used again)
+      // (what it was called before, unless that is another game of yours now)
+      const earlier = sent.filter((b) => b.title && !titles.has(normalizeTitle(b.title))).map(({ title: t }) => ({ title: t }));
+      rows.push({ key: String(g.id), sig: JSON.stringify({ of: name, title: g.title, ...says }), title: g.title, game: { ...g, name }, says, before: sent, earlier });
     }
     return { rows };
   },
@@ -137,7 +142,7 @@ export const floppy = {
     const find = memo.get('find'); const done = []; let failed = null;
     for (const r of rows) {
       try {
-        await one(ask, r, find(r.game)); done.push(r.key);
+        await one(ask, r, find(r.game) || r.earlier.map(find).find((x) => x?.[0].item.source === 'manual')); done.push(r.key);
       } catch (err) {
         // (one game Floppy can't look up on IGDB is no reason to hold back the others)
         if (!err.lookup) { if (!done.length) throw err; return done; }
