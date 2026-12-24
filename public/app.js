@@ -267,6 +267,7 @@ document.addEventListener('error', (e) => {
     t.src = full;
     return;
   }
+  state.missed = true; // (a cover lost on the way is asked for again when the network is back)
   IMG_FAIL[t.dataset.fail]?.(t);
 }, true);
 document.addEventListener('load', (e) => {
@@ -518,6 +519,7 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
     if (generation !== sessionGeneration) throw new Error('Session changed');
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
+    if (!copy && method === 'GET') state.missed = true; // (asked for again when the network is back)
     if (!copy) throw window.vestigoApp?.mode === 'device' ? err : Object.assign(new Error(window.vestigoApp ? 'Can’t reach your server' : 'Can’t reach the server'), { offline: true, cause: err });
     if (view) view.saved = true;
     setOffline(copy.at);
@@ -1122,7 +1124,7 @@ if (window.vestigoApp && typeof ResizeObserver === 'function') {
 }
 // WebKit on iOS shows :active (the pressed look of buttons, tabs and cards) only once a touch listener exists
 document.addEventListener('touchstart', () => {}, { passive: true });
-export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
+export const state = { needLogin: false, authEnabled: false, settings: null, syncing: false, syncNames: [], view: null, offline: null, missed: false, badges: {}, latestYear: new Date().getFullYear(), installPrompt: null };
 
 /**
  * The navigation, in its groups. `path` is the prefix that marks an entry current (Year in review
@@ -1724,6 +1726,7 @@ export async function route({ focus = false } = {}) {
     const drawn = new MutationObserver(() => { if (!stale()) addTabs(); });
     if (bar) drawn.observe(view, { childList: true });
     const load = loadingView = { live: false, saved: false };
+    state.missed = false;
     try {
       await pages[name](view, ...m.slice(1), stale);
       if (!stale() && load.live && !load.saved) setOffline(null);
@@ -1954,16 +1957,18 @@ export function rerender() {
   const list = state.longList?.now();
   if (list) { keepPlace(); markPlace(); } // (as many of its rows are drawn again as there were)
   const key = focusKey(document.activeElement);
-  // Keep a Tidy up search through a save or reversal on this same page.
+  // Keep what is typed in a search through a save or reversal on this same page.
   // A different page or login must never receive the previous title.
-  const query = current() === '/librarian' && $('#lr-find')?.value;
+  const at = current();
+  const searches = $$('#view :is(input[type=search], #fr-q, #log-q)[id]').filter((f) => f.value).map((f) => [f.id, f.value]);
   const generation = sessionGeneration;
   const pending = route();
   const target = $('#view');
   return pending.then(() => {
-    if (query && generation === sessionGeneration && target && target === $('#view') && current() === '/librarian') {
-      const field = target.querySelector('#lr-find');
-      if (field && !field.value) {
+    if (generation === sessionGeneration && target && target === $('#view') && current() === at) {
+      for (const [id, query] of searches) {
+        const field = document.getElementById(id);
+        if (!field || field.value) continue;
         field.value = query;
         field.dispatchEvent(new Event('input', {bubbles:true}));
       }
@@ -2114,7 +2119,18 @@ function reconnect() {
     field.dispatchEvent(new Event('input'));
     return;
   }
-  rerender();
+  // A phone says "online" each time it moves between Wi-Fi and mobile data. A page that has everything
+  // it asked for stays as it is, and one in use is left alone until it is free (the offline bar stays).
+  if ((state.offline || state.missed) && !halfDone()) rerender();
+}
+/**
+ * Something a redraw would take away: a sheet, games picked, an import being looked at, words in a form.
+ * (A search is carried over, a game's note keeps itself, and a setting is saved on leaving its field.)
+ */
+function halfDone() {
+  if ($('.overlay:not(.closing), #view :is(#lib-bulk:not([hidden]), #s-bulk:not(.hide), #imp-r:not(:empty))')) return true;
+  return $$('#view :is(textarea, input):not([type=checkbox], [type=radio], [type=hidden], [type=file], [type=color], [type=search], #fr-q, #log-q, #g-notes)')
+    .some((f) => f === document.activeElement || (f.value !== f.defaultValue && !f.matches('[data-str], [data-num]')));
 }
 
 // ---------- sync polling ----------
