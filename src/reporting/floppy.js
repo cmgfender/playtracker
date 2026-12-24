@@ -18,6 +18,7 @@ export const SOURCE = 'Vestigo';
 const isOurs = (source) => String(source || '').trim().toLowerCase() === 'vestigo';
 const PAGE = 500;
 const unknown = () => new ReportError('Floppy gave an answer Vestigo does not know');
+const LONG = 255; // (the longest title it keeps)
 const parse = (sig) => { try { return JSON.parse(sig); } catch { return null; } };
 /** Time to add. (A bare number is hours when an entry is added, and minutes when one is changed.) */
 const spell = (minutes) => `${Math.floor(minutes / 60)}h ${minutes % 60}min`;
@@ -67,7 +68,7 @@ function matcher(entries) {
     const own = g.igdb_id && games.get(`igdb/${g.igdb_id}`);
     if (own) return own;
     // (two games that IGDB tells apart are never one, whatever they are called)
-    const id = (byTitle.get(normalizeTitle(g.title)) || []).find((x) => !g.igdb_id || !x.startsWith('igdb/'));
+    const id = (byTitle.get(normalizeTitle(g.title.slice(0, LONG))) || []).find((x) => !g.igdb_id || !x.startsWith('igdb/'));
     return id ? games.get(id) : null;
   };
 }
@@ -169,7 +170,7 @@ async function one(ask, { game: g, says, before }, there) {
     return;
   }
   const body = {
-    ...(g.igdb_id ? { source: 'igdb', media_id: String(g.igdb_id) } : { source: 'manual', title: g.title.slice(0, 255), ...(g.cover ? { image_url: g.cover } : {}) }),
+    ...(g.igdb_id ? { source: 'igdb', media_id: String(g.igdb_id) } : { source: 'manual', title: g.title.slice(0, LONG), ...(g.cover ? { image_url: g.cover } : {}) }),
     status: says.status, progress: spell(says.minutes), entry_source: SOURCE,
     ...(says.score !== null ? { score: says.score } : {}), ...(says.end_date ? { end_date: says.end_date } : {}),
     // (without this it works a start out from the end and the hours)
