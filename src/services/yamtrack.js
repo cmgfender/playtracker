@@ -74,6 +74,7 @@ const date = (v) => {
   const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00` : s.replace(' ', 'T'));
   return Number.isFinite(t) && t > Date.UTC(1971, 0, 1) ? t : null;
 };
+const VESTIGO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isoOf = (t) => (t ? new Date(t).toISOString() : '');
 
 /**
@@ -115,11 +116,15 @@ export function yamtrackGames(text) {
     if (!g.image && /^https?:\/\//i.test(r.image || '') && !/\/none\.svg$|img_none/i.test(r.image)) g.image = r.image;
     games.set(key, g);
   }
-  const list = [...games.values()].map((g) => ({
+  // (those IGDB knows first: of two games with one title, the match goes to the first)
+  const list = [...games.values()].sort((a, b) => (b.source === 'igdb') - (a.source === 'igdb')).map((g) => ({
     title: g.title,
+    // (an id Vestigo made, see manualId: a game it kept apart from any other of its title)
+    ...(g.source === 'manual' && VESTIGO_ID.test(g.id) && { whole_key: g.id }),
     // no platform: Yamtrack doesn't say where a game was played, so a game one of your accounts
     // tracks keeps that account's total (the file adds dates and details), as any import
     platform: 'import',
+    whole_game: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : true, // (which of two games with one title)
     playtime_minutes: g.minutes,
     last_played: g.minutes > 0 && g.last ? isoOf(g.last) : '',
     first_played: g.minutes > 0 && g.first ? isoOf(g.first) : '',
@@ -180,6 +185,7 @@ export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   const setMeta = db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, ?, 'import', 0, 0, 0)
     ON CONFLICT(game_id) DO UPDATE SET igdb_id = excluded.igdb_id, matched_by = 'import', fetched_at = 0, tries = 0, name = NULL, slug = NULL, url = NULL, summary = NULL,
       release_date = NULL, rating = NULL, rating_count = NULL, ttb_main = NULL, ttb_extra = NULL, ttb_complete = NULL, cover_image = NULL`);
+  const held = db.prepare('SELECT 1 FROM game_meta m JOIN games g ON g.id = m.game_id WHERE m.igdb_id = ? AND g.norm_title = ?');
   const dropTags = db.prepare('DELETE FROM game_tags WHERE game_id = ?');
   const apartOf = db.prepare("SELECT game_id id FROM entries WHERE ext_id = ?");
   for (const g of games) {
@@ -188,6 +194,7 @@ export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
     const id = (apart.has(g) ? apartOf.get(`import:igdb ${g.igdb_id}:${norm}`) : gameOf.get(norm))?.id;
     if (!id) continue;
     const m = metaOf.get(id);
+    if (m?.igdb_id !== g.igdb_id && held.get(g.igdb_id, normalizeTitle(g.title))) continue; // (another game of this title is that one)
     // only where IGDB has nothing yet, or matched by the title alone; a match you picked stays
     if (m && (m.locked || m.igdb_id === g.igdb_id || (m.igdb_id != null && m.matched_by !== 'title'))) continue;
     setMeta.run(id, g.igdb_id);
