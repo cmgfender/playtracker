@@ -7,6 +7,10 @@ export default {
     ['Castlevania: Lords of Shadow', 'Lords of Shadow', "MercurySteam's reboot trilogy about Gabriel Belmont"],
     ['Castlevania Requiem: Symphony of the Night & Rondo of Blood', 'Collections and Belmont\'s Curse', 'The older games collected for modern consoles and PC, then Belmont\'s Curse'],
   ],
+  guide: {
+    about: "Konami's gothic action games: the Belmonts and their heirs against Dracula, over centuries. The early ones go stage by stage, and Symphony of the Night opened up the castle to explore.",
+    start: 'Symphony of the Night or Aria of Sorrow for exploring, Super Castlevania IV for the stages. Lords of Shadow is a separate retelling.',
+  },
   look: ['#4a1426', '#b8893b'],
   map: {
     kind: 'rail', title: 'A thousand years of Dracula',

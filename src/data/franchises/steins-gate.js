@@ -20,5 +20,6 @@ export default {
     [2018, 'Steins;Gate Elite', 'remake', { of: 'Steins;Gate', era: 'The first three' }],
     [2019, 'Robotics;Notes DaSH'],
     [2022, 'Anonymous;Code'],
+    [2026, 'Steins;Gate Re:Boot', 'remake', { of: 'Steins;Gate' }],
   ],
 };

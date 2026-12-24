@@ -6,6 +6,10 @@ export default {
     ['The Dark Pictures Anthology: Man of Medan', 'Season One', 'Four short stand-alone horror stories, about one a year, and a VR spin-off'],
     ['Directive 8020', 'Season Two', 'The second season, opening with sci-fi horror aboard a colony ship'],
   ],
+  guide: {
+    about: "Supermassive's horror films to play, alone or passing the pad around. Anyone can die, and the story goes on.",
+    start: 'Any of them: each is a story of its own.',
+  },
   entries: [
     [2019, 'The Dark Pictures Anthology: Man of Medan', 'main', { aka: ['Man of Medan'] }],
     [2020, 'The Dark Pictures Anthology: Little Hope', 'main', { aka: ['Little Hope'] }],

@@ -6,6 +6,10 @@ export default {
     ['The Awesome Adventures of Captain Spirit', 'The Diaz brothers', "Sean and Daniel's road trip, and the Captain Spirit spin-off"],
     ['Life Is Strange: True Colors', 'Later games', "Alex Chen in Haven Springs, then Max Caulfield's return"],
   ],
+  guide: {
+    about: 'Story games about young people with an unusual power, where choices matter. Dontnod made the first two, and Deck Nine the later ones.',
+    start: 'Life Is Strange. Before the Storm comes before it, and Double Exposure follows Max years later.',
+  },
   look: ['#3f7f8c', '#d98a4e'],
   map: {
     kind: 'rail', title: 'A power, and a town',

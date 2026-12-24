@@ -5,6 +5,11 @@ export default {
     ['Metal Slug', 'SNK', 'The Neo Geo originals by the former Nazca team at SNK, up to 3'],
     ['Metal Slug 4', 'After SNK', "4 onward by new teams after SNK's bankruptcy, the compilations, and Tactics"],
   ],
+  guide: {
+    about: 'Hand-drawn run-and-gun arcade games full of tanks, camels and jokes. Nazca made the first for SNK.',
+    start: 'Metal Slug, or Metal Slug X or 3. The Anthology holds the first six.',
+  },
+  look: ['#5a5a24', '#d98a2c'],
   entries: [
     [1996, 'Metal Slug', 'main', { aka: ['Metal Slug: Super Vehicle-001'] }],
     [1998, 'Metal Slug 2'],

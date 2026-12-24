@@ -6,6 +6,10 @@ export default {
     ['Guitar Hero III: Legends of Rock', 'Neversoft', "Activision's yearly games, led by Neversoft, from III to Warriors of Rock"],
     ['Guitar Hero Live', 'FreeStyleGames', 'A new six-button guitar and live-action crowds'],
   ],
+  guide: {
+    about: 'Rhythm games played on a plastic guitar. Harmonix made the first ones, and Neversoft took over with III, while World Tour added drums and singing.',
+    start: 'Any of them: pick the songs you like.',
+  },
   look: ['#3b1d5e', '#f08a24'],
   map: {
     kind: 'lanes', title: 'Who built the stage',

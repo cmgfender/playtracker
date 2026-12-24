@@ -5,6 +5,11 @@ export default {
     ['Suikoden', 'Gate Rune and Dunan', 'The Gate Rune War and the Dunan Unification War, on PlayStation'],
     ['Suikoden III', 'PlayStation 2 and DS', 'III, IV and V, with the Tactics and Tierkreis spin-offs'],
   ],
+  guide: {
+    about: "Konami's role-playing games about 108 allies gathered into one castle and one war. They share a world and its history.",
+    start: 'Suikoden, then II, remastered together. The story of II follows a few years on.',
+  },
+  look: ['#1f4a5a', '#c9a24a'],
   entries: [
     [1995, 'Suikoden', 'main', { aka: ['Gensō Suikoden'] }],
     [1998, 'Suikoden II'],

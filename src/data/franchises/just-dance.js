@@ -6,6 +6,11 @@ export default {
     ['Just Dance 2014', 'Named by year', 'A new game each year named for the next, with Just Dance Unlimited from 2016'],
     ['Just Dance 2023 Edition', 'One app', 'One online game updated each year, with the Just Dance+ subscription'],
   ],
+  guide: {
+    about: "Ubisoft's dance games: follow the dancer on the screen.",
+    start: 'The newest one, or the one with the songs you like.',
+  },
+  look: ['#8a1a7a', '#2fb8c9'],
   entries: [
     [2009, 'Just Dance'],
     [2010, 'Just Dance 2'],

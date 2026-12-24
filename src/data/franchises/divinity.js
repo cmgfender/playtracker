@@ -5,6 +5,10 @@ export default {
     ['Divine Divinity', 'Real-time Rivellon', 'Real-time action RPGs, and the Dragon Commander strategy spin-off'],
     ['Divinity: Original Sin', 'Original Sin', "Larian's turn-based co-op RPGs"],
   ],
+  guide: {
+    about: "Larian Studios' role-playing games set in Rivellon. They have changed form many times, from action games to the turn-based Original Sin.",
+    start: 'Divinity: Original Sin II. It is set long after the first and does not need it.',
+  },
   entries: [
     [2002, 'Divine Divinity'],
     [2004, 'Beyond Divinity'],

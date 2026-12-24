@@ -8,6 +8,26 @@ export default {
     ['Empire: Total War', 'Warscape', 'A new engine from Empire on: gunpowder, sea battles, Shogun 2 to Attila'],
     ['Total War: Warhammer', 'Warhammer and beyond', 'The Warhammer trilogy, the Sagas, Three Kingdoms and Pharaoh'],
   ],
+  guide: {
+    about: "Creative Assembly's strategy games in two halves: run an empire in turns on the map, then lead its armies in real-time battles.",
+    start: 'The period you like best: Shogun 2, Rome II and Three Kingdoms are common places to begin. Only the Warhammer games belong together.',
+    lines: [
+      ['Warhammer', 'A trilogy: owning them together joins their maps', ['Total War: Warhammer', 'Total War: Warhammer II', 'Total War: Warhammer III']],
+    ],
+  },
+  look: ['#6a1a1a', '#c9a04a'],
+  map: {
+    kind: 'lanes', title: 'Where and when to go to war',
+    note: 'Each game is a place and a time. No story carries over, except in Warhammer.',
+    rows: [
+      ['Ancient world', 'From the Bronze Age to the fall of Rome', ['Rome: Total War', 'Total War: Rome II', 'Total War: Attila', 'A Total War Saga: Troy', 'Total War: Pharaoh']],
+      ['China', 'The Three Kingdoms', ['Total War: Three Kingdoms']],
+      ['Middle Ages', "Europe's kingdoms, and Britain after the Vikings", ['Medieval: Total War', 'Medieval II: Total War', 'Total War Saga: Thrones of Britannia']],
+      ['Japan', 'The warring clans, and the end of the samurai', ['Shogun: Total War', 'Total War: Shogun 2', 'Total War: Shogun 2 – Fall of the Samurai']],
+      ['Gunpowder', 'Colonies, revolutions and Napoleon', ['Empire: Total War', 'Napoleon: Total War']],
+      ['Fantasy', 'The world of Warhammer', ['Total War: Warhammer', 'Total War: Warhammer II', 'Total War: Warhammer III']],
+    ],
+  },
   entries: [
     [2000, 'Shogun: Total War'],
     [2002, 'Medieval: Total War'],

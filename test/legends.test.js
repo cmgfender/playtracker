@@ -177,7 +177,7 @@ describe('legends in a library', () => {
     assert.equal(p.totals.games, 8);
     const c = await h.get('/legends/career/all');
     assert.deepEqual([c.name, c.totals.games, c.totals.played, c.totals.finished, c.totals.minutes], ['Your career', 8, 7, 1, 3020]);
-    assert.equal(chapter(c, 'reach'), '8 games in all, 7 played, 1 finished. They span 3 series, Halo (20 hours) and The Legend of Zelda (15 hours) most of all.');
+    assert.equal(chapter(c, 'reach'), '8 games in all, 7 played, 1 finished. They span 4 series, Halo (20 hours) and The Legend of Zelda (15 hours) most of all.');
     // a genre: three games of it make a career; two (science fiction) do not
     const l = await h.get('/legends');
     assert.deepEqual(l.genres.map((x) => [x.kind, x.id, x.name, x.games, x.minutes]), [['genre', 'shooters', 'Shooters', 3, 1440]]);

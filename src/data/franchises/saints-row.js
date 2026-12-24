@@ -6,6 +6,10 @@ export default {
     ['Saints Row: The Third', 'Over the top', 'Steelport, a simulation and Hell: the series turns absurd'],
     ['Saints Row (2022)', 'Reboot', 'A new crew of Saints in Santo Ileso'],
   ],
+  guide: {
+    about: "Volition's open-world gang games, which got sillier each time: from street crime to superpowers and an alien invasion.",
+    start: 'Saints Row: The Third, or 2 for the older style. The 2022 game starts over with new people.',
+  },
   look: ['#5b2a86', '#c9a227'],
   map: {
     kind: 'rail', title: 'From a street gang to the White House',

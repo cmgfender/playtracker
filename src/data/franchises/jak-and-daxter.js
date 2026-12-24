@@ -5,6 +5,11 @@ export default {
     ['Jak and Daxter: The Precursor Legacy', 'Naughty Dog', "Naughty Dog's PS2 trilogy and Jak X"],
     ['Daxter', 'Other studios', "Ready at Dawn's Daxter and High Impact's The Lost Frontier"],
   ],
+  guide: {
+    about: "Naughty Dog's games for PlayStation 2: a sunny platform game that turned, from the second on, into an open city with guns.",
+    start: 'The Precursor Legacy, then Jak II and Jak 3: one story.',
+  },
+  look: ['#2a5f4a', '#e08a2c'],
   entries: [
     [2001, 'Jak and Daxter: The Precursor Legacy'],
     [2003, 'Jak II', 'main', { aka: ['Jak II: Renegade'] }],

@@ -8,6 +8,11 @@ export default {
     ["Yoshi's Story", 'Platformers', "Yoshi's Story, the tilt and touch games, and the Yoshi's Island sequels"],
     ["Yoshi's Woolly World", 'Good-Feel', "Good-Feel's worlds of yarn and craft, and the Mysterious Book"],
   ],
+  guide: {
+    about: "Nintendo's gentlest platform games: throw eggs, flutter and find the flowers, in worlds of crayon, wool and cardboard.",
+    start: "Yoshi's Island for the classic, or Woolly World or Crafted World for the easiest.",
+  },
+  look: ['#2f7a2a', '#f0924a'],
   entries: [
     [1991, 'Yoshi', 'main', { aka: ['Mario & Yoshi'] }],
     [1992, "Yoshi's Cookie"],

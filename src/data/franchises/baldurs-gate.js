@@ -6,6 +6,10 @@ export default {
     ["Baldur's Gate: Enhanced Edition", 'Beamdog', "Beamdog's Enhanced Editions of BioWare's games, and Siege of Dragonspear"],
     ["Baldur's Gate 3", 'Larian', "Larian's turn-based sequel, set over a century after the Bhaalspawn saga"],
   ],
+  guide: {
+    about: 'Role-playing games by the rules of Dungeons & Dragons, set in the Forgotten Realms. BioWare made the first two, and Larian Studios made the third.',
+    start: "Baldur's Gate 3 is a new story set over a century later. The first two are one saga, best played in order.",
+  },
   look: ['#6b2a1c', '#c79a4b'],
   map: {
     kind: 'rail', title: "Bhaal's children",

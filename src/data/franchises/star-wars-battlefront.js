@@ -5,6 +5,10 @@ export default {
     ['Star Wars: Battlefront', 'Pandemic', "Pandemic's Battlefronts, and Rebellion's handheld squadrons"],
     ['Star Wars Battlefront (2015)', 'DICE', "DICE's reboot and its sequel, and Aspyr's collection of the originals"],
   ],
+  guide: {
+    about: 'Large battles from the Star Wars films, on foot, in vehicles and as heroes. Pandemic made the first two, and DICE started over in 2015.',
+    start: 'Battlefront II, either the 2005 or the 2017 one.',
+  },
   entries: [
     [2004, 'Star Wars: Battlefront'],
     [2005, 'Star Wars: Battlefront II', 'main', { aka: ['Star Wars: Battlefront 2 (Classic, 2005)'] }],

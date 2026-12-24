@@ -6,6 +6,10 @@ export default {
     ['The Walking Dead', 'Telltale', "Lee and then Clementine's story, and Michonne, told by Telltale"],
     ['The Walking Dead: The Final Season', 'The Final Season', "Clementine's last season, finished by Skybound after Telltale closed"],
   ],
+  guide: {
+    about: "Telltale's story games in the world of the comics, where what you say and whom you save matters more than aim.",
+    start: 'Season One. The seasons follow Clementine as she grows up.',
+  },
   entries: [
     [2012, 'The Walking Dead', 'main', { aka: ['The Walking Dead: Season One'] }],
     [2013, 'The Walking Dead: Season Two'],

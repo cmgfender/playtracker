@@ -6,6 +6,10 @@ export default {
     ['Duke Nukem 3D', 'The 3D Duke', 'Duke Nukem 3D, its console spin-offs and Manhattan Project'],
     ['Duke Nukem Forever', 'Gearbox', 'Forever, at last, and Duke Nukem 3D released again'],
   ],
+  guide: {
+    about: 'An action hero of few manners: first in side-scrolling games, then in the 1996 shooter Duke Nukem 3D that made his name.',
+    start: 'Duke Nukem 3D, in the 20th Anniversary World Tour.',
+  },
   entries: [
     [1991, 'Duke Nukem', 'main', { aka: ['Duke Nukum'] }],
     [1993, 'Duke Nukem II'],

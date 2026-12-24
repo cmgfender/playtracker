@@ -7,6 +7,10 @@ export default {
     ['Return to Castle Wolfenstein', 'Activision years', 'Gray Matter, Splash Damage and Raven bring the series back'],
     ['Wolfenstein: The New Order', 'MachineGames', 'An alternate history in which the Nazis won the war'],
   ],
+  guide: {
+    about: "B.J. Blazkowicz against the Nazis: Castle Wolfenstein in 1981, id's Wolfenstein 3D, and MachineGames' story of a world in which they won the war.",
+    start: 'The New Order, then The New Colossus. The Old Blood is set before both.',
+  },
   look: ['#7d1a1a', '#8a8f7a'],
   map: {
     kind: 'rail', title: 'A war that went wrong',

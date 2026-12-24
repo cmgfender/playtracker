@@ -6,6 +6,10 @@ export default {
     ['Contra: Legacy of War', '3D and the revival', "Appaloosa's 3D game, then Shattered Soldier, Neo Contra, Contra 4, ReBirth and Uprising"],
     ['Contra Anniversary Collection', 'Contra today', 'The Anniversary Collection, Rogue Corps and Operation Galuga'],
   ],
+  guide: {
+    about: "Konami's run-and-gun games: two soldiers, a lot of aliens and very few second chances.",
+    start: 'Contra or Contra III: The Alien Wars. The story hardly matters.',
+  },
   entries: [
     [1987, 'Contra', 'main', { aka: ['Gryzor'] }],
     [1988, 'Super Contra', 'main', { aka: ['Super C'] }],

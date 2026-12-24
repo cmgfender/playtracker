@@ -8,6 +8,10 @@ export default {
     ['Yu-Gi-Oh! GX: Tag Force', "GX and 5D's", "The Tag Force games on PSP and the World Championship games on DS"],
     ['Yu-Gi-Oh! Millennium Duels', 'Consoles and PC', 'Millennium Duels, the Legacy of the Duelist games, Duel Links and Master Duel'],
   ],
+  guide: {
+    about: "Konami's games of the card game: collect cards, build a deck and duel, with rules that follow the cards of the day.",
+    start: 'Master Duel, which is free to play, or Legacy of the Duelist for the stories of the shows.',
+  },
   entries: [
     [1999, 'Yu-Gi-Oh! Forbidden Memories'],
     [2000, 'Yu-Gi-Oh! Dark Duel Stories'],

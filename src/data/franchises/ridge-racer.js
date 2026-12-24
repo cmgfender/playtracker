@@ -6,6 +6,10 @@ export default {
     ['Ridge Racer 64', 'New consoles and handhelds', 'From 64 and V to Ridge Racer 7, on N64, PS2, PSP, Xbox 360 and PS3'],
     ['Ridge Racer 3D', '3DS, Vita and Unbounded', "Ridge Racer 3D, the Vita game and Bugbear's Unbounded"],
   ],
+  guide: {
+    about: "Namco's arcade racing, all long drifts and electronic music. It came with the first PlayStation in 1994.",
+    start: 'Any of them: there is no story to follow.',
+  },
   entries: [
     [1993, 'Ridge Racer'],
     [1995, 'Ridge Racer Revolution'],

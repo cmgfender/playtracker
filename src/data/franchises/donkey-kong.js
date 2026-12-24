@@ -7,6 +7,10 @@ export default {
     ['Donkey Konga', 'After Rare', 'Donkey Konga, Jungle Beat, the handheld spin-offs and Mario vs. Donkey Kong'],
     ['Donkey Kong Country Returns', 'Retro Studios and Bananza', "Retro's Returns and Tropical Freeze, then the 3D Bananza"],
   ],
+  guide: {
+    about: "Nintendo's ape, from the 1981 arcade game to platform games. Rare's Donkey Kong Country made him a hero, and Retro Studios brought that series back.",
+    start: 'Donkey Kong Country, Tropical Freeze or Donkey Kong Bananza. No story carries over.',
+  },
   look: ['#8a4b1f', '#f0b92d'],
   map: {
     kind: 'lanes', title: 'From the arcade to the jungle',

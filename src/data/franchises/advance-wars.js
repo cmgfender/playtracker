@@ -6,6 +6,10 @@ export default {
     ['Famicom Wars', 'Japan only', 'Intelligent Systems and Hudson games on Famicom, Super Famicom and Game Boy'],
     ['Advance Wars', 'Advance Wars', 'Worldwide on Game Boy Advance and DS, with the Battalion Wars spin-offs'],
   ],
+  guide: {
+    about: "Intelligent Systems' turn-based war games for Nintendo: build units, take cities and use each commanding officer's own power. The wider series is called Wars, and began in Japan in 1988.",
+    start: 'Advance Wars, or its remake in 1+2: Re-Boot Camp. Days of Ruin starts a new, darker world.',
+  },
   entries: [
     [1988, 'Famicom Wars'],
     [1991, 'Game Boy Wars'],

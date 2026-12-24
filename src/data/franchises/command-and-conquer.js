@@ -7,6 +7,11 @@ export default {
     ['Command & Conquer: Red Alert', 'Red Alert', 'Alternate history: the Allies against the Soviets, later Yuri and the Empire'],
     ['Command & Conquer: Generals', 'Generals', 'A near-future war between the USA, China and the GLA'],
   ],
+  guide: {
+    about: "Westwood's real-time strategy games, later made by EA: gather, build a base and send in the tanks, with filmed scenes in between. Tiberian, Red Alert and Generals are three separate worlds.",
+    start: 'Command & Conquer or Red Alert, remastered together in 2020. Each line is best played in its own order.',
+  },
+  look: ['#7a1f14', '#d3a62f'],
   entries: [
     [1995, 'Command & Conquer', 'main', { aka: ['Command & Conquer: Tiberian Dawn', 'Command & Conquer and The Covert Operations'] }],
     [1996, 'Command & Conquer: Red Alert', 'main', { aka: ['Command & Conquer Red Alert, Counterstrike and The Aftermath'] }],
