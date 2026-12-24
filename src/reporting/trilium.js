@@ -23,8 +23,7 @@ const values = (g) => {
 };
 const html = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const titleOf = (g) => g.title.replace(/\s+/g, ' ').trim().slice(0, 300) || 'Untitled game';
-/** The title a note was last sent with. */
-const called = (sig) => { try { return JSON.parse(sig).title; } catch { return undefined; } };
+const titleIn = (sig) => { try { return JSON.parse(sig).title; } catch { return undefined; } };
 const unknown = () => new ReportError('Trilium gave an answer Vestigo does not know');
 
 function client(config, fetch) {
@@ -99,8 +98,11 @@ export const trilium = {
 
   rows({ db, settings }) {
     const names = gameNames({ db, settings });
+    // (every title a note was sent with, or may have been when no answer came)
+    const called = new Map();
+    for (const x of db.prepare("SELECT key, sig FROM reports_sent WHERE target IN ('trilium', 'trilium:trying')").all()) called.set(x.key, [...(called.get(x.key) || []), titleIn(x.sig)]);
     return { rows: libraryGames(db).map((g) => ({
-      key: String(g.id), sig: JSON.stringify({ of: names.of(g.id), title: titleOf(g), ...values(g) }), title: g.title, game: g,
+      key: String(g.id), sig: JSON.stringify({ of: names.of(g.id), title: titleOf(g), ...values(g) }), title: g.title, game: g, called: called.get(String(g.id)) || [],
       shelf: `vestigo_${names.library}`, id: `vestigo_${names.of(g.id).replaceAll('-', '_')}`,
     })) };
   },
@@ -115,7 +117,7 @@ export const trilium = {
       const own = await read(ask, r.id) || await make(ask, { parentNoteId: parent, noteId: r.id, title: titleOf(r.game), type: 'text', content: cover });
       // (a note you gave another name keeps it)
       const title = titleOf(r.game);
-      if (own.title !== title && own.title === called(r.was)) await ask('PATCH', `/notes/${r.id}`, { title });
+      if (own.title !== title && r.called.includes(own.title)) await ask('PATCH', `/notes/${r.id}`, { title });
       for (const [name, value] of Object.entries(values(r.game))) await label(ask, r.id, own, name, value);
     });
   },
