@@ -658,7 +658,7 @@ export async function game(view, id, stale) {
     { id: 'g-timer', title: 'Start a timer', sub: 'Time this game while you play it', ic: 'clock', symbol: 'timer', run: () => startTimer(g) },
     { id: 'g-edit', title: 'Name and cover', ic: 'edit', symbol: 'pencil', run: () => editGame() },
     { id: 'g-merge', title: 'Same game as another…', ic: 'merge', symbol: 'arrow.triangle.merge', run: () => openFix(g, 'merge') },
-    { id: 'g-have', title: 'How you have it', sub: [haveText(g), g.paid != null ? money(g.paid, cur) : ''].filter(Boolean).join(' · ') || 'Bought, a subscription, borrowed or a disc', ic: 'key', symbol: 'bag', run: () => haveSheet() },
+    { id: 'g-have', title: 'How you have it', sub: [haveText(g), g.paid != null ? (g.paid ? money(g.paid, cur) : 'Free') : ''].filter(Boolean).join(' · ') || 'Bought, a subscription, borrowed or a disc', ic: 'key', symbol: 'bag', run: () => haveSheet() },
     { id: 'g-hidden', title: 'Hide from library', sub: 'Its hours still count', symbol: 'eye.slash', on: !!g.hidden, group: 'keep',
       run: () => flip('hidden', (v) => (v ? 'Hidden from library. Its hours still count' : 'Shown in library')) },
     { id: 'g-lock', title: 'Keep new copies apart', sub: 'A new copy with this title becomes its own game', symbol: 'square.on.square', on: !!g.merge_locked, group: 'keep',

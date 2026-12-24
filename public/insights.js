@@ -355,7 +355,7 @@ export async function insights(view, stale) {
     const c = await api('/stats/cost');
     const m = (n) => money(n, c.currency);
     const hours = (min) => fmtMin(min, { short: true });
-    const games = c.games.slice(0, 12).map((g) => `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${m(g.paid)} · ${g.minutes >= 1 ? hours(g.minutes) : 'not played yet'}</div></div>${g.per_hour == null ? '' : `<div class="amt" data-cost-hour>${m(g.per_hour)}<span class="unit"> an hour</span></div>`}</a>`).join('');
+    const games = c.games.slice(0, 12).map((g) => `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${g.paid ? m(g.paid) : 'Free'} · ${g.minutes >= 1 ? hours(g.minutes) : 'not played yet'}</div></div>${g.per_hour == null || !g.paid ? '' : `<div class="amt" data-cost-hour>${m(g.per_hour)}<span class="unit"> an hour</span></div>`}</a>`).join('');
     const subs = c.subscriptions.filter((x) => x.monthly != null).map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${m(x.monthly)} a month · ${plural(x.months, 'month')} played</div></div>${x.per_hour == null ? '' : `<div class="amt" data-cost-hour>${m(x.per_hour)}<span class="unit"> an hour</span></div>`}</div>`).join('');
     const b = c.bought;
     return `<div class="grid cols-2">

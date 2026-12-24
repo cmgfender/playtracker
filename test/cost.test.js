@@ -94,6 +94,17 @@ test('a subscription: its monthly price for each month with play, over those gam
   assert.deepEqual((await t.get('/settings')).data.subscriptions, { 'game pass': { name: 'Game Pass', monthly: 2000 } });
   for (const body of [{ monthly: 5 }, { name: '', monthly: 5 }, { name: 'x'.repeat(61), monthly: 5 }, { name: 'Game Pass', monthly: 'free' }, { name: 'Game Pass', monthly: -1 }]) assert.equal((await t.put('/subscriptions', body)).status, 400, JSON.stringify(body));
   assert.equal((await t.get('/subscriptions')).data.subscriptions[0].monthly, 20);
+  // names that are also words of the language are names like any other; a name is text
+  for (const name of ['constructor', '__proto__', 'toString']) {
+    const g = await t.createGame(`Cost Sub ${name}`); await t.patch(`/games/${g.id}`, { have: 'subscription', have_via: name }); await t.logSession(g.id, 60, at('2026-02-03'));
+    let row = (await t.get('/stats/cost')).data.subscriptions.find((x) => x.name === name);
+    assert.deepEqual([row.monthly, row.cost, row.per_hour], [null, null, null], name);
+    assert.equal((await t.put('/subscriptions', { name, monthly: 6 })).status, 200);
+    row = (await t.get('/stats/cost')).data.subscriptions.find((x) => x.name === name);
+    assert.deepEqual([row.monthly, row.months, row.cost, row.per_hour], [6, 1, 6, 6], name);
+    assert.equal((await t.put('/subscriptions', { name, monthly: null })).status, 200);
+  }
+  for (const name of [['Game Pass'], {}, 5, true]) assert.equal((await t.put('/subscriptions', { name, monthly: 5 })).status, 400, JSON.stringify(name));
   // PUT /settings cannot write it
   await t.put('/settings', { subscriptions: 'nothing' });
   assert.equal((await t.get('/subscriptions')).data.subscriptions.length, 1);

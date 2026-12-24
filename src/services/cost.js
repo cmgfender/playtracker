@@ -31,17 +31,21 @@ export const subKey = (name) => String(name ?? '').replace(/\s+/g, ' ').trim().t
 /** The subscriptions you gave a price: { key: { name, monthly (hundredths) } }. */
 export function subscriptions(settings) {
   const s = settings.get('subscriptions');
-  return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  // (a plain list of its own keys: a subscription named "constructor" finds nothing it was not given)
+  const out = Object.create(null);
+  if (s && typeof s === 'object' && !Array.isArray(s)) for (const [k, v] of Object.entries(s)) if (v && typeof v.name === 'string' && Number.isInteger(v.monthly) && v.monthly >= 0) out[k] = { name: v.name, monthly: v.monthly };
+  return out;
 }
 /** Give a subscription a monthly price, or take it away (monthly null). Returns them all. */
 export function setSubscription(settings, name, monthly) {
+  if (name != null && typeof name !== 'string') throw new HttpError(400, 'The name must be text.');
   const shown = String(name ?? '').replace(/\s+/g, ' ').trim();
   if (!shown) throw new HttpError(400, 'Name the subscription.');
   if (shown.length > SUB_NAME_MAX) throw new HttpError(400, `Keep the name to ${SUB_NAME_MAX} characters.`);
   const c = cents(monthly, 'The monthly price');
-  const all = { ...subscriptions(settings) };
+  const all = subscriptions(settings);
   if (c == null) delete all[subKey(shown)]; else all[subKey(shown)] = { name: shown, monthly: c };
-  settings.set({ subscriptions: all });
+  settings.set({ subscriptions: { ...all } });
   return all;
 }
 export const currencyOf = (settings) => (/^[A-Z]{3}$/.test(settings.get('currency') || '') ? settings.get('currency') : 'USD');
