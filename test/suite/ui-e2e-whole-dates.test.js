@@ -108,6 +108,21 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
     }
   });
 
+  test('a search field keeps room for its words, and a hint too long for it ends in an ellipsis', async () => {
+    const { page, close } = await phone('/legends/series', 601);
+    try {
+      for (const width of [601, 720, 900, 901, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        const room = await page.locator('#fr-q').evaluate((e) => { const s = getComputedStyle(e); return e.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
+        assert.ok(room >= 100, `${width}: ${room}`);
+        await noSideways(page, `${width}`);
+      }
+      assert.equal(await page.locator('#fr-q').evaluate((e) => getComputedStyle(e).textOverflow), 'ellipsis');
+      await page.locator('#fr-q').fill('zel');
+      assert.equal(await page.locator('#fr-q').evaluate((e) => getComputedStyle(e).textOverflow), 'clip');
+    } finally { await close(); }
+  });
+
   test('Add a game: the three ways to say when are on one line, whole', async () => {
     for (const width of [360, 390]) {
       const { page, close } = await phone('/library', width);
