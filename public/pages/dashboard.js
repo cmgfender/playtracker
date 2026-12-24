@@ -549,9 +549,9 @@ export function layoutEditor(host, layout, onChange) {
   const draw = () => {
     host.innerHTML = `<div class="layout-list">${list.map((x, i) => `<div class="layout-row ${x.on ? '' : 'off'}" data-i="${i}">
       <label class="switch"><input type="checkbox" data-on ${x.on ? 'checked' : ''} aria-label="Show ${esc(DASH_SECTIONS[x.key].label)}"><span></span></label>
-      <div class="grow">${esc(DASH_SECTIONS[x.key].label)}${DASH_SECTIONS[x.key].desc ? ` <span class="d">· ${esc(DASH_SECTIONS[x.key].desc)}</span>` : ''}${DASH_SECTIONS[x.key].half ? ' <span class="d">· half width</span>' : ''}</div>
+      <div class="grow">${esc(DASH_SECTIONS[x.key].label)}${DASH_SECTIONS[x.key].desc || DASH_SECTIONS[x.key].half ? ` <span class="d">${esc(DASH_SECTIONS[x.key].desc || '')}${DASH_SECTIONS[x.key].half ? `<i>${DASH_SECTIONS[x.key].desc ? ' · ' : ''}half width</i>` : ''}</span>` : ''}</div>
       <button class="btn icon ghost sm" data-up ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button><button class="btn icon ghost sm" data-down ${i === list.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button></div>`).join('')}</div>
-      <p class="tiny muted" style="margin:8px 0 0">Half-width sections next to each other share two columns.</p>`;
+      <p class="tiny muted layout-half" style="margin:8px 0 0">Half-width sections next to each other share two columns.</p>`;
   };
   // the list is redrawn on every edit: focus goes back to the control used, in the row's new place
   // (its other arrow when that one is disabled at the top or bottom), so the same key works again
