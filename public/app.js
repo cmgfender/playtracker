@@ -1230,7 +1230,7 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 
 export const navItems = () => NAV.filter((n) => !(n.server && state.runtime === 'ios')).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
-export function navigate(path, { replace = false, focus = true, root = false, back = false } = {}) {
+export function navigate(path, { replace = false, focus = true, root = false, back = false, link = false } = {}) {
   // n: how many pages deep from a tab (the iOS app's Back and swipe-back go only that far);
   // tab: which tab's pages these are, so the app's tabs each keep their own (see switchTab)
   const n = root ? 0 : replace ? (history.state?.n || 0) : (history.state?.n || 0) + 1;
@@ -1239,6 +1239,7 @@ export function navigate(path, { replace = false, focus = true, root = false, ba
   const next = { n, tab };
   if (!root && path.startsWith('/librarian/') && (replace ? history.state?.lrHome : current() === '/librarian')) next.lrHome = true;
   if (replace || root) history.replaceState(next, '', path); else history.pushState(next, '', path);
+  if (link && renewed()) return;
   if (back) sliding('pop'); else if (replace || root) slide = null; else sliding('push');
   const moves = !!slide;
   route({ focus });
@@ -1289,7 +1290,7 @@ async function switchTab(href) {
   keepPlace();
   slide = null;
   const stack = (tabStacks[href] || []).filter(Boolean);
-  if (!stack.length) { navigate(href, { root: true }); return; }
+  if (!stack.length) { navigate(href, { root: true, link: true }); return; }
   stack.forEach(({ p, y, list, set, lrHome }, n) => {
     const page = { n, tab: href, y, list };
     if (set) page.set = set;
@@ -1297,6 +1298,7 @@ async function switchTab(href) {
     if (n === 0) history.replaceState(page, '', p);
     else history.pushState(page, '', p);
   });
+  if (renewed()) return;
   await returnToPage();
 }
 
@@ -2180,7 +2182,7 @@ document.addEventListener('visibilitychange', () => {
     }
   }
   if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
-  if (document.hidden) leftAt = Date.now(); else cameBack();
+  if (document.hidden) leftAt = Date.now(); else { lookForUpdate(); cameBack(); }
 });
 // A page left open says what was true when it was drawn: the next morning Today still showed yesterday's
 // hours, and Sessions called last night's play "Today". Reading pages only, and never over something open or
@@ -2230,6 +2232,35 @@ function halfDone() {
   if ($('.overlay:not(.closing), #view :is(#lib-bulk:not([hidden]), #s-bulk:not(.hide), #imp-r:not(:empty))')) return true;
   return $$('#view :is(textarea, input):not([type=checkbox], [type=radio], [type=hidden], [type=file], [type=color], [type=search], #fr-q, #log-q, #g-notes)')
     .some((f) => f === document.activeElement || (f.value !== f.defaultValue && !f.matches('[data-str], [data-num]')));
+}
+
+// ---------- an update of the server under an open page ----------
+// A pinned tab or the iPhone app can stay open for weeks. After an update it went on as the old version, and
+// what it loads later is the new one's. So when the server has newer files, the next link opens its page afresh.
+let newer = null; // the names of the server's files, once they are not this page's
+let lookedAt = Date.now();
+/** The files a page is made of, named by their content (none in the iPhone app's own library, or in development). */
+const filesOf = (html) => (html.split('</head>')[0].match(/\?v=[\w-]+/g) || []).join('');
+async function lookForUpdate() {
+  const mine = filesOf(document.head.innerHTML);
+  if (!mine || Date.now() - lookedAt < 60_000) return;
+  lookedAt = Date.now();
+  const res = await fetch('/', { cache: 'no-cache', signal: AbortSignal.timeout?.(9000) }).catch(() => null);
+  const files = res?.ok ? filesOf(await res.text().catch(() => '')) : ''; // (none in a proxy's sign-in page)
+  if (files) newer = files === mine ? null : files;
+}
+/** Loads the page at the new address whole, unless that would lose something: a note being saved, an Undo on offer. */
+function renewed() {
+  lookForUpdate();
+  if (!newer || state.noteDrafts?.size || $('#toasts .toast-act')) return false;
+  // once for each update: something in between that keeps an old copy must not load every page twice
+  try {
+    if (sessionStorage.getItem('vestigo-files') === newer) return false;
+    sessionStorage.setItem('vestigo-files', newer);
+  } catch { return false; }
+  window.scrollTo(0, 0); // (the browser keeps how far down the page is, also when only its address changed)
+  location.reload();
+  return true;
 }
 
 // ---------- sync polling ----------
@@ -2557,8 +2588,8 @@ document.addEventListener('click', (e) => {
     // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
     if (tab && window.vestigoApp) { switchTab(href); return; }
     // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
-    if (window.vestigoApp && a.closest('.subnav')) { haptic('selection'); if (href !== location.pathname + location.search) navigate(href, { replace: true }); return; }
-    if (href !== location.pathname + location.search) navigate(href);
+    if (window.vestigoApp && a.closest('.subnav')) { haptic('selection'); if (href !== location.pathname + location.search) navigate(href, { replace: true, link: true }); return; }
+    if (href !== location.pathname + location.search) navigate(href, { link: true });
     return;
   }
   const act = e.target.closest('[data-action]');
@@ -2632,7 +2663,9 @@ if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp)
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
-  window.vestigoApp.gameMenu(async (input) => (await import('./pages/gamemenu.js')).gameMenu(input));
+  const menu = () => import('./pages/gamemenu.js');
+  window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
+  setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
 if (window.vestigoApp) swipeRows(haptic);
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
