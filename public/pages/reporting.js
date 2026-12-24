@@ -70,7 +70,7 @@ function card(st) {
 
 // What the ones not in use are for, so a long list can be read at a glance. One not named here goes last.
 const GROUPS = [
-  ['Keep a list of your games', ['notion', 'airtable', 'grist', 'baserow', 'obsidian', 'trilium', 'neodb', 'ryot', 'savepoint', 'floppy', 'slaanesh']],
+  ['Keep a list of your games', ['notion', 'airtable', 'grist', 'baserow', 'obsidian', 'trilium', 'silverbullet', 'neodb', 'ryot', 'savepoint', 'floppy', 'slaanesh']],
   ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'slack', 'matrix']],
   ['Goals, smart home and your own servers', ['beeminder', 'beaverhabits', 'solidtime', 'memos', 'homeassistant', 'romm', 'questarr']],
 ];
