@@ -4,7 +4,7 @@ export default {
   prefix: ['warhammer 40,000: space marine', 'warhammer 40k: space marine'],
   guide: {
     about: 'Captain Titus of the Ultramarines, with a chainsword and very little cover, first against Orks and then against Tyranids.',
-    start: 'Start with the first: the second is set a century later and is about what it did to him.',
+    start: 'Start with the first: the second is set long afterwards and is about what it did to him.',
   },
   look: ['#123a7a', '#d9b24a'],
   entries: [
