@@ -3180,7 +3180,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('phone 390px Sessions: top bar, toolbar, day headers and the bulk bar stack without hiding each other while scrolling; rows at most 64px', async () => {
+  test('phone 390px Sessions: top bar, toolbar, day headers and the bulk bar stack without hiding each other while scrolling; rows at most 64px, or 80px for a mark that needs a second line', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE });
     const { page } = h;
     const geo = () => page.evaluate(() => {
@@ -3198,9 +3198,15 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       await waitView(page);
       await h.settle();
       // the rows on screen (rows off screen are placeholders until they come into view)
-      const rows = await page.locator('#s-list .item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.top >= 0 && r.bottom <= innerHeight).map((r) => r.height));
-      assert.ok(rows.length >= 6, `${rows.length} rows on screen`);
-      assert.ok(Math.max(...rows) <= 64.5, `session rows are ${Math.max(...rows)}px at most`);
+      const rows = await page.locator('#s-list .item').evaluateAll((els) => els.map((e) => {
+        const r = e.getBoundingClientRect(); const sub = e.querySelector('.sub'); const box = sub.getBoundingClientRect();
+        const parts = [...sub.children].map((x) => x.getBoundingClientRect()).filter((x) => x.width);
+        const line = parts.reduce((a, x) => a + x.width, 0) + (parts.length - 1) * (parseFloat(getComputedStyle(sub).columnGap) || 0);
+        return { text: sub.innerText, top: r.top, bottom: r.bottom, h: r.height, fits: line <= box.width + 0.5, cut: parts.some((x) => x.right > box.right + 1 || x.bottom > box.bottom + 1) };
+      }).filter((r) => r.top >= 0 && r.bottom <= innerHeight));
+      assert.ok(rows.length >= 5, `${rows.length} rows on screen`);
+      // (a mark without room beside the time, "2 of 3 launches", has a line of its own and is never cut)
+      for (const r of rows) assert.ok(!r.cut && r.h <= (r.fits ? 64.5 : 80), JSON.stringify(r));
       const problems = [];
       const check = async (label) => {
         const g = await geo();

@@ -626,6 +626,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
      line whole ("manual" was cut to "manu" on a phone 360px wide) */
   .sess .sub .when-c { display: inline; flex: none; }
   .sess .sub .badge { flex: none; padding-inline: 6px; }
+  .sess .sub .badge > .dot { display: none; } /* (its word says the same, and fits beside the time without it) */
   /* short badges, so the row's one line holds them: exact is its green dot alone (its title says it), the console
      its model ("X|S": the row's dot already says Xbox) */
   .sess .sub .badge .lg { display: none; }
