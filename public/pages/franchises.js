@@ -367,7 +367,7 @@ export function franchiseCard(fr) {
   const also = (fr.versions || []).filter((v) => v.kind !== 'collection' && v.game_id && !(fr.parts || []).some((p) => p.title === v.title));
   // one game, two releases (an original and its remake): both are in the series, each with its time
   const parts = fr.parts?.length > 1 ? `<div class="fr-parts"><span class="tiny muted">Holds ${fr.parts.length} releases</span>${fr.parts.map((p) => `<div class="fr-part"><span>${esc(p.title)}${yr(p)}</span>
-      <span class="tiny muted">${esc(KIND[p.kind] || (p.kind === 'main' ? 'Original' : 'Version'))} · ${p.minutes ? fmtMin(p.minutes) : 'not played'}${p.state === 'finished' ? ' · finished' : p.state === 'playing' ? ' · playing' : ''}</span></div>`).join('')}</div>` : '';
+      <span class="tiny muted">${esc(KIND[p.kind] || (p.kind === 'main' ? 'Original' : 'Version'))} · ${p.minutes ? fmtMin(p.minutes) : ['finished', 'playing', 'played'].includes(p.state) ? 'no hours on record' : 'not played'}${p.state === 'finished' ? ' · finished' : p.state === 'playing' ? ' · playing' : ''}</span></div>`).join('')}</div>` : '';
   const era = fr.era && fr.eras > 1 ? `${esc(fr.era.name)}${/\bera$/i.test(fr.era.name) ? '' : ' era'} (${years(fr.era.from, fr.era.to)})` : '';
   return `<div class="card" id="g-franchise"><div class="card-h"><h2>${esc(fr.name)}</h2><a class="small" href="/legend/series/${encodeURIComponent(fr.id)}" data-link>Whole series${icon('arrowR', 'ic-inline')}</a></div>
     <p class="small" style="margin-top:-4px">${kind}${fr.year ? `, released ${fr.year}` : ''}${era ? ` · ${era}` : ''}${fr.play ? ` · ${PLAY[fr.play]}` : ''}</p>
