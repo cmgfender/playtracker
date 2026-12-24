@@ -94,10 +94,13 @@ export const savepoint = {
     // (what was sent, or may have been when no answer came: a value there that is one of these is ours to change)
     const before = new Map();
     for (const r of db.prepare("SELECT key, sig FROM reports_sent WHERE target IN ('savepoint', 'savepoint:trying')").all()) { const s = parse(r.sig); if (s) before.set(r.key, [...(before.get(r.key) || []), s]); }
-    const seen = new Set(); const rows = [];
-    for (const g of libraryGames(db)) {
-      const name = g.igdb_id ? `igdb:${g.igdb_id}` : normalizeTitle(g.title) || g.title;
-      if (seen.has(name)) continue; // (two copies in the library: Savepoint holds a game once)
+    const seen = new Set(); const rows = []; const games = libraryGames(db);
+    // (a copy IGDB doesn't know is found there by its title, where it would overwrite the one IGDB does know)
+    const matched = new Set(games.filter((g) => g.igdb_id).map((g) => normalizeTitle(g.title)));
+    for (const g of games) {
+      const title = normalizeTitle(g.title);
+      const name = g.igdb_id ? `igdb:${g.igdb_id}` : title || g.title;
+      if (seen.has(name) || (!g.igdb_id && title && matched.has(title))) continue; // (two copies in the library: Savepoint holds a game once)
       seen.add(name);
       const list = []; let known = 0;
       for (const y of years.get(g.id) || []) {
