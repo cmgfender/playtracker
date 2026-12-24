@@ -1057,6 +1057,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
   if (window.vestigoApp) dragSheet(m, leave, haptic);
+  // (a field left as the finger comes down puts the keyboard away and moves the sheet: × would slip from under it)
+  if (window.vestigoApp) mh.addEventListener('mousedown', (e) => { if (e.target.closest('[data-close]')) e.preventDefault(); });
   document.addEventListener('keydown', onKey);
   sheets.push(sheet);
   document.body.append(ov);
