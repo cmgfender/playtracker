@@ -53,7 +53,7 @@ export function signInKeys(platform, config) {
 }
 
 // where each service's first reply says who the player is (kept in the account's state)
-const PLAYER = { xbox: 'xuid', steam: 'steamid64', psn: 'account_id', nintendo: 'nintendo_user', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', chesscom: 'user_id', tetrio: 'user_id', drop: 'drop_user', gaseous: 'gaseous_user' };
+const PLAYER = { xbox: 'xuid', steam: 'steamid64', psn: 'account_id', nintendo: 'nintendo_user', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', chesscom: 'user_id', tetrio: 'user_id', drop: 'drop_user', gaseous: 'gaseous_user', onlinego: 'user_id', homeassistant: 'homeassistant_user', tachi: 'user_id', lishogi: 'user_id' };
 
 /** The player an account is signed in as, as its platform names them, or null while that is not known. */
 export const playerOf = ({ platform, state }) => { const id = state?.[PLAYER[platform]]; return id ? String(id) : null; };

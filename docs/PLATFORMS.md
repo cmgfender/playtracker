@@ -243,6 +243,19 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 Vestigo is not affiliated with Chess.com.
 
+## Online-Go
+
+**Calls per sync:** 2 or more. `GET https://online-go.com/api/v1/players/?username={name}`, then `GET /players/{id}/games/`, 50 finished games a page, oldest first. No key.
+
+- **Sessions, not totals:** each live game has a start and an end. Games within 5 minutes of each other are one sitting, written once.
+- **The first sync** reads up to 40 pages (10 on the iPhone), and the next ones go on from there. After that only the newest pages are read.
+- **Left out:** correspondence games, game files (SGF) added to a library, and games said to have lasted over 12 hours.
+
+**Limitations:**
+- Puzzles, reviews, demo boards and watching games are not in what it lists.
+
+Vestigo is not affiliated with Online-Go.com.
+
 ## ActivityWatch (your own PC)
 
 **Calls per sync:** `GET /api/0/buckets/`, the latest event of each window watcher, and `POST /api/0/query/` for the windows of the programs you named, a year at a time.
@@ -259,6 +272,78 @@ Vestigo is not affiliated with Chess.com.
 **Limitations:**
 - A game left open in front, paused, counts as played.
 - While the PC is off nothing is read. The next sync catches up.
+
+## Home Assistant (as a source)
+
+**Calls per sync:** `GET /api/`, `GET /api/states/{sensor}` for each sensor you named, and `GET /api/history/period/{from}` for each, 30 days at a time (a year back the first time).
+
+- **Your list decides:** only the sensors you name are asked for. One listed alone says which game is on (`sensor.pc_now_playing`). One with a game after it is on while that game runs (`binary_sensor.hades_running = Hades`).
+- **Sessions, not totals:** each spell a sensor names a game. A break of up to 5 minutes does not end the sitting, and the minutes are those it was named alone. A sitting is written once it has been over for 10 minutes.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account. Two sensors that see the same play count it once. The sensors Vestigo itself fills in there are refused.
+
+**Limitations:**
+- Home Assistant keeps 10 days of history unless its recorder is set to keep more.
+- Every state of a sensor listed alone is taken for a game, except ones like idle, off and unavailable. A sensor that shows any window or program does not fit: use ActivityWatch for that.
+- A spell of over a day without a break is taken for a stuck sensor and left out.
+
+## RescueTime
+
+**Calls per sync:** `GET /anapi/data` once for each program you named (up to 40), or three times each on the first sync, which reads three months.
+
+- **Only what you name:** each program is asked for by its own name (`restrict_thing`), so nothing else RescueTime logged is read.
+- **Five-minute parts:** RescueTime answers with the seconds each program was used in every five minutes. Parts next to each other become one sitting, whose minutes are the time used.
+- **Late data:** a computer sends its log every 3 to 30 minutes, so a sitting is written once it has been over for an hour. One that was offline for up to a week is still read in full.
+
+**Limitations:**
+- RescueTime gives times without a time zone. They are taken for the server's own, so set the server (`TZ`) to the time zone RescueTime uses.
+- A game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account.
+- RescueTime does not publish a rate limit.
+
+## Zaparoo (your own device)
+
+**Calls per sync:** `POST /api/v0.1`, method `media.history`, 100 sessions a page: one page as a rule, all of them the first time.
+
+- **Exact sessions:** every launch comes with its start, its end and the time played. One still running waits until it has ended.
+- **Letting Vestigo in:** Zaparoo answers other computers only when their address is in `allowed_ips` under `[service]` in its `config.toml`. Devices other than MiSTer, MiSTeX, Batocera, LibreELEC and ReplayOS also ask for a key from `api_keys` in `auth.toml`. The connection is not encrypted, so use it on your home network only.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- Play whose times Zaparoo only estimated is left out.
+- A device with no clock of its own can keep a wrong date until it is online.
+
+## muOS (your own handheld)
+
+**Calls per sync:** 1. `GET /state/tracker.json` from the handheld's Web Dashboard.
+
+- **Exact sessions:** since Andromeda (2606.0) muOS keeps each session's start and length, and each is written once.
+- **Time with no session:** play from an older version is only in a game's total. It comes in as history without dates. A game with no sessions at all, such as one played in a separate emulator, is compared from one sync to the next.
+- **When it is off** nothing is read and nothing changes. The next sync that finds it on catches up.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- A dashboard with a password cannot be read.
+- Once a game has sessions, later play of it that muOS lists no session for is not added.
+
+## Lishogi
+
+**Calls per sync:** `GET /api/user/{name}`, and the latest game when the total changed. With presence on, `GET /api/users/status` every 2 minutes. No key.
+
+Lishogi runs on a fork of Lichess' software and gives the same answers, so it is read as [Lichess](#lichess-official-api) is: `playTime.total` is the seconds spent playing, compared from one sync to the next.
+
+Vestigo is not affiliated with Lishogi.
+
+## Tachi (Kamaitachi and Bokutachi)
+
+**Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.
+
+- **Sessions** are the site's own: scores less than two hours apart, from the first to the last. Each is written once, three hours after its last score, when it can no longer grow.
+- **One game each:** single and double play, or pad and keyboard, count as one game.
+
+**Limitations:**
+- A break of up to two hours between songs counts as play, and the song before the first score does not.
+- A session with a single score has no length and is left out.
+
+Vestigo is not affiliated with Tachi.
 
 ## GameScrobbler
 

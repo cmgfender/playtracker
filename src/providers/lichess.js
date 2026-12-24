@@ -6,18 +6,74 @@ import { text } from '../services/achievements.js';
 // Lichess' official API (lichess.org/api). A profile gives the time you have spent playing since you
 // joined, for all of chess as one: here it is one game, "Lichess", whose total is compared from one
 // sync to the next. Everything read is on your public profile, so no key is needed.
-const API = 'https://lichess.org/api';
-const GAME = 'lichess';
-const TITLE = 'Lichess';
-// (Lichess asks every client to say what it is)
+// (both ask every client to say what it is)
 const HEADERS = { Accept: 'application/json', 'User-Agent': 'Vestigo' };
 const NAME = /^[a-z0-9][a-z0-9_-]{1,29}$/i;
 
 const time = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 
+/** What a site running Lichess' software shares: a username, and the public answers about that player. */
+export function lilaAccount({ id, label, host }) {
+  const api = `https://${host}/api`;
+  const LINK = new RegExp(`${host.replace('.', '\\.')}/@/([^/?#\\s]+)`, 'i');
+  return {
+    identity: ['user_id'],
+    /** The username alone, when the profile link was pasted. */
+    cleanConfig: (config) => {
+      const name = String(config.username ?? '').trim();
+      const m = LINK.exec(name);
+      return config.username == null ? config : { ...config, username: m?.[1] ?? name.replace(/^@/, '') };
+    },
+    checkConfig: (config) => (NAME.test(config.username ?? '') ? null : { field: 'username', message: `That is not a ${label} username` }),
+
+    async fetchLibrary(account, ctx) {
+      const name = account.config.username;
+      if (!name) throw new ProviderError(`A ${label} username is required`, { auth: true, field: 'username' });
+      const missing = () => new ProviderError(`${label} has no player called “${name}”`, { field: 'username' });
+      let me;
+      try { me = await ctx.http(`${api}/user/${encodeURIComponent(name)}?profile=false`, { headers: HEADERS }); } catch (err) {
+        if (err.status === 404) throw missing();
+        throw err;
+      }
+      if (!me?.id) throw missing();
+      if (me.disabled || me.closed) throw new ProviderError(`The ${label} account “${name}” is closed`, { field: 'username' });
+      const state = { ...account.state, user_id: String(me.id), persona: text(me.username, 40), account_created_at: time(me.createdAt) ?? undefined };
+      const seconds = me.playTime?.total;
+      // (a profile without its time is an incomplete answer, never "0 minutes")
+      if (!Number.isFinite(seconds) || seconds < 0) throw new ProviderError(`${label} did not say how long you have played. Your saved time is unchanged. Try syncing again later.`);
+      const existing = ctx.getEntry(id);
+      const was = account.state?.user_id;
+      if (existing && was && was !== state.user_id) throw otherPlayer(label, 'username');
+      const playtimeMin = minutesValue(Math.floor(seconds / 60));
+      let last = existing?.last_played_at ?? null;
+      if (!existing || existing.playtime_min !== playtimeMin) {
+        try {
+          // (one game is one line, so it reads as JSON; nobody's first game is an empty answer)
+          const g = await ctx.http(`${api}/games/user/${encodeURIComponent(me.id)}?max=1&moves=false&tags=false`, { headers: { ...HEADERS, Accept: 'application/x-ndjson' } }, { retries: 1 });
+          last = time(g?.lastMoveAt) ?? last;
+        } catch (err) {
+          // (the total still counts: its play is placed by the sync times)
+          ctx.warn?.(`The last game could not be read: ${err.message}`);
+          last = null;
+        }
+      }
+      if (!playtimeMin && !existing) return { items: [], state, complete: true, info: { titles: 0 } };
+      return { items: [{ extId: id, title: label, playtimeMin, lastPlayedAt: last, iconUrl: null, coverUrl: null }], state, complete: true, info: { titles: 1 } };
+    },
+
+    async presence(account, ctx) {
+      const user = account.state?.user_id;
+      if (!user) return null;
+      const list = await ctx.http(`${api}/users/status?ids=${encodeURIComponent(user)}`, { headers: HEADERS }, { retries: 0 });
+      const me = Array.isArray(list) ? list.find((u) => u?.id === user) : null;
+      if (!me) return null;
+      return { playing: me.playing ? [{ extId: id, title: label }] : [], online: me.online ? 'Online' : null };
+    },
+  };
+}
+
 export const lichess = {
   id: 'lichess',
-  identity: ['user_id'],
   label: 'Lichess',
   group: 'game',
   fields: [
@@ -55,55 +111,5 @@ export const lichess = {
     ],
   },
 
-  /** The username alone, when the profile link was pasted. */
-  cleanConfig: (config) => {
-    const name = String(config.username ?? '').trim();
-    const m = /lichess\.org\/@\/([^/?#\s]+)/i.exec(name);
-    return config.username == null ? config : { ...config, username: m?.[1] ?? name.replace(/^@/, '') };
-  },
-  checkConfig: (config) => (NAME.test(config.username ?? '') ? null : { field: 'username', message: 'That is not a Lichess username' }),
-
-  async fetchLibrary(account, ctx) {
-    const name = account.config.username;
-    if (!name) throw new ProviderError('A Lichess username is required', { auth: true, field: 'username' });
-    const missing = () => new ProviderError(`Lichess has no player called “${name}”`, { field: 'username' });
-    let me;
-    try { me = await ctx.http(`${API}/user/${encodeURIComponent(name)}?profile=false`, { headers: HEADERS }); } catch (err) {
-      if (err.status === 404) throw missing();
-      throw err;
-    }
-    if (!me?.id) throw missing();
-    if (me.disabled) throw new ProviderError(`The Lichess account “${name}” is closed`, { field: 'username' });
-    const state = { ...account.state, user_id: String(me.id), persona: text(me.username, 40), account_created_at: time(me.createdAt) ?? undefined };
-    const seconds = me.playTime?.total;
-    // (a profile without its time is an incomplete answer, never "0 minutes")
-    if (!Number.isFinite(seconds) || seconds < 0) throw new ProviderError('Lichess did not say how long you have played. Your saved time is unchanged. Try syncing again later.');
-    const existing = ctx.getEntry(GAME);
-    const was = account.state?.user_id;
-    if (existing && was && was !== state.user_id) throw otherPlayer('Lichess', 'username');
-    const playtimeMin = minutesValue(Math.floor(seconds / 60));
-    let last = existing?.last_played_at ?? null;
-    if (!existing || existing.playtime_min !== playtimeMin) {
-      try {
-        // (one game is one line, so it reads as JSON; nobody's first game is an empty answer)
-        const g = await ctx.http(`${API}/games/user/${encodeURIComponent(me.id)}?max=1&moves=false&tags=false`, { headers: { ...HEADERS, Accept: 'application/x-ndjson' } }, { retries: 1 });
-        last = time(g?.lastMoveAt) ?? last;
-      } catch (err) {
-        // (the total still counts: its play is placed by the sync times)
-        ctx.warn?.(`The last game could not be read: ${err.message}`);
-        last = null;
-      }
-    }
-    if (!playtimeMin && !existing) return { items: [], state, complete: true, info: { titles: 0 } };
-    return { items: [{ extId: GAME, title: TITLE, playtimeMin, lastPlayedAt: last, iconUrl: null, coverUrl: null }], state, complete: true, info: { titles: 1 } };
-  },
-
-  async presence(account, ctx) {
-    const id = account.state?.user_id;
-    if (!id) return null;
-    const list = await ctx.http(`${API}/users/status?ids=${encodeURIComponent(id)}`, { headers: HEADERS }, { retries: 0 });
-    const me = Array.isArray(list) ? list.find((u) => u?.id === id) : null;
-    if (!me) return null;
-    return { playing: me.playing ? [{ extId: GAME, title: TITLE }] : [], online: me.online ? 'Online' : null };
-  },
+  ...lilaAccount({ id: 'lichess', label: 'Lichess', host: 'lichess.org' }),
 };

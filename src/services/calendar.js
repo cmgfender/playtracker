@@ -12,10 +12,10 @@ const HOUR = 60 * MIN;
 const YEARS = 2;
 const MOST = 10_000; // the newest ones, for a library with more sessions than that in two years
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG',
-  retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', chesscom: 'Chess.com', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous',
+  retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', chesscom: 'Chess.com', tetrio: 'TETR.IO', onlinego: 'Online-Go', lishogi: 'Lishogi', tachi: 'Tachi', drop: 'Drop', gaseous: 'Gaseous',
   mobile: 'a phone or tablet', arcade: 'an arcade machine' };
 // what noticed the play, not where it was
-const TOLD_BY = { __proto__: null, questarr: 'Questarr', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler' };
+const TOLD_BY = { __proto__: null, questarr: 'Questarr', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS' };
 /** " on Steam", " on Nintendo 64", ", from ActivityWatch"; nothing for play added by hand. */
 function place(platform) {
   if (TOLD_BY[platform]) return `, from ${TOLD_BY[platform]}`;

@@ -21,7 +21,7 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 // a game kept when its service is unlinked says the service's name, not its key
-const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous' };
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
 
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;

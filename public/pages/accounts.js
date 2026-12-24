@@ -100,6 +100,13 @@ const FOR = {
   retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
   gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
+  rescuetime: 'PC games, by the program that runs',
+  homeassistant: 'Any game a sensor there names',
+  onlinego: 'The board game Go',
+  tachi: 'Rhythm games',
+  lishogi: 'Shogi (Japanese chess)',
+  muos: 'Retro games on a muOS handheld',
+  zaparoo: 'Retro games on a MiSTer or handheld',
 };
 export function pickGroups(list, linked = []) {
   const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };
@@ -128,7 +135,7 @@ export async function accountModal(platforms, existing = null, label = existing?
       title: existing ? `Edit ${esc(label)}` : `Connect ${esc(info.label)}`,
       body: `<form class="stack" id="acc-f" autocomplete="off">
         ${info.about ? `<p class="small" style="margin:0"><b>What ${BRAND.name} reads:</b> ${esc(info.about)}</p>` : `<p class="small muted" style="margin:0">${esc(info.notes)}</p>`}
-        ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.charAt(0).toLowerCase() + info.need.slice(1))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
+        ${!existing && info.need ? `<p class="small muted" style="margin:0">You need ${esc(info.need.replace(/^(An?|Your|The|One) /, (w) => w.toLowerCase()))}${info.minutes ? `. It takes about ${info.minutes} minute${info.minutes === 1 ? '' : 's'}` : ''}.</p>` : ''}
         ${!existing && !info.push && linked.some((x) => x.platform === p) ? secondAccount(info, linked.filter((x) => x.platform === p).map((x) => x.name)) : ''}
         ${a.sign_in?.waiting ? '<p class="small">Waiting for iCloud Keychain. You can rename this account now. To change connection settings, wait for your sign-in or enter a new one below.</p>' : ''}
         <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>

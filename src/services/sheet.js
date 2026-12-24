@@ -6,7 +6,7 @@ import { csvEsc } from './importer.js';
 import { PLAYED_ON, playedOn } from './playedon.js';
 
 const MOST = 20_000; // plays, the newest ones
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
 const BY_HAND = 'Added by hand';
 // (a console typed by hand is kept by its key: x360 is Xbox 360, and one Vestigo does not know goes by what you typed)
 const platform = (p, typed) => PLATFORM[p] || PLAYED_ON[p] || (typed ? playedOn(typed).label : p === 'manual' ? BY_HAND : p || '');
