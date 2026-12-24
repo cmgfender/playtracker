@@ -1134,7 +1134,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (two sittings between the same two syncs can be equally long: Vestigo's own file means both)
       const twins = ownExport && !existing.length;
       const history = JSON.parse(entry.hist || '{}');
-      const replay = sessions.length ? sessionReplay(history,existing,sessions) : null;
+      const replay = sessions.length ? sessionReplay(history,existing,sessions,{ apart: twins }) : null;
       let latestNew = 0;
       for (const s of sessions) {
         const start = toTime(s.started_at || s.date || s.start);
