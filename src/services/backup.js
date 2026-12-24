@@ -317,7 +317,7 @@ export class Backups {
 
   latest(files, now) {
     const last = files.find(b => b.kind === 'scheduled' && !ahead(b.at, now));
-    // If the backup disk itself runs ahead, remember our own write time
+    // If the backup disk's own clock is wrong, remember our own write time
     // so the timer does not create a new file on every tick.
     const saved = this.clockOverride;
     if (saved && !ahead(saved.at, now) && (!last || saved.at > last.at)
@@ -436,7 +436,8 @@ export class Backups {
     const removed = [...before, ...prune(this.dir, 'scheduled', this.keep(), name)];
     const now = Date.now();
     const file = listBackups(this.dir).find(b => b.name === name);
-    this.clockOverride = file && ahead(file.at, now) ? { ...file, at:now, diskTime:file.at } : null;
+    // (a disk whose clock is behind made every backup look old at once: a new one every minute, pushing out the real ones)
+    this.clockOverride = file && Math.abs(file.at - now) > 60_000 ? { ...file, at:now, diskTime:file.at } : null;
     this.lastError = null;
     this.full = null;
     this.log?.info(`Backup saved: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)${removed.length ? `, removed ${removed.length} older` : ''}`, { reason });
