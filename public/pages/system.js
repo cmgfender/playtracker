@@ -151,7 +151,7 @@ export async function system(view, stale) {
       <div class="sys-heading-title"><h1>System</h1><span class="badge ${health[0]}">${health[1]}</span></div>
       <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? `on this ${DEVICE}` : 'Running for '+up(sys.uptime_s)}</p>
       <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p>${sys.tz_unknown ? `
-      <p class="sys-zone">“${esc(sys.tz_unknown)}” isn’t a time zone, so days start at midnight UTC. Set TZ to a name like America/New_York, then restart.</p>` : ''}</div>
+      <p class="sys-zone">“${esc(sys.tz_unknown)}” wasn’t applied. Daily stats use ${esc(sys.tz)}. Set TZ to a name like America/New_York, then restart.</p>` : ''}</div>
       <div class="row sys-tools"><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     ${attention ? `<section class="system-attention" aria-label="Needs attention">
       ${issues.length ? `<a data-link href="/accounts">${icon('sync')}<span>${issues.length===1 ? esc(issues[0].name) + (issues[0].last_status==='error' ? ' couldn’t sync.' : ' synced with a warning.') : issues.length+' accounts have sync issues.'} <b>Review accounts</b></span>${icon('chevR')}</a>` : ''}
