@@ -42,7 +42,7 @@ export async function apidocs(view, stale) {
           suffix: h</pre></div>
     </div>
     <div class="card" style="margin-top:16px">${Object.entries(groups).map(([tag, ops]) => `<h2 style="margin:18px 0 8px;text-transform:capitalize">${esc(tag)}</h2>
-      <div class="scroll-x"><table class="tbl api-table"><thead class="vh"><tr><th scope="col">Method</th><th scope="col">Address and what it does</th></tr></thead><tbody>${ops.map(({ p, m, op }) => `<tr><td style="width:70px"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
+      <div class="scroll-x"><table class="tbl api-table"><thead class="vh"><tr><th scope="col">Method</th><th scope="col">Address and what it does</th></tr></thead><tbody>${ops.map(({ p, m, op }) => `<tr><td style="width:1%"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
         ${op.parameters.filter((x) => x.in === 'query').length ? `<div class="tiny dim">query: ${op.parameters.filter((x) => x.in === 'query').map((x) => `<code>${esc(x.name)}</code>${x.description ? ` ${esc(x.description)}` : ''}`).join(' · ')}</div>` : ''}
         ${op.requestBody ? `<div class="tiny dim">body: <code>${esc(Object.values(op.requestBody.content)[0]?.schema?.description || '')}</code>${Object.keys(op.requestBody.content).filter((t) => t !== 'application/json').map((t) => ` <span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}</div>`;
 }

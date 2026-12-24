@@ -34,7 +34,7 @@ function card(c) {
     <div class="fr-body">
       <div class="row between" style="gap:8px"><span class="ttl">${esc(platName(c))}</span><b class="nowrap">${c.minutes ? hours(c.minutes) : ''}</b></div>
       ${when ? `<div class="tiny muted lg-tag">${esc(when)}</div>` : ''}
-      <div class="sub">${c.kind === 'series' && c.mainline?.total ? mainGamesWords(c.mainline, c.played) : c.kind === 'era' ? eraGames(c) : plural(c.games, 'game')}${c.kind !== 'era' && span(c.from, c.to) ? ` · played ${span(c.from, c.to)}` : ''}</div>
+      <div class="sub">${c.kind === 'series' && c.mainline?.total ? mainGamesWords(c.mainline, c.played) : c.kind === 'era' ? eraGames(c) : plural(c.games, 'game')}${c.kind !== 'era' && span(c.from, c.to) ? ` · <span class="nowrap">played ${span(c.from, c.to)}</span>` : ''}</div>
       ${c.top ? `<div class="tiny muted ellipsis">Most of all: ${esc(c.top)}</div>` : c.your_era ? `<div class="tiny muted ellipsis">Your era: ${esc(c.your_era)}</div>` : ''}
     </div></a>`;
 }
@@ -58,12 +58,12 @@ export async function legendsPage(view, stale) {
       <div class="grow"><div class="ttl">${esc(s.name)}</div><div class="tiny muted">${esc(range(s))} · ${hours(s.minutes)} · ${esc(s.why)}</div></div>
       <button class="btn sm" data-sug-add="${i}">${icon('plus')}Add</button><button class="btn sm ghost icon" data-sug-no="${i}" aria-label="Not an era: ${esc(s.name)}" title="Not an era">${icon('x')}</button></div>`).join('')}</div>` : '';
   const eras = l.eras.length ? `<div class="fr-grid">${l.eras.map(card).join('')}</div>`
-    : `<div class="card lg-empty"><p><b>Name a stretch of your life</b> - college, a first job, the year in another city - and see what you played in it: the games that defined it, what was new, how it ended.</p>
+    : `<div class="card lg-empty"><p><b>Name a stretch of your life</b>, such as college, a first job or the year in another city, and see what you played in it: the games that defined it, what was new, how it ended.</p>
         <button class="btn primary" data-era-add>${icon('plus')}Add an era</button></div>`;
   view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>The stories in your career: the series you followed, the people who made them, the consoles and crazes you lived through, and the eras of your own life.</p></div></div>
     ${c.games ? `<a class="card lg-career" href="/legend/career/all" data-link><div class="eyebrow">Your career</div>
       <div class="lg-career-t">${c.minutes ? hours(c.minutes) : 'No play yet'} <span class="muted">across ${plural(c.played ?? c.games, 'game')}${span(c.from, c.to) ? `, ${span(c.from, c.to)}` : ''}</span></div>
-      <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story${icon('arrowR', 'ic-inline')}</div></a>`
+      <div class="small muted">${c.top ? `${esc(c.top)} most of all · ` : ''}Read the whole story&nbsp;${icon('arrowR', 'ic-inline')}</div></a>`
     : `<div class="card">${emptyState('trail', 'No legends yet', 'They appear with your library: connect an account or add a game, and the series, makers and console generations in it each get a story.', `<a class="btn primary" href="/accounts?add=1" data-link>${icon('plus')}Connect an account</a>`)}</div>`}
     ${c.games ? section('eras', 'Your eras', 'Stretches of your life, and what you played in them', eras + suggested, l.eras.length ? `<button class="btn sm" data-era-add>${icon('plus')}Add an era</button>` : '') : ''}
     ${l.series.length ? section('series', 'Series', 'The franchises you followed, each with its timeline and the games you have not played yet', grid(l.series),
