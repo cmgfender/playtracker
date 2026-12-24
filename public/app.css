@@ -2704,6 +2704,7 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .set-search .input { width: 100%; }
 .set-group .nav-group { padding: 16px 4px 6px; }
 .set-group:first-child .nav-group { padding-top: 10px; }
+.set-group + .set-group > .card:first-child { margin-top: 12px; } /* a group without a title keeps its distance */
 .set-row, .set-hit { width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; padding: 9px 14px; min-height: 48px; gap: 12px; cursor: pointer; border-radius: 0; }
 .card.pad-0 > .set-row:first-child, .card.pad-0 > .set-hit:first-child { border-top: 0; }
 a.set-row { text-decoration: none; }

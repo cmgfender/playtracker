@@ -107,4 +107,14 @@ describe('the iPhone app, when a page is not at its best', { skip: skipReason ||
     assert.deepEqual(await look(true), { tile: 'none', card: 'rgba(0, 0, 0, 0)' });
     assert.match((await look(false)).tile, /gradient/);
   });
+
+  test('Settings: every group keeps its distance from the one above, with a title or without', async () => {
+    const { page } = await open('/settings');
+    const cards = page.locator('.set-group > .card');
+    await waitUntil(async () => await cards.count() > 3, { message: 'the settings groups' });
+    assert.ok(await page.locator('.set-group:not([aria-labelledby])').count(), 'the app has a group without a title');
+    const gaps = await cards.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r, i, all) => (i ? r.top - all[i - 1].bottom : 99)));
+    assert.ok(gaps.every((g) => g >= 10), `gaps: ${gaps.map(Math.round)}`);
+    await page.context().close();
+  });
 });
