@@ -9,6 +9,7 @@ import { correction } from './changes.js';
 import { pruneEmptyGames } from './library.js';
 import { providers } from '../providers/index.js';
 import { baseUrl } from '../providers/address.js';
+import { sensorsOf } from '../providers/homeassistant.js';
 import { identityOf } from '../providers/serveruser.js';
 import { safeJson } from '../util.js';
 
@@ -49,11 +50,13 @@ export function signInKeys(platform, config) {
   if (platform === 'steam') { const id = steamProfile(config?.steam_id); return id ? [id] : []; }
   if (typed('username')) return [`${at} ${typed('username').toLowerCase()}`];
   if (platform === 'activitywatch') return [`${at} ${typed('programs')}`]; // (another list of games is an account of its own)
+  // (one Home Assistant can watch several people, all under one token: an account is the sensors it reads)
+  if (platform === 'homeassistant') return sensorsOf(config?.sensors).map((s) => `${at} ${s.entity}`);
   return p.fields.filter((f) => f.type === 'password' && typed(f.key)).map((f) => `${at} ${f.key} ${typed(f.key)}`);
 }
 
 // where each service's first reply says who the player is (kept in the account's state)
-const PLAYER = { xbox: 'xuid', steam: 'steamid64', psn: 'account_id', nintendo: 'nintendo_user', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', chesscom: 'user_id', tetrio: 'user_id', drop: 'drop_user', gaseous: 'gaseous_user', onlinego: 'user_id', homeassistant: 'homeassistant_user', tachi: 'user_id', lishogi: 'user_id' };
+const PLAYER = { xbox: 'xuid', steam: 'steamid64', psn: 'account_id', nintendo: 'nintendo_user', retroachievements: 'ulid', romm: 'romm_user', gamevault: 'gamevault_user', lichess: 'user_id', guildwars2: 'gw2_id', questarr: 'questarr_user', gamescrobbler: 'gamescrobbler_user', chesscom: 'user_id', tetrio: 'user_id', drop: 'drop_user', gaseous: 'gaseous_user', onlinego: 'user_id', tachi: 'user_id', lishogi: 'user_id' };
 
 /** The player an account is signed in as, as its platform names them, or null while that is not known. */
 export const playerOf = ({ platform, state }) => { const id = state?.[PLAYER[platform]]; return id ? String(id) : null; };
@@ -87,6 +90,7 @@ export function othersHere(db, a) {
       const theirs = playerKey(o);
       if (key && theirs) return key !== theirs;
       const there = place(o.config);
+      if (a.platform === 'homeassistant') { const mine = new Set(signInKeys(a.platform, a.config)); return mine.size > 0 && !signInKeys(o.platform, o.config).some((k) => mine.has(k)); }
       return !!at && !!there && at !== there;
     }).map((o) => o.id);
 }

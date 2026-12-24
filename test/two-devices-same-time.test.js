@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { applyItems } from '../src/services/sync.js';
-import { othersHere } from '../src/services/accountmerge.js';
+import { othersHere, signInKeys } from '../src/services/accountmerge.js';
 
 const MIN = 60_000; const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 5, 17, 20);
@@ -67,4 +67,18 @@ test('who is somebody else: another player, or another address where no player i
   assert.deepEqual(othersHere(w.db, ann), [ben.id, far.id]);
   const unknown = w.account('romm', 'New', { url: 'http://romm.test/', token: 'n' });
   assert.deepEqual(othersHere(w.db, unknown), [far.id], 'the same address may be the same player');
+});
+
+test('one Home Assistant that watches two people: other sensors are another account, a shared one is not', () => {
+  const w = world();
+  const ha = (name, sensors) => w.account('homeassistant', name, { url: 'http://ha.test:8123', token: 't', sensors });
+  const [ann, ben] = [ha('Ann', 'sensor.ann_playing'), ha('Ben', 'sensor.ben_playing')];
+  w.read(ann, [[300, 120]]);
+  w.read(ben, [[290, 95]]);
+  assert.deepEqual([w.minutes(ann), w.minutes(ben)], [120, 95]);
+  const both = ha('Both', 'sensor.ben_playing\nsensor.tv');
+  assert.deepEqual(othersHere(w.db, both), [ann.id]);
+  const keys = (a) => signInKeys('homeassistant', a.config);
+  assert.ok(!keys(ann).some((k) => keys(ben).includes(k)));
+  assert.ok(keys(both).some((k) => keys(ben).includes(k)), 'refused when it is connected');
 });
