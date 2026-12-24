@@ -224,7 +224,7 @@ describe('what "Add a play" offers (play-options): the same on the web and the i
       assert.deepEqual(keys(await ons('nintendo')), ['switch']);
       assert.deepEqual(await ons('custom'), [], 'a copy that does not say');
       const { platform } = (await ons('steam'))[0];
-      const r = await h.post(`/games/${id}/playthroughs`, { platform, year: 2020, minutes: 5 * H });
+      const r = await h.post(`/games/${id}/playthroughs`, { platform, year: 2020, minutes: 5 * H, separate: true });
       assert.equal(r.game_id, id, 'and what is offered can be saved');
     } finally { h.close(); }
   });
