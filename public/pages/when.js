@@ -178,6 +178,7 @@ export const conflictList = (list) => (list?.length ? `<ul class="hconf">${list.
  */
 export async function whenDialog(entryId, { entry = null, game = null, expectedCopy = entry?.copy_version, onDone = rerender } = {}) {
   const byHand = entry ? entry.account_id == null && entry.platform === 'manual' : false;
+  const wanted = stillWanted();
   let ctx;
   try {
     ctx = await api(`/entries/${entryId}/history/context`);
@@ -187,6 +188,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
     const rel = igdbDay(game?.meta?.release_date);
     ctx = { entry_id: entryId, platform: 'manual', minutes: 0, tracking_start: entry.first_seen_at, mode: 'auto', window: null, manual: null, marks: [...(rel ? [{ key: 'release_igdb', label: 'Released', at: rel, source: 'IGDB', use: 'start' }] : []), { key: 'tracking', label: `Added to ${BRAND.name}`, at: entry.first_seen_at }], unlocks: { times: [], by_month: [], before_tracking: 0 }, others: [], conflicts: [] };
   }
+  if (!wanted()) return;
   if (expectedCopy && ctx.copy_version && expectedCopy !== ctx.copy_version) {
     toast('This copy changed. Check the current hours and try again.', { bad:true });
     return rerender();

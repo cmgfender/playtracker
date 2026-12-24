@@ -241,7 +241,7 @@ export async function accountModal(platforms, existing = null, label = existing?
             }
             const r = await api('/accounts/test', { method: 'POST', body: { ...body, ...(existing ? { account_id: existing.id } : {}) } });
             if (ticket!==revision || !visible()) return;
-            out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${r.games} games, ${r.played} played, ${fmtHours(r.minutes)}h total.
+            out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${plural(r.games, 'game')}, ${r.played} played, ${fmtHours(r.minutes)}h total.
               <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
           } catch (e) { if (ticket===revision && visible() && !atField(e)) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }

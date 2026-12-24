@@ -186,7 +186,7 @@ function recordsGrid(life, r) {
   }
   if (r?.longest_streak) {
     const x = r.longest_streak;
-    cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest streak</div><div class="tc-fig">${num(x.days)}<small> days</small></div>
+    cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest streak</div><div class="tc-fig">${num(x.days)}<small> ${x.days === 1 ? 'day' : 'days'}</small></div>
       <div class="tc-what">In a row</div><div class="tiny muted"><span class="whole">${dayName(x.from)}</span> to <span class="whole">${dayName(x.to)}</span></div></div>`);
   }
   if (r?.biggest_day) {

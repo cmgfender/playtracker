@@ -1,6 +1,6 @@
 import {
   $, $$, esc, fmtMin, bigTime, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
-  undoToast, fail, failOnGame, gameChanged, fieldProblem, modal, navigate, rerender, state, sessionGuard, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
+  undoToast, fail, failOnGame, gameChanged, fieldProblem, modal, navigate, rerender, state, sessionGuard, stillWanted, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime, dateReason } from '../playtext.js';
 import { barChart, heatmap, mountCharts, curveChart, BASIS_FILL } from '../charts.js';
@@ -679,10 +679,11 @@ export async function game(view, id, stale) {
     html: `<div role="menu" aria-label="Game actions" class="mlist">${moreItems().map(itemHtml).join('')}</div>`,
     onMount(el, close) {
       for (const b of el.querySelectorAll('.mitem')) {
+        const key = b.id; // (a closed menu gives its ids up while a save is still on its way)
         b.addEventListener('click', async () => {
-          if (!b.hasAttribute('aria-checked')) { close(); runItem(b.id); return; }
-          await runItem(b.id);
-          b.setAttribute('aria-checked', String(moreItems().find((m) => m.id === b.id).on));
+          if (!b.hasAttribute('aria-checked')) { close(); runItem(key); return; }
+          await runItem(key);
+          b.setAttribute('aria-checked', String(moreItems().find((m) => m.id === key).on));
         });
       }
     },
@@ -968,7 +969,7 @@ function fixPanel(g) {
   }
   // marked Playing, not played in 3 months
   if (g.which_days?.length) {
-    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once${new Set(g.which_days.map((x) => x.entry_id)).size > 1 ? ` by ${esc(g.entries.find((e) => (e.entry_id ?? e.id) === w.entry_id)?.account_name || plat(w.platform).label)}` : ''}`, `For ${w.days.length} days without a sync (<span class="whole">${fmtDate(w.from)} –</span> <span class="whole">${fmtDate(w.to)}</span>), ${BRAND.name} guessed the days. Say which days you played`, { warn: true }))]);
+    groups.unshift(['Which days?', g.which_days.map((w, i) => row(`days:${i}`, icon('clock'), `${fmtMin(w.minutes)} reported at once${new Set(g.which_days.map((x) => x.entry_id)).size > 1 ? ` by ${esc(g.entries.find((e) => (e.entry_id ?? e.id) === w.entry_id)?.account_name || plat(w.platform).label)}` : ''}`, `${w.days.length === 1 ? `Without a sync until <span class="whole">${fmtDate(w.to)}</span>` : `For ${w.days.length} days without a sync (<span class="whole">${fmtDate(w.from)} –</span> <span class="whole">${fmtDate(w.to)}</span>)`}, ${BRAND.name} guessed the days. Say which days you played`, { warn: true }))]);
   }
   if (g.still_playing) {
     const sp = g.still_playing;
@@ -1049,8 +1050,10 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
   if (kind === 'addpt') return playthroughSheet(g);
   if (kind === 'dates') return datesSheet(g);
   const refreshPlay = async () => {
+    const wanted = stillWanted();
     try {
       const latest = await api(`/games/${g.id}`, { live: true });
+      if (!wanted()) return;
       const pending = kind === 'same'
         ? latest.entries.some(e => e.id === en.id && e.same_play)
         : latest.same_play_questions?.some(q => `samept:${q.playthrough_id}:${q.entry_id}` === what);

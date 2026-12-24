@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { exactPlaytime, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
+import { dateReason, exactPlaytime, hoursADay, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -162,6 +162,14 @@ describe('how long', () => {
       assert.equal(p.minutes_by, 'vague', t);
     }
   });
+  test('one of a thing: "1 hour a day", "1 day", "1 achievement"', () => {
+    assert.ok(one('an hour a day in march 2001').why.includes('1 hour a day over 31 days'), JSON.stringify(one('an hour a day in march 2001').why));
+    assert.equal(hoursADay(1), '1 hour a day');
+    assert.equal(hoursADay(0.5), '0.5 hours a day');
+    assert.equal(dateReason('1 achievement/trophy unlock times'), 'Dated by 1 achievement');
+    assert.equal(dateReason('12 achievement/trophy unlock times'), 'Dated by 12 achievements');
+  });
+
   test('a rate over the stretch: "2 hours a day all summer 1999"', () => {
     assert.deepEqual(one('2 hours a day all summer 1999').row, ['Nintendo 64', '1999-06-01', '1999-08-31', 184]);
     assert.deepEqual(one('10 hours a week in March 2000').row, ['Nintendo 64', '2000-03-01', '2000-03-31', 44.3]);

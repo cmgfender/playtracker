@@ -97,7 +97,9 @@ const lastOf = (db, day) => db.prepare(`SELECT g.id game_id, g.title FROM sessio
 /** "45 days ago", "14 months ago", "about 5 years ago" */
 function agoText(days) {
   if (days < 60) return `${days} days ago`;
-  return days < 730 ? `${Math.floor(days / 30.44)} months ago` : `about ${Math.floor(days / 365.25)} years ago`;
+  // (60 days are 1.97 months, 730 days 1.998 years: as the pages count, that is one)
+  const [n, unit, about] = days < 730 ? [Math.floor(days / 30.44), 'month', ''] : [Math.floor(days / 365.25), 'year', 'about '];
+  return `${about}${n} ${unit}${n === 1 ? '' : 's'} ago`;
 }
 
 /**

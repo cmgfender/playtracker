@@ -868,7 +868,7 @@ export function readPlayText(text, ctx = {}) {
     let minutes = p.minutes;
     let by = p.minutes_by;
     if (minutes == null && p.rate) {
-      if (wins.length) { minutes = Math.round(p.rate * wins.reduce((a, x) => a + days(x.from, x.to), 0)); why.push(`${Math.round((p.rate / 60) * 10) / 10} hours a day over ${wins.reduce((a, x) => a + days(x.from, x.to), 0)} days`); }
+      if (wins.length) { minutes = Math.round(p.rate * wins.reduce((a, x) => a + days(x.from, x.to), 0)); const over = wins.reduce((a, x) => a + days(x.from, x.to), 0); why.push(`${hoursADay(Math.round((p.rate / 60) * 10) / 10)} over ${over} ${over === 1 ? 'day' : 'days'}`); }
       else warn.push('Say when too, so the hours a day can be added up.');
     }
     if (by === 'vague' && minutes != null) why.push(`Hours: about ${Math.round(minutes / 60)}, from “${p.marks.find((x) => x.kind === 'hours') ? src.slice(p.marks.find((x) => x.kind === 'hours').start, p.marks.find((x) => x.kind === 'hours').end).trim() : ''}”`);
@@ -1034,7 +1034,7 @@ const DATE_REASONS = [
   [/^The rest does not fit after the first played date/, () => 'Some hours don’t fit after the first played date, so they count only in your lifetime total'],
   [/^Window set manually$/, () => 'You set these dates'],
   [/^Platform reports first and last played dates$/, () => 'The platform gave the first and last day played'],
-  [/^(\d+) achievement\/trophy unlock times$/, (m) => `Dated by ${m[1]} achievements`],
+  [/^(\d+) achievement\/trophy unlock times$/, (m) => `Dated by ${m[1]} ${m[1] === '1' ? 'achievement' : 'achievements'}`],
   [/^Bounded by date added\/first activity and last played$/, () => 'Between the first sign of play and the last day played'],
   [/^Only the last played date is known$/, () => 'Only the last day played is known'],
   [/^(\d+) launches reported$/, (m) => `Started ${m[1]} ${m[1] === '1' ? 'time' : 'times'}`],
@@ -1043,6 +1043,9 @@ const DATE_REASONS = [
   [/^Played before the (release|account creation) date/, (m) => (m[1] === 'release' ? 'Played before the release date' : 'Played before the account was made')],
   [/^Clamped to release date$/, () => 'Not before the release date'],
 ];
+
+/** "1 hour a day", "2.5 hours a day". */
+export const hoursADay = (h) => `${h} ${h === 1 ? 'hour' : 'hours'} a day`;
 
 /** One of the engine's notes on how it dated older hours, in plain words (any other note as it is). */
 export function dateReason(note) {

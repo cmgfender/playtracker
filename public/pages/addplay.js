@@ -7,7 +7,7 @@
 // On a remake, remaster or re-release whose original came out years before (Metal Gear Solid 4's
 // Master Collection, 2026; the PS3 game, 2008), the original's consoles come first: a play of the
 // 2008 release lands on this same page, in 2008, saying which release it was (release: "original").
-import { esc, fmtMin, icon, api, modal, rerender } from '../app.js';
+import { esc, fmtMin, icon, api, modal, rerender, stillWanted } from '../app.js';
 import { consoleIndex, consoleOf, LAUNCH } from '../playtext.js';
 import { changeToast } from './fix.js';
 import { BRAND } from '../brand.js';
@@ -24,8 +24,10 @@ const yearsOf = (a, b) => { const x = a ? new Date(a).getFullYear() : null; cons
  * the play may be the hours an account already counts from before tracking ("Yes, it's those").
  */
 export async function addPlaySteps(g, { release = null, onDone = rerender, onSame = null, onType = null } = {}) {
+  const wanted = stillWanted();
   // what to offer: worked out by the server (the iPhone runs the same), IGDB's consoles where it is set up
   const [opt, plats, eras] = await Promise.all([api(`/games/${g.id}/play-options`), api('/playthroughs/platforms').catch(() => ({ items: [] })), myEras()]);
+  if (!wanted()) return;
   const idx = consoleIndex(plats.items);
   const orel = opt.releases.find((r) => r.release === 'original') || null;
   const trel = opt.releases.find((r) => r.release === 'this');

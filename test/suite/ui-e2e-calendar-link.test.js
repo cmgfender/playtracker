@@ -42,6 +42,11 @@ describe('Vestigo web UI, calendar link', { skip: skipReason || false }, () => {
       await page.locator('#tok-name').fill('Kitchen display');
       await page.locator('#tok-go').click();
       await page.locator('#tok-copy').waitFor();
+      const token = (await page.locator('#tok-out pre').innerText()).trim();
+      await page.evaluate(() => { window.copied = null; });
+      await page.locator('#tok-copy').click();
+      await waitUntil(() => page.evaluate(() => window.copied), { message: 'the token is copied on plain http too' });
+      assert.equal((await page.evaluate(() => window.copied)).trim(), token);
       await page.keyboard.press('Escape');
       await page.locator('#tokens .item', { hasText: 'Kitchen display' }).waitFor();
       assert.deepEqual(h.rec.pageErrors, []);

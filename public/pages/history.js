@@ -284,7 +284,7 @@ export async function historyPage(view, stale) {
       try {
         const p = await api(url(true), { method: 'POST', body: { text } });
         if (stale() || request !== revision) return;
-        $('#lic-res').innerHTML = `Preview: ${p.licenses} licenses · ${p.matched} games matched · ${p.history_redated} would be re-dated${p.unmatched ? ` · ${p.unmatched} not in library (bundles, DLC, removed)` : ''} <button class="btn sm primary" id="lic-apply">Apply</button>`;
+        $('#lic-res').innerHTML = `Preview: ${plural(p.licenses, 'license')} · ${plural(p.matched, 'game')} matched · ${p.history_redated} would be re-dated${p.unmatched ? ` · ${p.unmatched} not in library (bundles, DLC, removed)` : ''} <button class="btn sm primary" id="lic-apply">Apply</button>`;
         $('#lic-apply').addEventListener('click', async ev => {
           const apply = ev.currentTarget;
           if (request !== revision || apply.disabled) return;
@@ -292,8 +292,8 @@ export async function historyPage(view, stale) {
           try {
             const r = await api(url(false), { method: 'POST', body: { text } });
             if (stale() || request !== revision) return;
-            $('#lic-res').textContent = `${r.licenses} licenses read · ${r.matched} games matched · ${r.history_redated} re-dated`;
-            toast(`Purchase dates added to ${r.matched} games`);
+            $('#lic-res').textContent = `${plural(r.licenses, 'license')} read · ${plural(r.matched, 'game')} matched · ${r.history_redated} re-dated`;
+            toast(`Purchase dates added to ${plural(r.matched, 'game')}`);
           } catch (err) { apply.disabled = false; fail(err); }
         });
       } catch (err) { fail(err); }

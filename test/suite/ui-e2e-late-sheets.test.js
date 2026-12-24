@@ -36,6 +36,8 @@ describe('a sheet that waits for the server', UI, () => {
     ['a session', '/sessions', /^\/api\/v1\/sessions\/\d+$/, (p) => p.locator('#view [data-edit-session]').first().click()],
     ['Add a game', '/library', /^\/api\/v1\/igdb\/status/, (p) => p.locator('#view .page-h').getByRole('button', { name: 'Add game' }).click()],
     ['What should I play?', '/library', /^\/api\/v1\/stats\/lifetime/, (p) => p.keyboard.press('p')],
+    ['Add past play', '/game/2', /^\/api\/v1\/games\/2\/play-options/, (p) => p.locator('#g-add-play').click()],
+    ['the dates of older hours', '/librarian/dates', /^\/api\/v1\/entries\/\d+\/history\/context/, async (p) => { await p.locator('#view .hist-q [data-more]').first().click(); await p.locator('#view [data-exact]:visible').first().click(); }],
     ['the weekly summary', '/settings#notifications', /^\/api\/v1\/summary\/week/, (p) => p.locator('#wk-preview').click()],
   ];
   for (const [name, path, address, tap] of cases) {
@@ -59,6 +61,30 @@ describe('a sheet that waits for the server', UI, () => {
       } finally { await h.close(); }
     });
   }
+
+  test('Suggest statuses on Today: opens if you stay, not over the page you went to', async () => {
+    const T = await startApp(); // (a library whose games have no status yet)
+    seedDemo(T.app.db);
+    T.app.db.exec("UPDATE games SET status = 'unset'");
+    const h = await openPage(browser, T.origin, { viewport: DESKTOP });
+    try {
+      await h.page.goto(`${T.origin}/`); await waitView(h.page); await h.settle();
+      const card = h.page.locator('[data-attn="status-suggest"]');
+      let late = await hold(h.page, /^\/api\/v1\/statuses\/suggestions$/);
+      await card.click(); await late.asked;
+      await go(h.page, '/milestones');
+      await late.release();
+      assert.equal(await h.page.locator(SHEET).count(), 0, 'nothing opens over another page');
+      assert.equal(new URL(h.page.url()).pathname, '/milestones', 'nor does it take you elsewhere');
+      await h.page.unrouteAll({ behavior: 'ignoreErrors' });
+
+      await go(h.page, '/'); await h.settle();
+      late = await hold(h.page, /^\/api\/v1\/statuses\/suggestions$/);
+      await card.click(); await late.asked;
+      await late.release();
+      await h.page.waitForURL('**/librarian/checkup/check/statuses'); // (so many are chosen from on a page of their own)
+    } finally { await h.close(); T.close(); }
+  });
 
   test('of two asked for, one after the other, only the last opens', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });

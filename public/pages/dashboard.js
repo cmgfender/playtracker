@@ -1,6 +1,6 @@
 import {
   $, esc, fmtMin, fmtHours, ago, fmtDate, fmtTime, plat, platDot, platIcon, STATUSES, cover, icon, api, toast, fail, modal,
-  rerender, state, syncMessage, importing, plural, dayLabel, refreshYear,
+  rerender, state, syncMessage, importing, plural, dayLabel, refreshYear, stillWanted,
 } from '../app.js';
 import { barChart, sparkline, heatmap, topList, platformLegend, mountCharts } from '../charts.js';
 import { mountSuggest } from '../suggest.js';
@@ -477,7 +477,13 @@ export async function dashboard(view, stale) {
     });
   }
   view.querySelector('[data-attn="still-playing"]')?.addEventListener('click', () => stillPlayingSheet(still.items));
-  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', () => api('/statuses/suggestions').then((all) => statusSuggestSheet(all), fail));
+  view.querySelector('[data-attn="status-suggest"]')?.addEventListener('click', async () => {
+    const wanted = stillWanted();
+    try {
+      const all = await api('/statuses/suggestions');
+      if (wanted()) statusSuggestSheet(all);
+    } catch (e) { fail(e); }
+  });
   view.querySelector('[data-attn="which-days"]')?.addEventListener('click', () => whichDaysSheet(gaps.items[0]));
   if ($('#dash-suggest')) mountSuggest($('#dash-suggest'), { platforms: d.lifetime.platforms.map((x) => x.platform) });
   $('#dash-log')?.addEventListener('click', () => addPlaySheet());
