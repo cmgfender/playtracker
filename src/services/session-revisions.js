@@ -31,7 +31,9 @@ export function sessionOrigin(index, s) {
   return valid(origin) && origin !== key ? { session_origin:origin } : {};
 }
 
-export function sessionReplay(history, existing, incoming) {
+// apart: Vestigo's own export into a copy without play. Its sessions are all there at once, so two of
+// one start and length are two sittings (also when one was edited since), never two versions of one.
+export function sessionReplay(history, existing, incoming, { apart = false } = {}) {
   const index = history.session_revisions || {};
   if (!history.session_revisions && !incoming.some(s=>valid(s.session_origin))) return null;
   const live = new Map();
@@ -40,6 +42,7 @@ export function sessionReplay(history, existing, incoming) {
     live.set(index[key] || key,row.minutes);
   }
   const known = new Set(Object.values(index));
+  const before = new Set(known);
   // Compute the adjustment after the entire row. The file may also
   // contain the current version, before or after an older one.
   const included = new Set();
@@ -54,7 +57,7 @@ export function sessionReplay(history, existing, incoming) {
       const key = stamp(start,minutes);
       const sent = valid(s.session_origin) ? s.session_origin : key;
       const origin = index[key] || index[sent] || sent;
-      if (known.has(origin) || live.has(origin)) {
+      if (apart ? before.has(origin) : known.has(origin) || live.has(origin)) {
         superseded.set(origin,(superseded.get(origin) || 0) + minutes);
         return true;
       }
