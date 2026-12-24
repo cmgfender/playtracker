@@ -1554,6 +1554,8 @@ a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); 
 .st-plat { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 4px 6px; margin: 0 -6px; border-radius: 8px; cursor: pointer; }
 .st-plat:hover { background: var(--bg2); }
 .st-plat > b { min-width: 2.6em; text-align: right; }
+/* beside the ring on a phone there is room for the name and the share; the hours are in the legend above */
+@media (max-width: 600px) { html:not(.big-type) .st-plat > .muted { display: none; } }
 .st-plat.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .hl-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .hlc { min-width: 0; }
