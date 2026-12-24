@@ -244,3 +244,34 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(db),[]);
   });
 }
+
+for (const runtime of ['server', 'ios']) {
+  for (const outcome of ['preview', 'failure', 'rollback', 'restored']) {
+    test(runtime + ' • import confirmation after a backup ' + outcome, async t => {
+      const { db, app, ok, api, path, preview } = await setup(t, runtime);
+      const file = { method: 'POST', body: { games: [{ title: 'From file', minutes: 120 }] } };
+      const review = await ok('/import?dry_run=true', file);
+      const { token } = await preview();
+      if (outcome === 'failure') {
+        t.mock.method(app.backups, 'beforeRestore', async () => { throw new Error('disk full'); });
+      }
+      if (outcome === 'rollback') {
+        db.exec("CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON games BEGIN SELECT RAISE(ABORT, 'restore interrupted'); END");
+      }
+      if (outcome !== 'preview') {
+        const response = await api(path, { method: 'POST', body: { token } });
+        assert.equal(response.status, { failure: 409, rollback: 500, restored: 200 }[outcome]);
+      }
+      if (outcome === 'rollback') db.exec('DROP TRIGGER fail_restore');
+      const saves = t.mock.method(app.backups, 'beforeImport');
+      const confirm = () => api('/import?if_preview=' + review.preview_id, file);
+      const result = await confirm();
+      const replaced = outcome === 'restored';
+      assert.equal(result.status, replaced ? 412 : 200);
+      assert.equal(saves.mock.calls.length, replaced ? 0 : 1);
+      assert.equal((await confirm()).status, 412);
+      assert.equal((await ok('/stats/lifetime')).total_minutes, replaced ? 600 : 720);
+      assert.deepEqual(invariantViolations(db), []);
+    });
+  }
+}
