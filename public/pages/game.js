@@ -1311,7 +1311,7 @@ function aboutCard(g) {
 function metaModal(g) {
   const m = modal({
     title: 'Match on IGDB',
-    body: `<form class="row" id="mm-f" style="gap:8px"><input class="input grow" id="mm-q" value="${esc(g.title)}" aria-label="Title to search for"><button class="btn">${icon('search')}Search</button></form>
+    body: `<form class="row" id="mm-f" style="gap:8px"><input class="input grow" id="mm-q" data-search value="${esc(g.title)}" aria-label="Title to search for"><button class="btn">${icon('search')}Search</button></form>
       <div class="list" id="mm-r" style="margin-top:10px" aria-live="polite"></div>`,
     foot: `${g.meta?.locked ? '<button class="btn ghost" id="mm-auto">Match automatically</button>' : ''}<button class="btn ghost" id="mm-none">It isn’t on IGDB</button><span class="grow"></span><button class="btn" data-close>Cancel</button>`,
     onMount(el) {
