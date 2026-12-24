@@ -160,6 +160,19 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
   });
 }
 
+// An explicit empty array means no sets. A missing or malformed answer
+// must stay retryable, even when other titles in the batch were answered.
+function trophySets(value) {
+  if (!Array.isArray(value)) return null;
+  const distinct = new Map();
+  for (const set of value) {
+    const id = set?.npCommunicationId;
+    if (typeof id !== 'string' || !id.trim()) return null;
+    if (!distinct.has(id)) distinct.set(id, set);
+  }
+  return [...distinct.values()];
+}
+
 export const psn = {
   id: 'psn',
   identity: ['account_id'],
@@ -291,8 +304,17 @@ export const psn = {
         try {
           const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
           if (!Array.isArray(r?.titles)) throw new ProviderError('PlayStation returned no trophy sets');
-          titles = new Map(r.titles.map((t) => [t.npTitleId, t.trophyTitles || []]));
-          for (const e of batch) ctx.cache?.set(`psn:sets:${e.ext_id}`, titles.get(e.ext_id) || [], DAY);
+          titles = new Map();
+          for (const row of r.titles) {
+            if (!row?.npTitleId) continue;
+            const id = row.npTitleId;
+            // Conflicting rows for a single title are not a complete reply.
+            titles.set(id, titles.has(id) ? null : trophySets(row.trophyTitles));
+          }
+          for (const e of batch) {
+            const sets = titles.get(e.ext_id);
+            if (sets) ctx.cache?.set(`psn:sets:${e.ext_id}`, sets, DAY);
+          }
         } catch (err) {
           if (err.rateLimited || err.auth || err.blocked) break;
           const none = err.status === 404 || err.status === 400;
@@ -300,11 +322,16 @@ export const psn = {
           continue;
         }
       }
+      const answered = batch.some(e => titles.get(e.ext_id));
       for (const e of batch) {
-        const sets = titles.get(e.ext_id) || [];
+        const sets = titles.get(e.ext_id);
+        if (!sets) {
+          updates.push({ entryId: e.id, anchors: [], done: false, away: answered ? true : 'all' });
+          continue;
+        }
         const u = { entryId: e.id, anchors: [], done: true };
         const items = [];
-        for (const [k, set] of sets.slice(0, 2).entries()) {
+        for (const [k, set] of sets.entries()) {
           if (ctx.stopped?.()) break batches;
           if (calls >= maxCalls) { u.done = false; break; }
           await gap();
