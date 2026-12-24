@@ -1,3 +1,4 @@
+import { zoneName } from '../timezone.js';
 import { statementRows } from '../util.js';
 import { spreadByDay, sessionInterval, dayKey, dayCalendar } from './stats.js';
 import { inTx, untracked } from '../db.js';
@@ -125,7 +126,7 @@ export function rebuildRollups(db) {
 
 /** Day buckets depend on the server timezone; rebuild when it changes. */
 export function ensureRollupTimezone(db, settings, log = console) {
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = zoneName();
   if (settings.get('rollup_tz') === tz) return flushRollups(db);
   const had = settings.get('rollup_tz');
   const pending = db.prepare('SELECT COUNT(*) n FROM sessions').get().n;

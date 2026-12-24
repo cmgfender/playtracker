@@ -32,6 +32,7 @@ import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
+import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
 import { BRAND } from './brand.js';
@@ -718,10 +719,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(1);
   }
   listen(instance.server, port, log).then((actual) => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tz = zoneName();
     log.info(`${BRAND.name} ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
+    const unknown = unknownZone();
+    if (unknown) log.warn(`TZ "${unknown}" is not a time zone - daily stats use UTC. Use a name such as America/New_York.`);
     // Bonjour, so the iPhone app finds this server on the home network (needs host networking)
     if (env('MDNS') !== 'false') {
       import('./services/mdns.js').then(({ advertise }) => { instance.mdns = advertise({ port: actual, version: pkg.version, log }); })
