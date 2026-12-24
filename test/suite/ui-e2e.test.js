@@ -110,8 +110,8 @@ describe('Vestigo web UI (no password)', UI, () => {
     ['/', 'Today', 'Vestigo'], ['/library', 'Library', 'Library · Vestigo'], ['/librarian', 'Library', 'Tidy up · Vestigo'], [`/game/${D.ids.celeste}`, 'Library', 'Celeste · Vestigo'],
     [`/game/${D.ids.zelda}`, 'Library', 'Zelda: TotK · Vestigo'], ['/sessions', 'Activity', 'Sessions · Vestigo'], ['/stats', 'Activity', 'Activity · Vestigo'], ['/insights', 'You', 'Insights · Vestigo'],
     [`/wrapped/${YEAR}`, 'You', `${YEAR} in review · Vestigo`], [`/wrapped/${YEAR - 1}`, 'You', `${YEAR - 1} in review · Vestigo`],
-    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Library','Recent fixes · Vestigo'], ['/librarian/review','Library','Check hours · Vestigo'], ['/librarian/remember','Library','Remember old games · Vestigo'], ['/duplicates', 'Library', 'Duplicates · Vestigo'], ['/history', 'Library', 'Date old games · Vestigo'], ['/accounts', 'Accounts', 'Accounts · Vestigo'],
-    ['/captures', 'Captures', 'Captures · Vestigo'], ['/system', 'System', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'API', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
+    ['/milestones', 'Trophies', 'Trophy case · Vestigo'], ['/legends', 'You', 'Legends · Vestigo'], ['/you', 'You', 'You · Vestigo'], ['/fixes','Library','Recent fixes · Vestigo'], ['/librarian/review','Library','Check hours · Vestigo'], ['/librarian/remember','Library','Remember old games · Vestigo'], ['/duplicates', 'Library', 'Duplicates · Vestigo'], ['/history', 'Library', 'Date old games · Vestigo'], ['/accounts', 'Settings', 'Accounts · Vestigo'],
+    ['/captures', 'Captures', 'Captures · Vestigo'], ['/system', 'Settings', 'System · Vestigo'], ['/settings', 'Settings', 'Settings · Vestigo'], ['/api', 'Settings', 'API · Vestigo'], ['/more', null, 'More · Vestigo'],
     ['/this-route-does-not-exist', null, 'Not found · Vestigo'],
     // a game that isn't there (a widget's old link) gets the same page as an unknown address (E-iPhone-4)
     ['/game/999999', 'Library', 'Not found · Vestigo'],
@@ -1122,7 +1122,7 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['active nav icon', '.side .nav-link.active svg', 3, true],
           ['focus ring: nav link', '.side .nav-link.active', 3, true, { ring: true }],
           ['focus ring: button', '#dash-log', 3, true, { ring: true }],
-          ['nav group label', '.side .nav-group', 4.5, false],
+          ['Settings, below the pages', '.side-foot .nav-link', 4.5, false],
           ['tracking health pill', '#view .health > span:last-child', 4.5, false],
           ['attention card', '#view .attn-card b', 4.5, false],
           ['attention card line', '#view .attn-card .small', 4.5, false],
@@ -1589,10 +1589,10 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.deepEqual(segs.map((s) => s.rounded), [false, false, false, false, false, true], 'only the top segment is rounded');
       const [steam, psn] = await srgb(h.page, await h.page.evaluate(() => ['--steam', '--psn'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())));
       assert.ok(contrast(steam, psn) >= 2.7, `Steam and PlayStation are ${contrast(steam, psn).toFixed(2)}:1 apart in dark`);
-      const side = await h.page.locator('.side-nav svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
-      assert.equal(side.length, 10);
+      const side = await h.page.locator('.side-nav svg, .side-foot .nav-link svg').evaluateAll((els) => els.map((e) => [e.innerHTML, e.getAttribute('stroke-width')]));
+      assert.equal(side.length, 7, 'the six pages and Settings');
       assert.equal(await h.page.locator('.side-nav a[href="/captures"] svg').count(), 1);
-      assert.equal(new Set(side.map((x) => x[0])).size, 10, 'ten distinct sidebar icons');
+      assert.equal(new Set(side.map((x) => x[0])).size, 7, 'seven distinct sidebar icons');
       assert.ok(side.every((x) => x[1] === '2'), 'all drawn at stroke 2');
       clean(h);
     } finally { await h.close(); }
@@ -2459,15 +2459,11 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       const accounts = (await S.ok('/accounts')).length;
       const d = await visit('/');
       try {
-        const groups = await d.page.locator('.side-nav .nav-sec').evaluateAll((els) => els.map((g) => {
-          const label = document.getElementById(g.getAttribute('aria-labelledby'));
-          return [g.getAttribute('role'), label?.textContent.trim(), [...g.querySelectorAll('a.nav-link')].map((a) => [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim())];
-        }));
-        assert.deepEqual(groups, [
-          ['group', 'Track', ['Today', 'Library', 'Trophies', 'Activity', 'You', 'Captures']],
-          ['group', 'Setup', ['Accounts', 'Settings']],
-          ['group', 'Advanced', ['System', 'API']],
-        ]);
+        // the sidebar names the pages you go to every day, and Settings below them is the one way to the rest
+        const names = (sel) => d.page.locator(sel).evaluateAll((els) => els.map((a) => [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()));
+        assert.deepEqual(await names('.side-nav a.nav-link'), ['Today', 'Library', 'Trophies', 'Activity', 'You', 'Captures']);
+        assert.deepEqual(await names('.side-foot a.nav-link'), ['Settings']);
+        assert.equal(await d.page.locator('.side .nav-group').count(), 0, 'no group headings to read past');
         await waitUntil(async () => (await d.page.locator('#err-badge').textContent()) === String(errors), { message: 'sidebar badge' });
         await spa(d, d.page.locator('.side a.nav-link', { hasText: 'Library' }), 'Library');
         await waitUntil(async () => (await d.page.locator('.subnav #dupe-badge').textContent()) === String(dupes), { message: 'Tidy up counts the possible duplicates' });
@@ -2476,6 +2472,14 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `${YEAR} in review`);
         assert.equal(new URL(d.page.url()).pathname, `/wrapped/${YEAR}`, 'Year in review opens the latest year');
         assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim()), ['You']);
+        // accounts and the system tools are rows of Settings, each saying where it stands; Settings stays lit on them
+        await spa(d, d.page.locator('.side-foot a.nav-link'), 'Settings');
+        const setRow = (href) => d.page.locator(`#set-list a.set-row[href="${href}"]`);
+        assert.match(await setRow('/accounts').innerText(), new RegExp(`${accounts} accounts?`));
+        await waitUntil(async () => (await setRow('/system').locator('[data-count="errors"]').textContent()) === String(errors), { message: 'the System row counts the errors' });
+        assert.equal(await setRow('/api').count(), 1);
+        await spa(d, setRow('/system'), 'System');
+        assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim().replace(/\d+$/, '')), ['Settings']);
         clean(d);
       } finally { await d.close(); }
 
