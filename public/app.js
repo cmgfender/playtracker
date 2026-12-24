@@ -2259,6 +2259,7 @@ function renewed() {
     sessionStorage.setItem('vestigo-files', newer);
   } catch { return false; }
   window.scrollTo(0, 0); // (the browser keeps how far down the page is, also when only its address changed)
+  document.body.inert = true; // this page is done: a second tap while the new one loads does nothing
   location.reload();
   return true;
 }
@@ -2653,6 +2654,7 @@ window.addEventListener('popstate', async () => {
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 let standing;
 const notePlace = () => {
+  if (document.body.inert) return; // (on its way out for a newer version: the address is already the next page's)
   if (arrived !== routed || state.needLogin || $('.overlay:not(.closing)')) return;
   try { keepPlace(); } catch { /* Safari takes 100 notes in ten seconds: the next one will do */ }
 };
