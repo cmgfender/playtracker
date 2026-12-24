@@ -58,6 +58,18 @@ test('a same-named copy IGDB does not know never takes the place of the one it k
   s.writes = 0; await r.send('savepoint', { all: true }); assert.equal(s.writes, 0);
 });
 
+test('a game renamed or matched again here stays one game there', async () => {
+  const s = net(); const { db, add, r } = start(s); const a = add('Wrong', { minutes: 600 }); const b = add('Rematch', { minutes: 300, igdb: 5 }); const c = add('Gone', { status: 'backlog', minutes: 0 });
+  await r.send('savepoint'); db.exec(`UPDATE games SET title = 'Right' WHERE id = ${a}; UPDATE game_meta SET igdb_id = 6 WHERE game_id = ${b}`); await r.send('savepoint');
+  assert.equal(s.games.size, 3); assert.equal(s.game('Right').periods.length, 1); assert.equal(s.game('Rematch').igdb_id, 6);
+  // two games that trade names are still themselves
+  db.exec(`UPDATE games SET title = 'Rematch' WHERE id = ${a}; UPDATE games SET title = 'Right' WHERE id = ${b}`); await r.send('savepoint');
+  assert.equal(s.games.size, 3); assert.equal([...s.games.values()].find((g) => g.igdb_id === 6).title, 'Right');
+  // a deleted game's number is used again: what was sent for it says nothing about the new one
+  db.exec(`DELETE FROM entries WHERE game_id = ${c}; DELETE FROM games WHERE id = ${c}`); assert.equal(add('New', { status: 'backlog', minutes: 0 }), c); db.exec(`UPDATE games SET created_at = 2 WHERE id = ${c}`);
+  await r.send('savepoint'); assert.equal(s.games.size, 4); assert.ok(s.game('New')); assert.ok(s.game('Gone'));
+});
+
 test('what you wrote there stays: a status, a rating, your own hours', async () => {
   const s = net(); const { db, add, r } = start(s); const a = add('Hades', { rating: 9 }); const b = add('Celeste'); add('Doom', { igdb: 5 });
   s.add({ title: 'HADES', status: 'dropped', periods: [{ start_year: 2020, hours: 40 }] }); s.add({ title: 'Doom', igdb_id: 6 });
