@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Nintendo's space shooters: Fox McCloud, his team and a great many barrel rolls.",
-    start: 'Star Fox 64, or its 3DS version.',
+    start: 'Star Fox 64, or its 2026 remake.',
   },
   look: ['#1f3f7a', '#d04a2a'],
   entries: [
