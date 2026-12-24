@@ -84,7 +84,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
   for (const r of moved) {
     if (skipped.has(suggestKey(r.id, 'playing'))) continue;
     const said = r.status === 'backlog' ? 'In your Backlog' : 'On hold';
-    const lastAt = db.prepare(`SELECT MAX(COALESCE(s.ended_at, s.started_at)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+    const lastAt = db.prepare(`SELECT MAX(COALESCE(s.ended_at, s.started_at, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play'`).get(r.id).t || null;
     items.push({ game_id: r.id, title: r.title, cover_url: r.cover_url, status: 'playing', from: r.status,
       why: `${said}, but played on ${r.days} days in the last 3 weeks`, last_played_at: lastAt, minutes: Math.round(r.recent) });

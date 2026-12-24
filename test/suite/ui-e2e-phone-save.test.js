@@ -186,7 +186,7 @@ for(const runtime of ['ios','server']){
     const s=await startApp({runtime});
     t.after(()=>s.close());
     const game=await s.ok('/games',{method:'POST',body:{title:'Clock test'}});
-    const play=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:90,date:'2025-05-12'}});
+    const play=await s.ok('/sessions',{method:'POST',body:{game_id:game.id,minutes:90,started_at:'2025-05-12T12:00'}});
     s.db.prepare("UPDATE sessions SET source='sync',confidence='pinned' WHERE id=?").run(play.id);
     const h=await openPage(browser,s.origin,{viewport:PHONE_SMALL,reducedMotion:'reduce'});
     t.after(()=>h.close());

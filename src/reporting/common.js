@@ -69,3 +69,10 @@ export async function each(rows, one) {
   }
   return done;
 }
+
+/**
+ * When a session (`s`) started and ended, for a service that keeps no play without a time. Play you logged
+ * for a day and no time of it goes where it stands in that day, around noon; synced play without its times stays out.
+ */
+export const START = "COALESCE(s.started_at, CASE WHEN s.source = 'manual' AND s.basis = 'steam-day' THEN s.window_start END)";
+export const END = "COALESCE(s.ended_at, CASE WHEN s.source = 'manual' AND s.basis = 'steam-day' THEN s.window_end END)";

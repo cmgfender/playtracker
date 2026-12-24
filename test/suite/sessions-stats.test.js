@@ -82,8 +82,9 @@ describe('logging manual sessions', () => {
 
   test('date only: the session is placed on that local calendar day', async () => {
     const s = await h.post('/sessions', { game_id: g, minutes: 60, date: '2026-03-05' });
-    assert.equal(dayOf(s.started_at), '2026-03-05');
-    assert.equal(dayOf(s.ended_at - 1), '2026-03-05');
+    assert.equal(dayOf(s.window_start), '2026-03-05');
+    assert.equal(dayOf(s.window_end - 1), '2026-03-05');
+    assert.deepEqual([s.started_at, s.ended_at, s.precise, s.day_confirmed], [null, null, false, true], 'and no time is made up for it');
     assert.equal((await h.get('/stats/heatmap?year=2026')).days['2026-03-05'], 60);
   });
 

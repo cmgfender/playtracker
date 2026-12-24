@@ -181,7 +181,7 @@ const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
 const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
-  if (s.day_confirmed) return fmtDate(s.window_start);
+  if (s.day_confirmed) return fmtDate(s.window_start) + (s.source === 'manual' ? ', no time given' : '');
   if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
@@ -193,7 +193,7 @@ function sessionWhen(s) {
 
 /** sessionWhen() for one phone line: "6:26–11:49 PM", "~" in front of times spread over a sync window. */
 function sessionWhenShort(s) {
-  if (s.day_confirmed) return 'Day confirmed';
+  if (s.day_confirmed) return s.source === 'manual' ? 'No time given' : 'Day confirmed';
   const ampm = /\s?([AP]M)$/i;
   const span = (a, b) => {
     const x = fmtTime(a); const y = fmtTime(b);
@@ -541,7 +541,9 @@ function alreadyWords(preview, title) {
   const xs = preview?.already || [];
   if (!xs.length) return '';
   const minutes = xs.reduce((sum, x) => sum + x.minutes, 0);
-  const when = xs.length === 1 ? ` (${fmtDate(xs[0].started_at)}, ${fmtTime(xs[0].started_at)} – ${fmtTime(xs[0].ended_at)})` : '';
+  const day = fmtDate(xs[0].started_at);
+  if (xs.length === 1 && xs[0].day_confirmed) return `You already added ${fmtMin(minutes)} of ${title} on ${day}. Adding this counts both.`;
+  const when = xs.length === 1 ? ` (${day}, ${fmtTime(xs[0].started_at)} – ${fmtTime(xs[0].ended_at)})` : '';
   return `You already added ${fmtMin(minutes)} of ${title} for this time${when}. Adding this counts both.`;
 }
 /** The same before a form saves without a preview of its own. No answer is no warning: the save itself reports trouble. */
@@ -1126,7 +1128,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
 
 /** Log a deleted manual session again: same game, start, end, minutes, note, and history or not. */
 export async function restoreSession(s) {
-  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
+  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, ...(s.day_confirmed ? { date: dayKey(s.window_start) } : { started_at: s.started_at, ended_at: s.ended_at }), note: s.note || '' } });
   if (s.kind === 'baseline') await api(`/sessions/${n.id}`, { method: 'PATCH', body: { kind: 'baseline' } });
   return n;
 }
@@ -1143,6 +1145,7 @@ async function editSessionModal(id, onDone = rerender) {
   const path = `/sessions/${s.id}` + (s.version ? '?if_version=' + encodeURIComponent(s.version) : '');
   // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
+  const dayAlone = local && s.day_confirmed;
   const linkedImport = s.source === 'import' && s.account_id != null;
   // pre-tracking history keeps its minutes and is never counted as tracked play
   const inferred = s.source === 'inferred';
@@ -1161,7 +1164,8 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.steam_days ? `<div class="steam-estimate"><b>Estimated play by day</b>${steamDistribution(s.steam_days)}
         <button type="button" class="btn" id="s-days">Choose days without times</button>
         <p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p></div>` : ''}
-      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
+      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>'
+        : dayAlone ? '<p class="small muted">You gave the day and no time. If you know when you started, add it and we’ll fill in the end.</p>' : ''}
       ${linkedImport ? '<p class="small muted">Your account already counts this play. Editing the session changes when those minutes appear, while your lifetime total stays the same.</p>' : ''}
       ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
@@ -1176,7 +1180,7 @@ async function editSessionModal(id, onDone = rerender) {
     foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
-      if (s.source === 'sync') {
+      if (s.source === 'sync' || dayAlone) {
         let endEdited = false;
         v('ended').addEventListener('input', () => { endEdited = true; });
         v('started').addEventListener('input', () => {
@@ -1184,7 +1188,7 @@ async function editSessionModal(id, onDone = rerender) {
           const start = new Date(v('started').value).getTime();
           if (!Number.isFinite(start)) return;
           v('ended').value = v('started').value === v('started').defaultValue
-            ? v('ended').defaultValue : localInput(start + s.minutes * 60000);
+            ? v('ended').defaultValue : localInput(start + (Number(v('minutes')?.value) || s.minutes) * 60000);
         });
       }
       const body = () => {
