@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
+import { tx } from '../src/db.js';
+import { applyItems, parseAccount } from '../src/services/sync.js';
 import { isSqlite, readSqlite } from '../src/services/sqlitefile.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -141,6 +143,39 @@ describe('importing', () => {
     assert.deepEqual([r.status, r.body.source_app, r.body.left_out], [200, 'GameDiary', 1], JSON.stringify(r.body));
     assert.deepEqual(games().map((g) => g.slice(0, 3)), [['Patapon', 'psp', 35]]);
     assert.deepEqual(sessions(), [['Patapon', '2024-09-01T12:00', 25]]);
+  });
+
+  const splits = (attempts, { game = 'Celeste &amp; Friends', platform = '' } = {}) => `<?xml version="1.0" encoding="UTF-8"?>
+<Run version="1.7.0"><GameIcon /><GameName>${game}</GameName><CategoryName>Any%</CategoryName><Metadata><Run id="" /><Platform usesEmulator="False">${platform}</Platform></Metadata><AttemptCount>9</AttemptCount>
+<AttemptHistory>${attempts}</AttemptHistory><Segments><Segment><Name>One</Name></Segment></Segments></Run>`;
+  const run = (a, b, more = '') => `<Attempt id="1" started="${a}" isStartedSynced="True" ended="${b}" isEndedSynced="True"${more ? `>${more}</Attempt>` : ' />'}`;
+  const lss = (all) => post('/import/apps', JSON.stringify({ files: Object.entries(all).map(([name, text]) => ({ name, text })) }));
+  test('LiveSplit: resets close together are one session, pauses do not count, and the same file again adds nothing', async () => {
+    const first = run('05/01/2024 20:00:00', '05/01/2024 20:00:20') + run('05/01/2024 20:01:00', '05/01/2024 20:31:00', '<RealTime>00:30:00.0000000</RealTime><PauseTime>00:05:00</PauseTime>') + run('05/02/2024 09:00:00', '05/02/2024 10:00:00')
+      + '<Attempt id="0"><RealTime>01:00:00.5000000</RealTime></Attempt>' + run('05/03/2024 09:00:00', '05/09/2024 10:00:00') + '<Attempt id="7" />';
+    const r = await lss({ 'any.lss': splits(first) });
+    assert.deepEqual([r.status, r.body.source_app], [200, 'LiveSplit'], JSON.stringify(r.body));
+    assert.match(r.body.notes.join(' '), /1 attempt longer than a day was left out/);
+    assert.deepEqual(games().map((g) => g.slice(0, 3)), [['Celeste & Friends', 'pc', 145]]);
+    const kept = [['Celeste & Friends', '2024-05-01T20:00', 25], ['Celeste & Friends', '2024-05-02T09:00', 60]];
+    assert.deepEqual(sessions(), kept);
+    await lss({ 'any.lss': splits(first) });
+    assert.deepEqual([sessions(), games()[0][2]], [kept, 145]);
+    await lss({ 'any.lss': splits(first + run('06/01/2024 20:00:00', '06/01/2024 20:30:00')) });
+    assert.deepEqual([sessions().length, games()[0][2]], [3, 175]);
+  });
+  test('LiveSplit: two categories of a game add up; a run still going waits; an account’s game stays out', async () => {
+    const at = (ms) => { const d = new Date(ms).toISOString(); return `${d.slice(5, 7)}/${d.slice(8, 10)}/${d.slice(0, 4)} ${d.slice(11, 19)}`; };
+    const now = Date.now();
+    const a = await lss({ 'a.lss': splits(run('05/01/2024 20:00:00', '05/01/2024 21:00:00') + run(at(now - 600_000), at(now - 60_000)), { game: 'Super Metroid', platform: 'Super Nintendo' }), 'b.lss': splits(run('05/02/2024 20:00:00', '05/02/2024 21:00:00'), { game: 'Super Metroid', platform: 'Super Nintendo' }) });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.deepEqual(games().map((g) => g.slice(0, 3)), [['Super Metroid', 'snes', 120]]);
+    db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('steam', 'Steam', '{}', 1, ?)").run(now);
+    const acc = parseAccount(db.prepare('SELECT * FROM accounts').get());
+    tx(db, () => applyItems(db, acc, [{ extId: '504230', title: 'Celeste™', playtimeMin: 500 }], { settings: app.app.settings.all(), now, initial: true }));
+    const b = await lss({ 'c.lss': splits(run('05/01/2024 20:00:00', '05/01/2024 21:00:00'), { game: 'Celeste' }) });
+    assert.match(b.body.notes.join(' '), /1 game was left out, because an account in Vestigo already counts its hours/);
+    assert.deepEqual(games().map((g) => g[2]).sort(), [120, 500]);
   });
 
   test('a database of something else, and odd values, are answered plainly', async () => {

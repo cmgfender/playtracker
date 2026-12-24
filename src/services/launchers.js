@@ -1,7 +1,7 @@
 // =====================================================================
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
-// Grouvee, Gamery and HowLongToBeat, and play trackers' own files: Gaming Gaiden, Vaultime, Onion,
+// Grouvee, Gamery and HowLongToBeat, and play trackers' own files: Gaming Gaiden, Vaultime, Onion, LiveSplit,
 // GameDiary and the Steam Deck's PlayTime plugin. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
@@ -534,6 +534,40 @@ function gameDiary(j) {
   return playedRows(j.games.filter((g) => g && typeof g === 'object').map((g) => sessionsRow(typeof g.name === 'string' ? romTitle(g.name) : '', 'psp', (plays.get(String(g.game_id)) || []).map((s) => ({ start: Number(s.timestamp) * 1000, seconds: s.duration })))));
 }
 
+const SITTING = 15 * 60_000;
+/**
+ * LiveSplit's splits (.lss): every attempt has its start and end. A run is often reset within seconds, so attempts
+ * less than 15 minutes apart are one session, as long as its attempts took. `now`: one that may still go on waits.
+ */
+export function liveSplit(files, now = Date.now()) {
+  const text = (xml, tag) => unescapeXml(new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`).exec(xml)?.[1] || '').trim();
+  const utc = (tag, name) => { const m = new RegExp(`\\s${name}="(\\d+)/(\\d+)/(\\d{4}) (\\d+):(\\d+):(\\d+)"`).exec(tag); return m ? Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6]) : NaN; };
+  const span = (v) => { const m = /^(?:(\d+)\.)?(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(v); return m ? (((Number(m[1]) || 0) * 24 + Number(m[2])) * 60 + Number(m[3])) * 60 + Number(m[4]) : 0; };
+  const rows = []; let long = 0;
+  for (const f of files) {
+    const head = f.text.slice(0, f.text.indexOf('<AttemptHistory')); const platform = platformKey(text(head, 'Platform')) || 'pc';
+    const dated = []; let undated = 0; let from = head.length;
+    for (;;) {
+      const start = f.text.indexOf('<Attempt ', from); if (start < 0) break;
+      const open = f.text.indexOf('>', start); if (open < 0) break;
+      const tag = f.text.slice(start, open); let inside = ''; from = open;
+      if (!tag.endsWith('/')) { const end = f.text.indexOf('</Attempt>', open); if (end < 0) break; inside = f.text.slice(open, end); from = end; }
+      const a = utc(tag, 'started'); const b = utc(tag, 'ended');
+      const seconds = a > 0 && b > a ? Math.max(0, (b - a) / 1000 - span(text(inside, 'PauseTime'))) : span(text(inside, 'RealTime'));
+      if (seconds > 86_400) { long++; continue; } // (a timer left running)
+      if (a > 0 && b > a) dated.push({ start: a, end: b, seconds }); else undated += seconds;
+    }
+    const sittings = [];
+    for (const x of dated.sort((x, y) => x.start - y.start)) {
+      const had = sittings.at(-1);
+      if (had && x.start - had.end < SITTING) { had.end = Math.max(had.end, x.end); had.seconds += x.seconds; } else sittings.push({ ...x });
+    }
+    const over = sittings.filter((x) => now - x.end >= SITTING);
+    rows.push(sessionsRow(text(head, 'GameName'), platform, over, { total: undated + over.reduce((n, x) => n + x.seconds, 0) }));
+  }
+  return { ...playedRows(rows), once: true, notes: long ? [`${long} ${long === 1 ? 'attempt' : 'attempts'} longer than a day ${long === 1 ? 'was' : 'were'} left out, because the timer was probably left running.`] : [] };
+}
+
 // ---------- which app a file is from ----------
 
 const has = (row, ...keys) => keys.every((k) => k in row);
@@ -566,7 +600,10 @@ function finish(source_app, out) {
   return { notes: [], ...out, left_out: (out.left_out || 0) + out.rows.length - read.length, source_app, rows };
 }
 
-/** The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }. */
+/**
+ * The files of one app ([{ name, text }], names with their folders) as { source_app, rows, left_out, notes }.
+ * `once`: a timer beside the game, so a game an account already counts must not come in a second time.
+ */
 export function appFiles(files) {
   if (files.length > MAX_FILES) throw new HttpError(400, 'Too many files. Choose only the folder this app keeps its play time in.');
   if (files.reduce((a, f) => a + sizeOf(f), 0) > MAX_TEXT) throw new HttpError(413, 'These files are too large to import at once.');
@@ -574,6 +611,7 @@ export function appFiles(files) {
   const lrtl = named(/\.lrtl$/i);
   const emulators = emulatorsIn(files);
   const lists = named(/^gamelist.*\.xml$/i);
+  const splits = named(/\.lss$/i);
   const boxes = named(/\.xml$/i).filter((f) => /<LaunchBox[\s>]/.test(f.text.slice(0, 2000)));
   const wiiu = named(/^settings\.xml$/i).filter((f) => f.text.includes('<GameCache>'));
   const instances = named(/^instance\.cfg$/i);
@@ -585,6 +623,7 @@ export function appFiles(files) {
     gaiden && ['Gaming Gaiden', () => gamingGaiden(gaiden)],
     miyoo && ['Onion', () => onion(miyoo)],
     deck.length && ['PlayTime for Steam Deck', () => deckPlayTime(deck)],
+    splits.length && ['LiveSplit', () => liveSplit(splits)],
     lrtl.length && ['RetroArch', () => retroarch(lrtl)],
     lists.length && ['Batocera or EmulationStation', () => gamelists(lists)],
     boxes.length && ['LaunchBox', () => launchbox(boxes)],

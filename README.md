@@ -347,6 +347,7 @@ Other sources, also under **Settings → Import**:
 - **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports. If several people play on the console, only the one who played most is included.
 - **PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu:** choose the emulator's data folder. Each keeps one total per game. All but OpenEmu keep it by the number on the disc, so the name comes from the emulator's own game list or from your saves, and a game with no name in either is left out and listed.
 - **Gaming Gaiden, Vaultime, Onion, GameDiary and the Steam Deck's PlayTime plugin:** choose `GamingGaiden.db`, Vaultime's JSON or CSV export, Onion's `play_activity_db.sqlite`, GameDiary's `backup.json` or PlayTime's `storage.db`. Each session comes in with its date. Steam's own games in PlayTime stay out, because Steam already has their hours.
+- **LiveSplit:** choose your `.lss` files. Attempts less than 15 minutes apart become one session, without pauses. A game one of your accounts already counts stays out, so its hours never count twice.
 - **Gamery:** its CSV export, with progress, scores, reviews and dates. Gamery keeps no hours.
 - **HowLongToBeat:** the CSV exported from your profile, with your times, statuses, scores and notes.
 - **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
