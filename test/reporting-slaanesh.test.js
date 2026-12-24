@@ -104,3 +104,16 @@ test('what Vestigo sent there adds nothing when the list comes in', async () => 
   const { rows } = appJson((await (await s.fetch('http://list.local:8421/api/games', { method: 'GET' })).json()).map((g) => ({ ...g, name: g.igdb_id === 3 ? 'Game 2' : g.name }))); assert.equal(rows.length, 3);
   importRows(db, rows, { settings: {} }); assert.deepEqual(has(), before);
 });
+
+test('a finished game with no date at all is dated today where you are, not where the clock is in Greenwich', async () => {
+  const own = process.env.TZ;
+  // (whatever the time is now, one of these is on another day than Greenwich)
+  process.env.TZ = new Date().getUTCHours() < 12 ? 'Etc/GMT+12' : 'Pacific/Kiritimati';
+  try {
+    const s = net(); const { add, r, db } = start(s); const a = add('Hades', { igdb: 1, status: 'beaten' });
+    db.prepare('UPDATE entries SET last_played_at = NULL, last_session_at = NULL WHERE game_id = ?').run(a);
+    await r.send('slaanesh');
+    const now = new Date(); const here = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    assert.equal(s.of(1)[1][0], here); assert.notEqual(here, now.toISOString().slice(0, 10));
+  } finally { if (own === undefined) delete process.env.TZ; else process.env.TZ = own; }
+});
