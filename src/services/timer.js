@@ -141,6 +141,21 @@ export function timedPlay(db, { id = null, minutes = null, now = Date.now() } = 
 /** The timer is over (its session is saved, in the caller's transaction). */
 export const finishTimer = (db) => clear(db);
 
+// Remember only where this timer went. Undo must never restart a stopped
+// timer, rewind its elapsed time, or move a newer timer on the same game.
+export function timerTarget(db) {
+  const t = read(db);
+  return t && { timer_id: t.id, id: t.game_id, created_at: t.game_created_at };
+}
+
+export function reverseTimerMove(db, { before, after }) {
+  const current = timerTarget(db);
+  if (!current || current.timer_id !== after.timer_id) return;
+  const restored = db.prepare('SELECT id, title, created_at FROM games WHERE id=? AND created_at=?')
+    .get(before.id, before.created_at);
+  if (restored) moveTimer(db, after, restored);
+}
+
 /** Games merged: a timer on the one that goes carries on at the one that stays. */
 export function moveTimer(db, from, to) {
   const t = read(db);
