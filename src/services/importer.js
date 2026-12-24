@@ -306,7 +306,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
-    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?)"),
+    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?)"),
     spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
     // (no last-played date stays none: a 0 would read as "played, in 1970" and count an untouched game as played)
@@ -644,7 +644,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // (no end: only the time by which it had been played is known)
       const by = ended || Math.max(start, toTime(s.window_end) || 0);
       if (by > Math.min(now + 5 * MIN, before) || here.some((x) => x.a <= by && x.b >= start)) continue;
-      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, now);
+      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, now);
       st.addHistory.run(-minutes, entryId);
       room -= minutes; any = true;
     }
@@ -1314,7 +1314,7 @@ export function* exportChunks(db, format = 'json') {
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
   const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
-  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
+  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   const sessionOf = (s) => ({
     started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note, ...(BASIS_OUT[s.basis] ? { basis: BASIS_OUT[s.basis] } : {}),

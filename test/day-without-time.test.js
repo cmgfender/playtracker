@@ -129,3 +129,17 @@ test('deleted or undone, the last play is the one before', async () => {
   assert.equal(await last(), '2026-03-02');
   assertInvariants(h);
 });
+
+test('taken out of the charts and moved with an export, it still claims no time', async () => {
+  const g = await addGame(h, 'Outer Wilds');
+  const s = await onDay(g, '2026-03-10', 60);
+  await h.call('PATCH', `/sessions/${s.id}`, { kind: 'baseline' });
+  const file = await h.get('/export?format=json');
+  const there = await startApp();
+  try {
+    await there.post('/import', file);
+    const id = (await there.get('/games?q=outer')).items[0].id;
+    const [x] = (await there.get(`/sessions?kind=all&game_id=${id}`)).items;
+    assert.deepEqual([x.kind, x.minutes, x.started_at, x.day_confirmed, dayOf(x.window_start)], ['baseline', 60, null, true, '2026-03-10']);
+  } finally { there.close(); }
+});
