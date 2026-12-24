@@ -76,7 +76,7 @@ export function backupBox(b) {
   const labels = backupLabels(b.files);
   const rows = b.files.map((f,i) => `<div class="item bk-row"><div class="grow">${labels[i].html}</div>
     <div class="bk-tools">
-    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}${f.read_version ? '?if_version=' + encodeURIComponent(f.read_version) : ''}" data-bk-get="${esc(f.name)}" download aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div></div>`).join('');
+    ${b.can_download === false ? '' : `<a class="btn sm ghost" href="/api/v1/backups/${encodeURIComponent(f.name)}${f.read_version ? '?if_version=' + encodeURIComponent(f.read_version) : ''}" data-bk-get="${esc(f.name)}" download="${esc(f.name.replace(/\.gz$/, ''))}" aria-label="Download ${esc(f.name)}">${icon('download')}</a>`}<button class="btn sm ghost danger" data-bk-del="${esc(f.name)}" data-bk-version="${esc(f.version || '')}" aria-label="Delete ${esc(f.name)}">${icon('trash')}</button></div></div>`).join('');
   return `${err}<div class="bk-intro"><p class="small muted">${line}${next}</p>
      <div class="bk-actions"><button class="btn sm" id="bk-now">${icon('plus')}Back up now</button>
        ${b.files.length && b.can_download ? `<a class="btn sm ghost" href="/librarian/review?restore=1" data-link>${icon('history')}Restore points</a>` : ''}</div></div>
@@ -1199,7 +1199,7 @@ Celeste,PC,1:30</pre>
         }
         const link = document.createElement('a');
         link.href = get.href;
-        link.download = '';
+        link.download = get.download;
         document.body.append(link);
         link.click();
         link.remove();

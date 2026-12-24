@@ -197,6 +197,8 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await waitUntil(async () => await remove.getAttribute('data-bk-version') === fresh, {message:'replacement shown'});
       await page.locator('.modal [data-ok]').waitFor({state:'detached'});
       const download = rows.first().getByRole('link',{name:'Download '+name});
+      // The URL identifies the stored copy, but the bytes go out unpacked.
+      assert.equal(await download.getAttribute('download'), name.replace(/\.gz$/, ''));
       const token = async () => new URL(await download.getAttribute('href'),'http://localhost').searchParams.get('if_version');
       assert.equal(await token(),(await S.ok('/backups')).files.find(f => f.name === name).read_version);
       fs.renameSync(file,file+'.second');
