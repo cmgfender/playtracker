@@ -155,7 +155,7 @@ export const psn = {
         'It shows {"npsso":"…"}: copy the 64 letters and numbers between the quotes after npsso and paste them here.',
       ],
       help: `The token signs ${BRAND.name} in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.` },
-    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 3 minutes, so sessions get exact start and end times.' },
+    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every minute, so sessions get exact start and end times.' },
   ],
   need: 'A sign-in token, copied from playstation.com',
   minutes: 1,
@@ -172,7 +172,7 @@ export const psn = {
       single_title: true,         // one game runs at a time per account
       grouping: 'concept',        // PS4 and PS5 versions of one game share a concept id
     },
-    presence: { interval_sec: 180, sync_after_sec: 900 },
+    presence: { interval_sec: 60, sync_after_sec: 900 },
   },
   capabilities: {
     lifetime: 'gamelist v2 playDuration (ISO-8601 duration)',
