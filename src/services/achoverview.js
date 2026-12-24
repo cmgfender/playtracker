@@ -7,6 +7,32 @@ import { entrySummaries, itemOf } from './achievements.js';
 import { unlockMemo } from './stats.js';
 import { accountLabelSql } from './accountnames.js';
 
+/** The counted copies, each with whose it is where its platform has several accounts. */
+const copies = (db) => db.prepare(`SELECT e.id, e.game_id, e.account_id, e.platform, e.ach_v, e.ach_at, e.ach_total, e.meta, ${accountLabelSql('ac')} account_label, g.title, g.cover_url
+  FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts ac ON ac.id = e.account_id WHERE e.excluded = 0`).all();
+
+/**
+ * Every game finished, oldest first: its first completion, and one for each other account of the same
+ * platform that finished it too. Another platform's says nothing new: it may be the same player's.
+ * [{ game_id, title, platform, account_id, account_label, total, platinum, completed_at }]
+ */
+export function finishes(db) {
+  const all = copies(db);
+  const sums = entrySummaries(db, all);
+  const done = all.map((e) => ({ e, s: sums.get(e.id) })).filter(({ s }) => s?.total && s.completed)
+    .sort((a, b) => (a.s.completed_at ?? Infinity) - (b.s.completed_at ?? Infinity));
+  const byGame = new Map();
+  const out = [];
+  for (const { e, s } of done) {
+    const before = byGame.get(e.game_id) || [];
+    const news = !before.length || (e.account_id != null && before.some((x) => x.platform === e.platform && x.account_id != null)
+      && !before.some((x) => x.account_id === e.account_id));
+    byGame.set(e.game_id, [...before, e]);
+    if (news) out.push({ game_id: e.game_id, title: e.title, platform: e.platform, account_id: e.account_id, account_label: e.account_label, total: s.total, platinum: !!s.grades?.platinum, completed_at: s.completed_at });
+  }
+  return out;
+}
+
 /**
  * { totals: { unlocked, total, percent, points, points_total, platinum, games (with a list), games_unlocked (with an unlock), completed },
  *   platforms: [{ platform, unlocked, total, percent, points, points_total, platinum, games }],
@@ -14,8 +40,7 @@ import { accountLabelSql } from './accountnames.js';
  *   completed: [{ game_id, title, cover_url, platform (the first completed), platforms, total, platinum, completed_at }] one a game }
  */
 export function achievementOverview(db, { limit = 12 } = {}) {
-  const entries = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ach_v, e.ach_at, e.ach_total, e.meta, ${accountLabelSql('ac')} account_label, g.title, g.cover_url
-    FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts ac ON ac.id = e.account_id WHERE e.excluded = 0`).all();
+  const entries = copies(db);
   const sums = entrySummaries(db, entries);
   const plats = new Map();
   const closest = [];
