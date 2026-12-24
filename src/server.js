@@ -401,7 +401,15 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   app.prepare = prepare;
   const handler = async (req, res) => {
     prepare.begin();
-    try { return await answer(req, res); } finally { prepare.end(); }
+    try { return await answer(req, res); } catch (err) {
+      // (outside /api/, which answers for itself: a page, a private link, the metrics.) Said as an error, or the
+      // app that asked waits for ever; the address is not logged, since a private link's is its key
+      http_.errors++;
+      apiLog.error(`${req.method} request failed: ${err.message}`, err);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      return res.end('Internal error');
+    } finally { prepare.end(); }
   };
   const answer = async (req, res) => {
     let url;
@@ -537,8 +545,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const token = /^\/calendar\/([\w-]{32})\.ics$/.exec(pathname)?.[1];
     const shows = token && auth.calendarLink(token);
     if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const feed = shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db);
     res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db));
+    return res.end(feed);
   }
 
   // the private spreadsheet link, on the same terms
@@ -547,8 +556,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const token = /^\/sheet\/([\w-]{32})\.csv$/.exec(pathname)?.[1];
     const shows = token && auth.sheetLink(token);
     if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const table = shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db);
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.csv"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db));
+    return res.end(table);
   }
 
   function corsHeaders() {
