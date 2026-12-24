@@ -116,10 +116,13 @@ export const floppy = {
     for (const r of db.prepare("SELECT key, sig FROM reports_sent WHERE target IN ('floppy', 'floppy:trying')").all()) { const s = parse(r.sig); if (s) before.set(r.key, [...(before.get(r.key) || []), s]); }
     // (no status: played in the last two weeks is in progress, as Floppy itself has it for what it imports)
     const recent = dayKey(Date.now() - 14 * 86400_000);
-    const seen = new Set(); const rows = [];
-    for (const g of libraryGames(db)) {
-      const name = g.igdb_id ? `igdb:${g.igdb_id}` : normalizeTitle(g.title) || g.title;
-      if (seen.has(name)) continue; // (two copies in the library: Floppy holds a game once)
+    const seen = new Set(); const rows = []; const games = libraryGames(db);
+    // (a copy IGDB doesn't know is found there by its title, where it would overwrite the one IGDB does know)
+    const matched = new Set(games.filter((g) => g.igdb_id).map((g) => normalizeTitle(g.title)));
+    for (const g of games) {
+      const title = normalizeTitle(g.title);
+      const name = g.igdb_id ? `igdb:${g.igdb_id}` : title || g.title;
+      if (seen.has(name) || (!g.igdb_id && title && matched.has(title))) continue; // (two copies in the library: Floppy holds a game once)
       seen.add(name);
       const says = { status: STATUS[g.status] || (g.last_played && g.last_played >= recent ? 'In progress' : 'Paused'), minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
       rows.push({ key: String(g.id), sig: JSON.stringify(says), title: g.title, game: { ...g, name: names.of(g.id) }, says, before: before.get(String(g.id)) || [] });

@@ -45,6 +45,13 @@ test('one entry a game, which follows the library and keeps what you change ther
   assert.deepEqual(s.game('IGDB 11'), [['Paused', 8, 60, null, null, 'Vestigo']]); assert.deepEqual(s.game('Tunic'), [['Dropped', 3, 60, '2024-03-01', '2020-01-01', 'Vestigo']]); assert.equal(s.entries.length, 3);
 });
 
+test('a same-named copy IGDB does not know never takes the place of the one it knows', async () => {
+  const s = net(); const { add, r } = start(s); add('Hades', { minutes: 6000, igdb: 11 }); add('Hades', { minutes: 90 });
+  await r.send('floppy'); const [g, ...more] = s.entries;
+  assert.equal(more.length, 0); assert.equal(g.progress, 6000);
+  s.writes = 0; await r.send('floppy', { all: true }); assert.equal(s.writes, 0);
+});
+
 test('a game you track there gets no second entry, and only gains', async () => {
   const s = net(); const { add, r } = start(s); add('Hades', { minutes: 600, rating: 9, status: 'dropped' }); add('Celeste', { minutes: 60, rating: 9 }); add('Braid', { minutes: 600 }); add('Doom', { igdb: 5 });
   s.add({ title: 'HADES' }, { progress: 100 }); s.add({ title: 'Celeste' }, { progress: 900, score: 5, status: 3 }); s.add({ title: 'Braid' }, { progress: 10 }); s.add({ title: 'Braid', media_id: 'm4' }, { progress: 20 }); s.entries[3].item = s.entries[2].item; s.add({ source: 'igdb', media_id: '6', title: 'Doom' });
