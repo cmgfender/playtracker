@@ -2,6 +2,7 @@ import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, 
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, REVIEW_PAGE_SIZE, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
+import { dayKey } from './shared.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -164,7 +165,7 @@ export async function checkPage(view, id, stale) {
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
     : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
     : ({year:'Launch window',yours:'Your play',first_achievement:'Achievement',file:'Import',platform:'Platform',tracked:'Tracked'})[x.why?.from] || '';
-  const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? new Date(x.last_played_at || x.why.since).toISOString().slice(0,10) : '');
+  const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? dayKey(x.last_played_at || x.why.since) : '');
   const systems = x => x.systems || (x.platform ? [plat(x.platform).label] : []);
   const all = fn => [...new Set(items.flatMap(fn).filter(Boolean))].sort();
   const source = x => ({file:'Imported file',yours:'Your plays',platform:'Platform',tracked:'Tracked play',first_achievement:'Achievement',achievements:'Achievement',last_play:'Last play'})[x.from] || '';

@@ -1190,7 +1190,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   const yrs = (a, b) => (a && b && a.slice(0, 4) !== b.slice(0, 4) ? ` from ${a.slice(0, 4)} to ${b.slice(0, 4)}` : a ? ` in ${a.slice(0, 4)}` : '');
   const out = [];
   // how long it has been quiet: its last day with play (history too), or what a platform says
-  const lastDay = [fc?.last_played_day, sp?.last_day, g.last_played_at ? new Date(g.last_played_at).toISOString().slice(0, 10) : null].filter(Boolean).sort().at(-1) || null;
+  const lastDay = [fc?.last_played_day, sp?.last_day, g.last_played_at ? dayKey(g.last_played_at) : null].filter(Boolean).sort().at(-1) || null;
   const idle = lastDay ? Math.round((Date.now() - new Date(`${lastDay}T12:00`).getTime()) / 86_400_000) : null;
   // a year and more: said once, with the years it was played ("Played in 2013, not since.")
   const long = idle != null && idle >= 365;

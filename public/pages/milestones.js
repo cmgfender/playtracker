@@ -9,7 +9,7 @@
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
 import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
-import { emptyState, shareButton, bindShare, fmtRarity } from './shared.js';
+import { emptyState, shareButton, bindShare, fmtRarity, dayKey } from './shared.js';
 import { BRAND } from '../brand.js';
 
 export const CATS = [
@@ -133,7 +133,7 @@ function trophy(x) {
 
 function setTile(x) {
   const plat = x.kind === 'platinum';
-  const when = x.done_at ? dayName(new Date(x.done_at).toISOString().slice(0, 10)) : '';
+  const when = x.done_at ? dayName(dayKey(x.done_at)) : '';
   return `<li class="tc-set"><a href="/game/${x.game_id}" data-link class="tc-set-a">${cover(x, 'tc-set-cover')}
     <span class="tc-set-badge ${plat ? 'plat' : 'full'}" title="${plat ? 'Platinum' : 'Every achievement'}">${plat ? `${cup('platinum')}` : '100%'}</span></a>
     <div class="tc-cap"><span class="tc-capt"><a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a></span><span class="tiny muted">${plat ? 'Platinum' : `All ${num(x.achievements)}`}${when ? ` · ${when}` : ''}</span></div></li>`;
