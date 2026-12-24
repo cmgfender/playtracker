@@ -16,6 +16,7 @@
 //   batch        how many rows one send() gets
 //   unit         what a row is, when it is not a game ('session')
 //   offer        said with the count when it is turned on, when not every row will go
+//   pairs        its token is got by a code you approve there, so it can be empty at first (see videogametrackarr.js)
 //   keep         what was sent is remembered after disconnecting too (its keys then name the server)
 //   send(rows, { config, fetch, memo })   resolves to what is settled: keys, or { key, sig?, passed? } to
 //                remember another sig, or a row it has no place for (passed). memo is a Map for one whole send
@@ -40,8 +41,9 @@ import { silverbullet } from './silverbullet.js';
 import { savepoint } from './savepoint.js';
 import { slaanesh } from './slaanesh.js';
 import { trmnl } from './trmnl.js';
+import { videogametrackarr } from './videogametrackarr.js';
 import { floppy } from './floppy.js';
 import { solidtime } from './solidtime.js';
 import { beaverhabits } from './beaverhabits.js';
 
-export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub];
+export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, videogametrackarr, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub];
