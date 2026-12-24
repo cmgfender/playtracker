@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-  const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
+  const apiSource = chunk('const saving = new Map();', '/** A tap the iPhone app').replace('export ', '');
   const bootSource = chunk('let themeWatch = false;', '// offline support needs');
   const main = { innerHTML: '' }, calls = [];
   const fetch = async (url, opts) => {
