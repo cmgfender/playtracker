@@ -274,7 +274,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.meta, e.playtime_min, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? ORDER BY e.id`),
-    gamesNamed: db.prepare('SELECT g.id, g.status, m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.norm_title = ?'),
+    gamesNamed: db.prepare('SELECT g.id, g.status, m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.norm_title = ? ORDER BY g.id'),
     copiesOf: db.prepare(`SELECT id, game_id, account_id, platform, ext_id, playtime_min, excluded FROM entries
       WHERE game_id = ? AND ext_id NOT LIKE 'assumed:%' AND platform <> 'wishlist' ORDER BY id`),
     consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
@@ -888,18 +888,16 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const file = `import:${acc ? `${acc}:` : ''}${norm}`; // the copy this row fills
         const minutesIn = (list) => list.reduce((n, e) => n + (e.excluded ? 0 : e.playtime_min), 0);
         const named = st.gamesNamed.all(norm).map((g) => ({ ...g, copies: st.copiesOf.all(g.id) }));
-        // of several games with one title: the ones with its IGDB id. Else the one whose hours it fits
-        // best, or the one an earlier file is in
+        // of several games with one title: the ones with its IGDB id, or the first, which is given that
+        // id. A row without one is the game an earlier file is in; Vestigo's own, the one its hours fit
         let here = named.filter((g) => (gameMeant.has(row) ? g.id === gameMeant.get(row) : wholeId && g.igdb_id === wholeId));
-        if (!here.length && !separate) {
+        if (!here.length && !separate && named.length > 1) {
           const open = named.filter((g) => !g.igdb_id);
-          here = open.length && !wholeId ? open : named;
-          if (here.length > 1) {
-            const fits = here.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies));
-            const earlier = st.findEntry.get(platform, file)?.game_id;
-            here = fits.length ? fits.slice(0, 1) : here.filter((g) => g.id === earlier);
-          }
-        }
+          const pool = open.length ? open : named;
+          const earlier = pool.filter((g) => g.id === st.findEntry.get(platform, file)?.game_id);
+          const fits = pool.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies)).slice(0, 1);
+          here = wholeId ? named.slice(0, 1) : row.whole_key ? (fits.length ? fits : earlier) : earlier.length ? earlier : fits;
+        } else if (!here.length && !separate) here = named;
         const copies = here.flatMap((g) => g.copies).sort((a, b) => a.excluded - b.excluded || b.playtime_min - a.playtime_min);
         const sum = minutesIn(copies);
         const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
