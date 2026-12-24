@@ -2,8 +2,8 @@
 export default {
   id: 'nioh', name: 'Nioh', aliases: ['Nioh'], prefix: ['nioh'],
   guide: {
-    about: "Team Ninja's demanding samurai action in a Japan full of yokai, with loot and several fighting stances.",
-    start: 'Nioh. Nioh 2 is mostly set before it, and each has its own hero.',
+    about: "Team Ninja's samurai action in a war-torn Japan full of yokai.",
+    start: 'Nioh. Nioh 2 is mostly set before it, and has its own hero.',
   },
   look: ['#6a1a1a', '#c79a3f'],
   entries: [

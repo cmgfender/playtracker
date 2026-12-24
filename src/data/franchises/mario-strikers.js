@@ -3,7 +3,7 @@ export default {
   id: 'mario-strikers', name: 'Mario Strikers', aliases: ['Mario Strikers'], prefix: ['mario strikers', 'super mario strikers', 'mario smash football'],
   guide: {
     about: "Next Level Games' rough football with Mario and friends: tackles, items and no referee.",
-    start: 'Battle League, the newest. There is no story to follow.',
+    start: 'Battle League, the newest.',
   },
   entries: [
     [2005, 'Super Mario Strikers', 'main', { aka: ['Mario Smash Football'] }],

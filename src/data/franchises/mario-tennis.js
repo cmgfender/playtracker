@@ -7,8 +7,8 @@ export default {
     ['Mario Tennis Aces', 'Switch', 'Aces on Switch and Fever on Switch 2, each with an adventure mode'],
   ],
   guide: {
-    about: "Mario's tennis series by Camelot, with special shots on the home consoles and a tennis story on the handhelds.",
-    start: 'The newest one. The Game Boy ones are the ones with a story.',
+    about: "Mario's tennis series by Camelot. The Game Boy Color one has a story with role-playing in it.",
+    start: 'The newest one, or the Game Boy Color one for its story.',
   },
   entries: [
     [1995, "Mario's Tennis"],

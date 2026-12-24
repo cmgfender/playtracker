@@ -3,8 +3,8 @@ export default {
   id: 'marvel-vs-capcom', name: 'Marvel vs. Capcom', aliases: ['Marvel vs. Capcom'],
   prefix: ['marvel vs. capcom', 'ultimate marvel vs. capcom'],
   guide: {
-    about: "Capcom's tag-team fighting games, where Marvel's heroes meet its own: Wolverine beside Ryu, hits by the hundred.",
-    start: 'No story to follow. The Fighting Collection holds the arcade games, up to Marvel vs. Capcom 2.',
+    about: "Capcom's tag-team fighting games, where Marvel's heroes meet its own: Wolverine beside Ryu.",
+    start: 'The Fighting Collection, which holds the arcade games up to Marvel vs. Capcom 2.',
   },
   look: ['#6a1330', '#f6c445'],
   eras: [

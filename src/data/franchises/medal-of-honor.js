@@ -3,8 +3,8 @@ export default {
   id: 'medal-of-honor', name: 'Medal of Honor', aliases: ['Medal of Honor'],
   prefix: ['medal of honor'],
   guide: {
-    about: "EA's war shooters, begun with Steven Spielberg's DreamWorks Interactive: the Second World War for a decade, then Afghanistan in 2010, and back to 1940s Europe in VR.",
-    start: 'Each campaign stands on its own. Allied Assault and Frontline are the best known of the older ones.',
+    about: "EA's war shooters, begun with Steven Spielberg's DreamWorks Interactive: the Second World War for the first twelve, then the present day from 2010.",
+    start: 'Allied Assault and Frontline are among the best reviewed.',
   },
   look: ['#3d4a2c', '#d9c07a'],
   eras: [

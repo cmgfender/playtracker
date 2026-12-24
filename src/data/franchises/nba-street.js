@@ -4,7 +4,7 @@ export default {
   prefix: ['nba street'],
   guide: {
     about: "EA's three-on-three basketball on city courts, where a trick is worth as much as a basket.",
-    start: 'Vol. 2 is the best loved.',
+    start: 'Either the first or Vol. 2.',
   },
   look: ['#5a2412', '#f2b03a'],
   entries: [

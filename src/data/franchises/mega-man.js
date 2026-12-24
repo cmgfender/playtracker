@@ -16,8 +16,8 @@ export default {
     ['Mega Man Legacy Collection', 'Legacy Collections', 'The sub-series collected for modern consoles and PC'],
   ],
   guide: {
-    about: "Capcom's robot hero: beat a boss, take his weapon and use it on the next. The classic games led to X, Zero, ZX, Legends, Battle Network and Star Force, each with a world or an age of its own.",
-    start: 'Mega Man 2 or Mega Man X. For the others, begin with the first of that line; most are in Legacy Collections.',
+    about: "Capcom's robot hero: beat a boss, take his weapon and use it on the next. The classic games led to X, Zero, ZX, Legends, Battle Network and Star Force.",
+    start: 'Mega Man or Mega Man X. For the others, begin with the first of that line; most are in Legacy Collections.',
   },
   look: ['#1f63b8', '#4cc3e6'],
   map: {
