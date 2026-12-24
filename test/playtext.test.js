@@ -163,7 +163,7 @@ describe('how long', () => {
     }
   });
   test('one of a thing: "1 hour a day", "1 day", "1 achievement"', () => {
-    assert.ok(one('an hour a day in march 2001').why.includes('1 hour a day over 31 days'), JSON.stringify(one('an hour a day in march 2001').why));
+    assert.ok(one('an hour a day in march 2001').p.why.includes('1 hour a day over 31 days'), JSON.stringify(one('an hour a day in march 2001').p.why));
     assert.equal(hoursADay(1), '1 hour a day');
     assert.equal(hoursADay(0.5), '0.5 hours a day');
     assert.equal(dateReason('1 achievement/trophy unlock times'), 'Dated by 1 achievement');

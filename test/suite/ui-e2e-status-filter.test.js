@@ -2,9 +2,9 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { seedDemo } from '../../src/demo.js';
-import { chromium, startApp, openPage, waitView, DESKTOP, PHONE } from './helpers/ui-e2e-harness.js';
+import { chromium, skipReason, startApp, openPage, waitView, DESKTOP, PHONE } from './helpers/ui-e2e-harness.js';
 
-describe('the status filter', () => {
+describe('the status filter', { skip: skipReason || false }, () => {
   let S; let browser;
   before(async () => {
     S = await startApp();
