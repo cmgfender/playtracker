@@ -824,6 +824,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   Promise.all([playedOnList(), myEras()]).then(([platforms, eras]) => {
     state.ctx = { platforms, eras, south: southern() };
     if (state.text) render(true);
+    opts.ready?.(); // (nothing was read of the sentence before this)
   });
   const chip = (attrs, text, on = false) => `<button type="button" class="chip${on ? ' on' : ''}" ${attrs}>${esc(text)}</button>`;
   const hl = (text, marks) => {
