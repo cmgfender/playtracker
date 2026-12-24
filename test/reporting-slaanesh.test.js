@@ -5,6 +5,7 @@ import { library, damaged } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { slaanesh } from '../src/reporting/slaanesh.js';
 import { appJson } from '../src/services/launchers.js';
+import { importRows } from '../src/services/importer.js';
 
 const LISTS = { Playing: ['playing'], 'On Hold': ['playing'], Completed: ['played'], Mastered: ['played'], Discarded: ['played'], 'Re-playing': ['playing', 'played'], Backlog: ['backlog'], Wishlist: ['wishlist'] };
 function net(lists = LISTS) {
@@ -95,4 +96,11 @@ test('its list comes in, without what Vestigo wrote there', () => {
     { igdb_id: 2, name: 'Soon', game_status: 'x', categories: ['wishlist'], playthrough_info: [] }, null]);
   assert.deepEqual([out.source_app, out.left_out], ['Slaanesh', 1]); const [h, soon] = out.rows;
   assert.deepEqual([h.title, h.platform, h.playtime_minutes, h.status, h.rating, h.completed_on, h.last_played, h.notes], ['Hades', 'switch', 660, 'completed', 9, '2022-05-01', '2022-05-01', 'great\n\nfirst']); assert.equal(soon.status, 'wishlist');
+});
+
+test('what Vestigo sent there adds nothing when the list comes in', async () => {
+  const s = net(); const { db, add, r } = start(s); add('Game 1', { status: 'beaten', minutes: 600, igdb: 1 }); add('Game 2', { status: 'playing', minutes: 90, igdb: 2 }); add('Game 2', { status: 'backlog', minutes: 30, igdb: 3, platform: 'psn' }); await r.send('slaanesh');
+  const has = () => db.prepare('SELECT COUNT(*) n, SUM(playtime_min) m FROM entries').get(); const before = has();
+  const { rows } = appJson((await (await s.fetch('http://list.local:8421/api/games', { method: 'GET' })).json()).map((g) => ({ ...g, name: g.igdb_id === 3 ? 'Game 2' : g.name }))); assert.equal(rows.length, 3);
+  importRows(db, rows, { settings: {} }); assert.deepEqual(has(), before);
 });
