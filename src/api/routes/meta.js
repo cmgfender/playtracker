@@ -3,13 +3,14 @@ import { env } from '../../env.js';
 import { BRAND } from '../../brand.js';
 import { providers, providerInfo } from '../../providers/index.js';
 import { HttpError } from '../../util.js';
+import { zoneName } from '../../timezone.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
   const { auth, version, revision, runtime, offered, signIns } = ctx;
 
   // ---------- meta ----------
-  r.get('/api/v1/health', () => ({ ok: true, app: BRAND.id, runtime, version, revision, time: Date.now(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { summary: 'Health check', public: true });
+  r.get('/api/v1/health', () => ({ ok: true, app: BRAND.id, runtime, version, revision, time: Date.now(), tz: zoneName() }), { summary: 'Health check', public: true });
   r.get('/api/v1/platforms', () => providerInfo(offered), { summary: 'Supported platforms and their credential fields' });
   r.get('/api/v1/platforms/:id/sign-in', (c) => {
     const p = providers[c.params.id];

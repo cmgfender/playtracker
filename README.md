@@ -423,7 +423,7 @@ Main endpoints:
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `7720` | HTTP port |
-| `TZ` | `UTC` | Timezone for daily buckets and scheduled sync times |
+| `TZ` | `UTC` | Timezone for daily buckets and scheduled sync times: a name such as `America/New_York`. The System page says so when it is not one |
 | `VESTIGO_DATA` | `/data` | The data folder. It holds `vestigo.db`, or the `playtracker.db` an earlier version created (used in place). |
 | `VESTIGO_DB` | | Full path to the database file instead (overrides `VESTIGO_DATA`) |
 | `VESTIGO_BACKUP_DIR` | `<data>/backups` | Where automatic backups go |

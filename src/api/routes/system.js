@@ -15,6 +15,7 @@ import { glance } from '../../services/glance.js';
 import { showcaseExtras, extrasKept, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
+import { zoneName, unknownZone } from '../../timezone.js';
 import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -74,7 +75,7 @@ export function register(r, app, ctx) {
       releases: app.releases?.snapshot(),
       version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
       uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,
+      tz: zoneName(), tz_env: process.env.TZ || null, tz_unknown: unknownZone(),
       data_dir: dbFile === ':memory:' ? null : dbFile, db_bytes: size(dbFile) + size(`${dbFile}-wal`), memory_mb: Math.round(mem.rss / 1048576), heap_mb: Math.round(mem.heapUsed / 1048576),
       http: app.http || null,
       auth_enabled: auth.enabled(),
@@ -134,8 +135,7 @@ export function register(r, app, ctx) {
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
-    let zone = null;
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* older embedded engines */ }
+    const zone = zoneName();
     const estimates = estimatesParam({}, settings);
     // like the dashboard: today and this week are tracked play only; the year and the heatmap
     // follow the estimates setting
