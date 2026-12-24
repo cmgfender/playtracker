@@ -237,6 +237,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     let playtime = readable ? reading : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
+    // (what the add-on groups are called came from another read: the library never lists it)
+    const groups = entry?.meta?.includes('"trophy_groups"') ? JSON.parse(entry.meta).trophy_groups : null;
+    if (groups) meta.trophy_groups = groups;
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     if (playtime == null) playtime = entry?.playtime_min || 0;
