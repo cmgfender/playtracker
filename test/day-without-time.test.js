@@ -83,6 +83,22 @@ test('the calendar link has it all day, and a capture taken at noon is no proof 
   assert.equal(span.reason, 2, 'a day, not a session');
 });
 
+test('a session in a file of yours that has only a date is the same', async () => {
+  const file = { games: [{ title: 'Zelda: TotK', platform: 'switch', playtime_minutes: 9000,
+    sessions: [{ date: '2026-03-01', minutes: 120 }, { started_at: '2026-03-02T20:00:00', minutes: 60 }] }] };
+  await h.post('/import', file);
+  const g = (await h.get('/games?q=zelda')).items[0].id;
+  const read = async () => (await h.get(`/sessions?game_id=${g}&source=import`)).items.map((x) => [dayOf(x.window_start), x.minutes, x.precise, x.day_confirmed]);
+  assert.deepEqual(await read(), [['2026-03-02', 60, true, undefined], ['2026-03-01', 120, false, true]]);
+  assert.equal(await clockHours(g), 60);
+  await h.post('/import', file);
+  assert.equal((await read()).length, 2, 'and is known again');
+  const { id } = (await h.get(`/sessions?game_id=${g}&source=import`)).items[1];
+  const s = await h.call('PATCH', `/sessions/${id}`, { started_at: local(2026, 3, 1, 19, 0) }).then((r) => r.body);
+  assert.deepEqual([s.precise, s.ended_at], [true, local(2026, 3, 1, 21, 0)]);
+  assertInvariants(h);
+});
+
 test('deleted or undone, the last play is the one before', async () => {
   const g = await addGame(h, 'Limbo');
   const last = async () => dayOf((await h.get(`/games/${g}`)).entries[0].last_played_at);

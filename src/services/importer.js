@@ -294,7 +294,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     existing: db.prepare("SELECT COALESCE(started_at, window_start, window_end) started_at, minutes FROM sessions WHERE entry_id = ? AND kind = 'play'"),
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
-    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?)"),
+    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
     // (no last-played date stays none: a 0 would read as "played, in 1970" and count an untouched game as played)
     updEntry: db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = NULLIF(MAX(COALESCE(last_played_at, 0), COALESCE(?, 0)), 0) WHERE id = ?'),
@@ -499,6 +499,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!(minutes > 0 && minutes <= MAX_ROW_MINUTES)) return 0;
     const room = Math.ceil((toTime(s.ended_at) - start) / MIN);
     return room > 0 && minutes > room + 1 ? room : minutes;
+  };
+  // a session's start, end, note and basis: no hour is claimed where the file knows only the day (day_only, or
+  // a date alone, which stands at noon: a day of play like one logged without a time)
+  const timesOf = (s, start, end) => {
+    const dayAlone = /^\d{4}-\d{2}-\d{2}$/.test(str(s.started_at || s.date || s.start)) && !toTime(s.ended_at);
+    return [...(dayAlone || s.day_only === true ? [null, null] : [start, end]), str(s.note) || null, dayAlone ? 'steam-day' : null];
   };
   // the same session as one already here: they overlap by at least half of the shorter one
   const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
@@ -978,7 +984,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
             if (titles.length < 5 && !titles.includes(title)) titles.push(title);
             continue;
           }
-          st.insPlay.run(se.id, minutes, start, end, start, end, str(s.note) || null, now);
+          st.insPlay.run(se.id, minutes, start, end, ...timesOf(s, start, end), now);
           have.add(`${start}:${minutes}`);
           room -= minutes; restored += minutes; res.sessions_restored++;
         }
@@ -1058,8 +1064,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           continue;
         }
         latestNew = Math.max(latestNew,end);
-        // (day_only: the file knows the day and not the hour, so no hour is claimed)
-        st.insPlay.run(entry.id, minutes, start, end, s.day_only === true ? null : start, s.day_only === true ? null : end, str(s.note) || null, now);
+        st.insPlay.run(entry.id, minutes, start, end, ...timesOf(s, start, end), now);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
         res.sessions++;

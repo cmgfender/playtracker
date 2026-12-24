@@ -404,7 +404,7 @@ export function register(r, app, ctx) {
     let st = 'started_at' in patch ? timeField(patch, 'started_at') : s.started_at;
     let en = 'ended_at' in patch ? timeField(patch, 'ended_at') : s.ended_at;
     // (only its day was known, and now one of its times: its minutes give the other)
-    const dayAlone = s.source === 'manual' && s.basis === 'steam-day' && !s.started_at;
+    const dayAlone = local && s.basis === 'steam-day' && !s.started_at;
     if (dayAlone && !st !== !en) {
       const long = (toInt(patch.minutes) || s.minutes) * MIN;
       if (st) en = st + long; else st = en - long;

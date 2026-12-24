@@ -1270,7 +1270,7 @@ describe('account lifecycle and joining existing data', () => {
     assert.equal(g.rating, 9);
     assert.equal(g.notes, 'Heat 16 run');
     assert.equal(g.summary.tracked_minutes, 120, 'the imported real session is still tracked play');
-    assert.ok(g.sessions.some((s) => s.minutes === 120 && s.started_at === local(2026, 8, 1, 12, 0)));
+    assert.ok(g.sessions.some((s) => s.minutes === 120 && s.window_start === local(2026, 8, 1, 12, 0) && s.day_confirmed));
     assert.equal(expect200(await api.get('/stats/lifetime')).total_minutes, LIBRARY_TOTAL);
     assert.deepEqual(violations(h.db), []);
   }));

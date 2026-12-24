@@ -181,7 +181,7 @@ const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
 const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
-  if (s.day_confirmed) return fmtDate(s.window_start) + (s.source === 'manual' ? ', no time given' : '');
+  if (s.day_confirmed) return fmtDate(s.window_start) + (s.source === 'sync' ? '' : ', no time given');
   if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
@@ -193,7 +193,7 @@ function sessionWhen(s) {
 
 /** sessionWhen() for one phone line: "6:26–11:49 PM", "~" in front of times spread over a sync window. */
 function sessionWhenShort(s) {
-  if (s.day_confirmed) return s.source === 'manual' ? 'No time given' : 'Day confirmed';
+  if (s.day_confirmed) return s.source === 'sync' ? 'Day confirmed' : 'No time given';
   const ampm = /\s?([AP]M)$/i;
   const span = (a, b) => {
     const x = fmtTime(a); const y = fmtTime(b);
