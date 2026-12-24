@@ -1646,6 +1646,15 @@ p, .hl li { text-wrap: pretty; } /* no last line of one short word, where the br
 .wr-rare { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
 @media (hover: hover) { a.wcard:hover { border-color: color-mix(in srgb, var(--text) 25%, var(--line)); } }
 @media (max-width: 600px) { .wr-head h1 { font-size: 1.625rem; } .wcard .big.wr-mid { font-size: 1.875rem; } }
+@media (max-width: 600px) {
+  /* the year's name as large as every other page's in the iPhone app (a month's is longer, and stays on one line) */
+  html.in-app .wr-head > .grow:not(.wr-named) h1 { font-size: min(2rem, 44px); line-height: 1.15; letter-spacing: -.02em; }
+  /* the months in columns, six to a line, under their label */
+  .wr-mlinks { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .wr-mlinks > span { grid-column: 1 / -1; margin: 0; }
+  .wr-mlinks > .btn { min-width: 0; padding-inline: 0; justify-content: center; background: color-mix(in srgb, var(--text) 7%, transparent); }
+  html.big-type .wr-mlinks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
 @media (pointer: coarse) {
   .fbtn, .pill { min-height: 40px; }
