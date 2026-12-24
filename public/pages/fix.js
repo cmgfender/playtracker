@@ -1,5 +1,5 @@
 import { esc, icon, api, toast, fail, modal, rerender, cover, ago, plat, navigate, gameIdentity, releaseHint } from '../app.js';
-import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
+import { dayWords, exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -874,6 +874,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
+      if (a.kind === 'day') return a.options.length ? `<div class="say-ask"><span class="small">Which day is ${esc(a.text)}?</span><div class="chips">${a.options.map((d) => chip(`data-say-day="${d}" data-day-text="${esc(a.text)}"`, dayWords(d))).join('')}</div></div>` : `<p class="say-ask">There is no such day as “${esc(a.text)}”. Check the date.</p>`;
       if (a.kind === 'weekend') return `<div class="say-ask"><span class="small">Which day?</span><div class="chips">${[['sat', a.sat], ['sun', a.sun]].map(([k, d]) => chip(`data-say-weekend="${k}"`, new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))).join('')}${chip('data-say-weekend="both"', 'Half on each day')}</div></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
@@ -903,11 +904,12 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend]');
+    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend],[data-say-day]');
     if (!b) return;
     if (b.dataset.sayRelyear) state.answers.release_year = Number(b.dataset.sayRelyear);
     if (b.dataset.sayOn) state.answers.on = b.dataset.sayOn;
     if (b.dataset.sayYear) state.answers.year = Number(b.dataset.sayYear);
+    if (b.dataset.sayDay) (state.answers.day ||= {})[b.dataset.dayText] = b.dataset.sayDay;
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
     if (b.dataset.sayWeekend) state.answers.weekend = b.dataset.sayWeekend;
     render(true);
@@ -973,6 +975,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     if (!state.res) return null;
     if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
     if (state.res.asks.some((a) => a.kind === 'future')) return 'Pick a day that has already happened.';
+    if (state.res.asks.some((a) => a.kind === 'day' && !a.options.length)) return 'Check the date you typed.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
