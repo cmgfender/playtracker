@@ -22,11 +22,12 @@ describe('Vestigo web UI, add-ons', { skip: skipReason || false }, () => {
     try {
       await h.page.goto(`${S.origin}/game/${game}`); await waitView(h.page);
       await h.page.locator('.ach-exp-row').first().waitFor({ state: 'attached' });
-      await h.page.locator('.ach-exp-row').last().scrollIntoViewIfNeeded(); // (rows off the screen are not drawn)
+      // (a row off the screen is not drawn until the frame after it comes into view, and the page can still grow above it)
+      await h.page.waitForFunction(() => { const rows = [...document.querySelectorAll('.ach-exp-row')]; rows.at(-1).scrollIntoView({ block: 'center' }); return rows.every((r) => /** @type {HTMLElement} */ (r).innerText.trim()); });
       assert.equal((await overflow(h.page, viewport.width)).culprit, null);
       assert.deepEqual(await labelViolations(h.page), []);
       assert.deepEqual(h.rec.pageErrors, []);
-      return { rows: await h.page.locator('.ach-exp-row').count(), who: await h.page.locator('[data-exp-who]').allInnerTexts() };
+      return { rows: await h.page.locator('.ach-exp-row').count(), who: await h.page.locator('[data-exp-who]').allTextContents() };
     } finally { await h.close(); S.close(); }
   }
 
