@@ -7,7 +7,7 @@
 // long for now" are kept by the picker itself.
 import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state } from './app.js';
 import { logSessionModal, addPlaySheet } from './pages.js';
-import { shows } from './show.js';
+import { shows, shownReasons } from './show.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
 export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60, '1h', '1 hour'], [120, '2h', '2 hours'], ['long', 'Long', 'A long session']];
@@ -108,7 +108,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
 
   function draw() {
     const d = round.data;
-    const picks = round.order.map((i) => d.picks[i]);
+    const picks = round.order.map((i) => ({ ...d.picks[i], reasons: shownReasons(d.picks[i].reasons) }));
     const keep = focusKey();
     body.removeAttribute('aria-busy');
     const count = host.querySelector('[data-sg-count]');

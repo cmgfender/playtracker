@@ -96,6 +96,29 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
     } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
   });
 
+  test('why a game is suggested says nothing of your stars once they are hidden', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    const why = async () => {
+      await page.goto(`${S.origin}/`); await waitView(page);
+      await page.keyboard.press('p');
+      await page.locator('.sg-in-dialog .sg-title').waitFor();
+      return page.locator('.sg-in-dialog .sg-main').innerText();
+    };
+    try {
+      // (the game played last is not suggested)
+      const other = (await S.ok('/games', { method: 'POST', body: { title: 'Copper Quest' } })).id;
+      await S.ok('/sessions', { method: 'POST', body: { game_id: other, started_at: Date.now() - 20 * DAY, minutes: 60 } });
+      await S.ok(`/games/${other}`, { method: 'PATCH', body: { rating: 8 } });
+      assert.match(await why(), /Rated 4 of 5/);
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: 'ratings' } });
+      const text = await why();
+      assert.match(text, /Copper Quest/);
+      assert.doesNotMatch(text, /of 5/);
+      clean(h);
+    } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
+  });
+
   test('on a phone the switches fit, are named and readable', async () => {
     const h = await openPage(browser, S.origin, { ...PHONE });
     const { page } = h;
