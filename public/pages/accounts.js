@@ -114,6 +114,7 @@ export async function accountModal(platforms, existing = null, label = existing?
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
+    // (a key says new-password: browsers ignore "off" there, fill in your password for this site, and Save would put it over the key)
     modal({
       title: existing ? `Edit ${esc(label)}` : `Connect ${esc(info.label)}`,
       body: `<form class="stack" id="acc-f" autocomplete="off">
@@ -126,7 +127,7 @@ export async function accountModal(platforms, existing = null, label = existing?
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in style="justify-self:start">${icon('external')}Open ${esc(info.label)} sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o[0].toUpperCase() + o.slice(1))}</option>`).join('')}</select>`
             : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
-            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" autocapitalize="none" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}
+            : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false">`}
           ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
