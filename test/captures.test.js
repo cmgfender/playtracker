@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {Writable} from 'node:stream';
 import {finished} from 'node:stream/promises';
 import {createApp} from '../src/server.js';
-import {captureCatalog, captureMatcher, parseCapture} from '../src/services/capture-match.js';
+import {captureCatalog, captureMatcher, parseCapture, besideCaptures} from '../src/services/capture-match.js';
 import {byteRange} from '../src/api/routes/captures.js';
 import {glance} from '../src/services/glance.js';
 
@@ -916,4 +916,68 @@ test('achievement times and dated captures reach the matcher, without excluded c
   assert.deepEqual(all,[{game:seen,at:'1700000001000'},{game:seen,about:'1700000003000'}]);
   assert.equal((await h.ok('/captures/library?scope=games')).moments,undefined);
   assert.deepEqual(captureCatalog(h.db,{spans:true}).moments,all);
+});
+// a row of captures as the folder's list holds them: [minutes, name, the game it was given by hand]
+function row(match,t,list) {
+  const items=list.map(([min,name,game])=>{ const file=name===null ? named(t+min*60000) : name+' '+named(t+min*60000).replace('_1',''), p=match(file,1);
+    return {...p,assigned:game===undefined ? p.automatic : game,manual:game!==undefined,dismissed:game===null}; });
+  besideCaptures(items);
+  return items.map(f=>f.assigned ?? (f.likely ? 'maybe '+f.likely : null));
+}
+test('a capture between two others of one game is of that game, and beside one it probably is',()=>{
+  const t=at('2024-05-04T20:11:07'), hades={id:7,title:'Hades',aliases:[],steamIDs:[]}, all=[...games,hades];
+  const none=captureMatcher({games:all,sessions:[],moments:[]});
+  assert.deepEqual(row(none,t,[[0,'Hades'],[20,null],[45,'Hades']]),[7,7,7]);
+  assert.deepEqual(row(none,t,[[0,'Hades'],[31,null],[45,'Hades']]),[7,'maybe 7',7]);
+  assert.deepEqual(row(none,t,[[0,'Hades'],[119,null],[122,null]]),[7,'maybe 7',null]);
+  assert.deepEqual(row(none,t,[[-30,null],[0,'Hades']]),['maybe 7',7]);
+  // between two games it says nothing
+  assert.deepEqual(row(none,t,[[0,'Hades'],[5,null],[10,'Risk of Rain 2']]),[7,null,2]);
+  // your own choice counts, a capture you left without a game does not, and neither is changed
+  assert.deepEqual(row(none,t,[[0,null,7],[5,null],[9,null,null],[10,null,7]]),[7,7,null,7]);
+  assert.deepEqual(row(none,t,[[0,null,null],[5,null]]),[null,null]);
+  // in the same second: with it when all agree, not when two differ
+  assert.deepEqual(row(none,t,[[0,'Hades'],[0,null]]),[7,7]);
+  assert.deepEqual(row(none,t,[[0,'Hades'],[0,null],[0,'Risk of Rain 2']]),[7,null,2]);
+  // a name that fits two games is settled by its neighbours, one that says another title is not
+  const twins=captureMatcher({games:[...all,{...hades,id:8}],sessions:[],moments:[]});
+  assert.deepEqual(row(twins,t,[[0,null,8],[5,'Hades'],[10,null,8]]),[8,8,8]);
+  assert.deepEqual(row(none,t,[[0,'Hades'],[5,'Some Other Game'],[10,'Hades']]),[7,null,7]);
+  assert.deepEqual(row(none,t,[[0,'Hades'],[5,'Risk of Rain 2 (1)'],[10,'Hades']]),[7,null,7]);
+  // a game touched in between, or tracked then, speaks against it
+  const other=captureMatcher({games:all,sessions:[],moments:[{game:2,at:String(t+8*60000)}]});
+  assert.deepEqual(row(other,t,[[0,null,7],[2,null],[10,null,7]]),[7,'maybe 7',7]);
+  const tracked=captureMatcher({games:all,moments:[],sessions:[{game:2,kind:'play',confidence:'exact',start:t-60000,end:t+3600000,minutes:60}]});
+  assert.deepEqual(row(tracked,t,[[0,null,7],[5,null],[10,null,7]]),[7,2,7]);
+  // a modified time is when a file was copied: it neither helps nor is helped
+  const items=[{...none('Hades.png',t),assigned:7},{...none('IMG_1.png',t+60000),assigned:null},{...none(named(t+60000),1),assigned:null}];
+  besideCaptures(items);
+  assert.deepEqual(items.map(f=>f.assigned ?? f.likely),[7,null,null]);
+});
+test('two people playing at once: no game is named when two fit equally, and the close one is only suggested',()=>{
+  const t=at('2024-05-04T20:11:07');
+  const match=captureMatcher({games,sessions:[],moments:[{game:1,at:String(t-50*60000)},{game:2,at:String(t+55*60000)}]});
+  const torn=match(named(t));
+  assert.deepEqual([torn.automatic,torn.likely,torn.suggestions.map(s=>s.id)],[null,null,[1,2]]);
+  const session=(game)=>({game,kind:'play',confidence:'exact',start:t-600000,end:t+3600000,minutes:70});
+  const both=captureMatcher({games,moments:[],sessions:[session(1),session(2)]})(named(t));
+  assert.deepEqual([both.automatic,both.likely,both.suggestions.map(s=>s.reason)],[null,null,['session','session']]);
+  // the same game on two accounts is one game
+  assert.equal(captureMatcher({games,moments:[],sessions:[session(1),session(1)]})(named(t)).automatic,1);
+});
+test('an answer settles the captures around it the next time the folder is listed',async t=>{
+  const root=folder(t), h=app(t,root), hades=await h.add('Hades');
+  const start=at('2024-05-04T20:11:07'), files=[0,10,20,100].map(m=>named(start+m*60000));
+  files.forEach((name,i)=>writeFileSync(join(root,name),'x'.repeat(i+1)));
+  const list=async()=>(await h.ok('/captures?again=1')).items.sort((a,b)=>a.time-b.time);
+  const first=await h.ok('/captures'), game=first.games.find(g=>g.id===hades), pick=[first.items.find(f=>f.name===files[0]),first.items.find(f=>f.name===files[2])];
+  assert.equal(first.items.some(f=>f.assigned || 'open' in f),false);
+  await h.ok('/captures/assign',{ids:pick.map(f=>f.id),versions:pick.map(f=>f.version),game});
+  let now=await list();
+  assert.deepEqual(now.map(f=>[f.assigned,f.likely,f.manual]),[[hades,null,true],[hades,null,false],[hades,null,true],[null,hades,false]]);
+  assert.equal((await h.ok('/captures/game/'+hades)).total,3);
+  // taking one answer back takes back what followed from it
+  await h.ok('/captures/assign',{ids:[now[2].id],versions:[now[2].version],reset:true});
+  now=await list();
+  assert.deepEqual(now.map(f=>[f.assigned,f.likely]),[[hades,null],[null,hades],[null,hades],[null,hades]]);
 });

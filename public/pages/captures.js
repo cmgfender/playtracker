@@ -3,10 +3,11 @@ import { thumb, watchThumbs } from './capture-thumbs.js';
 import { DEVICE } from '../device.js';
 
 const reason = { copiedName:'Possible file copy · check the number', steam:'Steam app ID', filename:'Game name in filename', session:'You were playing it',
-  tracked:'Played around then', near:'Played close to this time', similar:'Similar name · check the title',
+  tracked:'Played around then', beside:'Taken close to others of this game', near:'Played close to this time', similar:'Similar name · check the title',
   estimate:'Estimated playtime', day:'Played that day' };
 const when = ms => new Date(ms).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
 const day = ms => new Date(ms).toLocaleDateString(undefined, {dateStyle:'medium'});
+const clock = ms => new Date(ms).toLocaleTimeString(undefined, {timeStyle:'short'});
 const monthOf = ms => new Date(ms).toLocaleDateString(undefined, {month:'long',year:'numeric'});
 const media = item => '/api/v1/captures/media/' + encodeURIComponent(item.id);
 // The original console and a network import can have identical game titles.
@@ -56,6 +57,8 @@ export async function captures(view, stale) {
   // (Settings › Captures links straight to the games, or to what still needs one)
   const asked = ['games','review'].find(k => k === new URLSearchParams(location.search).get('show'));
   let data, games, filter = queryGame ? 'game' : asked || 'all', album = queryGame, limit = 60, busy = false;
+  // (the Games tab: what is typed in its box, and its order)
+  let find = '', order = 'new', everyGuess = false;
   view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
     ${phone ? `<section class="card capture-setup"><h2>This ${DEVICE}</h2>
       <p>Keep your games on the server and use a Photos album on this ${DEVICE}. Included with a subscription. No folder setup or uploads.</p>
@@ -111,6 +114,22 @@ export async function captures(view, stale) {
       folder.innerHTML = closeButton + `<p role="alert">${esc(e.message)}</p><button class="btn" data-refresh>Try again</button>`;
     }
   }
+  /**
+   * An answer can settle the captures taken close to it: the list is asked for once more, quietly, when
+   * one within two hours still has no game. Your place, tab and selection stay.
+   */
+  async function lookAgain(items, reset) {
+    const near = f => !f.manual && !f.dismissed && !f.hidden && f.timeSource === 'filename' && items.some(i => i !== f && i.timeSource === 'filename' && Math.abs(i.time - f.time) <= 7200000);
+    if (!reset && !data.items.some(near)) return;
+    const ticket = revision, before = data;
+    const fresh = await api('/captures?again=1', {live:true}).catch(() => null);
+    if (ticket !== revision || stale() || !activeSession() || data !== before || busy || !Array.isArray(fresh?.items) || !Array.isArray(fresh.games)) return;
+    if (document.querySelector('.overlay:not(.closing)')) return; // (another one is being answered: its versions are the old list's)
+    data = fresh;
+    games = new Map(data.games.map(g => [g.id,g]));
+    for (const id of picks) if (!data.items.some(f => f.id === id)) picks.delete(id);
+    draw();
+  }
   /** The pictures of this day of the year in earlier years, else of the days around it. */
   function memories() {
     const now = new Date(), year = now.getFullYear();
@@ -145,36 +164,74 @@ export async function captures(view, stale) {
     }
     return [...by].sort((a,b) => b[1].length - a[1].length || games.get(a[0]).title.localeCompare(games.get(b[0]).title));
   }
+  /**
+   * Captures without a likely game that were taken together, at most an hour from one to the next: one
+   * answer does for all of them. Newest first. Only times from file names: a copy gives a whole folder one date.
+   */
+  function sittings() {
+    const groups = [];
+    for (const f of data.items) {
+      if (!unsorted(f) || games.has(f.likely) || f.timeSource !== 'filename') continue;
+      const last = groups.at(-1);
+      if (last && last.at(-1).time - f.time <= 3600000) last.push(f); else groups.push([f]);
+    }
+    return groups.filter(g => g.length > 1);
+  }
+  const together = files => {
+    const from = files.at(-1).time;
+    return `<span class="whole">${esc(day(from))}</span> · <span class="whole">${esc(clock(from))}</span>`;
+  };
   /** The captures on screen, in the order the viewer steps through them. */
   function shown() {
     const review = data.items.filter(unsorted);
     return filter === 'game' ? data.items.filter(f => f.assigned === album ||
       (unsorted(f) && f.suggestions.some(s => s.id === album))) : filter === 'review' ? review : data.items;
   }
-  function draw() {
-    const review = data.items.filter(unsorted);
-    if (filter === 'game' && !games.has(album)) filter = 'all';
-    const list = shown();
+  const n = count => count.toLocaleString();
+  /** What is matched, by game, the game with the newest capture first. */
+  function sorted() {
     const albums = new Map();
     for (const f of data.items) {
       if (!games.has(f.assigned)) continue;
       if (!albums.has(f.assigned)) albums.set(f.assigned, []);
       albums.get(f.assigned).push(f);
     }
-    count.textContent = `${data.items.length} total · ${albums.size} ${albums.size === 1 ? 'game' : 'games'} · ${review.length} to review`;
+    return albums;
+  }
+  /** The games with captures that the box asks for, in the chosen order. */
+  function albumRows(albums) {
+    const words = searchKey(find).split(' ');
+    const rows = [...albums].filter(([id]) => words.every(w => gameTerms(games.get(id)).includes(w)));
+    if (order === 'most') rows.sort((a,b) => b[1].length - a[1].length || b[1][0].time - a[1][0].time);
+    if (order === 'name') rows.sort((a,b) => games.get(a[0]).title.localeCompare(games.get(b[0]).title) || a[0] - b[0]);
+    return rows;
+  }
+  function albumGrid(albums, tools) {
+    const rows = tools ? albumRows(albums) : [...albums];
+    return `<div class="capture-grid capture-albums">${rows.slice(0,limit).map(([id,files]) => {
+      const game = games.get(id), stills = files.filter(f => !f.video).slice(0,4);
+      return `<article class="card"><button type="button" data-album="${id}">
+        <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => thumb(f.id)).join('')
+          || `<span class="capture-video">${icon('play')} ${files.length === 1 ? 'Clip' : 'Clips'}</span>`}</span>
+        <strong>${esc(game.title)}</strong>${played(game) ? `<small>${esc(played(game))}</small>` : ''}
+        <small><span class="whole">${n(files.length)} ${files.length === 1 ? 'capture' : 'captures'}</span> · <span class="whole">${esc(day(files[0].time))}</span></small></button></article>`;
+    }).join('')}</div>${rows.length > limit ? '<button class="btn" data-more>Show more</button>' : ''}${albums.size && !rows.length ? '<p>No captures of a game by that name.</p>' : ''}`;
+  }
+  function draw() {
+    const review = data.items.filter(unsorted);
+    if (filter === 'game' && !games.has(album)) filter = 'all';
+    const list = shown();
+    const albums = sorted();
+    count.textContent = `${n(data.items.length)} total · ${n(albums.size)} ${albums.size === 1 ? 'game' : 'games'} · ${n(review.length)} to review`;
     const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
     const memory = filter === 'all' ? memories() : {items:[]};
     const years = f => { const n = new Date().getFullYear() - new Date(f.time).getFullYear(); return n === 1 ? 'A year ago' : n + ' years ago'; };
     let body;
     if (filter === 'games') {
-      body = `<div class="capture-grid capture-albums">${[...albums].map(([id,files]) => {
-        const game = games.get(id), stills = files.filter(f => !f.video).slice(0,4);
-        return `<article class="card"><button type="button" data-album="${id}">
-          <span class="capture-mosaic" data-n="${stills.length}">${stills.map(f => thumb(f.id)).join('')
-            || `<span class="capture-video">${icon('play')} ${files.length === 1 ? 'Clip' : 'Clips'}</span>`}</span>
-          <strong>${esc(game.title)}</strong>${played(game) ? `<small>${esc(played(game))}</small>` : ''}
-          <small>${files.length} ${files.length === 1 ? 'capture' : 'captures'} · ${esc(day(files[0].time))}</small></button></article>`;
-      }).join('')}</div>${!albums.size ? '<p>No captures are matched to a game yet. Open Review to match them.</p>' : ''}`;
+      // (a box and an order once the games no longer fit a screen or two)
+      const tools = albums.size > 8 ? `<div class="capture-bar capture-find"><input class="input" type="search" data-find aria-label="Find a game" placeholder="Find a game" value="${esc(find)}">
+        <select class="input" data-order aria-label="Order">${[['new','Newest first'],['most','Most captures'],['name','A to Z']].map(([k,t]) => `<option value="${k}" ${k === order ? 'selected' : ''}>${t}</option>`).join('')}</select></div>` : '';
+      body = `${tools}<div data-albums>${albumGrid(albums, !!tools)}</div>${!albums.size ? '<p>No captures are matched to a game yet. Open Review to match them.</p>' : ''}`;
     } else {
       // newest first, a heading where the month changes
       let month = null;
@@ -187,7 +244,7 @@ export async function captures(view, stale) {
       if (month !== null) parts.push('</div>');
       body = parts.join('');
     }
-    const maybe = filter === 'review' ? guesses() : [];
+    const maybe = filter === 'review' ? guesses() : [], sits = filter === 'review' ? sittings() : [];
     folder.innerHTML = closeButton + `<p>Captures are matched to your games by their file names and when you were playing. Open the ones under Review to say which game they show. Your files and playtime stay as they are.</p>
       ${data.partial || data.skipped ? '<p role="status">Some files were skipped. Check access or choose a smaller folder.</p>':''}
       ${leftOut(data.unsupported)}
@@ -195,14 +252,19 @@ export async function captures(view, stale) {
       ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>
         <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}
           <strong>${esc(years(f))}</strong><small>${esc(games.get(f.assigned)?.title || day(f.time))}</small></button>`).join('')}</div></section>` : ''}
-      <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+albums.size+')')}${tab('review','Review ('+review.length+')')}
+      <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+n(albums.size)+')')}${tab('review','Review ('+n(review.length)+')')}
       ${games.has(album) ? tab('game',[games.get(album).title,played(games.get(album))].filter(Boolean).join(' · ')):''}
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
       <button class="btn" data-clear>Clear</button></div>
       ${maybe.length ? `<section class="card capture-guesses" aria-label="Probable games"><h3>Probably these games</h3>
         <p>Going by the name or the time. Check a group, then give it its game in one go.</p>
-        <div class="capture-bar">${maybe.slice(0,24).map(([id,files]) => `<button type="button" class="btn" data-guess="${id}">${esc(games.get(id).title)} · ${files.length}</button>`).join('')}</div></section>` : ''}
+        <div class="capture-bar">${maybe.slice(0,everyGuess ? 60 : 6).map(([id,files]) => `<button type="button" class="btn" data-guess="${id}">${esc(games.get(id).title)} · ${n(files.length)}</button>`).join('')}
+        ${!everyGuess && maybe.length > 6 ? `<button type="button" class="btn ghost" data-every-guess>${n(maybe.length - 6)} more</button>` : ''}</div></section>` : ''}
+      ${sits.length ? `<section class="card capture-guesses" aria-label="Taken together"><h3>Taken together</h3>
+        <p>Captures from one evening are often of one game. Choose it once for all of them.</p>
+        <div class="capture-bar">${sits.slice(0,6).map(files => `<button type="button" class="btn" data-sitting="${files[0].id}"><span>${together(files)} · <span class="whole">${n(files.length)} captures</span></span></button>`).join('')}</div>
+        ${sits.length > 6 ? `<p>${n(sits.length - 6)} more come up as you go.</p>` : ''}</section>` : ''}
       ${!data.games.length ? '<p>Add or sync a game before matching your captures.</p>':''}
       ${body}
       ${filter !== 'games' && !list.length ? `<p>${!data.items.length ? 'No supported files here yet. Add JPG, PNG, WebP, MP4, MOV, M4V or WebM files to the folder and refresh.' :
@@ -311,6 +373,11 @@ export async function captures(view, stale) {
     const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
       <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
     const shared = !one && games.get(items[0].likely) && items.every(f => unsorted(f) && f.likely === items[0].likely) ? games.get(items[0].likely) : null;
+    // (a mixed selection can hold captures that have a game: then nothing is offered for all of them)
+    const common = one || shared || !items.every(unsorted) ? [] : [...items.reduce((all,f) => {
+      for (const s of f.suggestions) if (games.has(s.id)) all.set(s.id, (all.get(s.id) || 0) + 1);
+      return all;
+    }, new Map())].sort((a,b) => b[1] - a[1]).slice(0,5);
     const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
     // a moment is one time, a session two
     const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + when(s.start) + (s.end > s.start ? ' – ' + when(s.end) : '');
@@ -323,10 +390,11 @@ export async function captures(view, stale) {
         ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
         ${hints.length ? '<h3>Is this the game?</h3>' : ''}
         ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s))).join('')}` :
-          `${shared ? `<div class="capture-strip">${items.slice(0,60).map(f => `<span title="${esc(f.name)}">${shot(f)}<small>${esc(when(f.time))}</small></span>`).join('')}</div>
+          `<div class="capture-strip">${items.slice(0,60).map(f => `<span title="${esc(f.name)}">${shot(f)}<small>${esc(when(f.time))}</small></span>`).join('')}</div>
           ${items.length > 60 ? `<p>The first 60 of ${items.length} are shown.</p>` : ''}
-          <h3>Are these all from this game?</h3>${choice(shared,'Yes, all '+items.length)}`
-          : '<p>This changes the game for every selected item, including previous matches.</p>'}`}
+          ${shared ? `<h3>Are these all from this game?</h3>${choice(shared,'Yes, all '+items.length)}` : ''}
+          ${common.length ? `<h3>Is it one of these?</h3>${common.map(([id,fits]) => choice(games.get(id), `Fits ${fits === items.length ? 'all' : `${fits} of ${items.length}`} · choose for all`)).join('')}` : ''}
+          ${items.every(unsorted) ? '' : '<p>This changes the game for every selected item, including previous matches.</p>'}`}
         <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
         <div class="capture-bar"><button class="btn ghost" data-unlink>Not from a game</button>
@@ -334,7 +402,7 @@ export async function captures(view, stale) {
         <p role="alert" data-error></p>
         <button type="button" class="btn primary" data-reload-review hidden>Refresh folder</button></div>`,
       onMount(el,close) {
-        if (shared) { watchThumbs(el); el.querySelectorAll('video[data-clip]').forEach(v => clips?.observe(v)); }
+        if (!one) { watchThumbs(el); el.querySelectorAll('video[data-clip]').forEach(v => clips?.observe(v)); }
         const input = el.querySelector('[data-search]');
         const results = el.querySelector('[data-results]');
         const index = [...data.games].sort((a,b) => Number(b.id===queryGame)-Number(a.id===queryGame)
@@ -387,6 +455,7 @@ export async function captures(view, stale) {
               f.assigned = reset ? f.automatic : game?.id || null;
             }
             picks.clear(); close(); draw();
+            lookAgain(items, reset);
             toast(game ? 'Matched to '+game.title : reset ? 'Matched automatically again' : 'Kept without a game');
           } catch (err) {
             if (currentReview()) {
@@ -414,7 +483,16 @@ export async function captures(view, stale) {
     const shot = e.target.matches?.('img, video') && e.target.closest('.capture-shot');
     if (shot) shot.dataset.unshown = e.target.matches('video') ? 'clip' : 'picture';
   }, true);
+  folder.addEventListener('input',e=>{
+    if (!('find' in e.target.dataset) || !data || stale()) return;
+    find = e.target.value;
+    limit = 60;
+    // only the games below: the box keeps its focus and a word half typed
+    folder.querySelector('[data-albums]').innerHTML = albumGrid(sorted(), true);
+    watchClips();
+  });
   folder.addEventListener('change',e=>{
+    if ('order' in e.target.dataset && data) { order = e.target.value; limit = 60; draw(); folder.querySelector('[data-order]')?.focus(); return; }
     const id = e.target.dataset.pick;
     if (!id || !data || stale() || !activeSession()) return;
     if (busy) { e.target.checked = picks.has(id); return; }
@@ -439,6 +517,8 @@ export async function captures(view, stale) {
       return look(f, attr.from === 'memory' ? memories().items.slice(0,12) : shown());
     }
     if (attr.album) { album = Number(attr.album); filter = 'game'; limit = 60; picks.clear(); draw(); return; }
+    if (attr.sitting) return open((sittings().find(g => g[0].id === attr.sitting) || []).slice(0,500));
+    if ('everyGuess' in attr) { everyGuess = true; draw(); return; }
     if (attr.guess) return open((guesses().find(([id]) => id === Number(attr.guess))?.[1] || []).slice(0,500));
     if ('batch' in attr) return open(data.items.filter(f=>picks.has(f.id)));
     if (attr.filter) { filter = attr.filter; limit = 60; picks.clear(); }

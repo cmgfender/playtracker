@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
-import { captureCatalog, captureMatcher, captureCopies } from '../../services/capture-match.js';
+import { captureCatalog, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
 
 const types = new Map(Object.entries({
@@ -236,6 +236,8 @@ export function registerCaptures(router,app) {
       const hidden=!choice && assigned==null && ofHidden?.(f.relative,f.mtime).automatic!=null;
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,hidden,...prediction});
     }
+    besideCaptures(items);
+    for (const f of items) delete f.open;
     items.sort((a,b)=>b.time-a.time || a.name.localeCompare(b.name));
     return {items,partial,skipped,unsupported,catalog};
   }
@@ -261,9 +263,9 @@ export function registerCaptures(router,app) {
     allowed(c);
     if (!configured) return {configured:false};
     if (!root || !path.isAbsolute(configured)) throw unavailable();
-    // Reopen the actual folder on each list request, including nested
-    // albums. Only range reads and corrections reuse the short-lived index.
-    const {items,partial,skipped,unsupported,catalog}=await listing(true);
+    // Reopen the actual folder on each list request, including nested albums. Only range reads,
+    // corrections and the look right after one (`again`) reuse the short-lived index.
+    const {items,partial,skipped,unsupported,catalog}=await listing(c.query.again!=='1');
     shelve(items);
     const covers=new Map(app.db.prepare('SELECT id,cover_url FROM games WHERE hidden=0 AND cover_url IS NOT NULL').all().map(g=>[g.id,g.cover_url]));
     return {configured:true,items,partial,historyPartial:catalog.partial,skipped,unsupported,
