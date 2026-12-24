@@ -36,6 +36,13 @@ export function libraryGames(db, { wishlist = true } = {}) {
   }));
 }
 
+/** This library's own name, made the first time it is asked for. */
+export function libraryId(settings) {
+  let lib = settings.get('reporting_library');
+  if (!/^[0-9a-f]{6}$/.test(lib || '')) { lib = randomUUID().slice(0, 6); settings.set({ reporting_library: lib }); }
+  return lib;
+}
+
 /**
  * Names for games that hold outside this library: which library, the game's number, and when it was
  * added. The number alone is used again after a game is deleted, and a second library (the iPhone's own
@@ -43,8 +50,7 @@ export function libraryGames(db, { wishlist = true } = {}) {
  * @param {{ db: import('node:sqlite').DatabaseSync, settings: import('../services/settings.js').Settings }} app
  */
 export function gameNames({ db, settings }) {
-  let lib = settings.get('reporting_library');
-  if (!/^[0-9a-f]{6}$/.test(lib || '')) { lib = randomUUID().slice(0, 6); settings.set({ reporting_library: lib }); }
+  const lib = libraryId(settings);
   const names = new Map(db.prepare('SELECT id, created_at FROM games').all().map((g) => [g.id, `${lib}-${g.id}-${Math.trunc(g.created_at).toString(36)}`]));
   const live = new Set(names.values());
   return {

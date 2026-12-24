@@ -448,6 +448,7 @@ export function register(r, app, ctx) {
       // Finished says more of the hours guessed for a copy (its main story at least): the guess follows
       // at once, as it does for a fix, and not at the next sync.
       if (finished(cur) !== finished(db.prepare('SELECT * FROM games WHERE id = ?').get(id)) && guessable(id)) ctx.assumeInStep(id);
+      if ('status' in b && b.status !== cur.status) app.reporting?.presence(); // (a finished game is news)
       return { ...getGame(id), stamped, ...(current ? { delete_version: deleteVersion(id) } : {}) };
     }
     const was = gameTitle(id);

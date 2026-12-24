@@ -56,6 +56,7 @@ const ECHO_GAP = HOUR;
 const GUESS_NOTE = 'Length estimated: the platform reports no playtime for this title and live presence missed this session';
 const GUESS_SETTLED = 'Length worked out from the platform’s total, which came later';
 const PRESENCE_NOTE = 'From live presence (platform reports no playtime for this title)';
+const LOOK_AGAIN = 45_000; // the soonest presence is asked for again out of turn (see lookNow)
 const REJOIN_MIN = 10 * MIN; // a title seen again this soon after it left was not put down (see applyPresence)
 export const TYPICAL_SESSION = { median: 120, long: 240 }; // until learned from exactly observed sessions
 
@@ -1720,6 +1721,29 @@ export class SyncService {
     }
   }
 
+  /**
+   * Look at what an account is playing now instead of at its next turn: something else (a console
+   * seen going on or off) says it changed. Not more often than every 45 seconds, and never one that
+   * is paused or resting. True when it looks, or will in a moment.
+   */
+  lookNow(id, now = Date.now()) {
+    const a = this.account(id);
+    if (!a || this.closed || this.stopping || this.presencePaused || !providers[a.platform]?.presence || !this.presenceEnabled(a) || !a.last_sync_at || this.blockedUntil(id) > now) return false;
+    const last = this.presenceState.get(id)?.lastPoll || 0;
+    const wait = Math.max(0, Math.min(LOOK_AGAIN, last + LOOK_AGAIN - now));
+    this.looks ??= new Map();
+    if (this.looks.has(id)) return true;
+    const timer = setTimeout(() => {
+      this.looks.delete(id);
+      const cur = this.account(id);
+      if (!cur || this.closed || this.stopping || this.presencePaused || !this.presenceEnabled(cur) || this.blockedUntil(id) > Date.now() || this.presencePolls.has(id)) return;
+      background(this.pollPresence(cur), this.log, 'Presence');
+    }, wait);
+    timer.unref?.();
+    this.looks.set(id, timer);
+    return true;
+  }
+
   nowPlaying() {
     if (this.presencePaused) return [];
     const now = Date.now();
@@ -1911,6 +1935,7 @@ export class SyncService {
     this.stopping = true;
     this.closed = true;
     this.presencePolls.clear();
+    for (const t of this.looks?.values() || []) clearTimeout(t);
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);

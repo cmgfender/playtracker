@@ -2300,6 +2300,10 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 .rep-off > summary .chev { flex: none; color: var(--muted); transition: transform 150ms ease-out; }
 .rep-off[open] > summary .chev { transform: rotate(90deg); }
 .rep-set { padding: 4px 0 18px; }
+.ha-steps { margin: 0 0 18px; padding-left: 20px; display: grid; gap: 8px; }
+.ha-h { margin: 20px 0 4px; font-size: 1rem; font-weight: 600; }
+.ha-link { margin-top: 18px; border-top: 1px solid var(--line); }
+.ha-link > .rep:not(.rep-off) { padding-top: 18px; }
 .yt-acct > summary .chev { transition: transform 150ms ease-out; }
 .yt-acct[open] > summary .chev { transform: rotate(90deg); }
 

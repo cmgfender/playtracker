@@ -48,14 +48,14 @@ function form(st) {
   </form>`;
 }
 
-function card(st) {
+export function card(st, { name = st.label, about = st.about } = {}) {
   const when = state.runtime === 'ios' ? 'After each sync while the app is open.'
     : st.snapshot ? 'When a game starts or stops, and a minute after a sync.' : 'A minute after a sync. Changes you make by hand go within half an hour.';
   const notes = st.notes.length ? `<details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary><ul class="small muted" style="margin:8px 0 0;padding-left:18px">${st.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : '';
   const link = `<a class="link" href="${esc(st.site)}" target="_blank" rel="noopener">About ${esc(st.label)}</a>`;
   // one not in use is a line that opens: its name and what it does
   if (!st.configured) {
-    return `<details class="rep rep-off" data-rep="${esc(st.id)}"><summary><span class="grow"><h2>${esc(st.label)}</h2><span class="small muted">${esc(st.about)}</span></span><span data-rep-badge></span>${icon('chevR', 'ic-16 chev')}</summary>
+    return `<details class="rep rep-off" data-rep="${esc(st.id)}"><summary><span class="grow"><h2>${esc(name)}</h2><span class="small muted">${esc(about)}</span></span><span data-rep-badge></span>${icon('chevR', 'ic-16 chev')}</summary>
       <div class="rep-set">${form(st)}${notes}<p class="small" style="margin:12px 0 0">${link}</p></div></details>`;
   }
   return `<section class="rep" data-rep="${esc(st.id)}" aria-labelledby="rep-h-${esc(st.id)}">
@@ -72,7 +72,7 @@ function card(st) {
 const GROUPS = [
   ['Keep a list of your games', ['notion', 'airtable', 'grist', 'obsidian', 'neodb', 'ryot']],
   ['Post when you finish a game', ['mastodon', 'bluesky', 'discord', 'slack', 'matrix']],
-  ['Goals, smart home and your own servers', ['beeminder', 'homeassistant', 'romm', 'questarr']],
+  ['Goals and your own servers', ['beeminder', 'romm', 'questarr']],
 ];
 /** The ones you use first, then the rest by what they are for. */
 function cards(list) {
@@ -88,7 +88,7 @@ function cards(list) {
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
     <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you already use. All of this is optional, and nothing is sent until you set one up and turn it on.</p>
-    <div data-rep-list>${list ? cards(list) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */
@@ -106,8 +106,9 @@ function askStart(st) {
   });
 }
 
-export function bindReporting(list, stale) {
-  const box = $('#reporting [data-rep-list]');
+/** at: the section that holds the cards; value: what Settings' own list then says of it. */
+export function bindReporting(list, stale, { at = 'reporting', value = reportValue, redrawn = null } = {}) {
+  const box = $(`#${at} [data-rep-list]`);
   if (!box || !list) return;
   const now = new Map(list.map((t) => [t.id, t]));
   const timers = new Map();
@@ -120,8 +121,8 @@ export function bindReporting(list, stale) {
     root(st.id).querySelector('[data-rep-badge]').innerHTML = reportBadge(st);
     const el = root(st.id).querySelector('[data-rep-line]');
     if (el) el.innerHTML = progress(st);
-    const v = $('[data-val="reporting"]');
-    if (v) v.innerHTML = reportValue([...now.values()]);
+    const v = $(`[data-val="${at}"]`);
+    if (v) v.innerHTML = value([...now.values()]);
     clearTimeout(timers.get(st.id));
     if (st.busy) timers.set(st.id, setTimeout(() => refresh(st.id), 1500));
   };
@@ -131,7 +132,7 @@ export function bindReporting(list, stale) {
     if (st) show(st);
   };
   const hints = (id) => { const f = root(id)?.querySelector('[data-rep-form]'); if (f) bindAddressHints(f, now.get(id).label); };
-  const redraw = (st) => { if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); hints(st.id); } };
+  const redraw = (st) => { if (redrawn) return stale() ? null : redrawn(st); if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); hints(st.id); } };
   for (const t of list) hints(t.id);
   const put = (id, body) => api(url(id), { method: 'PUT', body });
 

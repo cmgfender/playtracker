@@ -7,6 +7,7 @@ import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
+import { homePane, bindHome, homeValue } from './homeassistant.js';
 import { correction, fixSheet } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
@@ -257,7 +258,8 @@ export const SETTINGS_INDEX = [
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
-    ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share home assistant hacs romm ryot tracker webhook automatic'],
+    ['homeassistant', 'Home Assistant', 'home', '#18bcf2', 'smart home hacs automation voice assist lights console plug timer webhook'],
+    ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share romm ryot tracker webhook automatic'],
   ]],
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
@@ -282,7 +284,7 @@ const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' 
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
  * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
  */
-function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFirst, version }) {
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version }) {
   const split = view.querySelector('#set-split');
   const list = view.querySelector('#set-list');
   const hits = view.querySelector('#set-hits');
@@ -307,7 +309,8 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFir
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
     metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
-    reporting: reportValue(reports),
+    homeassistant: homeValue(home),
+    reporting: reportValue(reports?.filter((t) => t.id !== 'homeassistant')),
     notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
     tokens: tokens.length ? plural(tokens.length, 'token') : '', // (its name leaves no room for "None")
@@ -489,7 +492,7 @@ async function copyFrom(at, text) {
 
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
-  const [s, tokens, auth, bk, ig, yt, health, reports] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null)]);
+  const [s, tokens, auth, bk, ig, yt, health, reports, home] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null), api('/homeassistant').catch(() => null)]);
   if (stale()) return;
   const assumed = await api('/history/assumed').catch(() => null);
   if (stale()) return;
@@ -641,6 +644,7 @@ Celeste,PC,1:30</pre>
               <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so ${BRAND.name} signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
+        ${homePane(home)}
         ${reportingPane(reports)}
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
@@ -675,13 +679,13 @@ Celeste,PC,1:30</pre>
           <div class="setting"><div><div class="t">Spreadsheet</div><div class="d">See your games, or your play by day, in Google Sheets or Excel</div></div><button class="btn sm" id="sheet-new">Spreadsheet link</button></div>
           <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
           <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'home' ? ' · Home Assistant, nothing else' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
-  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, secFirst, version: health?.version });
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
@@ -1105,7 +1109,9 @@ Celeste,PC,1:30</pre>
     if (!(await confirmBox(`${BRAND.name} stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.`, { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
     try { await api('/settings', { method: 'PUT', body: { yamtrack_url: '', yamtrack_username: '', yamtrack_password: '', yamtrack_auto: false } }); rerender(); } catch (err) { fail(err); }
   });
-  bindReporting(reports, stale);
+  bindReporting(reports?.filter((t) => t.id !== 'homeassistant'), stale);
+  bindHome(home, stale);
+  if (home?.report) bindReporting([home.report], stale, { at: 'homeassistant', value: ([st]) => homeValue({ ...home, report: st }), redrawn: () => rerender() });
   // IGDB: save and test the credentials, match now, follow a pass while it runs
   let igTimer;
   const igShow = (st) => {
@@ -1327,7 +1333,11 @@ Celeste,PC,1:30</pre>
   // /settings?pair=KXMRTA: the QR code on the TV's pairing screen, scanned with a phone. Pair a TV
   // opens with the code filled in, one tap to go
   const pairCode = new URLSearchParams(location.search).get('pair');
-  if (pairCode && $('#tok-pair')) {
+  if (pairCode && location.hash === '#homeassistant') {
+    history.replaceState({}, '', '/settings#homeassistant');
+    const code = $('#ha-code');
+    if (code) { code.value = pairCode.replace(/[^A-Za-z]/g, '').slice(0, 6).toUpperCase(); $('#homeassistant button.primary')?.focus(); }
+  } else if (pairCode && $('#tok-pair')) {
     history.replaceState({}, '', '/settings');
     $('#tok-pair').click();
     const input = document.querySelector('#pair-code');

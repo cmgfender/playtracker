@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
+import { timerPlaying } from './services/timer.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
@@ -45,6 +46,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Not settings, accounts, tokens, logs, exports or backups.
 const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|glance|now-playing|timer|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
 export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method === 'HEAD') && READ_ONLY_PATHS.test(pathname);
+// What Home Assistant's key may call: its own part of the API, and the pictures of Captures. (Not
+// /homeassistant itself: the switch that lets it change things is not its own to turn.)
+const HOME_PATHS = /^\/api\/v1\/(homeassistant\/[\w/-]+|captures\/(media|thumb)\/\w+)\/?$/;
+export const homeAllowed = (method, pathname) => HOME_PATHS.test(pathname) && (method === 'GET' || method === 'HEAD' || !pathname.includes('/captures/'));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 // the commit the image was built from (CI sets it), so diagnostics say exactly which build runs
@@ -353,7 +358,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
-  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => sync.nowPlaying() });
+  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
   sync.onPresence = () => reporting.presence();
   sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
@@ -450,6 +455,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
+    if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our
