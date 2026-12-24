@@ -62,8 +62,11 @@ function unitColumn(name) {
 // rejoin: a file whose writer leaves line breaks inside values unquoted (GameTrack's achievement
 // texts) splits one row over several lines: a short line and the next are one row when they fit
 export function parseCsv(text, { commaOnly = false, rejoin = false } = {}) {
-  const src = String(text).replace(/^\uFEFF/, '');
-  const sep = commaOnly ? ',' : delimiterOf(src);
+  let src = String(text).replace(/^\uFEFF/, '');
+  // "sep=;" on a line of its own: how a file tells Excel its delimiter
+  const told = commaOnly ? null : /^"?sep=([,;\t])"?(?=[\r\n])/i.exec(src);
+  if (told) src = src.slice(told[0].length);
+  const sep = commaOnly ? ',' : told ? told[1] : delimiterOf(src);
   const rows = [];
   let head, row = [], cell = '', quoted = false, closed = false, line = 1, first = 1;
   const problem = message => { throw new HttpError(400, `CSV line ${first} · ${message}`); };

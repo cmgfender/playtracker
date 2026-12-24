@@ -507,7 +507,7 @@ export async function settings(view, stale) {
 Hades,Switch,
 Celeste,PC,1:30</pre>
             <p>For 90 minutes, use <code>1.5</code>, <code>1:30</code> or <code>1h 30m</code> in <code>playtime_hours</code>. For whole minutes, use <code>playtime_minutes</code>. Leave the time empty if you’re unsure.</p>
-            <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
+            <p>Optional details include <code>status</code>, <code>rating</code>, <code>notes</code>, <code>first_played</code>, <code>last_played</code>, <code>date_added</code> and <code>play_count</code>. For <code>status</code>, use backlog, playing, paused, beaten, completed, dropped or wishlist. JSON can include individual <code>sessions</code>. Hours without sessions count toward lifetime play as history.</p>
           </details>
           <details class="imp-guide"><summary>Moving from a launcher or emulator <span class="muted">· RetroArch, LaunchBox, Playnite, GOG Galaxy, Lutris…</span></summary>
             <p><b>RetroArch</b> · Choose the <code>logs</code> folder inside <code>playlists</code>. Each game’s hours and last play come in.</p>
