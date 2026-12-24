@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { statementRows } from '../util.js';
 import { dayKey, isKept, unnamedGames, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
-import { achievementTotals, unlockList } from './ach-totals.js';
+import { unlockList, achievementLists } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
 
@@ -563,7 +563,7 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     if (ultra) ahead('ultra_rare', ultra + undOf('ultra'));
     if (score) ahead('gamerscore', score + undOf('points'));
     // completions (every achievement, or the platinum) and platinums, once per game, by their day
-    const sets = achievementTotals(db).filter((a) => !a.excluded);
+    const sets = achievementLists(db).filter((a) => !a.excluded);
     const firstOf = (pick) => {
       const m = new Map();
       for (const s of sets) { const t = pick(s); if (t != null && realTime(t) && titles.has(s.game_id) && (!m.has(s.game_id) || t < m.get(s.game_id))) m.set(s.game_id, t); }
