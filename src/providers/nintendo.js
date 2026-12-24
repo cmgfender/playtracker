@@ -2,6 +2,7 @@ import { minutesValue } from '../util.js';
 import crypto from 'node:crypto';
 import { ProviderError } from './http.js';
 import { BRAND } from '../brand.js';
+import { PARENTAL_APP, parentalDays, parentalFields } from './nintendo-parental.js';
 
 // Play history is what Nintendo's store app shows under "Play Activity" (the Nintendo Store app,
 // called My Nintendo in Japan before 2025). You sign in to your Nintendo Account once as that app's
@@ -17,6 +18,9 @@ import { BRAND } from '../brand.js';
 const CLIENT_ID = '5c38e31cd085304b';
 const REDIRECT = `npf${CLIENT_ID}://auth`;
 const SCOPE = 'openid user user.mii user.email user.links[].id';
+/** The Nintendo apps an account signs in as: the store app (play history), and the Parental Controls app (nintendo-parental.js). */
+const STORE_APP = { client: CLIENT_ID, scope: SCOPE };
+const redirectOf = (app) => `npf${app.client}://auth`;
 const ACCOUNTS = 'https://accounts.nintendo.com/connect/1.0.0';
 const PLAY_HISTORY = 'https://app-api.znej.nintendo.com/api/v2.0/users/me/play_histories';
 const ME = 'https://api.accounts.nintendo.com/2.0.0/users/me';
@@ -51,13 +55,13 @@ function recall(store, state, now = Date.now()) {
 }
 
 /** A Nintendo Account sign-in link (PKCE); its verifier is kept for an hour, by the link's state. */
-export function signInUrl(now = Date.now(), store = null) {
+export function signInUrl(now = Date.now(), store = null, app = STORE_APP) {
   for (const [k, v] of pending) if (v.at < now - PENDING_MS || pending.size > 20) pending.delete(k);
   const state = b64url(crypto.randomBytes(24));
   const verifier = b64url(crypto.randomBytes(32));
   remember(store, state, { verifier, at: now }, now);
   const params = new URLSearchParams({
-    state, redirect_uri: REDIRECT, client_id: CLIENT_ID, scope: SCOPE, response_type: 'session_token_code',
+    state, redirect_uri: redirectOf(app), client_id: app.client, scope: app.scope, response_type: 'session_token_code',
     session_token_code_challenge: b64url(crypto.createHash('sha256').update(verifier).digest()),
     session_token_code_challenge_method: 'S256', theme: 'login_form',
   });
@@ -75,16 +79,21 @@ export function parseLink(link) {
 async function sessionToken(account, ctx) {
   if (account.config.session_token) return { token: String(account.config.session_token).trim(), fresh: false };
   if (account.state?.session_token) return { token: account.state.session_token, fresh: false };
-  const { code, state } = parseLink(account.config.sign_in_link);
-  if (!code) throw new ProviderError(`Paste the link of "Select this account" from the Nintendo sign-in page (it starts with ${REDIRECT})`, { auth: true });
+  return { token: await exchangeLink(account.config.sign_in_link, ctx), fresh: true };
+}
+
+/** The session token a pasted sign-in link stands for. */
+async function exchangeLink(link, ctx, app = STORE_APP) {
+  const { code, state } = parseLink(link);
+  if (!code) throw new ProviderError(`Paste the link of "Select this account" from the Nintendo sign-in page (it starts with ${redirectOf(app)})`, { auth: true });
   const p = recall(ctx.signIns, state);
   // (exchanged already, by a Test of the form before it was saved: a link works only once)
-  if (p?.token) return { token: p.token, fresh: true };
+  if (p?.token) return p.token;
   if (!p) throw new ProviderError('This sign-in link is from an earlier sign-in page, or more than an hour old. Open the Nintendo sign-in again and paste the new link.', { auth: true });
   const r = await ctx.http(`${ACCOUNTS}/api/session_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': UA },
-    body: new URLSearchParams({ client_id: CLIENT_ID, session_token_code: code, session_token_code_verifier: p.verifier }).toString(),
+    body: new URLSearchParams({ client_id: app.client, session_token_code: code, session_token_code_verifier: p.verifier }).toString(),
   }, { retries: 1 }).catch((err) => {
     if (err.status === 400) throw new ProviderError('Nintendo rejected this sign-in link (each one works once, for a few minutes). Open the Nintendo sign-in again and paste the new link.', { auth: true, status: 400 });
     throw err;
@@ -92,7 +101,7 @@ async function sessionToken(account, ctx) {
   if (!r?.session_token) throw new ProviderError('Nintendo returned no session token for this sign-in link', { auth: true });
   p.token = r.session_token;
   remember(ctx.signIns, state, p);
-  return { token: r.session_token, fresh: true };
+  return r.session_token;
 }
 
 async function accessToken(account, ctx) {
@@ -101,16 +110,21 @@ async function accessToken(account, ctx) {
   // account even if the next request fails or iOS suspends the app. Preview
   // requests have no keepState and still rely on the pending sign-in.
   if (fresh) ctx.keepState?.({ session_token: token });
+  return { ...await mint(token, ctx), session: fresh ? token : null };
+}
+
+/** The short-lived tokens a session token gives. */
+async function mint(token, ctx, app = STORE_APP) {
   const r = await ctx.http(`${ACCOUNTS}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA },
-    body: JSON.stringify({ client_id: CLIENT_ID, session_token: token, grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer-session-token' }),
+    body: JSON.stringify({ client_id: app.client, session_token: token, grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer-session-token' }),
   }, { retries: 1 }).catch((err) => {
     if (err.status === 400 || err.status === 401) throw new ProviderError('Nintendo no longer accepts this sign-in (it lasts about two years, and ends if you sign out of all devices). Sign in again from the account\'s settings.', { auth: true, status: err.status });
     throw err;
   });
   if (!r?.access_token) throw new ProviderError('Nintendo returned no access token', { auth: true });
-  return { access: r.access_token, id: r.id_token || null, session: fresh ? token : null };
+  return { access: r.access_token, id: r.id_token || null };
 }
 
 const DAY = 86_400_000;
@@ -209,6 +223,7 @@ export const nintendo = {
       ],
       help: `Clicking "Select this account" does nothing in Chrome, and Safari says the address is invalid: the link opens Nintendo's phone app, which a browser cannot do. That is expected. The link you copy starts with ${REDIRECT} and works once.` },
     { key: 'session_token', label: 'Session token', type: 'password', required: false, help: 'Instead of a sign-in link: a Nintendo Account session token for the Nintendo Store app (My Nintendo), from another tool. One for the Nintendo Switch Online app does not work here.' },
+    ...parentalFields,
   ],
   need: 'Your Nintendo Account sign-in',
   minutes: 1,
@@ -240,14 +255,19 @@ export const nintendo = {
       'Play history reaches Nintendo when the console is online and uploads it, which can be hours after you play.',
       'No live "playing now", achievements or per-device minutes.',
       'Titles hidden from play history in the app are not listed.',
+      'Older days need a console linked to the Nintendo Switch Parental Controls app, and a second sign-in.',
     ],
   },
 
-  /** For the account form: a fresh sign-in link (PKCE; the verifier stays on this server). */
-  signInUrl,
+  /** For the account form: a fresh sign-in link (PKCE; the verifier stays on this server), for the Parental Controls app when asked. */
+  signInUrl: (now, store, which) => signInUrl(now, store, which === 'parental' ? PARENTAL_APP : STORE_APP),
 
   /** What a new or edited account is missing, if anything. */
   checkConfig: (config) => {
+    const older = String(config.parental_sign_in_link || '').trim();
+    if (older && !(older.startsWith(redirectOf(PARENTAL_APP)) && parseLink(older).code)) {
+      return { field: 'parental_sign_in_link', message: `That is not the Parental Controls sign-in link. Use the button above this field, then copy the link of "Select this account". It starts with ${redirectOf(PARENTAL_APP)}` };
+    }
     const link = String(config.sign_in_link || '').trim();
     const field = 'sign_in_link';
     if (!link) return String(config.session_token || '').trim() ? null : { field, message: 'Missing: Sign-in link (or a session token)' };
@@ -279,6 +299,8 @@ export const nintendo = {
       const me = await get(ME, tok.access);
       if (me?.nickname) Object.assign(state, { persona: me.nickname, avatar: me.mii?.imageUriTemplate ? String(me.mii.imageUriTemplate).replace('{}', 'png?type=face&width=140') : null });
     } catch (err) { ctx.warn?.(`Nintendo profile: ${err.message}`); }
-    return { items, state };
+    const older = ctx.onDevice?.() ? null : await parentalDays(account, ctx, { exchangeLink, mint, ua: UA }, { nickname: state.persona });
+    if (older) Object.assign(state, older.state);
+    return { items, state, ...(older?.dated ? { dated: older.dated } : {}) };
   },
 };

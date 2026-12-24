@@ -125,6 +125,14 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 **Calls per sync:** 3 requests. One renews the access token, one reads the play history (`app-api.znej.nintendo.com`, `play_histories`), and one reads your nickname. The play history service moved in 2025: the addresses older tools use answer a maintenance page (590) or nothing.
 
+**Older days (optional, server only):** the play history service gives the last 7 days. If your console is linked to Nintendo's free **Parental Controls** app, that app's service has more: minutes per game per day for about a month, and a report for each month it lists.
+- It needs a second sign-in, under **Get the days you played before the last week** in the account form. It asks to read the console list and the two reports, and nothing that changes a limit or a setting.
+- The days replace estimated dates of play from before tracking. Your totals don't change: it is the same play.
+- What is left of a game's history is then estimated before the first day Nintendo has, unless the game's own dates say otherwise. Dates you set yourself are kept.
+- It is read once, in 3 requests plus 1 for each monthly report (for one console). If it fails, the normal sync carries on and it is tried again a day later.
+- If several people play on the console, only yours count: by the name you type, else the only player there, else the one with your Nintendo nickname.
+- Whether the app has days from before the console was linked to it is not known.
+
 **What it gives:**
 - Total minutes, first played and last played for every Switch and Switch 2 title you've played. A title played on both consoles is one game, its minutes added. Titles come in English.
 - Minutes per title per day for the last 7 days. These are used like Steam's two-week counter on the first import.

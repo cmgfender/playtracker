@@ -191,7 +191,14 @@ export function register(r, app, ctx) {
     if (changed.size && !replaced && sync.waitingForSignIn(a)) {
       throw new HttpError(409, 'Wait for iCloud Keychain before changing connection settings, or enter a new sign-in now. You can still rename or pause this account.');
     }
-    if (replaced) state = {};
+    // (the Nintendo sign-in for older days is a second one: replacing it leaves the first signed in,
+    // whose link is spent, and replacing the first leaves this one)
+    if (replaced && a.platform === 'nintendo') {
+      const { parental_session_token, parental, ...main } = a.state || {};
+      const second = changed.has('parental_sign_in_link');
+      const first = changed.has('sign_in_link') || changed.has('session_token');
+      state = { ...(first ? {} : main), ...(second || !parental_session_token ? {} : { parental_session_token, ...(parental ? { parental } : {}) }) };
+    } else if (replaced) state = {};
     // a newly declared last-played meaning starts its calibration over (learned votes would override it)
     else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
     let schedule = a.schedule;
