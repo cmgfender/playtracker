@@ -43,6 +43,16 @@ export function saveHome(db, patch) {
   return next;
 }
 
+/** One of its keys ended: what is sent goes to the Home Assistant that key belongs to, so that ends too. */
+export async function endHomeKey(db, reporting, id) {
+  const ended = db.prepare("DELETE FROM api_tokens WHERE id = ? AND scope = 'home'").run(id).changes;
+  const { link } = homeSettings(db);
+  if (!ended || !link || (link.key !== id && db.prepare("SELECT 1 FROM api_tokens WHERE scope = 'home'").get())) return;
+  await reporting.sending.get('homeassistant')?.catch(() => {}); // (a send under way holds its settings)
+  reporting.remove('homeassistant');
+  saveHome(db, { link: null });
+}
+
 // ---------- the picture ----------
 
 /** Unlocks of the last days, newest first, of games that are not hidden. */

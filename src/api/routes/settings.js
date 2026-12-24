@@ -4,7 +4,7 @@ import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
 import { libraryId } from '../../reporting/library.js';
-import { saveHome } from '../../services/homeassistant.js';
+import { endHomeKey, saveHome } from '../../services/homeassistant.js';
 import { destination, sendTest } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
@@ -132,5 +132,5 @@ export function register(r, app, ctx) {
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
   }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code, changes?: boolean (Home Assistant: may it use the timer, log play and set a status or rating) }', returns: '{ ok, name, token_id, for: tv|homeassistant }' });
-  r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(routeId(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
+  r.delete('/api/v1/tokens/:id', async (c) => { const id = routeId(c.params.id); await endHomeKey(db, app.reporting, id); db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id); return { ok: true }; }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
 }

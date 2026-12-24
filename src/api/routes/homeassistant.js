@@ -6,7 +6,7 @@ import { ReportError } from '../../reporting/common.js';
 import { libraryId } from '../../reporting/library.js';
 import { providers } from '../../providers/index.js';
 import { HttpError, fmtMinutes, recordId } from '../../util.js';
-import { findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
+import { endHomeKey, findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
 import { familyOf } from '../../services/platforms.js';
 import { consoleKey, playedOnList } from '../../services/playedon.js';
 import { countedBy, timerState } from '../../services/timer.js';
@@ -48,7 +48,7 @@ export function register(r, app, ctx) {
   const status = () => {
     const home = homeSettings(db);
     const keys = db.prepare("SELECT id, name, created_at, last_used_at FROM api_tokens WHERE scope = 'home' ORDER BY id").all();
-    return { keys, link: home.link, changes: home.changes, plays: waitingPlays(db), report: reporting.targets.some((t) => t.id === TARGET) ? reporting.status(TARGET) : null };
+    return { keys, link: home.link && { at: home.link.at, name: home.link.name, version: home.link.version }, changes: home.changes, plays: waitingPlays(db), report: reporting.targets.some((t) => t.id === TARGET) ? reporting.status(TARGET) : null };
   };
   const STATUS = '{ keys: [{ id, name, created_at, last_used_at }], link: { at, name, version } | null, changes, plays: [play], report: as GET /reporting }';
   r.get('/api/v1/homeassistant', status, { summary: 'The Home Assistant connection: its keys, whether it may make changes, and console play waiting for its game', returns: STATUS });
@@ -93,15 +93,15 @@ export function register(r, app, ctx) {
       if (err instanceof ReportError) throw new HttpError(err.status, err.message, err.field ? { field: err.field } : undefined);
       throw err;
     }
-    saveHome(db, { link: { at: Date.now(), name: String(name || 'Home Assistant').slice(0, 80), version: theirs == null ? null : String(theirs).slice(0, 20) } });
+    saveHome(db, { link: { at: Date.now(), name: String(name || 'Home Assistant').slice(0, 80), version: theirs == null ? null : String(theirs).slice(0, 20), key: c.auth?.token_id ?? null } });
     reporting.presence();
     return state();
   }, { summary: 'Where to send changes as they happen: the integration gives its own webhook', body: '{ url, name?, version? }', returns: 'the state' });
   r.delete('/api/v1/homeassistant/link', async (c) => {
+    if (c.auth?.scope === 'home') { await endHomeKey(db, reporting, c.auth.token_id); return { ok: true }; } // (another Home Assistant may have linked since)
     await quiet();
     reporting.remove(TARGET);
     saveHome(db, { link: null });
-    if (c.auth?.scope === 'home') db.prepare("DELETE FROM api_tokens WHERE id = ? AND scope = 'home'").run(c.auth.token_id);
     return { ok: true };
   }, { summary: 'The integration was removed: stop sending, and its key ends', returns: '{ ok }' });
 

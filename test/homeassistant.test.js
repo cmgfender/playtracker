@@ -100,6 +100,23 @@ test('the timer is shown and pushed as it changes', async (t) => {
   assert.equal((await h.call('me', 'GET', '/homeassistant')).body.keys.length, 0);
 });
 
+test('a key revoked under API tokens ends what is sent, and only for its own Home Assistant', async (t) => {
+  const h = await home(t); const id = h.game('Example Quest');
+  const link = (as, name) => h.call(as, 'PUT', '/homeassistant/link', { url: WEBHOOK, name, version: '1.0.0' });
+  const p = (await h.call(null, 'POST', '/pair', { name: 'Home Assistant', for: 'homeassistant' })).body;
+  await h.call('me', 'POST', '/pair/approve', { code: p.code, changes: true });
+  const second = (await h.call(null, 'GET', `/pair/${p.id}`)).body.token;
+  await link(h.key.token, 'Old'); await link(second, 'New'); await settle();
+  // the first one is taken away after the second has linked: the second keeps getting what changes
+  assert.equal((await h.ha('DELETE', '/homeassistant/link')).status, 200); assert.equal((await h.ha('GET', '/homeassistant/state')).status, 401);
+  const now = (await h.call('me', 'GET', '/homeassistant')).body;
+  assert.deepEqual(Object.keys(now.link), ['at', 'name', 'version']); assert.equal(now.link.name, 'New'); assert.equal(now.report.on, true);
+  h.pushed.length = 0; await h.call('me', 'POST', '/timer/start', { game_id: id }); await settle(); assert.ok(h.pushed.length);
+  assert.equal((await h.call('me', 'DELETE', `/tokens/${now.keys[0].id}`)).status, 200);
+  const after = (await h.call('me', 'GET', '/homeassistant')).body; assert.equal(after.link, null); assert.equal(after.keys.length, 0); assert.ok(!after.report?.on);
+  h.pushed.length = 0; await h.call('me', 'POST', '/timer/pause'); await settle(); assert.equal(h.pushed.length, 0);
+});
+
 test('a name that fits several games asks, and the exact one wins', async (t) => {
   const h = await home(t); h.game('Quest Saga'); const two = h.game('Quest Saga II'); h.game('Quest Tales');
   const r = await h.ha('PATCH', '/homeassistant/games', { game: 'quest', rating: 8 });
