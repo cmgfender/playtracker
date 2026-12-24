@@ -4,7 +4,7 @@ export default {
   prefix: ['medievil'],
   guide: {
     about: 'Sir Daniel Fortesque, a knight who fell to the first arrow, gets a second chance as a skeleton.',
-    start: 'The 2019 remake of the first is the place to start.',
+    start: 'The 2019 remake of the first.',
   },
   look: ['#2d3a22', '#d98a2e'],
   entries: [

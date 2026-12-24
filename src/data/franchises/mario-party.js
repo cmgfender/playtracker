@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Nintendo's board game for up to four: roll, move and settle each round with a minigame. Hudson Soft made the first eight.",
-    start: 'Super Mario Party Jamboree or Superstars. Each stands alone.',
+    start: 'Super Mario Party Jamboree or Superstars.',
   },
   look: ['#8a2a6a', '#f2b632'],
   entries: [

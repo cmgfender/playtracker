@@ -3,8 +3,8 @@ export default {
   id: 'project-cars', name: 'Project CARS', aliases: ['Project CARS'],
   prefix: ['project cars'],
   guide: {
-    about: "Slightly Mad Studios' racing games, funded by the players of the first one. Two simulations, then a lighter third.",
-    start: 'The second does the most.',
+    about: "Slightly Mad Studios' racing games: two simulations, then a third in arcade style.",
+    start: 'The first or second for simulation, the third for something lighter.',
   },
   look: ['#23364f', '#ff7a2f'],
   entries: [

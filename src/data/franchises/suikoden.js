@@ -6,8 +6,8 @@ export default {
     ['Suikoden III', 'PlayStation 2 and DS', 'III, IV and V, with the Tactics and Tierkreis spin-offs'],
   ],
   guide: {
-    about: "Konami's role-playing games about 108 allies gathered into one castle and one war. They share a world and its history.",
-    start: 'Suikoden, then II, remastered together. The story of II follows a few years on.',
+    about: "Konami's role-playing games, each about gathering the 108 Stars of Destiny. Nearly all share one world.",
+    start: 'Suikoden, then II, remastered together.',
   },
   look: ['#1f4a5a', '#c9a24a'],
   entries: [

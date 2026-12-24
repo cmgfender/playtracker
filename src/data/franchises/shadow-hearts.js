@@ -3,8 +3,8 @@ export default {
   id: 'shadow-hearts', name: 'Shadow Hearts', aliases: ['Shadow Hearts'],
   prefix: ['shadow hearts'],
   guide: {
-    about: 'Role-playing with dark humour, around the First World War, with a ring to stop at the right moment for every blow.',
-    start: 'Covenant goes on from the first; From the New World has other people in it.',
+    about: 'Role-playing games, dark and funny at once, around the time of the First World War. A turning ring decides how well each blow lands.',
+    start: 'The first, then Covenant, set six months later. From the New World has other people in it.',
   },
   look: ['#3a1a2a', '#c9a05a'],
   entries: [

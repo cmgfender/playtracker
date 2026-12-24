@@ -7,8 +7,8 @@ export default {
     ['Life Is Strange: True Colors', 'Later games', "Alex Chen in Haven Springs, then Max Caulfield's return"],
   ],
   guide: {
-    about: 'Story games about young people with an unusual power, where choices matter. Dontnod made the first two, and Deck Nine the later ones.',
-    start: 'Life Is Strange. Before the Storm comes before it, and Double Exposure follows Max years later.',
+    about: 'Story games about young people with an unusual power, where choices matter. Dontnod made the first two main games, and Deck Nine took over from there.',
+    start: 'Life Is Strange. Before the Storm is set before it, and Max returns as an adult in Double Exposure.',
   },
   look: ['#3f7f8c', '#d98a4e'],
   map: {

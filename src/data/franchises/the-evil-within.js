@@ -2,7 +2,7 @@
 export default {
   id: 'the-evil-within', name: 'The Evil Within', aliases: ['The Evil Within'], prefix: ['the evil within'],
   guide: {
-    about: "Survival horror by Tango Gameworks, first directed by Resident Evil's creator Shinji Mikami: detective Sebastian Castellanos inside other people's minds.",
+    about: "Survival horror by Tango Gameworks, first directed by Resident Evil's creator Shinji Mikami: detective Sebastian Castellanos inside another person's mind.",
     start: 'The Evil Within, then 2.',
   },
   entries: [

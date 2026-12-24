@@ -4,7 +4,7 @@ export default {
   prefix: ['star wars jedi knight', 'star wars: jedi knight', 'star wars: dark forces', 'star wars dark forces', 'jedi knight'],
   guide: {
     about: 'Kyle Katarn starts as a soldier for hire with a blaster and ends as a Jedi Master with students of his own.',
-    start: 'Many start with Jedi Outcast. The first, Dark Forces, was remastered in 2024.',
+    start: 'Dark Forces, the first, which was remastered in 2024, or Jedi Outcast.',
   },
   look: ['#2a2350', '#6fd0f0'],
   entries: [

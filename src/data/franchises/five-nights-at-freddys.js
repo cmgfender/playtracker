@@ -4,7 +4,7 @@ export default {
   prefix: ["five nights at freddy's", 'fnaf'],
   guide: {
     about: "Scott Cawthon's night-shift horror: watch the cameras of a pizza restaurant until morning while its animatronics come for you. Later games let you walk around in it.",
-    start: 'Start with the first: each game adds a piece to the story behind the restaurant.',
+    start: 'Start with the first.',
   },
   look: ['#4a1f4f', '#f2b13c'],
   eras: [

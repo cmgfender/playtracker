@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Nintendo's futuristic racing at impossible speed, with Captain Falcon and the Blue Falcon.",
-    start: 'F-Zero GX for a challenge, or F-Zero 99 for a quick online race.',
+    start: 'F-Zero GX, or F-Zero 99, a battle royale for Switch.',
   },
   look: ['#1b3f8a', '#e8b52c'],
   entries: [

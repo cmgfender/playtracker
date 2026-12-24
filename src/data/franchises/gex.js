@@ -3,7 +3,7 @@ export default {
   id: 'gex', name: 'Gex', aliases: ['Gex'],
   prefix: ['gex: enter the gecko', 'gex 3', 'gex trilogy', 'gex 64'],
   guide: {
-    about: "Crystal Dynamics' wisecracking gecko, pulled into the television: one flat game, then two in 3D.",
+    about: "Crystal Dynamics' wisecracking gecko, pulled into the world of television.",
     start: 'Gex Trilogy holds all three.',
   },
   look: ['#1f5a3a', '#f06ac0'],

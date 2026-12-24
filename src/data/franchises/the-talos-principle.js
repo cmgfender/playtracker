@@ -3,8 +3,8 @@ export default {
   id: 'the-talos-principle', name: 'The Talos Principle', aliases: ['The Talos Principle'],
   prefix: ['the talos principle'],
   guide: {
-    about: "Croteam's puzzle games about a robot solving tests among ruins, and about what makes a person.",
-    start: 'Start with the first, or Reawakened, its remake: the second is set long after.',
+    about: "Croteam's puzzle games about robots, with philosophy between the puzzles.",
+    start: 'Start with the first: the second is set some years after it.',
   },
   look: ['#2b4a63', '#e9d08a'],
   entries: [

@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Polyphony Digital's driving series for PlayStation: buy a car, earn licences and work your way up, with hundreds of real cars.",
-    start: 'The newest one, Gran Turismo 7. There is no story to follow.',
+    start: 'Gran Turismo 7, the newest of the main games.',
   },
   look: ['#123a73', '#c9ced6'],
   entries: [

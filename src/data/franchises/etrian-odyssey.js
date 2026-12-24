@@ -6,8 +6,8 @@ export default {
     ['Etrian Odyssey IV: Legends of the Titan', 'Nintendo 3DS', 'IV, V and Nexus in 3D, and the Untold remakes of the first two'],
   ],
   guide: {
-    about: "Atlus's dungeon crawlers in which you draw the map yourself, with a party you put together from nothing.",
-    start: 'Any of them: each has its own labyrinth. The first three are also out in HD.',
+    about: "Atlus's dungeon crawlers in which you mark the map yourself, with a team of adventurers of many classes.",
+    start: 'Any of them. The first three are also out remastered.',
   },
   entries: [
     [2007, 'Etrian Odyssey'],

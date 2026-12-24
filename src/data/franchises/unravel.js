@@ -3,8 +3,8 @@ export default {
   id: 'unravel', name: 'Unravel', aliases: ['Unravel'],
   prefix: ['unravel two'],
   guide: {
-    about: "Coldwood's gentle platformers about Yarny, a figure made of red wool that unwinds as it goes.",
-    start: 'Unravel Two can be played together, and needs nothing from the first.',
+    about: "Coldwood's puzzle platformers about Yarny, a figure made of yarn.",
+    start: 'The first, or Unravel Two, which can be played by two.',
   },
   look: ['#7a2420', '#e9c98a'],
   entries: [

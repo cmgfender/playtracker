@@ -3,8 +3,8 @@ export default {
   id: 'axiom-verge', name: 'Axiom Verge', aliases: ['Axiom Verge'],
   prefix: ['axiom verge'],
   guide: {
-    about: 'Tom Happ made both alone: exploring an alien world in the manner of the first Metroid games.',
-    start: 'Either can come first.',
+    about: "Thomas Happ's games of exploring strange worlds, in the manner of Metroid.",
+    start: 'Start with the first, then its sequel.',
   },
   look: ['#2a1a4a', '#ff6a4a'],
   entries: [

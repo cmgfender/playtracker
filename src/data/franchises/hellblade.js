@@ -3,7 +3,7 @@ export default {
   id: 'hellblade', name: 'Hellblade', aliases: ['Hellblade'],
   prefix: ['hellblade', "senua's saga"],
   guide: {
-    about: "Ninja Theory's journeys with Senua, a Pict warrior who hears voices; made with people who live with psychosis. Best with headphones.",
+    about: "Ninja Theory's journeys with Senua, a Pict warrior who hears voices; made with people who live with psychosis.",
     start: 'Start with the first: the second follows from it.',
   },
   look: ['#1f2f3a', '#c98a5a'],

@@ -6,7 +6,7 @@ export default {
     ['XCOM: Enemy Unknown', 'Firaxis', "Firaxis' reboot and its sequels, and 2K Marin's The Bureau"],
   ],
   guide: {
-    about: 'A secret organisation against an alien invasion: turn-based missions in which soldiers die for good. Firaxis has made the series since 2012.',
+    about: 'A secret organisation against an alien invasion, in turn-based missions. Firaxis started the series over in 2012.',
     start: 'XCOM: Enemy Unknown, then XCOM 2, which is set after the war was lost.',
   },
   look: ['#1f4f66', '#8fbf4a'],

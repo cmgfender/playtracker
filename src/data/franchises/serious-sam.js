@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Croteam's shooters: wide open spaces and enemies by the hundred, all running at you.",
-    start: 'The First Encounter, best as the HD version. The rest can be played in any order.',
+    start: 'The First Encounter, also out as an HD version.',
   },
   entries: [
     [2001, 'Serious Sam: The First Encounter', 'main', { aka: ['Serious Sam Classic: The First Encounter'] }],

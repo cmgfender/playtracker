@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Rebellion's Second World War games about sniper Karl Fairburne, known for long shots and an X-ray view of where they land.",
-    start: 'Sniper Elite 4 or 5. Each mission stands alone.',
+    start: 'Sniper Elite 4 or 5.',
   },
   entries: [
     [2005, 'Sniper Elite'],

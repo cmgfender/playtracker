@@ -3,8 +3,8 @@ export default {
   id: 'tropico', name: 'Tropico', aliases: ['Tropico'],
   prefix: ['tropico'],
   guide: {
-    about: 'City-builders in which you are El Presidente of a small Caribbean island, and have to stay in power as well as in the money.',
-    start: 'No story carries over, so the newest is the usual start. The second is about pirates instead.',
+    about: 'City-builders in which you are El Presidente and run an island of your own.',
+    start: 'Any of them. The second is about pirates instead.',
   },
   look: ['#0f5a52', '#f7c548'],
   entries: [

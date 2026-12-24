@@ -2,7 +2,7 @@
 export default {
   id: 'kingdom-come', name: 'Kingdom Come: Deliverance', aliases: ['Kingdom Come: Deliverance', 'Kingdom Come'], prefix: ['kingdom come: deliverance'],
   guide: {
-    about: "Warhorse's role-playing games in Bohemia in 1403, without magic: Henry, a blacksmith's son, learns to fight, read and talk his way through a real war.",
+    about: "Warhorse's role-playing games about Henry, set in Bohemia in 1403 and made with the help of historians.",
     start: 'Kingdom Come: Deliverance. The second game carries straight on.',
   },
   look: ['#5a3a1a', '#b8923f'],

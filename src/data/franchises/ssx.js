@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "EA's snowboarding far beyond what a snowboard can do.",
-    start: 'SSX Tricky or SSX 3. There is no story to follow.',
+    start: 'SSX Tricky or SSX 3.',
   },
   entries: [
     [2000, 'SSX (2000)', 'main', { aka: ['SSX'] }],

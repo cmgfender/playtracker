@@ -2,8 +2,8 @@
 export default {
   id: 'ni-no-kuni', name: 'Ni no Kuni', aliases: ['Ni no Kuni'], prefix: ['ni no kuni'],
   guide: {
-    about: "Level-5's role-playing games that look like an animated film. Studio Ghibli drew the scenes of the first.",
-    start: 'Either one: the second is set in the same world, hundreds of years later.',
+    about: "Level-5's role-playing games. Studio Ghibli drew the animated scenes of the first.",
+    start: 'Either one, though the first is the one with the Ghibli scenes.',
   },
   look: ['#2a6a4a', '#e0a83a'],
   entries: [

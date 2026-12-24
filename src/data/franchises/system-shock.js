@@ -2,7 +2,7 @@
 export default {
   id: 'system-shock', name: 'System Shock', aliases: ['System Shock'], prefix: ['system shock'],
   guide: {
-    about: 'Science-fiction horror with the malicious computer SHODAN, and the forerunner of BioShock.',
+    about: 'Science fiction with the malicious computer SHODAN, and the forerunner of BioShock.',
     start: 'The 2023 remake of System Shock, then System Shock 2.',
   },
   look: ['#1c4a4a', '#6fc44a'],

@@ -3,7 +3,7 @@ export default {
   id: 'gothic', name: 'Gothic', aliases: ['Gothic'],
   prefix: ['gothic 1', 'gothic 2', 'gothic 3', 'gothic ii', 'arcania'],
   guide: {
-    about: "Piranha Bytes' role-playing games, begun inside a prison colony under a magic dome. Known for a world that does not wait for you.",
+    about: 'Role-playing games begun by Piranha Bytes. The first is set in a prison colony under a magic barrier.',
     start: 'Start with the first, or its 2026 remake, then Gothic II.',
   },
   look: ['#2b2d26', '#c2803a'],

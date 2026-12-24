@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Bandai Namco's jet fighter games: arcade-style flying with a war story, most of them set in Strangereal, an invented world with its own countries and history.",
-    start: 'Any numbered game. The wars share a world and its history, but each has its own pilots.',
+    start: 'Any numbered game: most of them share Strangereal and its history.',
   },
   look: ['#1c4a78', '#e0862f'],
   map: {

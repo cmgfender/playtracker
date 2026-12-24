@@ -3,8 +3,8 @@ export default {
   id: 'insurgency', name: 'Insurgency', aliases: ['Insurgency'],
   prefix: ['insurgency: sandstorm', 'insurgency sandstorm'],
   guide: {
-    about: "New World Interactive's tense shooters of small fights and few hit points, grown out of a Half-Life 2 mod.",
-    start: 'Sandstorm is the newer, and the one people play.',
+    about: "New World Interactive's tactical shooters, grown out of a Half-Life 2 mod.",
+    start: 'Sandstorm is the newer one.',
   },
   look: ['#5a4a2c', '#d9b46a'],
   entries: [

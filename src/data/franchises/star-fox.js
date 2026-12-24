@@ -7,7 +7,7 @@ export default {
     ['Star Fox 64 3D', 'Remakes and Zero', 'Star Fox 64 remade on 3DS and Switch 2, and Zero and Guard on Wii U'],
   ],
   guide: {
-    about: "Nintendo's space shooters: Fox McCloud, his team and a great many barrel rolls.",
+    about: "Nintendo's space shooters: Fox McCloud and his team in their Arwings.",
     start: 'Star Fox 64, or its 2026 remake.',
   },
   look: ['#1f3f7a', '#d04a2a'],

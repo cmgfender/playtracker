@@ -8,8 +8,8 @@ export default {
     ['Armored Core VI: Fires of Rubicon', 'Fires of Rubicon', 'The series returns after a decade, on PS5, Xbox Series and PC'],
   ],
   guide: {
-    about: "FromSoftware's mech games: earn money on missions, then spend it on parts and build your own machine. They are made up of several separate worlds.",
-    start: 'Armored Core VI: Fires of Rubicon is a story of its own. Of the older ones, start where a world starts: the first game, 2, 3, 4 or V.',
+    about: "FromSoftware's mech games: earn money on missions, then spend it on parts and build your own machine. The series has started over several times.",
+    start: 'Armored Core VI: Fires of Rubicon is a story of its own. Of the older ones, the first game, 3 and 4 each begin a new continuity.',
   },
   look: ['#7a2a1c', '#d99a4a'],
   entries: [

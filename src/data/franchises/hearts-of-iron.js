@@ -6,8 +6,8 @@ export default {
     ['Hearts of Iron III', 'Clausewitz', '3D maps on the Clausewitz engine: III and IV'],
   ],
   guide: {
-    about: "Paradox's strategy games about the Second World War, playable as almost any country of the time.",
-    start: 'Hearts of Iron IV. Each game stands alone.',
+    about: "Paradox's strategy games about leading a nation through the Second World War.",
+    start: 'Hearts of Iron IV, the latest.',
   },
   entries: [
     [2002, 'Hearts of Iron'],

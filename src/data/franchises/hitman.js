@@ -7,8 +7,8 @@ export default {
     ['Hitman (2016)', 'World of Assassination', 'Sandbox levels around the world, gathered into one game'],
   ],
   guide: {
-    about: "IO Interactive's games about Agent 47, a contract killer: study a place, find a disguise and leave no trace.",
-    start: 'Hitman World of Assassination, which holds the 2016 game and its two sequels. The older ones can be played in any order.',
+    about: "IO Interactive's games about Agent 47, a contract killer who works in disguise.",
+    start: 'Hitman World of Assassination, which holds the 2016 game and its two sequels.',
   },
   look: ['#8f1d1d', '#c9ccd1'],
   map: {

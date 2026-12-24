@@ -10,7 +10,7 @@ export default {
   ],
   guide: {
     about: "Creative Assembly's strategy games in two halves: run an empire in turns on the map, then lead its armies in real-time battles.",
-    start: 'The period you like best: Shogun 2, Rome II and Three Kingdoms are common places to begin. Only the Warhammer games belong together.',
+    start: 'The period you like best, such as Shogun 2, Rome II or Three Kingdoms. The Warhammer games are a trilogy.',
     lines: [
       ['Warhammer', 'A trilogy: owning them together joins their maps', ['Total War: Warhammer', 'Total War: Warhammer II', 'Total War: Warhammer III']],
     ],

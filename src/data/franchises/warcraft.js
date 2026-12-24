@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Blizzard's Azeroth: strategy games about orcs and humans, then the online World of Warcraft, and the card game Hearthstone.",
-    start: 'Warcraft III for the story, or World of Warcraft, which can be started at any time.',
+    start: 'Warcraft III for the strategy games, or World of Warcraft to play online.',
   },
   look: ['#7a2a1c', '#d9a63c'],
   map: {

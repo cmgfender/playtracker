@@ -3,8 +3,8 @@ export default {
   id: 'little-nightmares', name: 'Little Nightmares', aliases: ['Little Nightmares'],
   prefix: ['little nightmares'],
   guide: {
-    about: 'Small children creep through a world of huge, hungry grown-ups. Each game has children and a place of its own, told without words.',
-    start: 'Start with the first one. The second is set before it, and the third can be played on its own.',
+    about: 'Small children creep through a world of huge, hungry grown-ups.',
+    start: 'Start with the first one. The third has two new children, and can be played with a friend online.',
   },
   look: ['#263a3f', '#f1c232'],
   entries: [

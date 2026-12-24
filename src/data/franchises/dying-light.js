@@ -2,7 +2,7 @@
 export default {
   id: 'dying-light', name: 'Dying Light', aliases: ['Dying Light'], prefix: ['dying light'],
   guide: {
-    about: "Techland's open-world zombie games: run over the rooftops by day and away from everything by night.",
+    about: "Techland's open-world zombie games. The infected turn more aggressive at night.",
     start: 'Dying Light, then its follow-up The Beast, both about Kyle Crane. Dying Light 2 has a new hero.',
   },
   look: ['#8a4a12', '#e8c23c'],

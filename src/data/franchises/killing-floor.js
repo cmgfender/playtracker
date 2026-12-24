@@ -4,7 +4,7 @@ export default {
   prefix: ['killing floor'],
   guide: {
     about: "Tripwire's co-op shooters: waves of escaped experiments, a trader between them, and a boss at the end. The first began as a mod for Unreal Tournament 2004.",
-    start: 'No story to follow; Killing Floor 2 has the most to play.',
+    start: 'Any of them, as the waves are the point.',
   },
   look: ['#4a1512', '#c7d36a'],
   entries: [

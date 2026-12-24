@@ -6,8 +6,8 @@ export default {
     ['Minecraft: Story Mode', 'Microsoft', 'Spin-offs made after Microsoft bought Mojang in 2014'],
   ],
   guide: {
-    about: 'A world of blocks to mine, build and survive in, first made by Markus Persson and then by Mojang. The spin-offs take the same world into stories, dungeons and strategy.',
-    start: 'Minecraft. None of the spin-offs needs another one.',
+    about: 'A world of blocks to mine, build and survive in, first made by Markus Persson and then by Mojang.',
+    start: 'Minecraft.',
   },
   look: ['#3b6b26', '#8a5a34'],
   entries: [

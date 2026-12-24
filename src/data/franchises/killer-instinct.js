@@ -4,7 +4,7 @@ export default {
   prefix: ['killer instinct'],
   guide: {
     about: "Rare's fighting games about long combos and the breaker that stops them. The 2013 game started the series again.",
-    start: 'The 2013 game is the one to play now, and its fighters come from the first two.',
+    start: 'The 2013 game, which brings back fighters from the first two.',
   },
   look: ['#1c3f2e', '#ffb02e'],
   entries: [

@@ -9,8 +9,8 @@ export default {
     ['WWE 2K14', 'WWE 2K', "2K publishes after THQ's bankruptcy; Visual Concepts leads from WWE 2K20"],
   ],
   guide: {
-    about: "Yearly wrestling games with the stars of their day, from SmackDown! in 2000 through SmackDown vs. Raw to today's WWE 2K.",
-    start: 'The newest one: each replaces the one before it.',
+    about: "Wrestling games, out nearly every year: from SmackDown! in 2000 through SmackDown vs. Raw to today's WWE 2K.",
+    start: 'The newest one.',
   },
   entries: [
     [2000, 'WWF SmackDown!'],

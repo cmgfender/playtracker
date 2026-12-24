@@ -7,8 +7,8 @@ export default {
     ['Phantasy Star Online 2', 'Phantasy Star Online 2', 'Phantasy Star Online 2 and its successor New Genesis'],
   ],
   guide: {
-    about: "Sega's science-fiction role-playing games: first four classic ones, most of them in the Algol system, then the online games that began on the Dreamcast.",
-    start: 'Phantasy Star IV for the classic story, or Phantasy Star Online 2 to play with others.',
+    about: "Sega's science-fantasy role-playing games: first four classic ones, most of them in the Algol system, then the online games that began on the Dreamcast.",
+    start: 'Phantasy Star, the first, or Phantasy Star Online 2.',
   },
   look: ['#1c4a8a', '#3fb8c4'],
   entries: [

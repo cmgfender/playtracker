@@ -4,7 +4,7 @@ export default {
   prefix: ['driver 2', 'driver 3', 'driv3r', 'driver 76', "driver '76", 'driver: parallel lines', 'driver: san francisco', 'driver: you are the wheelman', 'driver: renegade'],
   guide: {
     about: "Reflections' games of car chases out of 1970s films. The driver is Tanner, an undercover policeman, in most of them.",
-    start: 'San Francisco, in which Tanner jumps from car to car, stands well on its own.',
+    start: 'Start with the first, or with San Francisco, in which Tanner can jump from car to car.',
   },
   look: ['#2a2f45', '#f2b84b'],
   entries: [

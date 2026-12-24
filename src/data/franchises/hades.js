@@ -3,8 +3,8 @@ export default {
   id: 'hades', name: 'Hades', aliases: ['Hades'],
   prefix: ['hades ii'],
   guide: {
-    about: "Supergiant's games of dying and trying again in the Greek underworld: Zagreus fights his way out of it, then his sister Melinoë fights her way down.",
-    start: 'Start with the first: the second is set years later and knows how it ended.',
+    about: "Supergiant's games set in the Greek underworld: Zagreus leads the first, and his sister Melinoë fights her way down through it in the second.",
+    start: 'Start with the first: the second is its sequel.',
   },
   look: ['#7a1622', '#f2a03d'],
   entries: [

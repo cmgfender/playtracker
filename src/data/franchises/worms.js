@@ -3,8 +3,8 @@ export default {
   id: 'worms', name: 'Worms', aliases: ['Worms'],
   prefix: ['worms 2', 'worms 3d', 'worms armageddon', 'worms world party', 'worms revolution', 'worms reloaded', 'worms w.m.d', 'worms rumble', 'worms ultimate mayhem', 'worms battlegrounds', 'worms clan wars', 'worms forts', 'worms blast', 'worms: open warfare', 'worms open warfare'],
   guide: {
-    about: "Team17's turn-based battles between teams of worms with bazookas, sheep and holy hand grenades, on land that blows away under them.",
-    start: 'No story carries over. Armageddon and W.M.D are the ones most often played today.',
+    about: "Team17's turn-based battles between teams of worms with exploding sheep and holy hand grenades, on land that blows away under them.",
+    start: 'Any of them, such as Armageddon or W.M.D.',
   },
   look: ['#2f5d2a', '#f3a6a0'],
   eras: [

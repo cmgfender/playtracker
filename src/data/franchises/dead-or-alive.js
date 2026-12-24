@@ -7,8 +7,8 @@ export default {
     ['Dead or Alive Paradise', 'After Itagaki', 'Team Ninja after Tomonobu Itagaki left: Dimensions, 5, 6 and later Xtreme games'],
   ],
   guide: {
-    about: "Team Ninja's fast 3D fighting games, built on counters and on stages that knock you into the next one.",
-    start: 'Dead or Alive 6, now also as Last Round. Dimensions retells the story of the first four.',
+    about: "Team Ninja's fast 3D fighting games, built on counters and on stages with several levels.",
+    start: 'Dead or Alive 6, now also as Last Round.',
   },
   entries: [
     [1996, 'Dead or Alive'],

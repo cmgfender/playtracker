@@ -7,8 +7,8 @@ export default {
     ["Tom Clancy's Rainbow Six Siege", 'Siege', 'Five against five with walls to breach, and the Extraction spin-off'],
   ],
   guide: {
-    about: "Tom Clancy's counter-terrorist team: slow, planned raids in the first games, and in Siege five attackers against five defenders.",
-    start: 'Rainbow Six Siege to play with others, or Vegas for a story.',
+    about: "Tom Clancy's games about Rainbow, a secret international counter-terrorist team.",
+    start: 'Rainbow Six Siege, or Vegas for an older one.',
   },
   look: ['#27405e', '#e2b23c'],
   map: {

@@ -3,8 +3,8 @@ export default {
   id: 'oddworld', name: 'Oddworld', aliases: ['Oddworld'],
   prefix: ['oddworld'],
   guide: {
-    about: 'Abe is a slave in a meat factory until he learns he is on the menu. Two more games visit his world: one with Munch, and one with a bounty hunter.',
-    start: "New 'n' Tasty is the first game made anew, and Soulstorm tells the second again.",
+    about: 'The adventures of Abe in a strange world. Two more games visit it: one with Munch, and one with a bounty hunter called Stranger.',
+    start: "New 'n' Tasty is the first game made anew, and Soulstorm reimagines the second.",
   },
   look: ['#3f3a1e', '#a6cf5a'],
   entries: [

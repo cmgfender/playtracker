@@ -9,8 +9,8 @@ export default {
     ['Heroes of Might and Magic V', 'Ashan', "Ubisoft's world of Ashan: V by Nival, then VI, VII and Clash of Heroes"],
   ],
   guide: {
-    about: 'Turn-based fantasy strategy: explore a map with a hero, build up a town and lead armies in tactical battles.',
-    start: 'Heroes of Might and Magic III, the one most people return to.',
+    about: 'Turn-based fantasy strategy: explore a map with a hero, capture towns and raise armies.',
+    start: 'Any of them, such as Heroes of Might and Magic III.',
   },
   look: ['#5a3a16', '#c9a23c'],
   entries: [

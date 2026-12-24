@@ -3,8 +3,8 @@ export default {
   id: 'arma', name: 'Arma', aliases: ['Arma', 'ArmA'],
   prefix: ['arma ii', 'arma iii', 'arma 2', 'arma 3', 'arma reforger', 'arma: '],
   guide: {
-    about: "Bohemia Interactive's large military simulations. DayZ and PUBG both began as mods for them.",
-    start: 'Arma 3 has the most to play; Reforger is the newest and the only one on consoles.',
+    about: "Bohemia Interactive's military simulations. DayZ began as a mod for the second.",
+    start: 'Reforger is the newest, and is on Xbox and PlayStation 5 as well.',
   },
   look: ['#3a4430', '#d1a95e'],
   entries: [

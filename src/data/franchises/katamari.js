@@ -7,8 +7,8 @@ export default {
     ['Katamari Damacy Reroll', 'Reroll', 'The first two games remastered, then Once Upon a Katamari'],
   ],
   guide: {
-    about: 'Roll a sticky ball over everything from drawing pins to mountains, to make new stars for the King of All Cosmos.',
-    start: 'Katamari Damacy, now sold as Katamari Damacy Reroll.',
+    about: 'Roll a ball over everything from tacks and ants to buildings and clouds, to make new stars for the King of All Cosmos.',
+    start: 'Katamari Damacy, or Reroll, its remake.',
   },
   look: ['#2f7a3f', '#e8628f'],
   entries: [

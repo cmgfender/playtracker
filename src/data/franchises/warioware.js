@@ -8,8 +8,8 @@ export default {
     ['WarioWare: Get It Together!', 'Switch', 'Playing as the cast in Get It Together!, and poses in Move It!'],
   ],
   guide: {
-    about: "Nintendo's five-second games: read one word, do the thing, and on to the next.",
-    start: 'Any of them: the difference is in how you play, from touch to waving your arms.',
+    about: "Nintendo's games of a few seconds each: read a word or two, do the thing, and on to the next.",
+    start: 'Any of them: the controls differ from game to game.',
   },
   look: ['#8a6a12', '#8a3fb0'],
   entries: [

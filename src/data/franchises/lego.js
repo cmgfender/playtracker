@@ -3,8 +3,8 @@ export default {
   id: 'lego', name: 'Lego', aliases: ['LEGO', 'Lego games'],
   prefix: ['lego'],
   guide: {
-    about: "Building-brick games, most of them by Traveller's Tales: famous films and comics retold in bricks for one or two players, with something to unlock in every level.",
-    start: 'No story carries over, so start with the world you like best.',
+    about: 'Building-brick games, many of them based on famous films and comics, from Star Wars to Batman and Marvel.',
+    start: 'Start with the world you like best.',
     lines: [
       ['Star Wars', 'The film saga in bricks', ['Lego Star Wars: The Video Game', 'Lego Star Wars II: The Original Trilogy', 'Lego Star Wars III: The Clone Wars', 'Lego Star Wars: The Force Awakens', 'Lego Star Wars: The Skywalker Saga']],
       ['DC', 'Batman, then the whole of DC', ['Lego Batman: The Videogame', 'Lego Batman 2: DC Super Heroes', 'Lego Batman 3: Beyond Gotham', 'Lego DC Super-Villains', 'Lego Batman: Legacy of the Dark Knight']],

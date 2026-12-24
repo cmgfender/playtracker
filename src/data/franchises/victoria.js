@@ -4,7 +4,7 @@ export default {
   prefix: ['victoria: an empire under the sun', 'victoria ii', 'victoria 3', 'victoria 2'],
   guide: {
     about: "Paradox's strategy games of the century from 1836, about factories, politics and the people inside a country more than its battles.",
-    start: 'Victoria 3 is the newest; each stands on its own.',
+    start: 'Victoria 3, the sequel to Victoria II.',
   },
   look: ['#4a1f38', '#d8b660'],
   entries: [

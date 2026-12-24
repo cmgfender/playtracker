@@ -3,8 +3,8 @@ export default {
   id: 'rogue-legacy', name: 'Rogue Legacy', aliases: ['Rogue Legacy'],
   prefix: ['rogue legacy'],
   guide: {
-    about: 'When your hero dies, a child of theirs goes next, with traits of its own: colour-blind, a giant, afraid of chickens.',
-    start: 'The second does everything the first does and more.',
+    about: 'When your hero dies, an heir goes next, with traits such as colour blindness or dwarfism.',
+    start: 'Start with either.',
   },
   look: ['#3f2a5a', '#f0c24a'],
   entries: [

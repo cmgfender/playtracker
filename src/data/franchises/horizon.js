@@ -2,8 +2,8 @@
 export default {
   id: 'horizon', name: 'Horizon', aliases: ['Horizon'], prefix: ['horizon zero dawn', 'horizon forbidden west', 'horizon call of the mountain', 'lego horizon'],
   guide: {
-    about: "Guerrilla's open-world games about Aloy, a hunter in a far future where machines roam like animals.",
-    start: 'Horizon Zero Dawn, then Forbidden West, which carries straight on.',
+    about: "Guerrilla's open-world games about Aloy, a hunter in a ruined America where machines roam like animals.",
+    start: 'Horizon Zero Dawn, then Forbidden West, which is set six months later.',
   },
   look: ['#8a3a1c', '#3fa7a3'],
   entries: [

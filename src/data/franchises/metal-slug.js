@@ -6,8 +6,8 @@ export default {
     ['Metal Slug 4', 'After SNK', "4 onward by new teams after SNK's bankruptcy, the compilations, and Tactics"],
   ],
   guide: {
-    about: 'Hand-drawn run-and-gun arcade games full of tanks, camels and jokes. Nazca made the first for SNK.',
-    start: 'Metal Slug, or Metal Slug X or 3. The Anthology holds the first six.',
+    about: 'Run-and-gun arcade games with slapstick humour and a small tank to ride, which gives them their name. Nazca made the first, and then became part of SNK.',
+    start: 'Metal Slug, the first.',
   },
   look: ['#5a5a24', '#d98a2c'],
   entries: [

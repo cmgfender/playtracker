@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Nintendo's life among animal neighbours, played in real time: the clock and seasons are your own. Fish, catch bugs, decorate a home and pay off Tom Nook.",
-    start: 'Any of them. There is no story to follow, and each game starts a new town or island.',
+    start: 'Any of them. There are no set goals, and each game starts a new town or island.',
   },
   look: ['#3f8f5a', '#f2c14e'],
   map: {

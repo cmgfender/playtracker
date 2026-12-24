@@ -3,8 +3,8 @@ export default {
   id: 'farming-simulator', name: 'Farming Simulator', aliases: ['Farming Simulator', 'Landwirtschafts-Simulator'],
   prefix: ['farming simulator'],
   guide: {
-    about: "Giants Software's farms: plough, sow and harvest with machines that are named after the real ones.",
-    start: 'Nothing carries over, so the newest is the usual start.',
+    about: "Giants Software's farms: plough, grow crops and harvest with machines that are named after the real ones.",
+    start: 'The newest one.',
   },
   look: ['#2f5a24', '#f2c23c'],
   entries: [

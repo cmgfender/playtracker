@@ -3,8 +3,8 @@ export default {
   id: 'streets-of-rage', name: 'Streets of Rage', aliases: ['Streets of Rage', 'Bare Knuckle'],
   prefix: ['streets of rage'],
   guide: {
-    about: "Sega's side-scrolling street fights through a city run by Mr. X. The fourth came 26 years after the third, with its older games' fighters in it.",
-    start: 'Streets of Rage 4 is the easy way in; the second is the best loved of the originals.',
+    about: "Sega's side-scrolling street fights against the crime lord Mr. X. The fourth came 26 years after the third.",
+    start: 'Streets of Rage 4 for the newest, or the first three for the originals.',
   },
   look: ['#2b2468', '#ff7a45'],
   entries: [

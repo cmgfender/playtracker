@@ -3,7 +3,7 @@ export default {
   id: 'crysis', name: 'Crysis', aliases: ['Crysis'],
   prefix: ['crysis'],
   guide: {
-    about: "Crytek's shooters about soldiers in a Nanosuit that can harden, hide or hit harder, first on a jungle island and then in New York.",
+    about: "Crytek's shooters about soldiers in a Nanosuit that can harden, hide or hit harder, first on a group of islands and then in New York.",
     start: 'Play them in order: Crysis 3 closes the story the first one opens.',
   },
   look: ['#1d4d5c', '#7fd4e0'],

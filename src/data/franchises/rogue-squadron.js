@@ -3,8 +3,8 @@ export default {
   id: 'rogue-squadron', name: 'Star Wars: Rogue Squadron', aliases: ['Star Wars: Rogue Squadron', 'Rogue Squadron'],
   prefix: ['star wars: rogue squadron', 'star wars rogue squadron', 'rogue squadron'],
   guide: {
-    about: "Factor 5's flights through the battles of the first Star Wars films, in an X-wing and whatever else can fly.",
-    start: 'They can be played in any order; Rogue Leader is the favourite.',
+    about: "Factor 5's flights through the time of the first Star Wars films, in an X-wing and other craft.",
+    start: 'The first, or its sequel Rogue Leader.',
   },
   look: ['#1c2f4a', '#e8a03a'],
   entries: [

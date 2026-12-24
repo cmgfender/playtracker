@@ -3,8 +3,8 @@
 export default {
   id: 'skate', name: 'Skate', aliases: ['Skate'], prefix: ['skate 2', 'skate 3', 'skate it'],
   guide: {
-    about: "EA's skateboarding games, with the tricks on the right stick.",
-    start: 'Skate 3, the best known. There is hardly a story to follow.',
+    about: "EA's skateboarding games, with the tricks on the analog sticks.",
+    start: 'Skate 3, or the new skate., in early access since 2025.',
   },
   entries: [
     [2007, 'Skate'],

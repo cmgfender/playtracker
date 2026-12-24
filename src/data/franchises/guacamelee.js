@@ -4,7 +4,7 @@ export default {
   prefix: ['guacamelee'],
   guide: {
     about: "DrinkBox's platform brawlers about Juan, a farmer who becomes a masked wrestler, in a Mexico of the living and the dead.",
-    start: 'Start with the first; both can be played together.',
+    start: 'Start with the first, which two can play together.',
   },
   look: ['#7a1f4a', '#8fe05a'],
   entries: [

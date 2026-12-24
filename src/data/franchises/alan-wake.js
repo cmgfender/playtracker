@@ -3,7 +3,7 @@ export default {
   id: 'alan-wake', name: 'Alan Wake', aliases: ['Alan Wake'], prefix: ['alan wake'],
   guide: {
     about: "Remedy's thrillers about a writer whose horror story comes true, fought with light as much as with bullets. They share a world with Control.",
-    start: 'Alan Wake, then American Nightmare if you like, then Alan Wake 2, which picks the story up thirteen years later.',
+    start: 'Alan Wake, then American Nightmare if you like, then Alan Wake 2, in which he has been trapped for thirteen years.',
   },
   entries: [
     [2010, 'Alan Wake'],

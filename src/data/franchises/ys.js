@@ -7,8 +7,8 @@ export default {
     ['Ys Seven', 'Party action', 'Parties of three from Seven on, through VIII, IX and X'],
   ],
   guide: {
-    about: "Falcom's action role-playing games about the red-haired adventurer Adol Christin, each a journey to a new land.",
-    start: 'Ys VIII: Lacrimosa of Dana, or Ys I & II Chronicles for the beginning. Each adventure stands alone.',
+    about: "Falcom's action role-playing games about the adventurer Adol Christin.",
+    start: 'Ys VIII: Lacrimosa of Dana, or Ys I & II Chronicles for the beginning.',
   },
   look: ['#8a2418', '#3f86b8'],
   map: {

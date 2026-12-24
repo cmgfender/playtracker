@@ -7,8 +7,8 @@ export default {
     ["Tom Clancy's Ghost Recon Wildlands", 'Open worlds', 'Open-world co-op in Bolivia, then on the island of Auroa'],
   ],
   guide: {
-    about: "Tom Clancy's elite soldiers, from slow squad tactics in the first games to the open worlds of Wildlands and Breakpoint.",
-    start: 'Ghost Recon Wildlands, or Advanced Warfighter for the older style. The stories hardly connect.',
+    about: "Tom Clancy's games about a squad of U.S. Army Special Forces. Wildlands moved them to an open world.",
+    start: 'Ghost Recon Wildlands, or Advanced Warfighter for an older one.',
   },
   entries: [
     [2001, "Tom Clancy's Ghost Recon", 'main', { aka: ['Ghost Recon'] }],

@@ -3,8 +3,8 @@ export default {
   id: 'orcs-must-die', name: 'Orcs Must Die!', aliases: ['Orcs Must Die!', 'Orcs Must Die'],
   prefix: ['orcs must die'],
   guide: {
-    about: 'Lay traps, open the doors, and hold the fortress against wave after wave of orcs.',
-    start: 'The second is the best with one friend; Deathtrap is for up to four.',
+    about: 'Set traps, and hold the fortress against wave after wave of orcs.',
+    start: 'The second is for up to two players; Deathtrap is for up to four.',
   },
   look: ['#2f4a1f', '#f28a2e'],
   entries: [

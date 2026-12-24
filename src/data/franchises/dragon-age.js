@@ -2,7 +2,7 @@
 export default {
   id: 'dragon-age', name: 'Dragon Age', aliases: ['Dragon Age'], prefix: ['dragon age'],
   guide: {
-    about: "BioWare's fantasy role-playing games set in Thedas. Each has a new hero, and the same world and many of the same faces.",
+    about: "BioWare's fantasy role-playing games set in Thedas. Each has a new hero, and some familiar faces.",
     start: 'Dragon Age: Origins, or Inquisition for a newer one. The Veilguard follows on from Inquisition.',
   },
   look: ['#7c1f24', '#c9a45c'],

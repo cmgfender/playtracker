@@ -4,7 +4,7 @@ export default {
   prefix: ['baten kaitos'],
   guide: {
     about: 'Role-playing games on islands in the sky, with everything on cards, by Monolith Soft and tri-Crescendo.',
-    start: 'Origins is set first, but was made to be played second.',
+    start: 'Origins is set first, but came out second.',
   },
   look: ['#1f4a6a', '#f2b45a'],
   entries: [

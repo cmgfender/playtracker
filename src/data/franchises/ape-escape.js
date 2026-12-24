@@ -4,7 +4,7 @@ export default {
   prefix: ['ape escape'],
   guide: {
     about: "Catch escaped apes with a net on the right stick: the first game that could not be played without PlayStation's DualShock.",
-    start: 'The first three can be played in any order.',
+    start: 'Start with the first.',
   },
   look: ['#1f5a7a', '#ffd23f'],
   entries: [

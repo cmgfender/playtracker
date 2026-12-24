@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: 'Role-playing games by the rules of Dungeons & Dragons, set in the Forgotten Realms. BioWare made the first two, and Larian Studios made the third.',
-    start: "Baldur's Gate 3 is a new story set over a century later. The first two are one saga, best played in order.",
+    start: "Baldur's Gate 3 is the newest, by another studio. The first two are best played in order.",
   },
   look: ['#6b2a1c', '#c79a4b'],
   map: {

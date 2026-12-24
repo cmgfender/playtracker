@@ -6,8 +6,8 @@ export default {
     ['Mario Golf', 'Camelot', "Camelot's games, from Nintendo 64 and Game Boy Color to Switch"],
   ],
   guide: {
-    about: "Mario's golf series, most of it made by Camelot. The handheld games add a golf role-playing story.",
-    start: 'Any of them, though the Game Boy ones are the ones with a story.',
+    about: "Mario's golf series, made by Camelot since the Nintendo 64.",
+    start: 'Any of them.',
   },
   entries: [
     [1991, 'NES Open Tournament Golf', 'main', { aka: ['Mario Open Golf'] }],

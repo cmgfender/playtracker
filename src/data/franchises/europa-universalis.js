@@ -6,8 +6,8 @@ export default {
     ['Europa Universalis III', '3D maps', 'Three-dimensional world maps from III on, starting on the Clausewitz engine'],
   ],
   guide: {
-    about: "Paradox's strategy games about running a country, any country, through some four centuries of history.",
-    start: 'The newest one, or Europa Universalis IV with its many expansions. Each stands alone.',
+    about: "Paradox's strategy games about leading a country through centuries of history.",
+    start: 'Europa Universalis V, or IV before it.',
   },
   entries: [
     [2000, 'Europa Universalis'],

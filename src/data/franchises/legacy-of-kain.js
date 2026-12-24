@@ -3,8 +3,8 @@ export default {
   id: 'legacy-of-kain', name: 'Legacy of Kain', aliases: ['Legacy of Kain', 'Soul Reaver', 'Blood Omen'],
   prefix: ['legacy of kain', 'soul reaver', 'blood omen'],
   guide: {
-    about: 'Two vampires, Kain and Raziel, against fate and each other in the land of Nosgoth, over centuries and with time travel.',
-    start: 'Blood Omen tells how it began, but most people start with Soul Reaver, which is remastered with its sequel.',
+    about: 'Two vampires, Kain and Raziel, against fate in the land of Nosgoth, with time travel.',
+    start: 'Blood Omen came first. Soul Reaver and its sequel are remastered together.',
     lines: [
       ['Blood Omen', "Kain's own games", ['Blood Omen: Legacy of Kain', 'Blood Omen 2']],
       ['Soul Reaver', "Raziel's games", ['Legacy of Kain: Soul Reaver', 'Soul Reaver 2']],

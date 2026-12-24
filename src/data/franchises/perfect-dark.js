@@ -2,7 +2,7 @@
 export default {
   id: 'perfect-dark', name: 'Perfect Dark', aliases: ['Perfect Dark'], prefix: ['perfect dark'],
   guide: {
-    about: "Rare's shooters about agent Joanna Dark, made after its GoldenEye 007.",
+    about: "Rare's shooters about Joanna Dark of the Carrington Institute.",
     start: 'Perfect Dark. Perfect Dark Zero is set before it.',
   },
   entries: [

@@ -7,8 +7,8 @@ export default {
     ['Star Ocean: Integrity and Faithlessness', 'PS4 and after', 'Integrity and Faithlessness, The Divine Force, and newer remasters and remakes'],
   ],
   guide: {
-    about: "tri-Ace's role-playing games that mix spaceships with swords and magic, with fights in real time.",
-    start: 'The Second Story R. Most of them have their own cast.',
+    about: "tri-Ace's role-playing games that mix science fiction and fantasy, with fights in real time.",
+    start: 'The Second Story R, from 2023.',
   },
   entries: [
     [1996, 'Star Ocean'],

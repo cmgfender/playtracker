@@ -7,7 +7,7 @@ export default {
     ['Directive 8020', 'Season Two', 'The second season, opening with sci-fi horror aboard a colony ship'],
   ],
   guide: {
-    about: "Supermassive's horror films to play, alone or passing the pad around. Anyone can die, and the story goes on.",
+    about: "Supermassive's horror films to play. Your choices decide who lives and who dies.",
     start: 'Any of them: each is a story of its own.',
   },
   entries: [

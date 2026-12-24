@@ -3,8 +3,8 @@ export default {
   id: 'lost-planet', name: 'Lost Planet', aliases: ['Lost Planet'],
   prefix: ['lost planet'],
   guide: {
-    about: "Capcom's shooters on E.D.N. III, a frozen planet of huge insects, where heat is what keeps you alive.",
-    start: 'The third is set first, but the first two are the ones that define it.',
+    about: "Capcom's shooters about fighting the giant alien Akrid on the planet E.D.N. III.",
+    start: 'Start with the first; the third is set before it.',
   },
   look: ['#234257', '#ff9a3c'],
   entries: [

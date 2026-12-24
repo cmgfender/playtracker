@@ -3,7 +3,7 @@ export default {
   id: 'house-of-the-dead', name: 'The House of the Dead', aliases: ['The House of the Dead', 'House of the Dead'],
   prefix: ['the house of the dead', 'house of the dead'],
   guide: {
-    about: "Sega's light-gun shooters: the dead come at the screen, and you shoot first. Overkill tells it as a cheap 1970s film.",
+    about: "Sega's light-gun shooters: the dead come at the screen, and you shoot first.",
     start: "The first two have been remade for today's consoles.",
   },
   look: ['#3a3f1a', '#d23a2a'],

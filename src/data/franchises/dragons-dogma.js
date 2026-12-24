@@ -2,7 +2,7 @@
 export default {
   id: 'dragons-dogma', name: "Dragon's Dogma", aliases: ["Dragon's Dogma"], prefix: ["dragon's dogma"],
   guide: {
-    about: "Capcom's action role-playing games: climb the monsters, and travel with pawns, companions who learn from other players' worlds.",
+    about: "Capcom's action role-playing games. You travel with pawns, companions you can borrow from other players.",
     start: "Either one. Dragon's Dogma 2 is a new Arisen in a parallel world.",
   },
   look: ['#4a2f22', '#c9a15a'],

@@ -3,8 +3,8 @@ export default {
   id: 'mount-and-blade', name: 'Mount & Blade', aliases: ['Mount & Blade', 'Mount and Blade'],
   prefix: ['mount & blade', 'mount and blade'],
   guide: {
-    about: "TaleWorlds' medieval sandboxes: raise a warband, fight at its head on horseback, and end up with a kingdom if you can.",
-    start: 'Bannerlord is the newest and is set 200 years before the others.',
+    about: "TaleWorlds' medieval games: gather a party of soldiers, and end up with a kingdom of your own if you can.",
+    start: 'Bannerlord is the newest, and is set 173 years before Warband.',
   },
   look: ['#4a2f1c', '#cfa45a'],
   entries: [

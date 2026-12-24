@@ -7,7 +7,7 @@ export default {
     ['realMyst: Masterpiece Edition', 'Remakes', 'Cyan remakes Myst and Riven for modern systems and VR'],
   ],
   guide: {
-    about: "Cyan's quiet puzzle worlds: books that carry you to other ages, and nobody to tell you what to do.",
+    about: "Cyan's puzzle worlds: books carry you to other ages, and every age has to be worked out.",
     start: 'Myst, then Riven, its direct sequel. Both have been remade.',
   },
   look: ['#24505a', '#b89a5a'],

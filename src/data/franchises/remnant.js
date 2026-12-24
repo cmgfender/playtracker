@@ -4,7 +4,7 @@ export default {
   prefix: ['remnant: from the ashes', 'remnant ii', 'remnant 2'],
   guide: {
     about: "Gunfire's co-op shooters with the rhythm of a Souls game, whose worlds are put together anew for every player.",
-    start: 'Remnant II can be played first; the older ones tell where the Root came from.',
+    start: 'From the Ashes, then Remnant II. The Root is the enemy.',
   },
   look: ['#4a1a1a', '#d9a65a'],
   entries: [

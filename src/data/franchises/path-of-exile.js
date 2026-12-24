@@ -3,8 +3,8 @@ export default {
   id: 'path-of-exile', name: 'Path of Exile', aliases: ['Path of Exile'],
   prefix: ['path of exile'],
   guide: {
-    about: "Grinding Gear Games' dark action role-playing games, free to play, with a skill tree the size of a wall. Both go on side by side.",
-    start: 'They stand on their own; the second is the easier way in.',
+    about: "Grinding Gear Games' action role-playing games, free to play. The second has some 2,000 passive skills to choose from.",
+    start: 'Either one: they are separate games.',
   },
   look: ['#2a2018', '#b8863a'],
   entries: [

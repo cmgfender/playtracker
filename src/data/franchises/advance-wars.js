@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Intelligent Systems' turn-based war games for Nintendo: build units, take cities and use each commanding officer's own power. The wider series is called Wars, and began in Japan in 1988.",
-    start: 'Advance Wars, or its remake in 1+2: Re-Boot Camp. Days of Ruin starts a new, darker world.',
+    start: 'Advance Wars, or its remake in 1+2: Re-Boot Camp. Days of Ruin is darker in tone.',
   },
   entries: [
     [1988, 'Famicom Wars'],

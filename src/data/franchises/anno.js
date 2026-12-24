@@ -9,8 +9,8 @@ export default {
     ['Anno 1800', 'Back in history', 'The Industrial Revolution in 1800, then the Roman Empire in 117'],
   ],
   guide: {
-    about: 'City builders about islands and trade: settle, supply each class of citizen and link the islands by ship. Every title is a year whose digits add up to nine.',
-    start: 'Any of them: each year is its own setting, from ancient Rome to colonies on the Moon.',
+    about: 'City builders about islands and trade: settle small islands and trade between them. The digits of the year in a title add up to nine, as in 1602, 1701 and 2205.',
+    start: 'Any of them: each year is a setting of its own.',
   },
   look: ['#1d4f63', '#d9a441'],
   entries: [

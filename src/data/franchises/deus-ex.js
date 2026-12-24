@@ -6,7 +6,7 @@ export default {
     ['Deus Ex: Human Revolution', 'Eidos-Montréal', "Adam Jensen's story, set decades before the first game"],
   ],
   guide: {
-    about: 'Games about conspiracy and human augmentation where fighting, sneaking, hacking and talking are all ways through. Ion Storm made the first two, and Eidos-Montréal the later ones.',
+    about: 'Games about conspiracy and human augmentation where fighting, sneaking and hacking are all ways through. Ion Storm made the first two, and Eidos-Montréal the later ones.',
     start: 'Human Revolution and then Mankind Divided, which are set before the 2000 original, or the original itself.',
   },
   look: ['#8a6a1c', '#2c3a4a'],

@@ -3,8 +3,8 @@ export default {
   id: 'stronghold', name: 'Stronghold', aliases: ['Stronghold'],
   prefix: ['stronghold crusader', 'stronghold 2', 'stronghold 3', 'stronghold legends', 'stronghold: crusader', 'stronghold: warlords', 'stronghold: definitive', 'stronghold hd', 'stronghold kingdoms'],
   guide: {
-    about: "Firefly's castle games: feed your people and tax them, then hold the walls or break someone else's.",
-    start: 'The Definitive Editions of the first game and of Crusader are the ones to start with.',
+    about: "Firefly's castle games: build a castle, then hold its walls or break someone else's.",
+    start: 'The first, which has a Definitive Edition.',
   },
   look: ['#4a3a22', '#d6b56b'],
   entries: [

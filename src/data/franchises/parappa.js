@@ -4,7 +4,7 @@ export default {
   prefix: ['parappa the rapper', 'um jammer lammy'],
   guide: {
     about: 'A paper-thin dog raps his way through life, repeating after his teachers. One of the first rhythm games.',
-    start: 'The first one, remastered in 2017, is where to start.',
+    start: 'The first one, remastered in 2017.',
   },
   look: ['#8a4a12', '#f7d24a'],
   entries: [

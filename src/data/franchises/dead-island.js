@@ -6,8 +6,8 @@ export default {
     ['Dead Island 2', 'Los Angeles', 'Los Angeles, made by Dambuster Studios'],
   ],
   guide: {
-    about: 'First-person zombie games in holiday places: hit, craft and kick your way through, alone or with friends.',
-    start: 'Dead Island 2 stands well enough alone. Riptide follows straight on from the first.',
+    about: 'First-person zombie games that began on a holiday island: fight with whatever you can find and modify, alone or with friends.',
+    start: 'Dead Island, or go straight to Dead Island 2. Riptide is a standalone expansion of the first.',
   },
   entries: [
     [2011, 'Dead Island'],

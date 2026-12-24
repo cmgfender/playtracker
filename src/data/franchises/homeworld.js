@@ -4,7 +4,7 @@ export default {
   prefix: ['homeworld'],
   guide: {
     about: 'Strategy in open space, up and down as well as across: a people whose planet is gone search for the one they came from, fleet and all.',
-    start: 'The Remastered Collection holds the first two, and is the place to start.',
+    start: 'The Remastered Collection, which holds Homeworld and Homeworld 2.',
   },
   look: ['#1a2c4a', '#f0a24d'],
   entries: [

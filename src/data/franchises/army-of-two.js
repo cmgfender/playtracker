@@ -3,8 +3,8 @@ export default {
   id: 'army-of-two', name: 'Army of Two', aliases: ['Army of Two'],
   prefix: ['army of two'],
   guide: {
-    about: "EA's shooters made for two: one draws the fire while the other goes around.",
-    start: 'Bring a friend. The first two follow Salem and Rios; the third has two others.',
+    about: "EA's shooters made for two: play with a friend, or with a partner run by the computer.",
+    start: "Bring a friend, and start with the first. The third, The Devil's Cartel, has two new main characters.",
   },
   look: ['#33352e', '#c96a3a'],
   entries: [

@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Namco's weapon fighting games, begun as Soul Edge: a cursed sword and everyone who wants it.",
-    start: 'Soulcalibur VI, which tells the story again from the beginning.',
+    start: 'Soulcalibur VI, which starts the story over after Soul Edge.',
   },
   look: ['#5a2a6a', '#d0a840'],
   entries: [

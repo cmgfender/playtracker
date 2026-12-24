@@ -3,8 +3,8 @@ export default {
   id: 'torchlight', name: 'Torchlight', aliases: ['Torchlight'],
   prefix: ['torchlight'],
   guide: {
-    about: 'Bright, quick dungeon crawlers begun by people who made Diablo, with a pet that takes your loot to town.',
-    start: 'Torchlight II is the usual start.',
+    about: 'Dungeon crawlers begun by people who made Diablo, with a pet that can carry and sell your loot.',
+    start: 'Torchlight, or Torchlight II.',
   },
   look: ['#5a2f12', '#6fc3d9'],
   entries: [

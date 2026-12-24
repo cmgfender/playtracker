@@ -9,7 +9,7 @@ export default {
   ],
   guide: {
     about: "Nintendo's ape, from the 1981 arcade game to platform games. Rare's Donkey Kong Country made him a hero, and Retro Studios brought that series back.",
-    start: 'Donkey Kong Country, Tropical Freeze or Donkey Kong Bananza. No story carries over.',
+    start: 'Donkey Kong Country, Tropical Freeze or Donkey Kong Bananza.',
   },
   look: ['#8a4b1f', '#f0b92d'],
   map: {

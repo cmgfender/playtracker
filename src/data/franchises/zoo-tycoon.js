@@ -3,8 +3,8 @@ export default {
   id: 'zoo-tycoon', name: 'Zoo Tycoon', aliases: ['Zoo Tycoon'],
   prefix: ['zoo tycoon'],
   guide: {
-    about: 'Build a zoo and keep its animals, visitors and money well. On PC first, then on Xbox with animals you can feed by hand.',
-    start: 'No story to follow. The Ultimate Animal Collection is the newest.',
+    about: 'Build a zoo and keep its animals and visitors happy. On PC first, then on Xbox from 2013.',
+    start: 'The Ultimate Animal Collection is the newest.',
   },
   look: ['#2d5a34', '#f0c05a'],
   entries: [

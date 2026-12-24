@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Blizzard's real-time strategy in space, between three unlike peoples: the Terrans, the Zerg and the Protoss.",
-    start: 'StarCraft and Brood War, remastered together, then the three parts of StarCraft II.',
+    start: 'StarCraft, also remastered, then the three parts of StarCraft II.',
     lines: [
       ['StarCraft', 'The first war, and its expansion', ['StarCraft', 'StarCraft: Brood War']],
       ['StarCraft II', 'One part for each people: Terran, Zerg and Protoss', ['StarCraft II: Wings of Liberty', 'StarCraft II: Heart of the Swarm', 'StarCraft II: Legacy of the Void']],

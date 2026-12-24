@@ -7,8 +7,8 @@ export default {
     ["Layton's Mystery Journey: Katrielle and the Millionaires' Conspiracy", 'Katrielle', "Layton's daughter Katrielle solves cases in London"],
   ],
   guide: {
-    about: "Level-5's puzzle adventures with a gentleman professor and his apprentice Luke: every person in every town has a riddle.",
-    start: 'The Curious Village, or The Last Specter, where the story begins. Each mystery is solved within its game.',
+    about: "Level-5's puzzle adventures with a gentleman professor and his apprentice Luke.",
+    start: 'The Curious Village, the first, or The Last Specter, where the story begins.',
   },
   look: ['#5b3b1e', '#c98d3c'],
   map: {

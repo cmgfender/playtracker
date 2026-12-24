@@ -7,8 +7,8 @@ export default {
     ['Ratchet & Clank (2016)', 'PS4 and PS5', 'The first game reimagined, then Rift Apart'],
   ],
   guide: {
-    about: "Insomniac's games about a mechanic and a small robot, with weapons nobody else would think of.",
-    start: 'Ratchet & Clank (2016) or the first game. Rift Apart follows the Future games, but explains itself.',
+    about: "Insomniac's games about a mechanic and a small robot, with over-the-top weapons.",
+    start: 'Ratchet & Clank (2016), a remake of the first. Rift Apart comes after Into the Nexus.',
   },
   look: ['#c77a1c', '#3f6fb0'],
   map: {

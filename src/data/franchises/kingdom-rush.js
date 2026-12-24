@@ -3,7 +3,7 @@ export default {
   id: 'kingdom-rush', name: 'Kingdom Rush', aliases: ['Kingdom Rush'],
   prefix: ['kingdom rush'],
   guide: {
-    about: "Ironhide's tower defence, with heroes to lead and plenty of jokes hidden in the scenery.",
+    about: "Ironhide's tower defence, with a hero to lead and a medieval world full of nods to other wizards and knights.",
     start: 'Start with the first; Origins looks back at what came before it.',
   },
   look: ['#2c5a2a', '#f0b93d'],

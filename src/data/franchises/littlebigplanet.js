@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: 'Platform games with Sackboy, where players build and share levels of their own. Media Molecule made the first two.',
-    start: 'Any of them, or Sackboy: A Big Adventure, which is all ready-made levels.',
+    start: 'Any of them, or Sackboy: A Big Adventure, which moves him into 3D.',
   },
   look: ['#7a4a1c', '#3fa0b8'],
   entries: [
