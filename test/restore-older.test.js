@@ -119,3 +119,20 @@ test('Cleanup denial cannot hide a committed restore or leave an old iCloud work
   h.restart();
   assert.deepEqual((await h.call('/games')).items.map(g=>g.title),['Older']);
 });
+
+test('a file reviewed before a restore cannot write to a different one-game library', async t => {
+  const h = fixture(t, SCHEMA_VERSION);
+  await h.call('/games', { title: 'Current' });
+  const file = { games: [{ title: 'From file', minutes: 120 }] };
+  const review = await h.call('/import?dry_run=true', file);
+  const backup = await h.preview();
+  assert.deepEqual(backup.before, backup.after);
+  await h.restore(backup.token);
+  const before = readdirSync(h.dir).sort();
+  await h.call('/import?if_preview=' + review.preview_id, file, 412);
+  assert.deepEqual(readdirSync(h.dir).sort(), before, 'an expired review must not rotate a backup');
+  assert.deepEqual((await h.call('/games')).items.map(g => g.title), ['Older']);
+  const fresh = await h.call('/import?dry_run=true', file);
+  await h.call('/import?if_preview=' + fresh.preview_id, file);
+  assert.deepEqual((await h.call('/games')).items.map(g => g.title).sort(), ['From file', 'Older']);
+});

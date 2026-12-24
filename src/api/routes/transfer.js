@@ -1,5 +1,5 @@
 // Import, export, Yamtrack, backups and the brief.
-import { tx } from '../../db.js';
+import { tx, libraryLease } from '../../db.js';
 import { DatabaseSync } from 'node:sqlite';
 import { takeSecrets } from '../../services/secrets.js';
 import { restoreHandler } from '../../services/restore.js';
@@ -21,7 +21,7 @@ import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
 import { backupVersion, snapshotAsync, isBackupName, isPacked, unpackedName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
-import { HttpError } from '../../util.js';
+import { HttpError, prepared } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
 import { appCsv, appFiles, appHeader, appJson } from '../../services/launchers.js';
 import { BRAND } from '../../brand.js';
@@ -42,6 +42,12 @@ export function register(r, app, ctx) {
     COALESCE(SUM(CASE WHEN excluded=0 THEN playtime_min END),0) minutes,
     COALESCE(SUM(CASE WHEN excluded=1 THEN playtime_min END),0) excluded_minutes
     FROM entries`).get();
+  // Equal totals can hide a replacement game, a different console or a
+  // reassigned account. These temporary markers survive background
+  // enrichment and roll back with dry runs. External commits have their own
+  // SQLite version since another connection does not run our temp triggers.
+  const targetVersion = () => JSON.stringify(prepared(db, `SELECT titles, copies, import_keys,
+    (SELECT data_version FROM pragma_data_version) external FROM temp.play_state`).get());
   const importQuery = {
     dry_run: 'true previews changes and returns preview_id',
     if_preview: 'Send preview_id to confirm the same file against the same library. A stale preview returns 412.',
@@ -57,11 +63,15 @@ export function register(r, app, ctx) {
     const id = c.query.if_preview;
     const ticket = reviews.get(id);
     if (id !== undefined && (preview || !ticket || ticket.until <= Date.now() || ticket.digest !== fingerprint(c))) stale();
+    const sameLibrary = ticket?.sameLibrary ?? libraryLease(db);
+    let reviewedTargets;
     const run = (options, check) => tx(db, () => {
       const current = !ticket || (reviews.get(id) === ticket && ticket.until > Date.now());
       const same = !ticket || ticket.version === dataVersion(db);
-      if (!current) stale();
+      if (!current || !sameLibrary() || (ticket && ticket.targets !== targetVersion())) stale();
       if (check && same) return null;
+      // Capture the identity under the same lock as the preview itself.
+      if (preview) reviewedTargets = targetVersion();
       const before = totals();
       const out = apply();
       fulfilWishes(db);
@@ -79,7 +89,10 @@ export function register(r, app, ctx) {
     }
     const previewId = randomUUID();
     if (reviews.size >= 16) reviews.delete(reviews.keys().next().value);
-    reviews.set(previewId, { digest: fingerprint(c), until: Date.now() + 15 * 60_000, version: dataVersion(db), promised: promised(result) });
+    reviews.set(previewId, {
+      digest: fingerprint(c), until: Date.now() + 15 * 60_000, version: dataVersion(db),
+      promised: promised(result), sameLibrary, targets: reviewedTargets,
+    });
     return { ...result, dry_run:true, preview_id:previewId };
   }
 

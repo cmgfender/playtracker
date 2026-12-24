@@ -668,12 +668,16 @@ function trackPlay(db) {
   const sat = `${early('OLD')} OR ${early('NEW')}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
+  // Import previews also depend on which copy and account a title will
+  // join. Changes to covers, achievement counts or poll times do not count.
+  const targets = ['id', 'account_id', 'ext_id', 'title', 'first_seen_at', 'playtime_min'];
+  const owners = ['id', 'platform', 'name', 'created_at'];
   const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
-  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', ...others];
+  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', 'import_keys', ...others];
   // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
   // import and a restore write rows by the thousand.
-  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'] };
+  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'], accounts: ['import_keys'] };
   for (const k of others) (rows[LIBRARY_READS[k].table] ||= []).push(k);
   db.exec(`CREATE TEMP TABLE play_state(since TEXT NOT NULL, ${tokens.map((k) => `${k} TEXT NOT NULL`).join(', ')});
     INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
@@ -682,6 +686,10 @@ function trackPlay(db) {
     CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};
+    CREATE TEMP TRIGGER import_entry_changed AFTER UPDATE OF ${targets.join(', ')} ON main.entries ${differs(targets)} ${renew(['import_keys'])};
+    CREATE TEMP TRIGGER import_console_changed AFTER UPDATE OF meta ON main.entries
+      WHEN OLD.account_id IS NULL AND OLD.meta IS NOT NEW.meta ${renew(['import_keys'])};
+    CREATE TEMP TRIGGER import_owner_changed AFTER UPDATE OF ${owners.join(', ')} ON main.accounts ${differs(owners)} ${renew(['import_keys'])};
     ${Object.entries(rows).map(([table, all]) => `CREATE TEMP TRIGGER play_state_${table}_new AFTER INSERT ON main.${table} ${renew(all)};
     CREATE TEMP TRIGGER play_state_${table}_gone AFTER DELETE ON main.${table} ${renew(all)};`).join('\n')}
     ${others.map((k) => {
