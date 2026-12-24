@@ -150,6 +150,34 @@ describe('alerts', () => {
     assert.equal(w.sent[0].to, 'https://hooks.example.test/x');
   });
 
+  test('two people on one platform: each finish is told, and says whose; another platform’s is not told again', async () => {
+    const w = world();
+    const g = w.game('Hades', [NOW - DAY], { platform: 'psn', total: 2 });
+    const account = (platform, name) => Number(w.db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES (?, ?, 0, '{}', '{}')").run(platform, name).lastInsertRowid);
+    const copy = (platform, id) => {
+      const entry = Number(w.db.prepare("INSERT INTO entries(game_id, account_id, platform, ext_id, title, playtime_min, first_seen_at, last_synced_at) VALUES (?, ?, ?, ?, 'Hades', 0, 0, 0)").run(g.id, id, platform, `c${id}`).lastInsertRowid);
+      for (const a of ['a0', 'a1']) w.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, first_seen_at, updated_at) VALUES (?, ?, ?, 0, 0, 0)").run(entry, a, a);
+      return { entry };
+    };
+    w.db.prepare('UPDATE entries SET account_id = ? WHERE id = ?').run(account('psn', 'Ann'), g.entry);
+    await w.alerts.tick(NOW);
+    w.finish(g, NOW + MIN);
+    await w.alerts.tick(NOW + 2 * MIN);
+    assert.deepEqual(done(w), ['100% in Hades: all 2 achievements'], 'one account needs no name');
+    // a second account connected later: hers is not told again under its new wording
+    const ben = copy('psn', account('psn', 'Ben'));
+    const other = copy('steam', account('steam', 'Mine'));
+    await w.alerts.tick(NOW + 3 * MIN);
+    assert.equal(done(w).length, 1);
+    w.finish(ben, NOW + 4 * MIN);
+    await w.alerts.tick(NOW + 5 * MIN);
+    assert.deepEqual(done(w).slice(1), ['100% in Hades (Ben): all 2 achievements']);
+    w.finish(other, NOW + 6 * MIN);
+    await w.alerts.tick(NOW + 7 * MIN);
+    await w.alerts.tick(NOW + 8 * MIN);
+    assert.equal(done(w).length, 2);
+  });
+
   test('merging the finished game into another record does not tell it again', async () => {
     const w = world();
     const keep = w.game('Hades (Steam)', [], { total: 0 });
