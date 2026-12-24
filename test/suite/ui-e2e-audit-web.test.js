@@ -286,6 +286,30 @@ describe('release audit, web: the demo library', UI, () => {
     });
   }
 
+  for (const [gate, answer] of [
+    ['Authelia', { status: 401, contentType: 'text/html', body: '<a href="http://sign-in.example/">401 Unauthorized</a>' }],
+    ['Cloudflare Access', { status: 302, headers: { Location: 'http://127.0.0.1:9/login' } }],
+  ]) {
+    test(`${gate} in front of the server, its sign-in run out: "Sign in again" and a full page load, never the app's own password form`, async () => {
+      const h = await visit(S, '/library', { viewport: DESKTOP });
+      const { page } = h;
+      try {
+        await page.route('**/api/v1/**', (r) => r.fulfill(answer));
+        await page.locator('#view a[href^="/game/"]').first().click();
+        await page.locator('#view .empty h2', { hasText: 'Sign in again' }).waitFor({ timeout: 10000 });
+        assert.equal(await page.locator('input[type=password]').count(), 0);
+        const at = page.url();
+        await page.unroute('**/api/v1/**');
+        await page.evaluate(() => { window.before = true; });
+        await page.locator('#view .empty button', { hasText: 'Sign in' }).click();
+        await page.waitForFunction(() => !window.before);
+        await page.locator('#view h1').first().waitFor();
+        assert.equal(page.url(), at, 'the page that was asked for');
+        assert.deepEqual(h.rec.pageErrors, []);
+      } finally { await h.close(); }
+    });
+  }
+
   test('WEB-20: clearing Started in the session editor is said, not silently ignored; the session keeps its times', async () => {
     const h = await visit(S, '/sessions', { viewport: DESKTOP });
     const { page } = h;
