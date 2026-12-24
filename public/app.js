@@ -87,8 +87,10 @@ export function dateText(t, opts) {
 export function fmtDate(t, opts = { month: 'short', day: 'numeric' }) {
   if (!t) return '—';
   const d = new Date(t);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return dateText(d, sameYear ? opts : { ...opts, year: 'numeric' });
+  const now = new Date();
+  // the last weeks need no year either: in January, "Dec 28" is the one just gone
+  const near = d.getFullYear() === now.getFullYear() || (d < now && now - d < 60 * 864e5);
+  return dateText(d, near ? opts : { ...opts, year: 'numeric' });
 }
 
 export function fmtTime(t) {
