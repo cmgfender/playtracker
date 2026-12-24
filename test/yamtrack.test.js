@@ -4,7 +4,8 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
-import { yamtrackMinutes, yamtrackDuration, yamtrackGames, isYamtrackCsv, manualId, YAMTRACK_COLS, baseUrl } from '../src/services/yamtrack.js';
+import { openDb } from '../src/db.js';
+import { yamtrackMinutes, yamtrackDuration, yamtrackGames, isYamtrackCsv, manualId, YAMTRACK_COLS, baseUrl, importYamtrack, yamtrackRows, yamtrackCsv } from '../src/services/yamtrack.js';
 import { parseCsv } from '../src/services/importer.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -57,6 +58,38 @@ describe('reading Yamtrack', () => {
     assert.notEqual(manualId(7, 'a'), manualId(7, 'b'));
     assert.equal(baseUrl('yamtrack.local:8000/'), 'http://yamtrack.local:8000');
     assert.equal(baseUrl('https://x.example/yamtrack/'), 'https://x.example/yamtrack');
+  });
+
+  test('its rows are whole games: your own export read back adds no hours and leaves the wishlist alone', () => {
+    const db = openDb(':memory:');
+    const read = (csv) => importYamtrack(db, csv, { settings: {} });
+    const game = (title, status) => Number(db.prepare('INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, ?, 1, 1)').run(title, title.toLowerCase(), status).lastInsertRowid);
+    const copy = (id, platform, extId, title, minutes, account = null) => db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, baseline_min)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?)`).run(account, id, platform, extId, title, minutes, minutes);
+    const steam = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state, enabled) VALUES ('steam', 'Me', 1, '{}', '{}', 0)").run().lastInsertRowid);
+    const both = game('Tunic', 'playing');
+    copy(both, 'steam', '553420', 'Tunic', 88, steam);
+    copy(both, 'import', 'import:tunic', 'Tunic', 300);
+    const consoles = game('Hollow Knight', 'playing');
+    copy(consoles, 'steam', '367520', 'Hollow Knight', 60, steam);
+    copy(consoles, 'switch', 'import:hollow knight', 'Hollow Knight', 500);
+    const wish = game('Silksong', 'wishlist');
+    copy(wish, 'wishlist', 'w1', 'Silksong', 0);
+    const shape = (id) => ({ ...db.prepare('SELECT g.status, SUM(e.playtime_min) minutes, COUNT(*) copies FROM games g JOIN entries e ON e.game_id = g.id WHERE g.id = ?').get(id) });
+    for (let i = 0; i < 3; i++) {
+      read(yamtrackCsv(yamtrackRows(db)));
+      assert.deepEqual(shape(both), { status: 'playing', minutes: 388, copies: 2 });
+      assert.deepEqual(shape(consoles), { status: 'playing', minutes: 560, copies: 2 });
+      assert.deepEqual(shape(wish), { status: 'wishlist', minutes: 0, copies: 1 });
+    }
+    // played on in Yamtrack: only the hours beyond all the copies are new
+    const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
+"1","igdb","game","Tunic","","","","","10h 00min","Completed","","","","",""`;
+    for (let i = 0; i < 2; i++) {
+      read(csv);
+      assert.equal(shape(both).minutes, 600);
+    }
+    db.close();
   });
 });
 

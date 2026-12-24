@@ -274,6 +274,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     playthroughs: db.prepare(`SELECT e.id, e.game_id, e.hist, e.meta, e.playtime_min, e.first_seen_at, g.notes, g.status FROM entries e JOIN games g ON g.id = e.game_id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? ORDER BY e.id`),
+    gamesNamed: db.prepare('SELECT id, status FROM games WHERE norm_title = ?'),
+    countedCopies: db.prepare(`SELECT id, account_id, platform, ext_id, playtime_min FROM entries
+      WHERE game_id = ? AND excluded = 0 AND ext_id NOT LIKE 'assumed:%' AND platform <> 'wishlist' ORDER BY playtime_min DESC, id`),
     consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
     manualCopies: db.prepare(`SELECT e.*,g.notes,g.status FROM games g JOIN entries e ON g.id=e.game_id
       WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
@@ -835,9 +838,28 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         continue;
       }
 
+      // 0) a tracker's row is the whole game (whole_game): its hours are every copy's together, so
+      //    copies that already hold them gain none. Such a tracker has one word for a game you own
+      //    and one you wish for: with no hours, a game on your wishlist stays there.
       // 1) one of your synced accounts already tracks this game: the platform's total stands; the
       //    file only adds evidence (dates, details) and exact past sessions in place of estimates
       const separate = flag(row.separate_play);
+      if (row.whole_game === true && !separate) {
+        const here = st.gamesNamed.all(norm);
+        const copies = here.length === 1 ? st.countedCopies.all(here[0].id) : [];
+        const sum = copies.reduce((n, e) => n + e.playtime_min, 0);
+        const wish = here.length === 1 && here[0].status === 'wishlist' && !reported && str(row.status).toLowerCase() === 'backlog';
+        if (wish || (copies.length > 1 && reported <= sum)) {
+          const details = fillGame(here[0].id, wish ? { ...row, status: '' } : row);
+          const filled = !wish && fillEvidence(copies[0].id, { ...evidenceOf(row), last_played_at: undefined });
+          if (filled) toInfer.add(copies[0].id);
+          if (details || filled) res.entries_updated++; else res.unchanged++;
+          continue;
+        }
+        // (more hours than all its copies together: only what is beyond them is new)
+        const file = copies.length > 1 && copies.find((e) => e.account_id == null && e.platform === platform && e.ext_id === `import:${norm}`);
+        if (file) reported = file.playtime_min + reported - sum;
+      }
       // A Vestigo transfer carries the displayed total. Keep the source
       // reading too, so replaying a correction cannot apply it twice.
       const fromVestigo = ownExport || (Object.hasOwn(row, 'vestigo_group') && Object.hasOwn(row, 'tracked_from'));
