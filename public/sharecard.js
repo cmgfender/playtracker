@@ -13,8 +13,17 @@ const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", R
 function fit(ctx, text, max) {
   let t = String(text ?? '');
   if (ctx.measureText(t).width <= max) return t;
-  while (t.length > 1 && ctx.measureText(`${t}…`).width > max) t = t.slice(0, -1);
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > max) t = t.replace(/.$/su, ''); // (an emoji goes whole)
   return `${t.trimEnd()}…`;
+}
+
+/** The same, but smaller letters first, down to `least` pixels: "1,234h 56m" keeps its minutes. Sets the font. */
+function shrink(ctx, text, max, weight, size, least) {
+  const font = (px) => { ctx.font = `${weight} ${px}px ${FONT}`; };
+  font(size);
+  const wide = ctx.measureText(String(text ?? '')).width;
+  if (wide > max) font(Math.max(least, Math.floor((size * max) / wide)));
+  return fit(ctx, text, max);
 }
 
 /** Draw the card; resolves to a PNG Blob. `accent`: the theme's accent colour. */
@@ -40,9 +49,8 @@ export function drawShareCard(card, { accent = BRAND.accent } = {}) {
   ctx.fillText(fit(ctx, String(card.kicker || '').toUpperCase(), R - X), X, y);
   y += 190;
   ctx.fillStyle = '#ffffff';
-  ctx.font = `800 200px ${FONT}`;
-  ctx.fillText(fit(ctx, card.big, R - X), X, y);
-  y += 70;
+  ctx.fillText(shrink(ctx, card.big, R - X, 800, 200, 100), X, y);
+  y += 84; // (below the comma of a figure at its largest)
   ctx.font = `500 48px ${FONT}`;
   ctx.fillStyle = 'rgba(255,255,255,0.86)';
   ctx.fillText(fit(ctx, card.bigLabel || '', R - X), X, y);
@@ -55,9 +63,8 @@ export function drawShareCard(card, { accent = BRAND.accent } = {}) {
   }
   if (card.title) {
     y += 96;
-    ctx.font = `700 56px ${FONT}`;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(fit(ctx, card.title, R - X), X, y);
+    ctx.fillText(shrink(ctx, card.title, R - X, 700, 56, 36), X, y);
   }
   y += 70;
   // the figures: a label on the left, its value on the right, a hairline between rows
