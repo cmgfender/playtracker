@@ -159,7 +159,8 @@ export function registerCaptures(router,app) {
     return pending;
   }
   function allowed(c) {
-    if (!['cookie','open'].includes(c.auth?.via) || c.req.headers['sec-fetch-site']==='cross-site') {
+    // (Home Assistant shows them in its media browser, with a key of its own)
+    if ((!['cookie','open'].includes(c.auth?.via) && c.auth?.scope!=='home') || c.req.headers['sec-fetch-site']==='cross-site') {
       throw new HttpError(403,'Open Captures from your Vestigo library.');
     }
   }
@@ -280,6 +281,21 @@ export function registerCaptures(router,app) {
     try { items=(await shelved()).get(id) || []; } catch { return {configured:true,total:0,items:[]}; }
     return {configured:true,total:items.length,items:items.slice(0,12)};
   },{summary:'The newest captures matched to one game'});
+  router.get('/api/v1/homeassistant/captures',async c=>{
+    allowed(c);
+    if (!configured || !root || !path.isAbsolute(configured)) return {configured:false,games:[],items:[]};
+    const games=await shelved().catch(()=>{ throw unavailable(); });
+    if (c.query.game_id==null) {
+      const title=app.db.prepare('SELECT title FROM games WHERE id=? AND hidden=0');
+      return {configured:true,items:[],games:[...games].flatMap(([id,items])=>{
+        const g=title.get(id);
+        return g ? [{game_id:id,title:g.title,count:items.length,latest:items[0].time,picture:items.find(i=>!i.video)?.id ?? null}] : [];
+      }).sort((a,b)=>b.latest-a.latest)};
+    }
+    const id=Number(c.query.game_id);
+    if (!app.db.prepare('SELECT 1 FROM games WHERE id=? AND hidden=0').get(Number.isSafeInteger(id) ? id : 0)) throw new HttpError(404,'Game not found');
+    return {configured:true,games:[],items:(games.get(id) || []).slice(0,500).map(i=>({...i,type:index?.files.get(i.id)?.type ?? (i.video ? 'video/mp4' : 'image/png')}))};
+  },{summary:'Captures by game, for Home Assistant’s media browser',query:{game_id:'one game’s captures, the newest 500'},returns:'{ configured, games: [{ game_id, title, count, latest, picture }], items: [{ id, name, video, time, type }] }'});
   router.get('/api/v1/captures/media/:id',async c=>{
     allowed(c);
     const folder=await current(), file=folder.files.get(c.params.id);

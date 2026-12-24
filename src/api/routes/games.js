@@ -412,6 +412,7 @@ export function register(r, app, ctx) {
       // An unrelated successful save must not bless an unseen session change.
       const current = b.delete_version && b.delete_version === deleteVersion(id);
       const stamped = run();
+      if ('status' in b && b.status !== cur.status) app.reporting?.presence(); // (a finished game is news)
       return { ...getGame(id), stamped, ...(current ? { delete_version: deleteVersion(id) } : {}) };
     }
     const was = gameTitle(id);

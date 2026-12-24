@@ -96,6 +96,14 @@ export class Auth {
     return { id: Number(r.lastInsertRowid), token, scope };
   }
 
+  // Home Assistant's key (api/routes/homeassistant.js) opens that part of the API and nothing else. Kept
+  // under a word of its own like the links below: a version that doesn't know it must not take it for a full one.
+  createHomeToken(name) {
+    const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'Home Assistant').slice(0, 80), `home:${sha(token)}`, token.slice(0, 7), Date.now(), 'home');
+    return { id: Number(r.lastInsertRowid), token, scope: 'home' };
+  }
+
   // A calendar link's secret is no API token: its hash is kept with a word in front, which no hash
   // identify() looks up can equal, so it opens the calendar and nothing else, in this version or an older one.
   // Each link shows one thing (CALENDARS), so upcoming releases can be shared without your play times.
@@ -133,11 +141,12 @@ export class Auth {
     const header = req.headers.authorization || '';
     const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1] || req.headers['x-api-key'] || url.searchParams.get('api_key');
     if (bearer) {
-      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(sha(String(bearer).trim()));
+      const hash = sha(String(bearer).trim());
+      const row = this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash IN (?, ?)').get(hash, `home:${hash}`);
       if (row) {
         // (a dashboard widget polling with a token must not void the cached stats on every call)
         unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
-        return { ok: true, via: 'token', scope: row.scope || 'full' };
+        return { ok: true, via: 'token', scope: row.scope || 'full', token_id: row.id };
       }
       if (this.enabled()) return { ok: false, via: 'token' };
     }

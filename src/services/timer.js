@@ -64,6 +64,12 @@ export function timerState(db, now = Date.now()) {
   };
 }
 
+/** When it would have started had there been no pauses: the same moment for as long as it runs. Null while paused. */
+export function timerSince(db) {
+  const t = read(db);
+  return t && t.paused_at == null ? t.started_at + (t.paused_ms || 0) : null;
+}
+
 /** Start on a game. startedAt: when you really sat down, up to 12 hours ago. */
 export function startTimer(db, game, { startedAt = null, now = Date.now() } = {}) {
   const at = startedAt ?? now;

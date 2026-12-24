@@ -10,11 +10,13 @@ const ID = 'id: the timer you mean (from GET /timer): refused with 409 when it w
 
 export function register(r, app, ctx) {
   const { db, dry, fix, gameTitle, FIX_Q, FIX_RET } = ctx;
+  // (Home Assistant and the like show the timer as it runs)
+  const told = (out) => { app.reporting?.presence(); return out; };
   const idOf = (c) => c.body?.id ?? c.query.id ?? null;
 
   r.get('/api/v1/timer', () => timerState(db), { summary: 'The play timer that is running, if any', returns: STATE });
 
-  r.post('/api/v1/timer/start', (c) => tx(db, () => {
+  r.post('/api/v1/timer/start', (c) => told(tx(db, () => {
     const gameId = recordId(c.body?.game_id);
     const game = gameId && db.prepare('SELECT id, title, created_at FROM games WHERE id = ?').get(gameId);
     if (!game) throw new HttpError(400, 'Valid game_id is required');
@@ -31,12 +33,12 @@ export function register(r, app, ctx) {
     // (a game that is not out yet is refused now, not when hours are waiting to be saved)
     prepareSession(ctx, { game_id: gameId, minutes: 1, started_at: out.started_at - 60_000, ended_at: out.started_at }, now);
     return out;
-  }), {
+  })), {
     summary: 'Start the play timer on a game. 409 timer_running when one is running, 409 already_counted when a linked account already counts the game’s hours (send anyway: true to time it all the same)',
     body: '{ game_id, expected_game?: { title, created_at? }, started_at? (up to 12 hours ago), anyway? }', returns: STATE,
   });
-  r.post('/api/v1/timer/pause', (c) => tx(db, () => pauseTimer(db, idOf(c))), { summary: 'Pause the play timer', body: `{ id? } ${ID}`, returns: STATE });
-  r.post('/api/v1/timer/resume', (c) => tx(db, () => resumeTimer(db, idOf(c))), { summary: 'Carry on after a pause', body: `{ id? } ${ID}`, returns: STATE });
+  r.post('/api/v1/timer/pause', (c) => told(tx(db, () => pauseTimer(db, idOf(c)))), { summary: 'Pause the play timer', body: `{ id? } ${ID}`, returns: STATE });
+  r.post('/api/v1/timer/resume', (c) => told(tx(db, () => resumeTimer(db, idOf(c)))), { summary: 'Carry on after a pause', body: `{ id? } ${ID}`, returns: STATE });
 
   r.post('/api/v1/timer/stop', (c) => {
     const b = c.body || {};
@@ -44,7 +46,7 @@ export function register(r, app, ctx) {
     const minutes = b.minutes == null ? null : toInt(b.minutes) ?? NaN;
     const play = timedPlay(db, { id: idOf(c), minutes, now });
     if (play.minutes == null) {
-      if (!dry(c)) finishTimer(db);
+      if (!dry(c)) { finishTimer(db); told(); }
       return { saved: false, reason: 'short', session: null };
     }
     // the timer's game, or the one you name when that was deleted
@@ -58,6 +60,7 @@ export function register(r, app, ctx) {
     return fix(c, { kind: 'log_session', label: `Logged ${fmtMinutes(row.minutes)} of ${gameTitle(gameId)}`, scope: { games: [gameId] } }, () => {
       const sessionId = row.save();
       finishTimer(db);
+      told();
       return sessionId;
     }, (sessionId, change) => ({ saved: true, session: { id: sessionId, game_id: gameId, title: gameTitle(gameId), minutes: row.minutes, started_at: row.started, ended_at: row.ended }, change }));
   }, {
@@ -65,5 +68,5 @@ export function register(r, app, ctx) {
     body: `{ id?, minutes? (how long you really played), game_id? (another game than the timer’s), expected_game?, note?, status? } ${ID}`, query: FIX_Q,
     returns: `{ saved, reason? ("short"), session: { id, game_id, title, minutes, started_at, ended_at } | null }.${FIX_RET}`,
   });
-  r.delete('/api/v1/timer', (c) => tx(db, () => discardTimer(db, idOf(c))), { summary: 'Throw the timer away: nothing is saved', query: { id: ID }, returns: '{ ok }' });
+  r.delete('/api/v1/timer', (c) => told(tx(db, () => discardTimer(db, idOf(c)))), { summary: 'Throw the timer away: nothing is saved', query: { id: ID }, returns: '{ ok }' });
 }
