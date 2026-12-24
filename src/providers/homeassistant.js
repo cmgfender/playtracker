@@ -139,11 +139,12 @@ export const homeassistant = {
       const states = [];
       for (let a = from; a < upto; a += STEP) {
         const r = await ask(`/history/period/${new Date(a).toISOString()}?${new URLSearchParams({ filter_entity_id: s.entity, end_time: new Date(Math.min(a + STEP, upto)).toISOString(), significant_changes_only: '0' })}&minimal_response&no_attributes`);
-        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x))) throw unknown();
+        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string'))) throw unknown();
         // (each part begins with the state at its start, which the part before it has too)
         states.push(...r.flat());
       }
-      read[s.entity] = upto;
+      // (it always says how a sensor stood at the start: no answer at all is one to ask again)
+      read[s.entity] = states.length || !account.state?.read?.[s.entity] ? upto : from;
       for (const p of spellsOf(states, s, upto)) {
         if (p.end - p.start <= STUCK) spells.push({ ...p, entity: s.entity });
         // (still stuck: read from its start next time too, or the rest of it would look like a new, shorter one)
