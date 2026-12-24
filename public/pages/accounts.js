@@ -103,6 +103,7 @@ const FOR = {
   rescuetime: 'PC games, by the program that runs',
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
+  zaparoo: 'Retro games on a MiSTer or handheld',
 };
 export function pickGroups(list) {
   const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b><div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;

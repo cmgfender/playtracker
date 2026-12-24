@@ -299,6 +299,18 @@ Vestigo is not affiliated with Online-Go.com.
 - A game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account.
 - RescueTime does not publish a rate limit.
 
+## Zaparoo (your own device)
+
+**Calls per sync:** `POST /api/v0.1`, method `media.history`, 100 sessions a page: one page as a rule, all of them the first time.
+
+- **Exact sessions:** every launch comes with its start, its end and the time played. One still running waits until it has ended.
+- **Letting Vestigo in:** Zaparoo answers other computers only when their address is in `allowed_ips` under `[service]` in its `config.toml`. Devices other than MiSTer, MiSTeX, Batocera, LibreELEC and ReplayOS also ask for a key from `api_keys` in `auth.toml`. The connection is not encrypted, so use it on your home network only.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- Play whose times Zaparoo only estimated is left out.
+- A device with no clock of its own can keep a wrong date until it is online.
+
 ## GameScrobbler
 
 **Calls per sync:** `GET /v1/me`, `GET /v1/me/sessions` (the last two weeks, the first time all of them), and about once a day `GET /v1/me/library`, 100 a page.
