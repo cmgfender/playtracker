@@ -275,8 +275,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.ext_id LIKE 'playthrough:%'
         AND e.platform = ? ORDER BY e.id`),
     gamesNamed: db.prepare('SELECT g.id, g.status, m.igdb_id FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.norm_title = ?'),
-    countedCopies: db.prepare(`SELECT id, game_id, account_id, platform, ext_id, playtime_min FROM entries
-      WHERE game_id = ? AND excluded = 0 AND ext_id NOT LIKE 'assumed:%' AND platform <> 'wishlist' ORDER BY playtime_min DESC, id`),
+    copiesOf: db.prepare(`SELECT id, game_id, account_id, platform, ext_id, playtime_min, excluded FROM entries
+      WHERE game_id = ? AND ext_id NOT LIKE 'assumed:%' AND platform <> 'wishlist' ORDER BY id`),
     consoles: db.prepare('SELECT title, platform, meta FROM entries WHERE game_id=? AND excluded=0'),
     manualCopies: db.prepare(`SELECT e.*,g.notes,g.status FROM games g JOIN entries e ON g.id=e.game_id
       WHERE g.norm_title=? AND e.account_id IS NULL AND e.platform='manual' ORDER BY e.id`),
@@ -847,16 +847,24 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       const wholeId = Number.isSafeInteger(row.whole_game) ? row.whole_game : 0;
       if (wholeId || (row.whole_game === true && !separate)) {
         const file = `import:${acc ? `${acc}:` : ''}${norm}`; // the copy this row fills
-        const named = st.gamesNamed.all(norm);
-        // (of several games with one title: the ones the file means, or the one an earlier file is in)
-        const matched = wholeId ? named.filter((g) => g.igdb_id === wholeId) : [];
-        const earlier = named.length > 1 && !separate && st.findEntry.get(platform, file)?.game_id;
-        const known = matched.length ? matched : named.filter((g) => g.id === earlier);
-        const here = known.length || separate ? known : named;
-        const copies = known.length || here.length === 1 ? here.flatMap((g) => st.countedCopies.all(g.id)).sort((a, b) => b.playtime_min - a.playtime_min) : [];
-        const sum = copies.reduce((n, e) => n + e.playtime_min, 0);
+        const minutesIn = (list) => list.reduce((n, e) => n + (e.excluded ? 0 : e.playtime_min), 0);
+        const named = st.gamesNamed.all(norm).map((g) => ({ ...g, copies: st.copiesOf.all(g.id) }));
+        // of several games with one title: the ones with its IGDB id. Else the one whose hours it fits
+        // best, or the one an earlier file is in
+        let here = wholeId ? named.filter((g) => g.igdb_id === wholeId) : [];
+        if (!here.length && !separate) {
+          const open = named.filter((g) => !g.igdb_id);
+          here = open.length && !wholeId ? open : named;
+          if (here.length > 1) {
+            const fits = here.filter((g) => minutesIn(g.copies) >= reported).sort((a, b) => minutesIn(a.copies) - minutesIn(b.copies));
+            const earlier = st.findEntry.get(platform, file)?.game_id;
+            here = fits.length ? fits.slice(0, 1) : here.filter((g) => g.id === earlier);
+          }
+        }
+        const copies = here.flatMap((g) => g.copies).sort((a, b) => a.excluded - b.excluded || b.playtime_min - a.playtime_min);
+        const sum = minutesIn(copies);
         const wish = here.length === 1 && here[0].status === 'wishlist' && !reported && str(row.status).toLowerCase() === 'backlog';
-        if (wish || (copies.length > (separate ? 0 : 1) && reported <= sum)) {
+        if (wish || (copies.length > (separate || named.length > 1 ? 0 : 1) && reported <= sum)) {
           const details = fillGame(wish ? here[0].id : copies[0].game_id, wish ? { ...row, status: '' } : row);
           const filled = !wish && fillEvidence(copies[0].id, { ...evidenceOf(row), last_played_at: undefined });
           if (filled) toInfer.add(copies[0].id);
@@ -864,7 +872,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           continue;
         }
         // (more hours than all its copies together: only what is beyond them is new)
-        const own = copies.length > 1 && copies.find((e) => e.account_id == null && e.platform === platform && e.ext_id === file);
+        const own = copies.length > 1 && copies.find((e) => !e.excluded && e.account_id == null && e.platform === platform && e.ext_id === file);
         if (own) reported = own.playtime_min + reported - sum;
       }
       // A Vestigo transfer carries the displayed total. Keep the source
