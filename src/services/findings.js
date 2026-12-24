@@ -6,7 +6,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // text, { g: game id, t: title }, { d: day, p: day|month|year }, { b: a figure }, { l: href, t: text }.
 // The most telling come first; one that the range cannot support is left out, never guessed.
 
-import { dayKey, resolveRange, parseDay, keptLibraryMemo, playRows, playRange, countedSittingMemo, sittingParts } from './stats.js';
+import { dayKey, resolveRange, parseDay, startOfDay, nextDay, addDays, keptLibraryMemo, playRows, playRange, countedSittingMemo, sittingParts } from './stats.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { weekdayMinutes } from './insights.js';
@@ -168,7 +168,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     }
 
     // rare company
-    const t0 = parseDay(fromDay); const t1 = parseDay(toDay) + DAY;
+    const t0 = startOfDay(parseDay(fromDay)); const t1 = nextDay(parseDay(toDay)); // (its first midnight to its last)
     const rare = db.prepare(`SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND a.unlocked = 1 AND a.rarity IS NOT NULL AND a.rarity < 5 AND a.unlocked_at >= ? AND a.unlocked_at < ?${platform ? ' AND e.platform = ?' : ''}`)
       .get(t0, t1, ...(platform ? [platform] : [])).n;
     if (rare >= 1) {
@@ -205,7 +205,6 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     }
 
     // ---- what changed: this range against the one before it, the same length (sittings with real play only)
-    const t0r = parseDay(fromDay); const t1r = parseDay(toDay) + DAY;
     const sittings = (a, b) => countedSittingMemo(db, `finding-sittings:${a}:${b}:${platform}`, () => {
       const parts = sittingParts(db, `finding-sittings:${a}:${b}:${platform}`, (from, to) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(s.minutes), 0) m FROM sessions s JOIN entries e ON e.id = s.entry_id
         WHERE s.kind = 'play' AND s.source != 'import' AND s.minutes > 0 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).get(Math.max(a, from ?? a), Math.min(b, to ?? b), ...(platform ? [platform] : [])));
@@ -213,8 +212,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       return { n, avg: n ? parts.reduce((t, p) => t + p.m, 0) / n : null };
     });
     if (!whole && spanDays >= 28) {
-      const len = t1r - t0r;
-      const nowS = sittings(t0r, t1r); const before = sittings(t0r - len, t0r);
+      const nowS = sittings(t0, t1); const before = sittings(startOfDay(addDays(t0, -spanDays)), t0);
       if (nowS.n >= 10 && before.n >= 10 && before.avg > 0) {
         const change = nowS.avg / before.avg - 1;
         if (Math.abs(change) >= 0.2 && Math.abs(nowS.avg - before.avg) >= 10) {
@@ -241,11 +239,11 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
     // when you start: the usual start of a sitting with real times, weeknights and weekends (a night
     // runs to 5 a.m.: a start at 1 a.m. is late Friday, not early Saturday)
     const median = (xs) => { const v = [...xs].sort((a, b) => a - b); return v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : null; };
-    const starts = countedSittingMemo(db, `finding-starts:${t0r}:${t1r}:${platform}`, () => {
-      const parts = sittingParts(db, `finding-starts:${t0r}:${t1r}:${platform}`, (from, to) => {
+    const starts = countedSittingMemo(db, `finding-starts:${t0}:${t1}:${platform}`, () => {
+      const parts = sittingParts(db, `finding-starts:${t0}:${t1}:${platform}`, (from, to) => {
         const weeknight = []; const weekend = [];
         for (const { t } of db.prepare(`SELECT s.started_at t FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-          AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(Math.max(t0r, from ?? t0r), Math.min(t1r, to ?? t1r), ...(platform ? [platform] : []))) {
+          AND s.minutes >= 15 AND e.excluded = 0 AND s.sort_time >= ? AND s.sort_time < ?${platform ? ' AND e.platform = ?' : ''}`).all(Math.max(t0, from ?? t0), Math.min(t1, to ?? t1), ...(platform ? [platform] : []))) {
           const d = new Date(t); let h = d.getHours() + d.getMinutes() / 60; let w = d.getDay();
           if (h < 5) { h += 24; w = (w + 6) % 7; }
           (w === 5 || w === 6 ? weekend : weeknight).push(h);

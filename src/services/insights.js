@@ -230,7 +230,7 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
-    const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
+    const after = toDay ? addDays(toDay, 1) : null;
     let night = 0;
     for (const row of playRange(db, 'h', { ...tracked, toDay: after }, (from) => `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${from} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
