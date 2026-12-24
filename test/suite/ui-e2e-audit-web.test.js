@@ -261,6 +261,31 @@ describe('release audit, web: the demo library', UI, () => {
     } finally { await h.close(); }
   });
 
+  for (const [proxy, answer] of [
+    ['nginx', { status: 502, contentType: 'text/html', body: '<h1>502 Bad Gateway</h1>' }],
+    ['Traefik', { status: 404, contentType: 'text/plain; charset=utf-8', body: '404 page not found' }],
+  ]) {
+    test(`${proxy} in front of a server that restarts: "Can't reach your Vestigo server", never its error code, and the page comes back by itself`, async () => {
+      const h = await visit(S, '/library', { viewport: DESKTOP });
+      const { page } = h;
+      try {
+        await page.route('**/api/v1/**', (r) => r.fulfill(answer));
+        await page.locator('#view a[href^="/game/"]').first().click();
+        const box = page.locator('#view .empty').first();
+        await box.waitFor();
+        const text = await box.innerText();
+        assert.match(text, /Can’t reach your Vestigo server/);
+        assert.doesNotMatch(text, /502|404|Something went wrong|isn’t in your library/);
+        await page.waitForTimeout(4500); // asked again in the meantime, and the proxy's answer isn't the server's
+        assert.match(await box.innerText(), /Can’t reach your Vestigo server/);
+        await page.unroute('**/api/v1/**');
+        await page.locator('#view .empty').first().waitFor({ state: 'detached', timeout: 10000 });
+        await page.locator('#view h1').first().waitFor();
+        assert.deepEqual(h.rec.pageErrors, []);
+      } finally { await h.close(); }
+    });
+  }
+
   test('WEB-20: clearing Started in the session editor is said, not silently ignored; the session keeps its times', async () => {
     const h = await visit(S, '/sessions', { viewport: DESKTOP });
     const { page } = h;

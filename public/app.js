@@ -506,8 +506,13 @@ export async function api(path, { method = 'GET', body, raw = false, headers = {
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
+    if (globalThis.vestigoServerAway(res)) throw new Error(`HTTP ${res.status}`);
   } catch (err) {
     if (restore) throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
+    // the proxy stopped waiting, but the server may still be at work on it
+    if (method !== 'GET' && (res?.status === 504 || res?.status === 524)) {
+      throw Object.assign(new Error('The server took too long to answer. The change may still go through, so check before trying again.'), { offline: true, cause: err });
+    }
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
     const copy = keep && !live && await offlineCopy(path);
     if (generation !== sessionGeneration) throw new Error('Session changed');
@@ -2042,7 +2047,7 @@ async function probeServer() {
     // any answer from the server itself counts (a sign-in request too); the service worker's saved
     // copy carries X-Vestigo-Offline and does not
     const res = await fetch('/api/v1/auth/status', { cache: 'no-store', signal: AbortSignal.timeout(9000) });
-    back = !res.headers.get('X-Vestigo-Offline');
+    back = !res.headers.get('X-Vestigo-Offline') && !globalThis.vestigoServerAway(res);
   } catch { /* still out of reach */ }
   probing = false;
   if (!state.offline) return;

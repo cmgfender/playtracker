@@ -132,3 +132,12 @@ globalThis.vestigoGameRequests = function () {
     };
   };
 };
+
+// A reverse proxy answers for a server that is off or restarting, with a page of its own: 502, 503 or 504,
+// Cloudflare's 52x and 530, or Traefik's plain 404 while the container is away. The server's own API errors
+// are always JSON, so any of these without JSON means that nobody reached it, the same as a lost connection.
+globalThis.vestigoServerAway = function (res) {
+  const { status } = res;
+  const proxy = status === 404 || (status >= 502 && status <= 504) || (status >= 520 && status <= 527) || status === 530;
+  return proxy && !/json/i.test(res.headers.get('Content-Type') || '');
+};
