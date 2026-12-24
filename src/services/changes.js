@@ -16,7 +16,7 @@ import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
 import { DATE_FIELDS, datesInOrder, restampStatusDates } from './statusdates.js';
 import { rememberSeparatePlays } from './platforms.js';
-import { fulfilWishes } from './status.js';
+import { forgetAnswers, fulfilWishes } from './status.js';
 const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
@@ -315,6 +315,40 @@ const isReversal = row => row.kind === 'undo' && row.label.startsWith('Undid: ')
 const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
 
 /**
+ * A game or copy the fix removed may find its id taken: SQLite hands the highest one out again once its row is
+ * gone, so the next game added has it. The removed one comes back under a new id then, and so does everything
+ * of it in `data` (changed in place). Returns the games the fix is about, by their ids now.
+ * A copy a sync made again (the same account and store id) is that copy: nothing is put beside it.
+ */
+function giveNewIds(db, data, gameIds) {
+  const taken = (name, another) => {
+    const { before = [], after = [] } = data[name] || {};
+    const still = new Set(after.map((r) => r.id));
+    const at = db.prepare(`SELECT * FROM ${name} WHERE id = ?`);
+    const ids = new Map();
+    let top = Math.max(db.prepare(`SELECT COALESCE(MAX(id), 0) n FROM ${name}`).get().n, ...before.map((r) => r.id));
+    for (const row of before) {
+      const now = !still.has(row.id) && at.get(row.id);
+      if (now && another(row, now)) ids.set(row.id, ++top);
+    }
+    return ids;
+  };
+  const games = taken('games', (row, now) => now.created_at !== row.created_at);
+  const entries = taken('entries', (row, now) => now.account_id !== row.account_id || now.ext_id !== row.ext_id);
+  for (const t of TABLES) {
+    for (const row of data[t.name]?.before || []) {
+      if (t.name === 'games') row.id = games.get(row.id) ?? row.id;
+      if (t.name === 'entries') row.id = entries.get(row.id) ?? row.id;
+      if (row.game_id != null) row.game_id = games.get(row.game_id) ?? row.game_id;
+      if (row.entry_id != null) row.entry_id = entries.get(row.entry_id) ?? row.entry_id;
+      if (t.name === 'dismissed_duplicates') row.key = row.key.replace(/^stamp:(\d+):/, (all, id) => `stamp:${games.get(Number(id)) ?? id}:`);
+    }
+  }
+  for (const id of games.values()) forgetAnswers(db, id);
+  return gameIds.map((id) => games.get(id) ?? id);
+}
+
+/**
  * Take a fix back: the columns it changed go back to what they were unless something has changed
  * them since, rows it removed come back, rows it made go. Kept as a fix of its own (kind 'undo'),
  * so an undo can be undone too. Returns { ok, change, kept } (kept: values left as they are now,
@@ -326,7 +360,7 @@ export function undoChange(db, id, { settings = null } = {}) {
   if (c.kind === 'transfer_repair') throw Object.assign(new Error('Use the saved recovery copy to reverse this repair.'), { status:409 });
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
   const data = JSON.parse(c.data);
-  const gameIds = JSON.parse(c.game_ids);
+  const gameIds = giveNewIds(db, data, JSON.parse(c.game_ids));
   // A sync may have adopted an imported session since the edit. Include
   // its current game in both snapshots so Redo can find the edit too.
   const moved = db.prepare("SELECT entry_id FROM sessions WHERE id=? AND source='import' AND created_at=? AND entry_id!=?");

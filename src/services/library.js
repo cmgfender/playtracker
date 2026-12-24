@@ -3,7 +3,7 @@ import { prepared } from '../util.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
 import { moveTimer } from './timer.js';
-import { fulfilWishes, markPlayingNow } from './status.js';
+import { forgetAnswers, fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
@@ -22,6 +22,7 @@ export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, no
   }
   const r = prepared(db, 'INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(title), normalizeTitle(title), coverUrl || null, now, now);
+  forgetAnswers(db, Number(r.lastInsertRowid));
   return Number(r.lastInsertRowid);
 }
 
@@ -146,6 +147,7 @@ export function splitEntry(db, entryId) {
   const r = db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(e.title), normalizeTitle(e.title), e.cover_url, now, now);
   const gid = Number(r.lastInsertRowid);
+  forgetAnswers(db, gid);
   db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(gid, entryId);
   return gid;
 }
