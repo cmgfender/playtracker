@@ -381,6 +381,9 @@ async function platforms(url, opts = {}) {
     if (m) return s.earned.has(m[1]) ? jsonRes({ trophies: s.earned.get(m[1]) }) : jsonRes({ error: 'not found' }, 404);
     m = /^\/api\/trophy\/v1\/npCommunicationIds\/([^/]+)\/trophyGroups\/all\/trophies$/.exec(p);
     if (m) return s.lists.has(m[1]) ? jsonRes({ trophies: s.lists.get(m[1]) }) : jsonRes({ error: 'not found' }, 404);
+    // what a set's add-ons are called
+    m = /^\/api\/trophy\/v1\/npCommunicationIds\/([^/]+)\/trophyGroups$/.exec(p);
+    if (m) return s.groups?.has(m[1]) ? jsonRes({ trophyGroups: s.groups.get(m[1]) }) : jsonRes({ error: 'not found' }, 404);
     if (p.includes('basicPresences')) return jsonRes({ basicPresence: { availability: 'unavailable' } });
   }
   return jsonRes({ error: `unmocked ${url}` }, 404);
@@ -1524,6 +1527,7 @@ describe('GameTrack first, Steam linked later', () => {
 function psnWorld() {
   const s = fake.psn;
   s.titles = [];
+  s.groups = new Map();
   for (const m of [s.sets, s.earned, s.lists]) m.clear();
 }
 const iso = (ms) => new Date(ms).toISOString();
@@ -1536,7 +1540,7 @@ const listTrophy = (id, type, group = 'default') => ({ trophyId: id, trophyHidde
 
 describe('PlayStation: earned trophies + the trophy list; grades and the platinum', () => {
   let t; let acc; let game;
-  const counts = () => ({ titles: sent(/\/trophyTitles$/), earned: sent(/\/users\/me\/npCommunicationIds\//), list: sent(/^\/api\/trophy\/v1\/npCommunicationIds\//) });
+  const counts = () => ({ titles: sent(/\/trophyTitles$/), earned: sent(/\/users\/me\/npCommunicationIds\//), list: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups\/all\/trophies$/), groups: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups$/) });
   before(async () => {
     clock.t = T0;
     psnWorld();
@@ -1554,7 +1558,7 @@ describe('PlayStation: earned trophies + the trophy list; grades and the platinu
   after(() => t.close());
 
   test('read during enrichment: names from the trophy list (one request per set), grades, % of players; the platinum completes the game', async () => {
-    assert.deepEqual(counts(), { titles: 1, earned: 1, list: 1 });
+    assert.deepEqual(counts(), { titles: 1, earned: 1, list: 1, groups: 0 }, 'an add-on with nothing unlocked: its name is not asked for');
     const { fetched_at, ...sum } = (await t.get(`/games/${game.id}`)).achievements;
     assert.deepEqual(sum, { total: 4, unlocked: 2, percent: 50, points: null, points_total: null, grades: { platinum: 1, gold: 1, silver: 0, bronze: 0 }, last_unlocked_at: ago(30), completed: true, completed_at: ago(30) });
     const items = (await t.get(`/games/${game.id}/achievements`)).items;
@@ -1575,7 +1579,7 @@ describe('PlayStation: earned trophies + the trophy list; grades and the platinu
     s.earned.get('NPWR00001_00')[2] = earnedTrophy(2, 'bronze', last - 20 * MIN, 60);
     const c = counts();
     assert.equal((await t.sync(acc)).sessions_created, 1);
-    assert.deepEqual(counts(), { titles: c.titles, earned: c.earned + 1, list: c.list }, 'one request: the trophy sets are known, the names stored');
+    assert.deepEqual(counts(), { titles: c.titles, earned: c.earned + 1, list: c.list, groups: 0 }, 'one request: the trophy sets are known, the names stored');
     const items = (await t.get(`/games/${game.id}/achievements`)).items;
     const two = items.find((i) => i.id === 'NPWR00001_00:2');
     assert.deepEqual([two.unlocked, two.session_kind], [true, 'tracked']);
@@ -1585,8 +1589,17 @@ describe('PlayStation: earned trophies + the trophy list; grades and the platinu
     Object.assign(s.titles[0], { playDuration: 'PT12H', playCount: 12, lastPlayedDateTime: iso(clock.t - 5 * MIN) });
     s.earned.get('NPWR00001_00').push(earnedTrophy(4, 'gold', clock.t - 15 * MIN, 0.4));
     s.lists.get('NPWR00001_00').push(listTrophy(4, 'gold', '002'));
+    s.groups.set('NPWR00001_00', [{ trophyGroupId: 'default', trophyGroupName: 'Trophy Game' }, { trophyGroupId: '002', trophyGroupName: 'The Second Part' }]);
     await t.sync(acc);
     assert.equal(counts().list, c.list + 1);
+    // a trophy of an add-on is unlocked: what the add-on is called is asked for, once
+    assert.equal(counts().groups, 1);
+    const exp = (await t.get(`/games/${game.id}/achievements`)).expansions;
+    assert.deepEqual(exp.map((x) => [x.group_id, x.name, x.achievements]), [['002', 'The Second Part', { unlocked: 1, total: 1 }]]);
+    clock.t += 3 * HOUR;
+    Object.assign(s.titles[0], { playDuration: 'PT13H', playCount: 13, lastPlayedDateTime: iso(clock.t - 5 * MIN) });
+    await t.sync(acc);
+    assert.equal(counts().groups, 1, 'named: not asked again');
     const four = (await t.get(`/games/${game.id}/achievements`)).items.find((i) => i.id === 'NPWR00001_00:4');
     assert.deepEqual([four.name, four.grade, four.group, four.session_kind], ['Trophy 4', 'gold', '002', 'tracked']);
     assert.deepEqual(t.unbalanced(), []);
