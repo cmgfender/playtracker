@@ -6,6 +6,10 @@ export default {
     ['Animal Crossing: New Leaf', '3DS and Wii U', 'The player becomes mayor in New Leaf; the amiibo spin-offs'],
     ['Animal Crossing: Pocket Camp', 'Phones and Switch', 'A campsite on phones, and a deserted island in New Horizons'],
   ],
+  guide: {
+    about: "Nintendo's life among animal neighbours, played in real time: the clock and seasons are your own. Fish, catch bugs, decorate a home and pay off Tom Nook.",
+    start: 'Any of them. There is no story to follow, and each game starts a new town or island.',
+  },
   look: ['#3f8f5a', '#f2c14e'],
   map: {
     kind: 'rail', title: 'Where you move to',

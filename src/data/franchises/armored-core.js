@@ -7,6 +7,11 @@ export default {
     ['Armored Core 4', 'PS3 and Xbox 360', '4 and For Answer, V and Verdict Day'],
     ['Armored Core VI: Fires of Rubicon', 'Fires of Rubicon', 'The series returns after a decade, on PS5, Xbox Series and PC'],
   ],
+  guide: {
+    about: "FromSoftware's mech games: earn money on missions, then spend it on parts and build your own machine. They are made up of several separate worlds.",
+    start: 'Armored Core VI: Fires of Rubicon is a story of its own. Of the older ones, start where a world starts: the first game, 2, 3, 4 or V.',
+  },
+  look: ['#7a2a1c', '#d99a4a'],
   entries: [
     [1997, 'Armored Core'],
     [1997, 'Armored Core: Project Phantasma'],

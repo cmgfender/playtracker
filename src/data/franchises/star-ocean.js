@@ -6,6 +6,10 @@ export default {
     ['Star Ocean: Till the End of Time', 'The 3D games', 'Till the End of Time and The Last Hope, with PSP remakes of the first two'],
     ['Star Ocean: Integrity and Faithlessness', 'PS4 and after', 'Integrity and Faithlessness, The Divine Force, and newer remasters and remakes'],
   ],
+  guide: {
+    about: "tri-Ace's role-playing games that mix spaceships with swords and magic, with fights in real time.",
+    start: 'The Second Story R. Most of them have their own cast.',
+  },
   entries: [
     [1996, 'Star Ocean'],
     [1998, 'Star Ocean: The Second Story', 'main', { aka: ['Star Ocean 2'] }],

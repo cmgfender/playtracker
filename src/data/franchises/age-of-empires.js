@@ -6,6 +6,10 @@ export default {
     ['Age of Empires Online', 'After Ensemble', 'Ensemble closed in 2009: Online and the HD and Extended editions'],
     ['Age of Empires: Definitive Edition', 'Definitive Editions', 'The Definitive Editions, Age of Empires IV and Retold'],
   ],
+  guide: {
+    about: "Real-time strategy through history: gather, build, advance from age to age, and conquer. Ensemble Studios made the first three, and Relic and World's Edge made the fourth.",
+    start: 'Any of them: each covers its own stretch of history. The Definitive Editions are the ones still kept up to date.',
+  },
   entries: [
     [1997, 'Age of Empires'],
     [1999, 'Age of Empires II: The Age of Kings', 'main', { aka: ['Age of Empires II'] }],

@@ -5,6 +5,10 @@ export default {
     ['S.T.A.L.K.E.R.: Shadow of Chernobyl', 'The original trilogy', 'The X-Ray engine games of 2007 to 2009, later brought to consoles'],
     ['S.T.A.L.K.E.R. 2: Heart of Chornobyl', 'Heart of Chornobyl', 'The Unreal Engine 5 sequel'],
   ],
+  guide: {
+    about: "GSC Game World's shooters in the Zone around Chornobyl, full of anomalies, mutants and other people as scared as you.",
+    start: 'Shadow of Chornobyl or Heart of Chornobyl. Clear Sky is set before the first.',
+  },
   look: ['#4f5a2a', '#c08a2e'],
   map: {
     kind: 'rail', title: 'Into the Zone',

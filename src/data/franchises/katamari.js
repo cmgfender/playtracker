@@ -6,6 +6,11 @@ export default {
     ['Beautiful Katamari', 'HD and Vita', 'Beautiful Katamari on Xbox 360, Katamari Forever on PS3 and Touch My Katamari on Vita'],
     ['Katamari Damacy Reroll', 'Reroll', 'The first two games remastered, then Once Upon a Katamari'],
   ],
+  guide: {
+    about: 'Roll a sticky ball over everything from drawing pins to mountains, to make new stars for the King of All Cosmos.',
+    start: 'Katamari Damacy, now sold as Katamari Damacy Reroll.',
+  },
+  look: ['#2f7a3f', '#e8628f'],
   entries: [
     [2004, 'Katamari Damacy'],
     [2005, 'We Love Katamari'],

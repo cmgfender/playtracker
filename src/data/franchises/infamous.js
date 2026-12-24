@@ -5,6 +5,10 @@ export default {
     ['Infamous', 'Cole MacGrath', "Cole's story in Empire City and New Marais, on PS3"],
     ['Infamous Second Son', 'Seattle', 'Delsin Rowe and Fetch in Seattle, on PS4'],
   ],
+  guide: {
+    about: "Sucker Punch's games about people with powers in an open city, and about whether they become heroes or villains.",
+    start: 'Infamous, then Infamous 2. Second Son has a new hero, seven years later.',
+  },
   look: ['#1f5fa8', '#c23b2e'],
   map: {
     kind: 'rail', title: 'Hero or villain, city by city',

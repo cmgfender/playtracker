@@ -5,6 +5,11 @@ export default {
     ['LittleBigPlanet', 'Media Molecule', "Media Molecule's two PS3 games, and the PSP game"],
     ['LittleBigPlanet PS Vita', 'Other studios', 'Made by other studios, from the Vita game to Sackboy: A Big Adventure'],
   ],
+  guide: {
+    about: 'Platform games with Sackboy, where players build and share levels of their own. Media Molecule made the first two.',
+    start: 'Any of them, or Sackboy: A Big Adventure, which is all ready-made levels.',
+  },
+  look: ['#7a4a1c', '#3fa0b8'],
   entries: [
     [2008, 'LittleBigPlanet'],
     [2009, 'LittleBigPlanet (2009)', 'spinoff', { aka: ['LittleBigPlanet PSP'] }],

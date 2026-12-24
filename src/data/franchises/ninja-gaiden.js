@@ -6,6 +6,10 @@ export default {
     ['Ninja Gaiden (2004)', 'Team Ninja', 'The 3D reboot by Team Ninja, its Black and Sigma versions, II, 3 and Yaiba'],
     ['Ninja Gaiden 2 Black', 'The revival', '2 Black, the 2D Ragebound by The Game Kitchen, and 4 with PlatinumGames'],
   ],
+  guide: {
+    about: "Ryu Hayabusa's games: hard side-scrolling ones on the NES, then Team Ninja's fast and unforgiving 3D ones.",
+    start: 'Ninja Gaiden (2004), now sold as Sigma, or Ninja Gaiden II. The NES trilogy is a story of its own.',
+  },
   entries: [
     [1988, 'Ninja Gaiden', 'main', { aka: ['Shadow Warriors'] }],
     [1990, 'Ninja Gaiden II: The Dark Sword of Chaos'],

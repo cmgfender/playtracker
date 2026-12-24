@@ -6,6 +6,10 @@ export default {
     ['Trine 3: The Artifacts of Power', 'Into 3D', 'The heroes move in full 3D'],
     ['Trine 4: The Nightmare Prince', 'Back to 2.5D', 'Side-on puzzles again from Trine 4'],
   ],
+  guide: {
+    about: "Frozenbyte's puzzle platform games about a wizard, a knight and a thief, alone or together.",
+    start: 'Any of them. Trine 4 or 5 for the newer ones.',
+  },
   entries: [
     [2009, 'Trine'],
     [2011, 'Trine 2'],

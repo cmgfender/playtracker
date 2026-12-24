@@ -1,6 +1,10 @@
 // BioShock. The format is described in ../franchises.js.
 export default {
   id: 'bioshock', name: 'BioShock', aliases: ['BioShock', 'Bioshock'], prefix: ['bioshock'],
+  guide: {
+    about: 'Shooters about grand ideas gone wrong: the undersea city of Rapture, and Columbia in the clouds. Irrational Games made the first and Infinite; 2K Marin made the second.',
+    start: 'BioShock. BioShock 2 returns to Rapture, and Infinite has its own city, with ties to the first.',
+  },
   look: ['#175a63', '#c98f3a'],
   map: {
     kind: 'rail', title: 'A lighthouse, a man, a city',

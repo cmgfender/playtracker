@@ -5,6 +5,10 @@ export default {
     ['Warcraft: Orcs & Humans', 'Real-time strategy', 'The real-time strategy games, their remakes, and Forsaken Kingdom'],
     ['World of Warcraft', 'The MMO era', 'World of Warcraft and the games around it: Hearthstone, Classic, Rumble and Forever'],
   ],
+  guide: {
+    about: "Blizzard's Azeroth: strategy games about orcs and humans, then the online World of Warcraft, and the card game Hearthstone.",
+    start: 'Warcraft III for the story, or World of Warcraft, which can be started at any time.',
+  },
   look: ['#7a2a1c', '#d9a63c'],
   map: {
     kind: 'lanes', title: 'The story of Azeroth',

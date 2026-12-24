@@ -1,6 +1,10 @@
 // Cities: Skylines. The format is described in ../franchises.js.
 export default {
   id: 'cities-skylines', name: 'Cities: Skylines', aliases: ['Cities: Skylines'], prefix: ['cities: skylines'],
+  guide: {
+    about: 'City builders published by Paradox: lay roads, zone land and keep the traffic moving. Colossal Order made both games.',
+    start: 'Either one. The first has many years of expansions behind it.',
+  },
   entries: [
     [2015, 'Cities: Skylines'],
     [2022, 'Cities: VR', 'spinoff'],

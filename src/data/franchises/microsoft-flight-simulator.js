@@ -7,6 +7,10 @@ export default {
     ['Microsoft Flight', 'After ACES', 'ACES closed in 2009: Microsoft Flight and the Steam edition of FSX'],
     ['Microsoft Flight Simulator (2020)', 'Asobo', "Asobo Studio's games, with scenery of the whole Earth streamed from Bing Maps"],
   ],
+  guide: {
+    about: 'Flying as it is, with real aircraft over real places. One of the longest-running series there is, begun by subLOGIC and since 1982 published by Microsoft.',
+    start: 'The newest one. Each replaces the one before it.',
+  },
   entries: [
     [1982, 'Microsoft Flight Simulator', 'main', { aka: ['Microsoft Flight Simulator 1.0'] }],
     [1984, 'Microsoft Flight Simulator 2.0'],

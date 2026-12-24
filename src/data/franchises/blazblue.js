@@ -5,6 +5,10 @@ export default {
     ['BlazBlue: Calamity Trigger', 'The Azure saga', 'Ragna the Bloodedge, from Calamity Trigger to Central Fiction'],
     ['BlazBlue: Cross Tag Battle', 'After the saga', 'A crossover fighter and the Entropy Effect roguelite'],
   ],
+  guide: {
+    about: "Arc System Works' hand-drawn fighting games, with a long story mode and a move of its own for every fighter.",
+    start: 'Calamity Trigger if you want the story, which runs through to Central Fiction.',
+  },
   entries: [
     [2008, 'BlazBlue: Calamity Trigger'],
     [2009, 'BlazBlue: Continuum Shift'],

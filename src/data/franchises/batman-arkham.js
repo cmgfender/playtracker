@@ -5,6 +5,10 @@ export default {
     ['Batman: Arkham Asylum', 'The Arkham games', "Rocksteady's trilogy and WB Montréal's prequel"],
     ['Batman: Arkham VR', 'After Arkham Knight', 'The remasters, virtual reality and the Suicide Squad'],
   ],
+  guide: {
+    about: "Rocksteady's Batman: free-flowing fights, stalking from the shadows and detective work, first in an asylum and then across Gotham. WB Games Montréal made Origins.",
+    start: 'Arkham Asylum, then City and Knight: one story in three parts. Origins is set years before them.',
+  },
   look: ['#1f2d44', '#c7a63a'],
   map: {
     kind: 'rail', title: 'Nights in Gotham',

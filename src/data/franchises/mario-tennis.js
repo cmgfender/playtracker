@@ -6,6 +6,10 @@ export default {
     ['Mario Tennis Open', '3DS and Wii U', 'Open on 3DS and Ultra Smash on Wii U, both without a story mode'],
     ['Mario Tennis Aces', 'Switch', 'Aces on Switch and Fever on Switch 2, each with an adventure mode'],
   ],
+  guide: {
+    about: "Mario's tennis series by Camelot, with special shots on the home consoles and a tennis story on the handhelds.",
+    start: 'The newest one. The Game Boy ones are the ones with a story.',
+  },
   entries: [
     [1995, "Mario's Tennis"],
     [2000, 'Mario Tennis', 'main', { aka: ['Mario Tennis 64'] }],

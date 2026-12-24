@@ -10,6 +10,28 @@ export default {
     ['Tales of Vesperia', 'The HD era', 'Vesperia to Berseria on Xbox 360, PS3 and PS4, with Hearts and Innocence remade on Vita'],
     ['Tales of Arise', 'Arise and the remasters', 'Arise on Unreal Engine 4, and remasters of the older games'],
   ],
+  guide: {
+    about: "Bandai Namco's role-playing games with battles fought in real time, and talks between the party along the way. Most have a world of their own; a few share one.",
+    start: 'Tales of Arise, Vesperia or Symphonia: each stands alone. Xillia 2 and Destiny 2 are true sequels.',
+    lines: [
+      ['Aselia', 'Symphonia comes long before Phantasia', ['Tales of Phantasia', 'Tales of Symphonia', 'Tales of Symphonia: Dawn of the New World']],
+      ['Destiny', 'The second is set eighteen years later', ['Tales of Destiny', 'Tales of Destiny 2']],
+      ['Xillia', 'The second follows a year later', ['Tales of Xillia', 'Tales of Xillia 2']],
+      ['Glenwood and Midgand', "Berseria is Zestiria's distant past", ['Tales of Zestiria', 'Tales of Berseria']],
+    ],
+  },
+  look: ['#7a2f1c', '#d9a84a'],
+  map: {
+    kind: 'lanes', title: 'Which Tales share a world?',
+    note: 'Four worlds hold more than one game. The others can be played in any order.',
+    rows: [
+      ['Aselia', 'Symphonia is its distant past', ['Tales of Phantasia', 'Tales of Symphonia', 'Tales of Symphonia: Dawn of the New World']],
+      ['Destiny', 'Eighteen years apart', ['Tales of Destiny', 'Tales of Destiny 2']],
+      ['Xillia', 'A year apart', ['Tales of Xillia', 'Tales of Xillia 2']],
+      ['Zestiria', 'Berseria is its distant past', ['Tales of Zestiria', 'Tales of Berseria']],
+      ['On their own', 'A world each', ['Tales of Eternia', 'Tales of Rebirth', 'Tales of Legendia', 'Tales of the Abyss', 'Tales of Innocence', 'Tales of Vesperia', 'Tales of Hearts', 'Tales of Graces', 'Tales of Arise']],
+    ],
+  },
   entries: [
     [1995, 'Tales of Phantasia'],
     [1997, 'Tales of Destiny'],

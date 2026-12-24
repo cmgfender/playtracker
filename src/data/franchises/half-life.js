@@ -6,6 +6,10 @@ export default {
     ['Half-Life 2', 'Source', 'City 17, the episodes, and Half-Life rebuilt in Source'],
     ['Half-Life: Alyx', 'Source 2', 'Half-Life in virtual reality'],
   ],
+  guide: {
+    about: "Valve's shooters about scientist Gordon Freeman, told without ever leaving his eyes. The first starts with an experiment gone wrong, and the second with a world under occupation.",
+    start: 'Half-Life, or its remake Black Mesa, then Half-Life 2 and its episodes. Alyx, in virtual reality, is set between the two.',
+  },
   look: ['#b5561b', '#7f8c8d'],
   map: {
     kind: 'rail', title: 'From Black Mesa to City 17',

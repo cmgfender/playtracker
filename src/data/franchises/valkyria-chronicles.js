@@ -6,6 +6,11 @@ export default {
     ['Valkyria Chronicles', 'PS3 and PSP', 'The first game on PS3, its two PSP sequels, and its remaster'],
     ['Valkyria Revolution', 'PS4 and after', 'The spin-off Valkyria Revolution and Valkyria Chronicles 4'],
   ],
+  guide: {
+    about: "Sega's tactical war games in a Europe much like ours, drawn like pencil sketches.",
+    start: 'Valkyria Chronicles, or 4, which takes place during the same war.',
+  },
+  look: ['#3a4f6a', '#c98a4a'],
   entries: [
     [2008, 'Valkyria Chronicles', 'main', { aka: ['Senjou no Valkyria: Gallian Chronicles'] }],
     [2010, 'Valkyria Chronicles II', 'main', { aka: ['Senjou no Valkyria 2'] }],

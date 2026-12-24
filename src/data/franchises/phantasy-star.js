@@ -6,6 +6,11 @@ export default {
     ['Phantasy Star Online', 'Online and Universe', 'Phantasy Star Online and its versions, Universe, Portable and Zero'],
     ['Phantasy Star Online 2', 'Phantasy Star Online 2', 'Phantasy Star Online 2 and its successor New Genesis'],
   ],
+  guide: {
+    about: "Sega's science-fiction role-playing games: first four classic ones, most of them in the Algol system, then the online games that began on the Dreamcast.",
+    start: 'Phantasy Star IV for the classic story, or Phantasy Star Online 2 to play with others.',
+  },
+  look: ['#1c4a8a', '#3fb8c4'],
   entries: [
     [1987, 'Phantasy Star'],
     [1989, 'Phantasy Star II'],

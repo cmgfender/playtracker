@@ -6,6 +6,11 @@ export default {
     ['Fatal Frame: Mask of the Lunar Eclipse', 'With Nintendo', 'Published by Nintendo: Mask of the Lunar Eclipse, the Wii remake, Spirit Camera and Maiden of Black Water'],
     ['Fatal Frame: Maiden of Black Water (2021)', 'Every platform', 'Koei Tecmo brings the series to every platform, and remakes II'],
   ],
+  guide: {
+    about: 'Japanese ghost stories, known as Project Zero in Europe: explore old houses and fight spirits with a camera.',
+    start: 'Any of them, as each has its own haunting. Crimson Butterfly, the second, is the best known.',
+  },
+  look: ['#4a1f24', '#b8a27a'],
   entries: [
     [2001, 'Fatal Frame', 'main', { aka: ['Project Zero'] }],
     [2003, 'Fatal Frame II: Crimson Butterfly', 'main', { aka: ['Project Zero II: Crimson Butterfly'] }],

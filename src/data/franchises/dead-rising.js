@@ -5,6 +5,10 @@ export default {
     ['Dead Rising', 'Willamette', "Frank West's 72 hours in a mall overrun by zombies, and its Wii remake"],
     ['Dead Rising 2: Case Zero', 'Fortune City and after', 'Chuck Greene in Fortune City, Nick Ramos in 3 and Frank West again in 4'],
   ],
+  guide: {
+    about: "Capcom's zombie games in crowded malls and towns, where almost anything can be a weapon. Most of them run against the clock.",
+    start: 'Dead Rising, or its Deluxe Remaster. Frank West leads the first and fourth, Chuck Greene the second.',
+  },
   look: ['#b3541e', '#7d8f3b'],
   map: {
     kind: 'rail', title: 'Where the outbreak is',

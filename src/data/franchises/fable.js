@@ -5,6 +5,10 @@ export default {
     ['Fable', 'Xbox', 'The first game and The Lost Chapters'],
     ['Fable II', 'Xbox 360', "Lionhead's sequels, spin-offs and the Anniversary remaster"],
   ],
+  guide: {
+    about: "Lionhead's fairy-tale role-playing games in Albion: grow from child to hero, or to villain, and be loved or feared for it.",
+    start: 'Fable, or its Anniversary remaster. Each later game is set generations on.',
+  },
   look: ['#2f6b4f', '#d9a93a'],
   map: {
     kind: 'rail', title: 'The ages of Albion',

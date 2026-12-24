@@ -5,6 +5,10 @@ export default {
     ['Killzone', 'The Helghan war', 'The Second Extrasolar War, from the invasion of Vekta to Helghan'],
     ['Killzone: Shadow Fall', 'Shadow Fall', 'Thirty years later, on a Vekta split by a wall, on PS4'],
   ],
+  guide: {
+    about: "Guerrilla's shooters for PlayStation about the war between the ISA and the Helghast.",
+    start: 'Killzone 2, then 3. Shadow Fall is set thirty years later.',
+  },
   entries: [
     [2004, 'Killzone'],
     [2006, 'Killzone: Liberation', 'spinoff'],
