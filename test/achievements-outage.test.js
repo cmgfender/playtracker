@@ -174,7 +174,7 @@ test('psn • every distinct trophy set counts, including the third', async t =>
 
 test('psn • a bad lookup is never cached as no trophies, and a call limit leaves work pending', async () => {
   globalThis.setTimeout = quick;
-  const account = { state: { access_token: 'a', access_expires_at: Date.now() + 9e9 } };
+  const account = { id: 3, state: { access_token: 'a', access_expires_at: Date.now() + 9e9 } };
   const game = { id: 7, ext_id: '1001' };
   const cache = new Map();
   const calls = [];
@@ -190,7 +190,7 @@ test('psn • a bad lookup is never cached as no trophies, and a call limit leav
   };
   const read = async maxCalls => (await psn.achievements(account, [game], ctx, { maxCalls })).updates[0];
   assert.equal((await read(4)).done, false);
-  assert.equal(cache.has('psn:sets:1001'), false);
+  assert.equal(cache.has('psn:sets:3:1001'), false);
   sets = ['A', 'B', 'C'].map(npCommunicationId => ({ npCommunicationId }));
   calls.length = 0;
   const short = await read(3);
@@ -202,4 +202,30 @@ test('psn • a bad lookup is never cached as no trophies, and a call limit leav
   assert.equal(next.done, true);
   assert.deepEqual(next.achievements.map(x => x.id), ['A:0', 'B:0', 'C:0']);
   assert.equal(calls.filter(u => u.includes('/trophyTitles?')).length, 0);
+});
+
+test('psn • one player with no trophy set for a game does not answer for another player', async () => {
+  globalThis.setTimeout = quick;
+  const cache = new Map();
+  const asked = [];
+  const ctx = {
+    cache: { get: key => cache.get(key), set: (key, value) => cache.set(key, { value }) },
+    knownAchievements: () => [{ ach_id: 'A:0', named: true }],
+    http: async (u, { headers }) => {
+      const ann = headers.Authorization === 'Bearer ann';
+      if (u.includes('/trophyTitles?')) {
+        asked.push(ann ? 'ann' : 'ben');
+        return { titles: [{ npTitleId: '1001', trophyTitles: ann ? [] : [{ npCommunicationId: 'A' }] }] };
+      }
+      return good(u).json();
+    },
+  };
+  const read = async (id, token) => (await psn.achievements({ id, state: { access_token: token, access_expires_at: Date.now() + 9e9 } },
+    [{ id, ext_id: '1001' }], ctx, { maxCalls: 9 })).updates[0];
+  await read(1, 'ann');
+  const ben = await read(2, 'ben');
+  assert.deepEqual(asked, ['ann', 'ben']);
+  assert.deepEqual(ben.achievements.map(x => x.id), ['A:0']);
+  await read(2, 'ben');
+  assert.deepEqual(asked, ['ann', 'ben'], 'their own answer is still used again');
 });
