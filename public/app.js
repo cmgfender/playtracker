@@ -2176,7 +2176,7 @@ export async function refreshYear() {
     const y = state.playedYears[0];
     if (!y || y === state.latestYear) return;
     state.latestYear = y;
-    $$('[data-nav="/wrapped"]').forEach((a) => a.setAttribute('href', `/wrapped/${y}`));
+    $$('[data-nav="/wrapped"], .subnav a[href^="/wrapped/"]').forEach((a) => a.setAttribute('href', `/wrapped/${y}`));
   } catch { /* ignore */ }
 }
 
