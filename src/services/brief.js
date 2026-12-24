@@ -92,7 +92,7 @@ export function brief(db, { now = Date.now() } = {}) {
 /** Of the games played that day, the one played last: the game Sessions, /widget and the widgets put first. */
 const lastOf = (db, day) => db.prepare(`SELECT g.id game_id, g.title FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
   WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 AND s.sort_time >= ? AND s.sort_time < ? ORDER BY s.sort_time DESC, s.id DESC LIMIT 1`)
-  .get(parseDay(day), startOfDay(parseDay(day) + 1.5 * DAY));
+  .get(startOfDay(parseDay(day)), startOfDay(parseDay(day) + DAY));
 
 /** "45 days ago", "14 months ago", "about 5 years ago" */
 function agoText(days) {

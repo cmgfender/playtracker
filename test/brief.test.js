@@ -84,6 +84,12 @@ describe('the brief', () => {
       await logSession(h, g.b, local(2026, 3, 20, 23), 20);
       assert.equal((await h.get('/summary/brief')).last_played.title, 'Borealis');
       assert.equal((await h.get('/widget')).last_played, 'Borealis');
+      clock.set(local(2026, 6, 1, 15));
+      await logSession(h, g.c, local(2026, 5, 20, 8), 20);
+      await logSession(h, g.a, local(2026, 5, 20, 10), 20);
+      await logSession(h, g.b, local(2026, 5, 20, 7), 90);
+      assert.equal((await h.get('/widget')).last_played, 'Astra');
+      assert.equal((await h.get('/summary/brief')).last_played.title, 'Astra');
     } finally { clock.set(NOW); }
   });
 });
