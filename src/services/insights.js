@@ -18,14 +18,14 @@ import { catalogConflicts } from './catalog-conflicts.js';
 import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo, playedGameIds } from './stats.js';
+import { ENTRY_HISTORY } from './played.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
 // play_days.basis, by index (see migration 10)
 const BASES = ['tracked', 'imported', 'anchored', 'confirmed', 'estimated', 'assumed'];
 const zeros = (n) => Array(n).fill(0);
-const PLAYED_STATUS = new Set(['beaten', 'completed', 'playing', 'dropped']);
 
 export const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
 // a tracked session with real start and end times (not a sync window)
@@ -624,7 +624,6 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
     const rows = db.prepare(`WITH e AS (
         SELECT game_id,
           SUM(CASE WHEN excluded = 0 THEN playtime_min ELSE 0 END) minutes,
-          MAX(CASE WHEN excluded = 0 AND (playtime_min > 0 OR last_played_at IS NOT NULL) THEN 1 ELSE 0 END) played,
           MIN(CASE WHEN excluded = 0 THEN first_played_at END) fp,
           MAX(CASE WHEN excluded = 0 THEN MAX(COALESCE(last_played_at, 0), COALESCE(last_session_at, 0)) END) lp,
           MIN(CASE WHEN hist LIKE '%"date_added"%' THEN json_extract(hist, '$.date_added') END) added
@@ -634,7 +633,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
         FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
       a AS (SELECT game_id, SUM(MAX(n, COALESCE(reported, 0))) total, SUM(u) unlocked
         FROM (SELECT en.game_id, COUNT(*) n, en.ach_total reported, SUM(ac.unlocked) u FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.id) GROUP BY game_id)
-      SELECT g.id, g.status, g.created_at, e.minutes, e.played, e.fp, e.lp, e.added, d.first_day, d.last_day, d.first_tracked, COALESCE(d.tracked, 0) tracked, a.total ach_total, a.unlocked ach_unlocked
+      SELECT g.id, g.status, g.created_at, e.minutes, e.fp, e.lp, e.added, d.first_day, d.last_day, d.first_tracked, COALESCE(d.tracked, 0) tracked, a.total ach_total, a.unlocked ach_unlocked
       FROM games g JOIN e ON e.game_id = g.id LEFT JOIN d ON d.game_id = g.id LEFT JOIN a ON a.game_id = g.id ${hid}`).all();
 
     const status = Object.fromEntries(STATUSES.map((s) => [s, { status: s, games: 0, played: 0, minutes: 0, tracked_minutes: 0, history_minutes: 0 }]));
@@ -642,14 +641,15 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
     const firstYear = new Map(); const addedYear = new Map();
     let firstUnknown = 0; let addedUnknown = 0; let played = 0; let minutes = 0; let tracked = 0;
     const dusty = []; const backlog = []; const scatter = [];
+    const playedIds = playedGameIds(db);
     const yearAgo = now - 365 * DAY;
     for (const g of rows) {
       const hist = Math.max(0, g.minutes - g.tracked);
       const st = status[g.status] || (status[g.status] = { status: g.status, games: 0, played: 0, minutes: 0, tracked_minutes: 0, history_minutes: 0 });
       st.games++; st.minutes += g.minutes; st.tracked_minutes += g.tracked; st.history_minutes += hist;
       minutes += g.minutes; tracked += g.tracked;
-      // (a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it)
-      if (g.played || PLAYED_STATUS.has(g.status)) { played++; st.played++; }
+      const wasPlayed = playedIds.has(g.id); // the count every page uses
+      if (wasPlayed) { played++; st.played++; }
       const hb = hours.find((b) => (b.max === 0 ? g.minutes <= 0 : g.minutes >= b.min && (b.max == null || g.minutes < b.max)));
       hb.games++; hb.minutes += g.minutes;
       // first played: platform-reported first play or the first day with play (tracked or history)
@@ -659,7 +659,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
         const b = firstYear.get(y) || firstYear.set(y, { year: y, games: 0, minutes: 0, from_history: 0 }).get(y);
         b.games++; b.minutes += g.minutes;
         if (g.first_tracked !== firsts[0]) b.from_history++;
-      } else if (g.played) firstUnknown++;
+      } else if (wasPlayed) firstUnknown++;
       if (typeof g.added === 'number' && g.added > 0) {
         const y = new Date(g.added).getFullYear();
         const b = addedYear.get(y) || addedYear.set(y, { year: y, games: 0, minutes: 0 }).get(y);
@@ -683,7 +683,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
 
     const hid2 = hidden ? '' : 'AND g.hidden = 0';
     const platforms = db.prepare(`SELECT e.platform, COUNT(DISTINCT e.game_id) games,
-        COUNT(DISTINCT CASE WHEN e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL) THEN e.game_id END) played,
+        COUNT(DISTINCT CASE WHEN ${ENTRY_HISTORY} THEN e.game_id END) played,
         COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes
       FROM entries e JOIN games g ON g.id = e.game_id WHERE 1 = 1 ${hid2} GROUP BY e.platform ORDER BY minutes DESC, e.platform`).all();
     const trackedBy = new Map(db.prepare(`SELECT p.platform, SUM(p.minutes) m FROM play_days p WHERE p.excluded = 0 AND p.estimated = 0
