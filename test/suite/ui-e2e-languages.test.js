@@ -35,7 +35,7 @@ describe('Vestigo web UI, browsers set to another language', { skip: skipReason 
         out.push(await page.locator('#view').innerText());
       }
       assert.deepEqual(errors, []);
-      return out.map((t) => t.replaceAll('\u202f', ' '));
+      return out.map((t) => t.replace(/[\u00a0\u202f]/g, ' '));
     } finally { await ctx.close(); }
   };
 
