@@ -62,8 +62,6 @@ test('a game hidden before or after a restart is never named by what was kept', 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-showcase-'));
   const file = path.join(dir, 'vestigo.db');
   const day = (ago) => dayKey(Date.now() - ago * 86_400_000);
-  // (the race is this year's: in the first days of January they were played since the 1st)
-  const lately = (ago) => (new Date().getMonth() ? ago : Math.min(ago, new Date().getDate() - 1));
   const names = async (s, title) => JSON.stringify(await s.get('/showcase')).includes(title);
   let s;
   try {
