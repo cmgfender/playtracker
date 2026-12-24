@@ -430,7 +430,7 @@ export function register(r, app, ctx) {
     if (times) checkSessionDay(ctx, s.game_id, st, s.entry_id);
     // Answering a multi-day question replaces the estimated rows. Preserve
     // individual edits without treating a note as proof of an exact clock.
-    if (s.basis === 'gap' && (times || note !== s.note)) sets.push('basis = NULL');
+    if ((s.basis === 'gap' || s.basis === 'spread') && (times || note !== s.note)) sets.push('basis = NULL');
     if (times) {
       sets.push('started_at = ?', 'ended_at = ?'); args.push(st, en);
       if (local) { sets.push('window_start = ?', 'window_end = ?'); args.push(st, en); }

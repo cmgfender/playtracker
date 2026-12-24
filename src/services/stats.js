@@ -428,7 +428,7 @@ export function streakDays(db, { gameId, platform } = {}) {
     // iPhone app every other day
     // (+kind: a scan of the table beats the kind index, which would look up every play row)
     const from = `${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
-        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
+        AND +s.kind = 'play' AND COALESCE(s.basis, '') NOT IN ('gap', 'spread') AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
     // A window long enough to hold the sitting, and at most about twice it, may need both of its dates
     // (needsBothDates decides): read one by one. Every other one goes onto its fullest day (the earlier
     // of two alike), summed by day where the rows are, so that a big library's 100k+ are never read out.

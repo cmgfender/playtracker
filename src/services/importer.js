@@ -258,6 +258,12 @@ function accountKey({ platform, state }) {
   return id ? createHash('sha256').update(`${platform}:${id}`).digest('hex').slice(0, 16) : null;
 }
 
+// What a session's days rest on, as the export says it and as an import keeps it: 'gap', spread over days
+// without a sync (kept as 'spread': the same days, but no "Which days did you play?" about play the other
+// server has asked about), and 'steam-day', a day you confirmed.
+const BASIS_OUT = { __proto__: null, gap: 'gap', spread: 'gap', 'steam-day': 'steam-day' };
+const BASIS_IN = { __proto__: null, gap: 'spread', 'steam-day': 'steam-day' };
+
 // app: the app whose own count of each game these rows are (launchers.js), so that a newer copy of its file adds play since the last one
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false, app = null } = {}) {
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
@@ -299,7 +305,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     existing: db.prepare("SELECT COALESCE(started_at, window_start, window_end) started_at, minutes FROM sessions WHERE entry_id = ? AND kind = 'play'"),
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
-    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?)"),
+    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
     insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?)"),
     spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
@@ -509,6 +515,15 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!(minutes > 0 && minutes <= MAX_ROW_MINUTES)) return 0;
     const room = Math.ceil((toTime(s.ended_at) - start) / MIN);
     return room > 0 && minutes > room + 1 ? room : minutes;
+  };
+  // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
+  // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
+  // (day_only: the file knows the day and not the hour, so no hour is claimed)
+  const placed = (s, start, end, latest = Infinity) => {
+    const by = ownExport && !toTime(s.ended_at) ? Math.min(toTime(s.window_end) || 0, latest) : 0;
+    const loose = by >= start;
+    const times = loose || s.day_only === true ? [null, null] : [start, end];
+    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, (ownExport && BASIS_IN[s.basis]) || null];
   };
   // the same session as one already here: they overlap by at least half of the shorter one
   const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
@@ -1055,7 +1070,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
             if (titles.length < 5 && !titles.includes(title)) titles.push(title);
             continue;
           }
-          st.insPlay.run(se.id, minutes, start, end, start, end, str(s.note) || null, now);
+          st.insPlay.run(se.id, minutes, ...placed(s, start, end, trackedFrom), now);
           have.add(`${start}:${minutes}`);
           room -= minutes; restored += minutes; res.sessions_restored++;
         }
@@ -1114,6 +1129,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // re-imports are idempotent: skip sessions already present (same start + length)
       const existing = sessions.length && existed ? st.existing.all(entry.id) : [];
       const have = new Set(existing.map(x => `${x.started_at}:${x.minutes}`));
+      // (two sittings between the same two syncs can be equally long: Vestigo's own file means both)
+      const twins = ownExport && !existing.length;
       const history = JSON.parse(entry.hist || '{}');
       const replay = sessions.length ? sessionReplay(history,existing,sessions) : null;
       let latestNew = 0;
@@ -1126,7 +1143,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // joined to hand-logged play: a session mostly covering one you logged is that one
         if (have.has(k)) { replay?.exact(start,minutes); continue; }
         if (hand && sameAsLogged(entry.id, start, end)) continue;
-        have.add(k);
+        if (!twins) have.add(k);
         if (replay?.conflict(s,start,minutes)) {
           // A superseded or deleted session must not sneak back as baseline
           // minutes, or reset the date on a game the person corrected.
@@ -1137,8 +1154,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           continue;
         }
         latestNew = Math.max(latestNew,end);
-        // (day_only: the file knows the day and not the hour, so no hour is claimed)
-        st.insPlay.run(entry.id, minutes, start, end, s.day_only === true ? null : start, s.day_only === true ? null : end, str(s.note) || null, now);
+        st.insPlay.run(entry.id, minutes, ...placed(s, start, end), now);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
         res.sessions++;
@@ -1295,11 +1311,11 @@ export function* exportChunks(db, format = 'json') {
   // ((+title): sorted whole before the first row goes out, never walked along games_title as it
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
-  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
+  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
   const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   const sessionOf = (s) => ({
-    started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note,
+    started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note, ...(BASIS_OUT[s.basis] ? { basis: BASIS_OUT[s.basis] } : {}),
   });
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
   // only those of copies no account reads (a platform reads its own again; ENGINE-9).
