@@ -85,6 +85,12 @@ test('what is wrong is said plainly', async () => {
   r.fetch = async () => new Response('no', { status: 404 }); await assert.rejects(r.test('floppy', CONFIG), /not found at that address/);
 });
 
+test('a title longer than it keeps is still found there', async () => {
+  const s = net(); const { db, add, r } = start(s); const a = add('Long '.repeat(100).trim()); await r.send('floppy');
+  for (const { item } of s.entries) assert.ok(item.title.length <= 255);
+  db.prepare("UPDATE games SET rating = 8 WHERE id = ?").run(a); db.prepare('DELETE FROM reports_sent').run(); await r.send('floppy'); assert.equal(s.entries.length, 1);
+});
+
 test('whatever it answers, every game is there once', async () => {
   await damaged(async (spoil, what) => {
     const s = net(); const { add, r, set } = start(s); const a = add('A', { minutes: 120, igdb: 1 }); add('B'); add('C');
