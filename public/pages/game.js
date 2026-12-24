@@ -124,13 +124,14 @@ function achGroups(items) {
 const ACH_SHOWN = 8; // unlocks in the timeline before "Show all"
 /** The first `n` unlocks of the groups (a group may be cut short). */
 const firstUnlocks = (groups, n) => { const out = []; for (const gr of groups) { if (n <= 0) break; out.push({ ...gr, total: gr.items.length, items: gr.items.slice(0, n) }); n -= gr.items.length; } return out; };
-/** "Mar 11 – Mar 14, 2026", "Dec 30, 2025 – Jan 2, 2026", or one day. */
+/** "Mar 11 – Mar 14, 2026", "Dec 30, 2025 – Jan 2, 2026", or one day, as HTML: each date stays whole where the line wraps. */
 function daySpan(a, b) {
   const full = { year: 'numeric', month: 'short', day: 'numeric' };
-  if (dayKey(a) === dayKey(b)) return fmtDate(a, full);
+  const whole = (t) => `<span class="whole">${esc(t)}</span>`;
+  if (dayKey(a) === dayKey(b)) return whole(fmtDate(a, full));
   const [x, y] = [new Date(a), new Date(b)];
-  if (x.getFullYear() !== y.getFullYear()) return `${fmtDate(a, full)} – ${fmtDate(b, full)}`;
-  return `${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, full)}`;
+  if (x.getFullYear() !== y.getFullYear()) return `${whole(fmtDate(a, full))} – ${whole(fmtDate(b, full))}`;
+  return `${whole(fmtDate(a, { month: 'short', day: 'numeric' }))} – ${whole(fmtDate(b, full))}`;
 }
 /** One add-on of the game: its name, how much of it is unlocked and when, and about how long it took (an estimate, said as one). */
 function expansionRow(x, alone) {
@@ -138,7 +139,7 @@ function expansionRow(x, alone) {
   const when = x.first_unlock_at ? daySpan(x.first_unlock_at, x.last_unlock_at) : '';
   const took = x.minutes > 0 ? `<span class="small" data-exp-min>about ${fmtMin(x.minutes)}</span>${x.basis === 'tracked' ? '' : '<span class="tiny muted">partly before tracking</span>'}` : '';
   return `<div class="item ach-exp-row"><div class="grow"><div class="ttl ellipsis">${esc(x.name || (alone ? 'Add-on' : `Add-on ${x.number}`))}</div>
-    <div class="sub">${a.unlocked} of ${a.total}${when ? ` · ${esc(when)}` : ''}</div></div>
+    <div class="sub">${a.unlocked} of ${a.total}${when ? ` · ${when}` : ''}</div></div>
     ${took ? `<div class="ach-meta">${took}</div>` : ''}</div>`;
 }
 /** The achievements card: progress (count, %, gamerscore or trophy grades, completion date), what each add-on took, the unlock timeline, the locked ones folded away. */
