@@ -511,7 +511,6 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .page-back, #lib-jump { margin-left: -11px !important; }
 @media (pointer: coarse) { .page-back, #lib-jump { margin-left: -15px !important; } }
 @media (max-width: 600px) { .page-h > .btn.ghost[data-share] { margin-left: -15px; } }
-#lib-earlier { margin-bottom: 12px; }
 .lib-list .lib-name { font-weight: 600; grid-area: name; }
 .lib-list .cover { grid-area: cover; }
 .lib-list .lib-platform { grid-area: system; font-size: .8125rem; }

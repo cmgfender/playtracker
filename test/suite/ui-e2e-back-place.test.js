@@ -53,11 +53,13 @@ async function there(h, title) {
 }
 const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1, `${what}: ${a}, was ${b}`);
 
-for (const [name, path] of [['covers', '/library?sort=title'], ['list', '/library?sort=title&view=list']]) {
+for (const name of ['grid', 'list']) {
   test(`Back to a long Library • ${name}: the games in sight at once, the rest on the way up`, UI, async () => {
-    const h = await deep({ path });
+    await lib.ok('/settings', { method: 'PUT', body: { library_view: name } });
+    const h = await deep();
     const { page, asked } = h;
     try {
+      assert.equal(await page.locator(name === 'list' ? '.lib-list' : '.lib-grid').count(), 1);
       const tall = await page.evaluate(() => document.querySelector('#lib-items').offsetHeight);
       const was = await there(h, 'Garden 1430');
       near(await at(page, 'Garden 1430'), was, 'the game opened');
@@ -78,7 +80,7 @@ for (const [name, path] of [['covers', '/library?sort=title'], ['list', '/librar
       assert.equal(await page.locator('.lib-gap').count(), 0);
       const order = await page.evaluate(() => [...document.querySelectorAll('#lib-items [data-game]')].map((el) => el.textContent.match(/Garden (\d+)/)[1]));
       assert.deepEqual(order, Array.from({ length: order.length }, (_, i) => String(1000 + i)), 'every game once, in order');
-    } finally { await h.close(); }
+    } finally { await h.close(); await lib.ok('/settings', { method: 'PUT', body: { library_view: 'grid' } }); }
   });
 }
 
@@ -94,6 +96,48 @@ test('Back to a long Library • straight to the top, and back twice', UI, async
     assert.equal(await page.evaluate(() => scrollY), 0);
   } finally { await h.close(); }
 });
+
+for (const [width, view] of [[1280, 'grid'], [1480, 'grid'], [1280, 'list']]) {
+  test(`Back to a long Library • in a browser ${width} wide, ${view}: by the menu or by a game, the same place`, UI, async () => {
+    await lib.ok('/settings', { method: 'PUT', body: { library_view: view } });
+    const h = await openPage(browser, lib.origin, { viewport: { width, height: 800 }, reducedMotion: 'reduce' });
+    const { page } = h;
+    try {
+      await page.goto(`${lib.origin}/library?sort=title`);
+      await waitView(page);
+      if (view === 'grid') {
+        const cols = await page.locator('.lib-grid').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+        assert.equal(120 % cols === 0, width === 1280, `${cols} columns`);
+      }
+      for (let n = 1; n < 5; n++) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForFunction((want) => document.querySelectorAll('#lib-items [data-game]').length >= want, (n + 1) * 120);
+      }
+      const card = page.locator('#lib-items [data-game]', { hasText: 'Garden 1430' });
+      await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const was = await at(page, 'Garden 1430');
+      for (const way of ['menu', 'game', 'menu']) {
+        if (way === 'game') await card.click({ position: { x: 20, y: 20 } });
+        else await page.locator('a[href="/stats"]:visible').first().click();
+        await page.waitForFunction(() => location.pathname !== '/library');
+        await waitView(page);
+        await page.evaluate(() => history.back());
+        await card.waitFor();
+        await waitView(page);
+        await page.waitForTimeout(500);
+        near(await at(page, 'Garden 1430'), was, way);
+        assert.ok(await page.locator('.lib-gap').count() + await games(page).count() / 120 < 5, 'not everything is drawn again');
+        if (way === 'game') assert.ok(await card.evaluate((el) => el === document.activeElement || el.contains(document.activeElement)), 'the game you opened has the focus');
+      }
+      // up to the first: every game once, in order
+      for (let i = 0; i < 80 && await page.locator('.lib-gap').count(); i++) { await page.evaluate(() => window.scrollBy(0, -900)); await page.waitForTimeout(60); }
+      const names = await games(page).evaluateAll((all) => all.map((el) => Number(/Garden (\d+)/.exec(el.textContent)[1])));
+      assert.ok(names.length >= 480);
+      assert.deepEqual(names, names.map((_, i) => 1000 + i));
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); await lib.ok('/settings', { method: 'PUT', body: { library_view: 'grid' } }); }
+  });
+}
 
 test('Back to a long Library • the games do not wait for the shelves above them, and stay put when those come', UI, async () => {
   const h = await deep({ path: '/library' });
@@ -128,6 +172,19 @@ test('Back to a long Library • a page that cannot be read says so where it bel
     down = false;
     await again.click();
     await page.locator('#lib-items [data-game]', { hasText: 'Garden 1355' }).waitFor();
+  } finally { await h.close(); }
+});
+
+test('Back to a long Library • offline, seven columns: the pages kept on this device are enough', UI, async () => {
+  const h = await deep({ pages: 3, width: 1480 });
+  const { page } = h;
+  try {
+    // (a saved copy answers only what was asked before: pages of 120)
+    await page.route((u) => u.pathname === '/api/v1/games' && !['12', '120'].includes(u.searchParams.get('limit')), (route) => route.fulfill({ status: 503, json: { error: 'Offline' } }));
+    const was = await there(h, 'Garden 1300');
+    await page.waitForTimeout(300);
+    near(await at(page, 'Garden 1300'), was, 'the game opened');
+    assert.ok(await games(page).count() >= 360);
   } finally { await h.close(); }
 });
 
