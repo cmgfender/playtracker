@@ -3,8 +3,8 @@ export default {
   id: 'blasphemous', name: 'Blasphemous', aliases: ['Blasphemous'],
   prefix: ['blasphemous'],
   guide: {
-    about: 'Hard side-scrolling action in Cvstodia, a cursed land drawn from the religious art of Andalusia, by The Game Kitchen of Seville.',
-    start: 'Start with the first: the second follows from its true ending.',
+    about: "The Game Kitchen's side-scrolling action in Cvstodia, a land drawn from Spanish paintings, history and buildings.",
+    start: 'Start with the first: the second is set after it.',
   },
   look: ['#4a1a22', '#d9b04a'],
   entries: [

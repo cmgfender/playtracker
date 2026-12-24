@@ -8,7 +8,7 @@ export default {
   ],
   guide: {
     about: "Turn 10's track racing series for Xbox and PC, the serious side of Forza next to the open-world Horizon games.",
-    start: 'The newest one. There is no story to follow.',
+    start: 'The newest one.',
   },
   look: ['#14407a', '#e0457b'],
   entries: [

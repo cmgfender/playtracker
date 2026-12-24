@@ -6,8 +6,8 @@ export default {
     ['Danganronpa V3: Killing Harmony', 'Killing Harmony and after', 'A new cast in V3, then the board-game spin-off S'],
   ],
   guide: {
-    about: "Spike Chunsoft's murder mysteries: students are locked up with a cruel bear, and each killing ends in a class trial.",
-    start: 'Trigger Happy Havoc, then Goodbye Despair, then V3. Later games give away the endings of earlier ones.',
+    about: "Spike Chunsoft's murder mysteries: a robotic teddy bear forces students to kill each other, and each case ends in a class trial.",
+    start: 'Trigger Happy Havoc, then Goodbye Despair, then V3.',
   },
   look: ['#8c1230', '#e05a8a'],
   entries: [

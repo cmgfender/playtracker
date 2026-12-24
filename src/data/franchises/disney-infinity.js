@@ -3,8 +3,8 @@ export default {
   id: 'disney-infinity', name: 'Disney Infinity', aliases: ['Disney Infinity'],
   prefix: ['disney infinity'],
   guide: {
-    about: 'Toys that step into the game when you stand them on a base: Disney and Pixar first, then Marvel, then Star Wars.',
-    start: 'Figures from the older games work in 3.0, the last one.',
+    about: 'Toys that step into the game when you stand them on a base, from Disney, Pixar, Marvel and Star Wars.',
+    start: '3.0 is the last one.',
   },
   look: ['#0f4a8a', '#f5a33a'],
   entries: [

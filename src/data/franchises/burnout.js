@@ -8,8 +8,8 @@ export default {
     ['Burnout Paradise', 'Paradise City', 'The open world of Paradise, its re-releases, and Crash!'],
   ],
   guide: {
-    about: "Criterion's racing games about driving dangerously: near misses and wrong lanes fill the boost, and the crashes are half the point.",
-    start: 'Any of them. Burnout Paradise swaps set tracks for an open city.',
+    about: "Criterion's racing games about driving dangerously: risks such as facing oncoming traffic are rewarded, and the crashes are half the point.",
+    start: 'Any of them. Burnout Paradise has an open city to explore.',
   },
   look: ['#8f2a12', '#f2a01e'],
   entries: [

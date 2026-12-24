@@ -3,8 +3,8 @@ export default {
   id: 'company-of-heroes', name: 'Company of Heroes', aliases: ['Company of Heroes'],
   prefix: ['company of heroes'],
   guide: {
-    about: "Relic's strategy games of the Second World War, fought squad by squad for ground and cover: Normandy, the Eastern Front, then Italy and North Africa.",
-    start: 'Each war theatre stands on its own.',
+    about: "Relic's strategy games of the Second World War. The second goes to the Eastern Front, and the third to Italy and North Africa.",
+    start: 'Any of them, as each has a front of its own.',
   },
   look: ['#3b4328', '#d8b25a'],
   map: {

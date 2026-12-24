@@ -10,7 +10,7 @@ export default {
   ],
   guide: {
     about: "Capcom's courtroom adventures: gather evidence, question witnesses and catch the lie. Phoenix Wright leads the first games, and Apollo Justice, Miles Edgeworth and Ryunosuke Naruhodo have cases of their own.",
-    start: 'Phoenix Wright: Ace Attorney. The first three games are one story, and The Great Ace Attorney stands apart, more than a century earlier.',
+    start: 'Phoenix Wright: Ace Attorney. The first three games belong together, and The Great Ace Attorney stands apart, near the end of the 19th century.',
   },
   look: ['#23407a', '#b8362e'],
   map: {

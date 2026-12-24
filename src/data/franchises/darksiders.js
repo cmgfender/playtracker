@@ -3,8 +3,8 @@ export default {
   id: 'darksiders', name: 'Darksiders', aliases: ['Darksiders'],
   prefix: ['darksiders'],
   guide: {
-    about: 'Each game follows one of the Four Horsemen after the end of the world has come too early: War, Death, Fury and, in Genesis, Strife.',
-    start: 'They tell one stretch of events from different sides, so the first game is the place to begin.',
+    about: 'Each game follows one of the Four Horsemen of the Apocalypse: War, Death, Fury and, in Genesis, Strife.',
+    start: 'The first game. II and III run alongside it, and Genesis is set before.',
   },
   look: ['#5a1f1a', '#e8a33d'],
   map: {

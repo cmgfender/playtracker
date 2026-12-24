@@ -10,8 +10,8 @@ export default {
     ['Dynasty Warriors 9', 'Open world and Origins', "9's open China and its Empires, then the reboot Origins"],
   ],
   guide: {
-    about: "Koei's one-against-a-thousand battles through China's Three Kingdoms, from the Yellow Turban rebellion on. The first game was a one-on-one fighter.",
-    start: 'The newest, Dynasty Warriors: Origins, or 8. Most of them tell the same history again.',
+    about: "Koei's battles through China's Three Kingdoms, made by Omega Force. The first game was a one-on-one fighter.",
+    start: 'The newest, Dynasty Warriors: Origins.',
   },
   look: ['#7a1a1a', '#d9b04a'],
   entries: [

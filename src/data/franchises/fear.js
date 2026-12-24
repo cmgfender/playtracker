@@ -4,7 +4,7 @@ export default {
   prefix: ['f.e.a.r'],
   guide: {
     about: 'Shooters with horror in them: slow time down, fight clever soldiers, and never be sure where the girl named Alma is.',
-    start: 'Play them in order: the three games are one story.',
+    start: 'Start with the first: the second and third follow on from it.',
   },
   look: ['#4d1010', '#e5563c'],
   entries: [

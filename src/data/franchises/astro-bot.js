@@ -3,8 +3,8 @@ export default {
   id: 'astro-bot', name: 'Astro Bot', aliases: ['Astro Bot', 'ASTRO BOT'],
   prefix: ['astro bot', "astro's playroom"],
   guide: {
-    about: "Team Asobi's platformers with a small white robot, each showing off what PlayStation's newest hardware can do.",
-    start: "Astro's Playroom comes with every PS5 and leads into Astro Bot. Rescue Mission needs a PS VR.",
+    about: "Team Asobi's platformers with a small robot. Astro's Playroom shows off the PS5's controller.",
+    start: "Astro's Playroom, which is free on PS5, then Astro Bot. Rescue Mission needs a PS VR.",
   },
   look: ['#0f3f8a', '#6fe0ff'],
   map: {

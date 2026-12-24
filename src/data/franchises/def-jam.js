@@ -4,7 +4,7 @@ export default {
   prefix: ['def jam'],
   guide: {
     about: 'Rappers of the Def Jam label fight it out, first as wrestlers and then in the streets of New York.',
-    start: 'Fight for NY goes on from Vendetta, and is the one to play.',
+    start: 'Either one: Fight for NY goes on from Vendetta.',
   },
   look: ['#1f1f2a', '#e84a3a'],
   entries: [

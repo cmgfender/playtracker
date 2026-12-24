@@ -6,8 +6,8 @@ export default {
     ['Divinity: Original Sin', 'Original Sin', "Larian's turn-based co-op RPGs"],
   ],
   guide: {
-    about: "Larian Studios' role-playing games set in Rivellon. They have changed form many times, from action games to the turn-based Original Sin.",
-    start: 'Divinity: Original Sin II. It is set long after the first and does not need it.',
+    about: "Larian Studios' role-playing games set in the world of Rivellon.",
+    start: 'Divinity: Original Sin, or its sequel.',
   },
   entries: [
     [2002, 'Divine Divinity'],

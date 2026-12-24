@@ -7,8 +7,8 @@ export default {
     ['Contra Anniversary Collection', 'Contra today', 'The Anniversary Collection, Rogue Corps and Operation Galuga'],
   ],
   guide: {
-    about: "Konami's run-and-gun games: two soldiers, a lot of aliens and very few second chances.",
-    start: 'Contra or Contra III: The Alien Wars. The story hardly matters.',
+    about: "Konami's run-and-gun games: two commandos against alien invaders.",
+    start: 'Contra or Contra III: The Alien Wars.',
   },
   entries: [
     [1987, 'Contra', 'main', { aka: ['Gryzor'] }],

@@ -3,8 +3,8 @@ export default {
   id: 'flatout', name: 'FlatOut', aliases: ['FlatOut'],
   prefix: ['flatout'],
   guide: {
-    about: 'Dirty racing where the driver goes through the windscreen. The first ones are by Bugbear, who went on to make Wreckfest.',
-    start: 'Ultimate Carnage, a fuller FlatOut 2, is the favourite.',
+    about: 'Racing games full of wrecks and silly physics. Bugbear made the first two, and went on to make Wreckfest.',
+    start: 'FlatOut 2, or Ultimate Carnage, its remake.',
   },
   look: ['#5a3a1a', '#ff8a2a'],
   entries: [

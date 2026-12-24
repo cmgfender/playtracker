@@ -7,8 +7,8 @@ export default {
     ['Age of Empires: Definitive Edition', 'Definitive Editions', 'The Definitive Editions, Age of Empires IV and Retold'],
   ],
   guide: {
-    about: "Real-time strategy through history: gather, build, advance from age to age, and conquer. Ensemble Studios made the first three, and Relic and World's Edge made the fourth.",
-    start: 'Any of them: each covers its own stretch of history. The Definitive Editions are the ones still kept up to date.',
+    about: 'Real-time strategy through history: gather, build, advance from age to age, and conquer. Ensemble Studios began the series, and Relic made the fourth.',
+    start: 'Any of them. The first three also come as Definitive Editions.',
   },
   entries: [
     [1997, 'Age of Empires'],

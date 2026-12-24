@@ -9,8 +9,8 @@ export default {
     ['Atelier Ryza: Ever Darkness & the Secret Hideout', 'Ryza and after', "Ryza's Secret trilogy, then Resleriana and Yumia"],
   ],
   guide: {
-    about: "Gust's role-playing games about alchemists: gather, mix and take requests, with smaller stakes than most. The games come in groups of two to four that share a world, such as Arland, Dusk, Mysterious and Secret.",
-    start: 'The first game of any group: Rorona, Ayesha, Sophie or Ryza. No group needs another one.',
+    about: "Gust's role-playing games about alchemists. Most come in groups of two to four, such as Arland, Dusk, Mysterious and Secret.",
+    start: 'The first game of any group: Rorona, Ayesha, Sophie or Ryza. Each group tells a story of its own.',
   },
   look: ['#6a4a7c', '#e6a86b'],
   entries: [

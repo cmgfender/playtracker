@@ -2,8 +2,8 @@
 export default {
   id: 'crusader-kings', name: 'Crusader Kings', aliases: ['Crusader Kings'], prefix: ['crusader kings'],
   guide: {
-    about: "Paradox's strategy games about a medieval family rather than a country: marry, scheme and inherit, and play on as your heir.",
-    start: 'Crusader Kings III. Each game stands alone.',
+    about: "Paradox's strategy games about a medieval family rather than a country: build your dynasty, and play on as your heir.",
+    start: 'Crusader Kings III, the latest.',
   },
   entries: [
     [2004, 'Crusader Kings'],

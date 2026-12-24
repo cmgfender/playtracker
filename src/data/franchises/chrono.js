@@ -3,7 +3,7 @@ export default {
   id: 'chrono', name: 'Chrono', aliases: ['Chrono'], prefix: ['chrono trigger', 'chrono cross', 'radical dreamers'],
   guide: {
     about: "Square's role-playing games about time travel, and the parallel worlds that come of it.",
-    start: 'Chrono Trigger, then Chrono Cross, which is set in the same world with a new cast.',
+    start: 'Chrono Trigger, then Chrono Cross, whose story has its roots in it.',
   },
   look: ['#1f4f73', '#d9a13b'],
   entries: [

@@ -4,7 +4,7 @@ export default {
   prefix: ['assetto corsa'],
   guide: {
     about: 'Racing simulations by Kunos Simulazioni of Italy, built around laser-scanned circuits and how a car really handles.',
-    start: 'The first has the most cars and tracks; Competizione is all about GT racing.',
+    start: 'Start with the first, which has both road and race cars.',
   },
   look: ['#6b1518', '#e8e2d4'],
   entries: [

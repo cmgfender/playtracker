@@ -7,8 +7,8 @@ export default {
     ['Disgaea 5: Alliance of Vengeance', 'Disgaea 5 to 7', '5, 6 and 7 on PS4 and Switch, their Complete editions, and Mayhem'],
   ],
   guide: {
-    about: "Nippon Ichi's tactical role-playing games set in comic netherworlds, where levels run into the thousands and damage into the billions.",
-    start: 'Any numbered game: each has a new cast. The first is the best known.',
+    about: "Nippon Ichi's tactical role-playing games set in the Netherworld, where levels run into the thousands.",
+    start: 'Start with the first: Laharl, Etna and Flonne come back in the later ones.',
   },
   look: ['#6b1f4a', '#f0a63c'],
   entries: [

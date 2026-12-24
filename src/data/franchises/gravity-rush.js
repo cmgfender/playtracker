@@ -3,7 +3,7 @@ export default {
   id: 'gravity-rush', name: 'Gravity Rush', aliases: ['Gravity Rush'],
   prefix: ['gravity rush'],
   guide: {
-    about: 'Kat can choose which way is down, and falls across a floating city. By Keiichiro Toyama, who made the first Silent Hill.',
+    about: 'Kat can choose which way is down, and falls across a floating city. By Keiichiro Toyama, the director of Silent Hill.',
     start: 'Start with Gravity Rush Remastered: the second goes on from it.',
   },
   look: ['#4a1f3f', '#f2a24a'],

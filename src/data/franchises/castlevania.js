@@ -9,7 +9,7 @@ export default {
   ],
   guide: {
     about: "Konami's gothic action games: the Belmonts and their heirs against Dracula, over centuries. The early ones go stage by stage, and Symphony of the Night opened up the castle to explore.",
-    start: 'Symphony of the Night or Aria of Sorrow for exploring, Super Castlevania IV for the stages. Lords of Shadow is a separate retelling.',
+    start: 'Symphony of the Night or Aria of Sorrow for exploring, or the first game for the stages. Lords of Shadow starts the story over.',
   },
   look: ['#4a1426', '#b8893b'],
   map: {

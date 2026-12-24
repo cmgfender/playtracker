@@ -2,7 +2,7 @@
 export default {
   id: 'bravely-default', name: 'Bravely Default', aliases: ['Bravely Default', 'Bravely'], prefix: ['bravely default', 'bravely second'],
   guide: {
-    about: "Square Enix's old-style role-playing games with a twist: save turns up, or spend them ahead of time.",
+    about: "Square Enix's role-playing games with a twist: defend to save up actions, then spend several in one turn.",
     start: 'Bravely Default, then Bravely Second, its sequel. Bravely Default II is a new story in a new world.',
   },
   entries: [

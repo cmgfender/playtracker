@@ -7,7 +7,7 @@ export default {
   ],
   guide: {
     about: "Lionhead's fairy-tale role-playing games in Albion: grow from child to hero, or to villain, and be loved or feared for it.",
-    start: 'Fable, or its Anniversary remaster. Each later game is set generations on.',
+    start: 'Fable, or Anniversary, its remake. Fable II is set 500 years later, and III fifty years after that.',
   },
   look: ['#2f6b4f', '#d9a93a'],
   map: {

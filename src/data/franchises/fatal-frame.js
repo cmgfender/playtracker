@@ -7,8 +7,8 @@ export default {
     ['Fatal Frame: Maiden of Black Water (2021)', 'Every platform', 'Koei Tecmo brings the series to every platform, and remakes II'],
   ],
   guide: {
-    about: 'Japanese ghost stories, known as Project Zero in Europe: explore old houses and fight spirits with a camera.',
-    start: 'Any of them, as each has its own haunting. Crimson Butterfly, the second, is the best known.',
+    about: 'Japanese ghost stories, known as Project Zero in Europe: your only defence against the spirits is a camera.',
+    start: 'Any of them, as each has its own story. Crimson Butterfly, the second, was remade in 2026.',
   },
   look: ['#4a1f24', '#b8a27a'],
   entries: [

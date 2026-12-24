@@ -2,8 +2,8 @@
 export default {
   id: 'bayonetta', name: 'Bayonetta', aliases: ['Bayonetta'], prefix: ['bayonetta'],
   guide: {
-    about: "PlatinumGames' action games about a witch who fights angels and demons with guns, hair and perfectly timed dodges.",
-    start: 'Bayonetta, then 2 and 3. Bayonetta Origins tells of Cereza as a child, and plays quite differently.',
+    about: "PlatinumGames' action games about a witch who fights with pistols, guns in her heels and her own magical hair.",
+    start: 'Bayonetta, then 2 and 3. Bayonetta Origins goes back to Cereza as a young girl.',
   },
   look: ['#4a1d5c', '#d64a7a'],
   entries: [
