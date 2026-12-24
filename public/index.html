@@ -16,7 +16,9 @@
   <link rel="stylesheet" href="/brand.css">
   <link rel="stylesheet" href="/app.css">
   <!-- before the first paint: theme, accent (the old default #7c5cff reads as #7656ff), its text ink and on-accent flag, layout -->
-  <script>try{var d=document.documentElement,t=localStorage.getItem('pt-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'');if(t)d.dataset.theme=t;var a=localStorage.getItem('pt-accent');if(a)d.style.setProperty('--accent',a=='#7c5cff'?'#7656ff':a);var u=JSON.parse(localStorage.getItem('pt-ui')||'{}');for(var k in u)if(k=='ink')d.style.setProperty('--accent-ink',u[k]);else d.dataset[k]=u[k]}catch(e){}</script>
+  <script>try{var d=document.documentElement,t=localStorage.getItem('pt-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'');if(t)d.dataset.theme=t;var a=localStorage.getItem('pt-accent');if(a)d.style.setProperty('--accent',a=='#7c5cff'?'#7656ff':a);var u=JSON.parse(localStorage.getItem('pt-ui')||'{}');for(var k in u)if(k=='ink')d.style.setProperty('--accent-ink',u[k]);else d.dataset[k]=u[k]}catch(e){}
+  // (a browser from before the autumn of 2020 cannot read the app, and would show the opening screen for ever)
+  if(!window.Promise||!Promise.any)addEventListener('DOMContentLoaded',function(){document.getElementById('app').innerHTML='<div class="empty" style="padding:15vh 24px 0;text-align:center"><h2>This browser is too old for Vestigo</h2><p>Update it, or open this page in a newer Chrome, Edge, Firefox or Safari.</p></div>'})</script>
 </head>
 <body>
   <div id="app">
@@ -25,8 +27,6 @@
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <div class="vh" id="alerts" role="alert"></div>
   <noscript>Vestigo needs JavaScript.</noscript>
-  <!-- a browser from before the autumn of 2020 cannot read the scripts below, and would show the opening screen for ever -->
-  <script>if(!window.Promise||!Promise.any)document.getElementById('app').innerHTML='<div class="empty" style="padding:15vh 24px 0;text-align:center"><h2>This browser is too old for Vestigo</h2><p>Update it, or open this page in a newer Chrome, Edge, Firefox or Safari.</p></div>'</script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>
