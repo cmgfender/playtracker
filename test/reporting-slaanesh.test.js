@@ -61,6 +61,13 @@ test('what you did there stays: a status, your playthroughs, your comment', asyn
   assert.deepEqual([s.of(3), s.of(2), s.of(1).length, s.games.get(1).owned_vaults], [['Wishlist'], ['Wishlist'], 2, 'GOG']);
 });
 
+test('a game matched again goes as the game it is now, and one that gets a deleted game’s number too', async () => {
+  const s = net(); s.add(3, 'Backlog'); const { add, r, db } = start(s); const a = add('A', { igdb: 1 }); const b = add('B', { igdb: 2, status: 'backlog' }); await r.send('slaanesh');
+  db.prepare('UPDATE game_meta SET igdb_id = 5 WHERE game_id = ?').run(a); db.prepare('UPDATE game_meta SET igdb_id = 3 WHERE game_id = ?').run(b); await r.send('slaanesh');
+  assert.deepEqual([s.of(5), s.of(1), s.of(3), r.status('slaanesh').pending], [['Playing'], ['Playing'], ['Backlog'], 0]);
+  db.prepare("UPDATE games SET status = 'playing' WHERE id = ?").run(b); s.games.get(3).game_status = 'Wishlist'; await r.send('slaanesh'); assert.deepEqual(s.of(3), ['Wishlist'], 'set there by hand');
+});
+
 test('statuses renamed or removed there: another on the same list, or none', async () => {
   const s = net({ Now: ['playing'], Done: ['played'], Pile: ['backlog'] }); const { add, r } = start(s);
   add('A', { igdb: 1 }); add('B', { igdb: 2, status: 'completed' }); add('C', { igdb: 3, status: 'wishlist' }); add('D', { igdb: 4, status: 'backlog' });
