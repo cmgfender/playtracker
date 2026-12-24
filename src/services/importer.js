@@ -657,8 +657,47 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(titleOf(row)));
   }
 
-  return tx(db, () => {
+  // Games of one title that Vestigo kept apart, in a tracker's file: each row is a game of its own
+  // (whole_key: the id Vestigo gave a game IGDB has no match for). A row goes to the game here that
+  // holds its hours, and the rows left over become games of their own.
+  const gameMeant = new Map(); // row -> the game it is
+  const splitTwins = () => {
+    const titles = new Map();
     for (const row of rows) {
+      if (!row?.whole_game || flag(row.separate_play)) continue;
+      const norm = normalizeTitle(titleOf(row));
+      titles.set(norm, [...(titles.get(norm) || []), row]);
+    }
+    const apart = new Map();
+    for (const [norm, all] of titles) {
+      if (all.length < 2 || !all.some((row) => row.whole_key)) continue;
+      const free = st.gamesNamed.all(norm).map((g) => ({ ...g, minutes: st.copiesOf.all(g.id).reduce((n, e) => n + (e.excluded ? 0 : e.playtime_min), 0) }));
+      const take = (row, g) => { gameMeant.set(row, g.id); free.splice(free.indexOf(g), 1); };
+      const known = (row) => free.find((g) => g.igdb_id && g.igdb_id === row.whole_game);
+      const minutes = (row) => Number(row.playtime_minutes) || 0;
+      for (const row of all) if (known(row)) take(row, known(row));
+      const open = all.filter((row) => !gameMeant.has(row) && row.whole_key).sort((a, b) => minutes(b) - minutes(a));
+      for (const row of open) {
+        const fits = free.filter((g) => !g.igdb_id && g.minutes >= minutes(row)).sort((a, b) => a.minutes - b.minutes)[0];
+        if (fits) take(row, fits);
+      }
+      // (none here yet: the first row makes the game that goes by the title)
+      let main = all.some((row) => !row.whole_key || gameMeant.has(row));
+      for (const row of open) {
+        if (gameMeant.has(row)) continue;
+        const grown = free.find((g) => !g.igdb_id);
+        if (grown) take(row, grown);
+        else if (!main) main = true;
+        else apart.set(row, { ...row, account: `yamtrack ${row.whole_key}`, separate_play: true, vestigo_group: 2 ** 52 + apart.size, whole_game: undefined });
+      }
+    }
+    return apart;
+  };
+
+  return tx(db, () => {
+    const ownGames = splitTwins();
+    for (const given of rows) {
+      const row = ownGames.get(given) || given;
       if (!row || typeof row !== 'object' || Array.isArray(row)) { res.skipped++; continue; }
       const title = titleOf(row);
       if (!title) { res.skipped++; continue; }
@@ -851,7 +890,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const named = st.gamesNamed.all(norm).map((g) => ({ ...g, copies: st.copiesOf.all(g.id) }));
         // of several games with one title: the ones with its IGDB id. Else the one whose hours it fits
         // best, or the one an earlier file is in
-        let here = wholeId ? named.filter((g) => g.igdb_id === wholeId) : [];
+        let here = named.filter((g) => (gameMeant.has(row) ? g.id === gameMeant.get(row) : wholeId && g.igdb_id === wholeId));
         if (!here.length && !separate) {
           const open = named.filter((g) => !g.igdb_id);
           here = open.length && !wholeId ? open : named;
