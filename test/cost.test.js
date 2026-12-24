@@ -155,3 +155,14 @@ test('a library from before has the column after the update, and no prices', asy
   const cols = t.db.prepare('PRAGMA table_info(games)').all().map((c) => c.name);
   assert.ok(cols.includes('paid'));
 });
+
+test('one subscription, whatever the capitals of its name, accents too', async () => {
+  const a = await t.createGame('Cost Club A'); const b = await t.createGame('Cost Club B');
+  await t.logSession(a.id, 60, at('2026-03-10')); await t.logSession(b.id, 60, at('2026-03-12'));
+  await t.patch(`/games/${a.id}`, { have: 'subscription', have_via: 'Été Club' });
+  await t.patch(`/games/${b.id}`, { have: 'subscription', have_via: 'été club' });
+  assert.equal((await t.put('/subscriptions', { name: 'ÉTÉ CLUB', monthly: 10 })).status, 200);
+  const subs = (await t.get('/stats/cost')).data.subscriptions.filter((x) => /club/i.test(x.name));
+  assert.deepEqual(subs, [{ name: 'ÉTÉ CLUB', monthly: 10, months: 1, cost: 10, minutes: 120, games: 2, per_hour: 5 }]);
+  await t.put('/subscriptions', { name: 'été club', monthly: null });
+});
