@@ -21,7 +21,7 @@ import { playedOn } from '../../services/playedon.js';
 import { checkTracked } from '../../services/playthroughs.js';
 import { familyOf } from '../../services/platforms.js';
 import { HttpError, recordId, routeId, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
-import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
+import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
 function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
@@ -313,7 +313,8 @@ export function register(r, app, ctx) {
     const cur = /^(\d+):(\d+)$/.exec(q.before || '');
     if (cur) { pw.push('(s.sort_time < ? OR (s.sort_time = ? AND s.id < ?))'); pargs.push(Number(cur[1]), Number(cur[1]), Number(cur[2])); }
     // the achievements unlocked during each session of the page (two queries for the page)
-    const items = withSessionAchievements(db, db.prepare(`${SESSION_SELECT} ${pw.length ? `WHERE ${pw.join(' AND ')}` : ''} ORDER BY s.sort_time DESC, s.id DESC LIMIT ? OFFSET ?`)
+    const select = q.versions === '1' ? VERSIONED_SESSION_SELECT : SESSION_SELECT;
+    const items = withSessionAchievements(db, db.prepare(`${select} ${pw.length ? `WHERE ${pw.join(' AND ')}` : ''} ORDER BY s.sort_time DESC, s.id DESC LIMIT ? OFFSET ?`)
       .all(...pargs, limit, cur ? 0 : offset).map(s => q.versions === '1'
         ? { ...sessionRow(s), version: version(s) } : sessionRow(s)));
     const last = items.at(-1);
@@ -328,9 +329,11 @@ export function register(r, app, ctx) {
   // SQLite can reuse a session number after a deletion or restore. A sheet
   // opened on another device must never modify its replacement. Include
   // personal edits, but keep notes and titles out of the request URL.
-  const readSession = id => db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id);
+  const readSession = id => db.prepare(`${VERSIONED_SESSION_SELECT} WHERE s.id = ?`).get(id);
   const version = s => createHash('sha256').update(JSON.stringify([
     s.id, s.game_id, s.entry_id, s.account_id, s.sync_id, s.created_at, s.title, s.source, s.kind,
+    s.game_created_at, s.account_created_at, s.account_name, s.first_seen_at, s.ext_id,
+    s.platform, s.played_on, s.device, s.excluded,
     s.minutes, s.window_start, s.window_end, s.started_at, s.ended_at, s.confidence, s.basis, s.note
   ])).digest('hex');
   const sessionQuery = { ...FIX_Q, if_version: 'Version returned when opening this session. Reject a stale edit with 409.' };
@@ -510,7 +513,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/sessions/bulk', (c) => {
     const ids = [...new Set(arr(c.body.ids, 'ids').map(recordId))]; // a repeated id acts once
     if (c.body.versions !== undefined) {
-      const read = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`);
+      const read = db.prepare(`${VERSIONED_SESSION_SELECT} WHERE s.id = ?`);
       for (const id of ids) {
         const row = read.get(id);
         if (!row || c.body.versions?.[id] !== version(row)) {
