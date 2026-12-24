@@ -37,12 +37,24 @@ test('marks go to the right shelf, only for you, and what you wrote there stays'
   assert.equal((await r.send('neodb')).sent, 2);
   assert.deepEqual(s.marks.get(uuid(1)), { shelf_type: 'complete', visibility: 0, comment_text: 'So good', tags: ['roguelike'], rating_grade: 9, created_time: new Date(2025, 4, 21, 12).toISOString(), post_to_fediverse: false });
   assert.deepEqual(s.marks.get(uuid(2)), { created_time: '2026-01-01T00:00:00Z', shelf_type: 'wishlist', visibility: 2, comment_text: '', tags: [], rating_grade: 0, post_to_fediverse: false });
-  // a new rating on the same shelf keeps its day; no rating here keeps the one there
-  db.prepare('UPDATE games SET rating = NULL, completed_on = ? WHERE id = ?').run('2025-06-01', a);
+  // a new rating on the same shelf keeps its day
+  db.prepare('UPDATE games SET rating = 8, completed_on = ? WHERE id = ?').run('2025-06-01', a);
   await r.send('neodb');
-  assert.equal(s.marks.get(uuid(1)).rating_grade, 9); assert.equal(s.marks.get(uuid(1)).created_time, new Date(2025, 4, 21, 12).toISOString());
+  assert.equal(s.marks.get(uuid(1)).rating_grade, 8); assert.equal(s.marks.get(uuid(1)).created_time, new Date(2025, 4, 21, 12).toISOString());
   assert.ok(s.posts.every((p) => p.post_to_fediverse === false));
   assert.match((await r.test('neodb')).message, /knows you/);
+});
+
+test('a rating taken back leaves NeoDB too, and one made only there stays', async () => {
+  const s = site(); const { db, add, settings } = library();
+  const a = add('Hades', { status: 'playing', rating: 9, igdb: 5 }); s.known.set('https://www.igdb.com/games/hades', uuid(1));
+  const r = new Reporting({ db, settings, fetch: s.fetch, targets: [neodb] }); connect(r);
+  const set = async (sql) => { db.exec(`UPDATE games SET ${sql} WHERE id = ${a}`); await r.send('neodb'); return s.marks.get(uuid(1)).rating_grade; };
+  assert.equal(await set('rating = 9'), 9);
+  assert.equal(await set('rating = NULL'), 0);
+  s.marks.get(uuid(1)).rating_grade = 6; // (rated on NeoDB since)
+  assert.equal(await set("status = 'paused', completed_on = '2025-06-01'"), 6);
+  assert.equal(await set("status = 'dropped'"), 6);
 });
 
 test('a game NeoDB is still looking up waits, and is not asked for again at once', async (t) => {
