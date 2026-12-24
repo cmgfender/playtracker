@@ -1389,3 +1389,9 @@ export function bindShare(view) {
     } catch (e) { fail(e); } finally { b.disabled = false; }
   }));
 }
+
+/** An amount in the currency of Settings > Appearance ("$59.99"; whole amounts without ".00"). */
+export function money(n, currency = 'USD') {
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(n); } catch { return `${n.toFixed(whole ? 0 : 2)} ${currency}`; }
+}

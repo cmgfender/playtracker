@@ -11,6 +11,7 @@ import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
+import { costOverview, setSubscription, subscriptions } from '../../services/cost.js';
 import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
 import { estimatesParam } from './common.js';
@@ -261,6 +262,24 @@ export function register(r, app, ctx) {
     tag: 'stats',
     query: { range: '7d|30d|90d|365d|year:2026|all (default 365d)', platform: '', estimates: 'include|exclude', limit: 'findings returned (default 8)' },
     returns: '{ range: { from, to, label }, findings: [{ id, title, score, parts: [text | { g: game id, t: title } | { d: YYYY-MM-DD, p: day|month|year } | { b: a figure } | { l: href, t: text }] }] } the most telling first',
+  });
+  r.get('/api/v1/stats/cost', () => costOverview(db, settings), {
+    summary: 'What an hour cost you: what you paid for games over the hours you played them, and each subscription you gave a monthly price over the hours of the games you have through it. Empty until you type a price',
+    tag: 'stats',
+    returns: '{ currency (the "currency" setting), games: [{ id, title, cover_url, paid, minutes, per_hour | null (not played) }] (dearest hour first), bought: { games, paid, minutes, per_hour | null }, '
+      + 'subscriptions: [{ name, monthly | null (no price given), months (months with play on a game you have through it), cost | null (monthly x months), minutes, games, per_hour | null }] }',
+  });
+  r.put('/api/v1/subscriptions', (c) => {
+    const all = setSubscription(settings, c.body?.name, c.body?.monthly);
+    return { subscriptions: Object.values(all).map((s) => ({ name: s.name, monthly: s.monthly / 100 })) };
+  }, {
+    summary: 'Say what a subscription costs a month (Game Pass, PS Plus ...), or take its price away (monthly: null). It is found by its name, the one given to games under "How you have it"',
+    tag: 'stats',
+    body: '{ name, monthly: a number like 16.99, or null }',
+    returns: '{ subscriptions: [{ name, monthly }] }',
+  });
+  r.get('/api/v1/subscriptions', () => ({ subscriptions: Object.values(subscriptions(settings)).map((s) => ({ name: s.name, monthly: s.monthly / 100 })) }), {
+    summary: 'The subscriptions you gave a monthly price', tag: 'stats', returns: '{ subscriptions: [{ name, monthly }] }',
   });
   r.get('/api/v1/legends', () => legends(db, settings), {
     summary: 'Legends: the stories in your career - eras of your own (and eras found in your play, to adopt), then the series, makers, console generations, trends, genres and platforms found in your library, the most played first',

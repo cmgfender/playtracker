@@ -100,8 +100,8 @@ test('an export says it, and an import fills only games that say nothing', async
   assert.ok(!('have' in doc.games.find((x) => x.title === 'Have Export Plain')));
   const csv = (await t.get('/export?format=csv')).data;
   const head = csv.split('\n')[0].split(',');
-  assert.deepEqual(head.slice(-2), ['have', 'have_via'], 'new columns go at the end');
-  assert.match(csv.split('\n').find((l) => l.startsWith('Have Export,')), /,subscription,Game Pass$/);
+  assert.deepEqual(head.slice(-3), ['have', 'have_via', 'paid'], 'new columns go at the end');
+  assert.match(csv.split('\n').find((l) => l.startsWith('Have Export,')), /,subscription,Game Pass,$/);
   // into another library
   const other = await startApp();
   try {

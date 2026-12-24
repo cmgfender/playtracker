@@ -6,6 +6,7 @@ import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
+import { cents } from '../../services/cost.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
@@ -393,6 +394,7 @@ export function register(r, app, ctx) {
       const h = haveFields(b, cur);
       sets.push('have = ?', 'have_via = ?'); args.push(h.have, h.have_via);
     }
+    if ('paid' in b) { sets.push('paid = ?'); args.push(cents(b.paid, 'What you paid')); }
     // dates sent with a status (the status toast's Undo takes back the date the status gave):
     // checked like any change of dates (PATCH /games/{id}/dates is the fix that keeps them undoable)
     const dated = DATE_FIELDS.filter((f) => f in b);
@@ -436,7 +438,7 @@ export function register(r, app, ctx) {
           : `Changed the cover of ${was}`;
     return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
   }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover',
-    body: '{ status?, rating?, have? (bought|subscription|borrowed|disc, or null: not said), have_via? (from what or whom, up to 60 characters), notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
+    body: '{ status?, rating?, have? (bought|subscription|borrowed|disc, or null: not said), have_via? (from what or whom, up to 60 characters), paid? (what you paid for it, like 59.99, or null), notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
     query: FIX_Q,
     returns: `the game, and stamped: the date column a new status filled (status beaten / completed / dropped with play in the last ${STAMP_DAYS} days and no date yet: the day of that play) | null. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
 

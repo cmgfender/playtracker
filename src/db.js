@@ -556,6 +556,11 @@ export const MIGRATIONS = [
     const cols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
     for (const col of ['have', 'have_via']) if (!cols.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} TEXT`);
   },
+  // 29: what you paid for a game, in hundredths of your currency (services/cost.js). Nothing is
+  //     filled in: a game has no price until you type one. Safe to run again.
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(games)').all().some((c) => c.name === 'paid')) db.exec('ALTER TABLE games ADD COLUMN paid INTEGER');
+  },
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */

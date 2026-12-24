@@ -39,6 +39,7 @@ const SHIPPED = [
   /* 26 */ '4bbaf2848a89',
   /* 27 */ 'aa69d0a58ede',
   /* 28 */ '746d3d36c6cd',
+  /* 29 */ '30a41f5317d8',
 ];
 
 const fingerprint = (m) => crypto.createHash('sha256').update(String(m)).digest('hex').slice(0, 12);

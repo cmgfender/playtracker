@@ -1,7 +1,7 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
-import { checkFirstImport, prose } from './pages/shared.js';
+import { checkFirstImport, prose, money } from './pages/shared.js';
 import { BRAND } from './brand.js';
 
 /*
@@ -50,10 +50,12 @@ export async function insights(view, stale) {
     years: (q.get('years') || '').split(',').map(Number).filter((y) => y > 1970),
     yoy: q.get('yoy') === 'total' ? 'total' : 'month',
   };
-  const [lt, years, ig] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null)]);
+  const [lt, years, ig, money0] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null), api('/stats/cost').catch(() => null)]);
   if (stale()) return;
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
-  const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
+  const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : [...SECTIONS];
+  // what an hour cost: only once a price has been typed (a game's menu, How you have it)
+  if (money0 && (money0.games.length || money0.subscriptions.some((x) => x.monthly != null))) SECS.push(['cost', 'What an hour cost', 'From the prices you typed · whatever the range', 420]);
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
@@ -107,7 +109,7 @@ export async function insights(view, stale) {
       body.innerHTML = none(`Could not load this section: ${esc(e.message)}`);
     } finally { if (my === seq[id]) body.removeAttribute('aria-busy'); }
   }
-  const RENDER = { findings, when, what, style, genres, records, ach, yoy, library };
+  const RENDER = { findings, when, what, style, genres, records, ach, yoy, library, cost };
 
   // what stands out: told, not charted - the charts below are for looking further
   async function findings() {
@@ -349,6 +351,18 @@ export async function insights(view, stale) {
       </tbody></table></div></div>`;
   }
 
+  async function cost() {
+    const c = await api('/stats/cost');
+    const m = (n) => money(n, c.currency);
+    const hours = (min) => fmtMin(min, { short: true });
+    const games = c.games.slice(0, 12).map((g) => `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${m(g.paid)} · ${g.minutes >= 1 ? hours(g.minutes) : 'not played yet'}</div></div>${g.per_hour == null ? '' : `<div class="amt" data-cost-hour>${m(g.per_hour)}<span class="unit"> an hour</span></div>`}</a>`).join('');
+    const subs = c.subscriptions.filter((x) => x.monthly != null).map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${m(x.monthly)} a month · ${plural(x.months, 'month')} played</div></div>${x.per_hour == null ? '' : `<div class="amt" data-cost-hour>${m(x.per_hour)}<span class="unit"> an hour</span></div>`}</div>`).join('');
+    const b = c.bought;
+    return `<div class="grid cols-2">
+      ${games ? `<div class="card"><div class="card-h"><h2>Games you paid for</h2>${b.per_hour == null ? '' : `<span class="tiny muted">${m(b.per_hour)} an hour over all ${b.games}</span>`}</div><div class="list" id="ins-cost-games">${games}</div>${c.games.length > 12 ? `<p class="tiny muted" style="margin:12px 0 0">The ${c.games.length - 12} with the cheapest hours are not shown.</p>` : ''}</div>` : ''}
+      ${subs ? `<div class="card"><div class="card-h"><h2>Subscriptions</h2></div><div class="list" id="ins-cost-subs">${subs}</div><p class="tiny muted" style="margin:12px 0 0">A month counts when you played a game you have through it.</p></div>` : ''}
+    </div>`;
+  }
   async function library() {
     const [l, reality] = await Promise.all([api('/stats/library'), api('/stats/backlog').catch(() => null)]);
     const st = l.by_status.filter((s) => s.games);

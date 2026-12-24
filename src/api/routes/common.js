@@ -165,6 +165,8 @@ export function gameRow(g) {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
     have: g.have || null, have_via: g.have ? g.have_via || null : null,
+    // what you paid for it, in your currency (null: not said)
+    paid: g.paid == null ? null : g.paid / 100,
     played: !!g.is_played, minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
     ...(g.excluded_minutes ? { excluded_minutes: g.excluded_minutes } : {}),
     // A manual entry is where future sessions are logged. Keep that source
