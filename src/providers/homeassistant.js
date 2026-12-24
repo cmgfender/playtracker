@@ -144,7 +144,11 @@ export const homeassistant = {
         states.push(...r.flat());
       }
       read[s.entity] = upto;
-      for (const p of spellsOf(states, s, upto)) if (p.end - p.start <= STUCK) spells.push({ ...p, entity: s.entity });
+      for (const p of spellsOf(states, s, upto)) {
+        if (p.end - p.start <= STUCK) spells.push({ ...p, entity: s.entity });
+        // (still stuck: read from its start next time too, or the rest of it would look like a new, shorter one)
+        else if (p.end === upto) read[s.entity] = p.start;
+      }
     }
 
     const games = new Map();
