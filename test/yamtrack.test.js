@@ -108,6 +108,23 @@ describe('reading Yamtrack', () => {
     }
     db.close();
   });
+
+  test('two games of one title that IGDB does not know stay two in an empty library, however often the file comes', () => {
+    const add = (db, title, minutes, igdb) => {
+      const id = Number(db.prepare("INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, 'paused', 1, 1)").run(title, title.toLowerCase()).lastInsertRowid);
+      db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, first_seen_at, baseline_min) VALUES (?, 'pc', ?, ?, ?, 1, ?)").run(id, `x${id}`, title, minutes, minutes);
+      if (igdb) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (?, ?, 'user', 1)").run(id, igdb);
+    };
+    const from = openDb(':memory:'); const to = openDb(':memory:');
+    for (const g of [['Hades', 3688], ['Hades', 900], ['Doom', 30], ['Doom', 50, 673], ['Doom', 20]]) add(from, ...g);
+    const read = (csv) => importYamtrack(to, csv, { settings: {} });
+    const games = () => to.prepare(`SELECT g.title, m.igdb_id, SUM(e.playtime_min) minutes FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id
+      GROUP BY g.id ORDER BY g.title, minutes`).all().map((g) => [g.title, g.igdb_id, g.minutes]);
+    const want = [['Doom', null, 20], ['Doom', null, 30], ['Doom', 673, 50], ['Hades', null, 900], ['Hades', null, 3688]];
+    for (let i = 0; i < 2; i++) { read(yamtrackCsv(yamtrackRows(from))); assert.deepEqual(games(), want); }
+    for (let i = 0; i < 2; i++) { read(yamtrackCsv(yamtrackRows(to, { salt: 'b' }))); assert.deepEqual(games(), want); }
+    from.close(); to.close();
+  });
 });
 
 // ------------------------------------------------------------------ a fake Yamtrack server
