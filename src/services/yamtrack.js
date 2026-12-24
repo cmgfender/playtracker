@@ -125,6 +125,7 @@ export function yamtrackGames(text) {
     // no platform: Yamtrack doesn't say where a game was played, so a game one of your accounts
     // tracks keeps that account's total (the file adds dates and details), as any import
     platform: 'import',
+    whole_game: true,
     playtime_minutes: g.minutes,
     last_played: g.minutes > 0 && g.last ? isoOf(g.last) : '',
     first_played: g.minutes > 0 && g.first ? isoOf(g.first) : '',
