@@ -1531,8 +1531,8 @@ export async function route({ focus = false } = {}) {
       swapPage(view, move);
       appChrome(name, true);
     }, 150);
-    state.missed = false;
     const load = loadingView = { live: false, saved: false };
+    state.missed = false;
     try {
       await pages[name](view, ...m.slice(1), stale);
       if (!stale() && load.live && !load.saved) setOffline(null);
