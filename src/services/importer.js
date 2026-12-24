@@ -521,7 +521,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!g) return false;
     const said = str(row.status).toLowerCase();
     // (an imported "Playing" counts only with recent play; your own export is restored as it was)
-    const status = ownExport ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at, { span: 'end' }) });
+    // (Vestigo's own CSV says what its JSON does, and is believed the same)
+    const status = ownExport || Object.hasOwn(row, 'vestigo_group') ? said : importedStatus(db, gameId, said, { now, lastPlayed: toTime(row.last_played || row.last_played_at, { span: 'end' }) });
     const rating = row.rating !== undefined && row.rating !== '' && Number.isFinite(numberOf(row.rating)) && numberOf(row.rating) > 0 ? Math.min(10, Math.max(0, numberOf(row.rating))) : null;
     const notes = str(row.notes).trim();
     const next = {
