@@ -40,7 +40,11 @@ export function nameIn(title, f) {
   const t = shortTitle(title, f.name);
   if (t !== title || WHOLE.has(f.id) || !t.startsWith(`${f.name} `)) return t;
   const rest = t.slice(f.name.length + 1).replace(/^[\u2013-] /, '').replace(/^\((?:19|20)\d{2}\)$/, '');
-  return rest && !/^(?:[IVX]+|\d+)(?: \(\d{4}\))?$/.test(rest) ? rest : t;
+  // (what goes on from the name says nothing alone: "of Berseria", "& Bass", "X2")
+  if (rest.length > 2 && !/^[a-z&+x'\u2019-]/.test(rest) && !/^(?:[IVX]+|\d+|3D|for .*)(?: \(\d{4}\))?$/.test(rest)) return rest;
+  // a series named in two parts gives up the first: "Trails in the Sky", not "The Legend of Heroes: Trails in the Sky"
+  const i = f.name.indexOf(': ');
+  return i > 0 ? t.slice(i + 2) : t;
 }
 
 /** What a game with no cover shows: its number where it has one (VII, 3), else its name. */
@@ -95,6 +99,10 @@ function card(f) {
     ${say ? `<span class="sl-next">${say}</span>` : ''}</a>`;
 }
 
+/** A series you have nothing of: its name, how many main games it has and their years. */
+const otherCard = (f) => `<a class="fr-card sl-card sl-new" style="${lookVars(f)}" href="/legend/series/${encodeURIComponent(f.id)}" data-link>
+    <span class="ttl">${esc(f.name)}</span><span class="sl-n">${f.main ? `${plural(f.main, 'main game')} ` : ''}<span class="yrs">${years(f.from, f.to)}</span></span></a>`;
+
 // how the list can be ordered. Closest to done: fewest main games left first, then those with none
 // left, then what has no list of main games
 const left = (f) => (f.mainline?.total > 1 && f.mainline.played ? f.mainline.total - f.mainline.played || 1e6 : 1e7);
@@ -139,12 +147,22 @@ export async function franchises(view, stale) {
   const asked = new URLSearchParams(location.search);
   const st = {
     q: asked.get('q') || '', only: ['curated', 'other'].includes(asked.get('only')) ? asked.get('only') : '',
-    sort: SORTS.some((x) => x[0] === asked.get('sort')) ? asked.get('sort') : 'hours', all: asked.get('all') === '1',
+    sort: SORTS.some((x) => x[0] === asked.get('sort')) ? asked.get('sort') : 'hours', all: asked.get('all') === '1', others: ['1', 'all'].includes(asked.get('others')) ? asked.get('others') : '',
   };
+  let others = null; let asking = false; // the series you have nothing of, asked for only when they are wanted
   const remember = () => {
     const u = new URL(location.href);
-    for (const [k, v] of [['q', st.q], ['only', st.only], ['sort', st.sort === 'hours' ? '' : st.sort], ['all', st.all ? '1' : '']]) { if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); }
+    for (const [k, v] of [['q', st.q], ['only', st.only], ['sort', st.sort === 'hours' ? '' : st.sort], ['all', st.all ? '1' : ''], ['others', st.others]]) { if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); }
     history.replaceState(history.state, '', u);
+  };
+  // (a search looks through them too, by their other names as well: "biohazard")
+  const found = () => { const want = plain(st.q.trim()); return (others || []).filter((f) => !want || [f.name, ...f.aliases].some((n) => plain(n).includes(want))); };
+  const wanted = () => st.only !== 'other' && (st.others || !!st.q.trim());
+  const fetchOthers = async () => {
+    if (others || asking || !wanted() || !(r.known > r.curated)) return;
+    asking = true;
+    try { others = (await api('/franchises/not-yours')).items; } catch { /* asked again with the next letter or tap */ } finally { asking = false; }
+    if (!stale()) paint();
   };
   const paint = () => {
     const want = plain(st.q.trim());
@@ -153,19 +171,27 @@ export async function franchises(view, stale) {
     if (by) list.sort(by);
     // a big library has hundreds of series (a 75,000px page on a phone): the most played first, the rest on request
     const some = st.all || list.length <= FIRST + 6 ? list : list.slice(0, FIRST);
-    host.querySelector('#fr-list').innerHTML = list.length ? some.map(card).join('') : '<p class="muted">No series match.</p>';
+    host.querySelector('#fr-list').innerHTML = list.length ? some.map(card).join('') : `<p class="muted">${want && others && found().length ? 'None of your series match.' : want && asking ? 'Looking further\u2026' : 'No series match.'}</p>`;
     host.querySelector('#fr-more').innerHTML = some.length < list.length ? `<button class="btn" data-all>Show all ${list.length.toLocaleString()} series</button>` : '';
+    const more = wanted() ? found() : [];
+    const few = st.others !== 'all' && more.length > FIRST + 6;
+    host.querySelector('#fr-others').innerHTML = more.length ? `<h2 class="sl-h">Not in your library yet</h2><div class="fr-grid sl-grid sl-others">${(few ? more.slice(0, FIRST) : more).map(otherCard).join('')}</div>${few ? `<button class="btn" data-others="all">Show all ${more.length.toLocaleString()}</button>` : ''}`
+      : st.only !== 'other' && !want && !st.others && r.known > r.curated ? `<button class="btn ghost" data-others="1">Browse ${plural(r.known - r.curated, 'series', 'series')} you have nothing of</button>` : '';
   };
   host.innerHTML = `<div class="row wrap" style="gap:10px;margin-bottom:14px">
       <div class="search grow" style="max-width:360px">${icon('search')}<input class="input" id="fr-q" placeholder="Search series" aria-label="Search series" value="${esc(st.q)}"></div>
       <div class="seg sl-sort" role="group" aria-label="Order">${SORTS.map(([k, name]) => `<button data-sort="${k}"${k === st.sort ? ' class="on"' : ''}>${name}</button>`).join('')}</div>
       <div class="seg" aria-label="Show">${[['', 'All'], ['curated', 'The big ones'], ['other', 'Others']].map(([k, name]) => `<button data-only="${k}"${k === st.only ? ' class="on"' : ''}>${name}</button>`).join('')}</div></div>
-    <div class="fr-grid sl-grid" id="fr-list"></div><div id="fr-more" class="row" style="justify-content:center;margin-top:16px"></div>`;
+    <div class="fr-grid sl-grid" id="fr-list"></div><div id="fr-more" class="row" style="justify-content:center;margin-top:16px"></div><div id="fr-others"></div>`;
+  if (st.others) await fetchOthers(); // (before the first draw, so that Back finds its place)
+  if (stale()) return;
   paint();
+  fetchOthers();
   keepsPlace(host);
-  host.querySelector('#fr-q').addEventListener('input', (e) => { st.q = e.target.value; paint(); remember(); });
+  host.querySelector('#fr-q').addEventListener('input', (e) => { st.q = e.target.value; const asks = fetchOthers(); paint(); remember(); return asks; });
   host.addEventListener('click', (e) => {
     if (e.target.closest('[data-all]')) { st.all = true; paint(); remember(); return; }
+    if (e.target.closest('[data-others]')) { st.others = e.target.closest('[data-others]').dataset.others; remember(); if (others) paint(); else fetchOthers(); return; }
     const o = e.target.closest('[data-sort]');
     if (o) {
       st.sort = o.dataset.sort;
@@ -176,7 +202,7 @@ export async function franchises(view, stale) {
     if (!b) return;
     st.only = b.dataset.only;
     host.querySelectorAll('[data-only]').forEach((x) => x.classList.toggle('on', x === b));
-    paint(); remember();
+    fetchOthers(); paint(); remember();
   });
 }
 

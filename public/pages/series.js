@@ -95,9 +95,11 @@ const WHY = {
   carry_on: (p, it) => ['Carry on', `${it.game?.minutes ? `${hours(it.game.minutes)} so far, last` : 'Last'} played ${fmtDate(dayTime(it.game.last_day), { month: 'long', day: 'numeric' })}.`],
   line: (p) => ['More of what you play most', `${p.line}: ${p.played} of ${p.total} played.`],
   yours: (p) => ['Already yours', p.via ? `It is in ${p.via}, which you have.` : 'In your library, not played yet.'],
-  newest: () => ['The newest one', 'Out now, and you have not played it.'],
+  newest: (p) => ['The newest one', new Date().getFullYear() - p.year > 1 ? `From ${p.year}, and you have not played it.` : 'Out now, and you have not played it.'],
   recent: (p) => [new Date().getFullYear() - p.year > 3 ? 'The last one before this year' : 'A recent one', `From ${p.year}, and you have not played it.`],
   order: () => ['Next in release order', 'The next main game you have not played.'],
+  after: () => ['Further on', 'It came out after the last one you played.'],
+  before: () => ['One you skipped', 'You have played one that came out after it.'],
   start: () => ['Where it starts', 'The first of its main games.'],
   finish: (p) => ['Not marked finished', `You played it for ${hours(p.minutes)}, and every other main game too.`],
 };

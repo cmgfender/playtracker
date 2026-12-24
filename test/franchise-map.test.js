@@ -115,6 +115,23 @@ test('picks: at most three, never one not out yet, and with everything played th
   assert.equal(new Set(many.map((p) => p.key)).size, many.length);
 });
 
+test('picks: a curated game of this year is out, and one suggestion makes room for what you skipped or have not reached', () => {
+  const now = local(2026, 11, 24, 15);
+  const it = (key, year, state, more = {}) => ({ key, year, title: key, kind: 'main', state, curated: true, ...more });
+  const why = (items, next) => picksOf(items, { next, now }).map((p) => [p.why, p.key]);
+  assert.deepEqual(why([it('V', 2013, 'finished'), it('VI', 2026, 'missing')], { title: 'VI', year: 2026 }), [['newest', 'VI']]);
+  assert.deepEqual(why([it('V', 2013, 'finished'), it('VI', 2026, 'missing', { curated: false })], { title: 'VI', year: 2026 }), [], 'not known to be out');
+  // the next one is the newest too: then what was skipped, the closest first
+  const four = [it('One', 1995, 'missing'), it('Two', 2000, 'missing'), it('Three', 2010, 'played'), it('Four', 2021, 'missing')];
+  assert.deepEqual(why(four, { title: 'Four', year: 2021 }), [['newest', 'Four'], ['before', 'Two'], ['before', 'One']]);
+  const five = [it('One', 1995, 'played'), it('Two', 2000, 'missing'), it('Three', 2010, 'missing'), it('Four', 2021, 'missing')];
+  assert.deepEqual(why(five, { title: 'Two', year: 2000 }), [['newest', 'Four'], ['order', 'Two']], 'two are enough');
+  const last = [it('One', 1995, 'played'), it('Two', 2000, 'missing', { play: 'mmo' }), it('Three', 2010, 'missing')];
+  assert.deepEqual(why(last, { title: 'Three', year: 2010 }), [['newest', 'Three']], 'an online world is no game to finish');
+  const mid = [it('One', 1995, 'played'), it('Two', 2000, 'missing'), it('Three', 2010, 'missing')];
+  assert.deepEqual(why(mid, { title: 'Three', year: 2010 }), [['newest', 'Three'], ['after', 'Two']]);
+});
+
 test('picks: the newest not out yet does not end the suggestions: one after the last you played, else the closest before it', () => {
   const now = local(2026, 3, 18, 15);
   const main = (key, year, state) => ({ key, year, title: key, kind: 'main', state });

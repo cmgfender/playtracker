@@ -23,7 +23,7 @@
 import { normalizeTitle } from './titles.js';
 import { dayKey, keptLibraryMemo } from './stats.js';
 import { seriesOf } from './series.js';
-import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
+import { BY_ALIAS, BY_ID, CURATED, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
@@ -114,7 +114,18 @@ export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}
   const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
   const there = launchTally(db, now, () => [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]));
-  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
+  return { total: all.length, curated: all.filter((r) => r.curated).length, known: CURATED.length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
+}
+
+/** The curated franchises you have no game of, by name: what a search for a series can still open. */
+export function franchisesToFind(db, { now = Date.now() } = {}) {
+  const idx = franchiseIndex(db, { now });
+  const items = CURATED.filter((f) => !(idx.get(f.id)?.totals.games > 0)).map((f) => {
+    const mains = f.entries.filter((e) => e.kind === 'main');
+    return { id: f.id, name: f.name, aliases: f.aliases.filter((a) => a !== f.name), look: f.look || null, main: mains.length, from: f.entries[0].year, to: f.entries.at(-1).year };
+  });
+  items.sort((a, b) => a.name.localeCompare(b.name));
+  return { total: items.length, items };
 }
 
 const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -122,7 +133,10 @@ const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: 
 /** One franchise by its id or its name (a series' name, an alias of a curated one), or null. */
 export function franchiseDetail(db, key, { now = Date.now() } = {}) {
   const idx = franchiseIndex(db, { now });
-  const k = String(key || '');
+  const asked = String(key || '');
+  // a series known only from its titles ("s-hades") keeps its address once it is one of the curated ones
+  const was = !idx.has(asked) && asked.startsWith('s-') ? BY_ALIAS.get(normalizeTitle(asked.slice(2).replace(/-/g, ' '))) : null;
+  const k = was ? was.id : asked;
   const r = idx.get(k) || idx.get(BY_ALIAS.get(normalizeTitle(k))?.id) || idx.get(`s-${slug(k)}`) || [...idx.values()].find((x) => normalizeTitle(x.name) === normalizeTitle(k));
   if (!r) {
     // a curated franchise you own nothing of yet: its timeline, all of it missing
