@@ -86,7 +86,7 @@ export async function tidyPage(view, stale) {
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
         ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} ready to review` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
-        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'game')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
+        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'entry', 'entries')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
         ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : 'Nothing counted twice', '/librarian/duplicates')}
       </div>
       <section class="card" aria-labelledby="tidy-quick-h"><div class="card-h"><h2 id="tidy-quick-h">Fix in one go</h2><span class="small muted">You check the list first</span></div>
@@ -95,7 +95,7 @@ export async function tidyPage(view, stale) {
         ${looks.length ? `<div class="fix-list">${looks.map((f) => look(f.id, f.count, f.sample)).join('')}</div>` : `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing looks wrong.</p>`}</section>
       <section class="card fix-card" aria-labelledby="tidy-tools-h"><div class="card-h"><h2 id="tidy-tools-h">Tools</h2></div><div class="fix-list">
         ${tool('/librarian/duplicates', 'dupes', 'Duplicates', 'Games counted twice and names to merge', dupN)}
-        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'game')} played before ${BRAND.name}: say roughly when` : `Say roughly when you played games from before ${BRAND.name}`)}
+        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'entry', 'entries')} played before ${BRAND.name}: say roughly when` : `Say roughly when you played games from before ${BRAND.name}`)}
         ${tool('/librarian/fixes', 'undo', 'Recent fixes', 'Everything you changed, with Undo')}
       </div></section>
     </div>`;

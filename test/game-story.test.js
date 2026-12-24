@@ -77,3 +77,20 @@ describe('a game\'s story', () => {
     assert.equal((await h.call('GET', '/games/99999')).status, 404);
   });
 });
+
+describe('how long ago a game was last played', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(NOW); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('weeks until a month has passed, then full months, as at the top of its page', async () => {
+    const said = {};
+    for (const days of [15, 22, 29, 31, 50, 62, 200]) {
+      const g = await addGame(h, `Played ${days} days ago`);
+      await logSession(h, g, local(2026, 3, 18 - days, 12), 60);
+      const now = (await h.get(`/games/${g}`)).story.chapters.find((c) => c.id === 'now');
+      said[days] = text(now.parts).replace(/^.*, /, '');
+    }
+    assert.deepEqual(said, { 15: '2 weeks ago.', 22: '3 weeks ago.', 29: '4 weeks ago.', 31: '1 month ago.', 50: '1 month ago.', 62: '2 months ago.', 200: '6 months ago.' });
+  });
+});
