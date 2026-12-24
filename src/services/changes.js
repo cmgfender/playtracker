@@ -29,6 +29,9 @@ const TABLES = [
   { name: 'game_meta', pk: ['game_id'], by: 'games', col: 'game_id' },
   { name: 'game_tags', pk: ['game_id', 'kind', 'name'], by: 'games', col: 'game_id' },
   { name: 'suggest_feedback', pk: ['game_id'], by: 'games', col: 'game_id' },
+  // the day you rated a game, and the forecast first shown for it: kept with the rating they go with
+  { name: 'rating_dates', pk: ['game_id'], by: 'games', col: 'game_id', quiet: true },
+  { name: 'game_forecasts', pk: ['game_id'], by: 'games', col: 'game_id', quiet: true },
   { name: 'dismissed_duplicates', pk: ['key'], by: 'keys', col: 'key' },
   // only for fixes that can remove whole copies (deleting a game): what cascades with them
   { name: 'achievements', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
@@ -43,6 +46,8 @@ const IDENTITY = {
   games: ['created_at'],
   entries: ['account_id', 'ext_id', 'first_seen_at'],
   sessions: ['source', 'created_at'],
+  rating_dates: ['rated_at'],
+  game_forecasts: ['shown_at'],
   achievements: ['ach_id'],
   snapshots: ['taken_at'],
 };
@@ -337,6 +342,8 @@ export function undoChange(db, id, { settings = null } = {}) {
   const deep = !!(data.achievements || data.snapshots);
   const accounts = [...(data.accounts?.before || []), ...(data.accounts?.after || [])].map((r) => r.id);
   let kept = 0;
+  // (a rating's day left as it is goes with the rating, which is counted: never told twice)
+  const leave = (t) => { if (!t.quiet) kept++; };
   // Reversals keep the journal kind 'undo'. A redo restores the
   // original label. The next reversal is an Undo again.
   const label = isReversal(c) ? c.label.slice('Undid: '.length) : `Undid: ${c.label}`;
@@ -401,7 +408,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       const cols = columns(db, t.name);
       for (const [k, row] of b) {
         if (a.has(k)) continue;
-        if (isBlocked(t, row)) { kept++; if (t.name === 'entries') blocked.entries.add(row.id); continue; }
+        if (isBlocked(t, row)) { leave(t); if (t.name === 'entries') blocked.entries.add(row.id); continue; }
         let now = cur(t, row);
         if (t.name === 'sessions') {
           const parent = entries?.b.get(JSON.stringify([row.entry_id]));
@@ -434,8 +441,8 @@ export function undoChange(db, id, { settings = null } = {}) {
         let made = a.get(k);
         if (!made) continue;
         const now = cur(t, was);
-        if (!now) { kept++; continue; }
-        if (isBlocked(t, was) || !sameThing(t, made, now)) { kept++; continue; }
+        if (!now) { leave(t); continue; }
+        if (isBlocked(t, was) || !sameThing(t, made, now)) { leave(t); continue; }
         if (t.name === 'sessions' && now.source === 'import' && now.entry_id !== made.entry_id && made.entry_id === was.entry_id) {
           adopted.add(now.entry_id);
           redate.add(now.entry_id);
@@ -521,7 +528,7 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (b.has(k)) continue;
         const now = cur(t, row);
         if (!now) continue;
-        if (!sameThing(t, row, now)) { kept++; continue; }
+        if (!sameThing(t, row, now)) { leave(t); continue; }
         if (t.name === 'entries' && hasLaterData.get(row.id, row.id, row.id)) {
           touchedEntries.add(row.id);
           kept++;

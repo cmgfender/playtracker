@@ -334,6 +334,12 @@ export function register(r, app, ctx) {
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
   });
 
+  // when you gave a rating (an imported one has no day of its own): what a forecast is graded against
+  const dateRating = (id, rating, now) => {
+    if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
+    else db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+  };
+
   r.get('/api/v1/entries/:id/snapshots', (c) => {
     const limit = clamp(c.query.limit, 1000, 1, 10000);
     return db.prepare('SELECT taken_at, playtime_min, sync_id FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC LIMIT ?').all(routeId(c.params.id), limit);
@@ -390,11 +396,9 @@ export function register(r, app, ctx) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
-      // when you gave the rating (an imported one has no day of its own): what a forecast is graded against
       if ('rating' in b) {
         const rating = db.prepare('SELECT rating FROM games WHERE id = ?').get(id).rating;
-        if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
-        else if (rating !== cur.rating) db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+        if (rating == null || rating !== cur.rating) dateRating(id, rating, now);
       }
       // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
       // (a replay of a game last played long ago is not asked about the moment you start it)
@@ -548,6 +552,7 @@ export function register(r, app, ctx) {
       const set = db.prepare(`UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
       for (const id of ids) {
         set.run(value, now, id);
+        if (field === 'rating') dateRating(id, value, now);
         if (field !== 'status') continue;
         if (value === 'playing') markPlayingNow(db, id, now);
         else stampStatusDate(db, id, value, { now });
