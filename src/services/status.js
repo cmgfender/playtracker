@@ -7,12 +7,25 @@
 //    playing?"), once: answering "yes" keeps it off the list until another STILL_PLAYING_DAYS pass
 // Vestigo's own export is your library as you left it: its statuses are restored as they are.
 
+import { prepared } from '../util.js';
+
 const DAY = 86400000;
 export const PLAYING_DAYS = 60;
 export const STILL_PLAYING_DAYS = 90;
 // the "yes, still playing" answers live beside the duplicate-page answers, so the undo journal
 // (changes.js) already takes them back
 const KEY = (gameId) => `still:${gameId}`;
+
+/**
+ * A new game starts with nothing answered about it. Its id may have been a deleted game's (SQLite hands the
+ * highest one out again), and what you said about that one is kept by id: still playing, a status or a check
+ * turned down, the day a status was set.
+ */
+export function forgetAnswers(db, gameId) {
+  prepared(db, `DELETE FROM dismissed_duplicates WHERE key = ? OR (key >= ? AND key < ?) OR (key >= ? AND key < ?)
+    OR (key >= 'check:' AND key < 'check;' AND (key LIKE ? OR key LIKE ?))`)
+    .run(KEY(gameId), `suggest:${gameId}:`, `suggest:${gameId};`, `stamp:${gameId}:`, `stamp:${gameId};`, `check:%:${gameId}`, `check:gone:${gameId}:%`);
+}
 
 /**
  * The last time a game was really played: copies' last-played dates, logged or synced sessions and
