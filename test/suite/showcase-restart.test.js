@@ -24,11 +24,13 @@ test('after a restart the TV showcase is put together from what was kept', async
   const file = path.join(dir, 'vestigo.db');
   const answers = `${file}.answers`;
   const day = (ago) => dayKey(Date.now() - ago * 86_400_000);
+  // (the race is this year's: in the first days of January they were played since the 1st)
+  const lately = (ago) => (new Date().getMonth() ? ago : Math.min(ago, new Date().getDate() - 1));
   let s;
   try {
     s = await open(file, answers);
     await s.send('POST', '/import', { games: ['Halo 3', 'Halo Infinite', 'Portal 2', 'Hades'].map((title, i) => ({
-      title, platform: i % 2 ? 'switch' : 'pc', playtime_minutes: 900, sessions: [{ date: day(2 + i), minutes: 90 }, { date: day(500 + i), minutes: 200 }] })) });
+      title, platform: i % 2 ? 'switch' : 'pc', playtime_minutes: 900, sessions: [{ date: day(lately(2 + i)), minutes: 90 }, { date: day(500 + i), minutes: 200 }] })) });
     const before = settled(await s.get('/showcase'));
     assert.ok(before.year_race && before.platform_years.length > 1, 'there is something to keep');
     s.app.close();

@@ -1218,7 +1218,8 @@ describe('Vestigo web UI (no password)', UI, () => {
           ['Year in review g1 number', '#view .wcard.g1 .big', 4.5, true],
           ['Year in review g1 line', '#view .wcard.g1 .muted', 4.5, true],
           ['Year in review g2 line', '#view .wcard.g2 .muted', 4.5, false],
-          ['Year in review g3 line', '#view .wcard.g3 .muted', 4.5, false],
+          // (tracked play only: the demo has none the year before)
+          ...(new Date(NOW).getMonth() ? [['Year in review g3 line', '#view .wcard.g3 .muted', 4.5, false]] : []),
           ['Year in review era label (strip)', '#view .wr-eras .erastrip text.era-l', 4.5, false],
           ['Year in review era title', '#view .wr-eras .era-t a', 4.5, false],
           ['Year in review era span', '#view .wr-eras .era-when', 4.5, false],
@@ -1260,7 +1261,7 @@ describe('Vestigo web UI (no password)', UI, () => {
     };
     const PATHS = { more: '/more', home: '/', settings: '/settings#security',
       help:'/settings#help', schedule:'/settings#schedule', notifications:'/settings#notifications',
-      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${YEAR}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
+      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${new Date(NOW).getMonth() ? YEAR : YEAR - 1}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
     const rows = [];
     const missing = [];
     await S.ok(`/games/${D.ids.zelda}`, { method: 'PATCH', body: { rating: 6 } }); // 3 stars lit, 2 not
@@ -1676,15 +1677,17 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.equal(st.label, `Activity in ${YEAR}, by day`);
       assert.equal(st.role, 'img');
       assert.match(st.svg, new RegExp(`^${YEAR}: .+ total|^${YEAR}: \\d+h? .*|^${YEAR}: `));
-      assert.ok(st.scrolls && st.scrollLeft > 0, `the year is wider than the phone and starts scrolled to the end (${st.scrollLeft}px)`);
+      assert.ok(st.scrolls && (st.scrollLeft > 0 || new Date().getMonth() < 3), `the year is wider than the phone and starts scrolled to the end (${st.scrollLeft}px)`);
       assert.ok(st.todayShown, "today's cell is in view");
       // Tab from the year buttons lands on the heatmap; arrow keys scroll it
       await page.locator('#hm-year button').last().focus();
       await page.keyboard.press('Tab');
       assert.ok(await heat.evaluate((el) => el === document.activeElement && el.matches(':focus-visible')), 'the heatmap is the next Tab stop and shows a focus ring');
-      await page.keyboard.press('ArrowLeft');
-      await page.keyboard.press('ArrowLeft');
-      await waitUntil(async () => (await heat.evaluate((el) => el.scrollLeft)) < st.scrollLeft, { message: 'arrow keys scroll the heatmap' });
+      // (in January the current week is at the start: there the other way)
+      const arrow = st.scrollLeft > 0 ? 'ArrowLeft' : 'ArrowRight';
+      await page.keyboard.press(arrow);
+      await page.keyboard.press(arrow);
+      await waitUntil(async () => (await heat.evaluate((el) => el.scrollLeft)) !== st.scrollLeft, { message: 'arrow keys scroll the heatmap' });
       clean(h);
     } finally { await h.close(); }
   });
@@ -2469,6 +2472,7 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       const errors = (await S.ok('/logs?level=error&limit=1')).counts_24h.error;
       assert.ok(dupes > 0 && errors > 0, `the fixture has duplicates (${dupes}) and errors (${errors})`);
       const accounts = (await S.ok('/accounts')).length;
+      const review = new Date(NOW).getMonth() ? YEAR : YEAR - 1;
       const d = await visit('/');
       try {
         const groups = await d.page.locator('.side-nav .nav-sec').evaluateAll((els) => els.map((g) => {
@@ -2485,8 +2489,8 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
         await waitUntil(async () => (await d.page.locator('.subnav #dupe-badge').textContent()) === String(dupes), { message: 'Tidy up counts the possible duplicates' });
         await spa(d, d.page.locator('.subnav a', { hasText: 'Tidy up' }), 'Tidy up');
         await spa(d, d.page.locator('.side a.nav-link', { hasText: 'You' }), 'You');
-        await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `${YEAR} in review`);
-        assert.equal(new URL(d.page.url()).pathname, `/wrapped/${YEAR}`, 'Year in review opens the latest year');
+        await spa(d, d.page.locator('#view .subnav a', { hasText: 'Year in review' }), `${review} in review`);
+        assert.equal(new URL(d.page.url()).pathname, `/wrapped/${review}`, 'Year in review opens the latest year, in January the one just over');
         assert.deepEqual((await d.page.locator('.side .nav-link.active').allTextContents()).map((x) => x.trim()), ['You']);
         clean(d);
       } finally { await d.close(); }

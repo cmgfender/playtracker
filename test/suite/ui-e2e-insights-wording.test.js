@@ -106,7 +106,7 @@ describe('Vestigo web UI: Insights wording on a tiny library', UI, () => {
   test('Year over year: the year under way is still compared so far, to the same date', async () => {
     const { h, sec } = await section(`/insights?years=${YEAR - 1},${YEAR}`, 'yoy');
     try {
-      assert.match(await sec.locator('.ins-lead').innerText(), new RegExp(`in ${YEAR} so far — .*${YEAR - 1}`));
+      assert.match(await sec.locator('.ins-lead').innerText(), new RegExp(`in ${YEAR} so far — .*${YEAR - 1}|^Nothing in ${YEAR} yet\\. ${YEAR - 1} came to `));
       clean(h);
     } finally { await h.close(); }
   });
