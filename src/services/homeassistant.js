@@ -57,7 +57,7 @@ export async function endHomeKey(db, reporting, id) {
 
 /** Unlocks of the last days, newest first, of games that are not hidden. */
 function unlocks(db, since, now) {
-  return db.prepare(`SELECT a.ach_id, a.name, a.description, a.unlocked_at, a.rarity, a.points, a.grade, a.icon_url, e.platform, e.ext_id, g.id game_id, g.title, g.cover_url, m.cover_image
+  return db.prepare(`SELECT a.ach_id, a.name, a.description, a.unlocked_at, a.rarity, a.points, a.grade, a.icon_url, e.platform, e.ext_id, e.account_id, g.id game_id, g.title, g.cover_url, m.cover_image
     FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = g.id
     WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND g.hidden = 0 ORDER BY a.unlocked_at DESC LIMIT ?`).all(since, now, NEWS_MOST);
 }
@@ -70,7 +70,8 @@ export function homeNews(db, now = Date.now()) {
     const game = (id) => { const g = cover.get(id); return g && !g.hidden ? { title: g.title, cover: widgetCover(g.cover_url, g.cover_image), born: g.created_at } : null; };
     const noon = (day) => new Date(`${day}T12:00:00`).getTime();
     const out = unlocks(db, since, now).map((a) => ({
-      id: `trophy:${a.platform}:${a.ext_id}:${a.ach_id}`, type: 'trophy', at: iso(a.unlocked_at), title: a.title, game_id: a.game_id, cover: widgetCover(a.cover_url, a.cover_image),
+      // (whose copy it is belongs to it: two accounts can earn the same trophy, and both are news)
+      id: `trophy:${a.platform}:${a.account_id ?? ''}:${a.ext_id}:${a.ach_id}`, type: 'trophy', at: iso(a.unlocked_at), title: a.title, game_id: a.game_id, cover: widgetCover(a.cover_url, a.cover_image),
       name: a.name || null, description: a.description || null, platform: label(a.platform), rarity: a.rarity ?? null, points: a.points ?? null, grade: a.grade || null,
       icon: a.icon_url?.startsWith('https://') ? a.icon_url : null,
     }));

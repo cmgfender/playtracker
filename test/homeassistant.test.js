@@ -8,6 +8,7 @@ import { SyncService } from '../src/services/sync.js';
 import { Settings } from '../src/services/settings.js';
 import { providers } from '../src/providers/index.js';
 import { dayKey } from '../src/services/stats.js';
+import { homeNews } from '../src/services/homeassistant.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN;
 const WEBHOOK = 'http://ha.test:8123/api/webhook/abc';
@@ -190,4 +191,17 @@ test('disconnecting from Settings ends the key', async (t) => {
   assert.deepEqual([off.keys, off.link, off.changes, off.report.configured], [[], null, false, false]);
   assert.equal((await h.ha('GET', '/homeassistant/state')).status, 401);
   assert.equal((await h.call('me', 'GET', '/settings')).body.homeassistant, undefined);
+});
+
+test('the same trophy earned by two accounts is news twice', () => {
+  const db = openDb(':memory:'); const now = Date.now();
+  const game = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Hades', 'hades', 1, 1)").run().lastInsertRowid);
+  for (const name of ['Ann', 'Ben']) {
+    const account = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('psn', ?, 1, '{}', '{}')").run(name).lastInsertRowid);
+    const entry = Number(db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, 'psn', 'PPSA1', 'Hades', 60, 1)").run(account, game).lastInsertRowid);
+    db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, 'A:0', 'First', 1, ?, 1, 1)").run(entry, now - HOUR);
+  }
+  const ids = homeNews(db, now).filter((n) => n.type === 'trophy').map((n) => n.id);
+  assert.equal(ids.length, 2);
+  assert.equal(new Set(ids).size, 2);
 });
