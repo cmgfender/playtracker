@@ -102,6 +102,11 @@ Microsoft has no public consumer API, so Vestigo uses [OpenXBL](https://xbl.io).
 - A title played since its achievements were read is read again after the sync (1 request per page, at most 5 titles per run), also only above that 30% reserve.
 - Titles read before achievements were kept are back-filled once: at most a quarter of the hourly limit per clock hour, never into the reserve, so presence and syncs always have room.
 
+**Session history (server only, tried once):** OpenXBL has an activity history (`activity/history`), and an old example of it shows sessions with a start, an end and a length. Whether Xbox still fills it isn't documented.
+- After the library is imported, Vestigo reads it: 1 request a page, at most 8 a sync, never into the 30% reserve.
+- If it holds sessions, they take the place of estimated history at their real times. Totals don't change.
+- If it's empty or refused, it isn't asked for again. After a failure it is tried again a day later. The account's diagnostics say which (`activity_history`).
+
 **Large first import:**
 - Titles that don't fit in the hour's budget are **deferred** to the next sync.
 - Their time is filed as history, not as new play.
