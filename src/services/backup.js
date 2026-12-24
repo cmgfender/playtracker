@@ -101,9 +101,11 @@ try { db.exec(workerData.sql); } finally { db.close(); }
 /**
  * The finished copy compressed, and read back before it counts: what comes out of the compressed file
  * must be, byte for byte, what went in. A little at a time, with the compressing on Node's own threads:
- * the server keeps answering, and it takes no worker (10 MB more memory while it runs).
+ * the server keeps answering, and it takes no worker (10 MB more memory while it runs). Not too little
+ * either: every piece waits for its turn, and on a busy server that is what takes the time.
  * `started` is told what stops it.
  */
+const PIECE = 1024 * 1024;
 async function packBackup(file, dest, started) {
   const digest = createHash('sha256'); const back = createHash('sha256');
   const seen = (hash) => async function* (chunks) { for await (const chunk of chunks) { hash.update(chunk); yield chunk; } };
@@ -111,8 +113,9 @@ async function packBackup(file, dest, started) {
     started?.({ terminate: async () => { steps[0].destroy(new Error('The backup was stopped')); } });
     /** @type {any} */ (pipeline)(...steps, (err) => (err ? reject(err) : resolve(undefined)));
   });
-  await run(fs.createReadStream(file), seen(digest), zlib.createGzip(), fs.createWriteStream(dest, { flags: 'wx', flush: true }));
-  await run(fs.createReadStream(dest), zlib.createGunzip(), async (chunks) => { for await (const chunk of chunks) back.update(chunk); });
+  const piece = { highWaterMark: PIECE }; const zip = { chunkSize: PIECE };
+  await run(fs.createReadStream(file, piece), seen(digest), zlib.createGzip(zip), fs.createWriteStream(dest, { flags: 'wx', flush: true }));
+  await run(fs.createReadStream(dest, piece), zlib.createGunzip(zip), async (chunks) => { for await (const chunk of chunks) back.update(chunk); });
   if (digest.digest('hex') !== back.digest('hex')) throw new Error('The compressed backup did not read back as it was written');
 }
 

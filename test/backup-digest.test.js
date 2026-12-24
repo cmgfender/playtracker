@@ -670,3 +670,15 @@ describe('compressed backups', () => {
     for (const name of [(await a.backups.runAsync()).name, (await a.backups.beforeImport()).name, await a.backups.beforeRestore()]) assert.match(name, /\.db$/);
   });
 });
+
+test('a compressed backup takes few turns of a busy server', async () => {
+  const dir = tmpDir(); const dbFile = path.join(dir, 'big.db');
+  const db = new DatabaseSync(dbFile);
+  db.exec('CREATE TABLE t(b BLOB); INSERT INTO t VALUES (randomblob(4194304))');
+  // every turn is taken up by someone else's request
+  let turns = 0; let busy = true;
+  const others = () => { turns++; const until = performance.now() + 5; while (performance.now() < until); if (busy) setImmediate(others); };
+  others();
+  try { await snapshotAsync({ db, dbFile, dest: path.join(dir, 'big.db.gz') }); } finally { busy = false; db.close(); }
+  assert.ok(turns < 250, `${turns} turns for 4 MB`); // (in 64 KB pieces: over 500)
+});
