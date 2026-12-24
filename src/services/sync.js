@@ -1236,6 +1236,16 @@ export class SyncService {
     // a full list (not only its last pages) drops what an import listed that the platform does not
     if (Array.isArray(u.achievements)) storeAchievements(db, u.entryId, u.achievements, { complete: read && u.whole !== false });
     if (u.total !== undefined && (read || u.total != null)) db.prepare('UPDATE entries SET ach_total = ? WHERE id = ?').run(amount(u.total), u.entryId);
+    // what the platform calls the add-on groups of its list (PlayStation): kept with the copy
+    if (u.groups && typeof u.groups === 'object' && !Array.isArray(u.groups)) {
+      const named = Object.fromEntries(Object.entries(u.groups).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim().slice(0, 200)]));
+      const had = db.prepare("SELECT json_extract(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.trophy_groups') g FROM entries WHERE id = ?").get(u.entryId);
+      let old = {};
+      try { old = JSON.parse(had?.g || '{}') || {}; } catch { /* none */ }
+      if (had && Object.entries(named).some(([k, v]) => old[k] !== v)) {
+        db.prepare("UPDATE entries SET meta = json_patch(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, ?) WHERE id = ?").run(JSON.stringify({ trophy_groups: named }), u.entryId);
+      }
+    }
     if (u.resume && !read) return false;
     const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + 1;
     if (read || giveUp || tries >= 3) {

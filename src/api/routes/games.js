@@ -6,6 +6,7 @@ import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
+import { gameExpansions } from '../../services/expansions.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
@@ -322,7 +323,9 @@ export function register(r, app, ctx) {
     if (!['all', 'unlocked', 'locked'].includes(state)) throw new HttpError(400, 'state must be all, unlocked or locked');
     const entryId = c.query.entry_id ? toInt(c.query.entry_id) : null;
     if (c.query.entry_id && !db.prepare('SELECT 1 FROM entries WHERE id = ? AND game_id = ?').get(entryId, id)) throw new HttpError(404, 'Entry not found in this game');
-    const out = gameAchievements(db, id, { entryId, state });
+    const all = gameAchievements(db, id, { entryId, state });
+    // what each add-on took (only where the platform groups its list by add-on)
+    const out = all ? { ...all, expansions: gameExpansions(db, id).filter((x) => !entryId || x.entry_id === entryId) } : all;
     // limit: the first n items only (the TV draws its newest 12); total still counts them all
     if (c.query.limit != null && out && Array.isArray(out.items)) return { ...out, items: out.items.slice(0, clamp(c.query.limit, 100, 1, 10000)) };
     return out;
@@ -331,6 +334,7 @@ export function register(r, app, ctx) {
     query: { entry_id: 'only this entry (platform copy) of the game', state: 'all (default) | unlocked | locked', limit: 'only the first n items (total still counts every one)' },
     returns: `{ game_id, summary: ${ACH_SUMMARY_DOC} (the counted entries together), entries: [{ entry_id, platform, account_id, account_name, title, excluded, achievements: summary }], total, `
       + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise } | null, session_kind: 'tracked' | 'history' | null }] }. `
+      + 'expansions: what each add-on took, oldest first, only where the platform groups the list by add-on (PlayStation) and something of it is unlocked: [{ entry_id, platform, key, group_id, name | null (not read yet), number (its place among the copy\'s add-ons), achievements: { unlocked, total }, first_unlock_at, last_unlock_at, completed_at | null, minutes | null (an estimate: the sittings from its first unlock to its last that hold its unlocks or lie nearest to one that does; null when no sitting holds any), sessions, basis: tracked | history | mixed | null }]. '
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
   });
 
