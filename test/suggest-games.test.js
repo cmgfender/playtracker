@@ -54,7 +54,7 @@ describe('what should I play? knows a game is not a film', () => {
       boardish: add('Wingspan', { tags: { genre: ['Strategy', 'Card & Board Game'], theme: ['Fantasy'] } }),
       strategy: add('Into the Breach', { tags: { genre: ['Strategy'], theme: ['Science fiction'] } }),
     };
-    // 600 minutes in each of 8 weeks, the last sitting 4 days ago: 4,800 in 60 days = 560 a usual week
+    // 600 minutes in each of 8 weeks, the last sitting 4 days ago: 4,800 in the 55 days since the first = 611 a usual week
     play(g.steady, 300, [4, 5, 11, 12, 18, 19, 25, 26, 32, 33, 39, 40, 46, 47, 53, 54]);
   });
   after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
@@ -102,7 +102,7 @@ describe('what should I play? knows a game is not a film', () => {
   test('what starting it asks of you: the typical length, in weeks of your own play', async () => {
     const r = await pick({ mode: 'new' });
     const p = of(r, 'Never Opened');
-    assert.deepEqual(p.commitment, { minutes: 720, weeks: 1.3 });
+    assert.deepEqual(p.commitment, { minutes: 720, weeks: 1.2 });
     assert.deepEqual(p.reasons.find((x) => x.id === 'length'), { id: 'length', text: 'Around 12h to finish, about a week at your pace', value: 720 });
     assert.equal(of(r, 'Demolition Derby').commitment, null, 'no length known, nothing said');
     assert.equal(of(await pick({ mode: 'keep' }), 'Steady').commitment, null, 'only for a game you have not started');
@@ -165,4 +165,30 @@ describe('what should I play? knows a game is not a film', () => {
     const text = JSON.stringify(doc.paths['/api/v1/suggest']) + JSON.stringify(doc.paths['/api/v1/suggest/feedback']);
     for (const word of ['tried (Give it a real try)', 'commitment', 'not_a_game', 'not_for_me', 'less', 'wanted', 'outcomes', 'stuck', 'bounced']) assert.ok(text.includes(word), word);
   });
+});
+
+test('your pace counts from the first day tracked, not over 60 days most of which were never watched', async () => {
+  guardNetwork(); clock.install(NOW);
+  const h = await startApp();
+  try {
+    const add = (title, ttb) => {
+      const id = Number(h.db.prepare("INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, 'unset', 0, 0)").run(title, title.toLowerCase()).lastInsertRowid);
+      if (ttb) h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, ttb_main, fetched_at) VALUES (?, ?, 'title', ?, ?, 1)").run(id, id, title, ttb);
+      return Number(h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (NULL, ?, 'steam', ?, ?, 0, 0)").run(id, `n${id}`, title).lastInsertRowid);
+    };
+    const daily = add('Every Evening'); add('Forty Hours', 2400);
+    const day = (n) => {
+      const end = at(n);
+      h.db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, created_at) VALUES (?, 'manual', 'play', 180, ?, ?, ?, ?, ?)").run(daily, end - 180 * MIN, end, end - 180 * MIN, end, end);
+      h.db.prepare('UPDATE entries SET playtime_min = playtime_min + 180 WHERE id = ?').run(daily);
+      flushRollups(h.db);
+    };
+    const asks = async () => (await h.get('/suggest?mode=new&count=10&seed=1')).picks.find((p) => p.title === 'Forty Hours').commitment;
+    // six days of it, three hours each: too soon to say what a usual week is
+    for (let n = 1; n <= 6; n++) day(n);
+    assert.deepEqual(await asks(), { minutes: 2400, weeks: null });
+    // twenty days of it, 21 hours a week: about two weeks, not six
+    for (let n = 7; n <= 20; n++) day(n);
+    assert.deepEqual(await asks(), { minutes: 2400, weeks: 2 });
+  } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
 });

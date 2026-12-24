@@ -191,8 +191,11 @@ function libraryRows(db, now) {
       if (row.rating == null && !['beaten', 'completed', 'dropped'].includes(row.status) && row.minutes < 120) continue;
       if (!known.has(row.work) || weight(row) > weight(known.get(row.work))) known.set(row.work, row);
     }
-    // tracked play in a usual week, over the last 60 days
-    return { rows, lengths, overall, known, weekly: (m60 * 7) / 60 };
+    // tracked play in a usual week, over the last 60 days, or since tracking began if that is later
+    // (none before two weeks of it, as the backlog's forecast: the first days say little of a usual week)
+    const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated = 0').get().d;
+    const tracked = first ? Math.min(60, Math.round((Date.parse(`${dayKey(now)}T12:00:00`) - Date.parse(`${first}T12:00:00`)) / DAY) + 1) : 0;
+    return { rows, lengths, overall, known, weekly: tracked >= 14 ? (m60 * 7) / tracked : 0 };
   });
 }
 
