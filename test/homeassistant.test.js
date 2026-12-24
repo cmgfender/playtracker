@@ -49,7 +49,8 @@ const settle = () => new Promise((ok) => setTimeout(ok, 40));
 
 test('its key opens its own part of the API and nothing else', async (t) => {
   const h = await home(t, { changes: false }); const id = h.game('Example Quest');
-  assert.equal((await h.ha('GET', '/homeassistant/state')).status, 200);
+  const first = await h.ha('GET', '/homeassistant/state');
+  assert.equal(first.status, 200); assert.match(first.body.id, /^[0-9a-f]{6}$/, 'known from the moment the code is entered');
   for (const [m, p, b] of [['GET', '/games'], ['GET', '/settings'], ['GET', '/tokens'], ['GET', '/accounts'], ['PATCH', `/games/${id}`, { status: 'dropped' }], ['POST', '/timer/start', { game_id: id }],
     ['GET', '/homeassistant'], ['PUT', '/homeassistant', { changes: true }], ['DELETE', '/homeassistant'], ['GET', '/captures'], ['POST', '/captures/assign', {}], ['POST', '/pair/approve', { code: 'AAAAAA' }]]) {
     assert.equal((await h.ha(m, p, b)).status, 403, `${m} ${p}`);

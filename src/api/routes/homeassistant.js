@@ -21,7 +21,7 @@ export function register(r, app, ctx) {
   const { db, settings, sync, version, fix, gameTitle, FIX_RET } = ctx;
   const { reporting } = app;
 
-  const state = () => homeState(db, { playing: ctx.nowPlaying(), from: app.runtime === 'ios' ? 'iphone' : 'server', weekStartsOn: settings.get('week_starts_on'), id: libraryId(settings), version });
+  const state = () => homeState(db, { playing: ctx.nowPlaying(), from: app.runtime === 'ios' ? 'iphone' : 'server', weekStartsOn: settings.get('week_starts_on'), id: settings.get('reporting_library') || null, version });
   const quiet = () => reporting.sending.get(TARGET)?.catch(() => {}); // (a send under way holds its settings)
   /** Changes asked for with Home Assistant's key wait for the switch. */
   const may = (c) => {
@@ -87,6 +87,7 @@ export function register(r, app, ctx) {
   // ---------- the connection ----------
   r.put('/api/v1/homeassistant/link', async (c) => {
     const { url, name, version: theirs } = c.body;
+    libraryId(settings); // (a GET stores nothing, so it is made here and when the code is entered)
     await quiet();
     try { reporting.configure(TARGET, { config: { url }, on: true }); } catch (err) {
       if (err instanceof ReportError) throw new HttpError(err.status, err.message, err.field ? { field: err.field } : undefined);

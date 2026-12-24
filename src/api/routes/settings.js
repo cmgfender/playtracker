@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
+import { libraryId } from '../../reporting/library.js';
 import { saveHome } from '../../services/homeassistant.js';
 import { destination, sendTest } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
@@ -126,6 +127,7 @@ export function register(r, app, ctx) {
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);
     if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
     const t = p.home ? auth.createHomeToken(p.name) : auth.createToken(p.name, 'read');
+    if (p.home) libraryId(settings); // what Home Assistant tells one library from another by
     if (p.home && typeof c.body.changes === 'boolean') saveHome(db, { changes: c.body.changes });
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
