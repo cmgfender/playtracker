@@ -8,7 +8,7 @@ export default {
   },
   look: ['#3a3f1a', '#d23a2a'],
   entries: [
-    [1996, 'The House of the Dead'],
+    [1997, 'The House of the Dead'],
     [1998, 'The House of the Dead 2'],
     [2002, 'The House of the Dead III'],
     [2005, 'The House of the Dead 4'],

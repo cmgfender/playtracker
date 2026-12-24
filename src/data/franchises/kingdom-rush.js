@@ -13,5 +13,6 @@ export default {
     [2014, 'Kingdom Rush: Origins'],
     [2018, 'Kingdom Rush: Vengeance'],
     [2024, 'Kingdom Rush 5: Alliance', 'main', { aka: ['Kingdom Rush Alliance'] }],
+    [2026, 'Kingdom Rush 6: Genesis', 'main', { aka: ['Kingdom Rush 6: Genesis TD'] }],
   ],
 };
