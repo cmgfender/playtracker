@@ -2,9 +2,9 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { seedDemo } from '../../src/demo.js';
-import { chromium, startApp, openPage, waitView, DESKTOP } from './helpers/ui-e2e-harness.js';
+import { chromium, skipReason, startApp, openPage, waitView, DESKTOP } from './helpers/ui-e2e-harness.js';
 
-describe('two taps on a slow button', () => {
+describe('two taps on a slow button', { skip: skipReason || false }, () => {
   let S; let browser;
   before(async () => {
     S = await startApp();
