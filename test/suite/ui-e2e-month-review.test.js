@@ -76,6 +76,11 @@ describe('Vestigo web UI, month in review', { skip: skipReason || false }, () =>
         await waitView(page);
         await h.settle();
         assert.deepEqual([...new Set(await page.locator('a[href^="/wrapped/2"]').evaluateAll((all) => all.map((a) => a.getAttribute('href'))))].filter((x) => !/-/.test(x)), [`/wrapped/${year}`], day);
+        // a page that doesn't ask itself, with its tabs drawn before the answer is in
+        await page.route('**/api/v1/stats/years?played=true', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+        await page.goto(`${S.origin}/insights`);
+        await waitView(page);
+        await waitUntil(async () => (await page.locator('.subnav a[href^="/wrapped/"]').getAttribute('href')) === `/wrapped/${year}`, { message: `the tab above Insights, ${day}` });
         await page.goto(`${S.origin}/wrapped`);
         await waitView(page);
         assert.equal(new URL(page.url()).pathname, `/wrapped/${year}`, day);
