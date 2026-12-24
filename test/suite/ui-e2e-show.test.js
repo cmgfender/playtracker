@@ -1,0 +1,112 @@
+// Settings › What to show: a switch hides its kind of information on every page at once, stays off
+// after a reload, and "Show everything" brings it all back.
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, overflow, labelViolations, sampleContrasts, PHONE } from './helpers/ui-e2e-harness.js';
+
+const ALL = 'achievements,rarity,streaks,comparisons,devices,ratings,notes,lengths,genres,captures,tidy';
+
+describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
+  let S; let browser; let guard; let id;
+  const DAY = 86_400_000;
+  before(async () => {
+    guard = installFetchGuard();
+    browser = await chromium.launch();
+    S = await startApp();
+    id = (await S.ok('/games', { method: 'POST', body: { title: 'Alpha Quest' } })).id;
+    const noon = new Date().setHours(1, 0, 0, 0) - DAY;
+    for (let i = 0; i < 4; i++) await S.ok('/sessions', { method: 'POST', body: { game_id: id, started_at: noon - i * DAY, minutes: 60, note: 'Beat the first boss' } });
+    for (let i = 0; i < 8; i++) await S.ok('/sessions', { method: 'POST', body: { game_id: id, started_at: noon - (10 + i * 5) * DAY, minutes: 45 } });
+    await S.ok(`/games/${id}`, { method: 'PATCH', body: { rating: 8, notes: 'Worth it.' } });
+  });
+  after(async () => { S?.close(); await browser?.close(); guard?.restore(); });
+  const clean = (h) => { assert.deepEqual(h.rec.pageErrors, []); assert.deepEqual(h.unexpectedConsole([]), []); };
+  const hidden = async () => (await S.ok('/settings')).hide_info;
+  const flip = (page, kind) => page.locator(`#show label:has([data-show="${kind}"])`).click();
+
+  test('a switch saves, the row counts it, the menu follows at once, and everything comes back', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/settings#show`);
+      await waitView(page);
+      const row = page.locator('.set-row[data-open="show"] .set-val');
+      const captures = page.locator('.side-nav [data-nav="/captures"]');
+      assert.equal(await row.innerText(), 'Everything');
+      assert.equal(await page.locator('#show-all').isVisible(), false);
+      assert.equal(await captures.isVisible(), true);
+      await flip(page, 'captures');
+      await waitUntil(async () => (await hidden()) === 'captures', { message: 'saved' });
+      await waitUntil(async () => !(await captures.isVisible()), { message: 'Captures leaves the menu' });
+      await waitUntil(async () => (await row.innerText()) === '1 hidden', { message: 'the row counts it' });
+      // rarity goes with achievements: its switch waits for them
+      await flip(page, 'achievements');
+      await waitUntil(async () => (await hidden()) === 'achievements,captures', { message: 'both' });
+      await waitUntil(() => page.locator('[data-show="rarity"]').isDisabled(), { message: 'rarity waits' });
+      await page.locator('#show-all').click();
+      await waitUntil(async () => (await hidden()) === '', { message: 'everything' });
+      await waitUntil(() => captures.isVisible(), { message: 'Captures is back' });
+      assert.equal(await page.locator('#show [data-show]:checked').count(), 11);
+      assert.equal(await page.locator('[data-show="rarity"]').isDisabled(), false);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a save that fails puts the switch back', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/settings#show`);
+      await waitView(page);
+      await page.route('**/api/v1/settings', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No room"}' }) : r.continue()));
+      await flip(page, 'notes');
+      await waitUntil(() => page.locator('[data-show="notes"]').isChecked(), { message: 'back on' });
+      assert.equal(await hidden(), '');
+    } finally { await h.close(); }
+  });
+
+  test('a game’s stars and notes, streaks and comparisons are gone from their pages, before and after a reload', async () => {
+    const h = await openPage(browser, S.origin, { ...PHONE });
+    const { page } = h;
+    const see = async (path) => { await page.goto(`${S.origin}${path}`); await waitView(page); return page.locator('#view').innerText(); };
+    try {
+      await see(`/game/${id}`);
+      for (const sel of ['#g-stars', '#g-note-go', '#g-notes', '#g-sessions .note']) assert.ok(await page.locator(sel).first().count(), sel);
+      assert.equal(await page.locator('#g-stars').isVisible(), true);
+      assert.match(await see('/'), /streak/i);
+      assert.match(await see('/'), /usual/);
+      assert.match(await see('/stats'), /streak/i);
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: ALL } });
+      for (let i = 0; i < 2; i++) {
+        await see(`/game/${id}`);
+        for (const sel of ['#g-stars', '#g-note-go', '#g-notes', '#g-ach', '#g-forecast', 'a[href^="/captures"]']) assert.equal(await page.locator(`#view ${sel}`).first().isVisible(), false, sel);
+        assert.ok(await page.locator('#g-kpis .kpi').count() >= 2);
+      }
+      for (const path of ['/', '/stats', '/insights', '/you', '/milestones', `/wrapped/${new Date().getFullYear()}`, '/wrapped/month']) {
+        const text = await see(path);
+        assert.doesNotMatch(text, /streak|your usual|vs last|achievements? unlocked|undefined|NaN/i, path);
+        const o = await overflow(page);
+        assert.ok(o.doc <= o.client, `${path}: ${JSON.stringify(o.culprit)}`);
+      }
+      // (Vestigo's own trophies have a page still; Achievements beside them has left)
+      await see('/milestones');
+      assert.equal(await page.locator('.subnav').count(), 0, 'no bar for a single page');
+      assert.equal(await page.locator('#view h1').innerText(), 'Trophy case');
+      clean(h);
+    } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
+  });
+
+  test('on a phone the switches fit, are named and readable', async () => {
+    const h = await openPage(browser, S.origin, { ...PHONE });
+    const { page } = h;
+    try {
+      await page.goto(`${S.origin}/settings#show`);
+      await waitView(page);
+      assert.deepEqual(await labelViolations(page), []);
+      const o = await overflow(page);
+      assert.ok(o.doc <= o.client, JSON.stringify(o.culprit));
+      for (const x of await sampleContrasts(page, [{ sel: '#show .setting .t' }, { sel: '#show .setting .d' }, { sel: '#show .ach-h' }])) assert.ok(x.ratio >= 4.5, JSON.stringify(x));
+      clean(h);
+    } finally { await h.close(); }
+  });
+});

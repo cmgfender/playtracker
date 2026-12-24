@@ -3,6 +3,7 @@ import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, 
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
 import { checkFirstImport, prose } from './pages/shared.js';
 import { BRAND } from './brand.js';
+import { shows, shownStories } from './show.js';
 
 /*
  * Insights: when, what and how you play, from the insights API. Sections load as they come near
@@ -46,14 +47,15 @@ export async function insights(view, stale) {
     range: q.get('range') || '365d',
     platform: q.get('platform') || '',
     estimates: q.get('estimates') || state.settings?.stats_estimates || 'include',
-    by: q.get('by') === 'device' ? 'device' : 'platform',
+    by: q.get('by') === 'device' && shows('devices') ? 'device' : 'platform',
     years: (q.get('years') || '').split(',').map(Number).filter((y) => y > 1970),
     yoy: q.get('yoy') === 'total' ? 'total' : 'month',
   };
   const [lt, years, ig] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null)]);
   if (stale()) return;
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
-  const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
+  const shown = ([id]) => !(id === 'ach' && !shows('achievements')) && !(id === 'genres' && !shows('genres')) && !(id === 'yoy' && !shows('comparisons'));
+  const SECS = (ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS).filter(shown);
   if (!f.years.length) f.years = years.slice(0, 2).reverse();
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
@@ -112,8 +114,9 @@ export async function insights(view, stale) {
   // what stands out: told, not charted - the charts below are for looking further
   async function findings() {
     const r = await api(`/stats/findings?${params()}`);
-    if (!r.findings.length) return none('Nothing stands out yet in this range: findings need a few games and some weeks of play.');
-    return `<div class="ins-findings">${r.findings.map((x) => `<div class="card ins-finding" data-finding="${x.id}"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div>
+    const found = shownStories(r.findings);
+    if (!found.length) return none('Nothing stands out yet in this range: findings need a few games and some weeks of play.');
+    return `<div class="ins-findings">${found.map((x) => `<div class="card ins-finding" data-finding="${x.id}"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div>
       ${note(`From ${esc(r.range.label.toLowerCase())}. The stories of your series, makers and eras are in <a class="link" href="/legends" data-link>Legends</a>; the round numbers you passed, in <a class="link" href="/milestones" data-link>Milestones</a>.`)}`;
   }
 
@@ -154,7 +157,7 @@ export async function insights(view, stale) {
     const plabels = ps.keys.map((k) => ({ label: seriesLabel(k, ps.range.group), name: seriesName(k, ps.range.group) }));
     const any = series.some((s) => s.minutes > 0);
     const platCard = `<div class="card"><div class="card-h"><h3>${f.by === 'device' ? 'Devices' : 'Platforms'} over time</h3>
-        <div class="seg" id="in-by" aria-label="Group by"><button data-by="platform" class="${f.by === 'platform' ? 'on' : ''}">Platform</button><button data-by="device" class="${f.by === 'device' ? 'on' : ''}">Device</button></div></div>
+        <div class="seg" id="in-by" aria-label="Group by"><button data-by="platform" class="${f.by === 'platform' ? 'on' : ''}">Platform</button><button data-info="devices" data-by="device" class="${f.by === 'device' ? 'on' : ''}">Device</button></div></div>
       ${any ? `${areaChart({ labels: plabels, series }, { title: `Playtime by ${f.by} per ${ps.range.group}`, keys: `Playtime by ${f.by} per ${ps.range.group}; arrow keys read each period` })}
         <div class="legend">${series.filter((s) => s.minutes).map((s) => `<span><i class="dot" style="background:${s.color}"></i>${esc(s.name)} · ${fmtMin(s.minutes, { short: true })}${s.est ? ` (${fmtMin(s.est, { short: true })} est.)` : ''}</span>`).join('')}${series.some((s) => s.est) ? '<span><i class="dot hatch-dot"></i>Before tracking, hatched</span>' : ''}</div>
         ${f.by === 'device' && series.length === 1 && series[0].name === 'Unknown device' ? note('No platform here reports devices for these sessions (Steam Deck and PlayStation consoles do, through live presence).') : ''}`
@@ -240,7 +243,7 @@ export async function insights(view, stale) {
       ${note(`From ${plural(pace.games, 'finished game')} with IGDB’s times to beat (all time).`)}` : none('Mark games Completed or Beaten and, where IGDB knows a time to beat, your pace shows here.');
     return `${progress}${cols([
       `<div class="card"><div class="card-h"><h3>Genres</h3><span class="tiny muted">${esc(g.range.label)}</span></div>${rows}${coverage}</div>`,
-      `<div class="card"><div class="card-h"><h3>Your pace</h3><span class="tiny muted">against the typical time to beat</span></div>${paceCard}</div>`,
+      shows('lengths') && `<div class="card"><div class="card-h"><h3>Your pace</h3><span class="tiny muted">against the typical time to beat</span></div>${paceCard}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Genres over time</h3><span class="tiny muted">top 5 · by ${grp}</span></div>${chart || none('A longer range shows how your genres change.')}</div>`,
       `<div class="card" id="ins-engines"><div class="card-h"><h3>Engines</h3><span class="tiny muted">${esc(fr.range.label)}</span></div>${engines}</div>`,
@@ -260,14 +263,14 @@ export async function insights(view, stale) {
       r.biggest_day && ['Biggest day', fmtMin(r.biggest_day.minutes), longDay(r.biggest_day.day), `/sessions?from=${r.biggest_day.day}&to=${r.biggest_day.day}`],
       r.best_week && ['Best week', fmtMin(r.best_week.minutes), `${fmtDate(day(r.best_week.from))} – ${longDay(r.best_week.to)}`, `/sessions?from=${r.best_week.from}&to=${r.best_week.to}`],
       r.best_month && ['Best month', fmtMin(r.best_month.minutes), monthName(r.best_month.key, { month: 'long', year: 'numeric' }), `/sessions?from=${r.best_month.key}-01&to=${monthEnd(r.best_month.key)}`],
-      r.longest_streak && ['Longest streak', plural(r.longest_streak.days, 'day'), `${fmtDate(day(r.longest_streak.from))} – ${longDay(r.longest_streak.to)}`],
-      ['Current streak', plural(r.current_streak || 0, 'day'), r.current_streak ? 'ending today or yesterday' : 'play today to start one'],
+      r.longest_streak && shows('streaks') && ['Longest streak', plural(r.longest_streak.days, 'day'), `${fmtDate(day(r.longest_streak.from))} – ${longDay(r.longest_streak.to)}`],
+      shows('streaks') && ['Current streak', plural(r.current_streak || 0, 'day'), r.current_streak ? 'ending today or yesterday' : 'play today to start one'],
       r.most_played && ['Most played', fmtMin(r.most_played.minutes, { short: r.most_played.minutes >= 600 }), `${game(r.most_played)} · ${pct(r.most_played.share)} of play${r.most_played.estimated_minutes ? ` · ${fmtMin(r.most_played.estimated_minutes, { short: true })} est.` : ''}`],
       r.first_session && [firstEver ? 'First tracked session' : 'First session in range', longDay(r.first_session.day), `${game(r.first_session)} · ${fmtMin(r.first_session.minutes)}`],
     ].filter(Boolean);
     if (!r.sessions && !r.most_played) return none('No records yet in this range: they start with the first tracked session.');
-    const lines = (r.highlights || []).map((h) => highlight(h, r)).filter(Boolean);
-    const pats = (r.patterns || []).map(pattern).filter(Boolean);
+    const lines = (r.highlights || []).filter((h) => h.id !== 'longest_streak' || shows('streaks')).map((h) => highlight(h, r)).filter(Boolean);
+    const pats = (r.patterns || []).filter((h) => h.id !== 'trend' || shows('comparisons')).map(pattern).filter(Boolean);
     const by = r.most_played_by?.items || [];
     return `<div class="recs">${cards.map(([l, v, s, href]) => `<div class="rec"><div class="eyebrow">${l}</div>${href ? `<a class="rv" href="${href}" data-link title="See the sessions">${v}</a>` : `<div class="rv">${v}</div>`}<div class="small muted">${s}</div></div>`).join('')}</div>
       <div class="grid grid-2 ins-grid" style="margin-top:16px">
@@ -294,14 +297,14 @@ export async function insights(view, stale) {
       ${t.points_total ? kpi('Gamerscore', t.points.toLocaleString(), `of ${t.points_total.toLocaleString()} · +${(a.points || 0).toLocaleString()} in range`) : grades ? kpi('Trophies', `<span class="grades">${grades}</span>`, 'platinum · gold · silver · bronze') : kpi('Games with achievements', String(t.entries), '')}
     </div>`;
     const per = a.series.some((x) => x.unlocked) ? barChart(a.series.map((x) => ({ label: seriesLabel(x.key, g), name: seriesName(x.key, g), value: x.unlocked, tip: `${seriesName(x.key, g)}: ${plural(x.unlocked, 'unlock')}${x.points ? ` · ${x.points}G` : ''}` })), { unit: 'count', size: 'card', title: `Unlocks per ${g}`, summary: (d) => summarizeCount(`Unlocks per ${g}`, d) }) : none('No unlocks in this range.');
-    const rarest = a.rarest.length ? `<div class="list">${a.rarest.map((x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Hidden achievement')}</div><div class="sub">${platDot(x.platform)}${esc(x.title)}${x.unlocked_at ? ` · ${fmtDate(x.unlocked_at)}` : ''}</div></div>${rarityText(x)}</a>`).join('')}</div>` : none('No unlocks with a rarity in this range.');
+    const rarest = !shows('rarity') ? '' : a.rarest.length ? `<div class="list">${a.rarest.map((x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Hidden achievement')}</div><div class="sub">${platDot(x.platform)}${esc(x.title)}${x.unlocked_at ? ` · ${fmtDate(x.unlocked_at)}` : ''}</div></div>${rarityText(x)}</a>`).join('')}</div>` : none('No unlocks with a rarity in this range.');
     const done = a.completed.length ? `<div class="list">${a.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { year: 'numeric', month: 'short', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div>` : none('No games completed in this range.');
     const c = a.completion;
     const dist = c.entries ? `${barChart(c.buckets.map((b) => ({ label: b.label.replace('-', '–'), name: b.label, value: b.count, tip: `${b.label.replace('-', '–')} complete: ${plural(b.count, 'game')}`, color: b.label === '100%' ? 'var(--good)' : undefined })), { unit: 'count', size: 'card', title: 'Played games by completion', summary: (d) => summarizeCount('Played games by completion', d, 'game') })}
       ${note(`${c.games != null && c.games !== c.entries ? `${plural(c.entries, 'achievement list')} of ${plural(c.games, 'played game')} (a game on two platforms has two)` : `${plural(c.entries, 'played game')} with achievements`}, ${Math.round(c.average_percent)}% complete on average.`)}` : none('No played games with achievements.');
     return `${kpis}<div style="margin-top:16px">${cols([
       `<div class="card"><div class="card-h"><h3>Unlocks per ${g}</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${per}</div>`,
-      `<div class="card"><div class="card-h"><h3>Rarest unlocks</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${rarest}</div>`,
+      rarest && `<div class="card"><div class="card-h"><h3>Rarest unlocks</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${rarest}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Completion</h3><span class="tiny muted">all time</span></div>${dist}</div>`,
       `<div class="card"><div class="card-h"><h3>Recently completed</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${done}</div>`,
@@ -391,7 +394,7 @@ export async function insights(view, stale) {
         `<div class="card"><div class="card-h"><h3>First played</h3></div>${first}</div>`,
       ])}</div>
       <div class="card" style="margin-top:16px"><div class="card-h"><h3>Dusty games</h3><span class="tiny muted">played, untouched for a year, not finished</span></div>${dusty}</div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h3>Completion vs hours</h3><span class="tiny muted">games with achievements</span></div>${scatter}</div>`;
+      <div class="card" data-info="achievements" style="margin-top:16px"><div class="card-h"><h3>Completion vs hours</h3><span class="tiny muted">games with achievements</span></div>${scatter}</div>`;
   }
 
   // ---------------------------------------------------------------- controls

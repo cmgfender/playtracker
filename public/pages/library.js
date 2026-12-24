@@ -5,6 +5,7 @@ import { firstImport, emptyState, saveSettings, showHours, accountLabels } from 
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet, changeToast } from './fix.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Library
@@ -43,7 +44,7 @@ export async function library(view, stale) {
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
-  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
+  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
       <div class="row wrap"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
@@ -66,7 +67,7 @@ export async function library(view, stale) {
     </div>
     <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
       <b id="lib-bulk-n" role="status">0 selected</b><button class="link linkbtn small" id="lib-bulk-all">Select all</button><span class="grow"></span>
-      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button></div>
+      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating" data-info="ratings">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button></div>
       <button class="btn sm primary" id="lib-bulk-x">Done</button></div></div>
     <div id="lib-shelves"></div>
     <button class="btn sm" id="lib-earlier" hidden>Load earlier games</button>

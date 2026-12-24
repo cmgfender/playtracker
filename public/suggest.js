@@ -7,6 +7,7 @@
 // long for now" are kept by the picker itself.
 import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state } from './app.js';
 import { logSessionModal, addPlaySheet } from './pages.js';
+import { shows } from './show.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
 export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60, '1h', '1 hour'], [120, '2h', '2 hours'], ['long', 'Long', 'A long session']];
@@ -39,7 +40,7 @@ function metaLine(p) {
   if (p.platforms.length) parts.push(`<span class="sg-plats">${p.platforms.map((x) => `<span>${platDot(x)}${esc(plat(x).label)}</span>`).join('')}</span>`);
   if (p.status !== 'unset' && STATUSES[p.status]) parts.push(`<span class="badge ${STATUSES[p.status].cls}">${esc(STATUSES[p.status].label)}</span>`);
   if (p.typical_session_source === 'game' && !p.reasons.some((r) => r.id === 'fit' || r.id === 'fit_long')) parts.push(`<span>about ${about(p.typical_session_minutes)} a session</span>`);
-  if (p.achievements?.total) parts.push(`<span title="Achievements">${icon('trophy', 'ic-inline')} ${p.achievements.unlocked}/${p.achievements.total}<span class="vh"> achievements</span></span>`);
+  if (p.achievements?.total && shows('achievements')) parts.push(`<span title="Achievements">${icon('trophy', 'ic-inline')} ${p.achievements.unlocked}/${p.achievements.total}<span class="vh"> achievements</span></span>`);
   return parts.join('');
 }
 

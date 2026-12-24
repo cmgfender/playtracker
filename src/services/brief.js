@@ -80,7 +80,9 @@ export function brief(db, { now = Date.now() } = {}) {
       day: today, minutes, days,
       usual_week_minutes: usualWeek, usual_day_minutes: usualWeek == null ? null : Math.round(usualWeek / 7), compare,
       games_played: nGames, games, today: todayOut, last_played: lastPlayed,
-      parts, text: parts.map((p) => (typeof p === 'string' ? p : p.b ?? p.t)).join(''),
+      parts, text: textOf(parts),
+      // the same words with no "about your usual", for who turned comparisons off
+      plain_parts: compare ? sentence({ minutes, usualWeek, compare: null, games, nGames, lastPlayed, today }) : parts,
       last_year: lastYear,
     };
   });
@@ -107,6 +109,9 @@ function weekLastYear(db, from, to) {
   const parts = ['This week last year you were ', all > 0 && top.m / all >= 0.5 ? 'deep in ' : 'playing ', { g: top.game_id, t: top.title }, ' (', { b: `${estimated ? 'about ' : ''}${h} hour${h === 1 ? '' : 's'}` }, ').'];
   return { from: back(from), to: back(to), minutes: Math.round(all), game_id: top.game_id, title: top.title, game_minutes: Math.round(top.m), estimated, parts };
 }
+
+/** Parts as plain text. */
+export const textOf = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.b ?? p.t)).join('');
 
 /** The brief's words, in parts. */
 function sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, today }) {

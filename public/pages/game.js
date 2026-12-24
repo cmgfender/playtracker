@@ -15,6 +15,7 @@ import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
+import { shows, shownStories } from '../show.js';
 
 // =====================================================================
 // Game detail
@@ -298,12 +299,12 @@ function bindNotes(view, game) {
 
 export async function game(view, id, stale) {
   // what is drawn below Notes is asked for with the page's own data, not after it is up
-  const fcP = api(`/games/${id}/forecast`).catch(() => null);
+  const fcP = shows('lengths') ? api(`/games/${id}/forecast`).catch(() => null) : Promise.resolve(null);
   const below = Promise.all([api(`/stats/records?range=all&game_id=${id}`).catch(() => null), import('../insights.js')]);
   below.catch(() => {});
   const [g, ach, curve, forecast, ig] = await Promise.all([
     api(`/games/${id}`),
-    api(`/games/${id}/achievements`).catch(() => null),
+    shows('achievements') ? api(`/games/${id}/achievements`).catch(() => null) : null,
     api(`/games/${id}/stats`).catch(() => null),
     fcP,
     api('/igdb/status').catch(() => null),
@@ -337,10 +338,10 @@ export async function game(view, id, stale) {
   const parts = [[s.tracked_minutes, 'since tracking', 'background:var(--accent-mark)'], [(s.estimated_minutes || 0) - assumedMin, addedOnly ? 'you added' : 'before tracking', null, 'hatch'], [assumedMin, 'assumed', null, 'basis-assumed'],
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
   const relLine = releaseLine(g.franchise, { hasOriginalPlay: g.entries.some((e) => e.meta?.release) });
-  const series = (curve?.series || []).map((x) => ({ ...x, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
+  const series = (curve?.series || []).map((x) => ({ ...x, unlocked: shows('achievements') ? x.unlocked : 0, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
   const years = [...new Set(series.filter((x) => x.minutes > 0).map((x) => Number(x.key.slice(0, 4))))].sort((a, b) => b - a).slice(0, 6);
   const hasAch = !!(ach?.summary && ach.total);
-  const story = g.story || null;
+  const story = g.story ? { ...g.story, chapters: shownStories(g.story.chapters) } : null;
   const st = story?.standing || null;
   const sp = story?.span || null;
   // where it stands, on the cover: its place among everything played, its share of all the time, the years it led
@@ -359,7 +360,7 @@ export async function game(view, id, stale) {
   const yearsOf = (a, b) => (a && b && a.slice(0, 4) !== b.slice(0, 4) ? `${a.slice(0, 4)}–${b.slice(0, 4)}` : (a || b || '').slice(0, 4));
   const separateEdition = separateCatalogRelease(g);
   const fc = separateEdition ? null : forecast;
-  const ttb = separateEdition ? null : g.meta?.time_to_beat;
+  const ttb = separateEdition || !shows('lengths') ? null : g.meta?.time_to_beat;
   const typical = ttb?.main || ttb?.extra || null;
   const tiles = [];
   if (s.sessions > 0) {
@@ -370,12 +371,12 @@ export async function game(view, id, stale) {
   if (!s.sessions && sp?.first_day) tiles.push(kpi('Played', yearsOf(sp.first_day, sp.last_day), `${plural(sp.months, 'month')} with play${sp.first_estimated ? ', estimated' : ''}`));
   if (!s.sessions && st?.share >= 0.1) tiles.push(kpi('Of all your time', `${st.share.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`, sp?.busiest ? `busiest: ${fmtDate(new Date(`${sp.busiest.key}-01T12:00`).getTime(), { month: 'short', year: 'numeric' })}` : 'of everything on record'));
   // (no time on record: its achievements say when it was played)
-  if (!s.sessions && !sp?.first_day && sp?.unlock_first_day) tiles.push(kpi('Played', yearsOf(sp.unlock_first_day, sp.unlock_last_day), 'by its achievements'));
+  if (!s.sessions && !sp?.first_day && sp?.unlock_first_day && shows('achievements')) tiles.push(kpi('Played', yearsOf(sp.unlock_first_day, sp.unlock_last_day), 'by its achievements'));
   if (hasAch && tiles.length < 4) tiles.push(kpi('Achievements', `${ach.summary.unlocked.toLocaleString()}<span class="unit"> of ${ach.summary.total.toLocaleString()}</span>`, ach.summary.completed ? 'all of them' : `${Math.round(ach.summary.percent || 0)}% unlocked`));
   if (typical && s.total_minutes > 0 && tiles.length < 4) tiles.push(kpi('Against typical', `${(Math.round((s.total_minutes / typical) * 10) / 10).toLocaleString()}×`, `the typical ${ttb.main ? 'main story' : 'playthrough'} (${fmtMin(typical, { short: true })})`));
   if (typical && !s.total_minutes && tiles.length < 4) tiles.push(kpi('Typical length', fmtMin(typical, { short: true }), ttb.main ? 'main story' : 'with extras'));
   if (s.sessions > 0 && tiles.length < 4) tiles.push(kpi('First tracked', s.first_tracked_at ? fmtDate(s.first_tracked_at) : '—', s.tracking_since ? `owned since ${fmtDate(s.tracking_since)}` : ''));
-  if (tiles.length < 4 && !separateEdition && g.meta?.release_date) tiles.push(kpi('Released', String(new Date(g.meta.release_date).getUTCFullYear()), g.meta.rating ? `IGDB ${Math.round(g.meta.rating)} / 100` : ''));
+  if (tiles.length < 4 && !separateEdition && g.meta?.release_date && shows('genres')) tiles.push(kpi('Released', String(new Date(g.meta.release_date).getUTCFullYear()), g.meta.rating ? `IGDB ${Math.round(g.meta.rating)} / 100` : ''));
   if (!addedOnly && tiles.length < 4 && s.tracking_since) tiles.push(kpi('Tracked since', fmtDate(s.tracking_since, { month: 'short', year: 'numeric' }), `when ${BRAND.name} first saw it`));
   const strip = tiles.length >= 4 ? `<div class="kpis k4 strip" id="g-kpis">${tiles.slice(0, 4).join('')}</div>` : tiles.length >= 2 ? `<div class="kpis k2 strip" id="g-kpis">${tiles.slice(0, 2).join('')}</div>` : '';
   view.innerHTML = `
@@ -403,14 +404,14 @@ export async function game(view, id, stale) {
       </div>
       <div class="hero-act">
         <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).filter(([k]) => k !== 'wishlist' || g.status === 'wishlist' || !(g.minutes > 0)).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
-        <div class="stars" id="g-stars" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
+        <div class="stars" id="g-stars" data-info="ratings" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
-        <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
+        <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" data-info="notes" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
         <span class="pop-wrap"><button class="btn icon" id="g-more" aria-label="More actions" aria-haspopup="true" aria-expanded="false">${icon('more')}</button></span>
         ${singleMemory ? '<button type="button" class="btn primary" id="g-fill-hours">Add hours</button>' : ''}
         <span class="hero-play">
-          ${state.runtime !== 'ios' ? `<a class="btn ghost" href="/captures?game=${g.id}" data-link>${icon('captures')}Captures</a>` : ''}
+          ${state.runtime !== 'ios' ? `<a class="btn ghost" data-info="captures" href="/captures?game=${g.id}" data-link>${icon('captures')}Captures</a>` : ''}
           <button class="btn g-log${singleMemory ? ' ghost' : ' primary'}" id="g-log">${icon('plus')}Add play</button>
         </span>
       </div>
@@ -487,7 +488,7 @@ export async function game(view, id, stale) {
     const storyCard = !unknownHours && story?.chapters.length ? `<div class="card lg-story" id="g-story"><div class="card-h"><h2>Your story with it</h2></div>
           ${story.chapters.map((c, i) => `<div class="lg-ch${i >= 3 ? ' later' : ''}" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('')}
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${icon('arrowR', 'ic-inline')}</button>` : ''}</div>` : '';
-    const notesCard = `<div class="card" data-either><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
+    const notesCard = `<div class="card" data-either data-info="notes"><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
           <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…"></textarea><div id="g-notes-help" aria-live="polite"></div></div>`;
     const about = aboutCard(g) || igdbSetupCard(g, ig);
     // its franchise: where it stands, the entries either side
@@ -504,7 +505,7 @@ export async function game(view, id, stale) {
   $('#g-story-more')?.addEventListener('click', (e) => { $('#g-story').classList.add('all'); e.currentTarget.remove(); });
   balance();
   // Its newest captures, when the server has a captures folder: drawn once they are known, under the summary.
-  if (state.runtime !== 'ios') {
+  if (state.runtime !== 'ios' && shows('captures')) {
     api(`/captures/game/${g.id}`, { live: true }).then((r) => {
       const box = $('#g-captures', view);
       if (stale() || !box || !r?.configured || !r.items?.length) return;
@@ -860,8 +861,8 @@ function playYears(e) {
 function sourceRow(e, g) {
   const h = e.history;
   const chips = h ? evidenceChips(h) : [];
-  const facts = [e.last_played_at ? `Played ${ago(e.last_played_at)}` : '', e.meta?.devices?.deck ? `Deck ${fmtMin(e.meta.devices.deck)}` : '', e.play_count ? `${e.play_count} launch${e.play_count === 1 ? '' : 'es'}` : '',
-    e.achievements?.total ? `${e.achievements.unlocked} of ${e.achievements.total} unlocked` : '',
+  const facts = [e.last_played_at ? `Played ${ago(e.last_played_at)}` : '', e.meta?.devices?.deck && shows('devices') ? `Deck ${fmtMin(e.meta.devices.deck)}` : '', e.play_count ? `${e.play_count} launch${e.play_count === 1 ? '' : 'es'}` : '',
+    e.achievements?.total && shows('achievements') ? `${e.achievements.unlocked} of ${e.achievements.total} unlocked` : '',
     e.missing_since ? `<span style="color:var(--warn)">no longer in library since ${fmtDate(e.missing_since)}</span>` : ''].filter(Boolean).join(' · ');
   // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
   const added = e.kind === 'playthrough';
@@ -1240,7 +1241,7 @@ const hrs = (m) => fmtMin(m, { short: m >= 600 });
 const IGDB_LATER = 'vestigo-igdb-later';
 const IGDB_LATER_DAYS = 60;
 function igdbSetupCard(g, ig) {
-  if (g.meta || !ig || ig.configured || ig.from_env) return '';
+  if (g.meta || !ig || !shows('lengths') || !shows('genres') || ig.configured || ig.from_env) return '';
   // (not on the iPhone's own engine: setting it up means a Twitch developer account, a desk job)
   if (state.runtime === 'ios') return '';
   try { if (Date.now() - Number(localStorage.getItem(IGDB_LATER) || 0) < IGDB_LATER_DAYS * 86_400_000) return ''; } catch { /* private mode */ }
@@ -1264,7 +1265,9 @@ function separateCatalogRelease(g) {
 function aboutCard(g) {
   const m = g.meta;
   if (!m) return '';
+  const details = shows('genres');
   if (!m.igdb_id) {
+    if (!details) return '';
     return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2></div><p class="small muted" style="margin:0">${m.matched_by === 'manual' ? 'You said IGDB has no entry for this game.' : 'IGDB has no game with this title.'} <button class="link linkbtn" id="g-meta-fix">Find it on IGDB</button></p></div>`;
   }
   const separate=separateCatalogRelease(g);
@@ -1278,7 +1281,7 @@ function aboutCard(g) {
   ].filter(Boolean);
   const own = g.franchise?.parts?.find((p) => p.main);
   const scopedMatch=own?.year && m.release_date && own.year===new Date(m.release_date).getUTCFullYear();
-  const t = separate && !scopedMatch ? null : m.time_to_beat;
+  const t = (separate && !scopedMatch) || !shows('lengths') ? null : m.time_to_beat;
   const mine = own ? own.minutes : g.summary?.total_minutes || g.minutes || 0;
   let ttb = '';
   if (t) {
@@ -1291,9 +1294,10 @@ function aboutCard(g) {
       ${mine ? `<div class="mrow"><span class="ml"><b>You</b></span><span class="mbar"><i style="width:${(mine / max) * 100}%;background:var(--accent-mark)"></i></span><span class="mv"><b>${hrs(mine)}</b></span></div>` : ''}</div>
       ${say ? `<p class="tiny muted" style="margin:4px 0 0">You have played ${say}, by IGDB’s typical times${own ? ` (the ${own.year} release only)` : ''}.</p>` : ''}`;
   }
+  if (!details) return ttb ? `<div class="card" id="g-about">${ttb.replace('<h3 class="ach-h">Time to beat</h3>', '<div class="card-h"><h2>Time to beat</h2></div>')}</div>` : '';
   const chips = [...m.genres.map((n) => tagLink('genre', n)), ...m.perspectives.map((n) => tagLink('perspective', n)), ...m.modes.map((n) => tagLink('mode', n))];
   return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">IGDB ${icon('external', 'ic-inline')}</a>` : ''}</div>
-    ${separate && !scopedMatch ? `<p class="small muted edition-hint">These details are for ${esc(m.name || 'the IGDB listing')}. Your play history may cover another release, so we’ve left out the time comparison.</p>` : ''}
+    ${separate && !scopedMatch && shows('lengths') ? `<p class="small muted edition-hint">These details are for ${esc(m.name || 'the IGDB listing')}. Your play history may cover another release, so we’ve left out the time comparison.</p>` : ''}
     ${chips.length ? `<div class="chips" style="margin-bottom:10px">${chips.join('')}</div>` : ''}
     ${people.length ? `<dl class="kv">${people.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
     ${m.themes.length ? `<p class="tiny muted" style="margin:8px 0 0">${m.themes.slice(0, 6).map(esc).join(' · ')}</p>` : ''}

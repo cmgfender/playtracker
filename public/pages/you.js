@@ -1,5 +1,6 @@
 import { esc, icon, api, state, plural, fmtMin } from '../app.js';
 import { prose, emptyState, checkFirstImport } from './shared.js';
+import { showsTrophy, allTrophies, shownStories } from '../show.js';
 
 
 // =====================================================================
@@ -12,14 +13,14 @@ export async function you(view, stale) {
   // this calendar year, as the heading says; in January a year has too little to stand out, so the last 12 months
   const early = new Date().getMonth() === 0;
   const [f, m, life] = await Promise.all([
-    api(`/stats/findings?range=${early ? '365d' : 'year'}&limit=3`).catch(() => null),
+    api(`/stats/findings?range=${early ? '365d' : 'year'}&limit=${document.documentElement.dataset.hide ? 8 : 3}`).catch(() => null),
     api('/stats/milestones?limit=1').catch(() => null),
     api('/stats/lifetime').catch(() => null),
   ]);
   if (stale()) return;
   const year = state.latestYear || new Date().getFullYear();
-  const near = (m?.coming || []).filter((x) => x.current > 0).slice(0, 4);
-  const found = f?.findings || [];
+  const near = (m?.coming || []).filter((x) => x.current > 0 && showsTrophy(x)).slice(0, 4);
+  const found = shownStories(f?.findings).slice(0, 3);
   const excluded = !life?.total_minutes && life?.excluded_minutes
     ? `${fmtMin(life.excluded_minutes,{precise:true})} excluded from totals. Check which copies count before adding more hours.` : '';
   if (!m?.first_day && !found.length && !near.length && !life?.total_minutes) {
@@ -44,6 +45,6 @@ export async function you(view, stale) {
       <a class="card you-year" href="/wrapped/month" data-link><span class="mi">${icon('trail', 'ic-18')}</span><span class="grow"><b>Month in review</b><span class="small muted">Your last full month, with a picture to share</span></span>${icon('chevR', 'ic-16')}</a>`}
     ${found.length ? `<section class="card" id="you-found"><div class="card-h"><h2>What stands out ${early ? 'in the last 12 months' : 'this year'}</h2><a href="/insights" data-link>All insights${icon('chevR', 'ic-inline')}</a></div>
       <div class="ins-findings">${found.map((x) => `<div class="ins-finding"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div></section>` : ''}
-    ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${plural(m.total || 0, 'trophy', 'trophies')} so far${icon('chevR', 'ic-inline')}</a></div>
+    ${near.length ? `<section class="card" id="you-near"><div class="card-h"><h2>Coming up</h2><a href="/milestones" data-link>${allTrophies() ? `${plural(m.total || 0, 'trophy', 'trophies')} so far` : 'Trophy case'}${icon('chevR', 'ic-inline')}</a></div>
       <div class="near you-near">${near.map((x) => `<div class="near-r"><div class="row between"><span class="near-t">${esc(x.text)}</span><span class="small muted nowrap">${x.percent}%</span></div><div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div></div>`).join('')}</div></section>` : ''}`;
 }

@@ -11,6 +11,7 @@
 import { esc, fmtDate, fmtMin, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity } from './shared.js';
 import { BRAND } from '../brand.js';
+import { shows, shownTrophies } from '../show.js';
 
 export const CATS = [
   ['playtime', 'Playtime', 'clock'], ['library', 'Library', 'library'], ['genres', 'Genres', 'grid'], ['series', 'Series', 'merge'],
@@ -152,8 +153,8 @@ function trophyCase(life, m) {
   const year = m.first_day ? Number(m.first_day.slice(0, 4)) : null;
   const best = bestTrophies(m.reached);
   const g = m.grades || {};
-  const sets = life?.shelf || [];
-  const rares = life?.rarest_list || [];
+  const sets = shows('achievements') ? life?.shelf || [] : [];
+  const rares = shows('rarity') ? life?.rarest_list || [] : [];
   const plats = (life?.platforms || []).map((x) => x.name);
   const line = [life?.minutes ? `${num(hoursOf(life.minutes))} hours` : '', life?.games ? plural(life.games, 'game') : '', plats.length ? `on ${andList(plats)}` : ''].filter(Boolean).join(', ');
   return `<section class="tc-case" aria-label="Your trophy case">
@@ -166,7 +167,7 @@ function trophyCase(life, m) {
     ${best.length ? shelf('Your best', 'the highest of each kind', best.map(trophy).join(''), 'tc-shelf-trophies') : ''}
     ${sets.length ? shelf('Platinums and 100%', plural(Math.max(life.completed || 0, sets.length), 'game'), sets.slice(0, 24).map(setTile).join(''), 'tc-shelf-sets') : ''}
     ${rares.length ? shelf('Rarest unlocks', 'of all players, the fewest have these', rares.map(rareTile).join(''), 'tc-shelf-rare') : ''}
-    ${!sets.length && life?.achievements ? '<p class="tc-hint">Unlock every achievement in a game, or its platinum, and it takes a place on this shelf.</p>' : ''}
+    ${!sets.length && life?.achievements && shows('achievements') ? '<p class="tc-hint">Unlock every achievement in a game, or its platinum, and it takes a place on this shelf.</p>' : ''}
   </section>`;
 }
 
@@ -184,7 +185,7 @@ function recordsGrid(life, r) {
     cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest session</div><div class="tc-fig">${esc(fmtMin(x.minutes))}</div>
       <div class="tc-what">${game(x.game_id, x.title)}</div><div class="tiny muted">${dayName(x.day)}</div></div>`);
   }
-  if (r?.longest_streak) {
+  if (r?.longest_streak && shows('streaks')) {
     const x = r.longest_streak;
     cards.push(`<div class="tc-rec"><div class="tc-lbl">Longest streak</div><div class="tc-fig">${num(x.days)}<small> days</small></div>
       <div class="tc-what">In a row</div><div class="tiny muted">${dayName(x.from)} to ${dayName(x.to)}</div></div>`);
@@ -211,20 +212,21 @@ function firstsRow(m) {
 export async function milestonesPage(view, stale) {
   const q = new URLSearchParams(location.search);
   const st = { cat: CAT[q.get('category')] ? q.get('category') : '', every: q.get('show') === 'all' };
-  const [m, life, rec] = await Promise.all([
+  const [all, life, rec] = await Promise.all([
     api('/stats/milestones?all=true&limit=1000'),
     api('/stats/trophy-case').catch(() => null),
     api('/stats/records?range=all').catch(() => null),
   ]);
   if (stale()) return;
+  const m = shownTrophies(all);
   const firstYear = m.first_day ? m.first_day.slice(0, 4) : null;
   const has = m.total || (life && (life.minutes || life.games));
   const g = m.grades || {};
   const medals = METALS.filter((k) => g[k]).map((k) => `${num(g[k])} ${GRADE[k].label.toLowerCase()}`).join(', ');
   const coming = m.coming.filter((x) => x.current > 0).slice(0, 6);
-  view.innerHTML = `${metalDefs()}<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">${BRAND.name}’s own awards for your play, not PlayStation trophies or Xbox achievements: those are under <a class="link" href="/achievements" data-link>Achievements</a>.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with ${BRAND.name}.`, {
+  view.innerHTML = `${metalDefs()}<div class="page-h"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">${BRAND.name}’s own awards for your play, not PlayStation trophies or Xbox achievements${shows('achievements') ? ': those are under <a class="link" href="/achievements" data-link>Achievements</a>' : ''}.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with ${BRAND.name}.`, {
     kicker: 'My trophy case', foot: 'Every platform, all time', big: num(m.total), bigLabel: m.total === 1 ? 'trophy for my gaming life' : 'trophies for my gaming life', title: medals ? medals[0].toUpperCase() + medals.slice(1) : '',
-    rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
+    rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && shows('achievements') && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
   }) : ''}</div>
     ${has ? trophyCase(life, m) : ''}
     ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
@@ -248,7 +250,7 @@ export async function milestonesPage(view, stale) {
       ${list.length ? [...years].map(([y, xs]) => `<section class="ms-year" data-year="${y}"><div class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'trophy', 'trophies')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span></div>
           <div class="ms-grid">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div></section>`).join('')
         : `<div class="card"><p class="muted" style="margin:0">Nothing here yet${st.every ? '' : ': the highlights are the highest rungs of each kind, and Everything shows the rest'}.</p></div>`}
-      <p class="tiny muted">Dated from tracked play, achievement unlocks and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). The metal is set by effort: 2,500 hours, 100 days in a row or 50 platinums is gold, whoever you are. Streaks, days and sessions count tracked play only.</p>`;
+      <p class="tiny muted">Dated from tracked play${shows('achievements') ? ', achievement unlocks' : ''} and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). The metal is set by effort: ${andList(['2,500 hours', shows('streaks') && '100 days in a row', shows('achievements') && '50 platinums'].filter(Boolean)).replace(' and ', ' or ')} is gold, whoever you are. ${shows('streaks') ? 'Streaks, days' : 'Days'} and sessions count tracked play only.</p>`;
   };
   paint();
   host.addEventListener('click', (e) => {

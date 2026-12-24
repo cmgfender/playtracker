@@ -13,6 +13,7 @@ import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
 import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
+import { hiddenKinds, showsTrophy, trimShowcase } from '../../services/show.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
 import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
@@ -137,7 +138,8 @@ export function register(r, app, ctx) {
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
     const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
-    const ms = milestones(db, { limit: 5 });
+    const ms = milestones(db, { limit: 60 });
+    const trophy = showsTrophy(hiddenKinds(settings.get('hide_info')));
     const playing = ctx.nowPlaying();
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
@@ -150,7 +152,8 @@ export function register(r, app, ctx) {
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
       ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id), ...playedToday.map((f) => f.game_id)];
-    return {
+    const hidden = hiddenKinds(settings.get('hide_info'));
+    return trimShowcase({
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
       reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
@@ -166,15 +169,15 @@ export function register(r, app, ctx) {
       facts: todaysFacts,
       played_on_this_day: playedToday,
       time_machine: timeMachine(db, { now: now.getTime() }),
-      milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
+      milestones: { reached: ms.reached.filter(trophy).slice(0, 5), coming: ms.coming.filter(trophy).slice(0, 3) },
       ...extras,
       lookback: lookback(db),
       ...legendsShowcase(db, settings),
       art: gameArt(db, artFor),
-    };
+    }, hidden);
   }, {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
-      + 'achievements of the last 30 days, facts for today, recent and coming milestones',
+      + 'achievements of the last 30 days, facts for today, recent and coming milestones. Leaves out what the hide_info setting names (and lists it in hide)',
     tag: 'stats',
     returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
@@ -191,12 +194,12 @@ export function register(r, app, ctx) {
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
-  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
+  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on'), hide: settings.get('hide_info') }), {
     summary: 'What the iPhone widgets show, in one small answer: the last 7 days, streak, next milestones, the game in hand and its finish forecast, '
-      + 'this week in years before, the year so far and the games played lately. Readable with a read-only token',
+      + 'this week in years before, the year so far and the games played lately. Readable with a read-only token. Leaves out what the hide_info setting names',
     tag: 'stats',
     returns: '{ generated_at, day, week: { minutes, usual_minutes | null, compare | null, text (Home\'s brief) | null, days: [{ day, minutes }] (7), games: [{ game_id, title, minutes }] (3) }, '
-      + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
+      + 'today: { minutes, title | null }, streak: { current, longest } | null, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
       + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
       + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
       + 'on_this_day: [{ game_id, title, day, event, minutes?, unlocks?, cover }], saved_memories: { YYYY-MM-DD: tracked play memory for the next week }, '

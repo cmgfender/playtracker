@@ -7,6 +7,7 @@ import { BRAND } from './brand.js';
 import { DEVICE } from './device.js';
 import { nativeBars } from './nativebars.js';
 import { dragSheet, swipeRows } from './touch.js';
+import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
 export const CONTACT = { help: 'help@charleschuckcharlie.com', info: 'info@charleschuckcharlie.com' };
@@ -1033,7 +1034,7 @@ const NAV = [
   { path: '/milestones', label: 'Trophies', icon: 'trophy', tab: true, group: 'Track', match: /^\/(milestones|achievements)/ },
   { path: '/stats', label: 'Activity', icon: 'stats', tab: true, group: 'Track', match: /^\/(stats|sessions)$/ },
   { path: '/you', label: 'You', icon: 'user', tab: true, group: 'Track', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/ },
-  { path: '/captures', label: 'Captures', icon: 'captures', group: 'Track', server: true },
+  { path: '/captures', label: 'Captures', icon: 'captures', group: 'Track', server: true, info: 'captures' },
   { path: '/accounts', label: 'Accounts', icon: 'accounts', group: 'Setup' },
   { path: '/settings', label: 'Settings', icon: 'settings', group: 'Setup' },
   { path: '/system', label: 'System', icon: 'system', group: 'Advanced', badge: 'errors' },
@@ -1043,7 +1044,7 @@ export const NAV_GROUPS = ['Track', 'Setup', 'Advanced'];
 /** The palette's modifier key as the keyboard shows it. */
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl ';
 /** The navigation entries with their current links (the More page lists them too). */
-export const navItems = () => NAV.filter((n) => !(n.server && state.runtime === 'ios')).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
+export const navItems = ({ all = false } = {}) => NAV.filter((n) => !(n.server && state.runtime === 'ios') && (all || !n.info || shows(n.info))).map((n) => ({ ...n, href: typeof n.href === 'function' ? n.href() : n.path }));
 
 /** Go to `path`; focus moves to the new page's heading (`focus: false` leaves it, e.g. a redirect on launch). */
 export function navigate(path, { replace = false, focus = true, root = false, back = false } = {}) {
@@ -1144,7 +1145,7 @@ const navActive = (p, path) => {
 const SECTIONS = [
   // (Tidy up keeps its first address, /librarian: bookmarks and links to it still work)
   { label: 'Library', match: /^\/(library|librarian)$/, items: () => [['/library', 'Games', /^\/library$/], ['/librarian', 'Tidy up<span class="badge accent hide" id="dupe-badge"></span>', /^\/librarian$/]] },
-  { label: 'Trophies', match: /^\/(milestones|achievements)$/, items: () => [['/milestones', 'Trophy case', /^\/milestones$/], ['/achievements', 'Achievements', /^\/achievements$/]] },
+  { label: 'Trophies', match: /^\/(milestones|achievements)$/, items: () => [['/milestones', 'Trophy case', /^\/milestones$/], ...(shows('achievements') ? [['/achievements', 'Achievements', /^\/achievements$/]] : [])] },
   { label: 'Activity', match: /^\/(stats|sessions)$/, items: () => [['/stats', 'Charts', /^\/stats$/], ['/sessions', 'Sessions', /^\/sessions$/]] },
   { label: 'You', match: /^\/(you|insights|legends|legend\/|franchise|wrapped)/, items: () => [['/you', 'Overview', /^\/you$/], ['/insights', 'Insights', /^\/insights$/],
     ['/legends', 'Legends', /^\/(legends|legend\/|franchise)/], [`/wrapped/${state.latestYear || new Date().getFullYear()}`, window.vestigoApp ? 'Year' : 'Year in review', /^\/wrapped/]] },
@@ -1152,8 +1153,9 @@ const SECTIONS = [
 /** The section bar for path `p`, or ''. */
 function sectionBar(p) {
   const sec = SECTIONS.find((x) => x.match.test(p));
-  if (!sec) return '';
-  return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${sec.items().map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${re.test(p) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></nav>`;
+  const items = sec?.items() || [];
+  if (items.length < 2) return '';
+  return `<nav class="subnav" aria-label="${sec.label}"><div class="chips">${items.map(([href, label, re]) => `<a class="chip${re.test(p) ? ' on' : ''}" href="${href}" data-link${re.test(p) ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</div></nav>`;
 }
 
 /** Move the highlight in the sidebar and tab bar (the shell stays: rebuilding it would drop focus and the leaving view). */
@@ -1169,10 +1171,10 @@ function markNav(p) {
 
 function shell() {
   const p = current();
-  const items = navItems();
+  const items = navItems({ all: true }); // (built once: a kind of information turned off later is hidden by its mark)
   const link = (n, cls, inner) => {
     const on = navActive(p, n.path);
-    return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${on ? ' aria-current="page"' : ''}>${inner}</a>`;
+    return `<a class="${cls}${on ? ' active' : ''}" href="${n.href}" data-link data-nav="${n.path}"${n.info ? ` data-info="${n.info}"` : ''}${on ? ' aria-current="page"' : ''}>${inner}</a>`;
   };
   const badge = (n) => (n.badge ? `<span class="badge ${n.badge === 'errors' ? 'bad' : 'warn'} hide" id="${n.badge === 'errors' ? 'err-badge' : 'tidy-badge'}"></span>` : '');
   // the skip link comes first, so the first Tab offers it; #view takes focus from script (tabindex -1)
@@ -2652,12 +2654,13 @@ export function applyTheme(s) {
   root.dataset.density = s.ui_density || 'comfortable';
   root.dataset.covers = s.cover_size || 'm';
   root.dataset.coverTitles = s.cover_titles || 'auto';
+  root.dataset.hide = (s.hide_info || '').replaceAll(',', ' '); // what is not shown: show.js
   const { accent, onAccent, ink } = paintAccent(accentOf(s));
   document.querySelector('meta[name=theme-color]').content = theme === 'light' ? '#f4f5f9' : theme === 'black' ? '#000000' : '#0b0d12';
   try {
     localStorage.setItem('pt-theme', theme); localStorage.setItem('pt-accent', accent);
     // onAccent and ink ride in pt-ui, so the script in index.html applies them before the first paint
-    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, onAccent, ...(ink ? { ink } : {}) }));
+    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, hide: root.dataset.hide, onAccent, ...(ink ? { ink } : {}) }));
   } catch { /* private mode */ }
 }
 
