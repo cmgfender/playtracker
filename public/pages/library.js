@@ -29,8 +29,8 @@ function libState() {
 
 export async function library(view, stale) {
   const st = libState();
-  const left = history.state?.y ?? history.state?.viewY; // (noted by the app, or for a browser: app.js markPlace)
-  const back = left > 0 && Number.isSafeInteger(history.state.list?.rows) ? { step: 120, ...history.state.list, y: left } : null;
+  const back = history.state?.y > 0 && Number.isSafeInteger(history.state.list?.rows)
+    ? { step: 120, ...history.state.list, y: history.state.y } : null;
   const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
   const accounts = linked || [];
   if (stale()) return;
