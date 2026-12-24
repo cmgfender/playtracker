@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { findings } from '../src/services/findings.js';
+import { weekdayMinutes } from '../src/services/insights.js';
 
 const DAY = 86_400_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -40,6 +41,37 @@ test('what changed: sittings got shorter than in the same span before; not said 
     assert.equal(f?.title, 'Shorter sittings');
     assert.match(text(f), /^Your sessions got shorter: 1 hour on average in the last 30 days, against 2 hours in the 30 days before\.$/);
     assert.equal(find(w.d, 'all', 'changed'), undefined, 'all time has no period before it');
+  } finally { w.a.close(); }
+});
+
+test('a finished month runs from its first midnight to its last: its first morning is in it, the morning after is not', () => {
+  const w = world();
+  const on = (m, d, h) => new Date(2025, m - 1, d, h).getTime();
+  try {
+    const e = w.game('Celeste');
+    for (let i = 0; i < 11; i++) w.play(e, on(5, 5 + i * 2, 20), 120); // May: two hours a sitting
+    for (let i = 0; i < 9; i++) w.play(e, on(6, 5 + i * 2, 20), 60); // June: one hour
+    w.play(e, on(6, 1, 9), 60); // the tenth of June, on its first morning
+    const ach = w.d.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, 0, 0)');
+    ach.run(e, 'a', 'First morning', on(6, 1, 9), 4);
+    ach.run(e, 'b', 'Month after', on(7, 1, 9), 1);
+    w.done();
+    assert.match(text(find(w.d, 'month:2025-06', 'rare')), /^One of your unlocks .*The rarest: First morning in Celeste \(4\.0%\)\.$/);
+    assert.equal(find(w.d, 'month:2025-05', 'rare'), undefined, 'and not in the month before');
+    assert.match(text(find(w.d, 'month:2025-06', 'changed')), /^Your sessions got shorter: 1 hour on average .*, against 2 hours in the 30 days before\.$/);
+  } finally { w.a.close(); }
+});
+
+test('the weekdays of a finished month: the night of its last day is in it, the night after is not', () => {
+  const w = world();
+  const on = (m, d, h) => new Date(2025, m - 1, d, h).getTime();
+  try {
+    const e = w.game('Celeste');
+    w.play(e, on(6, 10, 20), 60); // a Tuesday
+    w.play(e, on(7, 1, 1), 40); // Monday June 30, past midnight
+    w.play(e, on(7, 2, 1), 30); // Tuesday July 1, past midnight
+    w.done();
+    assert.deepEqual(weekdayMinutes(w.d, { fromDay: '2025-06-01', toDay: '2025-06-30' }).minutes, [0, 40, 60, 0, 0, 0, 0]);
   } finally { w.a.close(); }
 });
 
