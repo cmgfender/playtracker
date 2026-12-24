@@ -1478,9 +1478,14 @@ function coversReady(view) {
 
 let renderSeq = 0;
 let routed = 0; // pages asked for, counted at once
+let drawnOn = new Date().toDateString(), dayWatch; // the day the page is about
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
 export async function route({ focus = false } = {}) {
   routed++;
+  // a page that stays open past midnight, on a computer that is never put away, turns over too
+  drawnOn = new Date().toDateString();
+  clearInterval(dayWatch);
+  dayWatch = setInterval(() => { if (!document.hidden && dayTurned()) catchUp(); }, 60_000);
   if (state.needLogin) { slide = null; return render(); }
   const move = slide ? await startMove() : null;
   if (state.needLogin) { move?.release(); return render(); } // (signed out while the move began)
@@ -1872,20 +1877,24 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.offline) { scheduleReconnect(true); probeServer(); }
   if (document.hidden) leftAt = Date.now(); else cameBack();
 });
-// A page left open says what was true when you left: the next morning Today still showed yesterday's hours.
-// Reading pages only, and never over something open or half written. (The iPhone's own library does this
-// after its check: vestigo-device-check.)
+// A page left open says what was true when it was drawn: the next morning Today still showed yesterday's
+// hours, and Sessions called last night's play "Today". Reading pages only, and never over something open or
+// half written. (The iPhone's own library waits for its check: vestigo-device-check.)
 const LONG_AWAY = 10 * 60_000;
+const DATED = ['dashboard', 'stats', 'sessions', 'you'];
 let leftAt = 0;
-async function cameBack() {
+/** Midnight has passed since the page was drawn. */
+const dayTurned = () => drawnOn !== new Date().toDateString();
+function cameBack() {
   const left = leftAt;
   leftAt = 0;
-  if (!left || state.runtime === 'ios' || state.needLogin || state.offline || state.syncing) return;
-  const newDay = new Date(left).toDateString() !== new Date().toDateString();
-  if (!newDay && Date.now() - left < LONG_AWAY) return;
+  if (left && state.runtime !== 'ios' && (dayTurned() || Date.now() - left >= LONG_AWAY)) catchUp();
+}
+async function catchUp() {
+  if (state.needLogin || state.offline || state.syncing) return;
   const view = $('#view');
   const idle = () => view === $('#view') && !document.hidden
-    && safeToRefreshStatus(newDay ? ['dashboard', 'stats', 'sessions', 'you'] : ['dashboard'])
+    && safeToRefreshStatus(dayTurned() ? DATED : ['dashboard'])
     && !$$('#view :is(textarea, input:not([type=checkbox], [type=radio], [type=hidden]))').some((f) => f.value !== f.defaultValue);
   if (!idle()) return;
   // a server that doesn't answer yet leaves the page as it is: an old page is better than an error
@@ -1967,7 +1976,7 @@ function safeToRefreshStatus(views = ['dashboard', 'accounts']) {
 document.addEventListener('vestigo-device-check', () => {
   if (state.runtime !== 'ios' || window.vestigoApp?.demo || state.needLogin) return;
   if (state.syncing) { watchSync(); return; }
-  if (safeToRefreshStatus()) rerender();
+  if (safeToRefreshStatus(dayTurned() ? [...DATED, 'accounts'] : undefined)) rerender();
 });
 
 function paintAccountSync(running) {
