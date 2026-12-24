@@ -155,6 +155,8 @@ for (const phone of [false, true]) {
     await page.goto(server.origin + '/more');
     const logout = page.locator('#view [data-action="logout"]');
     await logout.waitFor();
+    // (a page still loading when the network goes shows the offline bar, which moves Log out under the tap)
+    await page.waitForLoadState('networkidle');
     await offline();
     await logout.tap();
     const warning = page.locator('#view [role="alert"]').filter({ hasText: 'Could not confirm logout' });
