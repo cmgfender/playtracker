@@ -131,3 +131,45 @@ test('the names a read brings are kept with the copy, and the answer uses them',
   assert.equal(meta.played_on, 'PS5');
   assert.deepEqual(meta.trophy_groups, { 'NPWR7_00:001': 'Burial at Sea', 'NPWR7_00:002': 'Second' });
 });
+
+test('many made-up games: no add-on gets more than was played, no sitting is counted twice, and nothing changes', async () => {
+  // a small seeded generator, so a failure can be repeated
+  let seed = 20261224;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const pick = (n) => Math.floor(rnd() * n);
+  for (let round = 0; round < 60; round++) {
+    const days = new Set();
+    while (days.size < 1 + pick(12)) days.add(pick(40));
+    const sittings = [...days].sort((a, b) => a - b).map((d) => [d, 20 + pick(300)]);
+    const groups = ['default', '001', '002', '003'].slice(0, 1 + pick(4));
+    const sets = ['NPWR1_00', 'NPWR2_00'].slice(0, 1 + pick(2));
+    const trophies = [];
+    for (let i = 0, n = pick(25); i < n; i++) {
+      const kind = pick(10);
+      // locked, in a sitting, at a time no sitting holds, or unlocked with no time at all
+      const day = kind === 0 ? null : kind < 8 ? sittings[pick(sittings.length)][0] : 50 + pick(30);
+      trophies.push([groups[pick(groups.length)], day, pick(20), sets[pick(sets.length)]]);
+    }
+    const w = await world(`Fuzz ${round}`, sittings, trophies);
+    if (pick(4) === 0) t.db.prepare('UPDATE achievements SET unlocked_at = NULL WHERE entry_id = ? AND unlocked = 1 AND id % 3 = 0').run(w.entry);
+    const before = JSON.stringify([t.db.prepare('SELECT playtime_min FROM entries WHERE id = ?').get(w.entry), t.db.prepare('SELECT id, minutes FROM sessions WHERE entry_id = ? ORDER BY id').all(w.entry)]);
+    const total = sittings.reduce((n, s) => n + s[1], 0);
+    const x = gameExpansions(t.db, w.id);
+    const why = `round ${round}: ${JSON.stringify({ sittings, trophies })}`;
+    assert.deepEqual(gameExpansions(t.db, w.id), x, why);
+    assert.ok(x.reduce((n, a) => n + (a.minutes || 0), 0) <= total + 1e-6, why);
+    assert.ok(x.reduce((n, a) => n + a.sessions, 0) <= sittings.length, why);
+    for (const a of x) {
+      assert.ok(a.achievements.unlocked >= 1 && a.achievements.unlocked <= a.achievements.total, why);
+      assert.ok(a.minutes == null || a.minutes >= 0, why);
+      assert.equal(a.minutes == null || a.minutes === 0, a.sessions === 0, why);
+      assert.equal(a.basis == null, a.sessions === 0, why);
+      assert.ok(a.first_unlock_at == null || a.first_unlock_at <= a.last_unlock_at, why);
+      if (a.completed_at != null) assert.equal(a.achievements.unlocked, a.achievements.total, why);
+      assert.notEqual(a.group_id, 'default', why);
+    }
+    assert.equal(new Set(x.map((a) => a.key)).size, x.length, why);
+    assert.equal(JSON.stringify([t.db.prepare('SELECT playtime_min FROM entries WHERE id = ?').get(w.entry), t.db.prepare('SELECT id, minutes FROM sessions WHERE entry_id = ? ORDER BY id').all(w.entry)]), before, why);
+    assert.equal((await t.get(`/games/${w.id}/achievements`)).status, 200, why);
+  }
+});
