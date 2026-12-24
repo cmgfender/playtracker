@@ -10,6 +10,7 @@ import { takeSecrets } from '../src/services/secrets.js';
 import { ReportError } from '../src/reporting/common.js';
 import { homeassistant, snapshot } from '../src/reporting/homeassistant.js';
 import { ryot } from '../src/reporting/ryot.js';
+import { targets } from '../src/reporting/index.js';
 import { dataVersion } from '../src/services/stats.js';
 import { createLogger } from '../src/logger.js';
 
@@ -94,6 +95,19 @@ test('a saved token is kept, hidden, and never goes to another address', async (
   assert.equal(r.status('shelf').configured, false);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM reports_sent').get().n, 0);
   assert.throws(() => r.configure('shelf', { config: { url: 'https://shelf.test' } }), /Add the token/);
+});
+
+test('another hashtag, folder or room keeps the saved token; another server never gets it', async () => {
+  const { db, settings } = library();
+  const r = new Reporting({ db, settings, targets });
+  const saved = (id) => settings.get('reporting')[id].config;
+  r.configure('mastodon', { config: { url: 'https://masto.test', token: 'TOK', tags: '#gaming' } });
+  r.configure('mastodon', { config: { url: 'https://masto.test', tags: '#games', visibility: 'unlisted' } });
+  assert.deepEqual([saved('mastodon').token, saved('mastodon').tags, saved('mastodon').visibility], ['TOK', 'games', 'unlisted']);
+  assert.throws(() => r.configure('mastodon', { config: { url: 'https://other.test', tags: '#games' } }), /Type the access token again/);
+  r.configure('obsidian', { config: { url: 'http://192.168.1.20:27123', key: 'KEY', folder: 'Games' } });
+  r.configure('obsidian', { config: { url: 'http://192.168.1.20:27123', folder: 'Played' } });
+  assert.deepEqual([saved('obsidian').key, saved('obsidian').folder], ['KEY', 'Played']);
 });
 
 test('a failure keeps its place, waits longer each time and says nothing private', async () => {
