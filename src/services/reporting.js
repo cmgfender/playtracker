@@ -13,6 +13,10 @@ const MIN = 60_000;
 /** A field's name inside a sentence ("API key" keeps its capitals). */
 const inside = (label) => (/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1));
 
+// Boxes about what is written there, not about where it goes: another choice in one keeps the saved token.
+// (a box not named here counts as a new place)
+const DETAILS = new Set(['tags', 'tag', 'visibility', 'status', 'folder', 'room', 'habit', 'when', 'platform', 'organization']);
+
 export class Reporting {
   constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL, playing = () => [] }) {
     Object.assign(this, { db, settings, log, fetch: f, runtime, playing });
@@ -54,7 +58,7 @@ export class Reporting {
     }
     const typed = {};
     for (const f of t.fields) if (given[f.key] != null) typed[f.key] = String(given[f.key]).trim();
-    const open = t.fields.filter((f) => !f.secret);
+    const open = t.fields.filter((f) => !f.secret && !DETAILS.has(f.key));
     const next = { ...typed };
     for (const f of t.fields) {
       if (next[f.key]) continue;
