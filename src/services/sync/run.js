@@ -217,8 +217,10 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const gapSpans = []; // [from, to] of lumps spread over days (their history neighbours are dated again)
   const seen = [];
   // only tracked play is certain enough to subtract (estimates are approximate -> never over-flag)
-  const recentCounted = db.prepare(`SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play'
-    AND COALESCE(started_at, window_start) >= ? AND sort_time <= ?`);
+  // (a sitting whose start was worked out can hold play from anywhere since the sync before it: two evenings read
+  // together. What of it could lie before the counter's days is not surely in the counter)
+  const recentCounted = db.prepare(`SELECT CAST(COALESCE(SUM(MAX(0, minutes - MAX(0, ? - COALESCE(CASE WHEN confidence = 'exact' THEN started_at ELSE window_start END, started_at)) / 60000)), 0) AS INTEGER) m
+    FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) >= ? AND sort_time <= ?`);
   // How long this player's sessions usually are (learned from exactly-observed sessions)
   const observed = db.prepare(`SELECT s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.account_id = ? AND s.kind = 'play' AND s.confidence = 'exact' ORDER BY s.id DESC LIMIT 300`).all(account.id).map((r) => r.minutes).sort((a, b) => a - b);

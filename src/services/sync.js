@@ -522,8 +522,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (model.recent && recent != null && recent >= delta && we - ws > recentDays * DAY) ws = now - recentDays * DAY;
     // ... and bounds how much of the delta can be recent at all (the rest was uploaded late)
     // minutes of this title we already recorded entirely inside the counter's period
+    const counterFrom = now - recentDays * DAY + 2 * HOUR;
     const counted = model.recent?.strict && recent != null
-      ? recentCounted.get(entry.id, now - recentDays * DAY + 2 * HOUR, ws + 2 * MIN).m
+      ? recentCounted.get(counterFrom, entry.id, counterFrom, ws + 2 * MIN).m
       : 0;
     const { inWindow, late } = model.recentBound(delta, ws, now, recent, counted);
     // ... but never less than what presence watched and the platform had not credited: a game
