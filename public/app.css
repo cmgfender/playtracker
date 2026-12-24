@@ -3580,7 +3580,15 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .capture-setup > h3 { margin: 20px 0 6px; }
 .capture-setup > h3 + ul { margin-top: 0; }
 .hist-q .chip { min-height: 36px; }
-@media (max-width: 600px) { .hist-q > .grow { flex: 0 0 100%; height: 0; } }
+@media (max-width: 600px) {
+  .hist-q > .grow { flex: 0 0 100%; height: 0; }
+  /* the three answers share a line: it starts under the cover, and the check mark gives up its room */
+  html:not(.big-type) .hist-q > .grow { margin-top: -6px; }
+  html:not(.big-type) .hist-q > .btn { padding-inline: 5px; }
+  html:not(.big-type) .hist-q > .grow + .btn { margin-left: -51px; padding-inline: 10px; }
+  html:not(.big-type) .hist-q > .btn:last-child { margin-right: -8px; }
+  html:not(.big-type) .hist-q > [data-confirm] > svg { display: none; }
+}
 .dup-fine > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
 .dup-fine > summary::-webkit-details-marker { display: none; }
 .dup-fine[open] > summary { margin-bottom: 14px; }
