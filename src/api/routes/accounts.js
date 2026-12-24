@@ -19,6 +19,9 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
+// a game kept when its service is unlinked says the service's name, not its key
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous' };
+
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
 
@@ -327,7 +330,7 @@ export function register(r, app, ctx) {
         const e = manualEntry(db, g.id, now);
         // Only public catalog IDs belong to the retained game. No user IDs,
         // access keys, provider state, history or custom report identifiers.
-        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || g.platform };
+        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || SERVICE_NAMES[g.platform] || (g.platform === 'custom' ? String(account.config?.platform_label ?? '').trim() || undefined : g.platform) };
         if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
         if (meta.played_on && g.manual && familyOf(copyPlatform(e,meta)) !== familyOf(g.platform)) continue;
         if (played) {
