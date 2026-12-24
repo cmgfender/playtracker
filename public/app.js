@@ -1914,6 +1914,7 @@ function renewed() {
     sessionStorage.setItem('vestigo-files', newer);
   } catch { return false; }
   window.scrollTo(0, 0); // (the browser keeps how far down the page is, also when only its address changed)
+  document.body.inert = true; // this page is done: a second tap while the new one loads does nothing
   location.reload();
   return true;
 }
