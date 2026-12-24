@@ -1123,7 +1123,7 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     const ids = started.map((x) => x.id);
     const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on,
         (SELECT SUM(a.unlocked) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) unlocked,
-        (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) total
+        (SELECT SUM(MAX(n, COALESCE(reported, 0))) FROM (SELECT COUNT(*) n, e.ach_total reported FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0 GROUP BY e.id)) total
       FROM games g WHERE g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)).map((g) => [g.id, g]) : []);
     const starts = started.map(({ id, a, b }) => {
       const g = info.get(id) || {};

@@ -69,5 +69,25 @@ describe('the trophy case', () => {
     const cas = u.shelf.filter((x) => x.title === 'Cassini');
     assert.equal(cas.length, 1);
     assert.equal(cas[0].kind, 'platinum');
+    assert.equal(u.completed, 2, 'Borealis and Cassini: games, not copies');
+  });
+
+  test('a list read only in part is not a finished game', async () => {
+    const db = h.db;
+    const d = await addGame(h, 'Draco');
+    await logSession(h, d, local(2026, 3, 17, 12), 30);
+    const e = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(d).id;
+    const add = db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, unlocked_at, first_seen_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?)');
+    for (let i = 0; i < 6; i++) add.run(e, `d${i}`, `D${i}`, NOW - 100, NOW, NOW);
+    const has = async () => {
+      const u = await h.get('/stats/trophy-case');
+      const next = (await h.get('/stats/milestones?all=true')).coming.find((x) => x.kind === 'completions');
+      const story = (await h.get(`/games/${d}`)).story.chapters.find((x) => x.id === 'left').parts.map((x) => (typeof x === 'string' ? x : x.b)).join('');
+      return [u.shelf.some((x) => x.title === 'Draco'), u.completed, next?.current, story];
+    };
+    db.prepare('UPDATE entries SET ach_total = 50 WHERE id = ?').run(e); // the platform says 50, six are read
+    assert.deepEqual(await has(), [false, 2, 2, '6 of 50 achievements unlocked.']);
+    db.prepare('UPDATE entries SET ach_total = 6 WHERE id = ?').run(e);
+    assert.deepEqual(await has(), [true, 3, 3, 'Every one of its 6 achievements is yours.']);
   });
 });

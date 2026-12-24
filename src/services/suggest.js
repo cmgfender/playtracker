@@ -31,7 +31,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // frequencies) and are memoized until the next write.
 import { HttpError, fmtMinutes } from '../util.js';
 import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
-import { achievementTotals } from './ach-totals.js';
+import { achievementLists } from './ach-totals.js';
 import { gameDays } from './play-months.js';
 import { forecasts } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
@@ -120,7 +120,7 @@ function libraryRows(db, now) {
     // what your copies, their play and their unlocks add up to, a game; the games themselves are read each time
     const sums = ownedMemo(db, `suggest-sums:${dayKey(now)}`, () => {
       const days = gameDays(db); const lists = new Map();
-      for (const a of achievementTotals(db)) {
+      for (const a of achievementLists(db)) {
         if (a.excluded) continue;
         const l = lists.get(a.game_id);
         if (l) { l.total += a.total; l.unlocked += a.unlocked; } else lists.set(a.game_id, { total: a.total, unlocked: a.unlocked });

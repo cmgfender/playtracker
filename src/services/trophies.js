@@ -4,7 +4,7 @@
 // Steam achievements, Xbox achievements and PlayStation trophies alike.
 
 import { dayKey, playedGameIds, keptLibraryMemo, unlockMemo } from './stats.js';
-import { achievementTotals } from './ach-totals.js';
+import { achievementLists } from './ach-totals.js';
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const LOCAL = new Set(['manual', 'import', 'imported', 'custom']);
@@ -34,11 +34,11 @@ export function trophyCase(db, { now = Date.now() } = {}) {
     const platforms = [...byPlat].map(([platform, p]) => ({ platform, name: PLATFORM[platform] || platform.replace(/^\w/, (c) => c.toUpperCase()), minutes: p.minutes, games: p.games.size }))
       .sort((a, b) => b.minutes - a.minutes);
     const ach = { n: 0, gs: 0, plat: 0 };
-    const lists = achievementTotals(db).filter((a) => !a.excluded);
+    const lists = achievementLists(db).filter((a) => !a.excluded);
     for (const a of lists) { ach.n += a.unlocked_n; ach.gs += a.points || 0; ach.plat += a.platinums || 0; }
     // games with every achievement unlocked (or the platinum)
     const finished = lists.filter((a) => a.total >= 5 && (a.unlocked === a.total || a.platinums > 0));
-    const completed = finished.length;
+    const completed = new Set(finished.map((a) => a.game_id)).size; // (games, not copies: one finished on two platforms is one)
     // the shelf of finished sets: one per game (its best copy), a platinum before a 100%, newest first
     const named = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
     const setOf = new Map();

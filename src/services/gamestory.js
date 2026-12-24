@@ -4,6 +4,7 @@
 // Play dated from history before tracking is told by the month, with "around".
 
 import { libraryMemo, dayKey, playedGameIds } from './stats.js';
+import { achievementLists } from './ach-totals.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
@@ -66,8 +67,9 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const sum = ids.reduce((a, x) => a + x.minutes, 0);
     if (ids.length > 1 && g.minutes > 0) series = { id: g.series, name: P.m.seriesNames.get(g.series) || g.series, rank: ids.findIndex((x) => x.id === id) + 1, of: ids.length, share: Math.round((g.minutes / sum) * 100) };
   }
-  const unlocks = db.prepare(`SELECT COUNT(*) total, COALESCE(SUM(a.unlocked), 0) unlocked, MIN(CASE WHEN a.unlocked = 1 AND a.unlocked_at > 0 THEN a.unlocked_at END) first, MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last
+  const unlocks = db.prepare(`SELECT COALESCE(SUM(a.unlocked), 0) unlocked, MIN(CASE WHEN a.unlocked = 1 AND a.unlocked_at > 0 THEN a.unlocked_at END) first, MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last
     FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND e.game_id = ?`).get(id);
+  unlocks.total = achievementLists(db).reduce((t, a) => (a.game_id === id && !a.excluded ? t + a.total : t), 0);
   const months = db.prepare('SELECT substr(day, 1, 7) k, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND game_id = ? GROUP BY k ORDER BY k').all(id);
   const busiest = months.reduce((a, x) => (x.m > (a?.m || 0) ? x : a), null);
   const first = g.years[0]?.first || null; const last = g.years.at(-1)?.last || null;

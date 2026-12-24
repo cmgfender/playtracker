@@ -4,7 +4,7 @@
 // they can be different releases of one series entry).
 
 import { dayKey, libraryMemo, ownedMemo, SMALL } from '../stats.js';
-import { achievementTotals } from '../ach-totals.js';
+import { achievementLists } from '../ach-totals.js';
 import { gameDays, copyDays } from '../play-months.js';
 
 const DAY = 86_400_000;
@@ -80,7 +80,7 @@ function readCopies(db) {
       WHERE d.excluded = 0 AND d.game_id IN (SELECT value FROM json_each(?)) AND json_extract(e.meta, '$.release') IS NULL GROUP BY d.game_id`).all(JSON.stringify(added))) ownFirst.set(r.game_id, r.first);
   }
   const sets = new Map(); const unlockedIn = new Map();
-  for (const a of achievementTotals(db)) {
+  for (const a of achievementLists(db)) {
     unlockedIn.set(a.entry_id, a.unlocked_n);
     if (a.excluded) continue;
     const s = sets.get(a.game_id);
