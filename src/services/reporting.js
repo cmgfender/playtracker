@@ -65,6 +65,8 @@ export class Reporting {
     // SEC: a saved token goes only to the server it was saved for
     const moved = had && open.some((f) => (whole[f.key] || '') !== (had[f.key] || ''));
     const kept = t.fields.find((f) => f.secret && !typed[f.key] && had?.[f.key]);
+    // (a place that gives out its own token is asked for a new one instead)
+    if (moved && kept && t.pairs) return t.check({ ...next, [kept.key]: '' });
     if (moved && kept) throw new ReportError(`Type the ${inside(kept.label)} again for the new address`, { status: 400, field: kept.key });
     return whole;
   }

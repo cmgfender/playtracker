@@ -26,7 +26,7 @@ export function libraryGames(db, { wishlist = true } = {}) {
   }
   return games.filter((g) => (g.status === 'wishlist' ? wishlist : g.status !== 'unset' || g.minutes > 0)).map((g) => ({
     id: g.id, title: g.title, status: g.status === 'unset' ? null : g.status, rating: g.rating || null,
-    hours: +(g.minutes / 60).toFixed(1), started: fullDay(g.started_on),
+    minutes: g.minutes, hours: +(g.minutes / 60).toFixed(1), started: fullDay(g.started_on),
     finished: g.status === 'beaten' || g.status === 'completed' ? fullDay(g.completed_on) || fullDay(g.beaten_on) : null,
     last_played: g.last_played ? localDay(g.last_played) : null,
     platforms: (g.platforms || '').split(',').map((p) => PLATFORMS[p]).filter(Boolean).sort(),
@@ -54,6 +54,7 @@ export function gameNames({ db, settings }) {
   const names = new Map(db.prepare('SELECT id, created_at FROM games').all().map((g) => [g.id, `${lib}-${g.id}-${Math.trunc(g.created_at).toString(36)}`]));
   const live = new Set(names.values());
   return {
+    library: lib,
     of: (id) => names.get(id),
     /** 'here': a game in this library; 'gone': one that was; 'elsewhere': another library's. */
     where: (name) => (live.has(name) ? 'here' : String(name).startsWith(`${lib}-`) ? 'gone' : 'elsewhere'),

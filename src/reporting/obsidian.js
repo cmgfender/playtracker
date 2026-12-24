@@ -57,6 +57,17 @@ export function withProperties(text, props, { mine = false, gone = [] } = {}) {
 }
 export const property = (text, key) => { const l = split(text).lines?.find((x) => keyOf(x) === key); return l ? l.slice(l.indexOf(':') + 1).trim().replace(/^["']|["']$/g, '') : null; };
 
+/** A game's facts as the properties of its note; what is not known is left out. */
+export function propertiesOf(g) {
+  const props = {
+    type: 'game', status: g.status, platform: g.platforms.length > 1 ? g.platforms : g.platforms[0], genre: g.genres.length ? g.genres : null,
+    released: g.released, developer: g.developers.length ? g.developers : null, started: g.started, finished: g.finished, last_played: g.last_played,
+    rating: g.rating, hours: g.hours, cover: g.cover,
+  };
+  for (const k of Object.keys(props)) if (props[k] == null) delete props[k];
+  return props;
+}
+
 const auth = (config) => ({ Authorization: `Bearer ${config.key}` });
 const noteUrl = (config, path) => `${config.url}/vault/${path.split('/').map(encodeURIComponent).join('/')}`;
 
@@ -91,12 +102,7 @@ export const obsidian = {
   rows({ db, settings }) {
     const names = gameNames({ db, settings });
     return { rows: libraryGames(db, { wishlist: false }).map((g) => {
-      const props = {
-        type: 'game', status: g.status, platform: g.platforms.length > 1 ? g.platforms : g.platforms[0], genre: g.genres.length ? g.genres : null,
-        released: g.released, developer: g.developers.length ? g.developers : null, started: g.started, finished: g.finished, last_played: g.last_played,
-        rating: g.rating, hours: g.hours, cover: g.cover,
-      };
-      for (const k of Object.keys(props)) if (props[k] == null) delete props[k];
+      const props = propertiesOf(g);
       return { key: String(g.id), sig: JSON.stringify([g.title, props]), title: g.title, id: names.of(g.id), names, props };
     }) };
   },

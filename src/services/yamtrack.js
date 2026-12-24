@@ -82,7 +82,11 @@ const isoOf = (t) => (t ? new Date(t).toISOString() : '');
  * add up), with the IGDB id where Yamtrack has one. Other media are counted, not imported.
  */
 export function yamtrackGames(text) {
-  const rows = parseCsv(text, { commaOnly: true });
+  // Floppy, which grew out of Yamtrack, says what kind each row is, and has a "status" of the game itself
+  // (released, in early access) in front of yours
+  const floppy = /^\uFEFF?"?row_type"?,/i.test(text);
+  const rows = parseCsv(floppy ? text.replace(/,("?)status\1(?=,)/i, ',$1release_status$1') : text, { commaOnly: true })
+    .filter((r) => !floppy || String(r.row_type).toLowerCase() === 'media'); // (not its lists, nor what you own)
   const games = new Map();
   const warnings = {};
   let otherMedia = 0;
@@ -95,7 +99,8 @@ export function yamtrackGames(text) {
     const id = String(r.media_id || '').trim();
     const key = id ? `${source}:${id}` : `title:${title.toLowerCase()}`;
     const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null, ends: {} };
-    const duration = readProgress(r.progress);
+    // (hours Vestigo sent to Floppy, or Floppy read from Vestigo, are here already and would add to your own)
+    const duration = floppy && /^vestigo$/i.test(String(r.entry_source || '').trim()) ? 0 : readProgress(r.progress);
     if (duration === null) noteInvalidPlaytime(warnings, title);
     else g.minutes += duration;
     const st = FROM_YAMTRACK[String(r.status || '').trim().toLowerCase()];
@@ -139,7 +144,7 @@ export function yamtrackGames(text) {
     cover_url: g.image,
     igdb_id: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : null,
   }));
-  return { games: list, otherMedia, rows: rows.length, warnings };
+  return { games: list, otherMedia, rows: rows.length, warnings, app: floppy ? 'Floppy' : 'Yamtrack' };
 }
 
 /**
@@ -169,13 +174,14 @@ function sameTitles(db, games) {
  */
 export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   if (!isYamtrackCsv(text)) throw new HttpError(400, 'That is not a Yamtrack CSV: export it in Yamtrack under Settings › Import / Export › Export CSV');
-  const { games, otherMedia, rows, warnings } = yamtrackGames(text);
+  const { games, otherMedia, rows, warnings, app } = yamtrackGames(text);
   const apart = sameTitles(db, games);
   const res = importRows(db, [...games].sort((a, b) => apart.has(a) - apart.has(b)).map((g) => {
     const { igdb_id: id, ...row } = g;
     return { ...row, ...(apart.has(g) && { account: `igdb ${id}`, separate_play: true, vestigo_group: id }) };
   }), { settings, now });
   Object.assign(res, warnings);
+  res.yamtrack_app = app;
   res.yamtrack_rows = rows;
   res.yamtrack_games = games.length;
   res.other_media = otherMedia;

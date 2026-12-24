@@ -1,7 +1,7 @@
 // =====================================================================
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
-// Grouvee, Gamery and HowLongToBeat, and play trackers' own files: Gaming Gaiden, Vaultime, Onion, LiveSplit,
+// Grouvee, Gamery, HowLongToBeat, Savepoint and Slaanesh, and play trackers' own files: Gaming Gaiden, Vaultime, Onion, LiveSplit,
 // GameDiary and the Steam Deck's PlayTime plugin. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
@@ -155,7 +155,8 @@ function together(rows) {
   const by = new Map();
   for (const r of rows) {
     // ("Pokémon" and "Pokemon" are one game to the importer too, which would keep only the longer time)
-    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}`;
+    // (a number is its IGDB id: two games with one title stay two)
+    const k = `${r.platform || ''}|${normalizeTitle(r.title) || r.title.toLowerCase()}|${Number.isInteger(r.whole_game) ? r.whole_game : ''}`;
     const had = by.get(k);
     if (!had) { by.set(k, { ...r }); continue; }
     if (had.playtime_minutes != null || r.playtime_minutes != null) had.playtime_minutes = (had.playtime_minutes || 0) + (r.playtime_minutes || 0);
@@ -167,9 +168,10 @@ function together(rows) {
     if (STATUS_RANK.indexOf(r.status) > STATUS_RANK.indexOf(had.status)) had.status = r.status;
     if (r.notes && !String(had.notes || '').includes(r.notes)) had.notes = had.notes ? `${had.notes}\n\n${r.notes}` : r.notes;
     had.hidden &&= r.hidden;
+    had.whole_game &&= r.whole_game;
     for (const k of ['started_on', 'beaten_on', 'completed_on', 'dropped_on', 'date_added']) if (r[k] && (!had[k] || r[k] < had[k])) had[k] = r[k];
     // (anything else only one of them has: a rating, a cover)
-    for (const k of Object.keys(r)) if (k !== 'hidden' && (had[k] == null || had[k] === '')) had[k] = r[k];
+    for (const k of Object.keys(r)) if (k !== 'hidden' && k !== 'whole_game' && (had[k] == null || had[k] === '')) had[k] = r[k];
   }
   return [...by.values()];
 }
@@ -576,6 +578,58 @@ export function liveSplit(files, now = Date.now()) {
   return { ...playedRows(rows), once: true, notes: long ? [`${long} ${long === 1 ? 'attempt' : 'attempts'} longer than a day ${long === 1 ? 'was' : 'were'} left out, because the timer was probably left running.`] : [] };
 }
 
+/** Savepoint's export (Settings › Export there, or GET /api/export). Hours Vestigo itself wrote there stay out. */
+function savepoint(games) {
+  const STATUS = { playing: 'playing', finished: 'beaten', on_hold: 'paused', dropped: 'dropped', want_to_play: 'backlog' };
+  const rows = []; let left_out = 0;
+  const when = (y, m) => (Number.isInteger(y) ? `${y}${Number.isInteger(m) ? `-${String(m).padStart(2, '0')}` : ''}` : undefined);
+  for (const g of games) {
+    if (!g || typeof g !== 'object' || g.status === 'not_interested') { left_out++; continue; } // (turned down there, never a game of yours)
+    const spans = (Array.isArray(g.periods) ? g.periods : []).filter((p) => p && typeof p === 'object' && p.note !== 'From Vestigo');
+    const starts = spans.map((p) => when(p.start_year, p.start_month)).filter(Boolean).sort();
+    const ends = spans.filter((p) => !p.ongoing).map((p) => when(p.end_year, p.end_month)).filter(Boolean).sort();
+    const on = [...new Set(spans.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    const status = STATUS[g.status]; const last = ends.at(-1);
+    const minutes = Math.round(spans.reduce((n, p) => n + (Number(p.hours) > 0 ? Number(p.hours) * 60 : 0), 0));
+    rows.push({
+      title: String(g.title || ''), platform: on.length === 1 ? platformKey(on[0]) || 'import' : 'import',
+      playtime_minutes: minutes, ...(!minutes && { whole_game: true }), // ("want to play" may be your wishlist's)
+      status, rating: Number(g.rating) > 0 && Number(g.rating) <= 5 ? Number(g.rating) * 2 : undefined,
+      notes: [g.review, g.liked && `Liked: ${g.liked}`, g.disliked && `Disliked: ${g.disliked}`, g.notes, ...spans.map((p) => p.note)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
+      ...(g.favorite === true ? { favorite: true } : {}),
+      ...(starts[0] ? { started_on: starts[0] } : {}),
+      ...(last && status === 'beaten' ? { beaten_on: last } : {}), ...(last && status === 'dropped' ? { dropped_on: last } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out };
+}
+
+/** Slaanesh's list, as GET /api/games there gives it. The playthroughs Vestigo itself wrote there stay out. */
+function slaanesh(games) {
+  const on = (g, list) => Array.isArray(g.categories) && g.categories.includes(list);
+  const NAMED = { completed: 'beaten', mastered: 'completed', discarded: 'dropped', 'on hold': 'paused' };
+  const rows = []; let left_out = 0;
+  for (const g of games) {
+    if (!g || typeof g !== 'object' || typeof g.name !== 'string') { left_out++; continue; }
+    const plays = (Array.isArray(g.playthrough_info) ? g.playthrough_info : []).filter((p) => p && typeof p === 'object' && p.comment !== 'From Vestigo');
+    const day = (p) => (/^\d{4}-\d\d-\d\d$/.test(p.date) ? p.date : null);
+    const days = plays.map(day).filter(Boolean).sort();
+    const status = NAMED[lower(g.game_status)] || (on(g, 'playing') ? 'playing' : on(g, 'played') ? 'beaten' : on(g, 'wishlist') ? 'wishlist' : on(g, 'backlog') ? 'backlog' : undefined);
+    const rated = plays.map((p) => Number(p.rating)).filter((n) => n > 0 && n <= 100);
+    const consoles = [...new Set(plays.map((p) => String(p.platform || '').trim()).filter(Boolean))];
+    const minutes = Math.round(plays.reduce((n, p) => n + (Number(p.time_played_minutes) > 0 ? Number(p.time_played_minutes) : 0), 0));
+    rows.push({
+      title: g.name.trim(), platform: consoles.length === 1 ? platformKey(consoles[0]) || 'import' : 'import', status,
+      playtime_minutes: minutes, ...(!minutes && { whole_game: Number.isSafeInteger(g.igdb_id) && g.igdb_id > 0 ? g.igdb_id : true }), // (one Vestigo sent is a game you have already)
+      rating: rated.length ? Math.max(1, Math.round(rated.reduce((a, b) => a + b, 0) / rated.length / 10)) : undefined,
+      notes: [g.comment, ...plays.map((p) => p.comment)].filter((x) => typeof x === 'string' && x.trim()).join('\n\n') || undefined,
+      ...(days.length ? { last_played: days.at(-1) } : {}),
+      ...(days.length && status === 'beaten' ? { beaten_on: days[0] } : {}), ...(days.length && status === 'completed' ? { completed_on: days.at(-1) } : {}), ...(days.length && status === 'dropped' ? { dropped_on: days.at(-1) } : {}),
+    });
+  }
+  return { rows: rows.filter((r) => r.title), left_out };
+}
+
 // ---------- which app a file is from ----------
 
 const has = (row, ...keys) => keys.every((k) => k in row);
@@ -598,10 +652,12 @@ export function appJson(j) {
   if (j && Array.isArray(j.users) && has(j, 'exportTimestamp', 'exportVersion')) return finish('NX Activity Log', switchLog(j.users));
   if (j?.format === 'vaultime-sessions' && Array.isArray(j.sessions)) return finish('Vaultime', vaultime(j.sessions, Array.isArray(j.games) ? j.games : []));
   if (j && Array.isArray(j.games) && Array.isArray(j.sessions) && j.games.some((g) => g && has(Object(g), 'game_id', 'apitype'))) return finish('GameDiary', gameDiary(j));
+  if (Array.isArray(j) && j.some((g) => g && typeof g === 'object' && has(g, 'igdb_id', 'game_status', 'playthrough_info'))) return finish('Slaanesh', slaanesh(j));
+  if (j?.app === 'savepoint' && Array.isArray(j.games)) return finish('Savepoint', savepoint(j.games));
   return null;
 }
 // (lists someone fills in, where a larger total is a correction or another play through)
-const BY_HAND = new Set(['Grouvee', 'Gamery', 'HowLongToBeat']);
+const BY_HAND = new Set(['Grouvee', 'Gamery', 'HowLongToBeat', 'Savepoint', 'Slaanesh']);
 function finish(source_app, out) {
   // (a name with nothing to see in it, only spaces or control characters, is no game's)
   const read = out.rows.filter((r) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(r.title));

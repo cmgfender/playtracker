@@ -70,10 +70,20 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **Notifications:** messages through ntfy, Gotify, Telegram, [Apprise](https://github.com/caronc/apprise-api) (and the many services it sends to) or a webhook (Discord and Slack formatted). Each is sent once and has its own switch: a milestone reached, a game at 100% (or its platinum), a PlayStation sign-in that ends within a week, and a weekly summary with last week's hours, top games, new games and achievements.
 - **Report to other apps:** Vestigo can pass on what you play, from the server or the iPhone. Everything here is off until you turn it on under **Settings › Report to other apps**.
   - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com) or [Grist](https://www.getgrist.com) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only; what you write in a note is left alone).
+  - **[Home Assistant](https://www.home-assistant.io):** what you are playing, your hours and your streak as sensors, ready for automations such as dimming the lights when a game starts. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository.
+  - **An e-ink display:** [TRMNL](https://trmnl.com) shows your week, your streak and what you played last. [How to set it up](docs/TRMNL.md), with a layout ready to paste.
+  - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com), [Grist](https://www.getgrist.com) or [Baserow](https://baserow.io) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only), [Trilium](https://triliumnotes.org) or [SilverBullet](https://silverbullet.md). What you write in a note is left alone.
   - **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
+  - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
+  - **Slaanesh:** your own [Slaanesh](https://github.com/h-quer/Slaanesh) list gets your games with their status. Hours, rating and date go along once you finish or drop a game, because Slaanesh keeps them with a finished playthrough. What you logged there is left alone. Slaanesh has no sign-in, so keep it off the internet.
+  - **A shelf of what you own:** [VideoGameTrackarr](https://github.com/wwwescape/VideoGameTrackarr) gets the games you have on one platform, without hours (from a server only).
+  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here.
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
+  - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
-  - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), never for anything from before you turned it on.
+  - **A habit:** [Beaver Habits](https://github.com/daya0576/beaverhabits) ticks a habit of yours on each day you played.
+  - **A time tracker:** [solidtime](https://www.solidtime.io) gets your play sessions from the last 30 days as time entries, with their real start and end.
+  - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), or on your own blog through [Micropub](https://micropub.net) (WordPress has [a plugin](https://wordpress.org/plugins/micropub/)), never for anything from before you turned it on.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
   - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → API tokens, TV & calendar**). A second link shows when the games on your Steam and Vestigo wishlists come out.
@@ -367,7 +377,9 @@ Other sources, also under **Settings → Import**:
 - **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
 - **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
-- **Yamtrack:** its CSV export (see *Ops* above).
+- **Savepoint:** its JSON export, with your statuses, ratings, hours, dates and what you wrote. Hours Vestigo sent there stay out.
+- **Slaanesh:** open `/api/games` at its address, save the page as a file and choose it. Your statuses, playthroughs with their hours and dates, ratings and comments come in. What Vestigo sent there stays out.
+- **Yamtrack** and **Floppy:** their CSV export (see *Ops* above).
 
 Importing a newer copy of any of these files adds only the new time.
 

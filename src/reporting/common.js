@@ -29,7 +29,7 @@ export function address(raw, example) {
  * @param {{ method?: string, headers?: Record<string, string>, body?: unknown, name: string, fetch?: typeof fetch, timeout?: number, fine?: number[], raw?: boolean, also?: number[] }} opts
  *   fine: error answers the caller reads itself (null)
  *   raw: the body and the answer are plain text, not JSON
- *   also: other answers (404, 302, ...) that are no failure here; the result is then { status, data }
+ *   also: other answers (404, 302, ...) that are no failure here; the result is then { status, data, etag }
  */
 export async function request(url, { method = 'POST', headers = {}, body, name, fetch: f = globalThis.fetch, timeout = 20_000, fine = [], raw = false, also }) {
   let res; let text;
@@ -47,7 +47,7 @@ export async function request(url, { method = 'POST', headers = {}, body, name, 
   }
   if (fine.includes(res.status)) return null;
   const data = () => { if (raw) return text; try { return text ? JSON.parse(text) : null; } catch { return text; } };
-  if (also?.includes(res.status)) return { status: res.status, data: data() };
+  if (also?.includes(res.status)) return { status: res.status, data: data(), etag: res.headers.get('etag') };
   if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`);
   if (res.status === 401) throw new ReportError(`${name} turned down the sign-in`);
   if (res.status === 403) throw new ReportError(`${name} doesn’t allow that sign-in to do this`);
@@ -55,7 +55,7 @@ export async function request(url, { method = 'POST', headers = {}, body, name, 
   if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { retryAfter: Number(res.headers.get('retry-after')) || undefined });
   if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`, { unsure: res.status >= 500 && res.status !== 503 });
   if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`, { page: true });
-  return also ? { status: res.status, data: data() } : data();
+  return also ? { status: res.status, data: data(), etag: res.headers.get('etag') } : data();
 }
 
 /**

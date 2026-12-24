@@ -100,7 +100,7 @@ export function register(r, app, ctx) {
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
     let rows;
-    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log
+    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log, Savepoint, Slaanesh
     if (other) return importApp(c, other);
     if (isGameTrackTable(c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : '')) {
       throw new HttpError(400, 'This is one table of a GameTrack export. Choose the ZIP file GameTrack made instead, or all the files in its folder at once, so hours, dates and achievements come in together.');
