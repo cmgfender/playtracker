@@ -43,7 +43,7 @@ import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
-import { leanToward } from './gametaste.js';
+import { leanToward, ruledOut } from './gametaste.js';
 import { askGames } from './ask-games.js';
 import { BRAND } from '../brand.js';
 
@@ -422,16 +422,18 @@ export function suggest(db, opts = {}) {
   let justPlayed = null;
   if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
   const scored = [];
+  // a genre or theme you never want (gametaste.js): not what you are playing, Keep going, or what you asked for in words
+  const never = mode === 'keep' || asked ? null : ruledOut(db);
   for (const g of rows) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
         : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
-          : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);

@@ -120,8 +120,21 @@ describe('What should I play?', UI, () => {
       assert.deepEqual(await labelViolations(page), []);
       assert.ok(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).genre[name]);
       assert.deepEqual(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).dial, { length: 'less' });
+      // a lot shows once the dial points somewhere, and Never rules a genre out
+      const lot = box.getByRole('button', { name: 'A lot: Length' });
+      assert.equal(await box.getByRole('button', { name: 'A lot: Age' }).count(), 0);
+      await lot.click();
+      await box.locator('[data-firm=length].on[aria-pressed=true]').waitFor();
+      await box.locator(`[data-kind=genre][data-taste=never][data-name="${name}"]`).click();
+      await box.locator('[data-taste=never].on').waitFor();
+      const kept = JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value);
+      assert.deepEqual([kept.firm, kept.genre[name]], [{ length: true }, 'never']);
+      const wide = await overflow(page, PHONE_SMALL.width);
+      assert.ok(wide.doc <= wide.client, JSON.stringify(wide));
+      assert.deepEqual(await labelViolations(page), []);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vestigo-taste-never.png` });
       await box.getByRole('button', { name: 'Start over' }).click();
-      await box.locator('[data-taste=less].on').first().waitFor({ state: 'detached' });
+      await box.locator('[data-taste=less].on, [data-taste=never].on, [data-firm].on').first().waitFor({ state: 'detached' });
       clean(h);
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
   });
