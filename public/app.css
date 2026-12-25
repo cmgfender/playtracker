@@ -546,8 +546,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .tile .m { margin-top: 3px; display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted); }
 .tile .flags { position: absolute; top: 7px; left: 7px; right: 7px; display: flex; justify-content: space-between; pointer-events: none; }
 .tile .flags .badge { background: rgba(10, 12, 18, .72); border: 0; color: #fff; backdrop-filter: blur(6px); }
-.tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.4); }
-.tile .bar i { display: block; height: 100%; background: var(--accent-grad); }
+/* (as tall as the cover's corners are round, and cut to them: the 3px line at its foot ends where the cover does) */
+.tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 12px; border-radius: 0 0 12px 12px; overflow: hidden; background: linear-gradient(rgba(0,0,0,.4), rgba(0,0,0,.4)) bottom / 100% 3px no-repeat; pointer-events: none; }
+.tile .bar i { position: absolute; left: 0; bottom: 0; display: block; height: 3px; background: var(--accent-grad); }
 .lib-platform { display: flex; align-items: baseline; gap: 5px; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; line-height: 1.35; }
 .lib-platform > [aria-hidden] { flex-shrink: 0; }
 .lib-grid .lib-platform { margin-top: 4px; }
@@ -4699,4 +4700,6 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
   html.in-app:not(.big-type) .lr-nav:not(:has(~ .tidy-gh)) { position: absolute; right: calc(14px + env(safe-area-inset-right, 0px)); margin: -2px 0 0; z-index: 8; }
   html.in-app:not(.big-type) .lr-nav summary { gap: 5px; color: var(--accent-ink); font-size: 1rem; }
   html.in-app .wr-head .wr-mark { display: none; }
+  /* a game's cover starts level with its name: at the foot of the longer column it left a gap above it */
+  .hero > .in { align-items: flex-start; }
 }

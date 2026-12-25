@@ -21,10 +21,10 @@ before(async () => {
 });
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
-async function inApp(path, { root = 0, viewport = SE, readOnly = false, origin = S.origin } = {}) {
-  const h = await openPage(browser, origin, { viewport, colorScheme: 'light' });
-  await h.page.addInitScript(({ px, readOnly }) => {
-    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
+async function inApp(path, { root = 0, viewport = SE, readOnly = false, demo = false, phone = undefined, origin = S.origin } = {}) {
+  const h = await openPage(browser, origin, { viewport, colorScheme: 'light', phone });
+  await h.page.addInitScript(({ px, readOnly, demo }) => {
+    window.vestigoApp = Object.freeze({ mode: 'server', demo, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {} });
     if (!px) return;
     // Dynamic Type: the root size is known before app.js asks for it
     new MutationObserver((_, o) => {
@@ -32,7 +32,7 @@ async function inApp(path, { root = 0, viewport = SE, readOnly = false, origin =
       o.disconnect();
       document.documentElement.style.setProperty('font-size', `${px}px`, 'important');
     }).observe(document, { childList: true });
-  }, { px: root, readOnly });
+  }, { px: root, readOnly, demo });
   await h.page.goto(`${origin}${path}`);
   await waitView(h.page);
   await h.settle();
@@ -42,6 +42,56 @@ const width = (page, sel) => page.locator(sel).first().evaluate((e) => e.getBoun
 const noSideways = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing pushes the page sideways');
 
 describe('phone polish', UI, () => {
+  test('the app fills in Nintendo\'s link, so its steps say to tap the button; a browser\'s say to copy it', async () => {
+    const app = await inApp('/accounts?add=1');
+    try {
+      await app.page.locator('[data-p="nintendo"]').click();
+      const steps = await app.page.locator('.acc-steps').first().innerText();
+      assert.match(steps, /Tap "Select this account"/);
+      assert.doesNotMatch(steps, /do not click/);
+    } finally { await app.close(); }
+    const web = await openPage(browser, S.origin, { viewport: PHONE });
+    try {
+      await web.page.goto(`${S.origin}/accounts?add=1`);
+      await web.page.locator('[data-p="nintendo"]').click();
+      assert.match(await web.page.locator('.acc-steps').first().innerText(), /do not click "Select this account"/);
+    } finally { await web.close(); }
+  });
+
+  test('the sample library says where to connect accounts instead of listing none', async () => {
+    const h = await inApp('/accounts', { demo: true });
+    try {
+      await h.page.locator('#acc-add, #acc-add2').first().click();
+      const sheet = h.page.locator('.modal').last();
+      await waitUntil(async () => /sample library/.test(await sheet.innerText()));
+      assert.equal(await sheet.locator('.plat-pick').count(), 0);
+      assert.match(await sheet.innerText(), /open your own library/);
+    } finally { await h.close(); }
+  });
+
+  test('a cover\'s progress line is cut to the cover\'s round corners', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      const r = await page.locator('.lib-grid .tile .bar').first().evaluate((bar) => {
+        const c = bar.parentElement.querySelector('.cover'); const s = getComputedStyle(bar);
+        const b = bar.getBoundingClientRect(); const k = c.getBoundingClientRect();
+        return { corner: getComputedStyle(c).borderBottomLeftRadius, bar: s.borderBottomLeftRadius, tall: b.height, cut: s.overflow, foot: Math.abs(b.bottom - k.bottom), line: bar.querySelector('i').getBoundingClientRect().height };
+      });
+      assert.equal(r.bar, r.corner);
+      assert.ok(r.tall >= parseFloat(r.corner), 'tall enough for the whole corner');
+      assert.equal(r.cut, 'hidden');
+      assert.ok(r.foot < 1 && r.line === 3, JSON.stringify(r));
+    } finally { await close(); }
+  });
+
+  test('a game on a phone on its side: the cover starts level with the name', async () => {
+    const h = await inApp(`/game/${gameId}`, { viewport: { width: 956, height: 440 }, phone: true });
+    try {
+      const gap = await h.page.locator('.hero > .in').evaluate((box) => box.querySelector('.cover').getBoundingClientRect().top - box.getBoundingClientRect().top);
+      assert.ok(Math.abs(gap) < 2, `the cover is ${gap}px down`);
+    } finally { await h.close(); }
+  });
+
   test('Your plays: the hours share the name\'s line and the details get the full width', async () => {
     const { page, close } = await inApp(`/game/${gameId}`);
     try {
