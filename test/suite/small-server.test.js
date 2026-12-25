@@ -8,6 +8,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import zlib from 'node:zlib';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -90,4 +91,27 @@ test('with little memory a long answer is finished before another is begun; with
   assert.deepEqual(run(['--max-old-space-size=64', '--max-semi-space-size=1'], 450_000), { SMALL: true, other: false, kept: 450_000 });
   assert.deepEqual(run(['--max-old-space-size=64', '--max-semi-space-size=1'], 10), { SMALL: true, other: true, kept: 10 });
   assert.deepEqual(run([], 450_000), { SMALL: false, other: true, kept: 450_000 });
+});
+
+test('a request that waits behind a long answer is answered, not cut off', async (t) => {
+  const { createApp } = await import('../../src/server.js');
+  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const { server, app, close } = createApp({ dbFile: ':memory:', password: '', log: quiet, scheduler: false });
+  t.after(close);
+  app.router.get('/api/v1/long', () => { const end = Date.now() + 7000; while (Date.now() < end); return {}; }, {});
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  // (asked from a thread of its own: this one is what the long answer holds up)
+  const asking = new Worker(`
+    const http = require('node:http'); const { workerData: port, parentPort } = require('node:worker_threads');
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    const get = (path) => new Promise((r) => { http.get({ port, path, agent }, (x) => { x.resume(); x.on('end', () => r(x.statusCode)); }).on('error', (e) => r(e.code)); });
+    (async () => {
+      await Promise.all([get('/api/v1/health'), get('/api/v1/health')]);
+      const long = get('/api/v1/long');
+      await new Promise((r) => { setTimeout(r, 2000); });
+      const waiting = get('/api/v1/health');
+      parentPort.postMessage([await long, await waiting]);
+      agent.destroy();
+    })();`, { eval: true, workerData: server.address().port });
+  assert.deepEqual(await new Promise((r, no) => { asking.once('message', r); asking.once('error', no); }), [200, 200]);
 });

@@ -609,6 +609,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
+  // Node hangs up on a browser that was quiet for 5 seconds. While a slow machine worked on a long answer, a
+  // request could already be waiting on such a connection: it was cut off instead of answered.
+  server.keepAliveTimeout = 75_000;
   if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
   let closed = false;
   return {
