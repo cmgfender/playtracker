@@ -129,7 +129,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (!picks.length) {
       const ex = d.excluded_counts;
       const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`,
-        ex.just_played && 'the game you are in the middle of', ex.wishlist && `${plural(ex.wishlist, 'game')} on your wishlist`, ex.hidden && plural(ex.hidden, 'hidden game')].filter(Boolean);
+        ex.ruled_out && `${plural(ex.ruled_out, 'game')} of a kind you never want (Your taste)`, ex.just_played && 'the game you are in the middle of', ex.wishlist && `${plural(ex.wishlist, 'game')} on your wishlist`, ex.hidden && plural(ex.hidden, 'hidden game')].filter(Boolean);
       body.innerHTML = `${asked}${mood}<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b>${why.length ? ` Left out: ${why.join(', ')}.` : ' Add games or connect an account, and picks appear here.'}</p></div>${foot}`;
       return;
     }
@@ -432,6 +432,8 @@ async function manageModal(onChange) {
 // ---------------------------------------------------------------- your taste
 const TASTE = [['genre', 'Genres'], ['theme', 'Themes'], ['developer', 'Makers']];
 const LEANS = [['less', 'Less'], ['same', 'Same'], ['more', 'More']];
+// a genre or theme can be ruled out: its games leave the picks
+const NEVER = ['genre', 'theme'];
 // what a choice usually comes down to: { name, label, the words for less, same and more }
 const DIALS = [['length', 'Length', 'Shorter', 'Longer'], ['age', 'Age', 'Older', 'Newer'], ['known', 'How well known', 'Hidden gems', 'Well known'], ['praise', 'Reviews', '', 'Well reviewed']];
 /** What the library says you go for, with Less, Same and More on each (services/gametaste.js). */
@@ -444,7 +446,7 @@ async function tasteModal(onChange) {
   const line = (kind, x) => {
     const on = d.tuned[kind][x.name] || 'same';
     const facts = [x.games && plural(x.games, 'game'), x.minutes >= 1 && about(x.minutes), x.average != null && `${(x.average / 2).toFixed(1)} of 5`].filter(Boolean).join(' · ');
-    return `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(x.name)}</div><div class="sub">${facts}</div></div><div class="seg" aria-label="${esc(x.name)}">${LEANS.map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(x.name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    return `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(x.name)}</div><div class="sub">${facts}</div></div><div class="seg" aria-label="${esc(x.name)}">${[...(NEVER.includes(kind) ? [['never', 'Never']] : []), ...LEANS].map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(x.name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
   };
   const part = ([kind, label]) => {
     const extra = Object.keys(d.tuned[kind]).filter((n) => !d[kind].some((x) => x.name === n)).map((name) => ({ name, games: 0, minutes: 0, average: null }));
@@ -456,10 +458,10 @@ async function tasteModal(onChange) {
   };
   const dial = ([name, label, less, more]) => {
     const on = d.tuned.dial[name] || 'same';
-    return `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    return `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div><button type="button" class="chip sm sg-lot${d.tuned.firm[name] ? ' on' : ''}" data-firm="${name}" aria-pressed="${!!d.tuned.firm[name]}" aria-label="A lot: ${label}"${on === 'same' ? ' hidden' : ''}>A lot</button></div>`;
   };
   const found = TASTE.map(part).join('');
-  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.map(dial).join('')}${found || '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
+  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.map(dial).join('')}<p class="tiny muted" style="margin:4px 0 0">“A lot” pulls twice as hard. “Never” on a genre or theme leaves its games out, except one you’re playing.</p>${found || '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
   const notes = () => d.doubts.map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
   modal({
     title: 'Your taste',
@@ -467,13 +469,21 @@ async function tasteModal(onChange) {
       <p class="small" data-taste-note aria-live="polite">${esc(notes())}</p>${parts}<p style="margin:16px 0 0"><button type="button" class="btn sm" data-taste-clear>Start over</button></p>`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
-        const b = e.target.closest('[data-taste], [data-taste-clear]');
-        if (!b || b.disabled || b.classList.contains('on')) return;
+        const b = e.target.closest('[data-taste], [data-taste-clear], [data-firm]');
+        if (!b || b.disabled || (b.matches('[data-taste]') && b.classList.contains('on'))) return;
         b.disabled = true;
         try {
           const clear = b.matches('[data-taste-clear]');
-          await api('/suggest/taste', { method: 'POST', body: clear ? { clear: true } : { kind: b.dataset.kind, name: b.dataset.name, lean: b.dataset.taste } });
-          for (const x of clear ? el.querySelectorAll('[data-taste]') : b.parentElement.children) x.classList.toggle('on', clear ? x.dataset.taste === 'same' : x === b);
+          const lot = b.dataset.firm ? el.querySelector(`[data-firm="${b.dataset.firm}"]`) : b.dataset.kind === 'dial' ? el.querySelector(`[data-firm="${b.dataset.name}"]`) : null;
+          // a lot: on the way the dial already points; changing the dial takes it off
+          const body = clear ? { clear: true } : b.dataset.firm ? { kind: 'dial', name: b.dataset.firm, lean: d.tuned.dial[b.dataset.firm], firm: !d.tuned.firm[b.dataset.firm] } : { kind: b.dataset.kind, name: b.dataset.name, lean: b.dataset.taste };
+          await api('/suggest/taste', { method: 'POST', body });
+          if (!b.dataset.firm) for (const x of clear ? el.querySelectorAll('[data-taste]') : b.parentElement.children) x.classList.toggle('on', clear ? x.dataset.taste === 'same' : x === b);
+          for (const x of clear ? el.querySelectorAll('[data-firm]') : lot ? [lot] : []) {
+            const on = !clear && !!body.firm;
+            x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on));
+            x.hidden = clear || body.lean === 'same';
+          }
           d = await api('/suggest/taste');
           el.querySelector('[data-taste-note]').textContent = notes();
           onChange?.();
