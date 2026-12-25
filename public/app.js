@@ -808,7 +808,7 @@ let historyToast = null;
  * region (role=alert). `action` adds a button ({ label, run }), e.g. Undo; such a toast stays 6s, an
  * error 10s with a close button, `ms: Infinity` until closed. Pointing at it or focusing it pauses the timer.
  */
-export function toast(msg, { action = null, bad = false, ms } = {}) {
+export function toast(msg, { action = null, bad = false, ms, once = false } = {}) {
   if (bad) haptic('warning'); else if (action) haptic('success');
   const el = document.createElement('div');
   el.className = `toast${bad ? ' bad' : ''}`;
@@ -865,9 +865,11 @@ export function toast(msg, { action = null, bad = false, ms } = {}) {
   el.addEventListener('pointerleave', () => { if (!timer && !el.contains(document.activeElement)) start(); });
   el.addEventListener('focusout', (e) => { if (!timer && !el.contains(e.relatedTarget) && !el.matches(':hover')) start(); });
   // the same words again take the place of the toast saying them (five wrong passwords: one "Wrong
-  // password", not five stacked), and no more than three stay at once: the oldest go first
+  // password", not five stacked), and no more than three stay at once: the oldest go first. One with a
+  // button stays, as its button may do something else, unless `once` says it is the same every time
   el.dataset.msg = msg;
-  for (const old of $$('#toasts .toast:not(.out)')) if (old.dataset.msg === msg && !old.querySelector('.toast-act')) old.remove();
+  if (once) el.dataset.once = '';
+  for (const old of $$('#toasts .toast:not(.out)')) if (old.dataset.msg === msg && (!old.querySelector('.toast-act') || (once && 'once' in old.dataset))) old.remove();
   const shown = $$('#toasts .toast:not(.out)');
   for (const old of shown.slice(0, Math.max(0, shown.length - 2))) if (!old.contains(document.activeElement)) old.remove();
   $('#toasts').append(el);
@@ -2523,7 +2525,7 @@ async function syncAll() {
   try {
     const r = await api('/sync', { method: 'POST' });
     if (!r.started && r.waiting) {
-      toast('Waiting for iCloud Keychain. Try Sync now again later or sign in again in Accounts.', { action: { label: 'Accounts', run: () => navigate('/accounts') } });
+      toast('Waiting for iCloud Keychain. Try Sync now again later or sign in again in Accounts.', { action: { label: 'Accounts', run: () => navigate('/accounts') }, once: true });
       return;
     }
     if (!r.started) {
@@ -2532,13 +2534,13 @@ async function syncAll() {
       const accts = await api('/accounts').catch(() => null);
       const list = Array.isArray(accts) ? accts : accts?.items;
       const action = { label: 'Accounts', run: () => navigate('/accounts') };
-      if (!Array.isArray(list)) toast('Couldn’t check your accounts. Try again in Accounts.', { action });
-      else if (!list.length) toast('No accounts to sync. Connect one first.', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') } });
-      else if (list.every(a => !a.enabled)) toast('All your accounts are paused', { action });
+      if (!Array.isArray(list)) toast('Couldn’t check your accounts. Try again in Accounts.', { action, once: true });
+      else if (!list.length) toast('No accounts to sync. Connect one first.', { action: { label: 'Add account', run: () => navigate('/accounts?add=1') }, once: true });
+      else if (list.every(a => !a.enabled)) toast('All your accounts are paused', { action, once: true });
       else if (list.every(a => a.push || !a.enabled)) {
         const paused = list.some(a => !a.push);
-        toast(paused ? 'Automatic checks are paused. Trackers send their own reports.' : 'Trackers send their own reports. There’s nothing to sync here.', { action });
-      } else toast('No sync started. Check your accounts and try again.', { action });
+        toast(paused ? 'Automatic checks are paused. Trackers send their own reports.' : 'Trackers send their own reports. There’s nothing to sync here.', { action, once: true });
+      } else toast('No sync started. Check your accounts and try again.', { action, once: true });
       return;
     }
     toast(`Syncing ${plural(r.started, 'account')}…` + (r.waiting ? ` ${plural(r.waiting, 'account')} waiting for iCloud Keychain.` : ''));
