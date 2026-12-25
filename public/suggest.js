@@ -120,7 +120,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const count = host.querySelector('[data-sg-count]');
     if (count) count.textContent = d.considered ? `${plural(d.considered, 'game')} considered` : '';
     const setAside = d.excluded_counts.snoozed + d.excluded_counts.never + (d.excluded_counts.not_for_me || 0);
-    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''}</p>`;
+    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''} <button class="link linkbtn" data-sg-act="taste">Your taste</button></p>`;
     const quoted = (list) => list.map((w) => `“${esc(w)}”`).join(', ');
     const asked = !d.asked ? '' : `<p class="small muted sg-note" data-sg-asked><span>${d.asked.understood.length
       ? `Looking for: <b>${d.asked.understood.map(esc).join(' · ')}</b>.${d.asked.ignored.length ? ` Nothing matched ${quoted(d.asked.ignored)}.` : ''}`
@@ -138,7 +138,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick)
-    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status', 'passed', 'tonight'].includes(r.id)) || a.reasons[0])?.text || '';
+    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status', 'passed', 'taste', 'tonight'].includes(r.id)) || a.reasons[0])?.text || '';
     body.innerHTML = `${asked}${mood}${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
@@ -146,7 +146,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <h3 class="sg-title"><a href="/game/${m.game_id}" data-link>${esc(m.title)}</a></h3>
           <div class="sg-meta small muted">${metaLine(m)}</div>
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || r.id === 'alike' || r.id === 'passed' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            const info = r.id === 'fit_long' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
             return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}</span></li>`;
           }).join('')}</ul>
         </div>
@@ -236,6 +236,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (act === 'retry') return load();
     if (act === 'unask') { p.q = ''; host.querySelector('[data-sg-ask] input').value = ''; return changed(); }
     if (act === 'cheer') { try { await api('/suggest/tonight', { method: 'POST', body: { clear: true } }); await load({ announce: true }); } catch (err) { fail(err); } return; }
+    if (act === 'taste') return tasteModal(() => host.isConnected && load({ announce: true }));
     if (act === 'manage') return manageModal(() => host.isConnected && load({ announce: true }));
     if (!m) return;
     if (['log', 'play', 'tell'].includes(act)) taken(m);
@@ -423,6 +424,54 @@ async function manageModal(onChange) {
           if (!el.querySelector('[data-fb]')) el.querySelector('.mb').innerHTML = '<p class="muted" style="margin:0">Nothing is set aside.</p>';
           onChange?.();
         } catch (err) { fail(err); }
+      });
+    },
+  });
+}
+
+// ---------------------------------------------------------------- your taste
+const TASTE = [['genre', 'Genres'], ['theme', 'Themes'], ['developer', 'Makers']];
+const LEANS = [['less', 'Less'], ['same', 'Same'], ['more', 'More']];
+/** What the library says you go for, with Less, Same and More on each (services/gametaste.js). */
+async function tasteModal(onChange) {
+  const wanted = stillWanted();
+  let d;
+  try { d = await api('/suggest/taste'); } catch (e) { return fail(e); }
+  if (!wanted()) return;
+  const FEW = 5;
+  const line = (kind, x) => {
+    const on = d.tuned[kind][x.name] || 'same';
+    const facts = [x.games && plural(x.games, 'game'), x.minutes >= 1 && about(x.minutes), x.average != null && `${(x.average / 2).toFixed(1)} of 5`].filter(Boolean).join(' · ');
+    return `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(x.name)}</div><div class="sub">${facts}</div></div><div class="seg" aria-label="${esc(x.name)}">${LEANS.map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(x.name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  };
+  const part = ([kind, label]) => {
+    const extra = Object.keys(d.tuned[kind]).filter((n) => !d[kind].some((x) => x.name === n)).map((name) => ({ name, games: 0, minutes: 0, average: null }));
+    const all = [...d[kind], ...extra];
+    // what you set is never folded away
+    const top = all.filter((x, i) => i < FEW || d.tuned[kind][x.name]);
+    const rest = all.filter((x) => !top.includes(x));
+    return all.length ? `<h3 class="sg-sub">${label}</h3>${top.map((x) => line(kind, x)).join('')}${rest.length ? `<details><summary>${rest.length} more</summary>${rest.map((x) => line(kind, x)).join('')}</details>` : ''}` : '';
+  };
+  const parts = TASTE.map(part).join('');
+  const notes = () => d.doubts.map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
+  modal({
+    title: 'Your taste',
+    body: parts ? `<p class="small muted" style="margin:0">From ${plural(d.games, 'game')} you played for an hour or rated${d.usual != null ? `, ${(d.usual / 2).toFixed(1)} of 5 on average` : ''}. Less and More nudge “What should I play?”. What you play and rate still decides.</p>
+      <p class="small" data-taste-note aria-live="polite">${esc(notes())}</p>${parts}<p style="margin:16px 0 0"><button type="button" class="btn sm" data-taste-clear>Start over</button></p>`
+      : '<p class="muted" style="margin:0">Nothing to show yet. Play a game for an hour or rate one, and its genres appear here.</p>',
+    onMount(el) {
+      el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-taste], [data-taste-clear]');
+        if (!b || b.disabled || b.classList.contains('on')) return;
+        b.disabled = true;
+        try {
+          const clear = b.matches('[data-taste-clear]');
+          await api('/suggest/taste', { method: 'POST', body: clear ? { clear: true } : { kind: b.dataset.kind, name: b.dataset.name, lean: b.dataset.taste } });
+          for (const x of clear ? el.querySelectorAll('[data-taste]') : b.parentElement.children) x.classList.toggle('on', clear ? x.dataset.taste === 'same' : x === b);
+          d = await api('/suggest/taste');
+          el.querySelector('[data-taste-note]').textContent = notes();
+          onChange?.();
+        } catch (err) { fail(err); } finally { b.disabled = false; }
       });
     },
   });

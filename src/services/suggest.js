@@ -43,6 +43,7 @@ import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
+import { leanToward } from './gametaste.js';
 import { askGames } from './ask-games.js';
 import { BRAND } from '../brand.js';
 
@@ -466,6 +467,7 @@ export function suggest(db, opts = {}) {
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
+  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
@@ -498,6 +500,12 @@ export function suggest(db, opts = {}) {
     if (over) {
       c.score = clamp01(c.score - over.less);
       c.x.why.passed = { text: `Suggested first on ${over.days} days and not taken up, so it moved down for now`, value: over.days, negative: true };
+    }
+    const asks = toward.get(c.g.id);
+    if (asks?.by) {
+      c.score = clamp01(c.score + asks.by);
+      const said = asks.by > 0 ? asks.more : asks.less;
+      c.x.why.taste = { text: `You asked for ${asks.by > 0 ? 'more' : 'less'} ${said.slice(0, 2).join(' and ')}`, value: null, negative: true };
     }
     const off = lean.get(c.g.id);
     if (off) {
@@ -560,6 +568,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
+  if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });
   if (x.why.tonight) reasons.push({ id: 'tonight', text: x.why.tonight.text, value: x.why.tonight.value });
   return {
     game_id: g.id,
