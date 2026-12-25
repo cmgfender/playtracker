@@ -4,6 +4,7 @@ import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
+import { gameTaste, setGameTaste } from '../../services/gametaste.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { forgetToday, recordSeen } from '../../services/passed.js';
 import { setTonight } from '../../services/tonight.js';
@@ -105,7 +106,7 @@ export function register(r, app, ctx) {
 
   // ---------- what should I play? ----------
   const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or tonight: shares genres with one you are not in the mood for), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed and tonight), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or tonight: shares genres with one you are not in the mood for, or taste: you asked for more or less of its genre, theme or maker), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed, taste and tonight), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
@@ -174,6 +175,17 @@ export function register(r, app, ctx) {
     summary: 'Not in the mood: leave a game out, and move the ones like it down, until 4 in the morning. Nothing lasting is learned from it',
     body: '{ game_id, undo? } or { clear: true }',
     returns: '{ ok, tonight: { until, games: [{ id, title }] } | null }',
+  });
+
+  r.get('/api/v1/suggest/taste', () => gameTaste(db), {
+    summary: 'Your taste: the genres, themes and makers of the games you played for an hour or rated, and what you asked for more or less of',
+    returns: '{ games, rated, usual (your average rating, 0-10) | null, genre, theme, developer: [{ name, games, minutes, rated, average (0-10) | null }] (most played first, up to 40; a maker from two games), '
+      + 'tuned: { genre, theme, developer: { name: more | less } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
+  });
+  r.post('/api/v1/suggest/taste', (c) => setGameTaste(db, settings, c.body), {
+    summary: 'Ask What should I play? for more or less of a genre, a theme or a maker. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
+    body: '{ kind: genre | theme | developer, name, lean: less | same | more } or { clear: true }',
+    returns: '{ ok, tuned: { genre, theme, developer: { name: more | less } } }',
   });
 
   // ---------- duplicates ----------
