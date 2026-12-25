@@ -1,3 +1,4 @@
+import { SMALL } from './small.js';
 import { roundChartMinutes } from './chart-minutes.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // Stats are computed from 'play' sessions. A session only tells us minutes played inside a
@@ -137,10 +138,9 @@ export function memo(db, key, fn, { keep = false, valid } = {}) {
   return v;
 }
 
-// A server given very little memory (`node --max-old-space-size=64`, a tiny container) has no room for the
-// answers of every page at once: there the library's are dropped by the next write, as any other answer.
-const heap = typeof process !== 'undefined' ? process.getBuiltinModule?.('node:v8')?.getHeapStatistics().heap_size_limit : 0;
-export const SMALL = heap > 0 && heap < 200 * 1024 * 1024;
+// A server given very little memory has no room for the answers of every page at once: there the
+// library's are dropped by the next write, as any other answer.
+export { SMALL };
 
 /**
  * On a server with very little memory, lets go of the answers whose keys begin so: the large ones a

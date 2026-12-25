@@ -12,6 +12,7 @@ import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
 import { plannerStats } from '../db.js';
 import { nextTurn } from './turns.js';
+import { hasRoom } from './small.js';
 
 /** Thrown inside a replayed read to stop it: somebody is waiting, or the data changed. */
 class GiveWay extends Error {}
@@ -61,13 +62,13 @@ export class Prepare {
    * each gap between them. So the long answer holds until nothing new has come in for a moment, but
    * never more than `most` ms in all. An answer that was ready (its parts took no time) never waits,
    * and one whose parts have come to less than `long` ms so far only lets the others in: waiting for
-   * quiet would take longer than all of the work.
+   * quiet would take longer than all of the work. Nor does one wait when memory is too short for two.
    */
   holdBack({ quiet = 150, most = 3000, long = 250 } = {}) {
     let left = most; let spent = 0;
     return async (took = 0) => {
       spent += took;
-      if (took < 20) return;
+      if (took < 20 || !hasRoom()) return;
       await nextTurn();
       if (spent < long) return;
       while (left > 0 && Date.now() - this.arrivedAt < quiet) {

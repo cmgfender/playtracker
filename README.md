@@ -467,6 +467,7 @@ Main endpoints:
 | `VESTIGO_PORT_FALLBACK` | `true` | With host networking, move to the next free port if the chosen one is taken |
 | `VESTIGO_MDNS` | `true` | Advertise the server on the local network (Bonjour, `_vestigo._tcp`) so the iPhone app finds it. Needs host networking; in a bridge network the app finds the server on port 7720 instead. Set to `false` to turn it off. |
 | `VESTIGO_KEEP_ANSWERS` | `true` | Keep the slow answers (milestones, legends, the Apple TV showcase) in `vestigo.db.answers` beside the library, so the first page after a restart or an update is quick on a big library. They are used only while the library is unchanged. Set to `false` to turn it off. |
+| `VESTIGO_MEMORY_MB` | measured | How much memory the server should plan for, in MB, when that is less than the container's limit or the machine has (see [Small machines](#small-machines)). Docker image only |
 | `VESTIGO_UMASK` | `077` | Who else can read the database, its backups and the log, which hold your platform sign-ins: nobody by default. `027` lets the group read them, e.g. to copy backups from a share |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
@@ -515,6 +516,18 @@ Vestigo is built for libraries with tens of thousands of games and years of hour
 | Streamed export of everything (79 MB) | ~5 s | |
 
 On upgrade, or if the container's `TZ` changes, the rollups are rebuilt once at startup. That takes about 10 s per 500k sessions.
+
+## Small machines
+
+An old computer, a Raspberry Pi or a small container is enough. The image measures the memory it may use (the container's limit, or the machine's) and keeps within it. Measured with everything opened at once and a backup running:
+
+| Library | Container limit |
+|---|---|
+| A few hundred games | 96 MB |
+| 2,500 games | 128 MB |
+| 5,000 games | 160 MB |
+
+With less than about 440 MB the server keeps fewer finished answers in memory, so some pages take longer after a change. Set a limit with `--memory=128m` (`mem_limit: 128m` in Compose), or set `VESTIGO_MEMORY_MB` when other programs need most of the machine.
 
 ## Development
 
