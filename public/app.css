@@ -2699,7 +2699,11 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .sg-sub { font-size: 1rem; margin: 18px 0 6px; }
 .sg-taste-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
 .sg-taste-row .grow { min-width: 0; overflow-wrap: anywhere; }
-.sg-taste-row .seg { flex: none; }
+.sg-taste-row .seg { flex: none; max-width: 100%; }
+.sg-taste-row { flex-wrap: wrap; }
+.sg-taste-row:not(.sg-dial) .grow { flex: 1 1 150px; }
+.sg-taste-row:not(.sg-dial) .seg { margin-left: auto; }
+.sg-lot { flex: none; min-height: 36px; margin-left: auto; }
 .sg-dial { flex-wrap: wrap; }
 .sg-dial .grow { min-width: max-content; }
 .sg-dialog details > summary, .modal details:has(.sg-taste-row) > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
