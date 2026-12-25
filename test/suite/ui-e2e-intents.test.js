@@ -255,7 +255,7 @@ for (const [runtime,width] of [['ios',375],['server',393]]) {
     await openLibrary(h);
     const all = page.getByRole('button',{name:'Show all visible games'});
     await all.waitFor();
-    await page.getByRole('region',{name:'Want to play'}).getByRole('button',{name:/See all/}).click();
+    await page.getByRole('region',{name:'Want to play'}).getByRole('button',{name:'Want to play'}).click();
     await page.getByText(/^15 games ·/).waitFor();
     const field = page.getByRole('searchbox',{name:'Search library'});
     await field.fill('Someday 21');
@@ -408,7 +408,7 @@ test('Desktop Library restores deep results and rebuilt shelves, without leaving
   await page.waitForFunction(p => document.activeElement.getAttribute('href') === p, path);
   const pos = await page.locator('#lib-items a:focus').boundingBox();
   assert.ok(pos && pos.y > 0 && pos.y + pos.height <= 760);
-  await page.getByRole('button',{name:'Load earlier games'}).click();
+  await page.evaluate(() => window.scrollTo(0,0)); // (the games above come as you reach them)
   await discs.nth(239).waitFor({state:'attached'});
   const links = await discs.evaluateAll(all => all.map(a=>a.href));
   assert.equal(new Set(links).size,links.length);

@@ -195,13 +195,24 @@ function xboxGen(e) {
   return devices.map(String).includes('Xbox360') ? '360' : 'modern';
 }
 
-// The game's other copies on the platform that report time. (+account_id: left to itself SQLite reads
+// The game's other copies on the platform that report time, on the same account: another person's time in
+// it says nothing of this one's play. A file's copy names no account, so any of them counts it. (+account_id: left to itself SQLite reads
 // every synced entry for it, the whole library once per game.)
 export const OTHER_BUILDS = `SELECT id, ext_id, meta FROM entries WHERE game_id = ? AND platform = ? AND id != ? AND +account_id IS NOT NULL
-  AND excluded = 0 AND playtime_min > 0`;
+  AND excluded = 0 AND playtime_min > 0 AND COALESCE(?, +account_id) = +account_id`;
 
-export function planAssumed(db) {
-  const rows = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
+/** The scale the library's assumptions of a platform were made with (see ownScale). */
+function scaleInUse(db, platform) {
+  let inUse = 1;
+  for (const e of db.prepare(`SELECT e.meta FROM entries e WHERE ${assumedSql('e')} AND e.platform = ? ORDER BY e.id LIMIT 1`).all(platform)) {
+    try { inUse = JSON.parse(e.meta || '{}')?.assumed?.own ?? 1; } catch { /* none */ }
+  }
+  return inUse;
+}
+
+/** `game`: only what one game calls for, with the scales in use (nothing about one game's marks changes them). */
+export function planAssumed(db, { game = null } = {}) {
+  const rows = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.platform, e.ext_id, e.meta, e.title, e.icon_url, e.cover_url, e.playtime_min, e.last_played_at, e.first_seen_at, g.status,
       (g.status IN ('beaten', 'completed') OR g.beaten_on IS NOT NULL OR g.completed_on IS NOT NULL) ever_finished,
       m.ttb_main, m.ttb_extra, m.ttb_complete, m.release_date,
       (SELECT COUNT(*) FROM achievements a WHERE a.entry_id = e.id) total,
@@ -214,15 +225,15 @@ export function planAssumed(db) {
     FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = e.game_id AND m.igdb_id IS NOT NULL
     WHERE (e.account_id IS NOT NULL OR e.ext_id LIKE 'import:trueachievements%') AND e.excluded = 0
       AND (e.playtime_min = 0 OR (e.platform = 'xbox' AND e.account_id IS NOT NULL))
-      AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)
-    ORDER BY e.id`).all();
+      AND EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1)${game == null ? '' : ' AND e.game_id = ?'}
+    ORDER BY e.id`).all(...(game == null ? [] : [game]));
   const times = db.prepare('SELECT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at');
   const genresOf = db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind = 'genre' ORDER BY name");
   const timed = db.prepare(OTHER_BUILDS);
   const rarestBefore = db.prepare('SELECT MIN(rarity) r FROM achievements WHERE entry_id = ? AND unlocked = 1 AND rarity > 0 AND unlocked_at < ?');
   const scales = new Map();
   const scaleOf = (platform) => {
-    if (!scales.has(platform)) scales.set(platform, ownHours(db, platform, { times, genresOf }));
+    if (!scales.has(platform)) scales.set(platform, game == null ? ownHours(db, platform, { times, genresOf }) : { scale: scaleInUse(db, platform) });
     return scales.get(platform);
   };
   const items = [];
@@ -243,7 +254,7 @@ export function planAssumed(db) {
     const earlier = r.playtime_min > 0;
     const gen = r.platform === 'xbox' ? xboxGen(r) : null;
     if (earlier && gen !== '360') continue;
-    if (gen && timed.all(r.game_id, r.platform, r.id).some((x) => xboxGen(x) === gen)) continue;
+    if (gen && timed.all(r.game_id, r.platform, r.id, r.account_id).some((x) => xboxGen(x) === gen)) continue;
     const all = times.all(r.id).map((x) => x.t).filter((t) => realTime(t) && t <= now);
     const unlocks = earlier ? all.filter((t) => t < XBOX_COUNTS_FROM) : all;
     if (earlier && !unlocks.length) continue;
@@ -294,25 +305,7 @@ function ownHours(db, platform, { times, genresOf }) {
     const a = assume({ ...r, genres: genresOf.all(r.game_id).map((x) => x.name), ...unlockPlay(unlocks, last == null ? null : Math.min(last, now)) });
     if (a) ratios.push(r.playtime_min / a.minutes);
   }
-  let inUse = 1;
-  for (const e of db.prepare(`SELECT e.meta FROM entries e WHERE ${assumedSql('e')} AND e.platform = ? ORDER BY e.id LIMIT 1`).all(platform)) {
-    try { inUse = JSON.parse(e.meta || '{}')?.assumed?.own ?? 1; } catch { /* none */ }
-  }
-  return { scale: ownScale(ratios, inUse), games: ratios.length };
-}
-
-/** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
-function scaled(stretches, minutes) {
-  const sum = stretches.reduce((a, s) => a + s[2], 0);
-  if (sum === minutes || !(sum > 0)) return stretches;
-  let before = 0; let given = 0;
-  return stretches.map(([start, end, m]) => {
-    before += m;
-    const upTo = Math.round((before / sum) * minutes);
-    const part = upTo - given;
-    given = upTo;
-    return [start, end, part];
-  });
+  return { scale: ownScale(ratios, scaleInUse(db, platform)), games: ratios.length };
 }
 
 /** What turning it on would add (or adds now): { enabled, games, minutes, no_typical, tuned: [{ platform, scale, games }] (see ownScale), by_platform: [{ platform, games, minutes }], top: [{ game_id, title, minutes }] }. */
@@ -333,13 +326,14 @@ export function assumedSummary(db, settings) {
 /**
  * Make the assumed entries match the library: created, re-sized or removed as the setting, the
  * achievements, IGDB's times and the platform's own playtime say. Your choices on one stay
- * (excluded from totals, the dates you set). Returns { created, updated, removed }.
+ * (excluded from totals, the dates you set). `game`: only that game's, when nothing but what you say of
+ * it changed. Returns { created, updated, removed }.
  */
-export function reconcileAssumed(db, settings, { log = null } = {}) {
+export function reconcileAssumed(db, settings, { log = null, game = null } = {}) {
   const on = settings.get('assumed_hours') === true;
-  const existing = db.prepare(`SELECT * FROM entries e WHERE ${assumedSql('e')}`).all();
+  const existing = db.prepare(`SELECT * FROM entries e WHERE ${assumedSql('e')}${game == null ? '' : ' AND e.game_id = ?'}`).all(...(game == null ? [] : [game]));
   if (!on && !existing.length) return { created: 0, updated: 0, removed: 0 };
-  const want = on ? planAssumed(db).items : [];
+  const want = on ? planAssumed(db, { game }).items : [];
   const have = new Map(existing.map((e) => [e.ext_id, e]));
   const out = { created: 0, updated: 0, removed: 0 };
   const touched = [];
@@ -370,8 +364,6 @@ export function reconcileAssumed(db, settings, { log = null } = {}) {
       if (same) continue;
       // a confirmed estimate is kept row by row while it adds up: other hours need other rows
       if (hist.manual?.chunks && old.baseline_min !== w.minutes) { delete hist.manual.chunks; delete hist.manual.undated; }
-      // the stretches you set keep their dates and their shares of the hours
-      if (hist.manual?.stretches) hist.manual.stretches = scaled(hist.manual.stretches, w.minutes);
       upd.run(w.game_id, w.title, w.icon_url, w.cover_url, w.minutes, w.minutes, w.last_played_at, JSON.stringify(hist), meta, old.id);
       touched.push(old.id);
       out.updated++;

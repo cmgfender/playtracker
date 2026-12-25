@@ -1,6 +1,10 @@
 // Dishonored. The format is described in ../franchises.js.
 export default {
   id: 'dishonored', name: 'Dishonored', aliases: ['Dishonored'], prefix: ['dishonored'],
+  guide: {
+    about: "Arkane's stealth games in the Empire of the Isles: supernatural powers, many ways into each building, and a world that remembers how many you killed.",
+    start: 'Dishonored, then Dishonored 2 and Death of the Outsider.',
+  },
   look: ['#2f4858', '#a88b4c'],
   map: {
     kind: 'rail', title: 'Marked by the Outsider',

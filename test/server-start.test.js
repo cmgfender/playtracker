@@ -8,14 +8,16 @@ import { readFileSync } from 'node:fs';
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-  const apiSource = chunk('export async function api(', '/** A tap the iPhone app').replace('export ', '');
+  const apiSource = chunk('const saving = new Map();', '/** A tap the iPhone app').replace('export ', '');
   const bootSource = chunk('let themeWatch = false;', '// offline support needs');
   const main = { innerHTML: '' }, calls = [];
   const fetch = async (url, opts) => {
     const path = url.replace('/api/v1', '');
     calls.push(path);
     const reply = await send(path, opts);
-    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: reply.headers });
+    // the server's own answers are JSON; `text` stands for a page that something else sent
+    const type = reply.text === undefined ? 'application/json' : 'text/html';
+    return new Response(reply.text ?? JSON.stringify(reply.body ?? {}), { status: reply.status || 200, headers: { 'Content-Type': type, ...reply.headers } });
   };
   const store = {
     getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k),
@@ -35,10 +37,12 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
+    'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
     "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
+    'const tapWaits = () => () => {};',
     'const watchSync = () => {}, refreshYear = () => {}, refreshTimer = () => {}, paintTimer = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
-    apiSource, bootSource, 'return {api, boot, state};',
+    apiSource, bootSource, 'return {api, boot, state, puts};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
   return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
@@ -55,6 +59,49 @@ test('startup without an auth answer does not assume sign-in or start library re
     assert.ok(c.calls.every(p => p === '/auth/status'));
     assert.match(c.main.innerHTML, /Try again/);
   }
+});
+
+test('a proxy answering for a stopped server counts as a lost connection, and the server\'s own errors do not', async () => {
+  let reply = ok;
+  const c = client({ send: path => reply(path) });
+  await c.boot();
+  await c.api('/games/1');
+  await tick();
+  reply = () => ({ status: 502, text: '<h1>502 Bad Gateway</h1>' });
+  assert.deepEqual(await c.api('/games/1'), { ok: true }, 'the saved copy');
+  await assert.rejects(c.api('/games/2'), e => e.offline === true && !/HTTP|502/.test(e.message));
+  await assert.rejects(c.api('/games/1', { method: 'PATCH', body: { rating: 5 } }), e => e.offline === true && /reach your server/.test(e.message));
+  reply = () => ({ status: 504, text: '<h1>504 Gateway Time-out</h1>' });
+  await assert.rejects(c.api('/sync', { method: 'POST' }), /took too long to answer. The change may still go through/);
+  reply = () => ({ status: 502, body: { error: 'IGDB is unavailable' } });
+  await assert.rejects(c.api('/games/1'), e => !e.offline && e.status === 502 && e.message === 'IGDB is unavailable');
+});
+
+test('a sign-in page in front of the server that ran out never brings up the server\'s own password form', async () => {
+  let reply = ok;
+  const c = client({ send: path => reply(path) });
+  await c.boot();
+  reply = () => ({ status: 401, text: '<a href="https://sign-in.example/">401 Unauthorized</a>' });
+  await assert.rejects(c.api('/games/1'), e => e.proxySignIn === true && /Reload this page to sign in again/.test(e.message));
+  assert.equal(c.main.innerHTML, 'library', 'the page stays');
+  reply = () => ({ status: 401, body: { error: 'Unauthorized' } });
+  await assert.rejects(c.api('/games/1'), e => e.status === 401 && !e.proxySignIn);
+  assert.equal(c.main.innerHTML, 'login', 'the server\'s own sign-in still asks');
+});
+
+test('a page loaded again is put back where it was once it is drawn, and never behind a sign-in form', async () => {
+  const list = { from: 480 };
+  const left = () => ({ state: { y: 900, list }, replaceState() {} });
+  const c = client({ send: ok, history: left() });
+  await c.boot();
+  assert.deepEqual(c.puts, [[900, list]]);
+  const top = client({ send: ok });
+  await top.boot();
+  assert.deepEqual(top.puts, [], 'a first visit starts at the top');
+  const out = client({ send: p => p === '/auth/status' ? { body: { auth_enabled: true, authenticated: false } } : { status: 401 }, history: left() });
+  await out.boot();
+  assert.equal(out.main.innerHTML, 'login');
+  assert.deepEqual(out.puts, []);
 });
 
 test('a saved library still opens when the phone takes three seconds to open its store', async () => {

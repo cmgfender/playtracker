@@ -2,7 +2,7 @@
 // the library, first and last played, the first and last achievement, the first tracked session -
 // so history is dated from evidence instead of a guess. Also the period picker of the Improve
 // history answers, and Add a game (your library and IGDB as you type, the hours played before).
-import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender } from '../app.js';
+import { esc, gameIdentity, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, modal, plural, STATUSES, navigate, rerender, stillWanted } from '../app.js';
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { changeToast, effectHtml, playedOnList, uncertainSave, reviewSave } from './fix.js';
@@ -124,13 +124,14 @@ function unlockLine(u) {
 /** One line of evidence for a list row: "Released 2017 · achievements Jul 2017 – Sep 2017 (21) · last played Dec 2023 (Xbox)". */
 export function evidenceLine(it) {
   const m = Object.fromEntries((it.marks || []).map((x) => [x.key, x]));
+  const month = (t) => fmtDate(t, MONF).replace(/ /g, '\u00a0'); // "Mar 2026" stays on one line
   const rel = m.release || m.release_igdb;
   const parts = [
     rel && `released ${new Date(rel.at).getFullYear()}`,
-    m.added && `added ${fmtDate(m.added.at, MONF)}`,
-    m.first_played && `first played ${fmtDate(m.first_played.at, MONF)}`,
-    m.first_unlock && (m.last_unlock ? `achievements ${fmtDate(m.first_unlock.at, MONF)} – ${fmtDate(m.last_unlock.at, MONF)} (${it.unlocks?.before_tracking})` : `an achievement ${fmtDate(m.first_unlock.at, MONF)}`),
-    m.last_played && `last played ${fmtDate(m.last_played.at, MONF)}`,
+    m.added && `added ${month(m.added.at)}`,
+    m.first_played && `first played ${month(m.first_played.at)}`,
+    m.first_unlock && (m.last_unlock ? `achievements ${month(m.first_unlock.at)} – ${month(m.last_unlock.at)} (${it.unlocks?.before_tracking})` : `an achievement ${month(m.first_unlock.at)}`),
+    m.last_played && `last played ${month(m.last_played.at)}`,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ').replace(/^./, (c) => c.toUpperCase()) : '';
 }
@@ -177,6 +178,7 @@ export const conflictList = (list) => (list?.length ? `<ul class="hconf">${list.
  */
 export async function whenDialog(entryId, { entry = null, game = null, expectedCopy = entry?.copy_version, onDone = rerender } = {}) {
   const byHand = entry ? entry.account_id == null && entry.platform === 'manual' : false;
+  const wanted = stillWanted();
   let ctx;
   try {
     ctx = await api(`/entries/${entryId}/history/context`);
@@ -186,6 +188,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
     const rel = igdbDay(game?.meta?.release_date);
     ctx = { entry_id: entryId, platform: 'manual', minutes: 0, tracking_start: entry.first_seen_at, mode: 'auto', window: null, manual: null, marks: [...(rel ? [{ key: 'release_igdb', label: 'Released', at: rel, source: 'IGDB', use: 'start' }] : []), { key: 'tracking', label: `Added to ${BRAND.name}`, at: entry.first_seen_at }], unlocks: { times: [], by_month: [], before_tracking: 0 }, others: [], conflicts: [] };
   }
+  if (!wanted()) return;
   if (expectedCopy && ctx.copy_version && expectedCopy !== ctx.copy_version) {
     toast('This copy changed. Check the current hours and try again.', { bad:true });
     return rerender();
@@ -201,7 +204,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
     return `<div class="hm-row"><span class="hm-l"><i class="hm-k k-${m.key}"></i>${esc(m.label)}</span>
       <span class="hm-v"><b>${day(m.at)}</b>${m.detail ? ` · “${esc(m.detail)}”` : ''}${m.source ? ` <span class="muted">· ${esc(m.source)}</span>` : ''}</span><span class="hm-b">${btn}</span></div>`;
   };
-  const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} ${fmtDate(o.window[0], MONF)} – ${fmtDate(o.window[1], MONF)}` : ''}</div>`).join('');
+  const others = (ctx.others || []).map((o) => `<div class="tiny muted">${platDot(o.platform)} Also ${fmtMin(o.minutes)} on ${esc(o.account_name || plat(o.platform).label)}${o.window ? `, ${o.manual ? 'set to' : 'estimated'} <span class="whole">${fmtDate(o.window[0], MONF)} –</span> <span class="whole">${fmtDate(o.window[1], MONF)}</span>` : ''}</div>`).join('');
   const memory = entry?.kind === 'playthrough';
   const hrsShort = (x) => memory ? exactPlaytime(x) : fmtMin(x, { short: x >= 600 });
   // played in stretches ("100 hours in 2024, then 1 in 2026"): a row each, oldest first
@@ -212,6 +215,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
       <div class="field"><label for="h-sh${i}">Hours</label><input class="input" id="h-sh${i}" type="number" min="0" step="0.5" inputmode="decimal" data-h value="${mins != null ? Math.round((mins / 60) * 10) / 10 : ''}" placeholder="the rest"></div>
       <button type="button" class="btn ghost icon" data-str-del aria-label="Remove this stretch">${icon('x')}</button></div>`;
   const nowLine = nowDated({ ...ctx, confidence: ctx.confidence });
+  const clueCount = ctx.marks.filter((x) => x.key !== 'tracking' && x.key !== 'account').length;
   const m = modal({
     title: byHand ? 'When did you play it before adding it?' : `When did you play these ${hrsShort(ctx.minutes)}?`,
     wide: true,
@@ -227,7 +231,7 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         <div id="h-one" ${stretches0 ? 'hidden' : ''}>
         <div class="grid grid-2"><div class="field"><label for="h-s">Started playing</label><input class="input" id="h-s" type="date" name="s" value="${dateValue(cur[0])}"></div>
         <div class="field"><label for="h-e">Last played</label><input class="input" id="h-e" type="date" name="e" value="${dateValue(cur[1])}" max="${dateValue(ctx.tracking_start)}"></div></div>
-        ${span ? `<div class="row wrap" style="gap:8px"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
+        ${span ? `<div class="row wrap hx-fit"><button type="button" class="btn sm" id="h-fit">${icon('check')}Use the evidence: ${fmtDate(span[0], MONF)} – ${fmtDate(span[1], MONF)}</button><span class="tiny muted">${esc(span[2])}</span></div>` : ''}
         ${byHand ? '' : `<button type="button" class="link linkbtn fx-more" id="h-split">${icon('history', 'ic-inline')}Played it in more than one stretch?${icon('chevR', 'ic-inline')}</button>`}
         </div>
         ${byHand ? '' : `<fieldset class="hx-strs" id="h-strs" ${stretches0 ? '' : 'hidden'}><legend>Your stretches</legend>
@@ -238,12 +242,12 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
         <div id="h-conf" aria-live="polite">${conflictList(ctx.conflicts)}</div>
       </form>
       <section class="fx-preview" id="h-fx" aria-live="polite" aria-label="What changes" hidden><h3>What changes</h3><div class="fx-body"></div></section>
-      <details class="hx-clues"${byHand ? '' : ' open'}><summary>The clues${ctx.marks.length ? ` (${ctx.marks.filter((x) => x.key !== 'tracking' && x.key !== 'account').length})` : ''}</summary>
+      <details class="hx-clues"${byHand ? '' : ' open'}><summary>The clues${clueCount ? ` (${clueCount})` : ''}</summary>
         <div id="h-strip">${evidenceStrip(ctx, cur)}</div>
         ${ctx.marks.length ? `<div class="hm-list">${ctx.marks.map(markRow).join('')}</div>` : ''}
         ${ctx.unlocks.before_tracking ? `<p class="tiny muted" style="margin:6px 0 0">${esc(unlockLine(ctx.unlocks))}</p>` : ''}
         ${others}</details>
-      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</p>`,
+      <p class="fx-undo tiny muted">${icon('undo', 'ic-inline')}<span>You can undo this after, here or in <a class="link" href="/librarian/fixes" data-link>Recent fixes</a>.</span></p>`,
     // (a game added by hand has no evidence to date it from: automatic would leave it undated)
     foot: `${manual && !byHand ? `<button class="btn ghost" id="h-reset">Go back to ${BRAND.name}’s guess</button>` : ''}<span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="h-save">Use these dates</button>`,
     onMount(el, close) {
@@ -355,7 +359,9 @@ export async function whenDialog(entryId, { entry = null, game = null, expectedC
 // ---------------------------------------------------------------------
 /** `title`: filled in for you (an original you played, from its remake's page); `note`: a line above it. */
 export async function addGameModal({ title: preset = '', note = '' } = {}) {
+  const wanted = stillWanted();
   const ig = await api('/igdb/status').catch(() => null);
+  if (!wanted()) return;
   const igdbOn = !!(ig?.configured && ig?.enabled !== false);
   const thisYear = new Date().getFullYear();
   let picked = null; // the IGDB game chosen
@@ -542,7 +548,7 @@ export async function addGameModal({ title: preset = '', note = '' } = {}) {
         const remote = igdbOn && q.length >= 3 ? api(`/igdb/search?q=${encodeURIComponent(q)}`).catch(() => []) : Promise.resolve([]);
         const lib = await api(`/games?q=${encodeURIComponent(q)}&limit=4&hidden=all&sort=match&identify=true&close=true`).catch(() => null);
         if (my !== seq || !el.isConnected) return;
-        const mine = (lib?.items || []).map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(gameIdentity(g))}</div></div>${icon('arrowR', 'ic-inline')}</a>`);
+        const mine = (lib?.items || []).map((g) => `<a class="item" href="/game/${g.id}" data-mine="${g.id}">${cover(g, 'sm')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${esc(gameIdentity(g))}</div></div>${icon(window.vestigoApp ? 'chevR' : 'arrowR', 'ic-inline')}</a>`);
         const local = !lib ? '<p class="small muted">Couldn’t check your library. We’ll check again when you save.</p>'
           : mine.length ? `<div class="tiny muted ag-h">${lib.close ? 'Close names in your library' : 'In your library'}</div>${mine.join('')}` : '';
         sugg.innerHTML = local;

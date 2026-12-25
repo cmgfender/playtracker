@@ -7,6 +7,11 @@ export default {
     ['Burnout 3: Takedown', 'Takedowns', 'Published by EA: crash your rivals off the road, from Takedown to Dominator'],
     ['Burnout Paradise', 'Paradise City', 'The open world of Paradise, its re-releases, and Crash!'],
   ],
+  guide: {
+    about: "Criterion's racing games about driving dangerously: risks such as facing oncoming traffic are rewarded, and the crashes are half the point.",
+    start: 'Any of them. Burnout Paradise has an open city to explore.',
+  },
+  look: ['#8f2a12', '#f2a01e'],
   entries: [
     [2001, 'Burnout'],
     [2002, 'Burnout 2: Point of Impact'],

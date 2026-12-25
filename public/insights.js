@@ -1,8 +1,9 @@
-import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref } from './app.js';
+import { $, $$, esc, fmtMin, bigTime, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, outdated, untilTouched, knownYears } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
-import { checkFirstImport, prose } from './pages/shared.js';
+import { checkFirstImport, prose, money } from './pages/shared.js';
 import { BRAND } from './brand.js';
+import { shows, shownStories } from './show.js';
 
 /*
  * Insights: when, what and how you play, from the insights API. Sections load as they come near
@@ -46,17 +47,24 @@ export async function insights(view, stale) {
     range: q.get('range') || '365d',
     platform: q.get('platform') || '',
     estimates: q.get('estimates') || state.settings?.stats_estimates || 'include',
-    by: q.get('by') === 'device' ? 'device' : 'platform',
+    by: q.get('by') === 'device' && shows('devices') ? 'device' : 'platform',
     years: (q.get('years') || '').split(',').map(Number).filter((y) => y > 1970),
     yoy: q.get('yoy') === 'total' ? 'total' : 'month',
   };
-  const [lt, years, ig] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null)]);
+  const [lt, years, ig, , money0] = await Promise.all([api('/stats/lifetime'), api('/stats/years'), api('/igdb/status').catch(() => null), knownYears(), api('/stats/cost').catch(() => null)]);
   if (stale()) return;
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
-  const SECS = ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : SECTIONS;
-  if (!f.years.length) f.years = years.slice(0, 2).reverse();
+  const shown = ([id]) => !(id === 'ach' && !shows('achievements')) && !(id === 'genres' && !shows('genres')) && !(id === 'yoy' && !shows('comparisons'));
+  const SECS = (ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : [...SECTIONS]).filter(shown);
+  if (money0 && shows('cost') && (money0.games.length || money0.subscriptions.some((x) => x.monthly != null))) SECS.push(['cost', 'What an hour cost', 'From the prices you typed · whatever the range', 420]);
+  // the two years compared unless asked: this one joins with its first play
+  const pair = (years.length > 2 && !state.playedYears?.includes(years[0]) && state.playedYears?.length ? years.slice(1, 3) : years.slice(0, 2)).reverse();
+  if (!f.years.length) f.years = pair;
+  // Back: every section as tall as it was, so the place you left is there before they are drawn
+  const was = history.state?.y > 0 && Array.isArray(history.state.list?.tall) ? history.state.list : null;
+  const tall = SECS.map(([, , , ph], i) => (was?.wide === innerWidth && was.tall.length === SECS.length && Number(was.tall[i])) || ph);
   const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
-    <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Stats</a></div>`;
+    <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Activity</a></div>`;
   if (!lt.games) {
     const pending = await checkFirstImport();
     if (stale()) return;
@@ -74,13 +82,22 @@ export async function insights(view, stale) {
       <select class="input" id="in-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${f.platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div class="chips ins-toc" role="group" aria-label="Jump to a section">${SECS.map(([id, t]) => `<button class="chip" data-quick data-jump="${id}">${t}</button>`).join('')}</div>
-    ${SECS.map(([id, t, sub, ph]) => `<section class="ins-sec" id="ins-${id}" data-sec="${id}" aria-labelledby="ins-h-${id}">
+    ${SECS.map(([id, t, sub], i) => `<section class="ins-sec" id="ins-${id}" data-sec="${id}" aria-labelledby="ins-h-${id}">
       <div class="ins-sh"><h2 id="ins-h-${id}">${t}</h2>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>
-      <div class="ins-body"><div class="ins-ph" style="height:${ph}px" aria-hidden="true"></div></div></section>`).join('')}`;
+      <div class="ins-body"><div class="ins-ph" style="height:${tall[i]}px" aria-hidden="true"></div></div></section>`).join('')}`;
 
   // ---------------------------------------------------------------- loading
   const loaded = new Map(); // section -> the params it was drawn with
   const sel = (id) => view.querySelector(`[data-sec="${id}"] .ins-body`);
+  const secs = $$('[data-sec]', view);
+  state.longList = {
+    now: () => {
+      if (stale()) return undefined;
+      const at = secs.findIndex((x) => x.getBoundingClientRect().bottom > 160);
+      return { tall: secs.map((x) => sel(x.dataset.sec).offsetHeight), wide: innerWidth, ...(at < 0 ? {} : { at, top: Math.round(secs[at].getBoundingClientRect().top) }) };
+    },
+    row: (at) => (stale() ? null : secs[at]),
+  };
   const params = (extra = {}) => {
     const p = new URLSearchParams({ range: f.range, estimates: f.estimates, ...extra });
     if (f.platform) p.set('platform', f.platform);
@@ -88,33 +105,41 @@ export async function insights(view, stale) {
   };
   const key = (id) => JSON.stringify([id, f.range, f.platform, f.estimates, ...(id === 'what' ? [f.by] : []), ...(id === 'yoy' ? [f.years, f.yoy] : [])]);
   const seq = {};
+  /** Fill a section. One that begins above the screen grows upwards, so what you are reading stays put. */
+  function fill(body, html) {
+    const first = !!body.querySelector('.ins-ph'); // (drawn again, only when it is out of sight: a button in it stays under the finger)
+    const { top, bottom } = body.getBoundingClientRect();
+    body.innerHTML = html;
+    mountCharts(body);
+    if (top < 0 && bottom < (first ? innerHeight : 0)) window.scrollBy({ top: body.getBoundingClientRect().bottom - bottom, behavior: 'instant' });
+  }
   async function load(id) {
     const k = key(id);
     if (loaded.get(id) === k) return;
     loaded.set(id, k);
     const my = (seq[id] = (seq[id] || 0) + 1);
     const body = sel(id);
-    body.setAttribute('aria-busy', 'true');
+    outdated(true, body);
     try {
       const html = await RENDER[id]();
       if (my !== seq[id] || stale()) return;
-      body.innerHTML = html;
-      mountCharts(body);
+      fill(body, html);
       a11y(body); // toggles drawn after the page's first render get their roles and keys too
     } catch (e) {
       if (my !== seq[id] || stale()) return;
       loaded.delete(id);
-      body.innerHTML = none(`Could not load this section: ${esc(e.message)}`);
-    } finally { if (my === seq[id]) body.removeAttribute('aria-busy'); }
+      fill(body, none(`Could not load this section: ${esc(e.message)}`));
+    } finally { if (my === seq[id]) outdated(false, body); }
   }
-  const RENDER = { findings, when, what, style, genres, records, ach, yoy, library };
+  const RENDER = { findings, when, what, style, genres, records, ach, yoy, library, cost };
 
   // what stands out: told, not charted - the charts below are for looking further
   async function findings() {
     const r = await api(`/stats/findings?${params()}`);
-    if (!r.findings.length) return none('Nothing stands out yet in this range: findings need a few games and some weeks of play.');
-    return `<div class="ins-findings">${r.findings.map((x) => `<div class="card ins-finding" data-finding="${x.id}"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div>
-      ${note(`From ${esc(r.range.label.toLowerCase())}. The stories of your series, makers and eras are in <a class="link" href="/legends" data-link>Legends</a>; the round numbers you passed, in <a class="link" href="/milestones" data-link>Milestones</a>.`)}`;
+    const found = shownStories(r.findings);
+    if (!found.length) return none('Nothing stands out yet in this range: findings need a few games and some weeks of play.');
+    return `<div class="ins-findings">${found.map((x) => `<div class="card ins-finding" data-finding="${x.id}"><div class="eyebrow">${esc(x.title)}</div><p>${prose(x.parts)}</p></div>`).join('')}</div>
+      ${note(`From ${esc(r.range.label.toLowerCase())}. The stories of your series, makers and eras are in <a class="link" href="/legends" data-link>Legends</a>; the round numbers you passed, in <a class="link" href="/milestones" data-link>your Trophy case</a>.`)}`;
   }
 
   async function when() {
@@ -131,12 +156,12 @@ export async function insights(view, stale) {
         ${kpi('Median', fmtMin(sl.median_minutes), plural(sl.sessions, 'session'))}
         ${kpi('90% under', fmtMin(sl.p90_minutes), `mean ${fmtMin(sl.mean_minutes)}`)}
         ${kpi('Longest', L ? fmtMin(L.minutes) : '—', L ? `<a class="link" href="/game/${L.game_id}" data-link>${esc(L.title)}</a>` : '')}
-        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions} of ${sl.sessions} sessions timed exactly` : 'all exact')}
+        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions.toLocaleString()} of ${sl.sessions.toLocaleString()} sessions timed exactly` : 'all exact')}
       </div>${histogram({ buckets: sl.buckets, median: sl.median_minutes, p90: sl.p90_minutes }, { keys: 'Sessions by length; arrow keys read each bar' })}`
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">
       <div class="card"><div class="card-h"><h3>Weekday and hour</h3><span class="tiny muted">${esc(pc.range.label)}</span></div>${punch}</div>
-      <div class="card"><div class="card-h"><h3>Session length</h3><span class="tiny muted">${esc(sl.range.label)}</span></div>${lengths}</div></div>`;
+      <div class="card strip-box"><div class="card-h"><h3>Session length</h3><span class="tiny muted">${esc(sl.range.label)}</span></div>${lengths}</div></div>`;
   }
 
   async function what() {
@@ -154,7 +179,7 @@ export async function insights(view, stale) {
     const plabels = ps.keys.map((k) => ({ label: seriesLabel(k, ps.range.group), name: seriesName(k, ps.range.group) }));
     const any = series.some((s) => s.minutes > 0);
     const platCard = `<div class="card"><div class="card-h"><h3>${f.by === 'device' ? 'Devices' : 'Platforms'} over time</h3>
-        <div class="seg" id="in-by" aria-label="Group by"><button data-by="platform" class="${f.by === 'platform' ? 'on' : ''}">Platform</button><button data-by="device" class="${f.by === 'device' ? 'on' : ''}">Device</button></div></div>
+        <div class="seg" id="in-by" aria-label="Group by"><button data-by="platform" class="${f.by === 'platform' ? 'on' : ''}">Platform</button><button data-info="devices" data-by="device" class="${f.by === 'device' ? 'on' : ''}">Device</button></div></div>
       ${any ? `${areaChart({ labels: plabels, series }, { title: `Playtime by ${f.by} per ${ps.range.group}`, keys: `Playtime by ${f.by} per ${ps.range.group}; arrow keys read each period` })}
         <div class="legend">${series.filter((s) => s.minutes).map((s) => `<span><i class="dot" style="background:${s.color}"></i>${esc(s.name)} · ${fmtMin(s.minutes, { short: true })}${s.est ? ` (${fmtMin(s.est, { short: true })} est.)` : ''}</span>`).join('')}${series.some((s) => s.est) ? '<span><i class="dot hatch-dot"></i>Before tracking, hatched</span>' : ''}</div>
         ${f.by === 'device' && series.length === 1 && series[0].name === 'Unknown device' ? note('No platform here reports devices for these sessions (Steam Deck and PlayStation consoles do, through live presence).') : ''}`
@@ -189,7 +214,7 @@ export async function insights(view, stale) {
     const starts = st.count ? `<p class="ins-lead">Since tracking began you started <b>${plural(st.count, 'game')}</b>${st.outcomes.finished ? `, finished ${st.outcomes.finished}` : ''}${st.outcomes.tried ? `, only tried ${st.outcomes.tried}` : ''}. A typical start gets ${fmtMin(st.median_minutes)} over ${plural(Math.round(st.median_days), 'day')}.</p>
       ${OUT.filter(([k]) => st.outcomes[k]).map(([k, l, color]) => meterRow(esc(l), st.outcomes[k], maxO, plural(st.outcomes[k], 'game'), color)).join('')}
       <div class="list" style="margin-top:8px">${st.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">since ${fmtDate(day(x.first_day))} · ${plural(x.days, 'day')} played${x.early_share >= 0.5 && x.days > 1 ? ` · ${pct(x.early_share)} in the first week` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}<div><span class="badge ${outLabel[x.outcome][1]}">${outLabel[x.outcome][0]}</span></div></div></a>`).join('')}</div>
-      ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count} starts.`) : ''}`
+      ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count.toLocaleString()} starts.`) : ''}`
       : none('No new games started in this range (a start is the first play of a game, tracked as it happened).');
     const sp = s.staying_power;
     const staying = sp ? `<div class="kpis k2 strip">${kpi('First week', `${Math.round(sp.median_early_share * 100)}<small>%</small>`, `of a game’s hours, at the median`)}${kpi('Played over', plural(Math.round(sp.median_span_days), 'day'), 'first to last session, at the median')}</div>
@@ -197,7 +222,7 @@ export async function insights(view, stale) {
       : none(['7d', '30d', '90d'].includes(f.range) ? `Needs games started at least ${s.rules.settled} days ago: try a longer range.`
         : `Needs games started at least ${s.rules.settled} days ago: none started in this range is that old yet (games are started by tracked play).`);
     const cb = s.comebacks;
-    const comebacks = cb.count ? `<div class="list">${cb.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">back on ${fmtDate(day(x.returned_on))} after ${x.gap_days >= 61 ? plural(Math.round(x.gap_days / 30.4), 'month') : plural(x.gap_days, 'day')}</div></div><div class="amt">${fmtMin(x.minutes_since, { short: x.minutes_since >= 600 })}<div class="tiny muted">since</div></div></a>`).join('')}</div>${cb.count > cb.items.length ? note(`The latest ${cb.items.length} of ${cb.count}.`) : ''}`
+    const comebacks = cb.count ? `<div class="list">${cb.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">back on ${fmtDate(day(x.returned_on))} after ${x.gap_days >= 61 ? plural(Math.round(x.gap_days / 30.4), 'month') : plural(x.gap_days, 'day')}</div></div><div class="amt">${fmtMin(x.minutes_since, { short: x.minutes_since >= 600 })}<div class="tiny muted">since</div></div></a>`).join('')}</div>${cb.count > cb.items.length ? note(`The latest ${cb.items.length} of ${cb.count.toLocaleString()}.`) : ''}`
       : none(`No comebacks in this range: a return to a game after ${s.rules.gap}+ days without it.`);
     return cols([
       `<div class="card"><div class="card-h"><h3>Focus</h3><span class="tiny muted">${esc(s.range.label)} · games per week</span></div>${focus}</div>`,
@@ -240,7 +265,7 @@ export async function insights(view, stale) {
       ${note(`From ${plural(pace.games, 'finished game')} with IGDB’s times to beat (all time).`)}` : none('Mark games Completed or Beaten and, where IGDB knows a time to beat, your pace shows here.');
     return `${progress}${cols([
       `<div class="card"><div class="card-h"><h3>Genres</h3><span class="tiny muted">${esc(g.range.label)}</span></div>${rows}${coverage}</div>`,
-      `<div class="card"><div class="card-h"><h3>Your pace</h3><span class="tiny muted">against the typical time to beat</span></div>${paceCard}</div>`,
+      shows('lengths') && `<div class="card"><div class="card-h"><h3>Your pace</h3><span class="tiny muted">against the typical time to beat</span></div>${paceCard}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Genres over time</h3><span class="tiny muted">top 5 · by ${grp}</span></div>${chart || none('A longer range shows how your genres change.')}</div>`,
       `<div class="card" id="ins-engines"><div class="card-h"><h3>Engines</h3><span class="tiny muted">${esc(fr.range.label)}</span></div>${engines}</div>`,
@@ -260,19 +285,20 @@ export async function insights(view, stale) {
       r.biggest_day && ['Biggest day', fmtMin(r.biggest_day.minutes), longDay(r.biggest_day.day), `/sessions?from=${r.biggest_day.day}&to=${r.biggest_day.day}`],
       r.best_week && ['Best week', fmtMin(r.best_week.minutes), `${fmtDate(day(r.best_week.from))} – ${longDay(r.best_week.to)}`, `/sessions?from=${r.best_week.from}&to=${r.best_week.to}`],
       r.best_month && ['Best month', fmtMin(r.best_month.minutes), monthName(r.best_month.key, { month: 'long', year: 'numeric' }), `/sessions?from=${r.best_month.key}-01&to=${monthEnd(r.best_month.key)}`],
-      r.longest_streak && ['Longest streak', plural(r.longest_streak.days, 'day'), `${fmtDate(day(r.longest_streak.from))} – ${longDay(r.longest_streak.to)}`],
-      ['Current streak', plural(r.current_streak || 0, 'day'), r.current_streak ? 'ending today or yesterday' : 'play today to start one'],
+      r.longest_streak && shows('streaks') && ['Longest streak', plural(r.longest_streak.days, 'day'), `${fmtDate(day(r.longest_streak.from))} – ${longDay(r.longest_streak.to)}`],
+      shows('streaks') && ['Current streak', plural(r.current_streak || 0, 'day'), r.current_streak ? 'ending today or yesterday' : 'play today to start one'],
       r.most_played && ['Most played', fmtMin(r.most_played.minutes, { short: r.most_played.minutes >= 600 }), `${game(r.most_played)} · ${pct(r.most_played.share)} of play${r.most_played.estimated_minutes ? ` · ${fmtMin(r.most_played.estimated_minutes, { short: true })} est.` : ''}`],
       r.first_session && [firstEver ? 'First tracked session' : 'First session in range', longDay(r.first_session.day), `${game(r.first_session)} · ${fmtMin(r.first_session.minutes)}`],
     ].filter(Boolean);
     if (!r.sessions && !r.most_played) return none('No records yet in this range: they start with the first tracked session.');
-    const lines = (r.highlights || []).map((h) => highlight(h, r)).filter(Boolean);
-    const pats = (r.patterns || []).map(pattern).filter(Boolean);
+    const above = new Set(['longest_session', 'biggest_day', 'best_week', 'longest_streak', 'most_played', 'first_session']); // each has its own card above
+    const lines = (r.highlights || []).filter((h) => !above.has(h.id) && (h.id !== 'longest_streak' || shows('streaks'))).map((h) => highlight(h, r)).filter(Boolean);
+    const pats = (r.patterns || []).filter((h) => h.id !== 'trend' || shows('comparisons')).map(pattern).filter(Boolean);
     const by = r.most_played_by?.items || [];
-    return `<div class="recs">${cards.map(([l, v, s, href]) => `<div class="rec"><div class="eyebrow">${l}</div>${href ? `<a class="rv" href="${href}" data-link title="See the sessions">${v}</a>` : `<div class="rv">${v}</div>`}<div class="small muted">${s}</div></div>`).join('')}</div>
+    return `<div class="recs">${cards.map(([l, v, s, href]) => `<div class="rec"><div class="eyebrow">${l}</div>${href ? `<a class="rv" href="${href}" data-link title="See the sessions">${bigTime(v)}</a>` : `<div class="rv">${bigTime(v)}</div>`}<div class="small muted">${s}</div></div>`).join('')}</div>
       <div class="grid grid-2 ins-grid" style="margin-top:16px">
-        <div class="card"><div class="card-h"><h3>Highlights</h3><span class="tiny muted">${esc(r.range.label)}</span></div>${lines.length ? `<ul class="hl">${lines.map((x) => `<li>${x}</li>`).join('')}</ul>` : none('Nothing stands out yet.')}
-          ${pats.length ? `<div class="eyebrow" style="margin:16px 0 8px">Patterns</div><ul class="hl" data-patterns>${pats.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}</div>
+        <div class="card"><div class="card-h"><h3>Highlights</h3><span class="tiny muted">${esc(r.range.label)}</span></div>${lines.length ? `<ul class="hl">${lines.map((x) => `<li>${x}</li>`).join('')}</ul>` : pats.length ? '' : none('Nothing stands out yet.')}
+          ${pats.length ? `<div class="eyebrow" style="margin:${lines.length ? 16 : 0}px 0 8px">Patterns</div><ul class="hl" data-patterns>${pats.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}</div>
         <div class="card"><div class="card-h"><h3>Most played by ${r.most_played_by?.group || 'year'}</h3></div>${by.length ? `<div class="list">${by.slice().reverse().slice(0, 6).map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${esc(r.most_played_by.group === 'month' ? monthName(x.key) : x.key)} · ${pct(x.share)} of play</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}${x.estimated_minutes ? `<div class="tiny muted">${fmtMin(x.estimated_minutes, { short: true })} est.</div>` : ''}</div></a>`).join('')}</div>` : none('No play in this range.')}</div>
       </div>`;
   }
@@ -294,14 +320,14 @@ export async function insights(view, stale) {
       ${t.points_total ? kpi('Gamerscore', t.points.toLocaleString(), `of ${t.points_total.toLocaleString()} · +${(a.points || 0).toLocaleString()} in range`) : grades ? kpi('Trophies', `<span class="grades">${grades}</span>`, 'platinum · gold · silver · bronze') : kpi('Games with achievements', String(t.entries), '')}
     </div>`;
     const per = a.series.some((x) => x.unlocked) ? barChart(a.series.map((x) => ({ label: seriesLabel(x.key, g), name: seriesName(x.key, g), value: x.unlocked, tip: `${seriesName(x.key, g)}: ${plural(x.unlocked, 'unlock')}${x.points ? ` · ${x.points}G` : ''}` })), { unit: 'count', size: 'card', title: `Unlocks per ${g}`, summary: (d) => summarizeCount(`Unlocks per ${g}`, d) }) : none('No unlocks in this range.');
-    const rarest = a.rarest.length ? `<div class="list">${a.rarest.map((x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Hidden achievement')}</div><div class="sub">${platDot(x.platform)}${esc(x.title)}${x.unlocked_at ? ` · ${fmtDate(x.unlocked_at)}` : ''}</div></div>${rarityText(x)}</a>`).join('')}</div>` : none('No unlocks with a rarity in this range.');
+    const rarest = !shows('rarity') ? '' : a.rarest.length ? `<div class="list">${a.rarest.map((x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Hidden achievement')}</div><div class="sub">${platDot(x.platform)}${esc(x.title)}${x.unlocked_at ? ` · ${fmtDate(x.unlocked_at)}` : ''}</div></div>${rarityText(x)}</a>`).join('')}</div>` : none('No unlocks with a rarity in this range.');
     const done = a.completed.length ? `<div class="list">${a.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { year: 'numeric', month: 'short', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div>` : none('No games completed in this range.');
     const c = a.completion;
     const dist = c.entries ? `${barChart(c.buckets.map((b) => ({ label: b.label.replace('-', '–'), name: b.label, value: b.count, tip: `${b.label.replace('-', '–')} complete: ${plural(b.count, 'game')}`, color: b.label === '100%' ? 'var(--good)' : undefined })), { unit: 'count', size: 'card', title: 'Played games by completion', summary: (d) => summarizeCount('Played games by completion', d, 'game') })}
       ${note(`${c.games != null && c.games !== c.entries ? `${plural(c.entries, 'achievement list')} of ${plural(c.games, 'played game')} (a game on two platforms has two)` : `${plural(c.entries, 'played game')} with achievements`}, ${Math.round(c.average_percent)}% complete on average.`)}` : none('No played games with achievements.');
     return `${kpis}<div style="margin-top:16px">${cols([
       `<div class="card"><div class="card-h"><h3>Unlocks per ${g}</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${per}</div>`,
-      `<div class="card"><div class="card-h"><h3>Rarest unlocks</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${rarest}</div>`,
+      rarest && `<div class="card"><div class="card-h"><h3>Rarest unlocks</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${rarest}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Completion</h3><span class="tiny muted">all time</span></div>${dist}</div>`,
       `<div class="card"><div class="card-h"><h3>Recently completed</h3><span class="tiny muted">${esc(a.range.label)}</span></div>${done}</div>`,
@@ -336,7 +362,8 @@ export async function insights(view, stale) {
       const a = sofar ? cur.to_date.minutes : cur.total_minutes; const b = sofar ? prev.to_date.minutes : prev.total_minutes;
       const d = b ? Math.round(((a - b) / b) * 100) : null;
       const by = sofar ? ` by ${through}` : '';
-      lead = `<p class="ins-lead"><b>${fmtMin(a, { short: a >= 600 })}</b> in ${cur.year}${sofar ? ' so far' : ''} — ${d == null ? (sofar ? `nothing by ${through} ${prev.year}` : `nothing in ${prev.year}`) : d === 0 ? `the same as ${prev.year}${by}` : `${Math.abs(d)}% ${d > 0 ? 'more' : 'less'} than ${prev.year}${by} (${fmtMin(b, { short: b >= 600 })})`}.</p>`;
+      lead = sofar && !a ? `<p class="ins-lead">Nothing in ${cur.year} yet. ${prev.year} came to <b>${fmtMin(prev.total_minutes, { short: prev.total_minutes >= 600 })}</b>.</p>`
+        : `<p class="ins-lead"><b>${fmtMin(a, { short: a >= 600 })}</b> in ${cur.year}${sofar ? ' so far' : ''} — ${d == null ? (sofar ? `nothing by ${through} ${prev.year}` : `nothing in ${prev.year}`) : d === 0 ? `the same as ${prev.year}${by}` : `${Math.abs(d)}% ${d > 0 ? 'more' : 'less'} than ${prev.year}${by} (${fmtMin(b, { short: b >= 600 })})`}.</p>`;
     }
     const chart = any ? `${lineChart({ labels, series }, { mode: f.yoy === 'total' ? 'lines' : 'bars', size: 'page', title: f.yoy === 'total' ? 'Running total by month' : 'Playtime per month', keys: 'Years side by side; arrow keys read each month', summary: () => `${f.yoy === 'total' ? 'Running total by month' : 'Playtime per month'}: ${list.map((yr) => `${yr.year} ${fmtMin(yr.total_minutes)}`).join(', ')}` })}
       <div class="legend">${list.map((yr, i) => `<span><i class="dot" style="background:${color(i)}"></i>${yr.year} · ${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? ` (${fmtMin(yr.estimated_minutes, { short: true })} est.)` : ''}</span>`).join('')}${f.yoy === 'month' && list.some((yr) => yr.estimated_minutes) ? '<span><i class="dot hatch-dot"></i>Before tracking, hatched</span>' : ''}</div>` : none('No play recorded in these years.');
@@ -345,10 +372,22 @@ export async function insights(view, stale) {
         <div class="seg" id="in-yoy" aria-label="Show"><button data-yoy="month" class="${f.yoy === 'month' ? 'on' : ''}">Per month</button><button data-yoy="total" class="${f.yoy === 'total' ? 'on' : ''}">Running total</button></div></div>
       ${lead}${chart}
       <div class="scroll-x" style="margin-top:12px"><table class="tbl"><thead><tr><th>Year</th><th>Played</th><th>So far${through ? ` (to ${esc(through)})` : ''}</th><th>Sessions</th><th>Games</th><th>New</th><th>Top game</th></tr></thead><tbody>
-        ${list.slice().reverse().map((yr) => `<tr><td><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played}</td><td>${yr.new_games}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
+        ${list.slice().reverse().map((yr) => `<tr><td><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played.toLocaleString()}</td><td>${yr.new_games.toLocaleString()}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
 
+  async function cost() {
+    const c = await api('/stats/cost');
+    const m = (n) => money(n, c.currency);
+    const hours = (min) => fmtMin(min, { short: true });
+    const games = c.games.slice(0, 12).map((g) => `<a class="item" href="/game/${g.id}" data-link>${cover(g)}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">${g.paid ? m(g.paid) : 'Free'} · ${g.minutes >= 1 ? hours(g.minutes) : 'not played yet'}</div></div>${g.per_hour == null || !g.paid ? '' : `<div class="amt" data-cost-hour>${m(g.per_hour)}<span class="unit"> an hour</span></div>`}</a>`).join('');
+    const subs = c.subscriptions.filter((x) => x.monthly != null).map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${m(x.monthly)} a month · ${plural(x.months, 'month')} played</div></div>${x.per_hour == null ? '' : `<div class="amt" data-cost-hour>${m(x.per_hour)}<span class="unit"> an hour</span></div>`}</div>`).join('');
+    const b = c.bought;
+    return `<div class="grid cols-2">
+      ${games ? `<div class="card"><div class="card-h"><h2>Games you paid for</h2>${b.per_hour == null ? '' : `<span class="tiny muted">${m(b.per_hour)} an hour over all ${b.games}</span>`}</div><div class="list" id="ins-cost-games">${games}</div>${c.games.length > 12 ? `<p class="tiny muted" style="margin:12px 0 0">The ${c.games.length - 12} with the cheapest hours are not shown.</p>` : ''}</div>` : ''}
+      ${subs ? `<div class="card"><div class="card-h"><h2>Subscriptions</h2></div><div class="list" id="ins-cost-subs">${subs}</div><p class="tiny muted" style="margin:12px 0 0">A month counts when you played a game you have through it.</p></div>` : ''}
+    </div>`;
+  }
   async function library() {
     const [l, reality] = await Promise.all([api('/stats/library'), api('/stats/backlog').catch(() => null)]);
     const st = l.by_status.filter((s) => s.games);
@@ -391,7 +430,7 @@ export async function insights(view, stale) {
         `<div class="card"><div class="card-h"><h3>First played</h3></div>${first}</div>`,
       ])}</div>
       <div class="card" style="margin-top:16px"><div class="card-h"><h3>Dusty games</h3><span class="tiny muted">played, untouched for a year, not finished</span></div>${dusty}</div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h3>Completion vs hours</h3><span class="tiny muted">games with achievements</span></div>${scatter}</div>`;
+      <div class="card" data-info="achievements" style="margin-top:16px"><div class="card-h"><h3>Completion vs hours</h3><span class="tiny muted">games with achievements</span></div>${scatter}</div>`;
   }
 
   // ---------------------------------------------------------------- controls
@@ -402,8 +441,8 @@ export async function insights(view, stale) {
     if (f.estimates !== (state.settings?.stats_estimates || 'include')) p.set('estimates', f.estimates);
     if (f.by !== 'platform') p.set('by', f.by);
     if (f.yoy !== 'month') p.set('yoy', f.yoy);
-    if (f.years.join(',') !== years.slice(0, 2).reverse().join(',')) p.set('years', f.years.join(','));
-    history.replaceState({}, '', `/insights${p.toString() ? `?${p}` : ''}`);
+    if (f.years.join(',') !== pair.join(',')) p.set('years', f.years.join(','));
+    history.replaceState(history.state, '', `/insights${p.toString() ? `?${p}` : ''}`);
     // sections on or near the screen redraw now; the others when they come into view again
     for (const s of $$('[data-sec]', view)) { if (near(s)) load(s.dataset.sec); else loaded.delete(s.dataset.sec); }
   };
@@ -425,16 +464,38 @@ export async function insights(view, stale) {
       return;
     }
     const j = e.target.closest('[data-jump]');
-    if (j) {
-      const sec = $(`#ins-${j.dataset.jump}`);
-      load(j.dataset.jump);
-      sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: no-preference)').matches ? 'smooth' : 'auto', block: 'start' });
-      sec.querySelector('h2').tabIndex = -1;
-      sec.querySelector('h2').focus({ preventScroll: true });
-    }
+    if (j) jump(j.dataset.jump);
   });
-  const io = new IntersectionObserver((es) => { for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
-  $$('[data-sec]', view).forEach((s) => io.observe(s));
+  let jumping = 0; // the button being followed: sections passed on the way wait, or they'd grow and push the one asked for away
+  let jumps = 0;
+  /** Resolves when the page stands still. */
+  const still = async () => { for (let y = NaN; y !== scrollY && !stale();) { y = scrollY; await new Promise((ok) => { setTimeout(ok, 120); }); } };
+  async function jump(id) {
+    const sec = $(`#ins-${id}`);
+    const my = jumping = ++jumps;
+    const touched = untilTouched(); // the page is scrolled by hand meanwhile
+    const drawn = load(id);
+    sec.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: no-preference)').matches ? 'smooth' : 'auto', block: 'start' });
+    sec.querySelector('h2').tabIndex = -1;
+    sec.querySelector('h2').focus({ preventScroll: true });
+    await still();
+    if (jumping === my) jumping = 0;
+    if (!jumping) for (const s of secs) if (near(s)) load(s.dataset.sec);
+    await drawn; // (the last sections: the page is long enough only now)
+    if (!touched.signal.aborted && my === jumps && !stale()) sec.scrollIntoView({ behavior: 'instant', block: 'start' });
+    touched.abort();
+  }
+  const io = new IntersectionObserver((es) => { if (!jumping) for (const x of es) if (x.isIntersecting) load(x.target.dataset.sec); }, { rootMargin: '300px 0px' });
+  const watch = () => secs.forEach((s) => io.observe(s));
+  if (secs[was?.at]) {
+    // Back: the sections that were on the screen are part of the first render, the others when you come to them
+    const sight = [];
+    for (let i = was.at, y = was.top; secs[i] && y < innerHeight; y += tall[i++] + 40) sight.push(load(secs[i].dataset.sec));
+    await Promise.all(sight);
+    if (!stale()) watch();
+    return;
+  }
+  watch();
   // the first section is part of the page's first render (no empty card flashing in)
   await load('when');
   // a link to a section (/insights#ins-genres): load it and go there
@@ -541,7 +602,7 @@ registerChart('erastrip', ({ eras, from, to, through }, opts, box) => {
   if (mw * 3 >= 40) for (let i = 1; i < n; i++) if ([3, 6, 9].includes((start + i) % 12)) items.push({ i, text: month((start + i) % 12) });
   const placed = [];
   for (const it of items) {
-    const tw = textWidth(it.text);
+    const tw = textWidth(it.text) * (it.yr ? 1.1 : 1); // (the years are bold)
     const x = Math.max(0, Math.min(W - tw, it.i * mw + (it.i ? 4 : 1)));
     if (placed.some((p) => x < p.r + 8 && x + tw > p.l - 8)) continue;
     placed.push({ l: x, r: x + tw, ...it, x });
@@ -604,7 +665,7 @@ export function eraStrip(tl, { through } = {}) {
   return `${chart('erastrip', { eras, from: range.from, to: range.to, through: through && through > range.to ? through : null }, { keys: 'Reigns on a timeline; arrow keys read each one' })}
     ${legend.length ? `<div class="legend era-legend">${legend.join('')}</div>` : ''}
     <div class="era-years">${earlier.length ? `<details class="era-earlier"><summary class="small">${earlier[0][0]}–${earlier.at(-1)[0]}: ${plural(earlier.reduce((n, [, list]) => n + list.length, 0), 'earlier reign')}</summary>${earlier.map(yearSection).join('')}</details>` : ''}${recent.map(yearSection).join('')}</div>
-    ${note(`${plural(games.length, 'reign')} of ${plural(new Set(games.map((e) => e.game_id)).size, 'game')}${returns ? `, ${plural(returns, 'return')}` : ''}. A reign is a run of months one game led; a narrow one-month detour does not split it.`)}`;
+    ${note(!games.length ? 'No game led a month. A reign is a run of months one game led.' : `${plural(games.length, 'reign')} of ${plural(new Set(games.map((e) => e.game_id)).size, 'game')}${returns ? `, ${plural(returns, 'return')}` : ''}. A reign is a run of months one game led; a narrow one-month detour does not split it.`)}`;
 }
 
 /** A pattern of GET /stats/records as a line, the number first (its own text otherwise). Also used by the game page. */

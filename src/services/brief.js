@@ -4,7 +4,8 @@
 // (the eight weeks before, or as many as have been tracked), so a Monday never opens on "0m".
 //
 // Tracked play only: estimated history has no days of its own. The text comes in parts, like a
-// finding: strings, { b } for a figure set in bold and { g, t } for a game, linked.
+// finding: strings, { b } for a figure set in bold and { g, t } for a game, linked. Hidden games count
+// in the hours and are never named: widgets show these words too.
 
 import { memo, filter, dayKey, parseDay, startOfDay, firstPlayDay } from './stats.js';
 import { fmtMinutes } from '../util.js';
@@ -52,7 +53,7 @@ export function brief(db, { now = Date.now() } = {}) {
     const days = Array.from({ length: 7 }, (_, i) => { const day = dayKey(parseDay(start7) + i * DAY); return { day, minutes: Math.round(byDay.get(day) || 0) }; });
     const minutes = days.reduce((t, d) => t + d.minutes, 0);
     const nGames = db.prepare(`SELECT COUNT(DISTINCT p.game_id) n ${f7.sql}`).get(...f7.args).n;
-    const games = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m ${f7.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC LIMIT 5`)
+    const games = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m ${f7.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 GROUP BY p.game_id ORDER BY m DESC LIMIT 5`)
       .all(...f7.args).map((r) => ({ game_id: r.game_id, title: r.title, minutes: Math.round(r.m) }));
 
     // the usual week: whole weeks between the first tracked day and the last 7 days, up to eight
@@ -67,11 +68,13 @@ export function brief(db, { now = Date.now() } = {}) {
     const compare = minutes ? compareWord(minutes, usualWeek) : null;
 
     const ft = filter('p', { fromDay: today, toDay: today, estimates: 'exclude' });
-    const t = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m ${ft.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC`).all(...ft.args);
-    const todayOut = { minutes: Math.round(t.reduce((s, r) => s + r.m, 0)), ...(t[0] ? { game_id: t[0].game_id, title: t[0].title } : {}) };
+    const t = db.prepare(`SELECT p.game_id, g.title, g.hidden, SUM(p.minutes) m ${ft.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC`).all(...ft.args);
+    const now1 = t.find((r) => !r.hidden);
+    const todayOut = { minutes: Math.round(t.reduce((s, r) => s + r.m, 0)), ...(now1 ? { game_id: now1.game_id, title: now1.title } : {}) };
 
     const fl = filter('p', { estimates: 'exclude' });
-    const lp = db.prepare(`SELECT p.game_id, g.title, p.day ${fl.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} ORDER BY p.day DESC LIMIT 1`).get(...fl.args);
+    const lp = db.prepare(`SELECT p.game_id, g.title, p.day ${fl.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 ORDER BY p.day DESC LIMIT 1`).get(...fl.args);
+    if (lp) Object.assign(lp, lastOf(db, lp.day) || {});
     const lastPlayed = lp ? { game_id: lp.game_id, title: lp.title, day: lp.day } : null;
 
     const parts = sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, today, todayMinutes: todayOut.minutes });
@@ -80,10 +83,25 @@ export function brief(db, { now = Date.now() } = {}) {
       day: today, minutes, days,
       usual_week_minutes: usualWeek, usual_day_minutes: usualWeek == null ? null : Math.round(usualWeek / 7), compare,
       games_played: nGames, games, today: todayOut, last_played: lastPlayed,
-      parts, text: parts.map((p) => (typeof p === 'string' ? p : p.b ?? p.t)).join(''),
+      parts, text: textOf(parts),
+      // the same words with no "about your usual", for who turned comparisons off
+      plain_parts: compare ? sentence({ minutes, usualWeek, compare: null, games, nGames, lastPlayed, today }) : parts,
       last_year: lastYear,
     };
   });
+}
+
+/** Of the games played that day, the one played last: the game Sessions, /widget and the widgets put first. */
+const lastOf = (db, day) => db.prepare(`SELECT g.id game_id, g.title FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
+  WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 AND s.sort_time >= ? AND s.sort_time < ? ORDER BY s.sort_time DESC, s.id DESC LIMIT 1`)
+  .get(startOfDay(parseDay(day)), startOfDay(parseDay(day) + DAY));
+
+/** "45 days ago", "14 months ago", "about 5 years ago" */
+function agoText(days) {
+  if (days < 60) return `${days} days ago`;
+  // (60 days are 1.97 months, 730 days 1.998 years: as the pages count, that is one)
+  const [n, unit, about] = days < 730 ? [Math.floor(days / 30.44), 'month', ''] : [Math.floor(days / 365.25), 'year', 'about '];
+  return `${about}${n} ${unit}${n === 1 ? '' : 's'} ago`;
 }
 
 /**
@@ -99,7 +117,7 @@ function weekLastYear(db, from, to) {
   const minus = (k, n) => { const [y, m, d] = k.split('-').map(Number); return dayKey(new Date(y, m - 1, d - n, 12).getTime()); };
   const back = (k) => (k === from ? minus(back1(to), span) : back1(k));
   const f = filter('p', { fromDay: back(from), toDay: back(to) });
-  const top = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC, p.game_id LIMIT 1`).get(...f.args);
+  const top = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m, SUM(p.minutes * p.estimated) e ${f.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 GROUP BY p.game_id ORDER BY m DESC, p.game_id LIMIT 1`).get(...f.args);
   if (!top || top.m < 60) return null;
   const all = db.prepare(`SELECT SUM(p.minutes) m ${f.sql}`).get(...f.args).m || 0;
   const estimated = top.e * 2 >= top.m;
@@ -108,19 +126,23 @@ function weekLastYear(db, from, to) {
   return { from: back(from), to: back(to), minutes: Math.round(all), game_id: top.game_id, title: top.title, game_minutes: Math.round(top.m), estimated, parts };
 }
 
+/** Parts as plain text. */
+export const textOf = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.b ?? p.t)).join('');
+
 /** The brief's words, in parts. */
 function sentence({ minutes, usualWeek, compare, games, nGames, lastPlayed, today }) {
   if (!minutes) {
-    if (!lastPlayed) return ['Nothing played yet.'];
+    if (!lastPlayed) return ['Nothing played in the last 7 days.']; // (only hidden games were, before)
     const ago = Math.round((parseDay(today) - parseDay(lastPlayed.day)) / DAY);
-    return ['Nothing played in the last 7 days. The last time was ', { g: lastPlayed.game_id, t: lastPlayed.title }, `, ${ago} days ago.`];
+    return ['Nothing played in the last 7 days. The last time was ', { g: lastPlayed.game_id, t: lastPlayed.title }, `, ${agoText(ago)}.`];
   }
   const out = [{ b: hoursText(minutes) }, ' in the last 7 days'];
   out.push(compare ? `, ${COMPARE_TEXT[compare](usualWeek)}. ` : '. ');
   const [a, b] = games;
+  if (!a) return [out[0], compare ? `${out[1]}, ${COMPARE_TEXT[compare](usualWeek)}.` : `${out[1]}.`]; // (hidden games only)
   if (nGames === 1) out.push('All of it ', { g: a.game_id, t: a.title }, '.');
   else if (a.minutes / minutes >= 0.5) out.push({ g: a.game_id, t: a.title }, ' took most of it.');
-  else if ((a.minutes + b.minutes) / minutes >= 0.6) out.push('Mostly ', { g: a.game_id, t: a.title }, ' and ', { g: b.game_id, t: b.title }, '.');
+  else if (b && (a.minutes + b.minutes) / minutes >= 0.6) out.push('Mostly ', { g: a.game_id, t: a.title }, ' and ', { g: b.game_id, t: b.title }, '.');
   else out.push(`${nGames} games, `, { g: a.game_id, t: a.title }, ' the most.');
   return out;
 }

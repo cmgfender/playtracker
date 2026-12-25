@@ -1,5 +1,6 @@
 import { BRAND } from '../brand.js';
 import { destination } from './webhook.js';
+import { INFO_KINDS } from './show.js';
 
 export const DEFAULT_SETTINGS = {
   // Sync schedule: 'hourly' | 'daily' | 'weekly' | 'monthly' | 'days' | 'hours' | 'off'
@@ -22,10 +23,10 @@ export const DEFAULT_SETTINGS = {
   assumed_hours: false,              // estimate hours for games a platform reports no playtime for (Xbox 360, PS3): services/assumed.js
 
   // Notifications
-  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram'
-  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server
-  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token; never sent to the browser
-  webhook_chat: '',           // Telegram chat id
+  webhook_kind: 'webhook',    // 'webhook' (Discord, Slack, any address) | 'ntfy' | 'gotify' | 'telegram' | 'apprise'
+  webhook_url: '',            // the webhook, the ntfy topic's address, the Gotify server, Apprise's /notify/ address with its key
+  webhook_token: '',          // ntfy access token (optional), Gotify app token, Telegram bot token, Apprise login (optional, name:password); never sent to the browser
+  webhook_chat: '',           // Telegram chat id, Apprise tag (optional)
   webhook_on: 'sessions',     // 'sessions' | 'always' | 'errors'
   alert_milestones: true,     // a message for a milestone, a game at 100% and a sign-in about to end (services/alerts.js)
   alert_completed: true,
@@ -62,9 +63,11 @@ export const DEFAULT_SETTINGS = {
   library_view: 'grid',       // 'grid' | 'list'
   library_hide_unplayed: false,
   time_format: 'hm',          // 'hm' (1h 5m) | 'decimal' (1.1h)
+  currency: 'USD',            // what prices you type are in (ISO 4217: USD, EUR, GBP, ...)
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
   // home sections in order; a leading '-' hides one
   dashboard_layout: 'live,suggest,almost,week,facts,jump,recap,top,recent,-kpis,-chart,-accounts,-heatmap,-backlog',
+  hide_info: '',              // kinds of information not shown, comma separated: services/show.js
 };
 
 export const DASHBOARD_SECTIONS = ['kpis', 'live', 'facts', 'jump', 'suggest', 'recap', 'chart', 'top', 'recent', 'accounts', 'heatmap', 'backlog', 'almost', 'week'];
@@ -81,7 +84,7 @@ const ENUMS = {
   start_page: ['home', 'library', 'sessions', 'stats'],
   default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
   stats_estimates: ['include', 'exclude'],
-  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram'],
+  webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
 };
@@ -143,8 +146,11 @@ export class Settings {
     delete s.yamtrack_salt;
     delete s.reporting; // sign-ins of other services: GET /reporting says what may be said
     delete s.reporting_last;
+    delete s.homeassistant; // GET /homeassistant
     delete s.reporting_library; // names this library in what it sends (reporting/library.js)
     delete s.igdb_token;
+    delete s.suggest_seen; // bookkeeping (passed.js)
+    delete s.suggest_tonight; // GET /suggest says it (tonight.js)
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
@@ -198,7 +204,9 @@ export function validateSettings(patch) {
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
   if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
   if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
-  if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
+  if (out.webhook_kind === 'apprise' && out.webhook_url && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be Apprise’s address with /notify/ and your key, like http://apprise.local:8000/notify/my-key');
+  if (out.webhook_kind === 'apprise') { if (out.webhook_chat && !/^[\w\-, ]{1,100}$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be an Apprise tag, like phone'); }
+  else if (out.webhook_chat && !/^(-?\d+|@\w+)$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be a Telegram chat id (a number) or a channel like @name');
   if (out.yamtrack_url) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
@@ -206,12 +214,18 @@ export function validateSettings(patch) {
   }
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');
+  if ('currency' in out) { out.currency = out.currency.trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(out.currency)) errors.push('currency must be three letters, like USD or EUR'); }
   if ('dashboard_layout' in out) {
     const parts = out.dashboard_layout.split(',').map((x) => x.trim()).filter(Boolean);
     const names = parts.map((x) => x.replace(/^-/, ''));
     if (names.some((n) => !DASHBOARD_SECTIONS.includes(n)) || new Set(names).size !== names.length) errors.push(`dashboard_layout sections: ${DASHBOARD_SECTIONS.join(', ')}`);
     // sections added in later versions appear (hidden) at the end
     else out.dashboard_layout = [...parts, ...DASHBOARD_SECTIONS.filter((n) => !names.includes(n)).map((n) => `-${n}`)].join(',');
+  }
+  if ('hide_info' in out) {
+    const names = out.hide_info.split(',').map((x) => x.trim()).filter(Boolean);
+    if (names.some((n) => !INFO_KINDS.includes(n))) errors.push(`hide_info kinds: ${INFO_KINDS.join(', ')}`);
+    else out.hide_info = INFO_KINDS.filter((n) => names.includes(n)).join(',');
   }
   return { values: out, errors };
 }

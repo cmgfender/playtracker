@@ -1,7 +1,8 @@
-import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges } from '../app.js';
+import { esc, fmtMin, fmtHours, fmtDate, plat, platDot, cover, icon, api, fail, rerender, plural, navigate, ago, state, applyBadges, stillWanted } from '../app.js';
 import { fixSheet, fixCall, changeToast, statusSuggestSheet, REVIEW_PAGE_SIZE, stillPlayingSheet, playthroughSheet } from './fix.js';
 import { dateWords } from './statusdates.js';
 import { whenDialog } from './when.js';
+import { dayKey } from './shared.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -85,7 +86,7 @@ export async function tidyPage(view, stale) {
       <div class="kpis k4 tidy-meters">
         ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
         ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} ready to review` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
-        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'game')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
+        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'entry', 'entries')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
         ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : 'Nothing counted twice', '/librarian/duplicates')}
       </div>
       <section class="card" aria-labelledby="tidy-quick-h"><div class="card-h"><h2 id="tidy-quick-h">Fix in one go</h2><span class="small muted">You check the list first</span></div>
@@ -94,7 +95,7 @@ export async function tidyPage(view, stale) {
         ${looks.length ? `<div class="fix-list">${looks.map((f) => look(f.id, f.count, f.sample)).join('')}</div>` : `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing looks wrong.</p>`}</section>
       <section class="card fix-card" aria-labelledby="tidy-tools-h"><div class="card-h"><h2 id="tidy-tools-h">Tools</h2></div><div class="fix-list">
         ${tool('/librarian/duplicates', 'dupes', 'Duplicates', 'Games counted twice and names to merge', dupN)}
-        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'game')} played before ${BRAND.name}: say roughly when` : `Say roughly when you played games from before ${BRAND.name}`)}
+        ${tool('/librarian/dates', 'history', 'Dates of old play', rev?.total ? `${plural(rev.total, 'entry', 'entries')} played before ${BRAND.name}: say roughly when` : `Say roughly when you played games from before ${BRAND.name}`)}
         ${tool('/librarian/fixes', 'undo', 'Recent fixes', 'Everything you changed, with Undo')}
       </div></section>
     </div>`;
@@ -164,7 +165,7 @@ export async function checkPage(view, id, stale) {
     ? ({playing:'Playing',completed:'Completed',backlog:'Backlog'})[x.status]
     : kind==='still' ? (x.days_idle == null ? 'No play date' : x.days_idle >= 365 ? 'Over a year' : 'Under a year')
     : ({year:'Launch window',yours:'Your play',first_achievement:'Achievement',file:'Import',platform:'Platform',tracked:'Tracked'})[x.why?.from] || '';
-  const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? new Date(x.last_played_at || x.why.since).toISOString().slice(0,10) : '');
+  const date = x => x.value || x.why?.first_play || (x.last_played_at || x.why?.since ? dayKey(x.last_played_at || x.why.since) : '');
   const systems = x => x.systems || (x.platform ? [plat(x.platform).label] : []);
   const all = fn => [...new Set(items.flatMap(fn).filter(Boolean))].sort();
   const source = x => ({file:'Imported file',yours:'Your plays',platform:'Platform',tracked:'Tracked play',first_achievement:'Achievement',achievements:'Achievement',last_play:'Last play'})[x.from] || '';
@@ -387,7 +388,9 @@ async function findingAct(id, act, x, gid) {
     fixSheet({ onRefresh:rerender, title: 'Exclude this copy?', lead: `<b>${title}</b> · ${esc(copySource(x.why))}<br>${x.why.minutes ? 'Your total will drop by '+fmtMin(x.why.minutes)+'.' : 'Future play on this copy won’t count.'} Your history stays saved.`,
       choices: [{ id: 'stop', label: '', cta: 'Exclude copy', request: fixCall(`/entries/${x.why.entry_id}`, { method: 'PATCH', body: { excluded: true, expected_copy:x.why.copy_version } }) }] });
   } else if (act === 'add-play') {
-    playthroughSheet(await api(`/games/${gid}`));
+    const wanted = stillWanted();
+    const g = await api(`/games/${gid}`);
+    if (wanted()) playthroughSheet(g);
   }
 }
 

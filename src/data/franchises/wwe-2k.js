@@ -8,6 +8,10 @@ export default {
     ["WWE '12", "WWE '12 and '13", 'A new name and a rebuilt game; the last two published by THQ'],
     ['WWE 2K14', 'WWE 2K', "2K publishes after THQ's bankruptcy; Visual Concepts leads from WWE 2K20"],
   ],
+  guide: {
+    about: "Wrestling games, out nearly every year: from SmackDown! in 2000 through SmackDown vs. Raw to today's WWE 2K.",
+    start: 'The newest one.',
+  },
   entries: [
     [2000, 'WWF SmackDown!'],
     [2000, 'WWF SmackDown! 2: Know Your Role'],

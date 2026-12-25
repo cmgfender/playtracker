@@ -8,6 +8,11 @@ export default {
     ['Anno 2070', 'The future', 'A flooded Earth in 2070, then the Moon in 2205'],
     ['Anno 1800', 'Back in history', 'The Industrial Revolution in 1800, then the Roman Empire in 117'],
   ],
+  guide: {
+    about: 'City builders about islands and trade: settle small islands and trade between them. The digits of the year in a title add up to nine, as in 1602, 1701 and 2205.',
+    start: 'Any of them: each year is a setting of its own.',
+  },
+  look: ['#1d4f63', '#d9a441'],
   entries: [
     [1998, 'Anno 1602', 'main', { aka: ['1602 A.D.'] }],
     [2002, 'Anno 1503', 'main', { aka: ['1503 A.D.: The New World', 'Anno 1503: The New World'] }],

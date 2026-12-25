@@ -101,6 +101,26 @@ describe('assumed hours follow the fixes you make', () => {
     settled('hours given');
   });
 
+  test('a game you mark finished, or no longer finished, has its estimate follow at once', async () => {
+    const e = await copy(acct, 'juniper', 'Juniper');
+    // (a main story of 40 hours: a finished game took a good part of it)
+    h.db.prepare('INSERT INTO game_meta(game_id, igdb_id, name, matched_by, ttb_main, fetched_at) VALUES (?, 77, ?, ?, 2400, ?) ON CONFLICT(game_id) DO UPDATE SET igdb_id = 77, ttb_main = 2400').run(e.game_id, 'Juniper', 'title', NOW);
+    for (let i = 0; i < 90; i++) h.db.prepare('INSERT INTO achievements(entry_id, ach_id, name, unlocked, rarity, first_seen_at, updated_at) VALUES (?, ?, ?, 0, 20, 0, 0)').run(e.id, `locked${i}`, `L${i}`);
+    reconcileAssumed(h.db, h.inst.app.settings);
+    const open = of('juniper').playtime_min;
+    const g = await h.patch(`/games/${e.game_id}`, { status: 'beaten' });
+    const done = of('juniper').playtime_min;
+    assert.ok(done > open, `${open} minutes, then ${done} once beaten`);
+    assert.equal(g.minutes, done, 'the answer is the game with its new hours');
+    settled('marked beaten');
+    const rated = await h.patch(`/games/${e.game_id}`, { status: 'completed', rating: 8 });
+    assert.equal(rated.minutes, done, 'finished either way');
+    settled('completed');
+    const back = await h.patch(`/games/${e.game_id}`, { status: 'unset', beaten_on: null, completed_on: null });
+    assert.equal(back.minutes, open, 'and taken back');
+    settled('not finished');
+  });
+
   test('an estimate takes no corrected total: it is worked out, and would be put back', async () => {
     const a = of('alder');
     const r = await h.call('PATCH', `/entries/${a.id}`, { playtime_min: 60 });

@@ -18,14 +18,14 @@ import { catalogConflicts } from './catalog-conflicts.js';
 import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo } from './stats.js';
+import { memo, unnamedGames, namedKey, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo, playedGameIds } from './stats.js';
+import { ENTRY_HISTORY } from './played.js';
 
 const DAY = 86_400_000;
 const r = (x) => Math.round(x);
 // play_days.basis, by index (see migration 10)
 const BASES = ['tracked', 'imported', 'anchored', 'confirmed', 'estimated', 'assumed'];
 const zeros = (n) => Array(n).fill(0);
-const PLAYED_STATUS = new Set(['beaten', 'completed', 'playing', 'dropped']);
 
 export const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
 // a tracked session with real start and end times (not a sync window)
@@ -159,12 +159,13 @@ function keyer(g, weekStartsOn) {
 }
 
 // ---------------------------------------------------------------- tracked play sessions in a range
-function sessionWhere(p, { gameId, platform, exact }) {
+function sessionWhere(p, { gameId, platform, exact, named }) {
   const where = ["s.kind = 'play'", 's.minutes > 0', 'e.excluded = 0', 's.sort_time >= ?', 's.sort_time <= ?'];
   const args = [p.from, p.to];
   if (gameId) { where.push('e.game_id = ?'); args.push(gameId); }
   if (platform) { where.push('e.platform = ?'); args.push(platform); }
   if (exact) where.push(EXACT);
+  if (named) where.push('e.game_id NOT IN (SELECT id FROM games WHERE hidden = 1)');
   return { where: where.join(' AND '), args };
 }
 
@@ -229,7 +230,7 @@ export function weekdayMinutes(db, { fromDay, toDay, gameId = null, platform = n
     const total = minutes.reduce((a, b) => a + b, 0);
     // the small hours: off the day they fell on, onto the day before (so the small hours of the day
     // after the range come in, and those of its first day go out)
-    const after = toDay ? dayKey(parseDay(toDay) + DAY + DAY / 2) : null;
+    const after = toDay ? addDays(toDay, 1) : null;
     let night = 0;
     for (const row of playRange(db, 'h', { ...tracked, toDay: after }, (from) => `SELECT h.day, CAST(strftime('%w', h.day) AS INTEGER) w, SUM(h.minutes) m ${from} AND h.hour < ${NIGHT_ENDS} GROUP BY h.day`)) {
       if (!toDay || row.day <= toDay) { minutes[row.w] -= row.m; night += row.m; }
@@ -369,8 +370,17 @@ export function platformSeries(db, { range = '30d', group, by = 'platform', game
 // =====================================================================================
 // 4. timeline: top games per bucket (swimlanes) + the most played game per month (eras)
 // =====================================================================================
-export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return keptUnmarkedMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}`, () => {
+/** An era as told when `unnamed` games are not named: one that such a game led is a stretch of varied play. */
+export const quietEra = (unnamed) => (e) => {
+  const seen = (list) => list.filter((g) => !unnamed.has(g.game_id));
+  if (e.kind === 'game' && unnamed.has(e.game_id)) return { ...e, kind: 'variety', game_id: null, title: null, cover_url: null, minutes: e.total_minutes, share: null, ordinal: null, color_index: null, alongside: [], games: seen(e.alongside) };
+  return { ...e, alongside: seen(e.alongside), games: seen(e.games) };
+};
+
+/** named: hidden games are in `others`, and lead no month or era by name. */
+export function timeline(db, { range = '365d', group, limit = 10, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named: quiet = false } = {}) {
+  const unnamed = unnamedGames(db, quiet);
+  return keptUnmarkedMemo(db, `timeline:${range}:${group}:${limit}:${platform}:${estimates}:${weekStartsOn}${namedKey(unnamed)}`, () => {
     const p = period(db, { range, now, weekStartsOn, platform, estimates });
     const g = ['day', 'week', 'month', 'year'].includes(group) ? group : (p.span <= 200 ? 'week' : 'month');
     const keys = emptySeries(p.from, p.to, g, weekStartsOn);
@@ -381,7 +391,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
     // (the whole career: added up from the months Legends has read, when it has)
     const kept = range === 'all' && !platform && estimates === 'include' ? gameMonthsTo(db, p.toDay, { ifRead: true }) : null;
     const { games, leaders: months, span, segments: segs } = kept ? summarizePeriods(kept, monthsOf(p)) : gamePeriods(db, f, p);
-    const top = games.slice(0, limit);
+    const top = (unnamed.size ? games.filter((x) => !unnamed.has(x.game_id)) : games).slice(0, limit);
     const ids = top.map((t) => t.game_id);
     const lanes = new Map(top.map((t) => [t.game_id, { tracked: zeros(keys.length), estimated: zeros(keys.length) }]));
     if (ids.length) {
@@ -402,7 +412,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
 
     // the leader of each calendar month in the range
     const info = gameInfo(db, [...new Set([...ids, ...months.map((x) => x.game_id)])]);
-    const monthRows = months.map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
+    const monthRows = months.filter((x) => !unnamed.has(x.game_id)).map((x) => ({ month: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), month_minutes: r(x.total), share: share(x.m, x.total) }));
     const more = new Set(segs.flatMap((e) => [e.game_id, ...e.alongside.map((g) => g.game_id), ...e.games.map((g) => g.game_id)]).filter((id) => id != null && !info.has(id)));
     for (const [id, g] of gameInfo(db, [...more])) info.set(id, g);
     const named = (g) => ({ game_id: g.game_id, ...info.get(g.game_id), ...g });
@@ -418,7 +428,7 @@ export function timeline(db, { range = '365d', group, limit = 10, platform = nul
       })),
       others: { tracked: others.tracked.map((m) => Math.max(0, r(m))), estimated: others.estimated.map((m) => Math.max(0, r(m))) },
       months: monthRows,
-      eras,
+      eras: unnamed.size ? eras.map(quietEra(unnamed)) : eras,
       era_range: { from: span[0], to: span.at(-1), months: span.length },
     };
   });
@@ -624,7 +634,6 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
     const rows = db.prepare(`WITH e AS (
         SELECT game_id,
           SUM(CASE WHEN excluded = 0 THEN playtime_min ELSE 0 END) minutes,
-          MAX(CASE WHEN excluded = 0 AND (playtime_min > 0 OR last_played_at IS NOT NULL) THEN 1 ELSE 0 END) played,
           MIN(CASE WHEN excluded = 0 THEN first_played_at END) fp,
           MAX(CASE WHEN excluded = 0 THEN MAX(COALESCE(last_played_at, 0), COALESCE(last_session_at, 0)) END) lp,
           MIN(CASE WHEN hist LIKE '%"date_added"%' THEN json_extract(hist, '$.date_added') END) added
@@ -634,7 +643,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
         FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
       a AS (SELECT game_id, SUM(MAX(n, COALESCE(reported, 0))) total, SUM(u) unlocked
         FROM (SELECT en.game_id, COUNT(*) n, en.ach_total reported, SUM(ac.unlocked) u FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.id) GROUP BY game_id)
-      SELECT g.id, g.status, g.created_at, e.minutes, e.played, e.fp, e.lp, e.added, d.first_day, d.last_day, d.first_tracked, COALESCE(d.tracked, 0) tracked, a.total ach_total, a.unlocked ach_unlocked
+      SELECT g.id, g.status, g.created_at, e.minutes, e.fp, e.lp, e.added, d.first_day, d.last_day, d.first_tracked, COALESCE(d.tracked, 0) tracked, a.total ach_total, a.unlocked ach_unlocked
       FROM games g JOIN e ON e.game_id = g.id LEFT JOIN d ON d.game_id = g.id LEFT JOIN a ON a.game_id = g.id ${hid}`).all();
 
     const status = Object.fromEntries(STATUSES.map((s) => [s, { status: s, games: 0, played: 0, minutes: 0, tracked_minutes: 0, history_minutes: 0 }]));
@@ -642,14 +651,15 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
     const firstYear = new Map(); const addedYear = new Map();
     let firstUnknown = 0; let addedUnknown = 0; let played = 0; let minutes = 0; let tracked = 0;
     const dusty = []; const backlog = []; const scatter = [];
+    const playedIds = playedGameIds(db);
     const yearAgo = now - 365 * DAY;
     for (const g of rows) {
       const hist = Math.max(0, g.minutes - g.tracked);
       const st = status[g.status] || (status[g.status] = { status: g.status, games: 0, played: 0, minutes: 0, tracked_minutes: 0, history_minutes: 0 });
       st.games++; st.minutes += g.minutes; st.tracked_minutes += g.tracked; st.history_minutes += hist;
       minutes += g.minutes; tracked += g.tracked;
-      // (a game you marked beaten, completed, playing or dropped was played, whatever a platform knows of it)
-      if (g.played || PLAYED_STATUS.has(g.status)) { played++; st.played++; }
+      const wasPlayed = playedIds.has(g.id); // the count every page uses
+      if (wasPlayed) { played++; st.played++; }
       const hb = hours.find((b) => (b.max === 0 ? g.minutes <= 0 : g.minutes >= b.min && (b.max == null || g.minutes < b.max)));
       hb.games++; hb.minutes += g.minutes;
       // first played: platform-reported first play or the first day with play (tracked or history)
@@ -659,7 +669,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
         const b = firstYear.get(y) || firstYear.set(y, { year: y, games: 0, minutes: 0, from_history: 0 }).get(y);
         b.games++; b.minutes += g.minutes;
         if (g.first_tracked !== firsts[0]) b.from_history++;
-      } else if (g.played) firstUnknown++;
+      } else if (wasPlayed) firstUnknown++;
       if (typeof g.added === 'number' && g.added > 0) {
         const y = new Date(g.added).getFullYear();
         const b = addedYear.get(y) || addedYear.set(y, { year: y, games: 0, minutes: 0 }).get(y);
@@ -683,7 +693,7 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
 
     const hid2 = hidden ? '' : 'AND g.hidden = 0';
     const platforms = db.prepare(`SELECT e.platform, COUNT(DISTINCT e.game_id) games,
-        COUNT(DISTINCT CASE WHEN e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL) THEN e.game_id END) played,
+        COUNT(DISTINCT CASE WHEN ${ENTRY_HISTORY} THEN e.game_id END) played,
         COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes
       FROM entries e JOIN games g ON g.id = e.game_id WHERE 1 = 1 ${hid2} GROUP BY e.platform ORDER BY minutes DESC, e.platform`).all();
     const trackedBy = new Map(db.prepare(`SELECT p.platform, SUM(p.minutes) m FROM play_days p WHERE p.excluded = 0 AND p.estimated = 0
@@ -792,6 +802,7 @@ export function yearOverYear(db, { years, gameId = null, platform = null, estima
 // 8. records and highlights
 // =====================================================================================
 const PARTS = [[0, 6, 'night'], [6, 12, 'morning'], [12, 18, 'afternoon'], [18, 24, 'evening']];
+const CLOCK = { 0: 'midnight', 6: '6 AM', 12: 'noon', 18: '6 PM', 24: 'midnight' }; // (where the parts begin and end, in words)
 const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 const addDays = (day, n) => { const d = new Date(parseDay(day)); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -834,14 +845,18 @@ function recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now 
 /**
  * The records the facts of the day read, as records() gives them: the longest session, the
  * biggest day, the best week, and the favourite weekday and time of day among `highlights`.
+ * named: the longest session is the longest of a game that is not hidden.
  */
-export function recordBasics(db, { range = 'all', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
+export function recordBasics(db, { range = 'all', gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named = false } = {}) {
   const d = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
-  return { longest_session: d.longest_session, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
+  const longest = unnamedGames(db, named).has(d.longest_session?.game_id) ? longestSession(db, d.p, { gameId, platform, named }) : d.longest_session;
+  return { longest_session: longest, biggest_day: d.biggest_day, best_week: d.best_week, highlights: [favoriteWeekday(d.weekday, d.nights), timeOfDay(d.hours)].filter(Boolean) };
 }
 
-export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}`, () => {
+/** named: no record is told of a hidden game by name (the longest session and most played are the first of a game that is not hidden). */
+export function records(db, { range = 'all', group, gameId = null, platform = null, estimates = 'include', weekStartsOn = 1, now = Date.now(), named = false } = {}) {
+  const unnamed = unnamedGames(db, named);
+  return (gameId ? keptMemo : keptUnmarkedMemo)(db, `records:${range}:${group}:${gameId}:${platform}:${estimates}:${weekStartsOn}${namedKey(unnamed)}`, () => {
     const days = recordDays(db, { range, gameId, platform, estimates, weekStartsOn, now });
     const { p, all, inRange, weekday, nights, hours, streak } = days;
 
@@ -860,7 +875,7 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
     const g = group === 'month' || group === 'year' ? group : (p.span > 400 ? 'year' : 'month');
     const years = g === 'year' && !gameId && p.span > 365 && gameYears(db, p, { platform, estimates });
     const { games, leaders: per } = years ? summarizePeriods(years) : gamePeriods(db, f, p, g === 'year' ? 4 : 7);
-    const topRow = games[0];
+    const topRow = unnamed.size ? games.find((x) => !unnamed.has(x.game_id)) : games[0];
     const totals = { m: games.reduce((a, x) => a + x.m, 0), e: games.reduce((a, x) => a + x.e, 0), games: games.length };
     const info = gameInfo(db, [...new Set([topRow?.game_id, ...per.map((x) => x.game_id)].filter(Boolean))]);
 
@@ -872,15 +887,15 @@ export function records(db, { range = 'all', group, gameId = null, platform = nu
       sessions,
       days_played: [...inRange.values()].filter((m) => m >= 1).length,
       games_played: totals.games,
-      longest_session: days.longest_session,
-      first_session: firstS,
+      longest_session: unnamed.has(days.longest_session?.game_id) ? longestSession(db, days.p, { gameId, platform, named }) : days.longest_session,
+      first_session: unnamed.has(firstS?.game_id) ? null : firstS,
       biggest_day: days.biggest_day,
       best_week: days.best_week,
       best_month: days.best_month,
       longest_streak: streak.longest ? { days: streak.longest, from: addDays(streak.longest_end, -(streak.longest - 1)), to: streak.longest_end } : null,
       current_streak: days.current,
       most_played: topRow ? { game_id: topRow.game_id, ...info.get(topRow.game_id), minutes: r(topRow.m), estimated_minutes: r(topRow.e), share: share(topRow.m, totals.m) } : null,
-      most_played_by: { group: g, items: per.map((x) => ({ key: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), share: share(x.m, x.total) })) },
+      most_played_by: { group: g, items: per.filter((x) => !unnamed.has(x.game_id)).map((x) => ({ key: x.k, game_id: x.game_id, ...info.get(x.game_id), minutes: r(x.m), estimated_minutes: r(x.e), share: share(x.m, x.total) })) },
       weekday: weekday.map(r),
       hours: hours.map(r),
     };
@@ -908,7 +923,7 @@ function timeOfDay(hours) {
   const parts = PARTS.map(([a, b, name]) => ({ name, from: a, to: b, m: hours.slice(a, b).reduce((s, v) => s + v, 0) }));
   const top = parts.reduce((a, b) => (b.m > a.m ? b : a));
   const part = pct(top.m, hsum);
-  return { id: 'time_of_day', text: `Most of your timed play is in the ${top.name} (${String(top.from).padStart(2, '0')}:00-${String(top.to).padStart(2, '0')}:00): ${part}%.`, value: part, unit: 'percent', part: top.name, from_hour: top.from, to_hour: top.to };
+  return { id: 'time_of_day', text: `Most of your timed play is in the ${top.name} (${CLOCK[top.from]} to ${CLOCK[top.to]}): ${part}%.`, value: part, unit: 'percent', part: top.name, from_hour: top.from, to_hour: top.to };
 }
 
 /** One-line highlights from fixed templates, each with the numbers behind it. */
@@ -1123,7 +1138,7 @@ export function playStyle(db, { range = '365d', platform = null, weekStartsOn = 
     const ids = started.map((x) => x.id);
     const info = new Map(ids.length ? db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, COALESCE(g.beaten_on, g.completed_on) finished_on,
         (SELECT SUM(a.unlocked) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) unlocked,
-        (SELECT COUNT(*) FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0) total
+        (SELECT SUM(MAX(n, COALESCE(reported, 0))) FROM (SELECT COUNT(*) n, e.ach_total reported FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = g.id AND e.excluded = 0 GROUP BY e.id)) total
       FROM games g WHERE g.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)).map((g) => [g.id, g]) : []);
     const starts = started.map(({ id, a, b }) => {
       const g = info.get(id) || {};

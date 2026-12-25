@@ -2,10 +2,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { tx } from '../../db.js';
 import { parseAccount } from '../../services/sync.js';
-import { computeStats, dataVersion, lifetime, memo } from '../../services/stats.js';
+import { computeStats, dataVersion, lifetime, memo, sessionMemo } from '../../services/stats.js';
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
+import { cents } from '../../services/cost.js';
+import { gameExpansions } from '../../services/expansions.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
 import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
@@ -15,8 +17,9 @@ import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { gameStory } from '../../services/gamestory.js';
+import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 // Fetch just the copies in this page and filter. Do not hydrate game detail
@@ -64,9 +67,9 @@ export function register(r, app, ctx) {
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
     const month = computeStats(db, { range: '30d', group: 'day', weekStartsOn, estimates: estimatesParam({}, settings) });
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
-    const recent = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC LIMIT 12`).all().map(sessionRow);
+    const recent = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC, s.id DESC LIMIT 12`).all().map(sessionRow);
     // (the library aggregate behind it is most of this call: kept until the next write)
-    const nowPlaying = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const nowPlaying = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => publicAccount(a, sync));
     const pending = db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play' AND sort_time > ? AND created_at > ?").get(Date.now() - 30 * 86_400_000, Date.now() - 86_400_000).n;
     const errors24h = db.prepare("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?").get(Date.now() - 86_400_000).n;
@@ -98,6 +101,17 @@ export function register(r, app, ctx) {
     }
     if (q.status) { where.push(`g.status IN (${q.status.split(',').map(() => '?').join(',')})`); args.push(...q.status.split(',')); }
     if (q.favorite === 'true' || q.favorite === '1') where.push('g.favorite = 1');
+    // have=subscription,borrowed | none (you have not said)
+    if (q.have) {
+      const said = q.have.split(',');
+      const bad = said.find((h) => h !== 'none' && !HAVE.includes(h));
+      if (bad !== undefined) throw new HttpError(400, `have must be one of ${HAVE.join(', ')} or none`);
+      const named = said.filter((h) => h !== 'none');
+      const parts = [];
+      if (named.length) { parts.push(`g.have IN (${named.map(() => '?').join(',')})`); args.push(...named); }
+      if (said.includes('none')) parts.push('g.have IS NULL');
+      where.push(`(${parts.join(' OR ')})`);
+    }
     if (q.hidden === 'only') where.push('g.hidden = 1');
     else if (q.hidden !== 'true' && q.hidden !== 'all') where.push('g.hidden = 0');
     const sources = [], values = [];
@@ -148,7 +162,7 @@ export function register(r, app, ctx) {
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
@@ -291,13 +305,17 @@ export function register(r, app, ctx) {
     const sessions = db.prepare(`SELECT COUNT(*) n, MAX(id) last, json_group_array(json_array(${columns})) rows FROM (
       SELECT * FROM sessions WHERE entry_id = ? AND id > ? ORDER BY id LIMIT 250)`);
     for (const entry of entries) {
-      let cursor = Number.MIN_SAFE_INTEGER;
-      for (;;) {
-        const part = sessions.get(entry.id, cursor);
-        if (part.n) hash.update(part.rows);
-        if (part.n < 250) break;
-        cursor = part.last;
-      }
+      // (kept until a session changes: a status or a note of the game is no reason to read them all again)
+      hash.update(sessionMemo(db, `sessions-version:${entry.id}`, () => {
+        const own = createHash('sha256');
+        let cursor = Number.MIN_SAFE_INTEGER;
+        for (;;) {
+          const part = sessions.get(entry.id, cursor);
+          if (part.n) own.update(part.rows);
+          if (part.n < 250) return own.digest('hex');
+          cursor = part.last;
+        }
+      }));
     }
     return hash.digest('hex');
   };
@@ -322,7 +340,9 @@ export function register(r, app, ctx) {
     if (!['all', 'unlocked', 'locked'].includes(state)) throw new HttpError(400, 'state must be all, unlocked or locked');
     const entryId = c.query.entry_id ? toInt(c.query.entry_id) : null;
     if (c.query.entry_id && !db.prepare('SELECT 1 FROM entries WHERE id = ? AND game_id = ?').get(entryId, id)) throw new HttpError(404, 'Entry not found in this game');
-    const out = gameAchievements(db, id, { entryId, state });
+    const all = gameAchievements(db, id, { entryId, state });
+    // what each add-on took (only where the platform groups its list by add-on)
+    const out = all ? { ...all, expansions: gameExpansions(db, id).filter((x) => !entryId || x.entry_id === entryId) } : all;
     // limit: the first n items only (the TV draws its newest 12); total still counts them all
     if (c.query.limit != null && out && Array.isArray(out.items)) return { ...out, items: out.items.slice(0, clamp(c.query.limit, 100, 1, 10000)) };
     return out;
@@ -331,14 +351,24 @@ export function register(r, app, ctx) {
     query: { entry_id: 'only this entry (platform copy) of the game', state: 'all (default) | unlocked | locked', limit: 'only the first n items (total still counts every one)' },
     returns: `{ game_id, summary: ${ACH_SUMMARY_DOC} (the counted entries together), entries: [{ entry_id, platform, account_id, account_name, title, excluded, achievements: summary }], total, `
       + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise } | null, session_kind: 'tracked' | 'history' | null }] }. `
+      + 'expansions: what each add-on took, oldest first, only where the platform groups the list by add-on (PlayStation) and something of it is unlocked: [{ entry_id, platform, key, group_id, name | null (not read yet), number (its place among the copy\'s add-ons), achievements: { unlocked, total }, first_unlock_at, last_unlock_at, completed_at | null, minutes | null (an estimate: the sittings from its first unlock to its last that hold its unlocks or lie nearest to one that does; null when no sitting holds any), sessions, basis: tracked | history | mixed | null }]. '
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
   });
+
+  // when you gave a rating (an imported one has no day of its own): what a forecast is graded against
+  const dateRating = (id, rating, now) => {
+    if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
+    else db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+  };
 
   r.get('/api/v1/entries/:id/snapshots', (c) => {
     const limit = clamp(c.query.limit, 1000, 1, 10000);
     return db.prepare('SELECT taken_at, playtime_min, sync_id FROM snapshots WHERE entry_id = ? ORDER BY taken_at DESC LIMIT ?').all(routeId(c.params.id), limit);
   }, { summary: 'Raw playtime snapshots for an entry (newest first)', query: { limit: 'max 10000' } });
 
+  // what services/assumed.js reads of a game as finished, and whether hours are guessed for a copy of it
+  const finished = (g) => !!(g && (['beaten', 'completed'].includes(g.status) || g.beaten_on || g.completed_on));
+  const guessable = (id) => !!db.prepare(`SELECT 1 FROM entries e WHERE e.game_id = ? AND ${assumedSql('e')} LIMIT 1`).get(id);
   r.patch('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     checkSelectedGame(db, id, c.body?.expected_game);
@@ -378,6 +408,11 @@ export function register(r, app, ctx) {
       sets.push('notes = ?'); args.push(b.notes || null);
     }
     for (const f of ['favorite', 'hidden', 'merge_locked']) if (f in b) { sets.push(`${f} = ?`); args.push(flag(b[f])); }
+    if ('have' in b || 'have_via' in b) {
+      const h = haveFields(b, cur);
+      sets.push('have = ?', 'have_via = ?'); args.push(h.have, h.have_via);
+    }
+    if ('paid' in b) { sets.push('paid = ?'); args.push(cents(b.paid, 'What you paid')); }
     // dates sent with a status (the status toast's Undo takes back the date the status gave):
     // checked like any change of dates (PATCH /games/{id}/dates is the fix that keeps them undoable)
     const dated = DATE_FIELDS.filter((f) => f in b);
@@ -390,11 +425,9 @@ export function register(r, app, ctx) {
       if (!sets.length) return null;
       const now = Date.now();
       db.prepare(`UPDATE games SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, now, id);
-      // when you gave the rating (an imported one has no day of its own): what a forecast is graded against
       if ('rating' in b) {
         const rating = db.prepare('SELECT rating FROM games WHERE id = ?').get(id).rating;
-        if (rating == null) db.prepare('DELETE FROM rating_dates WHERE game_id = ?').run(id);
-        else if (rating !== cur.rating) db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(id, now);
+        if (rating == null || rating !== cur.rating) dateRating(id, rating, now);
       }
       // set to Playing: you are playing it now, so "Still playing?" waits its 90 days from here
       // (a replay of a game last played long ago is not asked about the moment you start it)
@@ -412,6 +445,10 @@ export function register(r, app, ctx) {
       // An unrelated successful save must not bless an unseen session change.
       const current = b.delete_version && b.delete_version === deleteVersion(id);
       const stamped = run();
+      // Finished says more of the hours guessed for a copy (its main story at least): the guess follows
+      // at once, as it does for a fix, and not at the next sync.
+      if (finished(cur) !== finished(db.prepare('SELECT * FROM games WHERE id = ?').get(id)) && guessable(id)) ctx.assumeInStep(id);
+      if ('status' in b && b.status !== cur.status) app.reporting?.presence(); // (a finished game is news)
       return { ...getGame(id), stamped, ...(current ? { delete_version: deleteVersion(id) } : {}) };
     }
     const was = gameTitle(id);
@@ -421,7 +458,7 @@ export function register(r, app, ctx) {
           : `Changed the cover of ${was}`;
     return fix(c, { kind: 'edit_game', label, scope: { games: [id] } }, () => { run(); return getGame(id); });
   }, { summary: 'Update status, rating, notes, favorite, hidden, title, cover',
-    body: '{ status?, rating?, notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
+    body: '{ status?, rating?, have? (bought|subscription|borrowed|disc, or null: not said), have_via? (from what or whom, up to 60 characters), paid? (what you paid for it, like 59.99, or null), notes? (up to 10,000 UTF-16 units), expected_notes? (previous text or null, 409 on conflict), delete_version? (renew after an in-place edit only if current), favorite?, hidden?, title?, cover_url?, merge_locked?, started_on?, beaten_on?, completed_on?, dropped_on? (YYYY | YYYY-MM | YYYY-MM-DD | null; to take back a date a status gave: PATCH /games/{id}/dates is the undoable way to set them) }',
     query: FIX_Q,
     returns: `the game, and stamped: the date column a new status filled (status beaten / completed / dropped with play in the last ${STAMP_DAYS} days and no date yet: the day of that play) | null. A change of title, cover_url, hidden or merge_locked is a fix:${FIX_RET}` });
 
@@ -466,8 +503,12 @@ export function register(r, app, ctx) {
   });
 
   // suggested statuses (a new library has none): what the platforms already say, for you to accept
-  r.get('/api/v1/statuses/suggestions', () => memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db)), {
+  r.get('/api/v1/statuses/suggestions', (c) => {
+    const all = memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db));
+    return c.query.summary === 'true' ? { ...all, items: all.items.filter((x) => x.from) } : all;
+  }, {
     summary: `Statuses ${BRAND.name} would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played); and Playing for a Backlog or On hold game played on 3+ days in the last 3 weeks (from: its status now). Nothing is stored`,
+    query: { summary: 'true = the counts, and only the items that have a status already (from): what the home page asks' },
     returns: '{ items: [{ game_id, title, cover_url, status, from?, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
   });
   r.post('/api/v1/statuses/suggestions/apply', (c) => {
@@ -518,10 +559,13 @@ export function register(r, app, ctx) {
     if (picked.size > BULK_MAX) throw new HttpError(400, `Change up to ${BULK_MAX.toLocaleString('en-US')} games at a time.`);
     const b = c.body.set && typeof c.body.set === 'object' && !Array.isArray(c.body.set) ? c.body.set : {};
     const keys = Object.keys(b);
-    if (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0])) throw new HttpError(400, 'set must hold one of status, rating, favorite or hidden');
-    const [field] = keys;
-    let value;
-    if (field === 'status') {
+    // (how you have them may say from what with it: { have: 'subscription', have_via: 'Game Pass' })
+    const haveSet = 'have' in b && keys.every((k) => k === 'have' || k === 'have_via');
+    if (!haveSet && (keys.length !== 1 || !['status', 'rating', 'favorite', 'hidden'].includes(keys[0]))) throw new HttpError(400, 'set must hold one of status, rating, favorite, hidden or have');
+    const field = haveSet ? 'have' : keys[0];
+    let value; let via = null;
+    if (haveSet) ({ have: value, have_via: via } = haveFields(b));
+    else if (field === 'status') {
       if (!STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
       value = b.status;
     } else if (field === 'rating') {
@@ -531,23 +575,28 @@ export function register(r, app, ctx) {
       if (value !== null && !(value >= 0 && value <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10, or null');
     } else value = flag(b[field]);
     // gone since they were picked (merged, deleted, or the id is another game's now): left alone
-    const rows = db.prepare(`SELECT id, created_at, ${field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
+    const rows = db.prepare(`SELECT id, created_at, ${haveSet ? "COALESCE(have, '') || char(31) || COALESCE(have_via, '')" : field} v FROM games WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify([...picked.keys()]))
       .filter((g) => picked.get(g.id) === undefined || picked.get(g.id) === g.created_at);
     if (!rows.length) throw new HttpError(409, 'These games changed or were removed. Pick them again.');
     // a game with play is never a wish (as PATCH /games/{id}): it is left as it is, the rest go on
     const played = value === 'wishlist' ? rows.filter((g) => hasPlay(db, g.id)) : [];
     const skip = new Set(played.map((g) => g.id));
-    const ids = rows.filter((g) => g.v !== value && !skip.has(g.id)).map((g) => g.id);
+    // (a way to have them sent without "from what" leaves games already had that way as they are)
+    const isSame = !haveSet ? (g) => g.v === value
+      : 'have_via' in b ? (g) => g.v === `${value || ''}\x1f${via || ''}` : (g) => g.v.split('\x1f')[0] === (value || '');
+    const ids = rows.filter((g) => !isSame(g) && !skip.has(g.id)).map((g) => g.id);
     const n = `${ids.length} game${ids.length === 1 ? '' : 's'}`;
     const label = field === 'status' ? `Set the status of ${n}` : field === 'rating' ? (value == null ? `Cleared the rating of ${n}` : `Rated ${n}`)
-      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites` : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
+      : field === 'favorite' ? `${value ? 'Added' : 'Removed'} ${n} ${value ? 'to' : 'from'} favorites`
+        : field === 'have' ? (value ? `Said how you have ${n}` : `Cleared how you have ${n}`) : `${value ? 'Hid' : 'Showed'} ${n} ${value ? 'from' : 'in'} the library`;
     const rest = { count: ids.length, unchanged: rows.length - ids.length - played.length, played: played.length, gone: picked.size - rows.length };
     if (!ids.length) return { ok: true, ...rest, change: null };
     return fix(c, { kind: 'bulk_games', label, scope: { games: ids } }, () => {
       const now = Date.now();
-      const set = db.prepare(`UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
+      const set = db.prepare(haveSet ? 'UPDATE games SET have = ?, have_via = ?, updated_at = ? WHERE id = ?' : `UPDATE games SET ${field} = ?, updated_at = ? WHERE id = ?`);
       for (const id of ids) {
-        set.run(value, now, id);
+        if (haveSet) set.run(value, via, now, id); else set.run(value, now, id);
+        if (field === 'rating') dateRating(id, value, now);
         if (field !== 'status') continue;
         if (value === 'playing') markPlayingNow(db, id, now);
         else stampStatusDate(db, id, value, { now });
@@ -555,8 +604,8 @@ export function register(r, app, ctx) {
       return { ok: true, ...rest };
     });
   }, {
-    summary: `Set the status, rating, favorite or hidden of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
-    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } }', query: FIX_Q,
+    summary: `Set the status, rating, favorite, hidden or how you have them of up to ${BULK_MAX} games at once, as one fix with one Undo. Games already so are left alone, and one with play is never put on the wish list`,
+    body: '{ games: [{ id, created_at? (as listed: a reused id is then never changed) } | id], set: { status } | { rating: 0-10 | null } | { favorite: true|false } | { hidden: true|false } | { have: bought|subscription|borrowed|disc|null, have_via?: text } }', query: FIX_Q,
     returns: `{ ok, count (changed), unchanged, played (not made a wish: they have play), gone }.${FIX_RET} change is null when nothing changed.`,
   });
 

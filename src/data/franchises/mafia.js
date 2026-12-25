@@ -5,6 +5,10 @@ export default {
     ['Mafia', '2K Czech', 'Lost Heaven and Empire Bay, made by Illusion Softworks, later 2K Czech'],
     ['Mafia III', 'Hangar 13', 'New Bordeaux, the Definitive Editions and the Sicilian prequel'],
   ],
+  guide: {
+    about: 'Crime stories in invented American cities and, in The Old Country, in Sicily.',
+    start: 'Mafia: Definitive Edition, then Mafia II. The Old Country is set before them all.',
+  },
   look: ['#5a1a1a', '#b79a62'],
   map: {
     kind: 'rail', title: 'A century of the family',

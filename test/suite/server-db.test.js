@@ -766,7 +766,7 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.equal(tag(neu, 'TemplateURL'), 'https://raw.githubusercontent.com/cmgfender/playtracker/main/unraid/vestigo.xml');
     assert.deepEqual(config(old).map(([n, t]) => [n, t.replace(/^PLAYTRACKER_/, 'VESTIGO_')]), config(neu), 'same fields, new variable names');
     assert.deepEqual(config(old).filter(([, t]) => /_/.test(t) && !/^LOG_LEVEL$/.test(t)).map(([, t]) => t).sort(),
-      ['PLAYTRACKER_CAPTURES_DIR', 'PLAYTRACKER_CORS_ORIGIN', 'PLAYTRACKER_LOG_FILE', 'PLAYTRACKER_PASSWORD', 'PLAYTRACKER_SECURE_COOKIE']);
+      ['PLAYTRACKER_ALLOWED_HOSTS', 'PLAYTRACKER_CAPTURES_DIR', 'PLAYTRACKER_CORS_ORIGIN', 'PLAYTRACKER_LOG_FILE', 'PLAYTRACKER_PASSWORD', 'PLAYTRACKER_SECURE_COOKIE', 'PLAYTRACKER_TRUST_PROXY']);
     for (const xml of [old, neu]) {
       assert.match(xml, /<Config Name="Game captures" Target="\/captures" Default="" Mode="ro" [^>]*Type="Path" [^>]*Required="false"/);
       assert.match(xml, /<Config Name="Captures folder" Target="(?:VESTIGO|PLAYTRACKER)_CAPTURES_DIR" Default="" [^>]*Type="Variable" [^>]*Required="false"/);
@@ -779,6 +779,7 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.ok((tag(profile, 'Profile') || '').trim().length > 100, 'CA blocks a submission whose <Profile> is missing or empty');
     const neu = read('unraid/vestigo.xml');
     for (const t of ['Icon', 'Overview', 'Project', 'Support', 'TemplateURL', 'Category', 'License']) assert.ok(tag(neu, t), `vestigo.xml has <${t}>`);
+    assert.equal((neu.match(/<Requires\b/g) || []).length, 1, 'one <Requires>: an empty second one hides what the first says');
     assert.doesNotMatch(neu, /--restart/, 'Unraid autostart owns restarts; CA rejects run arguments it considers unsafe');
     assert.doesNotMatch(tag(neu, 'Category'), /Status:/, 'Status: is a retired category');
     assert.match(tag(neu, 'Overview'), /AI disclosure/);
@@ -791,6 +792,7 @@ describe('packaging: existing containers keep updating with no change', () => {
     assert.match(docker, /^\s+PLAYTRACKER_DATA=\/data \\$/m, 'the baked data default keeps the old name (a baked VESTIGO_DATA would beat a user\'s PLAYTRACKER_DATA)');
     assert.doesNotMatch(docker, /VESTIGO_DATA=/);
     for (const re of [/PORT=7720/, /^VOLUME \["\/data"\]$/m, /^EXPOSE 7720$/m, /^STOPSIGNAL SIGTERM$/m, /^HEALTHCHECK /m, /PUID=99/, /PGID=100/]) assert.match(docker, re);
+    assert.match(docker, /^HEALTHCHECK [^\n]*\\\n\s*CMD wget [^\n]*\/api\/v1\/health/m, 'the health check starts no second node');
     const ci = read('.github/workflows/docker.yml');
     // the image existing installs pull is built and pushed on its own; the new name is a copy
     // that can never fail that build

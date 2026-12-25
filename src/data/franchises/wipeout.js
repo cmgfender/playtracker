@@ -6,6 +6,11 @@ export default {
     ['Wipeout', 'Psygnosis', "Psygnosis' games on PlayStation and the N64"],
     ['Wipeout Fusion', 'Studio Liverpool', 'The renamed studio, from Fusion on PS2 to 2048 on Vita'],
   ],
+  guide: {
+    about: "Studio Liverpool's anti-gravity racing with weapons and electronic music, on PlayStation since 1995.",
+    start: 'WipEout Omega Collection, which gathers HD, Fury and 2048.',
+  },
+  look: ['#14407a', '#f07a1c'],
   entries: [
     [1995, 'Wipeout'],
     [1996, 'Wipeout 2097', 'main', { aka: ['Wipeout XL'] }],

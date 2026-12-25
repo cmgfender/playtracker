@@ -7,6 +7,11 @@ export default {
     ['Game & Wario', 'Wii U and 3DS', 'Game & Wario on the GamePad, and Gold'],
     ['WarioWare: Get It Together!', 'Switch', 'Playing as the cast in Get It Together!, and poses in Move It!'],
   ],
+  guide: {
+    about: "Nintendo's games of a few seconds each: read a word or two, do the thing, and on to the next.",
+    start: 'Any of them: the controls differ from game to game.',
+  },
+  look: ['#8a6a12', '#8a3fb0'],
   entries: [
     [2003, 'WarioWare, Inc.: Mega Microgame$!', 'main', { aka: ['WarioWare, Inc.: Mega Microgames!'] }],
     [2003, 'WarioWare, Inc.: Mega Party Game$!', 'main', { aka: ['WarioWare, Inc.: Mega Party Games!'] }],

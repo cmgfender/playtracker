@@ -22,6 +22,11 @@ import { catalogConflicts } from './catalog-conflicts.js';
 // games that are otherwise close. It is capped, so what you have time for and what you marked still
 // decide, and it is said as a forecast, apart from the 0-100 score.
 //
+// Before there are enough ratings to test a forecast on, two plainer clues order the games new to you:
+// how much one is like a game you rated 4 of 5 or more, made a favorite or played for 20 hours, and how IGDB's players
+// rate it. Both are smaller than a forecast's lift. Once there are enough ratings they step aside,
+// also when the forecast fails its check: then your ratings say such clues do not order your picks.
+//
 // A game is not a film: it is tried, played for weeks, dropped, finished or never finished, and the
 // library already says which (status, rating, play). So what you say about a pick goes there (the
 // picker's dialog sets Backlog, Dropped, Paused, Beaten for you) and only what a status cannot say is
@@ -29,12 +34,16 @@ import { catalogConflicts } from './catalog-conflicts.js';
 //
 // The aggregates come from indexed SQL (entries, the per-day rollup, achievements, session-length
 // frequencies) and are memoized until the next write.
-import { HttpError, fmtMinutes } from '../util.js';
-import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, ownedMemo } from './stats.js';
-import { achievementTotals } from './ach-totals.js';
+import { HttpError, fmtMinutes, scanRows } from '../util.js';
+import { Columns } from './columns.js';
+import { memo, unmemoized, dayKey, parseDay, addDays, playedGameIds, sittingMemo, sittingParts, ownedMemo } from './stats.js';
+import { achievementLists } from './ach-totals.js';
 import { gameDays } from './play-months.js';
-import { forecasts } from './enjoyment.js';
+import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
+import { passedOver } from './passed.js';
+import { leanAway, tonight } from './tonight.js';
+import { askGames } from './ask-games.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -60,6 +69,12 @@ const FORECAST_CAP = 0.12;
 const FORECAST_FULL = 1.5; // out of 10
 // a game you tried and left has to look half a star better than one you never opened to get the same lift
 const TRIED_BAR = 1; // out of 10
+// with few ratings: the lift for being like a game you liked, and for IGDB's score
+const LIKED = 0.08;
+const PLAYED_LOT = 20 * 60; // minutes: nobody plays a game that long without liking something about it
+const PLAYED_SHARE = 0.75; // ... which says a little less than stars do
+const LIKED_MOST = 40; // games it is compared with
+const SCORE_CAP = 0.05;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
 const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', paused: 'Marked Paused' };
 // What is kept about a pick, one line a game:
@@ -114,13 +129,41 @@ function hash01(seed, n) {
 }
 
 // ---------------------------------------------------------------- per-game aggregates (SQL)
+/**
+ * Each game's usual session length, and the library's: { lengths: Map game id -> { median, n }, overall }.
+ * Counted by copy, those of before the last few months once (stats.js sittingParts): a new session adds to them.
+ * (The recent ones found by time: SQLite would go through every session by copy, to group them.)
+ */
+function sessionLengths(db) {
+  const LENGTH = { entry_id: 'int', m: 'num', n: 'int' };
+  const parts = sittingParts(db, 'suggest-lengths', (from, to) => new Columns(LENGTH, scanRows(db, `SELECT s.entry_id, s.minutes m, COUNT(*) n FROM sessions s ${from == null ? '' : 'INDEXED BY sessions_kind_time'} JOIN entries e ON e.id = s.entry_id
+    WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
+      AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ${30 * HOUR})
+      ${from == null ? '' : `AND s.sort_time >= ${from}`} ${to == null ? '' : `AND s.sort_time < ${to}`}
+    GROUP BY s.entry_id, s.minutes`)));
+  const gameOf = new Map(db.prepare('SELECT id, game_id FROM entries WHERE excluded = 0').all().map((e) => [e.id, e.game_id]));
+  const byGame = new Map(); const all = new Map(); // -> Map minutes -> how many sessions of that length
+  for (const part of parts) {
+    const [entry, minutes, count] = ['entry_id', 'm', 'n'].map((k) => part.field(k));
+    for (let i = 0; i < part.length; i++) {
+      const id = gameOf.get(entry(i)); const m = minutes(i); const n = count(i);
+      let l = byGame.get(id);
+      if (!l) byGame.set(id, l = new Map());
+      l.set(m, (l.get(m) || 0) + n);
+      all.set(m, (all.get(m) || 0) + n);
+    }
+  }
+  const usual = (l) => median([...l].sort((a, b) => a[0] - b[0]));
+  return { lengths: new Map([...byGame].map(([id, l]) => [id, { median: usual(l), n: [...l.values()].reduce((a, c) => a + c, 0) }])), overall: usual(all) };
+}
+
 function libraryRows(db, now) {
   return memo(db, `suggest-rows:${dayKey(now)}`, () => {
     const d60 = dayKey(addDays(now, -59)); const d14 = dayKey(addDays(now, -13)); const d3 = dayKey(addDays(now, -2));
     // what your copies, their play and their unlocks add up to, a game; the games themselves are read each time
     const sums = ownedMemo(db, `suggest-sums:${dayKey(now)}`, () => {
       const days = gameDays(db); const lists = new Map();
-      for (const a of achievementTotals(db)) {
+      for (const a of achievementLists(db)) {
         if (a.excluded) continue;
         const l = lists.get(a.game_id);
         if (l) { l.total += a.total; l.unlocked += a.unlocked; } else lists.set(a.game_id, { total: a.total, unlocked: a.unlocked });
@@ -146,22 +189,7 @@ function libraryRows(db, now) {
       .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
     // (a weekly sync's delta is a week of play, not a session), one row per distinct length
-    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => {
-      const freq = db.prepare(`SELECT e.game_id, s.minutes m, COUNT(*) n FROM sessions s JOIN entries e ON e.id = s.entry_id
-        WHERE s.kind = 'play' AND s.minutes > 0 AND e.excluded = 0
-          AND ((s.started_at IS NOT NULL AND s.ended_at > s.started_at) OR s.window_start IS NULL OR s.window_end - s.window_start <= ?)
-        GROUP BY e.game_id, s.minutes ORDER BY e.game_id, s.minutes`).all(30 * HOUR);
-      const byGame = new Map(); const all = new Map();
-      for (const f of freq) {
-        let l = byGame.get(f.game_id);
-        if (!l) byGame.set(f.game_id, l = []);
-        l.push([f.m, f.n]);
-        all.set(f.m, (all.get(f.m) || 0) + f.n);
-      }
-      const lengths = new Map([...byGame].map(([id, l]) => [id, { median: median(l), n: l.reduce((a, [, c]) => a + c, 0) }]));
-      const overall = median([...all].sort((a, b) => a[0] - b[0]));
-      return { lengths, overall };
-    });
+    const { lengths, overall } = sittingMemo(db, 'suggest-lengths', () => sessionLengths(db));
     const played = playedGameIds(db);
     const conflicts=catalogConflicts(db);
     // the game you know under each name: rated, finished or dropped, or played two hours
@@ -177,8 +205,11 @@ function libraryRows(db, now) {
       if (row.rating == null && !['beaten', 'completed', 'dropped'].includes(row.status) && row.minutes < 120) continue;
       if (!known.has(row.work) || weight(row) > weight(known.get(row.work))) known.set(row.work, row);
     }
-    // tracked play in a usual week, over the last 60 days
-    return { rows, lengths, overall, known, weekly: (m60 * 7) / 60 };
+    // tracked play in a usual week, over the last 60 days, or since tracking began if that is later
+    // (none before two weeks of it, as the backlog's forecast: the first days say little of a usual week)
+    const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated = 0').get().d;
+    const tracked = first ? Math.min(60, Math.round((Date.parse(`${dayKey(now)}T12:00:00`) - Date.parse(`${first}T12:00:00`)) / DAY) + 1) : 0;
+    return { rows, lengths, overall, known, weekly: tracked >= 14 ? (m60 * 7) / tracked : 0 };
   });
 }
 
@@ -192,15 +223,15 @@ function feedbackMap(db, now) {
 }
 
 /**
- * For each of these games, the game you called not for you that it is most like: { id, share (0..1) }.
+ * For each of these games, the one of `others` (called not for you, or liked) that it is most like: { id, share (0..1) }.
  * 1 in the same series, else the share of genres and themes the two have in common, from half of them
  * up. A single shared genre is no likeness: "Adventure" is on half of any library.
  */
-function likeness(db, ids, turnedDown) {
+function likeness(db, ids, others) {
   const out = new Map();
-  if (!ids.length || !turnedDown.length) return out;
+  if (!ids.length || !others.length) return out;
   const tags = new Map();
-  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'franchise') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify([...ids, ...turnedDown]))) {
+  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'franchise') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify([...ids, ...others]))) {
     let g = tags.get(t.game_id);
     if (!g) tags.set(t.game_id, g = { series: new Set(), kinds: new Set() });
     (t.kind === 'franchise' ? g.series : g.kinds).add(t.name);
@@ -209,9 +240,9 @@ function likeness(db, ids, turnedDown) {
     const g = tags.get(id);
     if (!g) continue;
     let most = null;
-    for (const no of turnedDown) {
+    for (const no of others) {
       const x = tags.get(no);
-      if (!x) continue;
+      if (!x || no === id) continue;
       let share = 0;
       if ([...g.series].some((n) => x.series.has(n))) share = 1;
       else {
@@ -363,7 +394,7 @@ function forecastWhy(f, all) {
 /**
  * Picks for the given time and mode.
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
- *         chase (include beaten games with achievements left), now }
+ *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"), now }
  */
 export function suggest(db, opts = {}) {
   const now = opts.now ?? Date.now();
@@ -383,11 +414,14 @@ export function suggest(db, opts = {}) {
 
   const { rows, lengths, overall, known, weekly } = libraryRows(db, now);
   const fb = feedbackMap(db, now);
+  const mood = tonight(db, now);
+  const away = new Set(mood?.games.map((g) => g.id));
+  const asked = opts.q != null && opts.q !== '' ? askGames(db, opts.q, rows.filter((g) => !g.hidden && !g.all_excluded), now) : null;
   // the game played most in the last three days is left for "Keep going"
   let justPlayed = null;
-  if (mode !== 'keep') for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
+  if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
@@ -396,7 +430,7 @@ export function suggest(db, opts = {}) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
         : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
-          : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+          : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);
@@ -424,6 +458,15 @@ export function suggest(db, opts = {}) {
   const lift = (value, bar = 0) => Math.max(-1, Math.min(1, (value - ahead.usual - bar) / FORECAST_FULL)) * FORECAST_CAP;
   const alike = likeness(db, fresh.map((c) => c.g.id), [...fb].filter(([, f]) => f.action === 'less').map(([id]) => id));
   const titles = new Map(rows.map((g) => [g.id, g.title]));
+  const early = fresh.length > 0 && rows.filter((g) => g.rating > 0 && g.status !== 'wishlist').length < MIN_RATINGS;
+  const loved = early ? rows.filter((g) => !g.hidden && !['wishlist', 'dropped'].includes(g.status) && fb.get(g.id)?.action !== 'less' && (g.rating >= 8 || (g.rating == null && (g.favorite || g.minutes >= PLAYED_LOT))))
+    .sort((a, b) => (b.rating ?? (b.favorite ? 8 : 0)) - (a.rating ?? (a.favorite ? 8 : 0)) || b.minutes - a.minutes || a.id - b.id).slice(0, LIKED_MOST) : [];
+  const lovedBy = new Map(loved.map((g) => [g.id, g]));
+  const near = likeness(db, fresh.filter((c) => !c.x.edition && !lovedBy.has(c.g.id)).map((c) => c.g.id), [...lovedBy.keys()]);
+  const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
+  const passed = mode === 'keep' ? new Map() : passedOver(db, now);
+  const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -431,10 +474,35 @@ export function suggest(db, opts = {}) {
       const why = forecastWhy(c.forecast, ahead);
       if (why) c.x.why.forecast = why;
     } else if (ahead?.ranks && c.x.edition?.rating != null && isNew(c)) c.score = clamp01(c.score + lift(c.x.edition.rating));
+    const to = near.get(c.g.id);
+    if (to) {
+      const l = lovedBy.get(to.id);
+      const said = l.rating != null || l.favorite;
+      c.score = clamp01(c.score + LIKED * to.share * (said ? 1 : PLAYED_SHARE));
+      c.x.why.near = { text: `Much like ${l.title}, ${l.rating != null ? `which you rated ${l.rating / 2} of 5` : l.favorite ? 'one of your favorites' : `which you played for ${fmt(l.minutes)}`}`, value: l.id, id: 'like_liked', first: 2 };
+    }
+    const m = general.get(c.g.id);
+    if (m) {
+      // few votes say little: pulled to an ordinary 75, as the forecast reads it
+      const above = ((m.score - 75) / 15) * Math.sqrt(m.votes / (m.votes + 20));
+      c.score = clamp01(c.score + Math.max(-1, Math.min(1, above)) * SCORE_CAP);
+      if (above >= 0.5) c.x.why.general = { text: `IGDB’s players rate it ${Math.round(m.score)} of 100`, value: Math.round(m.score), id: 'igdb_score', first: 0.6 };
+    }
     const like = alike.get(c.g.id);
     if (like) {
       c.score = clamp01(c.score - ALIKE * like.share);
       c.x.why.alike = { text: `Much like ${titles.get(like.id)}, which you said is not for you`, value: like.id, negative: true };
+    }
+    // the first pick day after day, and never taken up (services/passed.js). Not a game you're playing
+    const over = c.g.status !== 'playing' && !(c.x.s.recent > 0) ? passed.get(c.g.id) : null;
+    if (over) {
+      c.score = clamp01(c.score - over.less);
+      c.x.why.passed = { text: `Suggested first on ${over.days} days and not taken up, so it moved down for now`, value: over.days, negative: true };
+    }
+    const off = lean.get(c.g.id);
+    if (off) {
+      c.score = clamp01(c.score - off.less);
+      if (off.less >= 0.05) c.x.why.tonight = { text: `A bit like ${off.title}, which you’re not in the mood for tonight`, value: null, negative: true };
     }
     c.rank = c.score + (mode === 'surprise' ? 0 : (hash01(seed, c.g.id) - 0.5) * 0.04);
   }
@@ -473,6 +541,8 @@ export function suggest(db, opts = {}) {
     typical_session_minutes: overall != null ? Math.round(overall) : null,
     picks: picks.map((c) => pickOut(c, def)),
     considered: scored.length,
+    asked: asked && { understood: asked.understood, ignored: asked.ignored },
+    tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)
     forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
@@ -489,6 +559,8 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
+  if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
+  if (x.why.tonight) reasons.push({ id: 'tonight', text: x.why.tonight.text, value: x.why.tonight.value });
   return {
     game_id: g.id,
     title: g.title,

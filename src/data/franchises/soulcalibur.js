@@ -6,6 +6,11 @@ export default {
     ['Soulcalibur III', 'Console era', 'III to V on PS2, PS3 and Xbox 360, with the Legends and Broken Destiny spin-offs'],
     ['Soulcalibur VI', 'Soulcalibur VI', 'Unreal Engine 4 retells the story from the first game'],
   ],
+  guide: {
+    about: "Namco's weapon fighting games, begun as Soul Edge: a cursed sword and everyone who wants it.",
+    start: 'Soulcalibur VI, which starts the story over after Soul Edge.',
+  },
+  look: ['#5a2a6a', '#d0a840'],
   entries: [
     [1995, 'Soul Edge', 'main', { aka: ['Soul Blade'] }],
     [1998, 'Soulcalibur'],

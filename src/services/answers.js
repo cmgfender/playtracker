@@ -126,6 +126,7 @@ export class Answers {
       this.store.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF; PRAGMA busy_timeout = 1000');
       this.store.exec('CREATE TABLE IF NOT EXISTS answers(key TEXT PRIMARY KEY, state TEXT NOT NULL, json TEXT NOT NULL)');
       this.read = this.store.prepare('SELECT json FROM answers WHERE key = ? AND state = ?');
+      this.find = this.store.prepare('SELECT 1 FROM answers WHERE key = ? AND state = ?');
       this.write = this.store.prepare('INSERT OR REPLACE INTO answers(key, state, json) VALUES (?, ?, ?)');
       // what another state left behind is of no use again (a state token never comes back,
       // except with a copy of the library as it then was - and the answers stay right for it)
@@ -159,6 +160,12 @@ export class Answers {
       const row = this.read.get(this.fullKey(key), state);
       return row ? JSON.parse(row.json) : undefined;
     } catch { return undefined; }
+  }
+
+  /** Is there an answer for `key` in library state `state`? */
+  has(key, state) {
+    if (!this.ok || state == null) return false;
+    try { return !!this.find.get(this.fullKey(key), state); } catch { return false; }
   }
 
   /** Keep `value` (worked out in library state `state`) for `key`, if it is plain JSON. */

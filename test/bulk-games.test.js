@@ -97,3 +97,42 @@ test('a blank rating clears it, never makes it 0', async () => {
     assert.equal(rows([a.id])[0].rating, null);
   }
 });
+
+test('a rating given to several at once is dated as one given on its own, and Undo puts the day back with it', async () => {
+  const [a, b] = await make(2, 'Dated');
+  const day = (g) => t.db.prepare('SELECT rated_at FROM rating_dates WHERE game_id = ?').get(g.id)?.rated_at ?? null;
+  await t.patch(`/games/${a.id}`, { rating: 6 });
+  t.db.prepare('UPDATE rating_dates SET rated_at = ? WHERE game_id = ?').run(NOW - 9 * DAY, a.id);
+  const from = Date.now();
+  const rated = await bulk([a.id, b.id], { rating: 8 });
+  assert.ok(day(a) >= from && day(b) >= from, 'both are dated now');
+  assert.equal((await t.post(`/changes/${rated.data.change.id}/undo`)).status, 200);
+  assert.deepEqual([day(a), day(b)], [NOW - 9 * DAY, null]);
+  // cleared together: no day is left behind, and it comes back with the rating
+  const cleared = await bulk([a.id], { rating: null });
+  assert.equal(day(a), null);
+  await t.post(`/changes/${cleared.data.change.id}/undo`);
+  assert.deepEqual([rows([a.id])[0].rating, day(a)], [6, NOW - 9 * DAY]);
+  // rated again since: the newer rating keeps its day, and is told once
+  const again = await bulk([b.id], { rating: 5 });
+  t.db.prepare('UPDATE rating_dates SET rated_at = rated_at - 5 WHERE game_id = ?').run(b.id);
+  await t.patch(`/games/${b.id}`, { rating: 9 });
+  const later = day(b);
+  const undone = await t.post(`/changes/${again.data.change.id}/undo`);
+  assert.deepEqual([rows([b.id])[0].rating, day(b), undone.data.kept], [9, later, 2], 'the rating and its time of change: its day is not counted beside them');
+});
+
+test('deleting or merging a game, undone: the day it was rated and its first forecast come back', async () => {
+  const [a, b] = await make(2, 'Forecast');
+  await t.patch(`/games/${a.id}`, { rating: 7 });
+  t.db.prepare('INSERT INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, 8.1, 7, ?)').run(a.id, NOW - 3 * DAY);
+  const kept = () => ['rating_dates', 'game_forecasts'].map((x) => t.db.prepare(`SELECT game_id FROM ${x} WHERE game_id IN (?, ?)`).all(a.id, b.id).map((r) => r.game_id));
+  const gone = await t.del(`/games/${a.id}`);
+  assert.deepEqual(kept(), [[], []]);
+  await t.post(`/changes/${gone.data.change.id}/undo`);
+  assert.deepEqual(kept(), [[a.id], [a.id]]);
+  const merged = await t.post(`/games/${b.id}/merge`, { source_ids: [a.id] });
+  assert.deepEqual(kept(), [[b.id], [b.id]]);
+  await t.post(`/changes/${merged.data.change.id}/undo`);
+  assert.deepEqual(kept(), [[a.id], [a.id]]);
+});

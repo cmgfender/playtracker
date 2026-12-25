@@ -6,6 +6,11 @@ export default {
     ['Myst III: Exile', 'The later sequels', 'Exile and Revelation from other studios, Uru and End of Ages from Cyan'],
     ['realMyst: Masterpiece Edition', 'Remakes', 'Cyan remakes Myst and Riven for modern systems and VR'],
   ],
+  guide: {
+    about: "Cyan's puzzle worlds: books carry you to other ages, and every age has to be worked out.",
+    start: 'Myst, then Riven, its direct sequel. Both have been remade.',
+  },
+  look: ['#24505a', '#b89a5a'],
   entries: [
     [1993, 'Myst'],
     [1997, 'Riven', 'main', { aka: ['Riven: The Sequel to Myst'] }],

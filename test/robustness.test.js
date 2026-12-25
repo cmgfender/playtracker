@@ -259,7 +259,7 @@ describe('ZIP uploads', () => {
       // the directory's own offset moved: point the end record at it again
       cut.writeUInt32LE(cutAt, cut.length - 22 + 16);
       assert.equal(readZip(whole).get('games.csv').length, 400);
-      refused(() => readZip(cut), 400, /Corrupt ZIP entry: games\.csv is cut short/);
+      refused(() => readZip(cut), 400, /damaged: games\.csv is cut short/);
     }
   });
 
@@ -277,7 +277,7 @@ describe('ZIP uploads', () => {
     assert.equal(readZip(lying, { maxBytes: 20_000 }).size, 3);
     // deflated files are still bounded by their declared size (and inflate stops there)
     refused(() => readZip(zip({ 'a.bin': big, 'b.bin': big, 'c.bin': big }), { maxBytes: 10_000 }), 413, /too large/);
-    refused(() => readZip(zip({ 'a.bin': big }, () => ({ usize: 10 }))), 400, /Corrupt ZIP data in a\.bin/);
+    refused(() => readZip(zip({ 'a.bin': big }, () => ({ usize: 10 }))), 400, /damaged: a\.bin can’t be read/);
   });
 });
 

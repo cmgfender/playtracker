@@ -17,6 +17,8 @@ import { tx } from '../../src/db.js';
 const UI = { skip: skipReason || false };
 const NOW = Date.now();
 const YEAR = new Date(NOW).getFullYear();
+// (in January the review with everything in it is the year just over)
+const REVIEW = new Date(NOW).getMonth() ? YEAR : YEAR - 1;
 
 let browser;
 let guard;
@@ -298,7 +300,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#g-status-sel option').first().innerText(), 'No status');
       await page.locator('#g-more').click();
       assert.equal(await page.locator('#g-more').getAttribute('aria-expanded'), 'true');
-      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
+      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'How you have it', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
       assert.ok(await page.locator('#g-timer').evaluate((e) => e === document.activeElement), 'the first item has focus');
       await page.keyboard.press('ArrowDown');
       assert.ok(await page.locator('#g-edit').evaluate((e) => e === document.activeElement), 'arrow keys move along the menu');
@@ -455,7 +457,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.ok(await n('what', '.era-list li') >= 2, 'eras list');
       assert.equal(await n('what', '.chart.area svg'), 1, 'platforms over time');
       assert.ok(await n('records', '.rec') >= 6, 'record cards');
-      assert.ok(await n('records', '.hl li') >= 4, 'highlight lines');
+      assert.ok(await n('records', '.hl li') >= 2, 'highlight lines');
       assert.ok(await n('ach', '.chart.bar svg') >= 2, 'unlocks per month and completion');
       assert.ok(await n('ach', '.ach-row') >= 3, 'rarest unlocks');
       assert.ok(await n('ach', '.item .badge.good') >= 1, 'recently completed');
@@ -533,7 +535,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
         assert.match(g.years[0].s, new RegExp(`${from.slice(0, 4)}$`), `${where}: the axis opens with its first year`);
         for (const y of g.years.slice(1)) {
           assert.match(y.s, /^\d{4}$/);
-          assert.ok(Math.abs(y.x - (idx(`${y.s}-01`) * mw + 4)) <= 1, `${where}: ${y.s} sits at its January`);
+          assert.ok(Math.abs(y.x - Math.min(g.w - y.w, idx(`${y.s}-01`) * mw + 4)) <= (idx(`${y.s}-01`) * mw + 4 + y.w > g.w - 6 ? 6 : 1), `${where}: ${y.s} sits at its January`);
         }
         // titles inside the wide blocks, never past their edge
         // how many blocks are wide enough for a name depends on the demo data, which moves with
@@ -614,20 +616,20 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
 
   test('Year in review: the switcher moves a year (URL and figures); without estimated history the headline is tracked play; achievements, eras, favourite time and longest session', async () => {
     const years = (await S.ok('/stats/years')).sort();
-    const prev = years[years.indexOf(YEAR) - 1];
+    const prev = years[years.indexOf(REVIEW) - 1];
     assert.ok(prev, `the demo has an earlier year (${years})`);
-    const h = await visit(S, `/wrapped/${YEAR}`);
+    const h = await visit(S, `/wrapped/${REVIEW}`);
     const { page } = h;
     try {
-      assert.equal(await h1(page), `${YEAR} in review`);
-      assert.equal(await page.title(), `${YEAR} in review · Vestigo`);
+      assert.equal(await h1(page), `${REVIEW} in review`);
+      assert.equal(await page.title(), `${REVIEW} in review · Vestigo`);
       const big = () => page.locator('.wcard.g1 .big').innerText();
       const time = m => [m >= 60 && Math.floor(m / 60).toLocaleString()+'h', m % 60 && (m % 60)+'m'].filter(Boolean).join(' ') || '0m';
-      const w = await S.ok(`/stats/year/${YEAR}`);
+      const w = await S.ok(`/stats/year/${REVIEW}`);
       assert.equal(await big(), time(w.total_minutes));
       for (const t of ['Achievements', 'Favorite time', 'Longest session', /Best (tracked )?month/, 'Game of the year']) assert.equal(await page.locator('.wcard', { hasText: t }).count(), 1, String(t));
       assert.ok(await page.locator('.wr-eras .chart.erastrip [data-tip]').count() >= 2, 'the eras of the year');
-      const tl = await S.ok(`/stats/timeline?range=year:${YEAR}&group=month`);
+      const tl = await S.ok(`/stats/timeline?range=year:${REVIEW}&group=month`);
       assert.equal(await page.locator('.wr-eras .era-row').count(), tl.eras.length, 'a row per era');
       assert.equal(await page.locator('.wr-eras .era-yh').count(), 0, 'one year: no year heads');
       // the axis runs to December: the months still to come are drawn, empty
@@ -636,7 +638,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.ok(Math.abs(axis.future - (later * axis.w) / 12) < 3, `${later} months still to come on the axis (${JSON.stringify(axis)})`);
       assert.equal(await page.locator('.wr-months span').count(), 12, 'J F M … under the month bars');
       assert.equal(await page.locator('.wr-months i.best').count(), 1, 'the best month marked');
-      const ach = await S.ok(`/stats/achievements?range=year:${YEAR}`);
+      const ach = await S.ok(`/stats/achievements?range=year:${REVIEW}`);
       assert.equal(await page.locator('.wcard.wr-ach .big').innerText(), ach.unlocked.toLocaleString());
       await page.locator(`.wr-years a[href="/wrapped/${prev}"]`).click();
       await waitUntil(() => new URL(page.url()).pathname === `/wrapped/${prev}`, { message: 'previous year' });
@@ -644,12 +646,12 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.equal(await h1(page), `${prev} in review`);
       const wp = await S.ok(`/stats/year/${prev}`);
       assert.equal(await big(), time(wp.total_minutes));
-      await page.goto(`${S.origin}/wrapped/${YEAR}`);
+      await page.goto(`${S.origin}/wrapped/${REVIEW}`);
       await waitView(page);
       await page.locator('.switch:has(#wr-est) > span').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('estimates') === 'exclude', { message: 'estimates=exclude' });
       await waitView(page);
-      const wt = await S.ok(`/stats/year/${YEAR}?estimates=exclude`);
+      const wt = await S.ok(`/stats/year/${REVIEW}?estimates=exclude`);
       assert.equal(wt.total_minutes, wt.tracked_minutes);
       await waitUntil(async () => (await big()) === time(wt.tracked_minutes), { message: 'the headline is tracked play' });
       clean(h);

@@ -75,7 +75,7 @@ export async function rememberGames(view, stale) {
           <div class="mem-tools">
             <label>System<select id="mem-system" class="input">${systemOptions}</select></label>
             <label>Release year<select id="mem-era" class="input"></select></label>
-            <label><span class="mem-search-label">Find a game</span><input id="mem-find" class="input" type="search" maxlength="90" aria-label="Find a game" placeholder="Search by title"></label>
+            <label><span class="mem-search-label">Find a game</span>${window.vestigoApp ? `<span class="search">${icon('search')}` : ''}<input id="mem-find" class="input" type="search" maxlength="90" aria-label="Find a game" placeholder="Search by title">${window.vestigoApp ? '</span>' : ''}</label>
           </div>
           <div class="mem-quick" role="group" aria-label="Quick system picks">${[['atari2600','Atari'],['nes','NES'],['genesis','Genesis'],['snes','SNES'],['gb','Game Boy'],['n64','N64'],['ps1','PS1'],['ps2','PS2'],['gamecube','GameCube'],['xbox_og','Xbox'],['x360','Xbox 360'],['ps3','PS3']].filter(([k]) => systems.some(s => s.key === k)).map(([k,l]) =>
             `<button class="btn sm" data-system="${k}">${l}</button>`).join('')}</div>

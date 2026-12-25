@@ -549,6 +549,18 @@ export const MIGRATIONS = [
     shown_at INTEGER NOT NULL
   );
   `,
+  // 28: how you have a game (bought, through a subscription, borrowed, on a disc) and, where it
+  //     helps, from what or whom ("Game Pass", "my brother"). Nothing is guessed for the games that
+  //     are here: a game says nothing until you do. Safe to run again.
+  (db) => {
+    const cols = new Set(db.prepare('PRAGMA table_info(games)').all().map((c) => c.name));
+    for (const col of ['have', 'have_via']) if (!cols.has(col)) db.exec(`ALTER TABLE games ADD COLUMN ${col} TEXT`);
+  },
+  // 29: what you paid for a game, in hundredths of your currency (services/cost.js). Nothing is
+  //     filled in: a game has no price until you type one. Safe to run again.
+  (db) => {
+    if (!db.prepare('PRAGMA table_info(games)').all().some((c) => c.name === 'paid')) db.exec('ALTER TABLE games ADD COLUMN paid INTEGER');
+  },
 ];
 
 /** Each by-hand copy holding hours from before it was added: those hours move to a playthrough copy, dates and all. */
@@ -668,12 +680,16 @@ function trackPlay(db) {
   const sat = `${early('OLD')} OR ${early('NEW')}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
+  // Import previews also depend on which copy and account a title will
+  // join. Changes to covers, achievement counts or poll times do not count.
+  const targets = ['id', 'account_id', 'ext_id', 'title', 'first_seen_at', 'playtime_min'];
+  const owners = ['id', 'platform', 'name', 'created_at'];
   const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
-  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', ...others];
+  const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', 'import_keys', ...others];
   // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
   // import and a restore write rows by the thousand.
-  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'] };
+  const rows = { entries: ['counting', 'copies'], achievements: ['unlocks'], accounts: ['import_keys'] };
   for (const k of others) (rows[LIBRARY_READS[k].table] ||= []).push(k);
   db.exec(`CREATE TEMP TABLE play_state(since TEXT NOT NULL, ${tokens.map((k) => `${k} TEXT NOT NULL`).join(', ')});
     INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
@@ -682,6 +698,10 @@ function trackPlay(db) {
     CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};
+    CREATE TEMP TRIGGER import_entry_changed AFTER UPDATE OF ${targets.join(', ')} ON main.entries ${differs(targets)} ${renew(['import_keys'])};
+    CREATE TEMP TRIGGER import_console_changed AFTER UPDATE OF meta ON main.entries
+      WHEN OLD.account_id IS NULL AND OLD.meta IS NOT NEW.meta ${renew(['import_keys'])};
+    CREATE TEMP TRIGGER import_owner_changed AFTER UPDATE OF ${owners.join(', ')} ON main.accounts ${differs(owners)} ${renew(['import_keys'])};
     ${Object.entries(rows).map(([table, all]) => `CREATE TEMP TRIGGER play_state_${table}_new AFTER INSERT ON main.${table} ${renew(all)};
     CREATE TEMP TRIGGER play_state_${table}_gone AFTER DELETE ON main.${table} ${renew(all)};`).join('\n')}
     ${others.map((k) => {
@@ -806,8 +826,36 @@ export function plannerStats(db) {
   try {
     db.exec('PRAGMA analysis_limit = 1000');
     const known = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get();
+    if (known) statsOutgrown(db); // (optimize alone passes over tables this connection has not read yet)
     db.exec(known ? 'PRAGMA optimize' : 'ANALYZE');
+    measured.delete(db);
   } catch { /* read-only, or busy: the plans stay as they were */ }
+}
+
+/** The library's size when its statistics were taken. (The highest id, not a count: found at once.) */
+const measured = new WeakMap();
+const sizes = (db) => db.prepare('SELECT (SELECT MAX(id) FROM games) games, (SELECT MAX(id) FROM entries) entries, (SELECT MAX(id) FROM sessions) sessions').get();
+const takenAt = (db) => db.prepare(`SELECT MAX(CASE tbl WHEN 'games' THEN n END) games, MAX(CASE tbl WHEN 'entries' THEN n END) entries, MAX(CASE tbl WHEN 'sessions' THEN n END) sessions
+  FROM (SELECT tbl, CAST(stat AS INTEGER) n FROM sqlite_stat1)`).get();
+
+/**
+ * When a write made the library many times larger (a game or two tried by hand, then Steam's 3,000 or a
+ * CSV): take the statistics again at once, also in the middle of that write. By the old ones every table
+ * still had a row or two, so the planner read all games once for each game: 30 seconds for the Library with
+ * nothing else answered meanwhile, until services/prepare.js found a quiet moment. A library that never
+ * had statistics has none to be stale.
+ */
+export function statsOutgrown(db) {
+  try {
+    if (!measured.has(db)) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get()) return;
+      measured.set(db, takenAt(db));
+    }
+    const was = measured.get(db); const now = sizes(db);
+    if (!Object.keys(now).some((t) => now[t] >= 200 && now[t] > 4 * (was[t] || 0))) return;
+    db.exec('PRAGMA analysis_limit = 1000; ANALYZE');
+    measured.set(db, now);
+  } catch { /* read-only, busy or a full disk: slower, never wrong */ }
 }
 
 /**
@@ -859,6 +907,12 @@ export function libraryReplaced(db) {
 /** Inside a transaction? (db.isTransaction from Node 22.16; tx()'s own depth before that) */
 export const inTx = (db) => db.isTransaction ?? (db._inTx > 0);
 
+/** SQLite's "database or disk is full", in words that say what happened and what to do. Any other error as it is. */
+export function fullDisk(err) {
+  if (err?.errcode !== 13 && !/database or disk is full/.test(err?.message)) return err;
+  return Object.assign(new Error('There is no free space on the disk that holds your library, so this was not saved. Free some space, then try again.', { cause: err }), { status: 507 });
+}
+
 let savepoints = 0;
 const thenable = (v) => v != null && typeof v.then === 'function';
 const notAsync = () => new Error('tx() takes a synchronous function: an async one would commit before its awaits ran');
@@ -891,9 +945,12 @@ export function tx(db, fn, { preview = false } = {}) {
     const out = fn();
     if (thenable(out)) throw notAsync();
     db.exec(preview ? 'ROLLBACK' : 'COMMIT');
+    if (preview) measured.delete(db); else statsOutgrown(db); // (a rollback takes statistics back too)
     return out;
   } catch (err) {
-    db.exec('ROLLBACK');
+    measured.delete(db);
+    // (a full disk ends the transaction by itself: "cannot rollback" would hide what went wrong)
+    if (inTx(db)) try { db.exec('ROLLBACK'); } catch { /* gone already */ }
     throw err;
   } finally {
     db._inTx = 0;

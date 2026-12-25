@@ -34,7 +34,19 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
   // A private album checks every visible identity in one read. No selected
   // title, game ID, file or choice has to be sent back to the server.
   if (identitiesOnly) return {games:[...games.values()],sessions:[],partial:false};
-  if (hidden) return {games:[...games.values()],spans:[],partial:false};
+  if (hidden) return {games:[...games.values()],spans:[],moments:[],partial:false};
+  // When something happened in a game. `at`: an achievement earned, to the second. `about`: other
+  // signs of play (a capture the platform dated, a time from an import), some of which are only when
+  // an app looked. They reach back over years no session covers. One row a game, its times as text,
+  // so a large library stays small here and on its way to a phone.
+  const unlocks = 'SELECT e.game_id AS game,a.unlocked_at AS t FROM achievements a JOIN entries e ON e.id=a.entry_id WHERE e.excluded=0 AND a.unlocked_at>0';
+  const signs = "SELECT e.game_id AS game,CAST(j.value AS INTEGER) AS t FROM entries e,json_each(CASE WHEN json_valid(e.hist) THEN e.hist ELSE '{}' END,'$.anchors') j WHERE e.excluded=0 AND j.value>0";
+  const moments = [];
+  for (const [field,sql] of [['at',`SELECT DISTINCT * FROM (${unlocks})`],['about',`${signs} EXCEPT ${unlocks}`]]) {
+    for (const m of db.prepare(`SELECT game,group_concat(t) AS times FROM (${sql}) GROUP BY game`).all()) {
+      if (games.has(m.game)) moments.push({game:m.game,[field]:m.times});
+    }
+  }
   if (spans) {
     // The server's own folder needs only when each play was and how sure that is: four numbers a
     // play, worked out by SQLite, so a large library's history fits a small container.
@@ -42,16 +54,17 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
     const rows = db.prepare(`SELECT e.game_id AS id,CASE WHEN ${precise} THEN s.started_at ELSE s.window_start END AS start,
       CASE WHEN ${precise} THEN s.ended_at ELSE s.window_end END AS end,
       CASE WHEN s.basis='steam-day' AND (s.started_at IS NULL OR s.started_at=0) THEN 2
-        WHEN ${precise} AND s.kind='play' AND (s.confidence='exact' OR s.source='manual') THEN 0 ELSE 1 END AS reason` + fromSessions + ' LIMIT 50001').all();
+        WHEN ${precise} AND s.kind='play' AND (s.confidence='exact' OR s.source='manual') THEN 0
+        WHEN ${precise} AND s.kind='play' AND s.confidence='pinned' THEN 3 ELSE 1 END AS reason` + fromSessions + ' LIMIT 50001').all();
     const partial = rows.length > 50000;
     if (partial) rows.pop();
-    return { games: [...games.values()], spans: rows, partial };
+    return { games: [...games.values()], spans: rows, moments, partial };
   }
   const sessions = db.prepare(selectSessions + fromSessions + ' LIMIT 50001').all();
   const partial = sessions.length > 50000;
   if (partial) sessions.pop();
   for (const s of sessions) s.day = s.day === 'steam-day' && !s.start;
-  return { games: [...games.values()], sessions, partial };
+  return { games: [...games.values()], sessions, moments, partial };
 }
 
 /** The copies a game holds ("steam:620"): they outlive its row in a merge or a rebuilt library. */
@@ -89,7 +102,12 @@ function usual(stem) {
   }
   return stem;
 }
-const hour = 3600000;
+const hour = 3600000, minute = 60000;
+// Names a phone, a camera or a browser makes up: they say nothing about the game. (The few that
+// parseCapture drops can't be a title either; a game called "Photo 51" still goes by its name.)
+const madeUp = /^(?:(?:img|image|photo|picture|dscn?|dscf|pxl|mvimg|vid|video|movie|mov|fullsizerender|screen ?shot|screen ?recording|rpreplay|capture|clip|replay|desktop|game bar)(?: ?(?:e?\d+|final ?\d*|at|[ap]m))*|\d{8}[\d ]*|[0-9a-f]{8}(?: [0-9a-f]{4}){3} [0-9a-f]{12}(?: \d+)*|[0-9a-f]{16,})$/;
+// What a phone's own camera writes. A photo of the room is not a capture of the game being played.
+const camera = /\.(?:hei[cf]|dng)$|^img_e?\d+(?: \d+| ?\(\d+\))*\.mov$/i;
 export function parseCapture(relative) {
   const parts = relative.split('/');
   const original = width(parts.pop()).replace(/\.[^.]+$/, '');
@@ -130,7 +148,7 @@ export function captureMatcher(catalog) {
   }
   // Up to 50,000 spans of play, kept as columns in the order they came (newest first) and found
   // by their start: none is longer than 26 hours, so a moment's spans start within 26 hours before it.
-  const reasons = ['session','estimate','day'];
+  const reasons = ['session','estimate','day','tracked'];
   let size = 0, starts = new Float64Array(1024), ends = new Float64Array(1024), ids = new Float64Array(1024), kinds = new Uint8Array(1024);
   function keep(id,start,end,reason) {
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || end <= start || end-start > 26*hour) return;
@@ -146,7 +164,8 @@ export function captureMatcher(catalog) {
     const precise = s.start != null && s.end != null;
     if (s.minutes <= 0 || !['play','estimate'].includes(s.kind)) continue;
     const reason = s.day ? 'day'
-      : precise && s.kind==='play' && (s.confidence==='exact' || s.source==='manual') ? 'session' : 'estimate';
+      : precise && s.kind==='play' && (s.confidence==='exact' || s.source==='manual') ? 'session'
+      : precise && s.kind==='play' && s.confidence==='pinned' ? 'tracked' : 'estimate';
     keep(s.game,precise ? s.start : s.from,precise ? s.end : s.to,reasons.indexOf(reason));
   }
   const byStart = new Uint32Array(size);
@@ -164,7 +183,59 @@ export function captureMatcher(catalog) {
     }
     return found.sort((a,b) => a-b).map(n => ({ id:ids[n], reason:reasons[kinds[n]], start:starts[n], end:ends[n] }));
   }
-  const order = ['steam','filename','session','copiedName','estimate','day'];
+  // What happened in each game, by time. An achievement is one kind, to the second. Other signs of
+  // play and the two ends of a tracked session are the other (a picture is often sent to a phone
+  // just after the game is closed): they suggest, and never decide.
+  // A time on the exact half hour is a date somebody typed or a list without times: left out.
+  let count = 0;
+  for (const m of catalog.moments || []) count += (m.at || m.about).split(',').length;
+  for (let i=0;i<size;i++) if (kinds[i]===0 || kinds[i]===3) count += 2;
+  const when = new Float64Array(count), whose = new Float64Array(count), firm = new Uint8Array(count);
+  {
+    const at = new Float64Array(count), id = new Float64Array(count), sure = new Uint8Array(count);
+    let n = 0;
+    for (const m of catalog.moments || []) for (const text of (m.at || m.about).split(',')) {
+      const t = Number(text);
+      if (Number.isSafeInteger(t) && t > 0 && t % (hour/2) !== 0) { at[n] = t; sure[n] = m.at ? 1 : 0; id[n++] = m.game; }
+    }
+    for (let i=0;i<size;i++) if (kinds[i]===0 || kinds[i]===3) {
+      at[n] = starts[i]; id[n++] = ids[i];
+      at[n] = ends[i]; id[n++] = ids[i];
+    }
+    count = n;
+    const sorted = new Uint32Array(n).map((_,i)=>i).sort((a,b)=>at[a]-at[b] || id[a]-id[b]);
+    for (let i=0;i<n;i++) { when[i] = at[sorted[i]]; whose[i] = id[sorted[i]]; firm[i] = sure[sorted[i]]; }
+  }
+  /** The games something happened in within twelve hours of a moment, nearest first: `firm` is how near an achievement was. */
+  function near(time) {
+    let lo = 0, hi = count;
+    while (lo < hi) { const mid = (lo+hi) >> 1; if (when[mid] < time-12*hour) lo = mid+1; else hi = mid; }
+    const found = new Map();
+    for (let i=lo; i<count && when[i] <= time+12*hour; i++) {
+      const away = Math.abs(when[i]-time);
+      let m = found.get(whose[i]);
+      if (!m) found.set(whose[i],m={id:whose[i],away:Infinity,at:0,firm:Infinity});
+      if (away < m.away) { m.away = away; m.at = when[i]; }
+      if (firm[i] && away < m.firm) m.firm = away;
+    }
+    return [...found.values()].sort((a,b)=>a.away-b.away || a.id-b.id);
+  }
+  // The titles that begin with these words ("halo" for "halo infinite"), and none that only share letters.
+  const begins = new Map();
+  for (const [title,ids] of titles) {
+    for (let at=title.indexOf(' '); at>0; at=title.indexOf(' ',at+1)) {
+      if (at >= 4) for (const id of ids) add(begins,title.slice(0,at),id);
+    }
+  }
+  /** Games whose title is the start of this name ("Forza Horizon 5 Standard Edition"), else that start with it. */
+  function similar(name) {
+    for (let at=name.lastIndexOf(' '); at>=4; at=name.lastIndexOf(' ',at-1)) {
+      const ids = titles.get(name.slice(0,at));
+      if (ids) return ids;
+    }
+    return begins.get(name) || new Set();
+  }
+  const order = ['steam','filename','session','tracked','near','similar','copiedName','estimate','day'];
   return (relative,modified) => {
     const parsed = parseCapture(relative);
     // A name dated past tomorrow is a wrong clock or a renamed file: the title still counts, its time does not.
@@ -182,12 +253,74 @@ export function captureMatcher(catalog) {
     // A known filename must not overrule a different or unresolved Steam ID.
     const conflict = parsed.steam.length > 1 || parsed.steam.some(id => !steam.has(id));
     let automatic = !conflict && !parsed.copied && choices.size === 1 ? choices.keys().next().value : null;
+    const exact = new Set(choices.keys());
+    const plain = !parsed.name || (!exact.size && madeUp.test(parsed.name));
+    const alike = exact.size || plain || parsed.steam.length ? new Set() : similar(parsed.name);
+    for (const id of alike) choices.set(id,{id,reason:'similar'});
+    const around = near(time), playing = new Set();
     for (const span of spansAt(time)) {
-      if (span.reason==='session' && automatic!==span.id) automatic=null;
+      if (span.reason==='session') { playing.add(span.id); if (automatic!==span.id) automatic=null; }
       const current=choices.get(span.id);
       if (!current || order.indexOf(current.reason)>order.indexOf(span.reason)) choices.set(span.id,span);
     }
-    const suggestions = [...choices.values()].sort((a,b)=>order.indexOf(a.reason)-order.indexOf(b.reason) || a.id-b.id);
-    return { automatic, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12) };
+    for (const {id,away,at} of around.slice(0,3)) {
+      const current=choices.get(id);
+      if (!current || order.indexOf(current.reason)>order.indexOf('near')) choices.set(id,{id,reason:'near',start:at,end:at,away});
+    }
+    // No name to go by, or one that fits several games: the time decides when it leaves no doubt.
+    // That is one tracked session, or an achievement earned within five minutes, with no other
+    // game touched for an hour either way. A file's modified time is when it was copied, so it never decides.
+    if (automatic==null && named!=null && !conflict && !parsed.copied && !camera.test(relative.split('/').pop())) {
+      const hourly = around.filter(m=>m.away<=hour).map(m=>m.id);
+      const sure = playing.size===1 ? [...playing][0] : !playing.size && around[0]?.firm<=5*minute ? around[0].id : null;
+      const fits = exact.size ? exact.has(sure) : plain || alike.has(sure);
+      if (sure!=null && fits && hourly.every(id=>id===sure)) automatic=sure;
+    }
+    const suggestions = [...choices.values()].sort((a,b)=>order.indexOf(a.reason)-order.indexOf(b.reason) || (a.away||0)-(b.away||0) || a.id-b.id);
+    // The one to name on the tile while it waits: right nine times in ten within two hours. Between
+    // two games of the same evening it is a coin toss once neither is within half an hour: then none.
+    const [first,second] = suggestions;
+    const torn = first?.reason==='near' && first.away>hour/2 && second?.reason==='near' && second.away<=2*hour;
+    const likely = automatic==null && first && !torn && order.indexOf(first.reason)<=order.indexOf('similar') &&
+      (first.reason==='near' ? first.away<=2*hour : second?.reason!==first.reason) && (named!=null || !['session','near','tracked'].includes(first.reason)) ? first.id : null;
+    // Whether the captures beside it may say what it shows, and which games its name leaves open ([] for any).
+    const open = automatic!=null || named==null || conflict || parsed.copied || !(exact.size || plain) ||
+      camera.test(relative.split('/').pop()) ? null : [...exact];
+    return { automatic, likely, time, timeSource:named != null ? 'filename' : 'modified', suggestions:suggestions.slice(0,12), open };
   };
+}
+
+/**
+ * Captures that say nothing themselves, by the ones taken before and after them. Between two of one
+ * game, each at most half an hour away, a capture is of that game; beside one within two hours it
+ * probably is. A game played in between, or tracked at that moment, speaks against it. Only times
+ * from file names count, and only captures that have their game without this. Changes the items it is given.
+ */
+export function besideCaptures(items) {
+  const known = items.filter(f=>f.assigned!=null && f.timeSource==='filename').map(f=>({time:f.time,game:f.assigned})).sort((a,b)=>a.time-b.time);
+  if (!known.length) return;
+  for (const f of items) {
+    if (f.assigned!=null || f.dismissed || f.manual || f.hidden || !f.open) continue;
+    let lo = 0, hi = known.length;
+    while (lo < hi) { const mid = (lo+hi) >> 1; if (known[mid].time < f.time) lo = mid+1; else hi = mid; }
+    // (one taken in the same second stands on both sides, unless others of that second differ)
+    let after = known[lo], before = after?.time===f.time ? after : known[lo-1];
+    for (let i=lo; known[i]?.time===f.time; i++) after = known[i].game===before.game ? after : known[i];
+    if (before && f.time-before.time > 2*hour) before = undefined;
+    if (after && after.time-f.time > 2*hour) after = undefined;
+    const game = (before || after)?.game;
+    if (game==null || (before && after && before.game!==after.game) || (f.open.length && !f.open.includes(game))) continue;
+    const others = f.suggestions.filter(s=>s.id!==game);
+    if (others.some(s=>s.reason==='session' || s.reason==='tracked')) continue;
+    const away = Math.min(before ? f.time-before.time : Infinity, after ? after.time-f.time : Infinity);
+    const between = before && after && f.time-before.time<=hour/2 && after.time-f.time<=hour/2 &&
+      !others.some(s=>s.reason==='near' && s.start>=before.time && s.start<=after.time);
+    if (between) f.automatic = f.assigned = game;
+    else {
+      const now = f.suggestions.find(s=>s.id===f.likely);
+      if (f.likely!=null && f.likely!==game && (now?.reason!=='near' || now.away<=away)) continue;
+    }
+    f.likely = between ? null : game;
+    f.suggestions = [{id:game,reason:'beside',start:(before || after).time,end:(after || before).time,away},...others].slice(0,12);
+  }
 }

@@ -5,6 +5,11 @@ export default {
     ['Paper Mario', 'The RPGs', "Partners, badges and levels, then Super Paper Mario's platforming"],
     ['Paper Mario: Sticker Star', 'Crafts', 'Battles fought with stickers, paint and origami, without levels'],
   ],
+  guide: {
+    about: 'Mario as a paper cut-out. The first games are role-playing games with turn-based battles, and later ones are adventures built on stickers, paint and origami.',
+    start: 'Paper Mario: The Thousand-Year Door, the second game.',
+  },
+  look: ['#a3281c', '#e8c04a'],
   entries: [
     [2000, 'Paper Mario'],
     [2004, 'Paper Mario: The Thousand-Year Door'],

@@ -47,5 +47,6 @@ export default {
     [2024, 'Dragon Quest III HD-2D Remake', 'remake', { of: 'Dragon Quest III' }],
     [2025, 'Dragon Quest I & II HD-2D Remake', 'remake', { of: ['Dragon Quest', 'Dragon Quest II'] }],
     [2026, 'Dragon Quest VII Reimagined', 'remake', { of: 'Dragon Quest VII' }],
+    [2026, 'Dragon Quest Monsters: The Withered World', 'spinoff'],
   ],
 };

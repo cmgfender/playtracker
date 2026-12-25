@@ -6,6 +6,11 @@ export default {
     ['Star Fox Adventures', 'Other studios', "Rare's Adventures, Namco's Assault and Q-Games' Command"],
     ['Star Fox 64 3D', 'Remakes and Zero', 'Star Fox 64 remade on 3DS and Switch 2, and Zero and Guard on Wii U'],
   ],
+  guide: {
+    about: "Nintendo's space shooters: Fox McCloud and his team in their Arwings.",
+    start: 'Star Fox 64, or its 2026 remake.',
+  },
+  look: ['#1f3f7a', '#d04a2a'],
   entries: [
     [1993, 'Star Fox', 'main', { aka: ['Starwing'] }],
     [1997, 'Star Fox 64', 'main', { aka: ['Lylat Wars'] }],

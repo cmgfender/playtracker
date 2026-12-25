@@ -18,7 +18,7 @@ import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/play
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED } from '../services/stats.js';
-import { signInStore, gameRow, recentFromDay, editionInfo } from './routes/common.js';
+import { signInStore, gameRow, recentFromDay, platformParam, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
@@ -29,6 +29,7 @@ import { register as discoverRoutes } from './routes/discover.js';
 import { register as accountsRoutes } from './routes/accounts.js';
 import { register as settingsRoutes } from './routes/settings.js';
 import { register as reportingRoutes } from './routes/reporting.js';
+import { register as homeAssistantRoutes } from './routes/homeassistant.js';
 import { register as transferRoutes } from './routes/transfer.js';
 import { register as historyRoutes } from './routes/history.js';
 import { register as systemRoutes } from './routes/system.js';
@@ -80,8 +81,9 @@ function context(app) {
   // step as part of the fix itself: a copy left out, moved, split off or merged takes its estimate
   // along at once, the preview counts it, and Undo puts it back. (Left to the next sync, a copy you
   // had stopped counting kept its assumed hours in every total until then.) True when it changed any.
-  const assumeInStep = () => {
-    try { const n = reconcileAssumed(db, settings, { log: app.log }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
+  // `game`: only one game's, when just its status or dates changed.
+  const assumeInStep = (game = null) => {
+    try { const n = reconcileAssumed(db, settings, { log: app.log, game }); return !!(n.created || n.updated || n.removed); } catch (e) { app.log?.error?.('Assuming hours failed', e); return false; }
   };
   /** Run a fix: a preview with dry_run, else made and kept. shape(result, change) is the answer. */
   const fix = (c, spec, fn, shape = (res, change) => (res && typeof res === 'object' && !Array.isArray(res) ? { ...res, change } : { ok: true, result: res, change })) => {
@@ -183,7 +185,7 @@ function context(app) {
     if (g != null && g !== '' && !allowed.includes(g)) throw new HttpError(400, `group must be ${allowed.join(', ')}`);
     return g || undefined;
   };
-  const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on') });
+  const insightOpts = (c) => ({ gameId: toInt(c.query.game_id), platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on') });
   const SESSION_REF_DOC = '{ session_id, minutes, game_id, title, cover_url, platform, started_at (null unless exact), ended_at, day (local, of the end), precise }';
 
   // what is being played now: seen by a platform, or timed with the play timer
@@ -209,6 +211,7 @@ export function registerRoutes(r, app) {
   settingsRoutes(r, app, ctx);
   transferRoutes(r, app, ctx);
   reportingRoutes(r, app);
+  homeAssistantRoutes(r, app, ctx);
   historyRoutes(r, app, ctx);
   librarianRoutes(r, app, ctx);
   systemRoutes(r, app, ctx);

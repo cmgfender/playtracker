@@ -25,6 +25,7 @@ import { parseCsv, importRows } from './importer.js';
 import { mergeEvidence, reinferMany, relearnStyle } from './inference.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements, nameKey, ACH_VERSION } from './achievements.js';
+import { fileOwner } from './fileowner.js';
 import { familyOf, markSamePlay, beyondRounding, NO_PLATFORM } from './platforms.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { HttpError } from '../util.js';
@@ -133,6 +134,28 @@ const when = (v) => {
   }
   return t(v);
 };
+/**
+ * The synced copies the file can be about. It holds one player's play: with several accounts of a
+ * platform here, only the one its games and hours fit is looked at (all of them when there is no telling).
+ */
+function ownCopies(db, tables) {
+  const all = db.prepare('SELECT e.id, e.account_id, e.platform, e.ext_id, e.title, e.game_id, e.playtime_min FROM entries e WHERE e.account_id IS NOT NULL').all();
+  const titleOf = new Map((tables.games || []).map((g) => [g.uuid, normalizeTitle(String(g.title || ''))]));
+  const listed = {
+    steam: (tables.steam_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.appid], minutes: Number(x.playtime_forever) })),
+    xbox: (tables.xbox_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id, x.modern_title_id], minutes: 0 })),
+    psn: (tables.playstation_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.play_duration) * 60 })),
+    nintendo: (tables.nintendo_games || []).map((x) => ({ uuid: x.game_uuid, ids: [x.title_id], minutes: Number(x.total_played_minutes) })),
+  };
+  const others = new Set();
+  for (const [platform, games] of Object.entries(listed)) {
+    const copies = all.filter((e) => e.platform === platform);
+    const owner = fileOwner(copies.map((e) => ({ account_id: e.account_id, id: e.ext_id, norm: normalizeTitle(e.title), minutes: e.playtime_min })),
+      games.map((g) => ({ ids: g.ids.filter(Boolean), norm: titleOf.get(g.uuid), minutes: g.minutes || 0 })));
+    if (owner != null) for (const e of copies) if (e.account_id !== owner) others.add(e.id);
+  }
+  return all.filter((e) => !others.has(e.id));
+}
 /** Unlocked: by the table's flag when it has one (a locked row's time is no unlock), else by an unlock time. */
 function unlockOf(row, flags, times) {
   const flag = cell(row, ...flags);
@@ -226,11 +249,22 @@ function mergeAchievements(db, work, res, now) {
 
 const tableName = (k) => ({ playStationGames: 'playstation_games', diaryEntries: 'diary' }[k] || k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`));
 
+/**
+ * One table of a GameTrack export on its own, by its first line. Read as a spreadsheet it would do
+ * harm: games.csv has no unlock times or play dates, and an achievement table has a "name" column.
+ */
+export function isGameTrackTable(text) {
+  const head = String(text).slice(0, 4000).replace(/^\uFEFF/, '').split(/[\r\n]/, 1)[0].toLowerCase().split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+  const has = (...keys) => keys.every((k) => head.includes(k));
+  return has('uuid', 'igdb_id', 'owned_platform') || ['game_uuid', 'steam_game_appid', 'xbox_game_title_id', 'playstation_game_npid'].some((k) => has(k));
+}
+
 /** Find GameTrack's CSV tables in an unzipped export (any folder depth). */
 export function gameTrackTables(files) {
   const tables = {};
   let counts = {};
-  for (const [name, buf] of files) {
+  for (const [path, buf] of files) {
+    const name = path.replace(/\\/g, '/'); // (a ZIP made on Windows can write folders its own way)
     const m = /(?:^|\/)([a-z_]+)\.csv$/i.exec(name);
     if (m) tables[m[1].toLowerCase()] = parseCsv(buf.toString('utf8'), { commaOnly: true, rejoin: true });
     else if (/(?:^|\/)manifest\.json$/i.test(name)) {
@@ -322,7 +356,9 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   };
 
   // what Vestigo already tracks
-  const synced = db.prepare('SELECT e.id, e.platform, e.ext_id, e.title, e.game_id FROM entries e WHERE e.account_id IS NOT NULL').all();
+  const synced = ownCopies(db, tables);
+  const ours = new Set(synced.map((e) => e.id));
+  const mine = (e) => e.account_id == null || ours.has(e.id);
   const byExt = new Map(synced.map((e) => [`${e.platform}:${String(e.ext_id).toUpperCase()}`, e]));
   const ext = (platform, id) => (id ? byExt.get(`${platform}:${String(id).toUpperCase()}`) : undefined);
   const syncedByTitle = new Map();
@@ -371,7 +407,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   const npEntry = new Map();
   if (achRows.get('psn').size) {
     for (const r of db.prepare(`SELECT DISTINCT e.id, e.account_id IS NULL local, substr(a.ach_id, 1, instr(a.ach_id, ':') - 1) np FROM achievements a JOIN entries e ON e.id = a.entry_id
-      WHERE e.platform = 'psn' AND instr(a.ach_id, ':') > 1 ORDER BY local, e.id`).all()) if (!npEntry.has(r.np)) npEntry.set(r.np, r.id);
+      WHERE e.platform = 'psn' AND instr(a.ach_id, ':') > 1 ORDER BY local, e.id`).all()) if ((r.local || ours.has(r.id)) && !npEntry.has(r.np)) npEntry.set(r.np, r.id);
   }
 
   // ---- the games: one per title, except that two releases of a title years apart are two games
@@ -501,7 +537,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   /** GameTrack has more hours of a game than the accounts and copies here count: raised, and asked about, as any import does. */
   const raise = (game, copy, held, gameIds) => {
     const families = new Set([...(SYNCED_FAMILY[copy.platform] || []), copy.platform].map(familyOf));
-    const counted = [...gameIds].flatMap((id) => entriesOf.all(id)).filter((e) => !e.excluded && (families.has(familyOf(e.platform)) || e.platform === 'manual' || NO_PLATFORM.has(e.platform)))
+    const counted = [...gameIds].flatMap((id) => entriesOf.all(id)).filter((e) => !e.excluded && mine(e) && (families.has(familyOf(e.platform)) || e.platform === 'manual' || NO_PLATFORM.has(e.platform)))
       .reduce((a, e) => a + e.playtime_min, 0);
     // (an account that reports no time at all has no figure of its own: any time GameTrack has is new)
     if (counted && !beyondRounding(copy.minutes, counted)) return;
@@ -606,7 +642,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         } else if (!same && lacking.length === 1) lacking[0].platform = old.platform;
       }
 
-      const here = [...game.gameIds].flatMap((id) => entriesOf.all(id));
+      const here = [...game.gameIds].flatMap((id) => entriesOf.all(id)).filter(mine);
       let counted = false; let added = false; let known = false;
       for (const c of copies) {
         const families = SYNCED_FAMILY[c.platform] || [];

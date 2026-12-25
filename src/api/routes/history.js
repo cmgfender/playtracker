@@ -7,7 +7,7 @@ import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js'
 import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
-import { memo } from '../../services/stats.js';
+import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
 import { findOrCreateGame, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, givenTitle } from '../../services/titles.js';
 import { reinferMany, reinferPendingAsync, styleOf, INFER_VERSION } from '../../services/inference.js';
@@ -22,7 +22,7 @@ import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
 import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
-import { checkSelectedGame, STATUSES, timeField, tooLong } from './common.js';
+import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -442,24 +442,31 @@ export function register(r, app, ctx) {
       const ts = h.tracking_start || e.first_seen_at;
       const rows = list.map((x, i) => {
         const s0 = timeField(x || {}, 'first_played_at'); const e0 = timeField(x || {}, 'last_played_at');
-        if (!s0 || !e0) throw new HttpError(400, `stretch ${i + 1} needs first_played_at and last_played_at`);
-        if (e0 < s0) throw new HttpError(400, `stretch ${i + 1} ends before it starts`);
+        if (!s0 || !e0) throw new HttpError(400, `Stretch ${i + 1} needs a start and an end (first_played_at and last_played_at)`);
+        if (e0 < s0) throw new HttpError(400, `Stretch ${i + 1} ends before it starts`);
         checkStart(s0);
-        if (ts && s0 >= ts) throw new HttpError(400, `stretch ${i + 1} starts after tracking began`);
+        if (ts && s0 >= ts) throw new HttpError(400, `Stretch ${i + 1} starts after tracking began. Play from then on is already counted`);
         const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
-        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `stretch ${i + 1}: minutes must be a whole number, 0 or more`);
+        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `Stretch ${i + 1} needs hours of 0 or more (minutes: a whole number)`);
         return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
       }).sort((x, y) => x[0] - y[0]);
-      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'stretches overlap');
+      for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'Two stretches overlap. Each has to start after the one before it ends');
       const open = rows.filter((r) => r[2] == null);
-      if (open.length > 1) throw new HttpError(400, 'only one stretch can leave its minutes out (it takes the rest)');
+      if (open.length > 1) throw new HttpError(400, 'Only one stretch can leave its hours empty: it takes the rest');
       const given = rows.reduce((a, r) => a + (r[2] ?? 0), 0);
       if (open.length) open[0][2] = total - given;
-      if (open.length ? given > total : given !== total) throw new HttpError(400, `the stretches add up to ${fmtMins(given)}, the history is ${fmtMins(total)}`);
+      if (open.length ? given > total : given !== total) throw new HttpError(400, `The stretches add up to ${fmtMins(given)}, but this history is ${fmtMins(total)}. Change the hours, or leave one empty to take the rest`);
       h.manual = { start: rows[0][0], end: rows.at(-1)[1], stretches: rows };
       h.mode = 'auto';
     }
     if (b.reset) { if (isPlaythrough(e)) h.manual=null; else delete h.manual; h.mode = 'auto'; }
+    // new dates for all of it: what was taken out of the charts on the old ones is no longer, nor the
+    // times one row was given (its note stays with the days it is on)
+    if ('mode' in b || 'first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset) {
+      delete h.left_out;
+      const notes = (h.row_edits || []).filter((x) => x[2].note != null).map(([from, to, x]) => [from, to, { note: x.note }]);
+      if (notes.length) h.row_edits = notes; else delete h.row_edits;
+    }
     if (b.acknowledge) {
       // "keep my dates": the evidence that disagrees with them is no longer pointed out
       if (!h.manual) throw new HttpError(400, 'There are no dates of yours to keep');
@@ -535,14 +542,16 @@ export function register(r, app, ctx) {
   r.get('/api/v1/history/review', (c) => {
     const limit = clamp(c.query.limit, 30, 1, 200);
     const offset = clamp(c.query.offset, 0, 0, 1e9);
-    const platform = c.query.platform || null;
+    const platform = platformParam(c.query);
     return memo(db, `hist-review:${limit}:${offset}:${platform}`, () => {
       const where = `e.baseline_min > 0 AND e.excluded = 0 AND json_extract(e.hist, '$.manual') IS NULL
         AND COALESCE(json_extract(e.hist, '$.mode'), 'auto') = 'auto' ${platform ? 'AND e.platform = ?' : ''}`;
       const args = platform ? [platform] : [];
       // (how uncertain each copy is, summed once: for the count, the total and which ones this page shows)
-      const unsure = db.prepare(`SELECT * FROM (SELECT e.id, (SELECT SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END)
-          FROM sessions s WHERE s.entry_id = e.id AND s.source = 'inferred') unc FROM entries e WHERE ${where}) WHERE unc > 0 ORDER BY unc DESC, id`).all(...args);
+      const doubt = sessionMemo(db, 'hist-doubt', () => new Map(db.prepare(`SELECT s.entry_id id, SUM(CASE WHEN s.kind = 'baseline' OR s.confidence = 'low' THEN s.minutes WHEN s.confidence = 'medium' THEN s.minutes * 0.5 ELSE 0 END) unc
+          FROM sessions s WHERE s.source = 'inferred' GROUP BY s.entry_id HAVING unc > 0`).all().map((x) => [x.id, x.unc])));
+      const unsure = db.prepare(`SELECT e.id FROM entries e WHERE ${where}`).all(...args).filter((x) => doubt.has(x.id))
+        .map((x) => ({ id: x.id, unc: doubt.get(x.id) })).sort((a, b) => b.unc - a.unc || a.id - b.id);
       const total = { n: unsure.length, m: unsure.reduce((t, x) => t + x.unc, 0) };
       const copy = db.prepare(`SELECT e.id, e.platform, e.baseline_min, e.hist, e.game_id, g.title, g.cover_url, a.name account_name
         FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id WHERE e.id = ?`);
@@ -588,8 +597,8 @@ export function register(r, app, ctx) {
   });
 
   r.get('/api/v1/history/summary', () => memo(db, 'hist-summary', () => {
-    const rows = db.prepare(`SELECT s.kind, s.confidence, COUNT(DISTINCT s.entry_id) entries, SUM(s.minutes) minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY s.kind, s.confidence`).all();
+    const rows = countedSessionMemo(db, 'hist-kinds', () => db.prepare(`SELECT s.kind, s.confidence, COUNT(DISTINCT s.entry_id) entries, SUM(s.minutes) minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE s.source = 'inferred' AND e.excluded = 0 GROUP BY s.kind, s.confidence`).all());
     const style = styleOf(db);
     // only titles that can still be enriched (as on /system): custom accounts never are
     const enrichable = db.prepare('SELECT id, platform FROM accounts').all().filter((a) => providers[a.platform]?.enrich).map((a) => a.id);

@@ -5,6 +5,10 @@ export default {
     ['Fable', 'Xbox', 'The first game and The Lost Chapters'],
     ['Fable II', 'Xbox 360', "Lionhead's sequels, spin-offs and the Anniversary remaster"],
   ],
+  guide: {
+    about: "Lionhead's fairy-tale role-playing games in Albion: grow from child to hero, or to villain, and be loved or feared for it.",
+    start: 'Fable, or Anniversary, its remake. Fable II is set 500 years later, and III fifty years after that.',
+  },
   look: ['#2f6b4f', '#d9a93a'],
   map: {
     kind: 'rail', title: 'The ages of Albion',

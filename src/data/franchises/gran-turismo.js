@@ -5,6 +5,11 @@ export default {
     ['Gran Turismo', 'PlayStation and PlayStation 2', 'The real driving simulator, from the first to 4'],
     ['Gran Turismo 5 Prologue', 'HD and online', 'From 5 Prologue to 7: online racing and Sport'],
   ],
+  guide: {
+    about: "Polyphony Digital's driving series for PlayStation: buy a car, earn licences and work your way up, with hundreds of real cars.",
+    start: 'Gran Turismo 7, the newest of the main games.',
+  },
+  look: ['#123a73', '#c9ced6'],
   entries: [
     [1997, 'Gran Turismo'],
     [1999, 'Gran Turismo 2'],

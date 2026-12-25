@@ -6,6 +6,10 @@ export default {
     ['Twisted Metal III', '989 Studios', "989 Studios' two PlayStation sequels"],
     ['Twisted Metal: Black', 'Incognito', 'Incognito, then Eat Sleep Play: from Black to the 2012 game'],
   ],
+  guide: {
+    about: 'Cars with rockets in a contest run by Calypso, who grants the winner a wish and usually spoils it.',
+    start: 'Twisted Metal: Black, or the 2012 game.',
+  },
   entries: [
     [1995, 'Twisted Metal'],
     [1996, 'Twisted Metal 2', 'main', { aka: ['Twisted Metal: World Tour'] }],

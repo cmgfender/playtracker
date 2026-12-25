@@ -18,8 +18,8 @@
 
 import { createHash } from 'node:crypto';
 import { statementRows } from '../util.js';
-import { dayKey, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
-import { achievementTotals, unlockList } from './ach-totals.js';
+import { dayKey, isKept, unnamedGames, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
+import { unlockList, achievementLists } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
 
@@ -158,7 +158,7 @@ export const CATEGORIES = ['playtime', 'library', 'genres', 'series', 'achieveme
 // kinds counted per year, platform, game, genre or series
 const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years']);
 
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const platformName = (p) => PLATFORM[p] || PLAYED_ON[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
 const n = (x) => x.toLocaleString('en-US');
 const ordinal = (x) => { const t = x % 100; return `${n(x)}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][x % 10] || 'th'}`; };
@@ -219,6 +219,10 @@ const BASIS = (b) => (b <= 1 ? 'tracked' : 'estimated');
 const PREC_RANK = { day: 0, month: 1, year: 2 };
 const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
 
+const MILESTONES = 'milestones2:';
+/** Are the milestones worked out already (isKept)? */
+export const milestonesKept = (db, { now = Date.now() } = {}) => isKept(db, MILESTONES + dayKey(now));
+
 /**
  * { day, first_day, total, notable_total, counts: { kind: n }, categories: { category: n }, years: [{ year, n }],
  *   reached: [{ id, kind, category, text, value, tier, grade (bronze|silver|gold|platinum), notable, day (YYYY-MM-DD) | null, precision: day|month|year|null,
@@ -226,16 +230,17 @@ const later = (a, b) => (a == null ? b : b == null ? a : a > b ? a : b);
  *   coming: [{ id, kind, category, text, target, current, percent, subject?, game_id?, title?, eta? (YYYY-MM-DD: around when, at the last 30 days' pace) }] nearest first }
  * `reached` holds the notable ones unless `all`; `category` keeps one category; `limit` cuts the list.
  */
-export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null } = {}) {
+export function milestones(db, { now = Date.now(), limit = 60, all = false, category = null, named = false } = {}) {
   const today = dayKey(now);
   // worked out once (until the next write or day): the highlights, a category and a limit are views of it
   // (your marks on games have a part in it only through these: marking one game seldom changes either)
-  const m = keptLibraryMemo(db, `milestones2:${today}`, () => {
+  const m = keptLibraryMemo(db, `${MILESTONES}${today}`, () => {
     const series = seriesOf(db, now); const marked = markedOnly(db);
     const which = createHash('sha256').update(JSON.stringify([[...series.names], [...series.notAGame], marked])).digest('hex');
     return unmarkedMemo(db, `career:${today}:${which}`, () => career(db, now, today, series, new Set(marked)));
   });
-  const inCat = (x) => !category || x.category === category;
+  const unnamed = unnamedGames(db, named); // (named: none that says a hidden game's name)
+  const inCat = (x) => (!category || x.category === category) && !unnamed.has(x.game_id);
   const shown = (all ? m.reached : m.reached.filter((r) => r.notable)).filter(inCat);
   const { reached, coming, ...rest } = m;
   return { ...rest, reached: shown.slice(0, limit), coming: coming.filter(inCat) };
@@ -558,7 +563,7 @@ function career(db, now, today, { names: series, notAGame }, marked) {
     if (ultra) ahead('ultra_rare', ultra + undOf('ultra'));
     if (score) ahead('gamerscore', score + undOf('points'));
     // completions (every achievement, or the platinum) and platinums, once per game, by their day
-    const sets = achievementTotals(db).filter((a) => !a.excluded);
+    const sets = achievementLists(db).filter((a) => !a.excluded);
     const firstOf = (pick) => {
       const m = new Map();
       for (const s of sets) { const t = pick(s); if (t != null && realTime(t) && titles.has(s.game_id) && (!m.has(s.game_id) || t < m.get(s.game_id))) m.set(s.game_id, t); }

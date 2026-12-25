@@ -5,8 +5,10 @@ import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
+import { forgetToday, recordSeen } from '../../services/passed.js';
+import { setTonight } from '../../services/tonight.js';
 import { HttpError, routeId, toInt } from '../../util.js';
-import { estimatesParam } from './common.js';
+import { estimatesParam, namedParam, HIDDEN_Q } from './common.js';
 import { playOptions, playLookupTitles } from '../../services/playoptions.js';
 import { BRAND } from '../../brand.js';
 
@@ -90,9 +92,9 @@ export function register(r, app, ctx) {
     return out;
   }, { summary: 'Forget a game\'s metadata: it is matched again automatically', query: matchQuery, returns: `{ ok }.${FIX_RET}` });
 
-  r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), ...insightOpts(c) }), {
+  r.get('/api/v1/stats/records', (c) => records(db, { range: c.query.range || 'all', group: groupParam(c.query.group, ['month', 'year']), estimates: estimatesParam(c.query, settings), named: namedParam(c.query), ...insightOpts(c) }), {
     summary: 'Records and highlights: longest session, biggest day, best week / month, longest streak, most played game per period, first tracked session',
-    query: { range: `${RANGE_Q} (default all)`, group: 'month|year for most_played_by (default: year for ranges over 400 days, else month)', game_id: '', platform: '', estimates: `${EST_Q} - most played only; the other records are tracked play` },
+    query: { range: `${RANGE_Q} (default all)`, group: 'month|year for most_played_by (default: year for ranges over 400 days, else month)', game_id: '', platform: '', estimates: `${EST_Q} - most played only; the other records are tracked play`, hidden: HIDDEN_Q },
     returns: `{ range: { from, to, label }, estimates, tracked_minutes, estimated_minutes, sessions, days_played, games_played, longest_session: ${SESSION_REF_DOC} | null, first_session: (same) | null, `
       + 'biggest_day: { day, minutes } | null, best_week: { key, from, to (days; weeks start on week_starts_on), minutes } | null, best_month: { key, minutes } | null, '
       + 'longest_streak: { days, from, to } | null (in the range), current_streak (days, ending today or yesterday), '
@@ -103,7 +105,7 @@ export function register(r, app, ctx) {
 
   // ---------- what should I play? ----------
   const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long and alike), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or tonight: shares genres with one you are not in the mood for), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed and tonight), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
@@ -115,7 +117,7 @@ export function register(r, app, ctx) {
     const exclude = String(q.exclude || '').split(',').map((x) => toInt(x)).filter((x) => x != null);
     return suggest(db, {
       minutes: q.minutes, mode: q.mode || 'auto', platform: q.platform, count: clamp(q.count, 3, 1, 10),
-      seed: q.seed, exclude, chase: q.chase === 'true' || q.chase === '1',
+      seed: q.seed, exclude, chase: q.chase === 'true' || q.chase === '1', q: q.q,
     });
   }, {
     summary: 'What should I play? A few picks from the library for the time you have, each with plain-language reasons',
@@ -127,14 +129,16 @@ export function register(r, app, ctx) {
       seed: 'integer; the same inputs and seed give the same picks (default: today\'s date as YYYYMMDD). Pick again: seed + 1 with exclude',
       exclude: 'game ids already shown (comma list), left out of this answer',
       chase: 'true = also beaten games that have achievements left (chasing completion)',
+      q: 'a few plain words, up to 160 characters: only games that fit them ("90s RPGs", "short co-op", "something like Hades but not horror"). Read by fixed rules on this server',
     },
     returns: `{ mode, mode_label, minutes (the time used for the fit, null = any), long, platform, chase, seed, count, typical_session_minutes (the player's median tracked session) | null, picks: [${PICK_DOC}], `
-      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode) }, '
+      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode or with q), tonight (not in the mood for it), not_asked (does not fit q) }, '
+      + 'asked: { understood: [text], ignored: [words nothing matched] } | null (with q), tonight: { until, games: [{ id, title }] } | null (POST /suggest/tonight), '
       + 'taken_up (picks you said you want to play; GET /suggest/feedback says what came of them), '
       + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new, tried and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
       + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed, marked never or not for you (POST /suggest/feedback). '
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
-      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). What is installed is unknown.',
+      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). Under 40 ratings, a game new to you gains up to 8 for being much like one you rated 4 of 5 or more or made a favorite (up to 6 for one you played for 20 hours without rating it; reason id like_liked) and moves by up to 5 with its IGDB score (reason id igdb_score). A game that was the first pick on 4 days or more and never taken up loses 3 to 12 (reason id passed; POST /suggest/seen), except one being played. What is installed is unknown.',
   });
   r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
     summary: 'The wish list, the games you would likely rate highest first',
@@ -155,6 +159,21 @@ export function register(r, app, ctx) {
       + '| wanted (you took the pick up: leaves nothing out, GET says what came of it; set the status to backlog yourself) | reset, days? (snooze: 1..365, default 7) }. '
       + 'One line a game: a new action replaces the last. Played it already, dropped it, want to return to it: that is the game\'s status and rating (PATCH /games/{id}).',
     returns: '{ ok, game_id, action, until | null }',
+  });
+  r.post('/api/v1/suggest/seen', (c) => recordSeen(db, settings, c.body), {
+    summary: 'Say that the first pick was on screen, or got a closer look: one shown on 4 days and never taken up moves down for up to six weeks',
+    body: '{ game_id, what: seen (counts once a day) | opened (its count starts over) }',
+    returns: '{ ok }',
+  });
+
+  r.post('/api/v1/suggest/tonight', (c) => {
+    const answer = setTonight(db, settings, c.body);
+    if (c.body?.game_id && c.body.undo !== true) forgetToday(db, settings, toInt(c.body.game_id));
+    return answer;
+  }, {
+    summary: 'Not in the mood: leave a game out, and move the ones like it down, until 4 in the morning. Nothing lasting is learned from it',
+    body: '{ game_id, undo? } or { clear: true }',
+    returns: '{ ok, tonight: { until, games: [{ id, title }] } | null }',
   });
 
   // ---------- duplicates ----------

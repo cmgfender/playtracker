@@ -5,6 +5,10 @@ export default {
     ['Drakengard', 'Drakengard and the first NieR', 'Dark fantasy on PS2 and PS3 from Cavia, then Drakengard 3 by Access Games'],
     ['NieR: Automata', 'Automata and after', 'PlatinumGames action in NieR: Automata and its later editions'],
   ],
+  guide: {
+    about: "Yoko Taro's action role-playing games, which grew out of an ending of Drakengard. They have several endings themselves.",
+    start: 'Nier Replicant or Nier: Automata, which is set thousands of years later.',
+  },
   look: ['#5c574c', '#c9c1a5'],
   map: {
     kind: 'tree', title: 'One ending, another world',

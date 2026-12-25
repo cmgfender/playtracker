@@ -13,6 +13,10 @@ const MIN = 60_000;
 /** A field's name inside a sentence ("API key" keeps its capitals). */
 const inside = (label) => (/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1));
 
+// Boxes about what is written there, not about where it goes: another choice in one keeps the saved token.
+// (a box not named here counts as a new place)
+const DETAILS = new Set(['tags', 'tag', 'visibility', 'status', 'folder', 'room', 'habit', 'when', 'platform', 'organization']);
+
 export class Reporting {
   constructor({ db, settings, log = null, fetch: f = undefined, runtime = 'server', targets = ALL, playing = () => [] }) {
     Object.assign(this, { db, settings, log, fetch: f, runtime, playing });
@@ -54,7 +58,7 @@ export class Reporting {
     }
     const typed = {};
     for (const f of t.fields) if (given[f.key] != null) typed[f.key] = String(given[f.key]).trim();
-    const open = t.fields.filter((f) => !f.secret);
+    const open = t.fields.filter((f) => !f.secret && !DETAILS.has(f.key));
     const next = { ...typed };
     for (const f of t.fields) {
       if (next[f.key]) continue;
@@ -65,6 +69,8 @@ export class Reporting {
     // SEC: a saved token goes only to the server it was saved for
     const moved = had && open.some((f) => (whole[f.key] || '') !== (had[f.key] || ''));
     const kept = t.fields.find((f) => f.secret && !typed[f.key] && had?.[f.key]);
+    // (a place that gives out its own token is asked for a new one instead)
+    if (moved && kept && t.pairs) return t.check({ ...next, [kept.key]: '' });
     if (moved && kept) throw new ReportError(`Type the ${inside(kept.label)} again for the new address`, { status: 400, field: kept.key });
     return whole;
   }
@@ -75,7 +81,7 @@ export class Reporting {
     // (one that left and never got an answer: what the service has now is not known, so it goes again,
     // also when it is back to what was sent before)
     const open = new Set(this.db.prepare('SELECT key FROM reports_sent WHERE target = ?').all(`${t.id}:trying`).map((r) => r.key));
-    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))) };
+    return { unmatched, rows: rows.filter((r) => (r.once ? !sent.has(r.key) : all || sent.get(r.key) !== r.sig || open.has(r.key))).map((r) => ({ ...r, was: sent.get(r.key) })) };
   }
   /** Forget what a target was sent, and what left without an answer, unless it must stay known (keep). */
   #forget(t) { if (!t.keep) this.db.prepare('DELETE FROM reports_sent WHERE target IN (?, ?)').run(t.id, `${t.id}:trying`); }
@@ -152,15 +158,15 @@ export class Reporting {
   }
 
   /** Send what changed (all: everything that may go twice). One at a time per target. */
-  send(id, { all = false } = {}) {
+  send(id, { all = false, quiet = false } = {}) {
     const under = this.sending.get(id);
     if (under) return under;
-    const run = this.#run(this.target(id), all).finally(() => this.sending.delete(id));
+    const run = this.#run(this.target(id), all, quiet).finally(() => this.sending.delete(id));
     this.sending.set(id, run);
     return run;
   }
 
-  async #run(t, all) {
+  async #run(t, all, quiet) {
     await null; // (so the caller has the promise before anything can fail)
     const config = this.#config(t, null);
     // (no start noted: this library is an older copy, and what was posted since is not known)
@@ -193,9 +199,17 @@ export class Reporting {
     }
     this.retry.delete(t.id);
     const last = { at: Date.now(), ok: true, sent, ...(passed ? { passed } : {}), titles: [...new Set(gone.filter(Boolean))].slice(0, 5) };
-    this.#last(t.id, last);
+    if (sent || !quiet) this.#last(t.id, last);
+    if (memo.has('again')) this.#again(t.id, memo.get('again'));
     if (sent && !t.snapshot) this.log?.info(`Reported ${sent} ${t.unit || 'game'}${sent === 1 ? '' : 's'} to ${t.label}`);
     return last;
+  }
+
+  /** A service that takes some rows one at a time asked for another go soon. One that sends nothing isn't noted. */
+  #again(id, delay) {
+    clearTimeout(this.againTimer);
+    this.againTimer = setTimeout(() => { if (!this.stopped && this.saved(id)?.on) this.send(id, { quiet: true }).catch(() => {}); }, delay);
+    this.againTimer.unref?.();
   }
 
   /** After a sync that changed something. */
@@ -234,5 +248,5 @@ export class Reporting {
   }
 
   start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
-  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); }
+  stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); clearTimeout(this.againTimer); }
 }

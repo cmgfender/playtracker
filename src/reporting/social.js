@@ -1,4 +1,4 @@
-// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game.
+// Mastodon, Bluesky, Discord, Slack and Matrix: a short post when you finish a game. (micropub.js posts to a blog the same way.)
 //
 //  - Posts are public, so nothing from before it was turned on ever goes (fromNow), whatever is imported,
 //    shown again or dated later. A finish older than a week doesn't either, and three posts a day is
@@ -40,7 +40,7 @@ export function words(g, tags = [], as = (s) => s) {
  * its title and its copies, so a rename, a merge into another copy or a number used again changes nothing.
  * all: every finished game, to mark what is there when posting is turned on.
  */
-const finished = (target) => ({ db, all = false }) => {
+export const finished = (target) => ({ db, all = false }) => {
   const from = new Date(); from.setDate(from.getDate() - DAYS);
   const today = dayKey(Date.now());
   const since = Number(db.prepare("SELECT sig FROM reports_sent WHERE target = ? AND key = 'since'").get(target)?.sig) || null;
@@ -82,7 +82,7 @@ const finished = (target) => ({ db, all = false }) => {
 };
 
 const TAGS = { key: 'tags', label: 'Hashtags', optional: true, placeholder: '#gaming', help: 'Added to the end of each post. Up to five.' };
-const NOTES = [
+export const NOTES = [
   'Only games you finish after you turn this on. Nothing from before is posted, and neither is a game you finished over a week ago.',
   'A post says “I finished Hades after 23 hours. My rating: 9/10.” The rating is only there if you gave one before it went.',
   'One post per game, and at most three posts a day. More games finished that day are not posted later.',
@@ -209,7 +209,7 @@ export const bluesky = {
 };
 
 /** One post per row to a place that can't be asked what it already has: one left in doubt is never sent again. */
-const onceEach = (rows, trying, post) => each(rows, async (r) => {
+export const onceEach = (rows, trying, post) => each(rows, async (r) => {
   if (r.left) return;
   trying?.([{ key: r.key, sig: r.sig }]);
   try { await post(r); } catch (err) {
@@ -235,7 +235,7 @@ export const discord = {
 
   check(config) {
     const m = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{5,25})\/([\w-]{20,200})\/?(?:\?.*)?$/.exec(String(config.link || '').trim());
-    if (!m) throw new ReportError('That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/', { status: 400 });
+    if (!m) throw new ReportError('That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/', { status: 400, field: 'address' });
     return { link: `https://discord.com/api/webhooks/${m[1]}/${m[2]}` };
   },
   where: (config) => `webhook ${config.link.split('/').at(-2)}`,
@@ -253,7 +253,7 @@ export const discord = {
 };
 async function hook(config, fetch) {
   const { status, data } = await request(config.link, { name: 'Discord', method: 'GET', fetch, also: [401, 404] });
-  if (status !== 200) throw new ReportError('Discord no longer knows that webhook. Make a new one and paste its link');
+  if (status !== 200) throw new ReportError('Discord no longer knows that webhook. Make a new one and paste its link', { field: 'address' });
   if (!data?.id || !data.channel_id) throw new ReportError('That address answered, but not as Discord does');
   return data;
 }
@@ -265,7 +265,7 @@ async function slackHook(config, fetch, body) {
   if (status === 400 && /^(no_text|invalid_payload|missing_text_or_fallback_or_attachments)$/.test(data)) return false;
   if (status === 200) throw new ReportError('That address answered, but not as Slack does', { page: true });
   throw new ReportError(/^(channel_is_archived|channel_not_found)$/.test(data) ? 'The Slack channel is gone or archived. Make a webhook for another one'
-    : data === 'action_prohibited' || data === 'posting_to_general_channel_denied' ? 'Slack does not let this webhook post in that channel' : 'Slack no longer knows that webhook. Make a new one and paste its link');
+    : data === 'action_prohibited' || data === 'posting_to_general_channel_denied' ? 'Slack does not let this webhook post in that channel' : 'Slack no longer knows that webhook. Make a new one and paste its link', { field: 'address' });
 }
 
 export const slack = {
@@ -282,7 +282,7 @@ export const slack = {
 
   check(config) {
     const m = /^https:\/\/hooks\.slack\.com\/services\/(T[A-Z0-9]{5,20})\/(B[A-Z0-9]{5,20})\/([A-Za-z0-9]{16,64})\/?$/.exec(String(config.link || '').trim());
-    if (!m) throw new ReportError('That is not a Slack webhook link. It starts with https://hooks.slack.com/services/', { status: 400 });
+    if (!m) throw new ReportError('That is not a Slack webhook link. It starts with https://hooks.slack.com/services/', { status: 400, field: 'address' });
     return { link: `https://hooks.slack.com/services/${m[1]}/${m[2]}/${m[3]}` };
   },
   where: (config) => `webhook ${config.link.split('/').at(-2)}`,
@@ -304,7 +304,7 @@ export const slack = {
 async function matrixAsk(config, fetch, method, path, body, also = []) {
   const { status, data } = await request(`${config.url}/_matrix/client/v3${path}`, { name: 'Matrix', method, fetch, body, also: [401, 403, 404, ...also], headers: { Authorization: `Bearer ${config.token}` } });
   if (status === 401) throw new ReportError('Matrix turned down the access token. Signing out of that session ends it: copy a new one');
-  if (status === 403 && !also.includes(403)) throw new ReportError('That Matrix account can’t post in this room. Join it with the account first');
+  if (status === 403 && !also.includes(403)) throw new ReportError('That Matrix account can’t post in this room. Join it with the account first', { field: 'room' });
   return { status, data };
 }
 /** The room's own id, once it is known that a message there would be seen. */
@@ -314,15 +314,15 @@ async function matrixRoom(config, fetch) {
   let room = config.room;
   if (room.startsWith('#')) {
     const { status, data } = await matrixAsk(config, fetch, 'GET', `/directory/room/${encodeURIComponent(room)}`);
-    if (status === 404 || typeof data?.room_id !== 'string') throw new ReportError(`Matrix knows no room called ${room}`);
+    if (status === 404 || typeof data?.room_id !== 'string') throw new ReportError(`Matrix knows no room called ${room}`, { field: 'room' });
     room = data.room_id;
   }
   const { data } = await matrixAsk(config, fetch, 'GET', '/joined_rooms');
   if (!Array.isArray(data?.joined_rooms)) throw new ReportError('Matrix gave an answer Vestigo does not know');
-  if (!data.joined_rooms.includes(room)) throw new ReportError(`${me.data.user_id} is not in that room. Join it with the account first`);
+  if (!data.joined_rooms.includes(room)) throw new ReportError(`${me.data.user_id} is not in that room. Join it with the account first`, { field: 'room' });
   // SEC: a plain message in an encrypted room would be readable by the server, and look out of place
   const lock = await matrixAsk(config, fetch, 'GET', `/rooms/${encodeURIComponent(room)}/state/m.room.encryption`);
-  if (lock.status !== 404) throw new ReportError('That room is encrypted, and Vestigo can’t write encrypted messages. Use a room without encryption');
+  if (lock.status !== 404) throw new ReportError('That room is encrypted, and Vestigo can’t write encrypted messages. Use a room without encryption', { field: 'room' });
   return room;
 }
 
@@ -343,7 +343,7 @@ export const matrix = {
   check(config) {
     const room = String(config.room || '').trim().replace(/^https:\/\/matrix\.to\/#\//, '').replace(/\?.*$/, '');
     let name = room; try { name = decodeURIComponent(room); } catch { /* as typed */ }
-    if (!/^[#!][^\s/?]{1,250}$/.test(name)) throw new ReportError('A room looks like #games:matrix.org, or its ID, which starts with !', { status: 400 });
+    if (!/^[#!][^\s/?]{1,250}$/.test(name)) throw new ReportError('A room looks like #games:matrix.org, or its ID, which starts with !', { status: 400, field: 'room' });
     return { url: address(config.url), room: name, token: String(config.token || '').replace(/^Bearer\s+/i, '') };
   },
   where: (config) => `${config.room} on ${new URL(config.url).host}`,

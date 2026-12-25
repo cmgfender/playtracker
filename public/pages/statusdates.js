@@ -1,6 +1,7 @@
-import { esc, icon, api, modal, fail } from '../app.js';
+import { esc, icon, api, modal, fail, stillWanted } from '../app.js';
 import { expectedGame, fixSheet, fixCall } from './fix.js';
 import { BRAND } from '../brand.js';
+import { readMonth } from '../playtext.js';
 
 // =====================================================================
 // When you started, beat, completed (100%) and dropped a game, and what each status means.
@@ -53,7 +54,7 @@ export function datesCard(g) {
     const val = d.on ? `<b>${esc(dateWords(d.on))}</b>` : d.counted ? `<b>${esc(dateWords(d.clue.on))}</b>` : '<span class="muted">No date</span>';
     const showClue = d.clue && !(leftOpen && r.kind!=='started' && d.clue.from==='last_play');
     const hint = d.counted ? '<span class="tiny muted">The day your last achievement unlocked</span>'
-      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: ${esc(dateWords(d.clue.on))}</span>` : '';
+      : !d.on && showClue ? `<span class="tiny muted">${clueLabel(d.clue)}: <span class="whole">${esc(dateWords(d.clue.on))}</span></span>` : '';
     return `<button type="button" class="sd-row${miss === r ? ' warn' : ''}" data-sd="${r.kind}">
       <span class="grow sd-val"><span class="sd-top"><span class="sd-label">${r.label}</span>${val}</span>${hint}</span>${miss === r ? '<span class="badge warn">Add</span>' : ''}<span class="fix-chev" aria-hidden="true">${icon('chevR')}</span></button>`;
   }).join('');
@@ -70,7 +71,7 @@ function dateInput(r, on, clue) {
     <div class="sd-edit-h"><label class="sd-label" for="sd-${r.kind}">${r.label}</label><div class="seg sd-prec" aria-label="${r.label}: how exact">${seg}</div></div>
     <div class="row sd-edit-in">${boxFor(r, p, on)}<button type="button" class="btn ghost sm" data-clear ${on ? '' : 'hidden'}>Clear</button></div>
     <div class="sd-message" role="status" id="sd-note-${r.kind}"></div>
-    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${clueLabel(clue)}: ${esc(dateWords(clue.on))}. Use it</button>` : ''}
+    ${clue ? `<button type="button" class="link linkbtn tiny sd-clue" data-clue="${esc(clue.on)}">${clueLabel(clue)}: <span class="whole">${esc(dateWords(clue.on))}</span>. Use it</button>` : ''}
   </div>`;
 }
 function boxFor(r, p, on) {
@@ -79,12 +80,13 @@ function boxFor(r, p, on) {
   const max = p === 'year' ? today.getFullYear() : p === 'month' ? `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}` : today.toLocaleDateString('en-CA');
   return p === 'year'
     ? `<input class="input" id="sd-${r.kind}" type="number" inputmode="numeric" min="1950" max="${max}" placeholder="Year" value="${esc(v)}">`
-    : `<input class="input" id="sd-${r.kind}" type="${p === 'month' ? 'month' : 'date'}" min="1950-01${p === 'day' ? '-01' : ''}" max="${max}" ${p === 'month' ? 'placeholder="YYYY-MM"' : ''} value="${esc(v)}">`;
+    : `<input class="input" id="sd-${r.kind}" type="${p === 'month' ? 'month" data-month="' : 'date'}" min="1950-01${p === 'day' ? '-01' : ''}" max="${max}" ${p === 'month' ? 'placeholder="June 2004"' : ''} value="${esc(v)}">`;
 }
 /** What a date's box holds, as the server takes it ('' = no date; null = not a date). */
 function valueOf(box) {
   const s = box.value.trim();
   if (!s) return '';
+  if ('month' in box.dataset) return readMonth(s); // (a plain box in Firefox, and in Safari on a Mac)
   if (box.type === 'number') return /^\d{4}$/.test(s) ? s : null;
   return /^\d{4}-\d{1,2}(-\d{1,2})?$/.test(s) ? s : null;
 }
@@ -96,7 +98,8 @@ export function datesSheet(g, focus = null) {
     const body = {}; let bad = false;
     for (const box of el.querySelectorAll('.sd-edit')) {
       const v = valueOf(box.querySelector('input'));
-      if (v === null || (v!==box.dataset.was && !box.querySelector('input').validity.valid)) { bad = true; continue; }
+      const field = box.querySelector('input');
+      if (v === null || (v!==box.dataset.was && (!field.validity.valid || (v.length===field.max.length && v>field.max)))) { bad = true; continue; }
       if (v !== box.dataset.was) body[box.dataset.col] = v || null;
     }
     return bad ? null : body;
@@ -119,12 +122,13 @@ export function datesSheet(g, focus = null) {
           function validate() {
             const field=box.querySelector('input'), message=box.querySelector('.sd-message');
             const floor=g.earliest_release;
-            const min = floor ? (floor+'-01-01').slice(0,field.type==='number'?4:field.type==='month'?7:10) : null;
+            const min = floor ? (floor+'-01-01').slice(0,field.type==='number'?4:'month' in field.dataset?7:10) : null;
             if (min) field.min=min;
-            const earlier=field.value && min && field.value.length===min.length && field.value<min;
+            const typed=valueOf(field);
+            const earlier=typed && min && typed.length===min.length && typed<min;
             const warn = earlier ? 'This game came out '+(floor.length===4 ? 'in ' : 'on ')+dateWords(floor)+'. Check the date or leave it blank.' :
-              field.validity.rangeOverflow ? 'Choose today or an earlier date.' :
-              field.validity.badInput || !field.validity.valid || (field.value && valueOf(field)===null) ? 'Enter a valid date or clear the field.' : '';
+              field.validity.rangeOverflow || (typed && typed.length===field.max.length && typed>field.max) ? 'Choose today or an earlier date.' :
+              field.validity.badInput || !field.validity.valid || typed===null ? 'Enter a valid date or clear the field.' : '';
             message.textContent=warn;
             if (warn) {
               field.setAttribute('aria-invalid','true');
@@ -178,7 +182,9 @@ export function datesEffectHtml(p) {
 let guide = null;
 /** "What do these mean?": every status in a sentence, and how Beaten, Completed and 100% differ. */
 export async function statusGuide() {
+  const wanted = stillWanted();
   try { guide ??= await api('/statuses'); } catch (e) { return fail(e); }
+  if (!wanted()) return;
   const row = (s) => `<div class="sg-row"><div class="sg-h"><b>${esc(s.label)}</b><span class="muted small">${esc(s.short)}</span></div><p class="small">${esc(s.text)}</p></div>`;
   const order = ['backlog', 'playing', 'paused', 'beaten', 'completed', 'dropped', 'wishlist', 'unset'];
   const list = order.map((id) => guide.statuses.find((s) => s.id === id)).filter(Boolean);

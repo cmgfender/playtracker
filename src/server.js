@@ -8,7 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { openDb, SCHEMA_VERSION } from './db.js';
+import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
@@ -20,18 +20,21 @@ import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
 import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
+import { GiveBack } from './services/giveback.js';
 import { Answers, trackLibraryState } from './services/answers.js';
 import { keepAnswers } from './services/stats.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
+import { timerPlaying } from './services/timer.js';
 import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
+import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
 import { BRAND } from './brand.js';
@@ -43,6 +46,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Not settings, accounts, tokens, logs, exports or backups.
 const READ_ONLY_PATHS = /^\/api\/v1\/(health|auth\/status|summary|showcase|widget|glance|now-playing|timer|tags|stats(\/[\w:-]+)*|games(\/\d+(\/(achievements|stats|forecast))?)?|entries\/\d+\/snapshots|sessions(\/\d+)?|franchises(\/[^/]+)?|legends(\/[\w-]+\/[^/]+)?)\/?$/;
 export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method === 'HEAD') && READ_ONLY_PATHS.test(pathname);
+// What Home Assistant's key may call: its own part of the API, and the pictures of Captures. (Not
+// /homeassistant itself: the switch that lets it change things is not its own to turn.)
+const HOME_PATHS = /^\/api\/v1\/(homeassistant\/[\w/-]+|captures\/(media|thumb)\/\w+)\/?$/;
+export const homeAllowed = (method, pathname) => HOME_PATHS.test(pathname) && (method === 'GET' || method === 'HEAD' || !pathname.includes('/captures/'));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 // the commit the image was built from (CI sets it), so diagnostics say exactly which build runs
@@ -346,12 +353,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (!settings.get('accounts_folded')) {
     try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
   }
-  const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup') });
+  const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
-  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => sync.nowPlaying() });
+  const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
   sync.onPresence = () => reporting.presence();
   sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
@@ -396,10 +403,19 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
   // the slow reads asked for lately, asked again once a change has settled (see services/prepare.js)
   const prepare = new Prepare({ db, router, log: log.scoped('api'), warm: [(d) => warmGameStory(d)] });
+  const giveBack = new GiveBack({ log: log.scoped('api'), idle: () => !prepare.busy && !prepare.running && !sync.running.size, lastRequest: () => prepare.lastRequest });
   app.prepare = prepare;
   const handler = async (req, res) => {
     prepare.begin();
-    try { return await answer(req, res); } finally { prepare.end(); }
+    try { return await answer(req, res); } catch (err) {
+      // (outside /api/, which answers for itself: a page, a private link, the metrics.) Said as an error, or the
+      // app that asked waits for ever; the address is not logged, since a private link's is its key
+      http_.errors++;
+      apiLog.error(`${req.method} request failed: ${err.message}`, err);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      return res.end('Internal error');
+    } finally { prepare.end(); }
   };
   const answer = async (req, res) => {
     let url;
@@ -439,6 +455,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     }
     // a read-only token (a TV, a dashboard) reads stats and the library, and nothing else
     if (who.via === 'token' && who.scope === 'read' && !readOnlyAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This token can only read stats' });
+    if (who.via === 'token' && who.scope === 'home' && !homeAllowed(req.method, pathname)) return sendJson(req, res, 403, { error: 'This key is for Home Assistant only' });
     // an API token is no browser's (a rebound page has none); the health check tells nothing
     if (wrongHost && who.via !== 'token' && pathname !== '/api/v1/health') return refuseHost(req, res, true);
     // CSRF: browser writes (cookie login, or an instance without a password) must come from our
@@ -506,7 +523,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         apiLog.warn(`Slow request ${req.method} ${pathname} took ${ms}ms`, { query: q.toString() || undefined });
       }
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
-    } catch (err) {
+    } catch (error) {
+      const err = fullDisk(error);
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
       // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
       if (req.destroyed && !req.complete) {
@@ -534,8 +552,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const token = /^\/calendar\/([\w-]{32})\.ics$/.exec(pathname)?.[1];
     const shows = token && auth.calendarLink(token);
     if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const feed = shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db);
     res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.ics"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(shows === 'calendar-releases' ? releasesFeed(db) : calendarFeed(db));
+    return res.end(feed);
   }
 
   // the private spreadsheet link, on the same terms
@@ -544,8 +563,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const token = /^\/sheet\/([\w-]{32})\.csv$/.exec(pathname)?.[1];
     const shows = token && auth.sheetLink(token);
     if (!shows) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    const table = shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db);
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.csv"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
-    return res.end(shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db));
+    return res.end(table);
   }
 
   function corsHeaders() {
@@ -582,7 +602,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') yamtrack.start(); }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
   let closed = false;
   return {
     server, app,
@@ -592,6 +612,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       closed = true;
       sync.stop();
       prepare.stop();
+      giveBack.stop();
       backups.stop();
       weekly.stop();
       alerts.stop();
@@ -718,10 +739,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(1);
   }
   listen(instance.server, port, log).then((actual) => {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tz = zoneName();
     log.info(`${BRAND.name} ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
+    const unknown = unknownZone();
+    if (unknown) log.warn(`TZ "${unknown}" was not applied - daily stats use ${tz}. Use a name such as America/New_York.`);
     // Bonjour, so the iPhone app finds this server on the home network (needs host networking)
     if (env('MDNS') !== 'false') {
       import('./services/mdns.js').then(({ advertise }) => { instance.mdns = advertise({ port: actual, version: pkg.version, log }); })

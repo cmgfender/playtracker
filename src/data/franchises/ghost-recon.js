@@ -6,6 +6,10 @@ export default {
     ["Tom Clancy's Ghost Recon Advanced Warfighter", 'Future soldiers', 'Near-future warfare, from Advanced Warfighter to Future Soldier and Phantoms'],
     ["Tom Clancy's Ghost Recon Wildlands", 'Open worlds', 'Open-world co-op in Bolivia, then on the island of Auroa'],
   ],
+  guide: {
+    about: "Tom Clancy's games about a squad of U.S. Army Special Forces. Wildlands moved them to an open world.",
+    start: 'Ghost Recon Wildlands, or Advanced Warfighter for an older one.',
+  },
   entries: [
     [2001, "Tom Clancy's Ghost Recon", 'main', { aka: ['Ghost Recon'] }],
     [2004, "Tom Clancy's Ghost Recon 2", 'main', { aka: ['Ghost Recon 2'] }],

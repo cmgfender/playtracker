@@ -5,6 +5,11 @@ export default {
     ['Rune Factory: A Fantasy Harvest Moon', 'Neverland', 'Made by Neverland, from the first game to 4, before the studio closed'],
     ['Rune Factory 4 Special', 'Marvelous', 'Revived by Marvelous: 4 Special, 5, 3 Special and Guardians of Azuma'],
   ],
+  guide: {
+    about: 'Farming with monsters and swords, begun as a spin-off of Harvest Moon, now called Story of Seasons.',
+    start: 'Rune Factory 4 Special or Guardians of Azuma.',
+  },
+  look: ['#2f6a4a', '#e8a04a'],
   entries: [
     [2006, 'Rune Factory: A Fantasy Harvest Moon'],
     [2008, 'Rune Factory 2: A Fantasy Harvest Moon'],

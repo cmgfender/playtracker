@@ -1,10 +1,12 @@
-import { background, minutesValue, launchCount, EARLIEST } from '../util.js';
+import { background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
 import { correction } from './changes.js';
-import { tx, libraryLease } from '../db.js';
+import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
-import { httpJson } from '../providers/http.js';
+import { httpJson, ProviderError } from '../providers/http.js';
+import { countedBy, connectedTwice } from './accountmerge.js';
+import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { findOrCreateGame } from './library.js';
@@ -23,6 +25,7 @@ import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PL
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 import { placeExact } from './sync/exact.js';
+import { placeDated } from './sync/dated.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -40,6 +43,8 @@ const ACH_STALE_AFTER = 30 * 24 * 3_600_000;
 // Xbox titles with fewer unlocks stored than Xbox reports: read again this often, this many per run
 const XBOX_SHORT_EVERY = 7 * 24 * 3_600_000;
 const XBOX_SHORT_MAX = 3;
+// a platform that answers for no title at all: its runs count as one failed attempt in this long (countsAsTry)
+const AWAY_EVERY = 6 * 3_600_000;
 // a total lower than ours this many reports in a row, over a day or more, is the platform's own
 // correction, not a glitch (see applyItems: platform_offset)
 const LOW_SYNCS = 3;
@@ -52,6 +57,7 @@ const ECHO_GAP = HOUR;
 const GUESS_NOTE = 'Length estimated: the platform reports no playtime for this title and live presence missed this session';
 const GUESS_SETTLED = 'Length worked out from the platform’s total, which came later';
 const PRESENCE_NOTE = 'From live presence (platform reports no playtime for this title)';
+const LOOK_AGAIN = 45_000; // the soonest presence is asked for again out of turn (see lookNow)
 const REJOIN_MIN = 10 * MIN; // a title seen again this soon after it left was not put down (see applyPresence)
 export const TYPICAL_SESSION = { median: 120, long: 240 }; // until learned from exactly observed sessions
 
@@ -85,9 +91,7 @@ export function parseAccount(row) {
   };
 }
 
-export function safeJson(s, fallback) {
-  try { return JSON.parse(s); } catch { return fallback; }
-}
+export { safeJson };
 
 export function startOfDay(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 /** Local midnight of a bare 'YYYY-MM-DD' date (a platform's own day), or null. */
@@ -129,7 +133,7 @@ export function addDays(t, n) { const d = new Date(t); d.setDate(d.getDate() + n
 export const retryDelay = (failures) => (failures > 0 ? Math.min(6 * HOUR, 30 * MIN * 2 ** (failures - 1)) : 0);
 
 // a sync a restart cut off (a container update mid-sync) is no failure of the account
-const INTERRUPTED = 'Interrupted by a restart';
+export const INTERRUPTED = 'Interrupted by a restart';
 
 /** The account's failed syncs in a row, newest first: { failures, last (started_at of the newest) }. */
 export function failureStreak(db, accountId, now = Date.now()) {
@@ -236,6 +240,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     let playtime = readable ? reading : null;
     const lastPlayedAt = it.lastPlayedAt || null;
     const meta = { ...(it.meta || {}), ...(it.devices ? { devices: it.devices } : {}) };
+    // (what the add-on groups are called came from another read: the library never lists it)
+    const groups = entry?.meta?.includes('"trophy_groups"') ? JSON.parse(entry.meta).trophy_groups : null;
+    if (groups) meta.trophy_groups = groups;
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     if (playtime == null) playtime = entry?.playtime_min || 0;
@@ -522,8 +529,9 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     if (model.recent && recent != null && recent >= delta && we - ws > recentDays * DAY) ws = now - recentDays * DAY;
     // ... and bounds how much of the delta can be recent at all (the rest was uploaded late)
     // minutes of this title we already recorded entirely inside the counter's period
+    const counterFrom = now - recentDays * DAY + 2 * HOUR;
     const counted = model.recent?.strict && recent != null
-      ? recentCounted.get(entry.id, now - recentDays * DAY + 2 * HOUR, ws + 2 * MIN).m
+      ? recentCounted.get(counterFrom, entry.id, counterFrom, ws + 2 * MIN).m
       : 0;
     const { inWindow, late } = model.recentBound(delta, ws, now, recent, counted);
     // ... but never less than what presence watched and the platform had not credited: a game
@@ -654,6 +662,9 @@ function steamLaunches(db) {
   return (title, gameId) => titles.get(normalizeTitle(String(title || '')))?.get(gameId ?? null) ?? null;
 }
 
+/** Accounts that read play from where it happened: a tracker leaves a game one of them has to it. */
+const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous'];
+
 export class SyncService {
   constructor({ db, settings, log, onDevice = false }) {
     this.onDevice = onDevice;
@@ -667,6 +678,7 @@ export class SyncService {
     this.generation = new Map(); // accountId -> changed when deleted or reconnected
     this.enrichTries = new Map(); // entryId -> failed enrichment attempts
     this.achTries = new Map(); // entryId -> failed achievement reads
+    this.awayAt = new Map(); // account id -> when a run in which the platform answered nothing last counted as an attempt
     this.achHour = new Map(); // accountId -> { hour, calls }: Xbox back-fill requests this clock hour
     this.platformCache = new TtlCache(1000); // platform data all accounts share (Steam schemas, rarity)
     this.soon = new Map();
@@ -718,8 +730,10 @@ export class SyncService {
       : nextRun(this.scheduleFor(account), account.last_sync_at, now);
     // titles deferred by an hourly API budget (Xbox first import): keep going hour by hour
     if (account.state?.deferred_titles?.length && account.last_sync_at) {
-      // (held back only because the iOS app was in the background, not by the hour's budget: soon)
-      const backfill = account.last_sync_at + (['background', 'device'].includes(account.state.deferred_by) ? 2 * MIN : HOUR + 2 * MIN);
+      // (held back only because the iOS app was in the background or reads a little at a time, not by
+      // the hour's budget: soon. On screen the next pass follows at the scheduler's next look, so an
+      // import moves on while someone has the app open, which is rarely for long)
+      const backfill = account.last_sync_at + ({ background: 2 * MIN, device: MIN / 2 }[account.state.deferred_by] ?? HOUR + 2 * MIN);
       if (scheduled == null || backfill < scheduled) scheduled = backfill;
     }
     const soon = this.soonFor(account, now);
@@ -773,7 +787,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -798,6 +812,7 @@ export class SyncService {
     this.enriching.clear();
     this.enrichTries.clear();
     this.achTries.clear();
+    this.awayAt.clear();
     this.soon.clear();
     this.presencePolls.clear();
     this.presenceState.clear();
@@ -897,9 +912,11 @@ export class SyncService {
       leftMs: () => this.presencePaused && this.refreshEnds != null ? this.refreshEnds - Date.now() : Infinity,
       // the iOS app at all (foreground included): reads are kept short, since iOS can suspend the app any moment
       onDevice: () => this.onDevice,
+      // is another account of this platform connected too?
+      several: () => live() && !!this.db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(account.platform, account.id),
       // is this game in another of your accounts that reads it from where it was played?
-      elsewhere: (title) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
-        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN ('steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous') LIMIT 1`).get(normalizeTitle(title), account.id)),
+      elsewhere: (title, platforms = AT_THE_SOURCE) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
+        WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN (SELECT value FROM json_each(?)) LIMIT 1`).get(normalizeTitle(title), account.id, JSON.stringify(platforms))),
       onSteam: (title, gameId) => {
         if (!live()) return false;
         steamTitles ??= steamLaunches(this.db);
@@ -963,7 +980,7 @@ export class SyncService {
       let info = null;
       let complete = !pushedItems;
       let capped = false;
-      let steamEchoes = []; let retired = 0;
+      let steamEchoes = []; let retired = 0; let dated = null;
       if (!items) {
         if (account.platform === 'xbox' && !account.state?.guesses_checked) askGuessedAgain(db, account);
         const res = await provider.fetchLibrary(account, this.ctxFor(account, { counters, warnings }));
@@ -974,6 +991,7 @@ export class SyncService {
         if (res.complete === false) complete = false;
         capped = !!res.capped;
         steamEchoes = res.steamEchoes || [];
+        dated = res.dated || null;
         if (res.warning) warnings.push(res.warning);
         if (!items) throw new Error('This account receives data through the API (POST /api/v1/accounts/:id/report)');
       }
@@ -985,6 +1003,9 @@ export class SyncService {
           const current = this.account(account.id).state.xuid;
           if (current && String(current) !== String(state.xuid)) throw new Error('Xbox returned a different player. No games were changed.');
         }
+        // A fresh token looks like another account until its first reply says who the player is
+        const twin = pushedItems ? null : countedBy(db, { ...account, state: { ...account.state, ...state } });
+        if (twin) throw new ProviderError(connectedTwice(provider, twin));
         // a list cut off at the platform's cap: titles it no longer shows were not removed
         if (capped) db.prepare('UPDATE entries SET missing_since = NULL WHERE account_id = ? AND missing_since IS NOT NULL').run(account.id);
         // Either account may have changed while the provider was waiting on the network.
@@ -1024,6 +1045,10 @@ export class SyncService {
         }
         // with the state fetched in this sync (e.g. the account creation date that bounds history)
         const s = applyItems(db, { ...account, state: { ...account.state, ...(state || {}) } }, items, { settings: this.settings.all(), now, syncId, initial, source: 'sync', complete });
+        if (dated?.length) {
+          const placed = placeDated(db, account, dated, { settings: this.settings.all(), now, syncId });
+          if (placed.count) info = { ...(info || {}), history_dated_minutes: placed.minutes };
+        }
         // learned last-played semantics (from presence) accumulate per account
         if (s.calibration.start || s.calibration.end) {
           const prevCal = state?.calibration?.last_played || account.state?.calibration?.last_played || { start: 0, end: 0 };
@@ -1042,6 +1067,7 @@ export class SyncService {
           .run(now, warning ? 'warning' : 'ok', warning, account.id));
         return s;
       });
+      nameAfterPlayer(db, account, state?.persona);
       this.refreshNext(account.id);
       this.presenceSessions(account.id, { fallbacks: items.filter((i) => i.unmeteredPlayAt).map((i) => ({ extId: String(i.extId), at: i.unmeteredPlayAt, prev: i.prevPlayedAt })) });
       // play this sync brought that ended before you marked a game Beaten, Completed or Dropped: the date it gave moves up
@@ -1075,7 +1101,7 @@ export class SyncService {
         if (this.account(accountId)) throw Object.assign(new Error('Sign-in changed during sync'), { status: 409, superseded: true });
         throw Object.assign(new Error('Account not found'), { status: 404, superseded: true });
       }
-      const msg = String(err?.message || err);
+      const msg = String(fullDisk(err)?.message || err);
       if (err?.rateLimited) {
         // quota used up: not a failure of the account; it resumes when the quota resets
         const until = this.blockedUntil(account.id) || Date.now() + 15 * MIN;
@@ -1086,6 +1112,15 @@ export class SyncService {
         this.refreshNext(account.id);
         this.log.warn(`${label}: ${note}`, { account_id: account.id, trigger });
         throw Object.assign(err, { syncId, status: 429, logged: true });
+      }
+      if (err?.outOfTime) {
+        // the phone's background refresh ended before the platform's list arrived: nothing is wrong
+        // with the account, so it keeps its status and is tried at the next refresh, not backed off
+        unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'warning', error = ?, duration_ms = ?, details = ? WHERE id = ?")
+          .run(Date.now(), 'Out of time in the background. Continues at the next check.', Date.now() - startedAt, JSON.stringify({ api: counters, warnings }), syncId));
+        this.refreshNext(account.id);
+        this.log.info(`${label}: out of time in the background`, { account_id: account.id, trigger });
+        throw Object.assign(err, { syncId, status: 503, logged: true });
       }
       const status = err?.auth ? 'auth' : 'error';
       unmemoized(db, db.prepare("UPDATE syncs SET finished_at = ?, status = 'error', error = ?, duration_ms = ?, details = ? WHERE id = ?")
@@ -1124,7 +1159,7 @@ export class SyncService {
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }
@@ -1158,6 +1193,7 @@ export class SyncService {
         const { updates: replies, state } = await provider.enrich(account, entries, this.ctxFor(account, { counters, optional: true }));
         if (!live()) return null; // the account was deleted meanwhile
         const updates = this.stillThere(account.id, entries, replies);
+        const counts = this.countsAsTry(account.id, updates);
         let anchored = 0;
         tx(this.db, () => {
           // refreshed tokens (PSN) are kept
@@ -1167,11 +1203,11 @@ export class SyncService {
             if (u.anchors?.length) anchored++;
             // a title that keeps failing is given up after 3 attempts (no endless retry loop); one
             // the budget cut short (resume: read on from there) is no failed attempt
-            const tries = u.done ? 0 : (this.enrichTries.get(u.entryId) || 0) + (u.resume ? 0 : 1);
+            const tries = u.done ? 0 : (this.enrichTries.get(u.entryId) || 0) + (u.resume || !counts ? 0 : 1);
             if (u.done || tries >= 3) { this.db.prepare('UPDATE entries SET enriched_at = ? WHERE id = ?').run(Date.now(), u.entryId); this.enrichTries.delete(u.entryId); } else this.enrichTries.set(u.entryId, tries);
             if (u.done || tries >= 3 || u.resume) progressed++;
             // the same replies carry the achievements themselves (given up along with the title)
-            this.readAchievements(u, t0, { giveUp: !u.done && tries >= 3 });
+            this.readAchievements(u, t0, { giveUp: !u.done && tries >= 3, counts });
           }
           flushRollups(this.db);
           reinferMany(this.db, updates.map((u) => u.entryId), { account, settings: this.settings.all() });
@@ -1220,6 +1256,22 @@ export class SyncService {
     return updates.filter((u) => ext.has(u.entryId) && row.get(u.entryId, accountId)?.ext_id === ext.get(u.entryId));
   }
 
+  /**
+   * Is a failed read held against its title (given up after three)? Not while the platform answers for no
+   * title at all: three syncs during an outage gave up a whole library, and its history was never dated by
+   * its achievements. Such runs count as one attempt in AWAY_EVERY, so titles that can never be read
+   * still come to an end. away (on an update): the platform did not answer (http.js noAnswer);
+   * 'all': it turns every request away.
+   */
+  countsAsTry(accountId, updates) {
+    const all = updates.length >= 3 && updates.every((u) => u.away);
+    if (!all && !updates.some((u) => u.away === 'all')) return true;
+    const last = this.awayAt.get(accountId); const now = Date.now();
+    if (last != null && now >= last && now - last < AWAY_EVERY) return false;
+    this.awayAt.set(accountId, now);
+    return true;
+  }
+
   // ---------- achievements / trophies (background) ----------
   /**
    * Store the achievements a provider read for one title (an update { entryId, achievements, done,
@@ -1230,14 +1282,24 @@ export class SyncService {
    * a failed attempt. total = how many the platform says the title has (undefined: not said).
    * Never touches sessions, totals or history.
    */
-  readAchievements(u, at, { giveUp = false } = {}) {
+  readAchievements(u, at, { giveUp = false, counts = true } = {}) {
     const db = this.db;
     const read = u.achievements !== undefined && u.done !== false && !u.partial;
     // a full list (not only its last pages) drops what an import listed that the platform does not
     if (Array.isArray(u.achievements)) storeAchievements(db, u.entryId, u.achievements, { complete: read && u.whole !== false });
     if (u.total !== undefined && (read || u.total != null)) db.prepare('UPDATE entries SET ach_total = ? WHERE id = ?').run(amount(u.total), u.entryId);
+    // what the platform calls the add-on groups of its list (PlayStation): kept with the copy
+    if (u.groups && typeof u.groups === 'object' && !Array.isArray(u.groups)) {
+      const named = Object.fromEntries(Object.entries(u.groups).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim().slice(0, 200)]));
+      const had = db.prepare("SELECT json_extract(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, '$.trophy_groups') g FROM entries WHERE id = ?").get(u.entryId);
+      let old = {};
+      try { old = JSON.parse(had?.g || '{}') || {}; } catch { /* none */ }
+      if (had && Object.entries(named).some(([k, v]) => old[k] !== v)) {
+        db.prepare("UPDATE entries SET meta = json_patch(CASE WHEN json_valid(meta) THEN meta ELSE '{}' END, ?) WHERE id = ?").run(JSON.stringify({ trophy_groups: named }), u.entryId);
+      }
+    }
     if (u.resume && !read) return false;
-    const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + 1;
+    const tries = read ? 0 : (this.achTries.get(u.entryId) || 0) + (counts ? 1 : 0);
     if (read || giveUp || tries >= 3) {
       db.prepare('UPDATE entries SET ach_v = ?, ach_at = ? WHERE id = ?').run(ACH_VERSION, at, u.entryId);
       this.achTries.delete(u.entryId);
@@ -1303,10 +1365,11 @@ export class SyncService {
       const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
       const updates = this.stillThere(account.id, [...played, ...back], replies);
+      const counts = this.countsAsTry(account.id, updates);
       tx(db, () => {
         if (state) db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ...state }), account.id);
         for (const u of updates) {
-          const ok = this.readAchievements(u, t0);
+          const ok = this.readAchievements(u, t0, { counts });
           if (u.resume && !ok) resumed++;
           if (ok) read++;
           // the hourly share counts requests (an Xbox title of several pages takes one per page)
@@ -1425,7 +1488,7 @@ export class SyncService {
   // ---------- presence ("currently playing") ----------
   presenceEnabled(account) {
     const p = providers[account.platform];
-    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account);
+    return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account) && !countedBy(this.db, account);
   }
 
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
@@ -1667,10 +1730,33 @@ export class SyncService {
     }
   }
 
+  /**
+   * Look at what an account is playing now instead of at its next turn: something else (a console
+   * seen going on or off) says it changed. Not more often than every 45 seconds, and never one that
+   * is paused or resting. True when it looks, or will in a moment.
+   */
+  lookNow(id, now = Date.now()) {
+    const a = this.account(id);
+    if (!a || this.closed || this.stopping || this.presencePaused || !providers[a.platform]?.presence || !this.presenceEnabled(a) || !a.last_sync_at || this.blockedUntil(id) > now) return false;
+    const last = this.presenceState.get(id)?.lastPoll || 0;
+    const wait = Math.max(0, Math.min(LOOK_AGAIN, last + LOOK_AGAIN - now));
+    this.looks ??= new Map();
+    if (this.looks.has(id)) return true;
+    const timer = setTimeout(() => {
+      this.looks.delete(id);
+      const cur = this.account(id);
+      if (!cur || this.closed || this.stopping || this.presencePaused || !this.presenceEnabled(cur) || this.blockedUntil(id) > Date.now() || this.presencePolls.has(id)) return;
+      background(this.pollPresence(cur), this.log, 'Presence');
+    }, wait);
+    timer.unref?.();
+    this.looks.set(id, timer);
+    return true;
+  }
+
   nowPlaying() {
     if (this.presencePaused) return [];
     const now = Date.now();
-    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name, a.schedule,
+    const rows = this.db.prepare(`SELECT p.account_id, p.ext_id, p.title presence_title, p.started_at, p.last_seen_at, p.device, a.platform, a.name account_name, ${accountLabelSql('a')} account_label, a.schedule,
         e.game_id, g.title, g.cover_url
       FROM presence p JOIN accounts a ON a.id = p.account_id
       LEFT JOIN entries e ON e.account_id = p.account_id AND e.ext_id = p.ext_id LEFT JOIN games g ON g.id = e.game_id
@@ -1701,7 +1787,10 @@ export class SyncService {
     if (!to) return;
     if (s.webhook_on === 'errors' && !error) return;
     if (s.webhook_on === 'sessions' && !error && !(result?.sessions_created > 0)) return;
-    sendWebhook(to, { account, result, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
+    // (a hidden game counts in the message's totals and is never named in it)
+    const hidden = this.db.prepare('SELECT 1 FROM games WHERE id = ? AND hidden = 1');
+    const told = result?.new_sessions ? { ...result, new_sessions: result.new_sessions.filter((x) => !hidden.get(x.game_id)) } : result;
+    sendWebhook(to, { account, result: told, error }).catch((e) => this.log.warn(`Webhook delivery failed: ${e.message}`));
   }
 
   /** Newly finished tracked games teach the player's style; re-date history if it moved. */
@@ -1855,6 +1944,7 @@ export class SyncService {
     this.stopping = true;
     this.closed = true;
     this.presencePolls.clear();
+    for (const t of this.looks?.values() || []) clearTimeout(t);
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);
@@ -1877,9 +1967,10 @@ export function sameTitleFamily(a, b) {
 function playedElsewhere(db, entry, from, to) {
   if (entry.excluded || !(to > from)) return false;
   // A reporting window can span days. Only a measured sitting on another
-  // account that covers the entire interval can replace this observation.
+  // account that covers the entire interval can replace this observation. One of the same platform
+  // is another person's: each reports its own play, also at the same time.
   return !!db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id=s.entry_id
-    WHERE e.game_id=? AND e.account_id<>? AND e.excluded=0 AND e.missing_since IS NULL
+    WHERE e.game_id=? AND e.platform<>(SELECT platform FROM accounts WHERE id=?) AND e.account_id IS NOT NULL AND e.excluded=0 AND e.missing_since IS NULL
       AND s.kind='play' AND s.source='sync' AND s.confidence='exact'
       AND s.started_at<=? AND s.ended_at>=? AND s.minutes>=? LIMIT 1`)
     .get(entry.game_id, entry.account_id, from, to, Math.round((to - from) / MIN));

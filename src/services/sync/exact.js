@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { flushRollups } from '../rollup.js';
 import { MIN, safeJson } from '../sync.js';
 import { RETELLS } from '../platforms.js';
+import { othersHere } from '../accountmerge.js';
 
 /**
  * Write the sessions of one title (`it.sessions`: [{ id, start, end, minutes, device }]) this copy
@@ -38,9 +39,13 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   const twin = db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND (e.account_id = ? OR e.id = ?) AND s.kind = 'play' AND s.started_at IS NOT NULL
       AND ((s.entry_id != ? AND ABS(s.started_at - ?) < 1000) OR (s.entry_id = ? AND s.started_at < ? AND s.ended_at > ?)) LIMIT 1`);
-  // (a tracker that is told of play by other apps: the same sitting under any copy of the game)
+  // (a tracker that is told of play by other apps: the same sitting under any copy of the game. Two
+  // people, or two devices, on one of these platforms can play it at the same time: between those only
+  // a sitting that starts at the same moment is one told twice)
+  const others = RETELLS.has(account.platform) ? othersHere(db, account) : [];
   const told = RETELLS.has(account.platform) ? db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
-    WHERE e.game_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ? LIMIT 1`) : null;
+    WHERE e.game_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
+      AND (e.account_id IS NULL OR e.account_id NOT IN (${others.map(Number).join(', ')}) OR ABS(s.started_at - ?) < 1000) LIMIT 1`) : null;
   const waiting = !first && hist.same_play && (!hist.same_play.answered || hist.same_play.answered === 'most') ? hist.same_play : null;
   let platform = waiting?.platform_min ?? 0;
   // a new copy with no file is counted up from nothing; one that joined a file already holds the
@@ -61,7 +66,7 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   let moved = 0;
   for (const s of fresh) {
     platform += s.minutes;
-    if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start)) continue;
+    if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start, s.start)) continue;
     // while "Same play?" waits, the total only grows once the platform's own is past the file's
     const covered = joined ? s.minutes : waiting ? Math.max(0, Math.min(s.minutes, total - (hist.library_adjustment || 0) - (platform - s.minutes))) : 0;
     let inside = Math.min(room, covered);

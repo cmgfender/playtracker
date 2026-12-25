@@ -5,6 +5,10 @@ export default {
     ['Etrian Odyssey', 'Nintendo DS', 'The first three, with maps drawn on the touch screen'],
     ['Etrian Odyssey IV: Legends of the Titan', 'Nintendo 3DS', 'IV, V and Nexus in 3D, and the Untold remakes of the first two'],
   ],
+  guide: {
+    about: "Atlus's dungeon crawlers in which you mark the map yourself, with a team of adventurers of many classes.",
+    start: 'Any of them. The first three are also out remastered.',
+  },
   entries: [
     [2007, 'Etrian Odyssey'],
     [2008, 'Etrian Odyssey II: Heroes of Lagaard'],

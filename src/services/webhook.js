@@ -7,7 +7,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /**
  * Where messages go, from the settings: null (nowhere), a webhook's address, or { kind, url, token, chat }
  * for ntfy (url: the topic's address, token optional), Gotify (the server and an app token) and Telegram
- * (a bot's token and a chat id). Every sender here takes what this returns.
+ * (a bot's token and a chat id), and Apprise (its /notify/ address; a login and a tag are optional). Every sender here takes what this returns.
  */
 export function destination(s) {
   const url = String(s?.webhook_url || '').trim();
@@ -17,6 +17,7 @@ export function destination(s) {
     case 'ntfy': return url ? { kind: 'ntfy', url, token } : null;
     case 'gotify': return url && token ? { kind: 'gotify', url, token } : null;
     case 'telegram': return token && chat ? { kind: 'telegram', token, chat } : null;
+    case 'apprise': return url ? { kind: 'apprise', url, token, chat } : null;
     default: return url || null;
   }
 }
@@ -82,12 +83,14 @@ function pushRequest(to, text) {
   if (to.kind === 'telegram') return [`https://api.telegram.org/bot${to.token}/sendMessage`, JSON_TYPE, { chat_id: to.chat, text: clip(text, 4000), link_preview_options: { is_disabled: true } }];
   const { title, message } = titled(text);
   if (to.kind === 'gotify') return [`${to.url.replace(/\/+$/, '')}/message`, { ...JSON_TYPE, 'X-Gotify-Key': to.token }, { title, message, priority: 5 }];
+  // (a tag is only sent when one is typed: without it Apprise sends to all of the key's services)
+  if (to.kind === 'apprise') return [to.url.replace(/\/+$/, ''), { ...JSON_TYPE, Accept: 'application/json', ...(to.token ? { Authorization: `Basic ${Buffer.from(to.token).toString('base64')}` } : {}) }, { title, body: message, type: 'info', format: 'text', ...(to.chat ? { tag: to.chat } : {}) }];
   // ntfy takes JSON at the server's root, the topic in it (a title in a header would lose its accents);
   // a message over 4,096 bytes would arrive as a file
   const u = new URL(to.url);
   return [`${u.origin}/`, { ...JSON_TYPE, ...(to.token ? { Authorization: `Bearer ${to.token}` } : {}) }, { topic: decodeURIComponent(u.pathname.replace(/^\/+|\/+$/g, '')), title, message: clipBytes(message, 4000) }];
 }
-const PUSH_NAME = { ntfy: 'ntfy', gotify: 'Gotify', telegram: 'Telegram' };
+const PUSH_NAME = { ntfy: 'ntfy', gotify: 'Gotify', telegram: 'Telegram', apprise: 'Apprise' };
 
 async function push(to, text) {
   const [url, headers, body] = pushRequest(to, text);
@@ -96,10 +99,12 @@ async function push(to, text) {
   try { res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
   // (never the address: Telegram's has the token in it)
   catch (e) { throw new Error(e?.name === 'TimeoutError' ? `${name} did not answer in time` : `${name} could not be reached`); }
-  if (res.ok) return;
+  // (Apprise answers 204 for a key that has nothing saved, in versions before 1.0)
+  if (res.ok && !(to.kind === 'apprise' && res.status === 204)) return;
   if (res.status >= 300 && res.status < 400) throw new Error(`${name} redirected (${res.status}); use the final address`);
   const why = to.kind === 'telegram'
     ? { 400: 'check the chat ID, and send your bot a message first', 401: 'the bot token is wrong', 403: 'the bot was blocked or never started: send it a message first', 404: 'the bot token is wrong' }
+    : to.kind === 'apprise' ? { 204: 'nothing is saved under this key', 401: 'the login is wrong or missing', 403: 'this login may not send here, or a tag is needed', 404: 'nothing is saved under this key', 424: 'one of its services could not be reached, or no service has this tag' }
     : { 401: 'the token is wrong or missing', 403: 'this token may not send here', 404: 'check the address' };
   throw new Error(`${name} answered ${res.status}${why[res.status] ? `: ${why[res.status]}` : ''}`);
 }

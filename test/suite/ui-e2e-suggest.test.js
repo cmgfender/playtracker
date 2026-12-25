@@ -63,6 +63,41 @@ describe('What should I play?', UI, () => {
   const reasons = (page, root = '#dash-suggest') => page.locator(`${root} .sg-why li`).allInnerTexts().then((x) => x.map((t) => t.trim()));
   const api = (q) => S.ok(`/suggest?${new URLSearchParams(q)}`);
 
+  test('plain words narrow the picks, and "Not in the mood tonight" says when it ends and can be reset', async () => {
+    const h = await home({ viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      const first = await mainTitle(page);
+      const box = card(page).getByRole('searchbox', { name: 'Say what you’re after' });
+      await box.fill(first);
+      await page.keyboard.press('Enter');
+      const asked = card(page).locator('[data-sg-asked]');
+      await asked.waitFor();
+      assert.match(await asked.innerText(), /^Looking for:/);
+      assert.equal(await mainTitle(page), first);
+      if (process.env.SHOTS) await card(page).screenshot({ path: `${process.env.SHOTS}/vestigo-ask.png` });
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      assert.deepEqual(await labelViolations(page), []);
+      await box.fill('qwerty');
+      await page.keyboard.press('Enter');
+      await page.getByText('Vestigo didn’t catch that').waitFor();
+      await asked.getByRole('button', { name: 'Clear' }).click();
+      await asked.waitFor({ state: 'detached' });
+      assert.equal(await box.inputValue(), '');
+      await card(page).getByRole('button', { name: 'More', exact: true }).click();
+      await page.getByRole('button', { name: /Not in the mood tonight/ }).click();
+      const note = card(page).locator('[data-sg-tonight]');
+      await note.waitFor();
+      assert.match(await note.innerText(), new RegExp(`Not in the mood for ${first}.*Back to normal at`));
+      assert.notEqual(await mainTitle(page), first);
+      if (process.env.SHOTS) await card(page).screenshot({ path: `${process.env.SHOTS}/vestigo-mood.png` });
+      await note.getByRole('button', { name: 'Reset' }).click();
+      await note.waitFor({ state: 'detached' });
+      clean(h);
+    } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_tonight'").run(); await h.close?.(); }
+  });
+
   test('Home card: the API\'s main pick and two alternates with their reasons; labelled controls; links to the game', async () => {
     const h = await home();
     const { page } = h;
@@ -201,7 +236,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), ORI);
       // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
       let dlg = await more();
-      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not for me'], 'never opened, no length known: nothing about trying it or its length');
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me'], 'never opened, no length known: nothing about trying it or its length');
       await dlg.locator('[data-fb-say=want]').click();
       assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);
@@ -275,7 +310,7 @@ describe('What should I play?', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a Home section: hidden and shown again from Customize home', async () => {
+  test('a Home section: hidden and shown again from Customize Today', async () => {
     const h = await home();
     const { page } = h;
     try {

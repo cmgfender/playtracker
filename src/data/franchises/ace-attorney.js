@@ -8,6 +8,10 @@ export default {
     ['Phoenix Wright: Ace Attorney – Dual Destinies', 'The 3DS games', 'Dual Destinies, Spirit of Justice and the Great Ace Attorney games, in 3D'],
     ['Phoenix Wright: Ace Attorney Trilogy (2019)', 'The collections', 'The series collected in HD for modern consoles and PC'],
   ],
+  guide: {
+    about: "Capcom's courtroom adventures: gather evidence, question witnesses and catch the lie. Phoenix Wright leads the first games, and Apollo Justice, Miles Edgeworth and Ryunosuke Naruhodo have cases of their own.",
+    start: 'Phoenix Wright: Ace Attorney. The first three games belong together, and The Great Ace Attorney stands apart, near the end of the 19th century.',
+  },
   look: ['#23407a', '#b8362e'],
   map: {
     kind: 'lanes', title: 'Who stands at the bench',

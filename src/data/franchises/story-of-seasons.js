@@ -7,6 +7,11 @@ export default {
     ['Harvest Moon', 'Harvest Moon', 'Localised by Natsume as Harvest Moon, from the SNES to A New Beginning'],
     ['Story of Seasons', 'Story of Seasons', 'Localised by Xseed under the new name, with remakes of the classics'],
   ],
+  guide: {
+    about: 'Farm life at your own pace: crops, animals, festivals and perhaps a wedding. In the West the series was called Harvest Moon until 2014.',
+    start: 'Friends of Mineral Town, a remake, or A Wonderful Life.',
+  },
+  look: ['#3f7a2f', '#e8a83a'],
   entries: [
     [1996, 'Harvest Moon', 'main', { aka: ['Bokujō Monogatari'] }],
     [1997, 'Harvest Moon GB'],

@@ -82,8 +82,9 @@ describe('logging manual sessions', () => {
 
   test('date only: the session is placed on that local calendar day', async () => {
     const s = await h.post('/sessions', { game_id: g, minutes: 60, date: '2026-03-05' });
-    assert.equal(dayOf(s.started_at), '2026-03-05');
-    assert.equal(dayOf(s.ended_at - 1), '2026-03-05');
+    assert.equal(dayOf(s.window_start), '2026-03-05');
+    assert.equal(dayOf(s.window_end - 1), '2026-03-05');
+    assert.deepEqual([s.started_at, s.ended_at, s.precise, s.day_confirmed], [null, null, false, true], 'and no time is made up for it');
     assert.equal((await h.get('/stats/heatmap?year=2026')).days['2026-03-05'], 60);
   });
 
@@ -1223,8 +1224,12 @@ describe('heatmap, year in review, years', () => {
 
   test('years with data, newest first, always including the current year', async () => {
     assert.deepEqual(await h.get('/stats/years'), [2026, 2025, 2024]);
+    assert.deepEqual(await h.get('/stats/years?played=true'), [2026, 2025, 2024]);
     const h2 = await startApp();
-    try { assert.deepEqual(await h2.get('/stats/years'), [2026]); } finally { h2.close(); }
+    try {
+      assert.deepEqual(await h2.get('/stats/years'), [2026]);
+      assert.deepEqual(await h2.get('/stats/years?played=true'), []);
+    } finally { h2.close(); }
   });
 });
 

@@ -5,6 +5,10 @@ export default {
     ['Metro 2033', 'The Moscow metro', 'Artyom underground in Moscow, and the Redux remasters'],
     ['Metro Exodus', 'Exodus', 'Artyom leaves Moscow on a train across Russia, and a VR prequel'],
   ],
+  guide: {
+    about: "4A Games' shooters from Dmitry Glukhovsky's novels, set in Moscow's underground after a nuclear war.",
+    start: 'Metro 2033, then Last Light and Exodus. The first two are remastered in Redux.',
+  },
   look: ['#4a4f3a', '#c2772b'],
   map: {
     kind: 'rail', title: 'Under Moscow, and out of it',

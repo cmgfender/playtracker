@@ -1,13 +1,15 @@
 // Platform accounts, syncs and what is being played now.
 import { createHash, randomBytes } from 'node:crypto';
-import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts } from '../../services/accountmerge.js';
+import { accountWatermark, reserveAccountId, steamProfile, duplicateAccounts, foldDuplicateAccounts, signInKeys, playerOf, samePlayer, connectedTwice } from '../../services/accountmerge.js';
+import { freeName, namesake } from '../../services/accountnames.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
+import { identityOf } from '../../providers/serveruser.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
 import { copyPlatform } from '../../services/release-evidence.js';
-import { memo } from '../../services/stats.js';
+import { memo, holdingMemo } from '../../services/stats.js';
 import { validateSettings } from '../../services/settings.js';
 import { pruneEmptyGames, manualEntry, cleanTitle } from '../../services/library.js';
 import { relearnStyle } from '../../services/inference.js';
@@ -18,6 +20,9 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
+// a game kept when its service is unlinked says the service's name, not its key
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
+
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
 
@@ -38,8 +43,8 @@ export function register(r, app, ctx) {
   // Only data unlink would remove belongs in its confirmation. A session
   // note can change without affecting totals. A game note survives unlinking.
   // Group in SQLite to avoid sending one JS object per session over the
-  // embedded bridge. Keep only the digest between library writes.
-  const removal = a => memo(db, 'unlink:' + a.id, () => {
+  // embedded bridge. Keep only the digest, until something it names changes.
+  const removal = a => holdingMemo(db, 'unlink:' + stamp([version(a), a.minutes, a.games]), () => {
     let token = stamp([version(a), a.minutes, a.games]);
     const read = db.prepare(`SELECT e.id, e.game_id, e.platform, e.ext_id, e.playtime_min, e.excluded,
       (SELECT COUNT(*) FROM achievements WHERE entry_id = e.id AND unlocked = 1) AS unlocked,
@@ -86,10 +91,12 @@ export function register(r, app, ctx) {
     if (p.push) return { ok: true, games: 0 };
     const warnings = [];
     let calls = 0;
+    const mine = c.body.account_id == null ? null : sync.account(routeId(c.body.account_id));
     const ctx = {
       http: (url, opts, cfg = {}) => httpJson(url, opts, { ...cfg, onResult: () => { calls++; } }),
       // a test only samples: never spend an hourly budget (Xbox) before the real import runs
       getEntry: () => null, warn: (m) => warnings.push(m), remainingBudget: (limit) => Math.ceil(limit * 0.15) + 3, stopped: () => false, signIns,
+      several: () => !!db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(platform, mine?.id ?? 0),
     };
     const fake = { id: 0, platform, config, state: {} };
     let res;
@@ -101,6 +108,11 @@ export function register(r, app, ctx) {
       if (!(err instanceof ProviderError)) throw err;
       throw new HttpError(err.auth || err.field ? 422 : 502, err.message, err.field ? { field: err.field } : undefined);
     }
+    // (a fresh token for an account that is here: only its reply says so)
+    const [was, now] = [mine, { platform, state: res.state }].map((a) => a && a.platform === platform ? playerOf(a) : null);
+    if (was && now && was.split(':')[0] !== now.split(':')[0]) throw new HttpError(409, `This sign-in belongs to another ${p.label} account. Connect it as a new account so the two stay separate.`);
+    const [twin] = samePlayer(db, { id: mine?.id, platform, config, state: res.state });
+    if (twin && !mine) throw new HttpError(409, connectedTwice(p, twin));
     let presence = null;
     if (p.presence) {
       try { const pr = await p.presence({ ...fake, state: res.state || {} }, ctx); presence = pr ? (pr.unavailable || `ok (${pr.playing.length ? `playing ${pr.playing.map((x) => x.title || x.extId).join(', ')}` : 'not playing'})`) : 'skipped'; } catch (err) { presence = `unavailable: ${err.message}`; }
@@ -112,7 +124,7 @@ export function register(r, app, ctx) {
       warning: [res.info?.deferred ? `Sampled a few of ${res.info.titles} titles; the full import runs within the hourly API limit after saving` : res.warning, ...warnings].filter(Boolean).join('; ') || null,
       account_created_at: res.state?.account_created_at || null, sample: res.items.slice(0, 5).map((i) => i.title),
     };
-  }, { summary: 'Test credentials without saving', body: '{ platform, config }' });
+  }, { summary: 'Test credentials without saving', body: '{ platform, config, account_id? (the account being edited) }' });
 
   function checkSteam(config,except) {
     const profile=steamProfile(config.steam_id);
@@ -123,12 +135,24 @@ export function register(r, app, ctx) {
     }
   }
 
+  const hasGames = (id) => !!db.prepare('SELECT 1 FROM entries WHERE account_id = ? LIMIT 1').get(id);
+
+  /** The same account linked a second time would count every hour again. Steam's own check is above. */
+  function checkTwice(platform, config, except) {
+    if (platform === 'steam') return;
+    const mine = new Set(signInKeys(platform, config));
+    for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
+      if (other.id !== except && signInKeys(platform, other.config).some((k) => mine.has(k)))
+        throw new HttpError(409, `This ${providers[platform].label} account is already connected as “${other.name}”. Change its sign-in under Accounts.`);
+    }
+  }
+
   r.post('/api/v1/accounts', (c) => {
     const platform = String(c.body.platform || '');
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
-    const name = String(c.body.name || providers[platform].label).slice(0, 80);
+    const name = freeName(db, platform, String(c.body.name || providers[platform].label).slice(0, 80));
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     let schedule = null;
     if (objectField(c.body, 'schedule')) {
@@ -137,6 +161,7 @@ export function register(r, app, ctx) {
       schedule = JSON.stringify(v.values);
     }
     if (platform==='steam') checkSteam(config);
+    checkTwice(platform, config);
     const id=tx(db,()=>{
       // A chatty client may retry DELETE or send another report after the
       // replacement has connected. Never hand the old URL to a new account.
@@ -182,6 +207,10 @@ export function register(r, app, ctx) {
           db.prepare('SELECT 1 FROM entries WHERE account_id=? LIMIT 1').get(a.id))
         throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
+    if (changed.size) checkTwice(a.platform, config, a.id);
+    const name = String(b.name ?? a.name).slice(0, 80);
+    const taken = name !== a.name && namesake(db, a.platform, name, a.id);
+    if (taken) throw new HttpError(409, `Another ${providers[a.platform]?.label || a.platform} account is called “${taken.name}”. Choose a different name, so you can tell them apart.`);
     let state = a.state;
     // credentials changed -> drop cached tokens (other settings, e.g. presence, keep what the account learned)
     const creds = (cfg) => JSON.stringify((providers[a.platform]?.fields || []).filter((f) => f.required || f.type === 'password').map((f) => cfg[f.key] ?? null));
@@ -191,7 +220,16 @@ export function register(r, app, ctx) {
     if (changed.size && !replaced && sync.waitingForSignIn(a)) {
       throw new HttpError(409, 'Wait for iCloud Keychain before changing connection settings, or enter a new sign-in now. You can still rename or pause this account.');
     }
-    if (replaced) state = {};
+    // (whose account it is stays known: a new password is the same person, and another name may not be)
+    const known = () => (hasGames(a.id) ? identityOf(providers[a.platform], a.state) : {});
+    // (the Nintendo sign-in for older days is a second one: replacing it leaves the first signed in,
+    // whose link is spent, and replacing the first leaves this one)
+    if (replaced && a.platform === 'nintendo') {
+      const { parental_session_token, parental, ...main } = a.state || {};
+      const second = changed.has('parental_sign_in_link');
+      const first = changed.has('sign_in_link') || changed.has('session_token');
+      state = { ...(first ? known() : main), ...(second || !parental_session_token ? {} : { parental_session_token, ...(parental ? { parental } : {}) }) };
+    } else if (replaced) state = known();
     // a newly declared last-played meaning starts its calibration over (learned votes would override it)
     else if (b.config && (config.last_played_meaning || null) !== (a.config.last_played_meaning || null)) { const { calibration, ...rest } = state || {}; state = rest; }
     let schedule = a.schedule;
@@ -246,7 +284,7 @@ export function register(r, app, ctx) {
         if (enabled) state = { ...state, presence_resumed_at: Date.now() };
       }
       db.prepare('UPDATE accounts SET name = ?, config = ?, state = ?, enabled = ?, schedule = ? WHERE id = ?')
-        .run(String(b.name ?? a.name).slice(0, 80), JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
+        .run(name, JSON.stringify(config), JSON.stringify(state), enabled, schedule ? JSON.stringify(schedule) : null, a.id);
     };
     if (trackerToggle || (sync.onDevice && (replaced || !!enabled !== !!a.enabled))) {
       tx(db, () => { save(); accountChange(); });
@@ -259,14 +297,16 @@ export function register(r, app, ctx) {
 
   // accounts linked twice (audit WEB-2): the server folds them once at start; this does it again, or previews it
   r.get('/api/v1/accounts/duplicates', () => ({ groups: duplicateAccounts(db) }), {
-    summary: 'Accounts that are one account linked twice (the same SteamID, or the same sign-in typed twice)',
+    summary: 'Accounts that are one account linked twice (the same player there, or the same sign-in typed twice)',
     returns: '{ groups: [{ keep, twins: [account ids], platform, name }] }',
   });
   r.post('/api/v1/accounts/fold-duplicates', (c) => {
-    const out = foldDuplicateAccounts(db, { dryRun: dry(c) });
+    const out = foldDuplicateAccounts(db, { dryRun: dry(c), keep: c.query.keep === undefined ? null : routeId(c.query.keep) });
     for (const g of out) for (const id of g.folded || []) sync.forget(id);
+    if (!dry(c) && out.length) for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     return { dry_run: dry(c), folds: out };
   }, {
+    query: { keep: 'Only the group whose oldest account this is (default: all of them)' },
     summary: 'Fold accounts linked twice into the oldest: copies only a twin has move to it, a copy both have is kept once. Each fold is in Recent fixes (undoable). dry_run=true measures without changing anything',
     returns: '{ dry_run, folds: [{ keep, folded, moved, dropped, change } | { dry_run, label, effect }] }',
   });
@@ -304,7 +344,7 @@ export function register(r, app, ctx) {
         const e = manualEntry(db, g.id, now);
         // Only public catalog IDs belong to the retained game. No user IDs,
         // access keys, provider state, history or custom report identifiers.
-        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || g.platform };
+        const meta = g.manual ? safeJson(e.meta,null) : { played_on: played || SERVICE_NAMES[g.platform] || (g.platform === 'custom' ? String(account.config?.platform_label ?? '').trim() || undefined : g.platform) };
         if (!meta || typeof meta !== 'object' || Array.isArray(meta)) continue;
         if (meta.played_on && g.manual && familyOf(copyPlatform(e,meta)) !== familyOf(g.platform)) continue;
         if (played) {

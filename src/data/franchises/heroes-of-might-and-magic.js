@@ -8,6 +8,11 @@ export default {
     ['Heroes of Might and Magic: A Strategic Quest', 'New World Computing', 'The New World Computing games, from the first to IV'],
     ['Heroes of Might and Magic V', 'Ashan', "Ubisoft's world of Ashan: V by Nival, then VI, VII and Clash of Heroes"],
   ],
+  guide: {
+    about: 'Turn-based fantasy strategy: explore a map with a hero, capture towns and raise armies.',
+    start: 'Any of them, such as Heroes of Might and Magic III.',
+  },
+  look: ['#5a3a16', '#c9a23c'],
   entries: [
     [1995, 'Heroes of Might and Magic: A Strategic Quest', 'main', { aka: ['Heroes of Might and Magic'] }],
     [1996, 'Heroes of Might and Magic II: The Succession Wars', 'main', { aka: ['Heroes of Might and Magic II'] }],

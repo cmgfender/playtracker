@@ -4,8 +4,9 @@
 // game" widget's list). A paired widget reads it with a read-only token, so everything in it is
 // figures the read-only paths already show. Covers come at a widget's size, not a TV's.
 import { facts, playedOnThisDay, PLAYED_MIN } from './facts.js';
-import { brief } from './brief.js';
-import { computeStats, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
+import { brief, textOf } from './brief.js';
+import { hiddenKinds, showsFact, showsTrophy, trimGlance } from './show.js';
+import { computeStats, hiddenGames, computeStreaks, streakDays, heatmap, lifetime, memo, dayKey, parseDay } from './stats.js';
 import { milestones } from './milestones.js';
 import { finishedIn } from './statusdates.js';
 import { finishForecast } from './forecast.js';
@@ -80,21 +81,22 @@ function savedWeek(db, today) {
  * { generated_at, day, week, today, streak, milestones, playing, up_next, lookback, year, lifetime, games }
  * (the shape is in the route's docs). `nowPlaying` is the sync service's live presence (a list).
  */
-export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now() } = {}) {
+export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now(), hide = '' } = {}) {
+  const hidden = hiddenKinds(hide);
   const today = dayKey(now);
   const cover = db.prepare('SELECT g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
   const coverOf = (id) => { const c = id == null ? null : cover.get(id); return c ? widgetCover(c.cover_url, c.cover_image) : null; };
   const b = brief(db, { now });
-  const live = nowPlaying.find((p) => p.game_id != null) || null;
+  const live = nowPlaying.find((p) => p.game_id != null && !hiddenGames(db).has(p.game_id)) || null;
 
   // the slower parts change only with the data or the day
   const daily = memo(db, `glance:${today}:${weekStartsOn}`, () => {
     const year = Number(today.slice(0, 4));
-    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now });
+    const ys = computeStats(db, { range: 'year', weekStartsOn, estimates: 'exclude', now, named: true });
     const heat = heatmap(db, { year, estimates: 'exclude' });
     // (the games Year in review counts: by the same rule, or a widget and the page disagree)
     const finished = new Set(finishedIn(db, `${year}-01-01`, `${year}-12-31`).map((x) => x.game_id)).size;
-    const ms = milestones(db, { now, limit: 1 });
+    const ms = milestones(db, { now, limit: 1, named: true });
     const lb = lookback(db, { now });
     // Match the TV's priority. A trophy can stand on its own without inventing minutes.
     const anniversaries = facts(db, { now, weekStartsOn }).on_this_day.filter(f => f.title?.trim());
@@ -113,10 +115,10 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     } catch { /* an empty library has nothing to suggest */ }
     return {
       savedWeek: savedWeek(db,today),
-      memories: memories.slice(0, 3).map(({game_id, title, day, event, minutes, unlocks}) =>
+      memories: memories.map(({game_id, title, day, event, minutes, unlocks}) =>
         ({game_id, title, day, event, minutes, unlocks})),
       streak: (({ current, longest }) => ({ current, longest }))(computeStreaks(streakDays(db), now)),
-      milestones: ms.coming.slice(0, 2).map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
+      milestones: ms.coming.map((m) => ({ id: m.id, kind: m.kind, text: m.text, percent: m.percent, game_id: m.game_id ?? null })),
       next,
       lookback: {
         month: lb.month.name,
@@ -158,18 +160,18 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
   }
   const n = daily.next && daily.next.game_id !== playing?.game_id ? daily.next : null;
   const lastYear = b?.last_year;
-  return {
+  return trimGlance({
     generated_at: now, day: today,
     week: {
-      minutes: b?.minutes ?? 0, usual_minutes: b?.usual_week_minutes ?? null, compare: b?.compare ?? null, text: b?.text ?? null,
+      minutes: b?.minutes ?? 0, usual_minutes: b?.usual_week_minutes ?? null, compare: b?.compare ?? null, text: b ? (hidden.has('comparisons') ? textOf(b.plain_parts) : b.text) : null,
       days: b?.days ?? [], games: (b?.games ?? []).slice(0, 3),
     },
     today: { minutes: b?.today?.minutes ?? 0, title: b?.today?.title ?? null },
     saved_memories: Object.fromEntries(Object.entries(daily.savedWeek).map(([key,m]) =>
       [key,{...m, cover:coverOf(m.game_id)}])),
-    on_this_day: daily.memories.map(m => ({ ...m, cover: coverOf(m.game_id) })),
+    on_this_day: daily.memories.filter(showsFact(hidden)).slice(0, 3).map(m => ({ ...m, cover: coverOf(m.game_id) })),
     streak: daily.streak,
-    milestones: daily.milestones,
+    milestones: daily.milestones.filter(showsTrophy(hidden)).slice(0, 2),
     playing,
     up_next: n ? { ...n, cover: coverOf(n.game_id) } : null,
     lookback: {
@@ -180,5 +182,5 @@ export function glance(db, { nowPlaying = [], weekStartsOn = 1, now = Date.now()
     year: { ...daily.year, top: daily.year.top.map((g) => ({ ...g, cover: coverOf(g.game_id) })) },
     lifetime: daily.lifetime,
     games: daily.games.map((g) => ({ ...g, cover: coverOf(g.game_id) })),
-  };
+  }, hidden);
 }

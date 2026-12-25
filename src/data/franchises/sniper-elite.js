@@ -5,6 +5,10 @@ export default {
     ['Sniper Elite', 'Berlin 1945', 'The original and V2, both in Berlin, and the zombie spin-offs'],
     ['Sniper Elite III', 'Open levels', 'Larger, more open maps from Sniper Elite III on, and VR spin-offs'],
   ],
+  guide: {
+    about: "Rebellion's Second World War games about sniper Karl Fairburne, known for long shots and an X-ray view of where they land.",
+    start: 'Sniper Elite 4 or 5.',
+  },
   entries: [
     [2005, 'Sniper Elite'],
     [2012, 'Sniper Elite V2'],

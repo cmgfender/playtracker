@@ -55,7 +55,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - The PSN account id is read from the token for presence lookups.
 
 **Presence:**
-- `userProfile/v1/internal/users/{id}/basicPresences` is checked every 3 minutes.
+- `userProfile/v1/internal/users/{id}/basicPresences` is checked every minute (Sony allows roughly 300 requests per 15 minutes; this uses 15).
 - When a session ends, a sync runs **15 minutes** later, because Sony's `playDuration` lags.
 
 **Advantages:**
@@ -102,6 +102,11 @@ Microsoft has no public consumer API, so Vestigo uses [OpenXBL](https://xbl.io).
 - A title played since its achievements were read is read again after the sync (1 request per page, at most 5 titles per run), also only above that 30% reserve.
 - Titles read before achievements were kept are back-filled once: at most a quarter of the hourly limit per clock hour, never into the reserve, so presence and syncs always have room.
 
+**Session history (server only, tried once):** OpenXBL has an activity history (`activity/history`), and an old example of it shows sessions with a start, an end and a length. Whether Xbox still fills it isn't documented.
+- After the library is imported, Vestigo reads it: 1 request a page, at most 8 a sync, only while more than half the hour's budget is left.
+- If it holds sessions, they take the place of estimated history at their real times. Totals don't change.
+- If it's empty or refused, it isn't asked for again. After a failure it is tried again a day later. The account's diagnostics say which (`activity_history`).
+
 **Large first import:**
 - Titles that don't fit in the hour's budget are **deferred** to the next sync.
 - Their time is filed as history, not as new play.
@@ -124,6 +129,14 @@ Nintendo has no public API. Vestigo reads the play history the Nintendo Store ap
 Vestigo exchanges the link for a session token, which lasts about two years. The code verifier behind the link never leaves the server. If you already have a session token for the Nintendo Store app (My Nintendo) from another tool, you can paste it instead; one for the Nintendo Switch Online app does not work here.
 
 **Calls per sync:** 3 requests. One renews the access token, one reads the play history (`app-api.znej.nintendo.com`, `play_histories`), and one reads your nickname. The play history service moved in 2025: the addresses older tools use answer a maintenance page (590) or nothing.
+
+**Older days (optional, server only):** the play history service gives the last 7 days. If your console is linked to Nintendo's free **Parental Controls** app, that app's service has more: minutes per game per day for about a month, and a report for each month it lists.
+- It needs a second sign-in, under **Get the days you played before the last week** in the account form. It asks to read the console list and the two reports, and nothing that changes a limit or a setting.
+- The days replace estimated dates of play from before tracking. Your totals don't change: it is the same play.
+- What is left of a game's history is then estimated before the first day Nintendo has, unless the game's own dates say otherwise. Dates you set yourself are kept.
+- It is read once, in 3 requests plus 1 for each monthly report (for one console). If it fails, the normal sync carries on and it is tried again a day later.
+- If several people play on the console, only yours count: by the name you type, else the only player there, else the one with your Nintendo nickname.
+- Whether the app has days from before the console was linked to it is not known.
 
 **What it gives:**
 - Total minutes, first played and last played for every Switch and Switch 2 title you've played. A title played on both consoles is one game, its minutes added. Titles come in English.
@@ -243,6 +256,19 @@ Vestigo exchanges the link for a session token, which lasts about two years. The
 
 Vestigo is not affiliated with Chess.com.
 
+## Online-Go
+
+**Calls per sync:** 2 or more. `GET https://online-go.com/api/v1/players/?username={name}`, then `GET /players/{id}/games/`, 50 finished games a page, oldest first. No key.
+
+- **Sessions, not totals:** each live game has a start and an end. Games within 5 minutes of each other are one sitting, written once.
+- **The first sync** reads up to 40 pages (10 on the iPhone), and the next ones go on from there. After that only the newest pages are read.
+- **Left out:** correspondence games, game files (SGF) added to a library, and games said to have lasted over 12 hours.
+
+**Limitations:**
+- Puzzles, reviews, demo boards and watching games are not in what it lists.
+
+Vestigo is not affiliated with Online-Go.com.
+
 ## ActivityWatch (your own PC)
 
 **Calls per sync:** `GET /api/0/buckets/`, the latest event of each window watcher, and `POST /api/0/query/` for the windows of the programs you named, a year at a time.
@@ -259,6 +285,78 @@ Vestigo is not affiliated with Chess.com.
 **Limitations:**
 - A game left open in front, paused, counts as played.
 - While the PC is off nothing is read. The next sync catches up.
+
+## Home Assistant (as a source)
+
+**Calls per sync:** `GET /api/`, `GET /api/states/{sensor}` for each sensor you named, and `GET /api/history/period/{from}` for each, 30 days at a time (a year back the first time).
+
+- **Your list decides:** only the sensors you name are asked for. One listed alone says which game is on (`sensor.pc_now_playing`). One with a game after it is on while that game runs (`binary_sensor.hades_running = Hades`).
+- **Sessions, not totals:** each spell a sensor names a game. A break of up to 5 minutes does not end the sitting, and the minutes are those it was named alone. A sitting is written once it has been over for 10 minutes.
+- **Nothing twice:** a game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account. Two sensors that see the same play count it once. The sensors Vestigo itself fills in there are refused.
+
+**Limitations:**
+- Home Assistant keeps 10 days of history unless its recorder is set to keep more.
+- Every state of a sensor listed alone is taken for a game, except ones like idle, off and unavailable. A sensor that shows any window or program does not fit: use ActivityWatch for that.
+- A spell of over a day without a break is taken for a stuck sensor and left out.
+
+## RescueTime
+
+**Calls per sync:** `GET /anapi/data` once for each program you named (up to 40), or three times each on the first sync, which reads three months.
+
+- **Only what you name:** each program is asked for by its own name (`restrict_thing`), so nothing else RescueTime logged is read.
+- **Five-minute parts:** RescueTime answers with the seconds each program was used in every five minutes. Parts next to each other become one sitting, whose minutes are the time used.
+- **Late data:** a computer sends its log every 3 to 30 minutes, so a sitting is written once it has been over for an hour. One that was offline for up to a week is still read in full.
+
+**Limitations:**
+- RescueTime gives times without a time zone. They are taken for the server's own, so set the server (`TZ`) to the time zone RescueTime uses.
+- A game Steam, Xbox, PlayStation, Nintendo, RetroAchievements, RomM, GameVault, Drop or Gaseous reads here is left to that account.
+- RescueTime does not publish a rate limit.
+
+## Zaparoo (your own device)
+
+**Calls per sync:** `POST /api/v0.1`, method `media.history`, 100 sessions a page: one page as a rule, all of them the first time.
+
+- **Exact sessions:** every launch comes with its start, its end and the time played. One still running waits until it has ended.
+- **Letting Vestigo in:** Zaparoo answers other computers only when their address is in `allowed_ips` under `[service]` in its `config.toml`. Devices other than MiSTer, MiSTeX, Batocera, LibreELEC and ReplayOS also ask for a key from `api_keys` in `auth.toml`. The connection is not encrypted, so use it on your home network only.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- Play whose times Zaparoo only estimated is left out.
+- A device with no clock of its own can keep a wrong date until it is online.
+
+## muOS (your own handheld)
+
+**Calls per sync:** 1. `GET /state/tracker.json` from the handheld's Web Dashboard.
+
+- **Exact sessions:** since Andromeda (2606.0) muOS keeps each session's start and length, and each is written once.
+- **Time with no session:** play from an older version is only in a game's total. It comes in as history without dates. A game with no sessions at all, such as one played in a separate emulator, is compared from one sync to the next.
+- **When it is off** nothing is read and nothing changes. The next sync that finds it on catches up.
+- **Nothing twice:** a game RetroAchievements reads here is left to that account, and a session that overlaps one the game already has is the same session.
+
+**Limitations:**
+- A dashboard with a password cannot be read.
+- Once a game has sessions, later play of it that muOS lists no session for is not added.
+
+## Lishogi
+
+**Calls per sync:** `GET /api/user/{name}`, and the latest game when the total changed. With presence on, `GET /api/users/status` every 2 minutes. No key.
+
+Lishogi runs on a fork of Lichess' software and gives the same answers, so it is read as [Lichess](#lichess-official-api) is: `playTime.total` is the seconds spent playing, compared from one sync to the next.
+
+Vestigo is not affiliated with Lishogi.
+
+## Tachi (Kamaitachi and Bokutachi)
+
+**Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.
+
+- **Sessions** are the site's own: scores less than two hours apart, from the first to the last. Each is written once, three hours after its last score, when it can no longer grow.
+- **One game each:** single and double play, or pad and keyboard, count as one game.
+
+**Limitations:**
+- A break of up to two hours between songs counts as play, and the song before the first score does not.
+- A session with a single score has no length and is left out.
+
+Vestigo is not affiliated with Tachi.
 
 ## GameScrobbler
 
@@ -319,7 +417,7 @@ Use these for Switch spreadsheets, Playnite, emulators, Epic, GOG and so on. Pus
 - `recent_minutes` and `recent_days`
 - `device`
 
-Reports are compared with the previous one exactly like platform syncs. To get exact session times, send presence to `POST /api/v1/accounts/:id/presence` (for example from a Home Assistant automation).
+Reports are compared with the previous one exactly like platform syncs. To get exact session times, send presence to `POST /api/v1/accounts/:id/presence` (for example from a Home Assistant automation). For a console on a smart plug you need none of this: the [Home Assistant integration](https://github.com/cmgfender/vestigo-homeassistant) watches the plug and Vestigo asks which game it was.
 
 ## History models: each platform's reporting semantics, built into the design
 

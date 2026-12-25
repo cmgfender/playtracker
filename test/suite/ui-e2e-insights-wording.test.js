@@ -65,9 +65,9 @@ describe('Vestigo web UI: Insights wording on a tiny library', UI, () => {
     // the default range is the last 12 months; the sessions of two years ago came before it
     const { h, sec } = await section('/insights', 'records', PHONE_SMALL);
     try {
-      const lines = (await sec.locator('.hl li').allInnerTexts()).join('\n');
-      assert.match(lines, /Your first session in this range was on .*: Solo, /);
-      assert.doesNotMatch(lines, /Your trail starts/);
+      // (said once, on its card: the highlights below don't repeat it)
+      assert.doesNotMatch((await sec.locator('.hl li').allInnerTexts()).join('\n'), /trail starts|first session/i);
+      assert.match(await sec.locator('.rec', { hasText: /first session in range/i }).innerText(), /Solo/);
       const labels = (await sec.locator('.rec .eyebrow').allInnerTexts()).map((x) => x.trim().toLowerCase());
       assert.ok(labels.includes('first session in range'), labels.join(', '));
       assert.ok(!labels.includes('first tracked session'), labels.join(', '));
@@ -80,8 +80,8 @@ describe('Vestigo web UI: Insights wording on a tiny library', UI, () => {
   test('Records: over all time the first session is where the trail starts', async () => {
     const { h, sec } = await section('/insights?range=all', 'records');
     try {
-      const lines = (await sec.locator('.hl li').allInnerTexts()).join('\n');
-      assert.match(lines, new RegExp(`Your trail starts on .*${YEAR - 2}: Solo, 1h 40m`));
+      const first = await sec.locator('.rec', { hasText: /first tracked session/i }).innerText();
+      assert.match(first, new RegExp(`${YEAR - 2}[\\s\\S]*Solo · 1h 40m`));
       const labels = (await sec.locator('.rec .eyebrow').allInnerTexts()).map((x) => x.trim().toLowerCase());
       assert.ok(labels.includes('first tracked session'), labels.join(', '));
       clean(h);
@@ -106,7 +106,7 @@ describe('Vestigo web UI: Insights wording on a tiny library', UI, () => {
   test('Year over year: the year under way is still compared so far, to the same date', async () => {
     const { h, sec } = await section(`/insights?years=${YEAR - 1},${YEAR}`, 'yoy');
     try {
-      assert.match(await sec.locator('.ins-lead').innerText(), new RegExp(`in ${YEAR} so far — .*${YEAR - 1}`));
+      assert.match(await sec.locator('.ins-lead').innerText(), new RegExp(`in ${YEAR} so far — .*${YEAR - 1}|^Nothing in ${YEAR} yet\\. ${YEAR - 1} came to `));
       clean(h);
     } finally { await h.close(); }
   });

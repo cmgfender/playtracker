@@ -5,6 +5,10 @@ export default {
     ["Tom Clancy's Splinter Cell", 'Third Echelon', 'Sam Fisher in the shadows for Third Echelon, from Splinter Cell to Double Agent'],
     ["Tom Clancy's Splinter Cell: Conviction", 'Conviction and Blacklist', 'Faster stealth action: Sam on his own, then leading Fourth Echelon'],
   ],
+  guide: {
+    about: "Tom Clancy's stealth games about Sam Fisher. Conviction is much faster than the ones before it.",
+    start: 'Chaos Theory, the best reviewed, or Blacklist for a newer one.',
+  },
   look: ['#1f4a3a', '#7fd66b'],
   map: {
     kind: 'lanes', title: 'Who Sam Fisher works for',

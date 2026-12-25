@@ -1,0 +1,36 @@
+// Worms. The format is described in ../franchises.js.
+export default {
+  id: 'worms', name: 'Worms', aliases: ['Worms'],
+  prefix: ['worms 2', 'worms 3d', 'worms armageddon', 'worms world party', 'worms revolution', 'worms reloaded', 'worms w.m.d', 'worms rumble', 'worms ultimate mayhem', 'worms battlegrounds', 'worms clan wars', 'worms forts', 'worms blast', 'worms: open warfare', 'worms open warfare'],
+  guide: {
+    about: "Team17's turn-based battles between teams of worms with exploding sheep and holy hand grenades, on land that blows away under them.",
+    start: 'Any of them, such as Armageddon or W.M.D.',
+  },
+  look: ['#2f5d2a', '#f3a6a0'],
+  eras: [
+    ['Worms', 'The 2D originals', 'Drawn landscapes, one screen, one turn at a time'],
+    ['Worms 3D', 'In three dimensions', 'The same war with a camera to turn, and the small games for handhelds'],
+    ['Worms (2007)', 'Back to 2D', 'Flat landscapes again, on consoles, phones and PC'],
+  ],
+  entries: [
+    [1995, 'Worms'],
+    [1997, 'Worms 2'],
+    [1999, 'Worms Armageddon'],
+    [2001, 'Worms World Party'],
+    [2002, 'Worms Blast', 'spinoff'],
+    [2003, 'Worms 3D'],
+    [2004, 'Worms Forts: Under Siege', 'spinoff'],
+    [2005, 'Worms 4: Mayhem'],
+    [2006, 'Worms: Open Warfare'],
+    [2007, 'Worms (2007)'],
+    [2007, 'Worms: Open Warfare 2'],
+    [2009, 'Worms 2: Armageddon'],
+    [2010, 'Worms Reloaded'],
+    [2011, 'Worms Ultimate Mayhem', 'remaster', { of: ['Worms 3D', 'Worms 4: Mayhem'], era: 'In three dimensions' }],
+    [2012, 'Worms Revolution'],
+    [2013, 'Worms Clan Wars'],
+    [2014, 'Worms Battlegrounds'],
+    [2016, 'Worms W.M.D'],
+    [2020, 'Worms Rumble', 'spinoff'],
+  ],
+};

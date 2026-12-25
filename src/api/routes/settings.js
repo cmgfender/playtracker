@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { clientAddress } from './common.js';
 import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
+import { libraryId } from '../../reporting/library.js';
+import { endHomeKey, saveHome } from '../../services/homeassistant.js';
 import { destination, sendTest } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
@@ -64,7 +66,7 @@ export function register(r, app, ctx) {
     if (!to) throw new HttpError(400, 'Fill in where to send notifications first');
     try { await sendTest(to); } catch (err) { throw new HttpError(502, err.message); }
     return { ok: true };
-  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
+  }, { summary: 'Send a test message to the saved notification channel, or to the one sent (nothing is saved)', body: '{ webhook_kind?: webhook|ntfy|gotify|telegram|apprise, webhook_url?, webhook_token?, webhook_chat? }', returns: '{ ok }' });
   r.get('/api/v1/history/assumed', () => memo(db, `assumed:${settings.get('assumed_hours')}`, () => assumedSummary(db, settings)), {
     summary: 'Assumed hours (setting assumed_hours): what they add, or would add, for games a platform reports achievements for and no playtime (Xbox 360, PS3)',
     returns: '{ enabled, games, minutes (what the library calls for), no_typical (those of them IGDB has no typical time for: guessed from the unlocks alone), tuned: [{ platform, scale, games }] (a platform whose guesses are scaled by what its own games with real hours took: 40 or more of them, between 0.5 and 2, none within 15% of 1), counted_games, counted_minutes (in your totals now), '
@@ -72,7 +74,7 @@ export function register(r, app, ctx) {
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>; meta.assumed says how it was worked out: { minutes, low, high (the range they likely fall in), unlocked, total, sittings, unlock_days, typical, typical_minutes (null without an IGDB time), share, floor, capped, genre (the factor IGDB\'s genres gave, when not 1), own (the scale the library\'s own games gave, when not 1), before (an Xbox 360 game Xbox reports time for: the guess covers only its unlocks before this time, its years on the 360) }) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|calendar|calendar-releases, created_at, last_used_at }]' });
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|home|calendar|calendar-releases, created_at, last_used_at }]' });
   r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : Object.hasOwn(SHEETS, c.body.scope ?? '') ? auth.createSheetLink(c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
     summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come. scope sheet-games, sheet-plays: a private link to your games, or your play by day, as CSV for a spreadsheet', body: '{ name, scope?: full|read|calendar|calendar-releases|sheet-games|sheet-plays }', returns: '{ id, token, scope, path? (calendar and spreadsheet links) }',
   });
@@ -99,11 +101,11 @@ export function register(r, app, ctx) {
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
     const id = crypto.randomBytes(24).toString('base64url');
-    pairings.set(id, { code, name, created: Date.now(), token: null, from });
+    pairings.set(id, { code, name, created: Date.now(), token: null, from, home: c.body.for === 'homeassistant' });
     return { id, code, expires_in: PAIR_TTL / 1000, poll_seconds: 2 };
   }, {
     summary: 'Start pairing a device (a TV): returns a code to show, and a secret id to poll GET /pair/{id} with until someone enters the code in Settings',
-    tag: 'auth', public: true, body: '{ name? (shown in the token list, e.g. "Living room Apple TV") }', returns: '{ id (secret), code (6 letters), expires_in (seconds), poll_seconds }',
+    tag: 'auth', public: true, body: '{ name? (shown in the token list, e.g. "Living room Apple TV"), for?: homeassistant (a key for /homeassistant/... instead of a read-only one) }', returns: '{ id (secret), code (6 letters), expires_in (seconds), poll_seconds }',
   });
   r.get('/api/v1/pair/:id', (c) => {
     prunePairings();
@@ -113,10 +115,10 @@ export function register(r, app, ctx) {
     // handed over, and asked for again for a minute after: a reply lost on the way left the device
     // showing a new code and the first token unused (TV-10)
     p.handed ??= Date.now();
-    return { status: 'paired', token: p.token, scope: 'read' };
+    return { status: 'paired', token: p.token, scope: p.home ? 'home' : 'read' };
   }, {
     summary: 'Poll a pairing: pending until the code is entered, then the read-only token (repeated for a minute, for a reply that was lost)', tag: 'auth', public: true,
-    returns: '{ status: pending, code } | { status: paired, token, scope: read }; 404 when expired or handed over more than a minute ago',
+    returns: '{ status: pending, code } | { status: paired, token, scope: read|home }; 404 when expired or handed over more than a minute ago',
   });
   r.post('/api/v1/pair/approve', (c) => {
     if (c.auth.via === 'token') throw new HttpError(403, `Enter the code in ${BRAND.name}'s Settings, signed in`);
@@ -124,9 +126,11 @@ export function register(r, app, ctx) {
     const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);
     if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
-    const t = auth.createToken(p.name, 'read');
+    const t = p.home ? auth.createHomeToken(p.name) : auth.createToken(p.name, 'read');
+    if (p.home) libraryId(settings); // what Home Assistant tells one library from another by
+    if (p.home && typeof c.body.changes === 'boolean') saveHome(db, { changes: c.body.changes });
     p.token = t.token;
-    return { ok: true, name: p.name, token_id: t.id };
-  }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code }', returns: '{ ok, name, token_id }' });
-  r.delete('/api/v1/tokens/:id', (c) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(routeId(c.params.id)); return { ok: true }; }, { summary: 'Revoke an API token' });
+    return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
+  }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code, changes?: boolean (Home Assistant: may it use the timer, log play and set a status or rating) }', returns: '{ ok, name, token_id, for: tv|homeassistant }' });
+  r.delete('/api/v1/tokens/:id', async (c) => { const id = routeId(c.params.id); await endHomeKey(db, app.reporting, id); db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id); return { ok: true }; }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
 }

@@ -624,3 +624,17 @@ for (const reason of ['shutdown', 'changed account']) {
     assert.equal(requests, 1);
   });
 }
+
+test('a game kept when its service is unlinked says where it was played by name, not by a key', async (t) => {
+  const db = library(t); const now = Date.now(); let n = 0;
+  const names = { gamevault: 'GameVault', guildwars2: 'Guild Wars 2', chesscom: 'Chess.com', tetrio: 'TETR.IO', custom: null };
+  const keep = async (platform, config = {}) => {
+    const account = Number(db.prepare('INSERT INTO accounts(platform, name, enabled, config, created_at) VALUES (?, ?, 0, ?, ?)').run(platform, platform, JSON.stringify(config), now).lastInsertRowid);
+    const game = Number(db.prepare('INSERT INTO games(title, norm_title, rating, created_at, updated_at) VALUES (?, ?, 8, ?, ?)').run(`Kept ${++n}`, `kept ${n}`, now, now).lastInsertRowid);
+    db.prepare('INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, ?, ?, ?, ?, 60, ?)').run(account, game, platform, `x${n}`, `Kept ${n}`, now);
+    assert.equal((await remove({ id: account })).kept_games, 1);
+    return (await call(`/games/${game}`)).entries[0].played_on;
+  };
+  for (const [platform, name] of Object.entries(names)) assert.equal(await keep(platform), name, platform);
+  assert.equal(await keep('custom', { platform_label: 'Epic' }), 'Epic');
+});

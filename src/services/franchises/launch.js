@@ -4,7 +4,10 @@
 // estimate, or by "when it came out", can start on the release date without anyone having played it.
 
 import { itemOf } from '../achievements.js';
+import { achievementTotals } from '../ach-totals.js';
+import { copyDays } from '../play-months.js';
 import { dayKey, keptMemo } from '../stats.js';
+import { releasedAt } from '../release-evidence.js';
 
 const DAY = 86_400_000;
 const noon = (k) => new Date(`${k}T12:00`).getTime();
@@ -12,13 +15,23 @@ const REAL = 31_536_000_000; // (a date before 1971 is no date)
 
 /** What is known of some games' release and first proof of play: Map game id -> row, for launchOf. */
 export function launchProof(db, gameIds) {
-  // (CROSS JOIN: a game's entries first. Before SQLite has statistics it walks every achievement by date, once a game)
   const ids = JSON.stringify([...new Set(gameIds)]);
-  return new Map(db.prepare(`SELECT g.id, m.release_date igdb,
-      (SELECT MIN(json_extract(e.hist, '$.release_at')) FROM entries e WHERE e.game_id = g.id AND json_extract(e.hist, '$.release_at') > ${REAL}) store,
-      (SELECT MIN(a.unlocked_at) FROM entries e CROSS JOIN achievements a ON a.entry_id = e.id WHERE e.game_id = g.id AND e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at > ${REAL}) unlock,
-      (SELECT MIN(d.day) FROM play_days d WHERE d.game_id = g.id AND d.excluded = 0 AND d.estimated = 0) tracked
+  const proof = new Map(db.prepare(`SELECT g.id, m.release_date igdb, NULL store, NULL "unlock", NULL tracked
     FROM json_each(?) j JOIN games g ON g.id = j.value LEFT JOIN game_meta m ON m.game_id = g.id AND m.igdb_id IS NOT NULL`).all(ids).map((r) => [r.id, r]));
+  const sooner = (r, k, v) => { if (v != null && (r[k] == null || v < r[k])) r[k] = v; };
+  // (first unlocks and first days are counted once for the whole library, and kept: not looked up a game at a time)
+  const unlocks = new Map(achievementTotals(db).map((t) => [t.entry_id, t.first])); const days = copyDays(db);
+  const early = db.prepare(`SELECT MIN(unlocked_at) t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at > ${REAL}`);
+  for (const e of db.prepare(`SELECT e.id, e.game_id, e.excluded, json_extract(e.hist, '$.release_at') store FROM json_each(?) j CROSS JOIN entries e ON e.game_id = j.value`).all(ids)) {
+    const r = proof.get(e.game_id);
+    if (!r) continue;
+    if (e.store > REAL) sooner(r, 'store', e.store);
+    if (e.excluded) continue;
+    const first = unlocks.get(e.id);
+    sooner(r, 'unlock', first == null || first > REAL ? first : early.get(e.id).t);
+    sooner(r, 'tracked', days.get(e.id)?.tf);
+  }
+  return proof;
 }
 
 /**
@@ -29,7 +42,7 @@ export function launchOf(proof, g) {
   const r = g.year && g.uid === String(g.id) ? proof.get(g.id) : null;
   if (!r) return null;
   // (IGDB's release is a calendar day at midnight UTC; the store's is a moment)
-  const days = [r.store ? dayKey(r.store) : null, r.igdb > REAL ? new Date(r.igdb).toISOString().slice(0, 10) : null].filter((k) => k && Number(k.slice(0, 4)) === g.year);
+  const days = [r.store ? dayKey(releasedAt(r.store)) : null, r.igdb > REAL ? new Date(r.igdb).toISOString().slice(0, 10) : null].filter((k) => k && Number(k.slice(0, 4)) === g.year);
   if (!days.length) return null;
   const released = days.sort()[0];
   // (a day early: it opened the evening before where you are)

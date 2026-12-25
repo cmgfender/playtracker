@@ -6,6 +6,10 @@ export default {
     ['Ratchet & Clank Future: Tools of Destruction', 'The Future saga', "The PS3 games: Ratchet's search for the Lombaxes, and the spin-offs"],
     ['Ratchet & Clank (2016)', 'PS4 and PS5', 'The first game reimagined, then Rift Apart'],
   ],
+  guide: {
+    about: "Insomniac's games about a mechanic and a small robot, with over-the-top weapons.",
+    start: 'Ratchet & Clank (2016), a remake of the first. Rift Apart comes after Into the Nexus.',
+  },
   look: ['#c77a1c', '#3f6fb0'],
   map: {
     kind: 'lanes', title: 'Galaxy by galaxy',

@@ -6,7 +6,7 @@
 process.env.TZ = process.env.TZ || 'America/New_York';
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR } from './suite/helpers/sessions-stats-harness.js';
+import { clock, local, startApp, guardNetwork, restoreNetwork, totalsMismatch, rollupMismatch, DAY, HOUR, MIN } from './suite/helpers/sessions-stats-harness.js';
 import { toTime } from '../src/util.js';
 
 const q = (h, sql, ...a) => h.db.prepare(sql).all(...a);
@@ -30,19 +30,83 @@ describe('Undo takes back only what its fix did', () => {
     adds(h);
   });
 
-  test('a removed session whose id another session took is not put back onto it, and its minutes go', async () => {
+  test('a removed session whose id another session took comes back beside it, with its minutes', async () => {
     const g = (await h.post('/games', { title: 'DARK SOULS III', merge: false })).id;
     await h.post('/sessions', { game_id: g, minutes: 81, started_at: clock.now - 20 * HOUR });
     const sid = q(h, 'SELECT MAX(id) m FROM sessions')[0].m;
     await h.del(`/sessions/${sid}`);
     const deleted = lastChange(h);
     // a new session of another game takes the freed id
+    clock.advance(MIN);
     const other = (await h.post('/games', { title: 'Celeste', merge: false })).id;
     await h.post('/sessions', { game_id: other, minutes: 45, started_at: clock.now - 3 * HOUR });
     assert.equal(q(h, 'SELECT MAX(id) m FROM sessions')[0].m, sid, '(the id was reused)');
     await h.post(`/changes/${deleted}/undo`, {});
     assert.deepEqual(q(h, 'SELECT entry_id, minutes FROM sessions WHERE id = ?', sid).map((r) => r.minutes), [45], 'Celeste keeps its session');
+    const mine = () => q(h, 'SELECT minutes FROM sessions WHERE entry_id IN (SELECT id FROM entries WHERE game_id = ?)', g).map((r) => r.minutes);
+    assert.deepEqual(mine(), [81], 'and the session deleted by mistake is back');
+    assert.equal((await h.get(`/games/${g}`)).summary.total_minutes, 81);
     adds(h);
+    // the undo can itself be undone, and undone again
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.deepEqual(mine(), []);
+    adds(h);
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.deepEqual(mine(), [81]);
+    assert.deepEqual(q(h, 'SELECT minutes FROM sessions WHERE id = ?', sid).map((r) => r.minutes), [45]);
+    adds(h);
+  });
+});
+
+describe('Undo of a tracked session split into days', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  test('undone and done again after dated history took its id, the session is still tracked play', async () => {
+    const acc = await h.post('/accounts', { platform: 'custom', name: 'a', config: {} });
+    const report = (minutes) => h.post(`/accounts/${acc.id}/report`, { games: [{ id: 'a', title: 'Hades', playtime_minutes: minutes, last_played_at: clock.now - HOUR }] });
+    await report(267);
+    clock.advance(6 * DAY);
+    await report(591);
+    const item = (await h.get('/which-days?all=1')).items[0];
+    await h.post('/which-days', { key: item.key, days: { [item.days.at(-2).day]: 324 } });
+    const sid = q(h, "SELECT id FROM sessions WHERE source = 'sync'")[0].id;
+    const copy = () => q(h, "SELECT playtime_min, baseline_min, last_session_at FROM entries WHERE ext_id = 'a'")[0];
+    const after = copy();
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    const undone = lastChange(h);
+    // old play of another game is dated, and its rows take the freed id
+    await h.post('/add-play', { title: 'Tetris', plays: [{ platform: 'NES', year: 1995, minutes: 300 }] });
+    assert.equal(q(h, 'SELECT source FROM sessions WHERE id = ?', sid)[0]?.source, 'inferred', '(the id was reused)');
+    await h.post(`/changes/${undone}/undo`, {});
+    assert.deepEqual(q(h, "SELECT minutes FROM sessions WHERE source = 'sync'").map((r) => r.minutes), [324]);
+    assert.deepEqual(copy(), after);
+    assert.equal(q(h, "SELECT SUM(s.minutes) m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Tetris'")[0].m, 300);
+    adds(h);
+  });
+});
+
+describe('a status date still follows play that arrives late', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 20, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+  const beaten = (g) => q(h, 'SELECT beaten_on d FROM games WHERE id = ?', g)[0]?.d;
+
+  test('after an Undo and the Undo of it, and after a deleted game comes back', async () => {
+    for (const how of ['twice', 'deleted']) {
+      const g = (await h.post('/games', { title: `Hades ${how}`, merge: false })).id;
+      await h.post('/sessions', { game_id: g, minutes: 60, started_at: clock.now - 3 * DAY, status: 'beaten' });
+      assert.equal(beaten(g), '2025-01-17');
+      if (how === 'deleted') await h.del(`/games/${g}?force=true`);
+      const { change } = await h.post(`/changes/${lastChange(h)}/undo`, {});
+      if (how === 'twice') await h.post(`/changes/${change.id}/undo`, {});
+      assert.equal(beaten(g), '2025-01-17');
+      // yesterday's play, known only now: it had ended before the game was marked
+      await h.post('/sessions', { game_id: g, minutes: 30, started_at: clock.now - DAY });
+      assert.equal(beaten(g), '2025-01-19', how);
+      adds(h);
+    }
   });
 });
 
@@ -216,5 +280,217 @@ describe('values that cannot mean anything are refused', () => {
     }
     assert.equal(q(h, "SELECT COUNT(*) n FROM entries WHERE ext_id IN ('[object Object]', '', 'true')")[0].n, 0);
     assert.equal((await h.call('POST', `/accounts/${acc.id}/report`, { games: [{ id: 42, title: 'Hades', playtime_minutes: 10 }] })).status, 200);
+  });
+});
+
+describe('Dated history deleted by hand stays deleted', () => {
+  let h;
+  before(async () => { guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp(); });
+  after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
+
+  for (const bulk of [false, true]) test(`the minutes do not return when the game is dated again (${bulk ? 'several at once' : 'one session'})`, async () => {
+    const g = (await h.post('/games', { title: bulk ? 'Halo 3' : 'Halo 2', merge: false })).id;
+    await h.post(`/games/${g}/playthroughs`, { platform: 'Xbox', year: 2005, minutes: 1200 });
+    const rows = () => q(h, "SELECT s.id, s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND s.source = 'inferred' ORDER BY s.id", g);
+    const [first, second] = rows();
+    const gone = first.minutes + (bulk ? second.minutes : 0);
+    if (bulk) await h.post('/sessions/bulk', { ids: [first.id, second.id], action: 'delete' });
+    else await h.del(`/sessions/${first.id}`);
+    const deleted = lastChange(h);
+    const total = async () => (await h.get(`/games/${g}`)).summary.total_minutes;
+    assert.equal(await total(), 1200 - gone);
+    // an unrelated fix on the game, undone, dates its history again
+    await h.patch(`/games/${g}/dates`, { beaten_on: '2006' });
+    await h.post(`/changes/${lastChange(h)}/undo`, {});
+    assert.equal(await total(), 1200 - gone);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 1200 - gone, 'the charts hold what the total says');
+    adds(h);
+    // and undoing the deletion brings all of it back
+    await h.post(`/changes/${deleted}/undo`, {});
+    assert.equal(await total(), 1200);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 1200);
+    adds(h);
+  });
+
+  test('history of a synced game taken out of the charts stays out, and Undo puts it back', async () => {
+    const acc = (await h.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    const report = (minutes) => h.post(`/accounts/${acc}/report`, { games: [{ id: 'c', title: 'Celeste', playtime_minutes: minutes, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) }] });
+    await report(3000);
+    const rows = (kind) => q(h, "SELECT s.id, s.minutes, s.window_start a FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Celeste' AND s.source = 'inferred' AND s.kind = ? ORDER BY s.minutes DESC, s.window_start", kind);
+    const charted = () => Math.round(q(h, "SELECT SUM(p.minutes) m FROM play_days p JOIN entries e ON e.id = p.entry_id WHERE e.title = 'Celeste'")[0].m);
+    const entry = q(h, "SELECT id, game_id FROM entries WHERE title = 'Celeste'")[0];
+    const total = async () => (await h.get(`/games/${entry.game_id}`)).summary.total_minutes;
+    assert.equal(charted(), 3000);
+    const [one, two] = rows('estimate');
+    await h.del(`/sessions/${one.id}`);
+    const first = lastChange(h);
+    await h.post('/sessions/bulk', { ids: [two.id], action: 'baseline' });
+    const second = lastChange(h);
+    const out = 3000 - one.minutes - two.minutes;
+    assert.equal(charted(), out);
+    // said at once, not only once it is dated again
+    const { estimated, undated } = JSON.parse(q(h, `SELECT hist FROM entries WHERE id = ${entry.id}`)[0].hist).inference;
+    assert.deepEqual([estimated, undated], [out, 3000 - out]);
+    // dated again, by a new version or a learned style, and with its estimate confirmed
+    await h.post('/history/reinfer', {});
+    assert.equal(charted(), out);
+    assert.deepEqual(rows('baseline').map((r) => r.a), [one.a, two.a]);
+    await h.patch(`/entries/${entry.id}/history`, { confirm: true });
+    await h.post('/history/reinfer', {});
+    assert.equal(charted(), out);
+    // each is undone by itself, the older one first
+    await h.post(`/changes/${first}/undo`, {});
+    assert.equal(charted(), 3000 - two.minutes);
+    await h.post(`/changes/${second}/undo`, {});
+    assert.equal(charted(), 3000);
+    assert.equal(rows('baseline').length, 0);
+    // new dates for the whole game start from nothing left out
+    await h.del(`/sessions/${rows('estimate')[0].id}`);
+    assert.ok(charted() < 3000);
+    await h.patch(`/entries/${entry.id}/history`, { first_played_at: local(2022, 1, 1), last_played_at: local(2022, 12, 31) });
+    assert.equal(charted(), 3000);
+    assert.equal(await total(), 3000);
+    adds(h);
+  });
+
+  test('a note and times given to a row of history last, and each is undone by itself', async () => {
+    const acc = (await h.post('/accounts', { platform: 'custom', name: 'Laptop', config: {} })).id;
+    await h.post(`/accounts/${acc}/report`, { games: [{ id: 'p', title: 'Portal 2', playtime_minutes: 3000, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) }] });
+    const rows = () => q(h, "SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = 'Portal 2' AND s.source = 'inferred' ORDER BY s.window_start");
+    const [one, two] = rows();
+    const now = (r) => { const x = rows().find((y) => y.window_start === r.window_start); return [x.note, x.started_at, x.ended_at]; };
+    const start = local(2023, 2, 20, 20); const end = start + one.minutes * 60_000;
+    await h.patch(`/sessions/${one.id}`, { note: 'With Sam' });
+    const noted = lastChange(h);
+    await h.patch(`/sessions/${one.id}`, { started_at: start, ended_at: end });
+    const timed = lastChange(h);
+    await h.patch(`/sessions/${two.id}`, { note: 'The co-op part' });
+    await h.post('/history/reinfer', {});
+    assert.deepEqual(now(one), ['With Sam', start, end]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.ok(q(h, "SELECT 1 FROM play_days p JOIN entries e ON e.id = p.entry_id WHERE e.title = 'Portal 2' AND p.day = '2023-02-20'").length, 'on the day it was given');
+    await h.post(`/changes/${timed}/undo`, {});
+    assert.deepEqual(now(one), ['With Sam', null, null]);
+    await h.post(`/changes/${noted}/undo`, {});
+    assert.deepEqual(now(one), [one.note, null, null]);
+    assert.deepEqual(now(two), ['The co-op part', null, null]);
+    assert.equal(rows().reduce((n, r) => n + r.minutes, 0), 3000);
+    adds(h);
+  });
+});
+
+describe('an export carries what you changed on history from before tracking', () => {
+  let h; let fresh; let synced; let acc;
+  const rowsOf = (x) => q(x, `SELECT e.title, s.kind, s.minutes, s.window_start a, s.window_end b, s.note, s.started_at, s.ended_at FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE s.source = 'inferred' ORDER BY e.title, s.window_start, s.id`).map((r) => ({ ...r }));
+  const charted = (x) => q(x, 'SELECT SUM(minutes) m FROM play_days WHERE excluded = 0')[0].m;
+  const games = () => [
+    { id: 'c', title: 'Celeste', playtime_minutes: 3000, first_played_at: local(2023, 3, 1), last_played_at: local(2024, 6, 1) },
+    { id: 'h', title: 'Hades', playtime_minutes: 2400, first_played_at: local(2022, 3, 1), last_played_at: local(2024, 2, 1) },
+  ];
+  const link = async (x) => { const id = (await x.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id; await x.post(`/accounts/${id}/report`, { games: games() }); return id; };
+  before(async () => {
+    guardNetwork(); clock.install(local(2025, 1, 6, 12)); h = await startApp();
+    acc = await link(h);
+    // a copy no account reads, and a playthrough typed by hand
+    await h.post('/import', [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 1800, first_played: '2021-02-01', last_played: '2022-08-01' }]);
+    const g = (await h.post('/games', { title: 'Ico', merge: false })).id;
+    await h.post(`/games/${g}/playthroughs`, { platform: 'ps2', minutes: 600, first_played_at: '2004-03-01', last_played_at: '2004-05-31' });
+    const of = (title) => rowsWithId(title);
+    const [one, two, three] = of('Celeste');
+    await h.del(`/sessions/${one.id}`);
+    await h.patch(`/sessions/${two.id}`, { note: 'With Sam, "co-op"\nand = more' });
+    const start = local(2023, 2, 20, 9);
+    await h.patch(`/sessions/${three.id}`, { started_at: start, ended_at: start + three.minutes * 60_000 });
+    await h.post('/sessions/bulk', { ids: [of('Portal 2')[0].id], action: 'baseline' });
+    await h.patch(`/sessions/${of('Ico')[0].id}`, { note: 'Borrowed' });
+    // hours given to separate stretches
+    const hades = q(h, "SELECT id FROM entries WHERE title = 'Hades'")[0].id;
+    await h.patch(`/entries/${hades}/history`, { stretches: [{ first_played_at: '2022-04-01', last_played_at: '2022-05-31', minutes: 2000 }, { first_played_at: '2023-11-01', last_played_at: '2023-11-30' }] });
+    await h.post('/history/reinfer', {});
+  });
+  const rowsWithId = (title) => q(h, "SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.title = ? AND s.source = 'inferred' AND s.kind = 'estimate' ORDER BY s.window_start", title);
+  after(async () => { await h?.close(); await fresh?.close(); await synced?.close(); clock.uninstall(); restoreNetwork(); });
+
+  for (const format of ['json', 'csv']) {
+    test(`${format}: into an empty library, and into one its account already filled`, async () => {
+      const file = format === 'csv' ? await (await fetch(`${h.base}/api/v1/export?format=csv`)).text() : await h.get('/export');
+      const send = (x) => x.ok('POST', '/import', file);
+      const want = rowsOf(h);
+      assert.ok(want.some((r) => r.kind === 'baseline' && r.a) && want.some((r) => r.started_at) && want.some((r) => /With Sam/.test(r.note)));
+      fresh = await startApp();
+      await send(fresh);
+      assert.deepEqual(rowsOf(fresh), want);
+      assert.equal(charted(fresh), charted(h));
+      adds(fresh);
+      const again = await send(fresh);
+      assert.equal(again.entries_updated || 0, 0, 'the same file again changes nothing');
+      assert.deepEqual(rowsOf(fresh), want);
+      synced = await startApp();
+      await link(synced);
+      await send(synced);
+      assert.deepEqual(rowsOf(synced), want);
+      adds(synced);
+      await fresh.close(); await synced.close(); fresh = synced = null;
+    });
+  }
+
+  test('a session taken out of the charts is still out of them, and can be put back', async () => {
+    const x = await startApp();
+    const id = (await x.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    const report = (minutes) => x.post(`/accounts/${id}/report`, { games: [{ id: 'd', title: 'Doom', playtime_minutes: minutes, last_played_at: clock.now }] });
+    await report(1000);
+    for (const n of [1120, 1300]) { clock.advance(12 * HOUR); await report(n); clock.advance(12 * HOUR); await report(n); }
+    const play = q(x, "SELECT id, minutes FROM sessions WHERE kind = 'play' ORDER BY id");
+    assert.deepEqual(play.map((s) => s.minutes), [120, 180]);
+    await x.patch(`/sessions/${play[0].id}`, { kind: 'baseline', note: 'Left running' });
+    const file = await x.get('/export');
+    const game = file.games.find((g) => g.title === 'Doom');
+    assert.equal(game.uncharted_sessions.length, 1);
+    assert.equal(game.sessions.length, 1, '(older versions read only these as play)');
+    fresh = await startApp();
+    await fresh.post('/import', file);
+    assert.equal(charted(fresh), 1180);
+    const back = q(fresh, "SELECT * FROM sessions WHERE kind = 'baseline'");
+    assert.deepEqual(back.map((s) => [s.minutes, s.note, s.source]), [[120, 'Left running', 'import']]);
+    adds(fresh);
+    const again = await fresh.post('/import', file);
+    assert.equal(again.entries_updated || 0, 0);
+    assert.equal(q(fresh, "SELECT COUNT(*) n FROM sessions WHERE kind = 'baseline'")[0].n, 1);
+    await fresh.patch(`/sessions/${back[0].id}`, { kind: 'play' });
+    assert.equal(charted(fresh), 1300);
+    adds(fresh);
+    // a file whose sessions make no sense: the hours stay history
+    for (const bad of [[null, 5, {}, { started_at: '2090-01-01', minutes: 5 }, { started_at: '2024-01-01', minutes: 5000 }, { started_at: '2024-01-01', minutes: -1 }], 'x', { a: 1 }]) {
+      const y = await startApp();
+      await y.post('/import', [{ title: 'Doom', platform: 'steam', playtime_minutes: 100, last_played: '2024-02-01', uncharted_sessions: bad }]);
+      assert.equal(charted(y), 100); adds(y);
+      await y.close();
+    }
+    // the account already filled the new library: its play before then is one lump of history
+    clock.advance(DAY);
+    synced = await startApp();
+    const b = (await synced.post('/accounts', { platform: 'custom', name: 'PC', config: {} })).id;
+    await synced.post(`/accounts/${b}/report`, { games: [{ id: 'd', title: 'Doom', playtime_minutes: 1300, last_played_at: clock.now - DAY }] });
+    for (let i = 0; i < 2; i++) { await synced.post('/import', file); assert.equal(charted(synced), 1180); adds(synced); }
+    await x.close(); await fresh.close(); await synced.close(); fresh = synced = null;
+  });
+
+  test('rows that make no sense are left out, and dates chosen here stand', async () => {
+    fresh = await startApp();
+    const row = (history_rows, more = {}) => [{ title: 'Portal 2', platform: 'steam', playtime_minutes: 1800, first_played: '2021-02-01', last_played: '2022-08-01', history_rows, ...more }];
+    const entry = () => q(fresh, 'SELECT * FROM entries')[0];
+    await fresh.post('/import', row([null, 7, 'x', {}, { from: '2022-01-01', to: '2021-01-01', left_out: true }, { from: '2090-01-01', to: '2091-01-01', left_out: true }, { from: '2021-03-01', to: '2021-04-01', left_out: 'yes', note: { a: 1 }, started_at: '2021-03-02', ended_at: '2021-03-01' }],
+      { history: { stretches: [['2021-03-01', '2021-04-01', -5], ['2021-03-15', '2021-05-01', 1805]] } }));
+    const before = JSON.parse(entry().hist);
+    assert.deepEqual([before.left_out, before.row_edits, before.manual], [undefined, undefined, undefined]);
+    assert.equal(charted(fresh), 1800);
+    for (const bad of ['[', '{}', '[1,', 'nonsense', 5, { from: 1 }]) await fresh.post('/import', row(bad, { history_stretches: bad }));
+    assert.equal(charted(fresh), 1800);
+    await fresh.patch(`/entries/${entry().id}/history`, { first_played_at: local(2022, 1, 1), last_played_at: local(2022, 6, 1) });
+    await fresh.post('/import', row([{ from: '2021-02-01', to: '2022-08-01', left_out: true }]));
+    assert.equal(charted(fresh), 1800);
+    assert.equal(JSON.parse(entry().hist).left_out, undefined);
+    adds(fresh);
   });
 });

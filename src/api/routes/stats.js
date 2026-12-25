@@ -6,14 +6,15 @@ import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, library
 import { achievementOverview } from '../../services/achoverview.js';
 import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
-import { milestones, MARKS, CATEGORIES } from '../../services/milestones.js';
+import { milestones, milestonesKept, MARKS, CATEGORIES } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
-import { franchiseIndex, franchiseList, franchiseDetail } from '../../services/franchises.js';
+import { franchiseIndex, franchiseList, franchiseDetail, franchisesToFind } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
 import { findings } from '../../services/findings.js';
+import { costOverview, setSubscription, subscriptions } from '../../services/cost.js';
 import { inTurns } from '../../services/turns.js';
 import { HttpError, routeId, toInt } from '../../util.js';
-import { estimatesParam } from './common.js';
+import { estimatesParam, namedParam, HIDDEN_Q, platformParam } from './common.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -22,7 +23,7 @@ export function register(r, app, ctx) {
 
   // ---------- stats ----------
   r.get('/api/v1/stats', (c) => {
-    const opts = { range: c.query.range, group: c.query.group, gameId: toInt(c.query.game_id), platform: c.query.platform, weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) };
+    const opts = { range: c.query.range, group: c.query.group, gameId: toInt(c.query.game_id), platform: platformParam(c.query) ?? undefined, weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) };
     const s = computeStats(db, opts);
     if (c.query.compare !== 'true' && c.query.highlights !== 'true') return s;
     // no explicit `now`: like the stats themselves, both are kept until the next write
@@ -39,7 +40,7 @@ export function register(r, app, ctx) {
       + 'highlights?: { new_games: { count, items: [{ game_id, title, cover_url, first_day }] }, achievements: { unlocked, points, games, rarest }, most_varied_day: { day, games } | null } }',
   });
   r.get('/api/v1/stats/lifetime', () => lifetime(db), { summary: 'Lifetime totals (including imported history)' });
-  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, platform: c.query.platform, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', platform: '', estimates: 'include|exclude|only' } });
+  r.get('/api/v1/stats/heatmap', (c) => heatmap(db, { year: c.query.year, platform: platformParam(c.query) ?? undefined, gameId: toInt(c.query.game_id), estimates: estimatesParam(c.query, settings) }), { summary: 'Minutes per day for a year', query: { year: '', game_id: '', platform: '', estimates: 'include|exclude|only' } });
   r.get('/api/v1/stats/year/:year', (c) => {
     if (!/^\d{4}$/.test(c.params.year)) throw new HttpError(400, 'year must be YYYY');
     return yearInReview(db, toInt(c.params.year), { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
@@ -47,23 +48,23 @@ export function register(r, app, ctx) {
     returns: '{ year, total_minutes, ..., completed (games completed (100%) in the year), beaten (games beaten in it), finished (beaten or completed, a game once), '
       + 'finished_years (years with a dated finish, newest first, including years without playtime), '
       + 'finished_list: [{ game_id, title, cover_url, kind: beaten | completed, on (YYYY | YYYY-MM | YYYY-MM-DD), from: set | achievements }] (oldest first, at most 50), '
-      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited' });
+      + 'finished_undated (finished games with no date: in no year until one is given), story: { parts: [text | { g, t } | { b }] } | null (the year in a few sentences: what it opened with, a month one game ruled, what took its last months, new games and finishes) }. By the dates of PATCH /games/{id}/dates, never by when a game was last edited. Hidden games count in every figure and are not named in it' });
   r.get('/api/v1/stats/month/:month', (c) => {
     const month = c.params.month === 'latest' ? latestMonth(db) : c.params.month;
     return monthInReview(db, month, { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam(c.query, settings) });
   }, { summary: 'Month in review. `month` is YYYY-MM, or `latest`: the last month that is over and has play (else this one)', query: { estimates: 'include|exclude' },
     returns: '{ month, current (still running: numbers so far), total_minutes, tracked_minutes, estimated_minutes, sessions, games_played, days_played, top_games, platforms, days: [{ day, minutes (tracked) }], '
       + 'busiest_day, longest_session, longest_streak (days in a row inside the month), new_games, new_game_list, achievements: { unlocked, points, games, rarest }, finished, finished_list (as /stats/year; a finish dated only by its year is in no month), '
-      + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }' });
-  r.get('/api/v1/stats/years', () => {
+      + 'previous: { month, total_minutes, games_played, days_played } | null (the month before, to the same day while this one is running; null before tracking began), prev_month, next_month (nearest months with play, YYYY-MM or null) }. Hidden games count in every figure and are not named in it' });
+  r.get('/api/v1/stats/years', (c) => {
     // years with play that counts (an excluded entry's play is in no stats)
     const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated IN (0, 1)').get().d;
     const ys = [];
     if (first) for (let y = new Date().getFullYear(); y >= Number(first.slice(0, 4)); y--) if (db.prepare('SELECT 1 FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ? AND day <= ? LIMIT 1').get(`${y}-01-01`, `${y}-12-31`)) ys.push(y);
     const cur = new Date().getFullYear();
-    if (!ys.includes(cur)) ys.unshift(cur);
+    if (!ys.includes(cur) && c.query.played !== 'true') ys.unshift(cur);
     return ys;
-  }, { summary: 'Years that have play data' });
+  }, { summary: 'Years that have play data, newest first, and this year', query: { played: 'true leaves this year out until it has play' } });
   r.get('/api/v1/achievements/overview', (c) => memo(db, `ach-overview:${c.query.limit || ''}`, () => achievementOverview(db, { limit: clamp(c.query.limit, 12, 1, 50) })), {
     summary: 'Every achievement and trophy across games: lifetime totals and per platform (Gamerscore, platinums), the latest and the rarest unlocks, the games closest to 100% and the ones completed',
     query: { limit: 'list length (default 12, max 50)' },
@@ -71,10 +72,10 @@ export function register(r, app, ctx) {
   });
   r.get('/api/v1/stats/achievements', (c) => {
     if (c.query.group && !['day', 'week', 'month', 'year'].includes(c.query.group)) throw new HttpError(400, 'group must be day, week, month or year');
-    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100) });
+    return achievementStats(db, { range: c.query.range, group: c.query.group, platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 100), named: namedParam(c.query) });
   }, {
     summary: 'Achievement / trophy stats for a range: unlocks per period, rarest unlocks, games completed, totals, completion of played games',
-    query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)' },
+    query: { range: '7d|30d|90d|365d|week|month|year|all|year:2026|month:2026-05 (default 30d)', group: 'day|week|month|year (default: by the range\'s length, as /stats)', platform: 'steam|xbox|psn', limit: 'rarest / completed list length (default 10, max 100)', hidden: HIDDEN_Q },
     returns: '{ range: { from, to, label, group }, unlocked, points (gamerscore), grades: { platinum, gold, silver, bronze } - all unlocked in the range (all time: also those with no date, counted in undated); undated; '
       + 'series: [{ key, unlocked, points }] per group; rarest: [achievement + { game_id, title, cover_url }] unlocked in the range, rarest first; '
       + 'completed: [{ entry_id, game_id, title, cover_url, platform, total, unlocked, platinum, completed_at }] completed in the range, newest first; completed_count; '
@@ -113,10 +114,10 @@ export function register(r, app, ctx) {
       + 'totals: { tracked: number[keys], estimated: number[keys] } }',
   });
   r.get('/api/v1/stats/timeline', (c) => timeline(db, {
-    range: c.query.range || '365d', group: groupParam(c.query.group), limit: clamp(c.query.limit, 10, 1, 50), estimates: estimatesParam(c.query, settings), ...insightOpts(c),
+    range: c.query.range || '365d', group: groupParam(c.query.group), limit: clamp(c.query.limit, 10, 1, 50), estimates: estimatesParam(c.query, settings), named: namedParam(c.query), ...insightOpts(c),
   }), {
     summary: '"When did I play what": the top games of a range with minutes per week / month (swimlanes), the most played game of each month, and the range in eras',
-    query: { range: `${RANGE_Q} (default 365d)`, group: 'week|month (default: week up to 200 days, else month; day|year also accepted)', limit: 'games (default 10, max 50)', platform: '', estimates: EST_Q },
+    query: { range: `${RANGE_Q} (default 365d)`, group: 'week|month (default: week up to 200 days, else month; day|year also accepted)', limit: 'games (default 10, max 50)', platform: '', estimates: EST_Q, hidden: HIDDEN_Q },
     returns: '{ range: { from, to, label, group }, estimates, keys: string[], games_played, '
       + 'games: [{ game_id, title, cover_url, minutes, estimated_minutes, first_day, last_day (in the range), tracked: number[keys], estimated: number[keys] }] (most played first), '
       + 'others: { tracked: number[keys], estimated: number[keys] } (every other game together), '
@@ -168,14 +169,14 @@ export function register(r, app, ctx) {
       + 'sessions, games_played, days_played (tracked), new_games (first ever play in that year), top_game: { game_id, title, cover_url, minutes, estimated_minutes } | null, '
       + 'months: [{ month (1-12), key (YYYY-MM), minutes, tracked, estimated, sessions }] }] (oldest first) }',
   });
-  r.get('/api/v1/stats/style', (c) => playStyle(db, { range: c.query.range || '365d', platform: c.query.platform || null, weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 50) }), {
+  r.get('/api/v1/stats/style', (c) => playStyle(db, { range: c.query.range || '365d', platform: platformParam(c.query), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 10, 1, 50) }), {
     summary: 'How you play: focus per week, what became of the games started, staying power, comebacks (tracked play only)',
     query: { range: '7d|30d|90d|365d|year:2026|all (default 365d)', platform: '', limit: 'games listed per part (default 10)' },
     returns: '{ range, rules, focus: { weeks, games_per_week, median_top_share, style: focused|balanced|varied, series: [{ key, games, minutes, top_share, partial? (the week under way: not in the medians) }] } | null, '
       + 'starts: { count, outcomes: { finished, playing, invested, faded, tried, dropped }, median_minutes, median_days, items: [{ game_id, title, first_day, last_day, minutes, days, span_days, outcome, early_share }] }, '
       + 'staying_power: { games, median_early_share, median_span_days } | null, comebacks: { count, items: [{ game_id, title, returned_on, gap_days, minutes_since }] } }',
   });
-  r.get('/api/v1/stats/tags', (c) => tagStats(db, { kind: c.query.kind || 'genre', range: c.query.range || '365d', group: c.query.group, platform: c.query.platform || null, estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 12, 1, 50) }), {
+  r.get('/api/v1/stats/tags', (c) => tagStats(db, { kind: c.query.kind || 'genre', range: c.query.range || '365d', group: c.query.group, platform: platformParam(c.query), estimates: estimatesParam(c.query, settings), weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 12, 1, 50) }), {
     summary: 'Play by IGDB tag (genre, theme, mode, perspective, franchise, developer, publisher): a game counts fully in each of its tags',
     query: { kind: TAG_KIND_NAMES.join('|'), range: '7d|30d|90d|365d|year:2026|all (default 365d)', group: 'day|week|month|year', platform: '', estimates: 'include|exclude|only', limit: 'tags listed and charted (default 12)' },
     returns: '{ kind, range, estimates, coverage: { games, matched_games, minutes, matched_minutes, untagged_minutes }, tags (how many in the range), items: [{ name, minutes, estimated_minutes, games, sessions, finished, share }], keys, series: [{ name, values }] }',
@@ -213,7 +214,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/stats/milestones', async (c) => {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);
-    await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
+    if (!milestonesKept(db)) await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
     return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '
@@ -232,11 +233,16 @@ export function register(r, app, ctx) {
     summary: 'Franchises with games of yours, most played first: the big ones curated (every main entry in release order, the ones you do not own too, in eras, with remakes, remasters and re-releases linked to the games they are versions of), the rest from IGDB and the titles',
     tag: 'stats',
     query: { q: 'name contains', limit: 'max 2000 (default 500)' },
-    returns: '{ total, curated, launch_days (games you were there for on launch day), items: [{ id, name, curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
+    returns: '{ total, curated, known (how many curated ones there are), launch_days (games you were there for on launch day), items: [{ id, name, curated, launch_days, games, played, finished, minutes (history included), first_day, last_day, released: { from, to } (years), '
       + 'mainline: { total, owned, played, in_played, played_in, finished } | null (curated only; owned in any version, played as itself, a remake or a remaster; in_played: main games only in a collection you played, whose titles are played_in), '
       + 'next: { title, year, kind, game_id, owned, via (the version or collection you have it in), play_as: { title, year, kind } | null (a version of it you could play, when you have none), earlier (none after your latest: the closest before it) } | null, '
       + 'covers: [url], era_count, your_era: { index, name, from, to } | null (the era you played most), '
       + 'steps: each main game in release order, a letter each (f finished, p played, o in your library, - not yours), pick: { title, year, why, line } | null (what its page suggests first) }] }',
+  });
+  r.get('/api/v1/franchises/not-yours', () => franchisesToFind(db), {
+    summary: 'The curated franchises you have no game of, by name',
+    tag: 'stats',
+    returns: '{ total, items: [{ id, name, aliases, look: [colour, colour] | null, main (how many main games), from, to (years) }] }',
   });
   r.get('/api/v1/franchises/:key', (c) => {
     const f = franchiseDetail(db, c.params.key); // (the router has decoded it)
@@ -253,14 +259,32 @@ export function register(r, app, ctx) {
       + 'state: finished|playing|played|dropped|owned|missing }] (release order), '
       + 'your_order: { games: [{ id, key (of its item), title, first_day, year, known_from (the year of the game it is a later release of, when you first played it before this release came out), released (its day, where known), launch (true: an achievement or tracked play within a day of release) }], in_release_order, pairs }, rarest: { items: [achievement + { game_id, title }] (up to 5 under 25%, two a game), unlocked (all you earned in it) }, story: [item keys] | null (the order of the story, where it differs), '
       + 'look: [colour, colour] | null, map: { kind: tree|lanes|rail|grid|numbers, title, note, cols?, rows: [{ name | number, note, role?, key?, cells: [{ key, label? }], played, total }] } | null (how its games fit together, by item keys), '
-      + 'picks: [{ key, title, year, why: carry_on|line|yours|newest|recent|order|start|finish, state, game_id, via?, play_as?, line?, played?, total?, minutes? }] (what to play next, up to three)',
+      + 'picks: [{ key, title, year, why: carry_on|line|yours|newest|recent|order|after|before|start|finish, state, game_id, via?, play_as?, line?, played?, total?, minutes? }] (what to play next, up to three)',
   });
-  r.get('/api/v1/stats/findings', (c) => findings(db, { range: c.query.range || '365d', platform: c.query.platform || null, estimates: c.query.estimates === 'exclude' ? 'exclude' : 'include',
+  r.get('/api/v1/stats/findings', (c) => findings(db, { range: c.query.range || '365d', platform: platformParam(c.query), estimates: c.query.estimates === 'exclude' ? 'exclude' : 'include',
     weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 8, 1, 20) }), {
     summary: 'Findings: what stands out in a range that you would not think to look for (how long after release you play games, how much one game or series takes, the day that carries your week, play after midnight, what you start and finish, rare unlocks, engines)',
     tag: 'stats',
     query: { range: '7d|30d|90d|365d|year:2026|all (default 365d)', platform: '', estimates: 'include|exclude', limit: 'findings returned (default 8)' },
     returns: '{ range: { from, to, label }, findings: [{ id, title, score, parts: [text | { g: game id, t: title } | { d: YYYY-MM-DD, p: day|month|year } | { b: a figure } | { l: href, t: text }] }] } the most telling first',
+  });
+  r.get('/api/v1/stats/cost', () => costOverview(db, settings), {
+    summary: 'What an hour cost you: what you paid for games over the hours you played them, and each subscription you gave a monthly price over the hours of the games you have through it. Empty until you type a price',
+    tag: 'stats',
+    returns: '{ currency (the "currency" setting), games: [{ id, title, cover_url, paid, minutes, per_hour | null (not played) }] (dearest hour first), bought: { games, paid, minutes, per_hour | null }, '
+      + 'subscriptions: [{ name, monthly | null (no price given), months (months with play on a game you have through it), cost | null (monthly x months), minutes, games, per_hour | null }] }',
+  });
+  r.put('/api/v1/subscriptions', (c) => {
+    const all = setSubscription(settings, c.body?.name, c.body?.monthly);
+    return { subscriptions: Object.values(all).map((s) => ({ name: s.name, monthly: s.monthly / 100 })) };
+  }, {
+    summary: 'Say what a subscription costs a month (Game Pass, PS Plus ...), or take its price away (monthly: null). It is found by its name, the one given to games under "How you have it"',
+    tag: 'stats',
+    body: '{ name, monthly: a number like 16.99, or null }',
+    returns: '{ subscriptions: [{ name, monthly }] }',
+  });
+  r.get('/api/v1/subscriptions', () => ({ subscriptions: Object.values(subscriptions(settings)).map((s) => ({ name: s.name, monthly: s.monthly / 100 })) }), {
+    summary: 'The subscriptions you gave a monthly price', tag: 'stats', returns: '{ subscriptions: [{ name, monthly }] }',
   });
   r.get('/api/v1/legends', () => legends(db, settings), {
     summary: 'Legends: the stories in your career - eras of your own (and eras found in your play, to adopt), then the series, makers, console generations, trends, genres and platforms found in your library, the most played first',

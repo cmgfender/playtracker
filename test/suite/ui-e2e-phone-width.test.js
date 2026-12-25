@@ -90,6 +90,26 @@ describe('Vestigo web UI at phone width', UI, () => {
         } finally { await h.close(); }
       });
 
+      test(`${name}: on the Sessions page every mark beside a time is whole`, async () => {
+        const h = await visit('/sessions', vp, big);
+        try {
+          await h.page.locator('#s-list .sess').first().waitFor();
+          const rows = await h.page.evaluate(async () => {
+            const { sessionItem } = await import('/pages/shared.js');
+            const at = (h, m) => new Date(2026, 11, 7, h, m).getTime();
+            const of = (id, start, minutes, more) => ({ id, game_id: 1, title: 'Chess with Dad', platform: 'manual', minutes, started_at: start, ended_at: start + minutes * 60_000, kind: 'play', precise: true, ...more });
+            const list = [of(999991, at(15, 0), 149, { source: 'manual' }), of(999992, at(22, 38), 150, { source: 'manual' }), of(999993, at(22, 38), 150, { source: 'import' }), of(999994, at(22, 38), 150, { source: 'sync', device: 'Steam Deck' })];
+            document.querySelector('#s-list .day-h').insertAdjacentHTML('afterend', list.map((s) => sessionItem(s)).join(''));
+            return list.flatMap(({ id }) => {
+              const sub = document.querySelector(`[data-sid="${id}"] .sub`); const box = sub.getBoundingClientRect();
+              return [...sub.querySelectorAll('.badge')].map((e) => { const r = e.getBoundingClientRect(); return { t: e.textContent, w: r.width, cut: e.scrollWidth > e.clientWidth + 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1 }; });
+            });
+          });
+          assert.ok(rows.length >= 4, JSON.stringify(rows));
+          for (const b of rows) assert.ok(b.w > 4 && !b.cut, JSON.stringify(b));
+        } finally { await h.close(); }
+      });
+
       test(`${name}: "Your eras, side by side" keeps every era's name on its line`, async () => {
         const h = await visit('/legend/era/1', vp, big);
         try {

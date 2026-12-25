@@ -66,7 +66,7 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
       await saved;
       const s = await S.ok('/settings');
       assert.deepEqual([s.webhook_kind, s.webhook_url, s.webhook_ready], ['webhook', 'https://hooks.example.test/x', true]);
-      for (const kind of ['ntfy', 'gotify', 'telegram', 'webhook']) {
+      for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'webhook']) {
         await page.locator('#nt-kind').selectOption(kind);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), kind);
         if (kind === 'telegram' && process.env.SHOT) await page.locator('#notifications').screenshot({ path: process.env.SHOT });

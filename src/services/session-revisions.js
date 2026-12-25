@@ -31,48 +31,81 @@ export function sessionOrigin(index, s) {
   return valid(origin) && origin !== key ? { session_origin:origin } : {};
 }
 
-export function sessionReplay(history, existing, incoming) {
+// Reserve each local sitting at most once. A note can distinguish two plays
+// with the same time and length, but changing a note never makes a new play.
+// Match the most specific pairs first so file order cannot steal a match.
+export function matchExportSessions(existing, incoming) {
+  if (!existing.length) return;
+  const used = new Set();
+  const time = r => r.started_at + ':' + r.minutes;
+  for (const key of [
+    r => time(r) + ':' + r.kind + ':' + (r.note || ''),
+    r => time(r) + ':' + (r.note || ''),
+    r => time(r) + ':' + r.kind,
+    time,
+  ]) {
+    const available = new Map();
+    for (const local of existing) {
+      if (used.has(local)) continue;
+      const id = key(local);
+      if (!available.has(id)) available.set(id, []);
+      available.get(id).push(local);
+    }
+    if (!available.size) break;
+    for (const row of incoming) {
+      if (row.match) continue;
+      const local = available.get(key(row))?.pop();
+      if (local) {
+        row.match = local;
+        used.add(local);
+      }
+    }
+  }
+}
+
+// A complete Vestigo export can contain several sittings of the same length
+// at the same time. Only decisions made before this file can supersede them.
+export function sessionReplay(history, existing, incoming, { apart = false } = {}) {
   const index = history.session_revisions || {};
   if (!history.session_revisions && !incoming.some(s=>valid(s.session_origin))) return null;
   const live = new Map();
   for (const row of existing) {
     const key = stamp(row.started_at,row.minutes);
-    live.set(index[key] || key,row.minutes);
+    const origin = index[key] || key;
+    live.set(origin, row.minutes + (apart ? live.get(origin) || 0 : 0));
   }
   const known = new Set(Object.values(index));
-  // Compute the adjustment after the entire row. The file may also
-  // contain the current version, before or after an older one.
-  const included = new Set();
+  // Each exact match accounts for one sitting. The balance is the local
+  // duration to keep in place of superseded versions in this file.
   const superseded = new Map();
   let changed = false;
   return {
-    exact(start,minutes) {
-      const key = stamp(start,minutes);
-      included.add(index[key] || key);
+    exact(start, minutes) {
+      const key = stamp(start, minutes);
+      const origin = index[key] || key;
+      if (live.has(origin)) live.set(origin, apart ? Math.max(0, live.get(origin) - minutes) : 0);
     },
-    conflict(s,start,minutes) {
-      const key = stamp(start,minutes);
+    conflict(s, start, minutes) {
+      const key = stamp(start, minutes);
       const sent = valid(s.session_origin) ? s.session_origin : key;
       const origin = index[key] || index[sent] || sent;
-      if (known.has(origin) || live.has(origin)) {
-        superseded.set(origin,(superseded.get(origin) || 0) + minutes);
+      const prior = apart ? sent !== key && live.get(origin) > 0 : live.has(origin);
+      if (known.has(origin) || prior) {
+        superseded.set(origin, (superseded.get(origin) || 0) + minutes);
         return true;
       }
       if (sent !== key) {
         index[key] = sent;
-        known.add(sent);
+        if (!apart) known.add(sent);
         history.session_revisions = index;
         changed = true;
       }
-      live.set(origin,minutes);
-      included.add(origin);
+      if (!apart) live.set(origin, 0);
       return false;
     },
     get adjustment() {
       let amount = 0;
-      for (const [origin, minutes] of superseded) {
-        amount += minutes - (included.has(origin) ? 0 : live.get(origin) || 0);
-      }
+      for (const [origin, minutes] of superseded) amount += minutes - (live.get(origin) || 0);
       return amount;
     },
     get changed() { return changed; },

@@ -4,7 +4,7 @@
 //  - Each session goes once. Questarr knows one it already has by its game and start.
 //  - It never adds a game, so a session waits until its game is in your Questarr library.
 //  - Steam's sessions stay out: Questarr reads Steam's hours itself, and would count them twice.
-import { ReportError, address, each, request } from './common.js';
+import { ReportError, address, each, request, START, END } from './common.js';
 import { normalizeTitle } from '../services/titles.js';
 
 const OWN = ['steam', 'questarr']; // what Questarr counts by itself, or told us
@@ -34,12 +34,12 @@ export const questarr = {
   where: (config) => new URL(config.url).host,
 
   rows({ db }) {
-    const all = db.prepare(`SELECT s.id, s.created_at, s.started_at, s.ended_at, s.minutes, g.id game_id, g.title,
+    const all = db.prepare(`SELECT s.id, s.created_at, ${START} started_at, ${END} ended_at, s.minutes, g.id game_id, g.title,
         (SELECT x.ext_id FROM entries x WHERE x.game_id = g.id AND x.platform = 'steam' AND x.ext_id GLOB '[1-9]*' LIMIT 1) steam_id
       FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
-      WHERE s.kind = 'play' AND s.source <> 'inferred' AND s.started_at IS NOT NULL AND s.ended_at > s.started_at AND s.minutes >= 1
+      WHERE s.kind = 'play' AND s.source <> 'inferred' AND ${START} IS NOT NULL AND ${END} > ${START} AND s.minutes >= 1
         AND e.excluded = 0 AND g.hidden = 0 AND e.platform NOT IN (${OWN.map(() => '?').join(', ')})
-      ORDER BY s.started_at`).all(...OWN);
+      ORDER BY ${START}`).all(...OWN);
     return { rows: all.filter((s) => s.ended_at <= Date.now()).map((s) => ({
       // (the id of a deleted session is used again, so its id alone is not enough; the start tells our
       // own sessions apart when a Questarr account is read)

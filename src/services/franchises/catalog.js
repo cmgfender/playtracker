@@ -45,16 +45,27 @@ export function prepare(f) {
   return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide, map: prepareMap(f.map, (t) => byTitle.get(t)?.i) };
 }
 
-export const CURATED = FRANCHISES.map(prepare);
-/** normalised title -> [{ f, e }]: one title can name entries of different years (Doom 1993 and 2016). */
-export const BY_KEY = new Map();
-for (const f of CURATED) for (const e of f.entries) for (const k of e.keys) { if (!BY_KEY.has(k)) BY_KEY.set(k, []); BY_KEY.get(k).push({ f, e }); }
-/** normalised series name (IGDB's, people's) -> franchise */
-export const BY_ALIAS = new Map();
-for (const f of CURATED) for (const k of f.aliasKeys) if (!BY_ALIAS.has(k)) BY_ALIAS.set(k, f);
-export const BY_ID = new Map(CURATED.map((f) => [f.id, f]));
-/** prefixes by their first word: a title is checked against the few that can start it */
-export const PREFIXES = new Map();
-for (const f of CURATED) for (const p of f.prefix) { const w = p.split(' ')[0]; if (!PREFIXES.has(w)) PREFIXES.set(w, []); PREFIXES.get(w).push({ f, p }); }
-export const WITH_HUBS = CURATED.filter((f) => f.hubs.length);
-export const CURATED_IDS = CURATED.map((f) => f.id);
+/**
+ * The curated franchises prepared, and the ways to look them up. Prepared when first asked for: a start
+ * that answers from what it kept (an iPhone opening the app) never needs them, and it takes a while there.
+ *   byKey: normalised title -> [{ f, e }]: one title can name entries of different years (Doom 1993 and 2016)
+ *   byAlias: normalised series name (IGDB's, people's) -> franchise
+ *   byId: id -> franchise
+ *   prefixes: a prefix's first word -> [{ f, p }]: a title is checked against the few that can start it
+ *   hubById: launcher id of a hub -> { f, hub }
+ */
+let prepared = null;
+export function catalog() {
+  if (prepared) return prepared;
+  const curated = FRANCHISES.map(prepare);
+  const byKey = new Map(); const byAlias = new Map(); const byId = new Map(); const prefixes = new Map(); const hubById = new Map();
+  for (const f of curated) {
+    byId.set(f.id, f);
+    for (const e of f.entries) for (const k of e.keys) { if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push({ f, e }); }
+    for (const k of f.aliasKeys) if (!byAlias.has(k)) byAlias.set(k, f);
+    for (const p of f.prefix) { const w = p.split(' ')[0]; if (!prefixes.has(w)) prefixes.set(w, []); prefixes.get(w).push({ f, p }); }
+    for (const hub of f.hubs) for (const id of hub.idset) if (!hubById.has(id)) hubById.set(id, { f, hub });
+  }
+  prepared = { byKey, byAlias, byId, prefixes, hubById };
+  return prepared;
+}

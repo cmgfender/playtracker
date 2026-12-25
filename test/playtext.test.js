@@ -3,7 +3,7 @@
 // is the game unless a test says otherwise.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { exactPlaytime, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
+import { dateReason, exactPlaytime, hoursADay, readPlayText, playBody, playWords, findGame, longerTitle } from '../public/playtext.js';
 import { playedOnList } from '../src/services/playedon.js';
 
 const BANJO = { today: '2026-12-08', release: Date.UTC(1998, 5, 29), releasedOn: ['Nintendo 64', 'Xbox 360', 'Xbox One'], platforms: playedOnList(), eras: [] };
@@ -162,6 +162,14 @@ describe('how long', () => {
       assert.equal(p.minutes_by, 'vague', t);
     }
   });
+  test('one of a thing: "1 hour a day", "1 day", "1 achievement"', () => {
+    assert.ok(one('an hour a day in march 2001').p.why.includes('1 hour a day over 31 days'), JSON.stringify(one('an hour a day in march 2001').p.why));
+    assert.equal(hoursADay(1), '1 hour a day');
+    assert.equal(hoursADay(0.5), '0.5 hours a day');
+    assert.equal(dateReason('1 achievement/trophy unlock times'), 'Dated by 1 achievement');
+    assert.equal(dateReason('12 achievement/trophy unlock times'), 'Dated by 12 achievements');
+  });
+
   test('a rate over the stretch: "2 hours a day all summer 1999"', () => {
     assert.deepEqual(one('2 hours a day all summer 1999').row, ['Nintendo 64', '1999-06-01', '1999-08-31', 184]);
     assert.deepEqual(one('10 hours a week in March 2000').row, ['Nintendo 64', '2000-03-01', '2000-03-31', 44.3]);
@@ -681,4 +689,74 @@ describe('which game: a name that may be longer than the one found', () => {
     assert.equal(findGame('portal 2 hours', lib)?.id, undefined);
     assert.equal(findGame('portal 2 for 2 hours', lib)?.id, 2);
   });
+});
+
+test('a month typed by hand, where the browser has no month field (Firefox, Safari on a Mac)', async () => {
+  const { readMonth } = await import('../public/playtext.js');
+  for (const text of ['2004-06', '2004-6', 'June 2004', 'jun 2004', 'june, 2004', '2004 June', '6/2004', '06.2004']) assert.equal(readMonth(text), '2004-06', text);
+  assert.equal(readMonth('Sept. 1999'), '1999-09');
+  for (const text of ['', '  ', null, undefined]) assert.equal(readMonth(text), '');
+  for (const text of ['2004', 'June', 'ma 2004', '13/2004', '0/2004', '1/6/2004', 'June 20', 'soon', '?']) assert.equal(readMonth(text), null, text);
+});
+
+describe('a day in words or numbers (8 Dec 2026)', () => {
+  const NOW = { nowDefault: true, release: null, releasedOn: [] };
+  /** [console, from, to, minutes, a session] */
+  const got = (text, ctx = NOW) => read(text, ctx).plays.map((p) => [p.on?.label ?? null, p.from, p.to, p.minutes, !!p.session]);
+  const day = (d, minutes) => [[null, d, d, minutes, true]];
+  test('"on Dec 5" is a day, never a console called Dec 5', () => {
+    for (const t of ['3 hours on Dec 5', '3 hours Dec 5th', '3 hours on 5 December', '5 Dec 3 hours', 'Dec. 5, 3 hours', '3 hours on the 5th', '3h on the 5th of December']) assert.deepEqual(got(t), day('2026-12-05', 180), t);
+  });
+  test('a day later in the year is last year’s', () => {
+    assert.deepEqual(got('3 hours on Dec 20'), day('2025-12-20', 180));
+    assert.deepEqual(got('2 hours on Christmas Eve'), day('2025-12-24', 120));
+    assert.deepEqual(got('2 hours on New Year’s Day'), day('2026-01-01', 120));
+    assert.deepEqual(got('2h on Feb 29'), day('2024-02-29', 120), 'the last leap day');
+    assert.deepEqual(got('1h on the 31st'), day('2026-10-31', 60), 'the last month that had one');
+  });
+  test('two bare digits after a month: a day where play is logged, a year for long ago', () => {
+    assert.deepEqual(got('March 14 2 hours'), day('2026-03-14', 120));
+    assert.deepEqual(got('on N64 in March 04, 50 hours'), [['Nintendo 64', '2004-03-01', '2004-03-31', 3000, false]]);
+    assert.deepEqual(got('December 98 on N64 50 hours'), [['Nintendo 64', '1998-12-01', '1998-12-31', 3000, false]]);
+  });
+  test('dates in numbers: never only their year', () => {
+    for (const t of ['3h on 11/20', '3h on 11/20/2026', '20/11/2026 for 3 hours', '3 hours on 20.11.2026', '3h on 11/20/26', '3h on 2026-11-20']) assert.deepEqual(got(t), day('2026-11-20', 180), t);
+    assert.deepEqual(got('3h on 5/5'), day('2026-05-05', 180));
+  });
+  test('5/6 could be May or June: asked, and the answer used', () => {
+    const r = read('2h on 5/6/2023', NOW);
+    assert.deepEqual(r.asks, [{ kind: 'day', text: '5/6/2023', options: ['2023-05-06', '2023-06-05'] }]);
+    assert.deepEqual(got('2h on 5/6/2023', { ...NOW, answers: { day: { '5/6/2023': '2023-06-05' } } }), day('2023-06-05', 120));
+    assert.deepEqual(read('an 8/10 game, 3 hours', NOW).asks, [], 'a rating is no date');
+  });
+  test('a day that does not exist is said, never moved to another', () => {
+    for (const t of ['February 30, 1998', 'Feb 30 2h', '2020-02-31 3h', '2h on 2/30/2024']) assert.deepEqual(read(t, NOW).asks.map((a) => [a.kind, a.options]), [['day', []]], t);
+  });
+  test('from one day to another, also over New Year', () => {
+    assert.deepEqual(got('on N64 Nov 20 to Nov 25, 10 hours'), [['Nintendo 64', '2026-11-20', '2026-11-25', 600, false]]);
+    assert.deepEqual(got('on N64 June 5-10, 20 hours'), [['Nintendo 64', '2026-06-05', '2026-06-10', 1200, false]]);
+    assert.deepEqual(got('on N64 Dec 28 to Jan 3, 10 hours'), [['Nintendo 64', '2025-12-28', '2026-01-03', 600, false]]);
+    assert.deepEqual(got('on N64 June 29 to July 4, 1998'), [['Nintendo 64', '1998-06-29', '1998-07-04', null, false]]);
+    assert.deepEqual(got('on N64 since June 5, 40 hours'), [['Nintendo 64', '2026-06-05', '2026-12-08', 2400, false]]);
+  });
+  test('two days, two sessions', () => {
+    assert.deepEqual(got('3 hours on Dec 5 and 2 hours on Dec 6'), [...day('2026-12-05', 180), ...day('2026-12-06', 120)]);
+    assert.deepEqual(asks(read('2.5 hours, 3.5 hours yesterday', NOW)), ['duration'], 'amounts are no dates');
+  });
+  test('"Sat" is Saturday; "my Saturn" still the console', () => {
+    assert.deepEqual(got('sat 3h'), day('2026-12-05', 180));
+    assert.deepEqual(got('on Sat for 3h'), day('2026-12-05', 180));
+    assert.equal(got('on my Saturn 3h')[0][0], 'Saturn');
+  });
+  test('a past play with no year: which one is asked', () => {
+    const r = read('beat it on June 30');
+    assert.deepEqual(asks(r), ['year']);
+    assert.deepEqual(plays(read('beat it on June 30', { answers: { year: 1999 } })), [['Nintendo 64', '1999-06-30', '1999-06-30', null]]);
+  });
+});
+
+test('numbers of several words are added up, and fractions of an hour read', () => {
+  const hours = (t) => one(`${t} on N64 in 1999`).p.minutes / 60;
+  for (const [t, h] of [['twenty-five hours', 25], ['twenty five hours', 25], ['a hundred and fifty hours', 150], ['two hundred hours', 200], ['one hundred twenty hours', 120], ['seventeen hours', 17],
+    ['two thousand hours', 2000], ['2k hours', 2000], ['a few hundred hours', 300], ['1/2 hour', 0.5], ['1 1/2 hours', 1.5], ['three quarters of an hour', 0.75], ['half hour', 0.5], ['1h30', 1.5]]) assert.equal(hours(t), h, t);
 });

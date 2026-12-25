@@ -5,6 +5,10 @@ export default {
     ['Hearts of Iron', 'Europa engine', 'Hearts of Iron I and II, and the spin-offs built on II'],
     ['Hearts of Iron III', 'Clausewitz', '3D maps on the Clausewitz engine: III and IV'],
   ],
+  guide: {
+    about: "Paradox's strategy games about leading a nation through the Second World War.",
+    start: 'Hearts of Iron IV, the latest.',
+  },
   entries: [
     [2002, 'Hearts of Iron'],
     [2005, 'Hearts of Iron II'],

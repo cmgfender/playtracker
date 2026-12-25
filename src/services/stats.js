@@ -177,6 +177,10 @@ export const countedSittingMemo = (db, key, fn) => keptWhile(db, 'countedSitting
 export const listMemo = (db, key, fn) => keptWhile(db, 'lists', key, fn);
 /** The same for sessions' own columns alone, those of no minutes too. */
 export const sessionMemo = (db, key, fn) => keptWhile(db, 'sessions', key, fn);
+/** The same for sessions' own columns and which copies count, on what platform: nothing of the games they are of. */
+export const countedSessionMemo = (db, key, fn) => keptWhile(db, 'countedSessions', key, fn);
+/** The same for copies, every column of their sessions and their unlocks: what removing them would remove. */
+export const holdingMemo = (db, key, fn) => keptWhile(db, 'holdings', key, fn);
 /** The same for games' titles and their tags. */
 export const titleMemo = (db, key, fn) => keptWhile(db, 'titles', key, fn);
 /** The same for copies, their play and their unlocks: nothing of the games they are of. */
@@ -266,7 +270,7 @@ function keptWhile(db, part, key, fn) {
   return v;
 }
 const PARTS = { play: (r) => r.play, past: (r) => r.past, days: (r) => r.days, pastdays: (r) => r.pastdays, counted: (r) => r.counted, pastcounted: (r) => r.pastcounted, earlyCounted: (r) => `${r.pastcounted}|${r.counting}`, countedSittings: (r) => `${r.counted}|${r.counting}`, countedSessions: (r) => `${r.sittings}|${r.counting}`, unlocks: (r) => `${r.unlocks}|${r.copies}`, sittings: (r) => `${r.play}|${r.copies}`,
-  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`,
+  lists: (r) => r.unlocks, sessions: (r) => r.sittings, titles: (r) => `${r.titles}|${r.tags}`, owned: (r) => `${r.play}|${r.unlocks}|${r.owned}`, holdings: (r) => `${r.sittings}|${r.unlocks}|${r.owned}`,
   unmarked: (r) => `${dayKey(Date.now())}|${r.play}|${r.unlocks}|${r.lists}|${r.titles}|${r.shelf}|${r.owned}|${r.facts}|${r.tags}|${r.sittings}`,
   library: (r) => `${PARTS.unmarked(r)}|${r.marks}` };
 function partOf(db, part) {
@@ -282,6 +286,16 @@ function partOf(db, part) {
   const p = (c.parts[part] ??= { ver: null, map: null });
   if (p.ver !== ver) { p.ver = ver; p.map = new Map(); }
   return p.map;
+}
+
+/**
+ * Is a kept answer (keptMemo and its like) there, in memory or from an earlier launch? Then what it was
+ * worked out from need not be prepared for it.
+ */
+export function isKept(db, key) {
+  const c = cacheOf(db);
+  if (c.ver === dataVersion(db) && c.map.has(key)) return true;
+  return !!c.answers?.ok && c.answers.has(key, c.answers.state());
 }
 
 /** memo(), the answer also kept between launches: for the slow answers of a whole library. */
@@ -414,7 +428,7 @@ export function streakDays(db, { gameId, platform } = {}) {
     // iPhone app every other day
     // (+kind: a scan of the table beats the kind index, which would look up every play row)
     const from = `${f.sql.replace('FROM play_days p', gameId ? 'FROM play_days p JOIN sessions s ON s.id = p.session_id' : 'FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id')}
-        AND +s.kind = 'play' AND s.basis IS NOT 'gap' AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
+        AND +s.kind = 'play' AND COALESCE(s.basis, '') NOT IN ('gap', 'spread') AND (s.started_at IS NULL OR s.ended_at IS NULL)`;
     // A window long enough to hold the sitting, and at most about twice it, may need both of its dates
     // (needsBothDates decides): read one by one. Every other one goes onto its fullest day (the earlier
     // of two alike), summed by day where the rows are, so that a big library's 100k+ are never read out.
@@ -456,6 +470,9 @@ export function computeStreaks(dayMinutes, now = Date.now()) {
   return { current, longest, longest_end: longestEnd };
 }
 
+/** The most days in a row with play from `fromDay` to `toDay`, both included (see streakDays). */
+export const streakBetween = (db, fromDay, toDay) => computeStreaks(new Map([...streakDays(db)].filter(([d]) => d >= fromDay && d <= toDay))).longest;
+
 /** The first day with play that `opts` ({ gameId, platform, estimates }, as filter) counts, or null. */
 export function firstPlayDay(db, opts = {}) {
   const f = filter('p', typeof opts === 'string' ? { estimates: opts } : opts);
@@ -472,10 +489,22 @@ function chartRows(db, f) {
   return rows;
 }
 
+/**
+ * The ids of the games you hid. What is read outside Vestigo's own pages (messages, widgets, the Apple TV)
+ * asks with `named: true`: they count in every figure there and are never named.
+ */
+export const hiddenGames = (db) => unmarkedMemo(db, 'hidden-games', () => new Set(db.prepare('SELECT id FROM games WHERE hidden = 1').all().map((g) => g.id)));
+const NOBODY = new Set();
+/** Those an answer asked for with `named` leaves unnamed, and what its memo's key says of it: nothing hidden, the same answer. */
+export const unnamedGames = (db, named) => (named ? hiddenGames(db) : NOBODY);
+export const namedKey = (unnamed) => (unnamed.size ? ':named' : '');
+
 export function computeStats(db, opts = {}) {
-  const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include' } = opts;
+  const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include', named = false } = opts;
+  // named: top_games and longest_session leave out hidden games (their minutes still count in every figure)
+  const unnamed = unnamedGames(db, named);
   // an explicit `now` (a past week) is part of the key: the range alone names a different period
-  return (gameId || opts.now ? memo : range === 'all' ? libraryMemo : unmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}:${opts.now ?? ''}`, () => {
+  return (gameId || opts.now ? memo : range === 'all' ? keptLibraryMemo : keptUnmarkedMemo)(db, `stats:${range}:${group}:${gameId}:${platform}:${weekStartsOn}:${topLimit}:${estimates}${namedKey(unnamed)}:${opts.now ?? ''}`, () => {
     let { from, to, label } = resolveRange(range, now, weekStartsOn);
     const allTime = from === 0;
     if (from === 0) {
@@ -544,7 +573,7 @@ export function computeStats(db, opts = {}) {
     // per-game totals; SUM(ends) counts sessions ending in range (a session spanning the range start counts once, where it ends)
     const perGame = db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, SUM(p.minutes * p.estimated) est, SUM(p.ends) sessions, GROUP_CONCAT(DISTINCT p.platform) platforms, MAX(p.day) last_day
       ${f.sql} GROUP BY p.game_id ORDER BY minutes DESC, p.game_id`).all(...f.args);
-    const top = perGame.slice(0, topLimit);
+    const top = (unnamed.size ? perGame.filter((g) => !unnamed.has(g.game_id)) : perGame).slice(0, topLimit);
     const sessionCount = perGame.reduce((a, x) => a + x.sessions, 0);
     const gameInfo = db.prepare('SELECT title, cover_url FROM games WHERE id = ?');
     const platforms = [...platformMinutes].map(([platform, minutes]) => ({ platform, minutes }))
@@ -558,6 +587,7 @@ export function computeStats(db, opts = {}) {
     const largs = [from, open ? Number.MAX_SAFE_INTEGER : to]; // `to` already ends the period (or is now; all time: no end)
     if (gameId) { lwhere.push('s.entry_id IN (SELECT id FROM entries WHERE game_id = ?)'); largs.push(gameId); }
     if (platform) { lwhere.push('e.platform = ?'); largs.push(platform); }
+    if (unnamed.size) lwhere.push('g.hidden = 0');
     const idx = gameId ? '' : span > 120 ? 'INDEXED BY sessions_kind_minutes' : 'INDEXED BY sessions_kind_time';
     const longest = db.prepare(`SELECT s.minutes, g.title, g.id game_id, s.sort_time ended_at FROM sessions s ${idx} JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id
       WHERE ${lwhere.join(' AND ')} ORDER BY s.minutes DESC LIMIT 1`).get(...largs) || null;
@@ -650,7 +680,7 @@ export function lifetime(db) {
     tot.played = playedGameIds(db).size;
     const k = countedKinds(db);
     const status = db.prepare('SELECT status, COUNT(*) n FROM games GROUP BY status').all();
-    const byPlatform = db.prepare('SELECT platform, COALESCE(SUM(playtime_min),0) minutes, COUNT(DISTINCT game_id) games FROM entries WHERE excluded = 0 GROUP BY platform ORDER BY minutes DESC').all();
+    const byPlatform = db.prepare('SELECT platform, COALESCE(SUM(playtime_min),0) minutes, COUNT(DISTINCT game_id) games FROM entries WHERE excluded = 0 GROUP BY platform ORDER BY minutes DESC, platform').all();
     // hours assumed for games a platform reports no time for (services/assumed.js): part of the total, and told apart
     const assumed = db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m, COUNT(*) n FROM entries WHERE excluded = 0 AND account_id IS NULL AND ext_id LIKE 'assumed:%'").get();
     return {
@@ -678,8 +708,9 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
  * game ruled, what took its last months, and the new games and finishes. "2026 opened with The Witcher 3
  * and Stardew Valley. Forza Horizon 5 ruled March, and Baldur's Gate 3 took the autumn. 6 new games, 3
  * finished." Parts as a finding's: text, { g, t } a game, { b } a figure. Null for a year too thin to tell.
+ * `unnamed` games count in every month and are not named; nothing is said of what one of them led.
  */
-function yearStory(db, y, { est, newGames, finished }) {
+function yearStory(db, y, { est, newGames, finished, unnamed }) {
   const rows = db.prepare(`SELECT substr(p.day, 6, 2) mo, p.game_id, g.title, SUM(p.minutes) m FROM play_days p JOIN games g ON g.id = p.game_id
     WHERE p.excluded = 0 AND p.estimated ${est} AND p.day BETWEEN ? AND ? GROUP BY mo, p.game_id`).all(`${y}-01-01`, `${y}-12-31`);
   const months = new Map(); // month index -> { total, games: [{ id, title, m }] most first }
@@ -704,21 +735,20 @@ function yearStory(db, y, { est, newGames, finished }) {
   const parts = [];
   // the opening: the first month with play, its game (and a second one that held a good share)
   const first = months.get(played[0]);
-  const [o1, o2] = first.games;
-  named.add(o1.id);
-  parts.push(`${y} opened with `, G(o1));
-  if (o2 && o2.m >= first.total * 0.3) { parts.push(' and ', G(o2)); named.add(o2.id); }
-  parts.push(played[0] > 0 ? ` in ${MONTH_NAMES[played[0]]}.` : '.');
+  const opened = first.games.slice(0, 2).filter((g, i) => (i === 0 || g.m >= first.total * 0.3) && !unnamed.has(g.id));
+  for (const g of opened) named.add(g.id);
+  parts.push(opened.length ? `${y} opened with ` : `${y} began`, ...opened.flatMap((g, i) => (i ? [' and ', G(g)] : [G(g)])));
+  parts.push(played[0] > 0 || !opened.length ? ` in ${MONTH_NAMES[played[0]]}.` : '.');
   // a month one game ruled (more than half of it), not the opening's game, the most commanding one
   const ruled = played.slice(1, -3).map((i) => ({ i, g: months.get(i).games[0], share: months.get(i).games[0].m / months.get(i).total }))
-    .filter((x) => x.share >= 0.5 && !named.has(x.g.id)).sort((a, b) => b.share - a.share || a.i - b.i)[0];
+    .filter((x) => x.share >= 0.5 && !named.has(x.g.id) && !unnamed.has(x.g.id)).sort((a, b) => b.share - a.share || a.i - b.i)[0];
   // the close: the game of the last three months with play
   const last = played.slice(-3);
   const close = new Map();
   for (const i of last) for (const g of months.get(i).games) close.set(g.id, { ...g, m: (close.get(g.id)?.m || 0) + g.m });
   const c = [...close.values()].sort((a, b) => b.m - a.m || a.id - b.id)[0];
   const season = (ms) => { const k = ms.join(','); return { '2,3,4': 'the spring', '5,6,7': 'the summer', '8,9,10': 'the autumn', '9,10,11': 'the end of the year' }[k] || `${MONTH_NAMES[ms[0]]} to ${MONTH_NAMES[ms.at(-1)]}`; };
-  const closing = c && !named.has(c.id) && (ruled ? c.id !== ruled.g.id : true);
+  const closing = c && !named.has(c.id) && !unnamed.has(c.id) && (ruled ? c.id !== ruled.g.id : true);
   if (ruled) { parts.push(' ', G(ruled.g), ` ruled ${MONTH_NAMES[ruled.i]}`); named.add(ruled.g.id); }
   // (a year still going has no end yet: its last months are "lately")
   const now = new Date();
@@ -731,10 +761,12 @@ function yearStory(db, y, { est, newGames, finished }) {
   return { parts: parts.flat() };
 }
 
+/** (It is made to be shown to others: games you hid count in every figure and are not named.) */
 export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include' } = {}) {
   const y = Number(year);
   return libraryMemo(db, `year:${y}:${weekStartsOn}:${estimates}`, () => {
-    const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates });
+    const s = computeStats(db, { range: `year:${y}`, group: 'month', weekStartsOn, estimates, named: true });
+    const unnamed = hiddenGames(db);
     const from = `${y}-01-01`;
     const to = `${y}-12-31`;
     // first-ever play day per game, restricted to games played this year
@@ -755,12 +787,8 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
     const finishYears = new Set();
     const done = finishedIn(db, from, to, finishYears);
     const finishedList = [...new Map(done.map((x) => [x.game_id, x])).values()];
-    let longestStreak = 0; let run = 0; let prev = null;
-    for (const k of Object.keys(heatmap(db, { year: y, estimates: 'exclude' }).days).sort()) {
-      const t = parseDay(k);
-      run = prev != null && Math.round((t - prev) / DAY) === 1 ? run + 1 : 1;
-      longestStreak = Math.max(longestStreak, run); prev = t;
-    }
+    // (days you are known to have played on, as every other streak counts them: see streakDays)
+    const longestStreak = streakBetween(db, from, to);
     return {
       year: y,
       total_minutes: s.total_minutes,
@@ -779,15 +807,15 @@ export function yearInReview(db, year, { weekStartsOn = 1, estimates = 'include'
       longest_streak: longestStreak,
       weekday: s.weekday,
       new_games: firstPlays.length,
-      new_game_list: firstPlays.slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
+      new_game_list: firstPlays.filter((r) => !unnamed.has(r.game_id)).slice(0, 20).map((r) => ({ ...r, first: parseDay(r.first) })),
       completed: new Set(done.filter((x) => x.kind === 'completed').map((x) => x.game_id)).size,
       beaten: new Set(done.filter((x) => x.kind === 'beaten').map((x) => x.game_id)).size,
       finished: finishedList.length,
-      finished_list: done.slice(0, 50),
+      finished_list: done.filter((x) => !unnamed.has(x.game_id)).slice(0, 50),
       finished_years: [...finishYears].sort((a, b) => b - a),
       // finished games with no date at all: not counted in any year until you give one
       finished_undated: undatedFinished(db),
-      story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length }),
+      story: yearStory(db, y, { est, newGames: firstPlays.length, finished: finishedList.length, unnamed }),
     };
   });
 }
@@ -858,9 +886,10 @@ export function firstPlayedIn(db, { fromDay, toDay, platform = null, gameId = nu
  * history counts as played, so a game tracked only lately is not "new"), achievements unlocked
  * (with the rarest) and the day with the most different games.
  */
-export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12 } = {}) {
+export function periodHighlights(db, { range = '30d', platform = null, gameId = null, weekStartsOn = 1, now, limit = 12, named = false } = {}) {
+  const unnamed = unnamedGames(db, named); // (named: the rarest achievement and the new games leave out hidden games, the counts do not)
   // an explicit `now` is part of the key; without one the answer holds until the next write (or day), like computeStats
-  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}`, () => {
+  return (gameId || now ? memo : libraryMemo)(db, `highlights:${range}:${platform}:${gameId}:${weekStartsOn}:${limit}:${now ?? ''}${namedKey(unnamed)}`, () => {
     const { from, to } = resolveRange(range, now ?? Date.now(), weekStartsOn);
     const fromDay = dayKey(from); const toDay = dayKey(to);
     const pf = platform ? 'AND e.platform = ?' : '';
@@ -872,11 +901,11 @@ export function periodHighlights(db, { range = '30d', platform = null, gameId = 
     const ach = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.points), 0) points, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 ${pf} ${gf}`).get(from, to, ...pargs);
     const rarest = ach.n ? db.prepare(`SELECT a.name, a.rarity, a.grade, a.unlocked_at, g.title, g.id game_id FROM achievements a JOIN entries e ON e.id = a.entry_id JOIN games g ON g.id = e.game_id
-      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${pf} ${gf} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to, ...pargs) || null : null;
+      WHERE a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at <= ? AND e.excluded = 0 AND a.rarity IS NOT NULL ${unnamed.size ? 'AND g.hidden = 0' : ''} ${pf} ${gf} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 1`).get(from, to, ...pargs) || null : null;
     const varied = db.prepare(`SELECT p.day, COUNT(DISTINCT p.game_id) games FROM play_days p
       WHERE p.excluded = 0 AND p.estimated = 0 AND p.day >= ? AND p.day <= ? ${platform ? 'AND p.platform = ?' : ''} ${gameId ? 'AND p.game_id = ?' : ''} GROUP BY p.day ORDER BY games DESC, p.day DESC LIMIT 1`).get(fromDay, toDay, ...pargs) || null;
     return {
-      new_games: { count: fresh.length, items: fresh.slice(0, limit).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first_day: g.first })) },
+      new_games: { count: fresh.length, items: fresh.filter((g) => !unnamed.has(g.game_id)).slice(0, limit).map((g) => ({ game_id: g.game_id, title: g.title, cover_url: g.cover_url, first_day: g.first })) },
       achievements: { unlocked: ach.n, points: ach.points, games: ach.games, rarest },
       most_varied_day: varied && varied.games > 1 ? { day: varied.day, games: varied.games } : null,
     };

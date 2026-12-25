@@ -1,4 +1,5 @@
 import { esc, fmtDate } from '../app.js';
+import { LOCALE } from '../device.js';
 
 const kinds = {
   scheduled:'Library backup', 'before-import':'Before import', 'before-restore':'Before restore',
@@ -10,7 +11,7 @@ export const backupSize = bytes => bytes < 104858 ? Math.ceil(bytes/1024)+' KB' 
 // The server keeps manual saves with scheduled backups. Do not label a
 // manual copy as automatic. Show the year and distinguish same-second saves.
 export function backupLabels(files) {
-  const clock = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
+  const clock = new Intl.DateTimeFormat(LOCALE,{hour:'numeric',minute:'2-digit',second:'2-digit'});
   const counts = new Map();
   const labels = files.map(f=>{
     const kind = kinds[f.kind] || 'Saved copy';

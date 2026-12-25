@@ -5,6 +5,10 @@ export default {
     ['Yo-kai Watch', 'Nintendo 3DS', 'Nate and Katie in Springdale: 1, 2, 3 and Blasters'],
     ['Yo-kai Watch 4', 'Nintendo Switch', '4 on Switch, bringing together heroes from different times'],
   ],
+  guide: {
+    about: "Level-5's role-playing games about befriending the spirits behind the mischief of daily life.",
+    start: 'Any of them.',
+  },
   entries: [
     [2013, 'Yo-kai Watch'],
     [2014, 'Yo-kai Watch 2: Bony Spirits and Fleshy Souls', 'main', { aka: ['Yo-kai Watch 2: Bony Spirits', 'Yo-kai Watch 2: Fleshy Souls'] }],

@@ -5,6 +5,10 @@ export default {
     ['Virtua Fighter', 'The 1990s arcade games', 'The first 3D fighter, its Model 2 and Model 3 sequels, and the Saturn games'],
     ['Virtua Fighter 4', 'Virtua Fighter 4 and 5', 'NAOMI 2 and Lindbergh arcade games, and the later versions of 5'],
   ],
+  guide: {
+    about: "Sega's 3D fighting series, the first of its kind in 1993, played with three buttons in most of the games.",
+    start: 'Virtua Fighter 5, whose newest version is R.E.V.O.',
+  },
   entries: [
     [1993, 'Virtua Fighter'],
     [1994, 'Virtua Fighter 2'],

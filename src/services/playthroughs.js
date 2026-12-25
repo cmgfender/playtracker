@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
 import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
 import { familyOf } from './platforms.js';
-import { HttpError } from '../util.js';
+import { HttpError, fmtMinutes as fmtMins } from '../util.js';
 import { reinferMany } from './inference.js';
 import { flushRollups } from './rollup.js';
 import { assumedSql } from './assumed.js';
@@ -34,7 +34,7 @@ export function checkTracked(db, gameId, p) {
   // play after an account began tracking it is tracked (or was missed: a session, not a playthrough)
   const after = synced.find((e) => (p.end || p.start) && (p.end || p.start) > tracked(e));
   if (after) {
-    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toISOString().slice(0, 10)}, so play after that is already counted. Add play for any it missed.`);
+    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}, so play after that is already counted. Add play for any it missed.`);
   }
   return synced;
 }
@@ -49,7 +49,7 @@ export function checkPlaythrough(db, gameId, p) {
   const holds = !p.separate && p.minutes > 0 ? synced.filter((e) => e.baseline_min > 0) : [];
   if (holds.length) {
     const e = holds.sort((a, b) => b.baseline_min - a.baseline_min)[0];
-    const err = new HttpError(409, `${e.account_name} already counts ${Math.round(e.baseline_min / 60)}h from before tracking. If that is this play, date those hours instead; if it was another play, add it as a separate one.`);
+    const err = new HttpError(409, `${e.account_name} already counts ${fmtMins(e.baseline_min)} from before tracking. If that is this play, date those hours instead; if it was another play, add it as a separate one.`);
     err.body = { code: 'same_play_possible', offer: { entry_id: e.id, account_name: e.account_name, minutes: e.baseline_min } };
     throw err;
   }

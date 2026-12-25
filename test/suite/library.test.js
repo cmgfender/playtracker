@@ -1164,10 +1164,12 @@ describe('a live Steam account (mocked Web API) next to other sources', () => {
     assert.ok(!(await t.dupes()).double_counted.some((x) => x.game.id === hades.id));
   });
 
-  test('two Steam accounts reporting the same game are flagged as tracked twice', async () => {
+  test('two people on Steam with the same hours in a game are no double count; an account whose owner is not known is', async () => {
     const sv = (await t.list('q=stardew')).items[0];
-    const flag = (await t.dupes()).double_counted.find((x) => x.game.id === sv.id);
-    assert.ok(flag);
+    const flagged = async () => (await t.dupes()).double_counted.find((x) => x.game.id === sv.id);
+    assert.equal(await flagged(), undefined);
+    t.db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(steam2.id);
+    const flag = await flagged();
     assert.deepEqual(new Set(flag.entries.map((e) => e.account_id)), new Set([steam1.id, steam2.id]));
     assert.ok(flag.entries.map((e) => e.id).includes(flag.suggest_exclude));
   });

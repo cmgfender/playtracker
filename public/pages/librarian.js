@@ -1,6 +1,6 @@
 import { backupLabels } from './backups.js';
 import { exactPlaytime } from '../playtext.js';
-import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint } from '../app.js';
+import { api, cover, esc, fail, fmtTime, icon, modal, navigate, plat, plural, rerender, toast, gameIdentity, releaseHint, stillWanted } from '../app.js';
 import { expectedGame, changeToast, correction, editPlayHours, playLabels, playSource as source, fixCall, fixSheet, gamePickInput, stillPlayingSheet } from './fix.js';
 import { openFix } from './game.js';
 import { addPlaySteps } from './addplay.js';
@@ -64,8 +64,9 @@ export function review(items) {
 }
 
 export async function tools(id, issue, stale = () => false) {
+  const wanted = stillWanted();
   const [g, ledger] = await Promise.all([api('/games/' + id), api('/librarian/hours/' + id)]);
-  if (stale()) return;
+  if (stale() || !wanted()) return;
   const en = g.entries.find(e => e.id === issue?.entry);
   if (issue?.launch) return navigate('/librarian/checkup/game/'+id);
   if (issue?.idle && g.still_playing) return stillPlayingSheet([g.still_playing]);
@@ -171,18 +172,18 @@ export async function libraryReview(view, stale) {
   view.innerHTML = `<div class="page-h"><h1>Check hours</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
     <section class="lr-hero">${heading()}</section>
+    <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions…" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
+    <div class="lr-side"><details class="card lr-aside"${matchMedia('(min-width:851px)').matches ? ' open' : ''}><summary>${icon('search')}Fix a game${icon('chevR')}</summary><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
+      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix…" aria-label="Find a game"></div>
+      <div class="list" id="lr-results" aria-live="polite"></div>
+      <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></details>
     <div class="lr-health">
       ${explainHours(ledger, hidden)}
       <div class="lr-actions">
       <button class="btn sm" id="lr-new">New since review</button>
       <button class="btn sm" id="lr-mark" title="Remember this scan on this device">Mark scan reviewed</button>
       <button class="btn sm" id="lr-points">${icon('history')}Restore points</button></div>
-      <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div>
-    <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions…" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
-    <details class="card lr-aside"${matchMedia('(min-width:851px)').matches ? ' open' : ''}><summary>${icon('search')}Fix a game${icon('chevR')}</summary><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
-      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix…" aria-label="Find a game"></div>
-      <div class="list" id="lr-results" aria-live="polite"></div>
-      <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></details></div>`;
+      <span class="muted small">Checked ${esc(fmtTime(scanned_at))} · Review markers stay on this device.</span></div></div></div>`;
   const q = s => view.querySelector(s);
   const index = new Map(issues.map((x,i) => [x,i]));
   // Build the text once per scan, including the account names shown on copies.
@@ -197,6 +198,7 @@ export async function libraryReview(view, stale) {
     const groups = ['All', ...new Set(rows.map(x => x.group))];
     q('#lr-new').textContent = 'New since review · ' + newCount();
     q('#lr-new').disabled = !newCount();
+    q('#lr-new').hidden = !newCount();
     q('#lr-new').setAttribute('aria-pressed', String(state === 'new'));
     if (!groups.includes(group)) group = 'All';
     const term = q('#lr-filter').value.trim().toLowerCase();
@@ -379,7 +381,9 @@ function restoreComparison(file, preview, selected) {
 }
 
 async function restorePoints(notice = '') {
+  const wanted = stillWanted();
   const list = await api('/backups');
+  if (!wanted()) return;
   if (!list.dir) return toast('Recovery requires a library saved on disk.');
   if (!list.can_download) return toast(`Sign in or open ${BRAND.name} on the server to restore a library.`);
   const files = list.files;

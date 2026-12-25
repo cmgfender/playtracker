@@ -5,6 +5,10 @@ export default {
     ['Dead Island', 'Banoi and Palanai', "Techland's island games, their spin-offs and remasters"],
     ['Dead Island 2', 'Los Angeles', 'Los Angeles, made by Dambuster Studios'],
   ],
+  guide: {
+    about: 'First-person zombie games that began on a holiday island: fight with whatever you can find and modify, alone or with friends.',
+    start: 'Dead Island, or go straight to Dead Island 2. Riptide is a standalone expansion of the first.',
+  },
   entries: [
     [2011, 'Dead Island'],
     [2013, 'Dead Island: Riptide'],

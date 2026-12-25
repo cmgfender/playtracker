@@ -1,6 +1,7 @@
-import { ProviderError, spacer } from './http.js';
+import { ProviderError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { otherPlayer } from './serveruser.js';
 
 // Same public client used by the PlayStation App (and the psn-api project).
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
@@ -63,7 +64,33 @@ async function exchangeNpsso(ctx, npsso) {
   return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
 }
 
+/** The player a token signs in, or null when it doesn't say. */
+function playerIn(token) {
+  const claims = jwtClaims(token);
+  const id = String(claims.sub ?? claims.account_id ?? '');
+  return /^\d+$/.test(id) ? id : null;
+}
+
+/** With several accounts here, the player's online ID tells them apart. Nice to have: a sync never fails on it. */
+async function nameOf(state, ctx) {
+  if (state.persona || !state.account_id || !ctx.several?.() || ctx.background?.()) return;
+  try {
+    const me = await ctx.http(`${M}/userProfile/v1/internal/users/${state.account_id}/profiles`, { headers: { Authorization: `Bearer ${state.access_token}` } }, { retries: 0 });
+    const name = text(me?.onlineId, 40);
+    if (name) state.persona = name;
+  } catch { /* it is asked again at the next sync */ }
+}
+
+/** A sign-in for this account. Another person's is refused: their totals would be taken for play. */
 async function getToken(account, ctx) {
+  const tok = await signIn(account, ctx);
+  const was = account.state?.account_id;
+  const now = playerIn(tok.access_token);
+  if (was && now && String(was) !== now) throw otherPlayer('PlayStation', 'npsso');
+  return tok;
+}
+
+async function signIn(account, ctx) {
   const s = account.state || {};
   const now = Date.now();
   // the token fields only: callers return them as the account's new state, and the rest of it may
@@ -143,8 +170,22 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
   });
 }
 
+// An explicit empty array means no sets. A missing or malformed answer
+// must stay retryable, even when other titles in the batch were answered.
+function trophySets(value) {
+  if (!Array.isArray(value)) return null;
+  const distinct = new Map();
+  for (const set of value) {
+    const id = set?.npCommunicationId;
+    if (typeof id !== 'string' || !id.trim()) return null;
+    if (!distinct.has(id)) distinct.set(id, set);
+  }
+  return [...distinct.values()];
+}
+
 export const psn = {
   id: 'psn',
+  identity: ['account_id'],
   label: 'PlayStation',
   group: 'store',
   fields: [
@@ -155,7 +196,7 @@ export const psn = {
         'It shows {"npsso":"…"}: copy the 64 letters and numbers between the quotes after npsso and paste them here.',
       ],
       help: `The token signs ${BRAND.name} in to read your own play. It is swapped for a sign-in that lasts about two months. When that runs out, the account shows a sign-in problem and you paste a fresh token the same way.` },
-    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every 3 minutes, so sessions get exact start and end times.' },
+    { key: 'presence', label: 'See when you start and stop playing', type: 'select', options: ['on', 'off'], required: false, help: 'Checks what you are playing every minute, so sessions get exact start and end times.' },
   ],
   need: 'A sign-in token, copied from playstation.com',
   minutes: 1,
@@ -172,7 +213,7 @@ export const psn = {
       single_title: true,         // one game runs at a time per account
       grouping: 'concept',        // PS4 and PS5 versions of one game share a concept id
     },
-    presence: { interval_sec: 180, sync_after_sec: 900 },
+    presence: { interval_sec: 60, sync_after_sec: 900 },
   },
   capabilities: {
     lifetime: 'gamelist v2 playDuration (ISO-8601 duration)',
@@ -195,8 +236,7 @@ export const psn = {
 
   async fetchLibrary(account, ctx) {
     const tok = await getToken(account, ctx);
-    const claims = jwtClaims(tok.access_token);
-    const state = { ...account.state, ...tok, account_id: account.state.account_id || claims.sub || claims.account_id || null };
+    const state = { ...account.state, ...tok, account_id: account.state.account_id || playerIn(tok.access_token) };
     const items = [];
     const seen = new Set();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
@@ -234,6 +274,7 @@ export const psn = {
       if (offset && seen.size === before && data.titles.length) throw incomplete();
       if (data.nextOffset == null) {
         if (expected != null && expected !== items.length) throw incomplete();
+        await nameOf(state, ctx);
         return { items, state };
       }
       const next = Number(data.nextOffset);
@@ -256,6 +297,8 @@ export const psn = {
     const gap = spacer(3200);
     const updates = [];
     let calls = 0;
+    // (asked as the player signed in: another account's answer can lack a set only this one has)
+    const setsKey = (e) => `psn:sets:${account.id}:${e.ext_id}`;
     // trophy lists (names, icons) are read once per set, capped on their own per run
     const details = { calls: 0, max: maxCalls };
     // A phone lock during a pacing delay must not start another request.
@@ -265,7 +308,7 @@ export const psn = {
       const batch = entries.slice(i, i + 5);
       let titles;
       // reading achievements again (knownSets): trophy sets mapped within the last day are reused
-      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(`psn:sets:${e.ext_id}`)) : [];
+      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(setsKey(e))) : [];
       if (knownSets && mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
       else {
         await gap();
@@ -273,20 +316,35 @@ export const psn = {
         calls++;
         try {
           const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
-          titles = new Map((r?.titles || []).map((t) => [t.npTitleId, t.trophyTitles || []]));
-          for (const e of batch) ctx.cache?.set(`psn:sets:${e.ext_id}`, titles.get(e.ext_id) || [], DAY);
+          if (!Array.isArray(r?.titles)) throw new ProviderError('PlayStation returned no trophy sets');
+          titles = new Map();
+          for (const row of r.titles) {
+            if (!row?.npTitleId) continue;
+            const id = row.npTitleId;
+            // Conflicting rows for a single title are not a complete reply.
+            titles.set(id, titles.has(id) ? null : trophySets(row.trophyTitles));
+          }
+          for (const e of batch) {
+            const sets = titles.get(e.ext_id);
+            if (sets) ctx.cache?.set(setsKey(e), sets, DAY);
+          }
         } catch (err) {
           if (err.rateLimited || err.auth || err.blocked) break;
           const none = err.status === 404 || err.status === 400;
-          for (const e of batch) updates.push({ entryId: e.id, anchors: [], done: none, ...(none ? { achievements: null } : {}) });
+          for (const e of batch) updates.push({ entryId: e.id, anchors: [], done: none, away: noAnswer(err), ...(none ? { achievements: null } : {}) });
           continue;
         }
       }
+      const answered = batch.some(e => titles.get(e.ext_id));
       for (const e of batch) {
-        const sets = titles.get(e.ext_id) || [];
+        const sets = titles.get(e.ext_id);
+        if (!sets) {
+          updates.push({ entryId: e.id, anchors: [], done: false, away: answered ? true : 'all' });
+          continue;
+        }
         const u = { entryId: e.id, anchors: [], done: true };
         const items = [];
-        for (const [k, set] of sets.slice(0, 2).entries()) {
+        for (const [k, set] of sets.entries()) {
           if (ctx.stopped?.()) break batches;
           if (calls >= maxCalls) { u.done = false; break; }
           await gap();
@@ -296,16 +354,20 @@ export const psn = {
           let r = null;
           try {
             r = await ctx.http(`${M}/trophy/v1/users/me/npCommunicationIds/${encodeURIComponent(set.npCommunicationId)}/trophyGroups/all/trophies?npServiceName=${svc}`, { headers }, { retries: 1 });
+            // (an empty answer says nothing about the trophies)
+            if (!Array.isArray(r?.trophies)) { r = null; u.done = false; u.away = true; }
             u.anchors.push(...earnedTimes(r));
           } catch (err) {
-            if (err.rateLimited) { u.done = false; break; }
-            if (!(err.status === 404 || err.status === 400 || err.status === 403)) u.done = false;
+            // Sony turning every request away for a while says nothing about this game: it stays due
+            if (err.rateLimited || err.blocked) { updates.push({ entryId: e.id, anchors: u.anchors, done: false, away: 'all' }); break batches; }
+            if (!(err.status === 404 || err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); }
           }
           if (r) {
             const x = await this.trophyList(e, set.npCommunicationId, svc, r, ctx, { headers, gap, budget: details, order: k * 10_000 });
             if (ctx.stopped?.() && x.partial) break batches;
             items.push(...x.items);
             if (x.partial) u.partial = true;
+            if (x.groups) u.groups = { ...u.groups, ...x.groups };
           }
         }
         // read: the trophies, or none at all (no set, or every set refused)
@@ -336,17 +398,47 @@ export const psn = {
       try {
         list = await ctx.http(`${M}/trophy/v1/npCommunicationIds/${encodeURIComponent(comm)}/trophyGroups/all/trophies?npServiceName=${svc}`, { headers }, { retries: 1 });
       } catch (err) {
-        if (err.status === 404 || err.status === 400 || err.status === 403) ctx.cache?.set(`psn:nolist:${comm}`, true, DAY);
+        if (!err.blocked && (err.status === 404 || err.status === 400 || err.status === 403)) ctx.cache?.set(`psn:nolist:${comm}`, true, DAY);
         else partial = true;
       }
     }
-    return { items: parsePsnTrophies(earned, list, comm, order), partial };
+    const items = parsePsnTrophies(earned, list, comm, order);
+    return { items, partial, groups: await this.groupNames(e, comm, svc, items, ctx, { headers, gap, budget }) };
+  },
+
+  /**
+   * What a set's add-on groups are called ({ "<set>:<group id>": name }), asked once per set that
+   * has add-ons with a trophy unlocked whose names are not stored with the copy yet (meta.trophy_groups). undefined:
+   * nothing to ask, or not now. The names are a nicety: a refusal is not asked again for a day and
+   * never fails the read.
+   */
+  async groupNames(e, comm, svc, items, ctx, { headers, gap, budget }) {
+    // (only add-ons with something unlocked are shown, so only those are worth a request)
+    const ids = [...new Set(items.filter((i) => i.unlocked).map((i) => i.group).filter((g) => g && g !== 'default'))];
+    if (!ids.length) return undefined;
+    let known = {};
+    try { known = JSON.parse(e.meta || '{}').trophy_groups || {}; } catch { /* none stored */ }
+    if (ids.every((g) => known[`${comm}:${g}`]) || ctx.cache?.get(`psn:nogroups:${comm}`)) return undefined;
+    if (budget.calls >= budget.max || ctx.stopped?.()) return undefined;
+    await gap();
+    if (ctx.stopped?.()) return undefined;
+    budget.calls++;
+    const groups = {};
+    try {
+      const r = await ctx.http(`${M}/trophy/v1/npCommunicationIds/${encodeURIComponent(comm)}/trophyGroups?npServiceName=${svc}`, { headers }, { retries: 1 });
+      for (const g of Array.isArray(r?.trophyGroups) ? r.trophyGroups : []) {
+        const id = text(g?.trophyGroupId, 20); const name = text(g?.trophyGroupName, 200)?.trim();
+        if (id && id !== 'default' && name) groups[`${comm}:${id}`] = name;
+      }
+    } catch { /* asked again tomorrow */ }
+    if (!ids.every((g) => groups[`${comm}:${g}`])) ctx.cache?.set(`psn:nogroups:${comm}`, true, DAY);
+    return Object.keys(groups).length ? groups : undefined;
   },
 
   /** Read titles' trophies again (played since, or never read): the requests of enrichment, sets mapped recently reused. */
   async achievements(account, entries, ctx, { maxCalls = 120 } = {}) {
     const { updates, state } = await this.enrich(account, entries, ctx, { maxCalls, knownSets: true });
-    return { updates: updates.map(({ entryId, achievements, done, partial }) => ({ entryId, achievements, done, partial })), state };
+    return { updates: updates.map(({ entryId, achievements, done, partial, away, groups }) => ({ entryId, achievements, done, partial, away, ...(groups ? { groups } : {}) })), state };
   },
 
   async presence(account, ctx) {

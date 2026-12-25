@@ -6,6 +6,11 @@ export default {
     ['F-Zero: Maximum Velocity', 'Advance and GX', 'The Game Boy Advance games, and F-Zero GX made with Sega'],
     ['F-Zero 99', 'F-Zero 99', 'The Super NES game rebuilt as a 99-player online race'],
   ],
+  guide: {
+    about: "Nintendo's futuristic racing at impossible speed, with Captain Falcon and the Blue Falcon.",
+    start: 'F-Zero GX, or F-Zero 99, a battle royale for Switch.',
+  },
+  look: ['#1b3f8a', '#e8b52c'],
   entries: [
     [1990, 'F-Zero'],
     [1998, 'F-Zero X'],

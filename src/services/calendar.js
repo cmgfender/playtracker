@@ -4,13 +4,24 @@
 // calendar app may keep its copy on someone else's server.
 import { dayKey } from './stats.js';
 import { BRAND } from '../brand.js';
+import { PLAYED_ON } from './playedon.js';
 import { span, upcomingReleases } from './upcoming.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const YEARS = 2;
 const MOST = 10_000; // the newest ones, for a library with more sessions than that in two years
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG',
+  retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', chesscom: 'Chess.com', tetrio: 'TETR.IO', onlinego: 'Online-Go', lishogi: 'Lishogi', tachi: 'Tachi', drop: 'Drop', gaseous: 'Gaseous',
+  mobile: 'a phone or tablet', arcade: 'an arcade machine' };
+// what noticed the play, not where it was
+const TOLD_BY = { __proto__: null, questarr: 'Questarr', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS' };
+/** " on Steam", " on Nintendo 64", ", from ActivityWatch"; nothing for play added by hand. */
+function place(platform) {
+  if (TOLD_BY[platform]) return `, from ${TOLD_BY[platform]}`;
+  const name = PLATFORM[platform] || (platform !== 'other' && PLAYED_ON[platform]);
+  return name ? ` on ${name}` : '';
+}
 
 const escape = (s) => String(s ?? '').replace(/[\\;,]/g, '\\$&').replace(/\r\n|\r|\n/g, '\\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''); // eslint-disable-line no-control-regex
 const utc = (t) => new Date(t).toISOString().replace(/[-:]|\.\d{3}/g, '');
@@ -57,7 +68,7 @@ export function calendarFeed(db, now = Date.now()) {
   for (const s of rows) {
     const w = when(s);
     if (!w) continue;
-    const about = [`Played ${length(s.minutes)}${PLATFORM[s.platform] ? ` on ${PLATFORM[s.platform]}` : ''}`, w.note].filter(Boolean).join('\n');
+    const about = [`Played ${length(s.minutes)}${place(s.platform)}`, w.note].filter(Boolean).join('\n');
     out.push('BEGIN:VEVENT', `UID:session-${s.id}@vestigo`, `DTSTAMP:${utc(s.created_at)}`, ...w.lines,
       `SUMMARY:${escape(w.lines[0].includes('VALUE=DATE') ? `${s.title} (${length(s.minutes)})` : s.title)}`,
       `DESCRIPTION:${escape(about)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT'); // (transparent: play never shows you as busy)

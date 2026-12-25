@@ -1,7 +1,7 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
-import { serverUser } from './serveruser.js';
+import { newPerson, serverUser } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // Gaseous (github.com/gaseous-project/gaseous-server), a self-hosted library of retro games played in
@@ -18,6 +18,7 @@ const JSON_BODY = { 'Content-Type': 'application/json' };
 
 export const gaseous = {
   id: 'gaseous',
+  identity: ['gaseous_user'],
   label: 'Gaseous',
   group: 'server',
   fields: [
@@ -125,7 +126,7 @@ export const gaseous = {
 
     const state = { ...account.state };
     const { who, fresh } = serverUser(state.gaseous_user, me.userId, null);
-    if (fresh) state.epoch = (state.epoch || 0) + 1;
+    if (fresh) newPerson(state, state.gaseous_user, who);
     Object.assign(state, { gaseous_user: who, persona: text(me.userName, 80) });
     const items = [];
     const games = [...played];

@@ -6,6 +6,7 @@ import { copyVersion } from './copy-review.js';
 // (yours, or one you are about to set) disagrees with that evidence.
 import { copyRelease, originalPlay } from './release-evidence.js';
 import { realTime, looksCoarse } from './inference.js';
+import { isAssumed } from './assumed.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -15,6 +16,9 @@ const DAY = 86_400_000;
  */
 export const igdbDay = (t) => { if (realTime(t) == null) return null; const d = new Date(t); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12).getTime(); };
 
+/** The store's own release date. Hours worked out from achievements carry IGDB's there: no store said it. */
+const storeRelease = (e, h) => (isAssumed(e) ? null : realTime(h.release_at));
+
 /**
  * When the game came out: the store's date (Steam), else IGDB's. { at, source: 'store' | 'igdb',
  * from } or null. `from` is the first moment it could be played anywhere: IGDB's day begins at
@@ -23,10 +27,10 @@ export const igdbDay = (t) => { if (realTime(t) == null) return null; const d = 
  */
 export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
-  const store = realTime(h.release_at);
+  const store = storeRelease(entry, h);
   if (store) return { at: store, source: 'store', from: store };
   const game = db.prepare(`SELECT release_date,name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(entry.game_id) || {};
-  const raw = copyRelease(entry,game,h);
+  const raw = copyRelease(entry,game,{...h,release_at:store});
   if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
   const igdb = igdbDay(raw);
   if (!igdb) return null;
@@ -46,7 +50,7 @@ export function periodStart(db, entry, h, start, end) {
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
   return before ? start : rel;
 }
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -84,7 +88,7 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
       return { entry_id: o.id, platform: o.platform, account_name: o.account_name, minutes: o.baseline_min, window: oh.inference?.window || null, manual: !!(oh.manual?.start || oh.manual?.end) };
     });
 
-  const release = originalPlay(JSON.parse(e.meta || '{}')) ? null : realTime(h.release_at);
+  const release = originalPlay(JSON.parse(e.meta || '{}')) ? null : storeRelease(e, h);
   const applicable = copyRelease(e,meta || {},{...h,release_at:null});
   const igdbRelease = applicable === meta?.release_date ? igdbDay(applicable) : applicable;
   const marks = [

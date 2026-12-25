@@ -6,6 +6,10 @@ export default {
     ['Prince of Persia: The Sands of Time', 'The Sands of Time', "Ubisoft Montreal's trilogy and The Forgotten Sands"],
     ['Prince of Persia (2008)', 'New directions', 'The cel-shaded 2008 reboot, The Lost Crown and The Rogue Prince of Persia'],
   ],
+  guide: {
+    about: "Jordan Mechner's game of 1989, and Ubisoft's later ones. The prince is not always the same one.",
+    start: 'The Sands of Time, or The Lost Crown for a newer one. The Sands of Time, Warrior Within and The Two Thrones are one trilogy.',
+  },
   look: ['#a8702a', '#2f6f8f'],
   map: {
     kind: 'lanes', title: 'A new prince each time',

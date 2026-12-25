@@ -18,8 +18,9 @@ describe('Vestigo web UI, report to other apps', { skip: skipReason || false }, 
       await page.goto(`${S.origin}/settings#reporting`);
       await waitView(page);
       const list = page.locator('#reporting');
-      for (const title of ['Keep a list of your games', 'Post when you finish a game', 'Goals, smart home and your own servers']) await list.getByText(title, { exact: true }).waitFor();
+      for (const title of ['Keep a list of your games', 'Post when you finish a game', 'Goals and your own servers']) await list.getByText(title, { exact: true }).waitFor();
       assert.equal(await list.locator('[data-rep] input:visible').count(), 0, 'no form is open');
+      assert.equal(await list.locator('[data-rep="homeassistant"]').count(), 0, 'it has a section of its own');
       const one = list.locator('[data-rep="mastodon"]');
       await one.locator('summary').first().click();
       // who sees a post is chosen, not typed
@@ -30,6 +31,24 @@ describe('Vestigo web UI, report to other apps', { skip: skipReason || false }, 
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off the side');
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
+  });
+
+  for (const [name, options] of [['a computer', {}], ['a phone', { viewport: PHONE }]]) test(`on ${name}: Home Assistant is let in with its code, and may change things only when allowed`, async () => {
+    const h = await openPage(browser, S.origin, options);
+    const { page } = h;
+    const call = (method, path, body) => page.request.fetch(`${S.origin}/api/v1${path}`, { method, ...(body ? { data: body } : {}) }).then((r) => r.json());
+    try {
+      const pairing = await call('POST', '/pair', { name: 'Home Assistant', for: 'homeassistant' });
+      await page.goto(`${S.origin}/settings?pair=${pairing.code}#homeassistant`);
+      await waitView(page);
+      assert.equal(await page.locator('#ha-code').inputValue(), pairing.code, 'the link brings the code along');
+      await page.locator('#homeassistant button.primary').first().click();
+      await page.locator('#homeassistant').getByText('Connected', { exact: true }).waitFor();
+      const now = await call('GET', '/homeassistant');
+      assert.equal(now.keys.length, 1); assert.equal(now.changes, false, 'off until it is turned on');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off the side');
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await call('DELETE', '/homeassistant'); await h.close(); }
   });
 
   test('what a service turns down is said at the box it is about', async () => {

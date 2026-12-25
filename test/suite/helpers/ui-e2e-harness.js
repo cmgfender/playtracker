@@ -149,8 +149,7 @@ export function invariantViolations(db) {
  * external resources, which are blocked on purpose), failed local requests, dialogs and
  * external requests. `settle()` waits until no local request is in flight.
  */
-export async function openPage(browser, origin, { viewport = DESKTOP, colorScheme = 'dark', storage, reducedMotion, userAgent, serviceWorkers = 'block' } = {}) {
-  const phone = viewport.width < 600;
+export async function openPage(browser, origin, { viewport = DESKTOP, colorScheme = 'dark', storage, reducedMotion, userAgent, serviceWorkers = 'block', phone = viewport.width < 600 } = {}) {
   // the app registers its service worker on 127.0.0.1 (a secure context): blocked unless a test is about it
   const ctx = await browser.newContext({
     viewport, colorScheme, locale: 'en-US', timezoneId: TZ, acceptDownloads: true, serviceWorkers,

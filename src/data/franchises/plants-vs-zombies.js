@@ -5,6 +5,11 @@ export default {
     ['Plants vs. Zombies', 'Tower defense', "PopCap's lawn defense: the original, its mobile sequel and the remaster"],
     ['Plants vs. Zombies: Garden Warfare', 'Shooters', 'Third-person team shooters, from Garden Warfare to Battle for Neighborville'],
   ],
+  guide: {
+    about: "PopCap's lawn defence: plants on one side, zombies on the other. Garden Warfare turned it into a shooter.",
+    start: 'Plants vs. Zombies, now also as the remaster Replanted.',
+  },
+  look: ['#2f6a1f', '#8a6a9a'],
   entries: [
     [2009, 'Plants vs. Zombies'],
     [2013, "Plants vs. Zombies 2: It's About Time", 'main', { aka: ['Plants vs. Zombies 2'] }],

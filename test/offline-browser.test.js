@@ -108,6 +108,34 @@ test('maintenance HTML cannot replace an offline game', async () => {
   assert.equal((await saved.json()).title, 'Lantern Lake');
 });
 
+for (const [proxy, reply] of [
+  ['nginx', () => new Response('<h1>502 Bad Gateway</h1>', { status: 502, headers: { 'Content-Type': 'text/html' } })],
+  ['Traefik', () => new Response('404 page not found\n', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })],
+  ['Cloudflare', () => new Response('<title>1033</title>', { status: 530, headers: { 'Content-Type': 'text/html; charset=UTF-8' } })],
+]) {
+  test(proxy + ' answering for a stopped server opens the saved library, as a lost connection does', async () => {
+    const run = worker();
+    await run('/auth/status', ok);
+    await run('/games/1', game);
+    assert.deepEqual(await (await run('/auth/status', reply)).json(), { authenticated: true, auth_enabled: true });
+    const saved = await run('/games/1', reply);
+    assert.equal(saved.status, 200);
+    assert.ok(saved.headers.has('X-Vestigo-Offline'));
+    assert.equal((await saved.json()).title, 'Lantern Lake');
+    assert.deepEqual(await (await run('/games/2', reply)).json(), { error: 'offline' }, 'never saved');
+    assert.equal((await run('/games/1', disconnected)).status, 200, 'the saved copy is still there');
+  });
+}
+
+test('an error from the server itself is passed on, not hidden behind a saved copy', async () => {
+  const run = worker();
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  const own = await run('/games/1', () => Response.json({ error: 'IGDB is unavailable' }, { status: 502 }));
+  assert.equal(own.status, 502);
+  assert.deepEqual(await own.json(), { error: 'IGDB is unavailable' });
+});
+
 const restorePath = '/backups/vestigo-before-import-2026-12-10-120000.db/restore';
 const restored = () => Response.json({ ok:true, safety:'saved.db', after:{games:1} });
 

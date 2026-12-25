@@ -12,11 +12,12 @@
 // you press the button.
 // =====================================================================
 import { tx, inTx } from '../db.js';
+import { timerTarget, reverseTimerMove } from './timer.js';
 import { flushRollups } from './rollup.js';
 import { reinferMany } from './inference.js';
 import { DATE_FIELDS, datesInOrder, restampStatusDates } from './statusdates.js';
 import { rememberSeparatePlays } from './platforms.js';
-import { fulfilWishes } from './status.js';
+import { forgetAnswers, fulfilWishes } from './status.js';
 const DATE_SET = new Set(DATE_FIELDS.map((c) => `"${c}" = ?`));
 
 /** The tables a fix can touch: how each is keyed and how its rows are found for a set of games. */
@@ -29,6 +30,9 @@ const TABLES = [
   { name: 'game_meta', pk: ['game_id'], by: 'games', col: 'game_id' },
   { name: 'game_tags', pk: ['game_id', 'kind', 'name'], by: 'games', col: 'game_id' },
   { name: 'suggest_feedback', pk: ['game_id'], by: 'games', col: 'game_id' },
+  // the day you rated a game, and the forecast first shown for it: kept with the rating they go with
+  { name: 'rating_dates', pk: ['game_id'], by: 'games', col: 'game_id', quiet: true },
+  { name: 'game_forecasts', pk: ['game_id'], by: 'games', col: 'game_id', quiet: true },
   { name: 'dismissed_duplicates', pk: ['key'], by: 'keys', col: 'key' },
   // only for fixes that can remove whole copies (deleting a game): what cascades with them
   { name: 'achievements', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
@@ -43,14 +47,18 @@ const IDENTITY = {
   games: ['created_at'],
   entries: ['account_id', 'ext_id', 'first_seen_at'],
   sessions: ['source', 'created_at'],
+  rating_dates: ['rated_at'],
+  game_forecasts: ['shown_at'],
   achievements: ['ach_id'],
   snapshots: ['taken_at'],
 };
+// Nothing else points at these rows by id, so one put back can take a new id when its own is taken.
+const RENUMBERED = new Set(['sessions', 'achievements', 'snapshots']);
 // A matching id establishes identity, not permission to erase edits made
 // after an addition. Ignore bookkeeping and derived history, including
 // updated_at, so reversing an edit makes the original Undo usable again.
 const USER_FIELDS = {
-  games: ['title', 'notes', 'favorite', 'rating', 'cover_url', 'status', 'hidden', 'merge_locked', ...DATE_FIELDS],
+  games: ['title', 'notes', 'favorite', 'rating', 'cover_url', 'status', 'hidden', 'merge_locked', 'have', 'have_via', 'paid', ...DATE_FIELDS],
   entries: ['game_id', 'title', 'platform', 'excluded', 'playtime_min', 'baseline_min', 'meta', 'hist'],
   sessions: ['entry_id', 'kind', 'minutes', 'started_at', 'ended_at', 'window_start', 'window_end', 'note'],
 };
@@ -100,7 +108,9 @@ function resolveScope(db, scope) {
 function capture(db, scope) {
   const gameIds = [...scope.games];
   const entryIds = gameIds.length ? db.prepare(`SELECT id FROM entries WHERE game_id IN (${inList(gameIds.length)})`).all(...gameIds).map((r) => r.id) : [];
-  const ids = { games: gameIds, entries: entryIds, keys: [...scope.keys], accounts: [...(scope.accounts || [])] };
+  // (a status date set lately is remembered with its game, see rememberStamp: it goes and comes back with that date)
+  const stamps = gameIds.length ? db.prepare("SELECT key FROM dismissed_duplicates WHERE key >= 'stamp:' AND key < 'stamp;'").all().map((r) => r.key).filter((k) => scope.games.has(Number(k.split(':')[1]))) : [];
+  const ids = { games: gameIds, entries: entryIds, keys: [...new Set([...scope.keys, ...stamps])], accounts: [...(scope.accounts || [])] };
   const out = {};
   for (const t of TABLES) {
     if (t.deep && !scope.deep) continue;
@@ -114,7 +124,8 @@ function capture(db, scope) {
     }
     out[t.name] = rows;
   }
-  return { rows: out, entries: entryIds };
+  // Only a change involving multiple games can redirect the timer.
+  return { rows: out, entries: entryIds, timer: gameIds.length > 1 ? timerTarget(db) : null };
 }
 
 // Dated history is worked out from what you set (hist.manual, the history total) and what the
@@ -242,6 +253,9 @@ function prune(db) {
 
 function save(db, { kind, label, scope, before, after, ids, m0, m1, reverts = null }) {
   const data = diff(db, before, after, ids, scope, kind === 'undo');
+  if (before.timer && before.timer.timer_id === after.timer?.timer_id && before.timer.id !== after.timer.id) {
+    data.timer_move = { before: before.timer, after: after.timer };
+  }
   const effect = effectOf(m0, m1);
   const games = [...new Set([...scope.games, ...Object.keys(m1.games).map(Number)])];
   // SQLite would otherwise reuse id 1 when a restore empties Recent fixes.
@@ -311,6 +325,44 @@ const isReversal = row => row.kind === 'undo' && row.label.startsWith('Undid: ')
 const rowArgs = (cols, row) => cols.map((c) => row[c] ?? null);
 
 /**
+ * A game or copy the fix removed may find its id taken: SQLite hands the highest one out again once its row is
+ * gone, so the next game added has it. The removed one comes back under a new id then, and so does everything
+ * of it in `data` (changed in place). Returns the games the fix is about, by their ids now.
+ * A copy a sync made again (the same account and store id) is that copy: nothing is put beside it.
+ */
+function giveNewIds(db, data, gameIds) {
+  const taken = (name, another) => {
+    const { before = [], after = [] } = data[name] || {};
+    const still = new Set(after.map((r) => r.id));
+    const at = db.prepare(`SELECT * FROM ${name} WHERE id = ?`);
+    const ids = new Map();
+    let top = Math.max(db.prepare(`SELECT COALESCE(MAX(id), 0) n FROM ${name}`).get().n, ...before.map((r) => r.id));
+    for (const row of before) {
+      const now = !still.has(row.id) && at.get(row.id);
+      if (now && another(row, now)) ids.set(row.id, ++top);
+    }
+    return ids;
+  };
+  const games = taken('games', (row, now) => now.created_at !== row.created_at);
+  const entries = taken('entries', (row, now) => now.account_id !== row.account_id || now.ext_id !== row.ext_id);
+  for (const t of TABLES) {
+    for (const row of data[t.name]?.before || []) {
+      if (t.name === 'games') row.id = games.get(row.id) ?? row.id;
+      if (t.name === 'entries') row.id = entries.get(row.id) ?? row.id;
+      if (row.game_id != null) row.game_id = games.get(row.game_id) ?? row.game_id;
+      if (row.entry_id != null) row.entry_id = entries.get(row.entry_id) ?? row.entry_id;
+      if (t.name === 'dismissed_duplicates') row.key = row.key.replace(/^stamp:(\d+):/, (all, id) => `stamp:${games.get(Number(id)) ?? id}:`);
+    }
+  }
+  if (data.timer_move) {
+    const target = data.timer_move.before;
+    target.id = games.get(target.id) ?? target.id;
+  }
+  for (const id of games.values()) forgetAnswers(db, id);
+  return gameIds.map((id) => games.get(id) ?? id);
+}
+
+/**
  * Take a fix back: the columns it changed go back to what they were unless something has changed
  * them since, rows it removed come back, rows it made go. Kept as a fix of its own (kind 'undo'),
  * so an undo can be undone too. Returns { ok, change, kept } (kept: values left as they are now,
@@ -322,7 +374,7 @@ export function undoChange(db, id, { settings = null } = {}) {
   if (c.kind === 'transfer_repair') throw Object.assign(new Error('Use the saved recovery copy to reverse this repair.'), { status:409 });
   if (c.undone_at) throw Object.assign(new Error('That fix was already undone'), { status: 409 });
   const data = JSON.parse(c.data);
-  const gameIds = JSON.parse(c.game_ids);
+  const gameIds = giveNewIds(db, data, JSON.parse(c.game_ids));
   // A sync may have adopted an imported session since the edit. Include
   // its current game in both snapshots so Redo can find the edit too.
   const moved = db.prepare("SELECT entry_id FROM sessions WHERE id=? AND source='import' AND created_at=? AND entry_id!=?");
@@ -337,6 +389,8 @@ export function undoChange(db, id, { settings = null } = {}) {
   const deep = !!(data.achievements || data.snapshots);
   const accounts = [...(data.accounts?.before || []), ...(data.accounts?.after || [])].map((r) => r.id);
   let kept = 0;
+  // (a rating's day left as it is goes with the rating, which is counted: never told twice)
+  const leave = (t) => { if (!t.quiet) kept++; };
   // Reversals keep the journal kind 'undo'. A redo restores the
   // original label. The next reversal is an Undo again.
   const label = isReversal(c) ? c.label.slice('Undid: '.length) : `Undid: ${c.label}`;
@@ -401,7 +455,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       const cols = columns(db, t.name);
       for (const [k, row] of b) {
         if (a.has(k)) continue;
-        if (isBlocked(t, row)) { kept++; if (t.name === 'entries') blocked.entries.add(row.id); continue; }
+        if (isBlocked(t, row)) { leave(t); if (t.name === 'entries') blocked.entries.add(row.id); continue; }
         let now = cur(t, row);
         if (t.name === 'sessions') {
           const parent = entries?.b.get(JSON.stringify([row.entry_id]));
@@ -415,6 +469,8 @@ export function undoChange(db, id, { settings = null } = {}) {
             now = null;
           }
         }
+        // Another row has its number now: it comes back under a new one, and that row stays.
+        if (now && RENUMBERED.has(t.name) && !sameThing(t, row, now)) { row.id = null; now = null; }
         if (now) {
           if (t.name === 'entries' && (now.game_id !== row.game_id || now.first_seen_at !== row.first_seen_at || now.account_id !== row.account_id || now.ext_id !== row.ext_id)) { blocked.entries.add(row.id); redate.delete(row.id); kept++; }
           if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
@@ -434,8 +490,8 @@ export function undoChange(db, id, { settings = null } = {}) {
         let made = a.get(k);
         if (!made) continue;
         const now = cur(t, was);
-        if (!now) { kept++; continue; }
-        if (isBlocked(t, was) || !sameThing(t, made, now)) { kept++; continue; }
+        if (!now) { leave(t); continue; }
+        if (isBlocked(t, was) || !sameThing(t, made, now)) { leave(t); continue; }
         if (t.name === 'sessions' && now.source === 'import' && now.entry_id !== made.entry_id && made.entry_id === was.entry_id) {
           adopted.add(now.entry_id);
           redate.add(now.entry_id);
@@ -463,6 +519,18 @@ export function undoChange(db, id, { settings = null } = {}) {
               // Never revert only one side of that operation.
               if (key === 'library_adjustment' && (N[key] ?? 0) !== (M[key] ?? 0)) {
                 throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
+              }
+              // (what was said of single rows of the dated history goes back row by row: the others stay)
+              if (key === 'left_out' || key === 'row_edits') {
+                const at = (list, x) => JSON.stringify((list || []).find((y) => y[0] === x[0] && y[1] === x[1]) ?? null);
+                const differs = (x) => at(W[key], x) !== at(M[key], x);
+                const list = (N[key] || []).filter((x) => !differs(x) || at(M[key], x) !== JSON.stringify(x));
+                const later = list.filter(differs);
+                kept += later.length;
+                list.push(...(W[key] || []).filter((x) => differs(x) && !later.some((y) => y[0] === x[0] && y[1] === x[1])));
+                if (list.length) N[key] = list; else delete N[key];
+                changed = true;
+                continue;
               }
               if (JSON.stringify(histInputs(JSON.stringify({ [key]: N[key] }))[key] ?? null) !== m) { kept++; continue; }
               if (W[key] === undefined) delete N[key]; else N[key] = W[key];
@@ -521,7 +589,7 @@ export function undoChange(db, id, { settings = null } = {}) {
         if (b.has(k)) continue;
         const now = cur(t, row);
         if (!now) continue;
-        if (!sameThing(t, row, now)) { kept++; continue; }
+        if (!sameThing(t, row, now)) { leave(t); continue; }
         if (t.name === 'entries' && hasLaterData.get(row.id, row.id, row.id)) {
           touchedEntries.add(row.id);
           kept++;
@@ -551,12 +619,12 @@ export function undoChange(db, id, { settings = null } = {}) {
     // old timestamp alone would lose that date, or the date of a delayed report.
     const restoreDate = db.prepare(`UPDATE entries SET last_played_at = (
       SELECT MAX(played) FROM (
-        SELECT ended_at AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
+        SELECT COALESCE(ended_at, window_end) AS played FROM sessions WHERE entry_id = entries.id AND source = 'manual'
         UNION ALL SELECT json_extract(NULLIF(entries.meta, ''), '$.reported_last_played_at')
         UNION ALL SELECT entries.last_played_at WHERE entries.last_played_at IS NOT ?
       )
     ) WHERE id = ? AND platform = 'manual' AND account_id IS NULL`);
-    for (const row of removedManual) restoreDate.run(row.ended_at, row.entry_id);
+    for (const row of removedManual) restoreDate.run(row.ended_at ?? row.window_end, row.entry_id);
     const settle = new Set([...redate, ...touchedEntries]);
     for (const gid of touchedGames) if (gid != null) for (const r of db.prepare('SELECT id FROM entries WHERE game_id = ?').all(gid)) settle.add(r.id);
     for (const id of settle) {
@@ -593,6 +661,7 @@ export function undoChange(db, id, { settings = null } = {}) {
       const { before, after } = JSON.parse(c.effect).total;
       if (counted() - initial !== before - after) conflict();
     }
+    if (data.timer_move) reverseTimerMove(db, data.timer_move);
     db.prepare('UPDATE changes SET undone_at = ? WHERE id = ?').run(Date.now(), id);
     return null;
   });

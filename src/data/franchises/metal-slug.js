@@ -5,6 +5,11 @@ export default {
     ['Metal Slug', 'SNK', 'The Neo Geo originals by the former Nazca team at SNK, up to 3'],
     ['Metal Slug 4', 'After SNK', "4 onward by new teams after SNK's bankruptcy, the compilations, and Tactics"],
   ],
+  guide: {
+    about: 'Run-and-gun arcade games with slapstick humour and a small tank to ride, which gives them their name. Nazca made the first, and then became part of SNK.',
+    start: 'Metal Slug, the first.',
+  },
+  look: ['#5a5a24', '#d98a2c'],
   entries: [
     [1996, 'Metal Slug', 'main', { aka: ['Metal Slug: Super Vehicle-001'] }],
     [1998, 'Metal Slug 2'],

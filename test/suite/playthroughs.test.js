@@ -551,6 +551,17 @@ describe('holes', () => {
       assert.match(r.body.error, /tracked|Log a session/i);
     } finally { h.close(); }
   });
+  test('H3 the refusal names the day tracking began where you are, not the next day in UTC', async () => {
+    const h = await fresh();
+    try {
+      const steam = account(h, 'steam', 'My Steam');
+      h.db.prepare('UPDATE accounts SET created_at = ? WHERE id = ?').run(local(2026, 11, 3, 21), steam);
+      await report(h, steam, [{ id: '1', title: 'Hades', playtime_minutes: 10 * H }]);
+      const r = await playthrough(h, gameOf(h, 'Hades'), { platform: 'pc', first_played_at: iso(NOW - 5 * DAY), last_played_at: iso(NOW - DAY), minutes: 2 * H, separate: true });
+      assert.equal(r.status, 400);
+      assert.match(r.body.error, /has tracked My Steam since November 3, 2026, so/);
+    } finally { h.close(); }
+  });
 
   test('H4 two Steam accounts: one question per account that could hold the play, never a pick', async () => {
     const h = await fresh();

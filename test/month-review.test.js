@@ -91,6 +91,23 @@ test('estimated hours stay out of the days, the streak and, when you leave estim
   assert.deepEqual([only.total_minutes, only.prev_month], [121, '2025-03']);
 });
 
+test('a play known only to lie between two syncs is one day of a streak, in the month, the year and Insights alike', async (t) => {
+  const s = await start(t);
+  const a = await s.game('Alpha');
+  await s.play(a, '2025-05-01', 60); await s.play(a, '2025-05-02', 60);
+  const { db } = s.app.app;
+  const { id: entry } = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(a);
+  // two hours, some time between May 9 and May 14: the chart shows a share on each of the six days
+  const from = new Date('2025-05-09T10:00:00').getTime(); const to = new Date('2025-05-14T22:00:00').getTime();
+  db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, created_at) VALUES (?, 'sync', 'play', 120, ?, ?, ?)").run(entry, from, to, to);
+  flushRollups(db);
+  const m = await s.ok('/stats/month/2025-05');
+  assert.ok(m.days.filter((d) => d.minutes >= 1).length > 3, 'its minutes are spread over the days in the chart');
+  assert.equal(m.longest_streak, 2);
+  assert.equal((await s.ok('/stats/year/2025')).longest_streak, 2);
+  assert.equal((await s.ok('/stats/records?range=year:2025')).longest_streak.days, 2);
+});
+
 test('latest is the last month that is over and has play; the running month compares with the same days of the last one', async (t) => {
   const s = await start(t);
   const now = new Date();

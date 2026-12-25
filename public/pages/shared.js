@@ -1,12 +1,14 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
-  esc, gameIdentity, fmtMin, fmtHours, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized,
+  esc, gameIdentity, fmtMin, bigTime, fmtHours, fmtDate, fmtTime, dateText, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized, cssUrl, stillWanted, openAddGame,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
 import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
+import { LOCALE } from '../device.js';
+import { shows } from '../show.js';
 
 // The display name is editable and need not be unique. Use the stable local
 // account number for lookalikes, including names that mimic a numbered label.
@@ -61,26 +63,35 @@ export function showHours(life, { title, copies } = {}) {
     } });
 }
 
-export const arrow = () => icon('arrowR', 'ic-inline'); // trailing "go there" arrow on links
+export const arrow = () => icon(window.vestigoApp ? 'chevR' : 'arrowR', 'ic-inline'); // trailing "go there" arrow on links (iOS's own is a chevron)
 
 export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** How you have a game (GET /games have): the words for each way, and what "from what" asks. */
+export const HAVE = {
+  bought: { label: 'Bought', desc: 'A download you own.' },
+  subscription: { label: 'Subscription', desc: 'It came with Game Pass, PS Plus or another service.', via: 'Which one', hint: 'Game Pass' },
+  borrowed: { label: 'Borrowed', desc: 'From a friend, or from a family library.', via: 'From whom', hint: 'A name' },
+  disc: { label: 'Disc or cartridge', desc: 'A physical copy you own.' },
+};
+/** "Subscription · Game Pass", "Borrowed · Sam", "Bought"; '' when the game does not say. */
+export const haveText = (g) => (HAVE[g?.have] ? `${HAVE[g.have].label}${g.have_via ? ` · ${g.have_via}` : ''}` : '');
 // time-of-day axis: 12a / 6a / 12p / 6p, or 00 / 06 / 12 / 18 where the clock is 24-hour
-const H24 = /h2[34]/.test(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle || '');
+const H24 = /h2[34]/.test(new Intl.DateTimeFormat(LOCALE, { hour: 'numeric' }).resolvedOptions().hourCycle || '');
 export function hourLabel(h) { return H24 ? String(h).padStart(2, '0') : `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`; }
 
 export function seriesLabel(key, group) {
-  if (group === 'month') return new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
+  if (group === 'month') return dateText(`${key}-01T12:00`, { month: 'short' });
   if (group === 'year') return key;
   const d = new Date(`${key}T12:00`);
-  if (group === 'week') return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  return d.toLocaleDateString(undefined, { day: 'numeric' });
+  if (group === 'week') return dateText(d, { month: 'short', day: 'numeric' });
+  return dateText(d, { day: 'numeric' });
 }
 
 /** A bucket in words, for chart summaries: "Oct 2", "the week of Oct 2", "October 2026". */
 export function seriesName(key, group) {
-  if (group === 'month') return new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  if (group === 'month') return dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
   if (group === 'year') return key;
-  const d = new Date(`${key}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const d = dateText(`${key}T12:00`, { month: 'short', day: 'numeric' });
   return group === 'week' ? `the week of ${d}` : d;
 }
 
@@ -88,8 +99,8 @@ function seriesTip(key, group, minutes) {
   let label;
   if (group === 'month') label = seriesName(key, group);
   else if (group === 'year') label = key;
-  else if (group === 'week') label = `Week of ${new Date(`${key}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-  else label = new Date(`${key}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  else if (group === 'week') label = `Week of ${dateText(`${key}T12:00`, { month: 'short', day: 'numeric' })}`;
+  else label = dateText(`${key}T12:00`, { weekday: 'short', month: 'short', day: 'numeric' });
   return `${label}: ${fmtMin(minutes)}`;
 }
 
@@ -152,7 +163,7 @@ const CONF = {
 export const clockWords = (t) => String(t ?? '').replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (_, h, m) => fmtTime(new Date(2024, 0, 1, Number(h), Number(m)).getTime()));
 
 export function kpi(label, value, sub = '', extra = '', cls = '') {
-  return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
+  return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${typeof value === 'string' && !value.includes('<') ? bigTime(value) : value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
 }
 
 export const hoursVal = (m) => `${fmtHours(m)}<small>h</small>`;
@@ -181,7 +192,7 @@ const MACHINE_NOTE = /^(Earlier (session|sitting)\b|Length estimated)/;
 
 const estimatedClock = s => s.source === 'sync' && s.kind === 'play' && s.confidence === 'pinned';
 function sessionWhen(s) {
-  if (s.day_confirmed) return fmtDate(s.window_start);
+  if (s.day_confirmed) return fmtDate(s.window_start) + (s.source === 'sync' ? '' : ', no time given');
   if (s.precise) return `${estimatedClock(s) ? '≈ ' : ''}${fmtTime(s.started_at)} – ${fmtTime(s.ended_at)}`;
   if (s.window_start && s.window_end) {
     const span = s.window_end - s.window_start;
@@ -193,7 +204,7 @@ function sessionWhen(s) {
 
 /** sessionWhen() for one phone line: "6:26–11:49 PM", "~" in front of times spread over a sync window. */
 function sessionWhenShort(s) {
-  if (s.day_confirmed) return 'Day confirmed';
+  if (s.day_confirmed) return s.source === 'sync' ? 'Day confirmed' : 'No time given';
   const ampm = /\s?([AP]M)$/i;
   const span = (a, b) => {
     const x = fmtTime(a); const y = fmtTime(b);
@@ -221,6 +232,7 @@ export const deviceName = (d) => (d ? DEVICES[String(d).toLowerCase().replace(/[
 const SHORT = { 'Xbox Series X|S': 'X|S', 'Xbox Series X': 'Series X', 'Xbox Series S': 'Series S', 'Xbox One': 'One', 'Xbox One S': 'One S', 'Xbox One X': 'One X', 'Xbox 360': '360', 'iPhone or iPad': 'iOS', 'Cloud gaming': 'Cloud', 'Steam Deck': 'Deck', 'Browser': 'Web' };
 /** A device badge: its whole name, and a short one that phone rows show instead (CSS picks). */
 function deviceBadge(d) {
+  if (!shows('devices')) return '';
   const name = deviceName(d), short = SHORT[name];
   return short ? `<span class="badge" title="${esc(name)}"><span class="lg">${esc(name)}</span><span class="sm" aria-hidden="true">${esc(short)}</span></span>` : `<span class="badge">${esc(name)}</span>`;
 }
@@ -235,14 +247,14 @@ function sourceBadge(s) {
     return `<span class="badge basis-b" title="${esc(BASIS.find(([x]) => x === k)[2])}${k === 'estimated' && CONF[s.confidence] ? ` (${esc(CONF[s.confidence][2])})` : ''}"><i class="dot basis-${k}" aria-hidden="true"></i>${esc(label)}</span>`;
   }
   if (s.source === 'manual') return '<span class="badge accent">manual</span>';
-  if (s.day_confirmed) return s.device ? deviceBadge(s.device) : '';
+  if (s.day_confirmed && (s.device || s.source === 'sync')) return s.device ? deviceBadge(s.device) : '';
   if (s.note?.startsWith('Length estimated')) return '<span class="badge" title="The platform reports no playtime for this game and live presence missed this session: it ends at the reported last-played time, with your typical session length. Edit it if you know better.">≈ length</span>';
   // (exact start and end times: "live" read as still being played)
   if (s.confidence === 'exact') return `<span class="badge good" title="${CONF.exact[2]}" aria-label="exact">●<span class="lg"> exact</span></span>${s.device ? deviceBadge(s.device) : ''}`;
-  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`}`;
+  if (s.device) return `${deviceBadge(s.device)}${s.precise ? '' : `<span class="badge approx" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`}`;
   if (s.source === 'import') return `<span class="badge basis-b" title="${BASIS[0][2]}"><i class="dot basis-imported" aria-hidden="true"></i>imported</span>`;
   if (s.source === 'api') return '<span class="badge">api</span>';
-  return s.precise ? '' : `<span class="badge" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`;
+  return s.precise ? '' : `<span class="badge approx" title="${approx(`The exact time isn’t known: ${BRAND.name} only saw the hours change between two checks`)}">≈</span>`;
 }
 
 /**
@@ -273,7 +285,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${sourceBadge(s) ? ' has-b' : ''}">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" data-info="notes" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
@@ -281,13 +293,22 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
   </div>`;
 }
 
+/** An account's name beside its platform's dot: "PlayStation (anna_plays)" is "anna_plays", so a narrow row keeps the part that tells. */
+export const whoShort = (x) => {
+  const name = String(x.account_label || ''); const label = `${plat(x.platform).label} (`;
+  return name.startsWith(label) && /[^\d)]/.test(name.slice(label.length)) && name.endsWith(')') ? name.slice(label.length, -1) : name;
+};
+/** Where a session was played: its account by name when the platform has several (Dad's PlayStation, mine). */
+const playedWhere = (s, showGame, platLabel) => (showGame ? `${platDot(s.platform)}${s.account_label ? `<span class="who ellipsis" title="${esc(s.account_label)}">${esc(whoShort(s))}</span>` : ''}`
+  : platLabel || s.account_label ? `<b class="who ellipsis" style="color:var(--text)">${esc(s.account_label || plat(s.platform).label)}</b>` : '');
+
 /** Sessions one sync split from several launches over the same window: equal parts, no times of their own. */
-export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && !a.precise && !b.precise && !a.started_at && !b.started_at
+export const sameLaunches = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.account_id === b.account_id && !a.precise && !b.precise && !a.started_at && !b.started_at
   && a.kind === 'play' && b.kind === 'play' && a.window_start && a.window_start === b.window_start && a.window_end === b.window_end && a.source !== 'manual' && b.source !== 'manual';
 const startOf = (s) => s.started_at || s.window_start;
 const endOf = (s) => s.ended_at || s.window_end;
 /** Back to back (newest first: b ends within 2 minutes of a's start), same game and platform, tracked play: one sitting. */
-export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.kind === 'play' && b.kind === 'play'
+export const oneSitting = (a, b) => a.game_id === b.game_id && a.platform === b.platform && a.account_id === b.account_id && a.kind === 'play' && b.kind === 'play'
   && !a.day_confirmed && !b.day_confirmed && !!startOf(a) && !!endOf(b) && Math.abs(startOf(a) - endOf(b)) <= 120e3 && a.source !== 'manual' && b.source !== 'manual';
 /**
  * Session rows, with the parts of one split sync (3 launches seen in one window: 3 equal rows that read
@@ -315,12 +336,12 @@ function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${showGame ? platDot(s.platform) : platLabel ? `<b style="color:var(--text)">${esc(plat(s.platform).label)}</b>` : ''}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
     </div>
     <div class="amt">${fmtMin(total)}</div>
     <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} ${sitting ? 'parts' : 'launches'}`)}">${icon('chevD')}</button>
   </div>
-  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem(sitting ? x : { ...x, note: `Launch ${k + 1} of ${parts.length}` }, { showGame: false, platLabel: false })).join('')}</div>`;
+  <div class="launch-parts" id="${id}" hidden>${parts.map((x, k) => sessionItem({ ...x, account_label: null, ...(sitting ? {} : { note: `Launch ${k + 1} of ${parts.length}` }) }, { showGame: false, platLabel: false })).join('')}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-launches]');
@@ -401,7 +422,7 @@ export const RARE = 10;
 export const fmtRarity = (r) => `${r < 0.05 ? '<0.1' : r < 10 ? (Math.round(r * 10) / 10).toFixed(1) : Math.round(r)}%`;
 /** "4.2%" with a "rare" marker under RARE, or nothing when the platform gives no rarity. */
 export function rarityText(x) {
-  if (x.rarity == null) return '';
+  if (x.rarity == null || !shows('rarity')) return '';
   const rare = x.rarity < RARE;
   return `<span class="rar${rare ? ' rare' : ''}" title="${esc(`${fmtRarity(x.rarity)} of players have it`)}">${rare ? '<span class="rare-tag">rare</span>' : ''}${fmtRarity(x.rarity)}</span>`;
 }
@@ -413,11 +434,11 @@ export function achIcon(x, { size = 36, locked = false } = {}) {
 /** "3 achievements · 1 rare (4.2%)" with up to three tiny icons, under a session row that has unlocks. */
 function sessionAchLine(s) {
   const a = s.achievements;
-  if (!a?.count) return '';
-  const rare = a.items.filter((x) => x.rarity != null && x.rarity < RARE);
+  if (!a?.count || !shows('achievements')) return '';
+  const rare = !shows('rarity') ? [] : a.items.filter((x) => x.rarity != null && x.rarity < RARE);
   const rarest = Math.min(...rare.map((x) => x.rarity));
   const names = a.items.map((x) => x.name).filter(Boolean);
-  return `<div class="ach-line" title="${esc(names.join(', ') + (a.count > names.length ? '…' : ''))}">${a.items.slice(0, 3).map((x) => achIcon(x, { size: 16 })).join('')}<span>${plural(a.count, 'achievement')}${rare.length ? ` · ${rare.length} rare (${fmtRarity(rarest)})` : ''}</span></div>`;
+  return `<div class="ach-line" title="${esc(names.join(', ') + (a.count > names.length ? '…' : ''))}">${a.items.slice(0, 3).map((x) => achIcon(x, { size: 16 })).join('')}<span><span class="whole">${plural(a.count, 'achievement')}</span>${rare.length ? ` · <span class="whole">${rare.length} rare (${fmtRarity(rarest)})</span>` : ''}</span></div>`;
 }
 
 // ---------- session edit / log ----------
@@ -541,7 +562,9 @@ function alreadyWords(preview, title) {
   const xs = preview?.already || [];
   if (!xs.length) return '';
   const minutes = xs.reduce((sum, x) => sum + x.minutes, 0);
-  const when = xs.length === 1 ? ` (${fmtDate(xs[0].started_at)}, ${fmtTime(xs[0].started_at)} – ${fmtTime(xs[0].ended_at)})` : '';
+  const day = fmtDate(xs[0].started_at);
+  if (xs.length === 1 && xs[0].day_confirmed) return `You already added ${fmtMin(minutes)} of ${title} on ${day}. Adding this counts both.`;
+  const when = xs.length === 1 ? ` (${day}, ${fmtTime(xs[0].started_at)} – ${fmtTime(xs[0].ended_at)})` : '';
   return `You already added ${fmtMin(minutes)} of ${title} for this time${when}. Adding this counts both.`;
 }
 /** The same before a form saves without a preview of its own. No answer is no warning: the save itself reports trouble. */
@@ -553,10 +576,10 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
   modal({
     title: 'Add play: exact times',
     body: `<form class="stack" id="log-form">
-      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game)}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
+      <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game, '', 'width:34px')}<b>${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
       <div class="field"><label>Duration</label>
-        <div class="row"><input class="input" type="number" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
-        <input class="input" type="number" min="0" max="59" name="m" value="${minutes % 60}" style="width:90px" aria-label="Duration, minutes"> <span class="muted" aria-hidden="true">m</span></div>
+        <div class="row"><input class="input" type="number" inputmode="numeric" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
+        <input class="input" type="number" inputmode="numeric" min="0" max="59" name="m" value="${minutes % 60}" style="width:90px" aria-label="Duration, minutes"> <span class="muted" aria-hidden="true">m</span></div>
         <div class="chips" style="margin-top:0">${[15, 30, 60, 90, 120, 180].map((m) => `<button type="button" class="chip" data-quick="${m}">${fmtMin(m)}</button>`).join('')}</div>
       </div>
       <div class="field"><label>Ended at</label><input class="input" type="datetime-local" name="ended" value="${localInput(now)}"></div>
@@ -769,11 +792,12 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   let namesP = null;
   const gameNames = () => (namesP ||= api('/games/names').then((r) => r.items).catch(() => { namesP = null; return null; }));
   let names = []; let found = null; let loading = false; let lookup = 0;
+  let namesIn = false; // read at least once: until then no title in the sentence is known to be missing
   let namesDown = false; // the library's names could not be read (the server is out of reach)
   // words the sentence names that no title matches whole ("stardew", "witcher 3"): the games the
   // search palette finds for them (the same search, /games?q=), offered before "add as a new game"
   const near = new Map(); let nearHit = null;
-  let alias = null; // { id, title, phrase }: "stardew" is Stardew Valley, once you said so
+  let alias = null; // { id, title, sure, phrase } or { choices, phrase }: "stardew" is Stardew Valley, once you said so
   let say = null;
   let newTitle = ''; // a title the sentence names that is not in the library yet ("Hades", on a new library)
   // a game that is not in the library is added together with its play, never before: Cancel leaves nothing
@@ -791,19 +815,19 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
   };
   const assumedWords = (mins) => (!hint.assumed || !mins ? '' : `The ${fmtMin(hint.assumed)} assumed from its achievements go: the game counts your ${fmtMin(mins)} instead.`);
   // a game you have not played yet (a wishlist or backlog game) is one tap away wherever the + opens
-  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => import('./when.js').then((m) => m.addGameModal({ title: typed || '' })).catch(fail) };
+  const addOnly = { label: 'Add a game without play (wishlist, backlog)', run: (typed) => openAddGame({ title: typed || '' }) };
   const timed = { label: 'Playing it now? Start a timer', run: () => import('./timer.js').then((m) => (game ? m.startTimer(game) : m.startTimerSheet())).catch(fail) };
   const links = [{ label: 'Fill in a form instead', form: true }, ...alt, ...(game ? [] : [addOnly]), timed];
   return fixSheet({
     title: game ? `Add play: ${esc(game.title)}` : 'Add play',
     choices: [{
       id: 'add', label: '', cta: () => { const t = newGame(); return !t ? 'Add play' : t.length <= 18 ? `Add ${t} and play` : 'Add game and play'; },
-      input: `<p class="small muted add-draft" hidden>What you typed is still here. <button type="button" class="link" data-fresh-start>Start over</button></p>${addSayField(id)}
+      input: `<p class="small muted add-draft" hidden>What you typed is still here. <button type="button" class="link" data-fresh-start>Start over</button></p>${addSayField(id, game)}
         ${game ? '' : `<div class="field add-game"><label for="add-gp">Game</label><input class="input" id="add-gp" placeholder="Name it above, or search your library" autocomplete="off"><p class="tiny muted add-found" tabindex="-1" aria-live="polite" hidden></p></div>`}
         <p class="add-alt small">${links.map((l, i) => `<button type="button" class="link" data-alt="${i}">${esc(l.label)}</button>`).join('<span class="dim" aria-hidden="true"> · </span>')}</p>`,
       ready: () => !!(picked || newGame()) && !!say?.ready(),
       get waiting() {
-        if (!say?.active()) return 'Say what you played: the game, how long and when.';
+        if (!say?.active()) return game ? 'Say how long you played, and when.' : 'Say what you played: the game, how long and when.';
         if (!picked && !newGame()) {
           if (!byHand && (found?.choices || found?.longer)) return 'Choose the game you played above, or search for it.';
           if (namesDown && !byHand) return state.runtime === 'ios'
@@ -837,7 +861,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           if (!byHand && (found?.choices || found?.longer)) { nearHit = null; newTitle = ''; return; }
           if (!byHand && found?.fresh) { nearHit = null; newTitle = ''; freshNote(found.title); return; }
           // (with the library out of reach, a game you have would be offered as new: nothing is offered)
-          newTitle = picked || byHand || loading || namesDown ? '' : sentenceTitle(say?.unused() || []);
+          newTitle = picked || byHand || loading || namesDown || !namesIn ? '' : sentenceTitle(say?.unused() || []);
           const hits = newTitle ? near.get(newTitle.toLowerCase()) : null;
           if (newTitle && !hits) lookNear(newTitle);
           nearHit = hits?.[0] || null;
@@ -855,7 +879,9 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         };
         // that game, named by these words: marked in the sentence as a title found there is
         const useNear = () => {
-          alias = { id: nearHit.id, title: nearHit.title, phrase: newTitle };
+          // (two editions of one name: which of them is asked, as for a title the sentence names whole)
+          const twins = near.get(newTitle.toLowerCase()).filter((g) => plainName(g.title) === plainName(nearHit.title)).map((g) => ({ id: g.id, title: g.title }));
+          alias = { ...(twins.length > 1 ? { choices: twins } : { id: nearHit.id, title: nearHit.title, sure: true }), phrase: newTitle };
           delete note.dataset.offer;
           say.redo(); follow();
         };
@@ -897,7 +923,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             const { phrase } = found.longer;
             asked.set(phrase.toLowerCase(), which.dataset.longer === 'new' ? 'new' : 'same');
             const other = which.dataset.longer !== 'new' && (near.get(phrase.toLowerCase()) || []).find((g) => String(g.id) === which.dataset.longer);
-            if (other && other.id !== found.id) alias = { id: other.id, title: other.title, phrase };
+            if (other && other.id !== found.id) alias = { id: other.id, title: other.title, sure: true, phrase };
             delete note.dataset.offer;
             say.redo(); follow();
             return;
@@ -911,6 +937,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         el.addEventListener('input', (e) => { if (e.target === box) fresh = ''; }, true);
         say = mountSay(el, id, game, hint, () => { offer(); show(); }, {
           ctx: { nowDefault: true },
+          ready: () => { if (gp && el.isConnected && box.value.trim()) follow(); },
           nothing: 'how long or when in that. Try “2 hours last night” or “30 minutes today”, or use the form.',
           // the game the sentence names: highlighted, and its words not read as when or where
           pre: (text) => {
@@ -918,7 +945,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
             const newAt = at(fresh) || [...asked].filter(([, v]) => v === 'new').map(([k]) => at(k)).find(Boolean);
             const same = alias && at(alias.phrase);
             found = newAt ? { fresh: true, title: asTitle(text.slice(newAt.start, newAt.end)), ...newAt }
-              : same ? { id: alias.id, title: alias.title, sure: true, ...same } : findGame(text, names);
+              : same ? { ...alias, ...same } : findGame(text, names);
             const use = found && (!byHand || (picked && (found.id === picked.id || found.choices?.some(c => c.id === picked.id))));
             if (!use) return null;
             return { text: text.slice(0, found.start) + ' '.repeat(found.end - found.start) + text.slice(found.end), marks: [{ start: found.start, end: found.end, kind: 'game' }] };
@@ -1008,7 +1035,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
         };
         let retry = null;
         const readNames = () => gameNames().then((xs) => {
-          namesDown = !xs; names = xs || [];
+          namesDown = !xs; names = xs || []; namesIn ||= !!xs;
           if (el.isConnected && box.value.trim()) { say.redo(); follow(); }
           show();
           // out of reach: asked again every few seconds while the sheet is open, not only as you type
@@ -1016,6 +1043,7 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           clearTimeout(retry);
           if (namesDown && el.isConnected) retry = setTimeout(() => { if (el.isConnected && namesDown) readNames(); }, 3000);
         });
+        box.dataset.kept = ''; // (closing the sheet doesn't lose it, so it doesn't ask)
         box.addEventListener('input', () => {
           addDrafts.set(draftKey, box.value);
           if (namesDown) readNames(); else follow(); // (out of reach: asked again as you type)
@@ -1126,14 +1154,16 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
 
 /** Log a deleted manual session again: same game, start, end, minutes, note, and history or not. */
 export async function restoreSession(s) {
-  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, started_at: s.started_at, ended_at: s.ended_at, note: s.note || '' } });
+  const n = await api('/sessions', { method: 'POST', body: { game_id: s.game_id, expected_game: s.title ? { title: s.title } : undefined, minutes: s.minutes, ...(s.day_confirmed ? { date: dayKey(s.window_start) } : { started_at: s.started_at, ended_at: s.ended_at }), note: s.note || '' } });
   if (s.kind === 'baseline') await api(`/sessions/${n.id}`, { method: 'PATCH', body: { kind: 'baseline' } });
   return n;
 }
 
 async function editSessionModal(id, onDone = rerender) {
+  const wanted = stillWanted();
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
+  if (!wanted()) return;
   const explain = error => ({
     'ended_at must be after started_at': 'Choose an end time after the start time.',
     'minutes do not fit between started_at and ended_at': 'Choose a longer time range or reduce the minutes played.',
@@ -1143,6 +1173,7 @@ async function editSessionModal(id, onDone = rerender) {
   const path = `/sessions/${s.id}` + (s.version ? '?if_version=' + encodeURIComponent(s.version) : '');
   // the history of a synced game is like a synced session: it can only leave the charts
   const local = s.source !== 'sync' && !(s.source === 'inferred' && s.account_id);
+  const dayAlone = local && s.day_confirmed;
   const linkedImport = s.source === 'import' && s.account_id != null;
   // pre-tracking history keeps its minutes and is never counted as tracked play
   const inferred = s.source === 'inferred';
@@ -1151,7 +1182,7 @@ async function editSessionModal(id, onDone = rerender) {
     title: esc(s.title),
     cls: 'fx-sheet',
     body: `<div class="row wrap">${platTag(s.platform)} ${sourceBadge(s)} ${!local && !inferred && s.window_start && !s.precise ? '' /* the sentence below gives its exact window: no rounded one beside it */ : `<span class="muted small">${esc(sessionWhen(s))}</span>`}</div>
-      ${s.achievements?.count ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
+      ${s.achievements?.count && shows('achievements') ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`
         : s.day_confirmed ? `You put <b>${exactPlaytime(s.minutes)}</b> on ${fmtDate(s.window_start)}. You can leave the time blank. To choose days again, undo this change in <a class="link" href="/librarian/fixes" data-link data-close>Recent fixes</a>.`
@@ -1161,9 +1192,10 @@ async function editSessionModal(id, onDone = rerender) {
       ${s.steam_days ? `<div class="steam-estimate"><b>Estimated play by day</b>${steamDistribution(s.steam_days)}
         <button type="button" class="btn" id="s-days">Choose days without times</button>
         <p class="small muted" id="s-dirty" hidden>Save or cancel your edits before choosing days.</p></div>` : ''}
-      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>' : ''}
+      ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>'
+        : dayAlone ? '<p class="small muted">You gave the day and no time. If you know when you started, add it and we’ll fill in the end.</p>' : ''}
       ${linkedImport ? '<p class="small muted">Your account already counts this play. Editing the session changes when those minutes appear, while your lifetime total stays the same.</p>' : ''}
-      ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
+      ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" inputmode="numeric" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
         <div class="field"><label for="session-started">Started</label><input id="session-started" class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
         <div class="field"><label for="session-ended">Ended</label><input id="session-ended" class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
@@ -1176,7 +1208,7 @@ async function editSessionModal(id, onDone = rerender) {
     foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
-      if (s.source === 'sync') {
+      if (s.source === 'sync' || dayAlone) {
         let endEdited = false;
         v('ended').addEventListener('input', () => { endEdited = true; });
         v('started').addEventListener('input', () => {
@@ -1184,7 +1216,7 @@ async function editSessionModal(id, onDone = rerender) {
           const start = new Date(v('started').value).getTime();
           if (!Number.isFinite(start)) return;
           v('ended').value = v('started').value === v('started').defaultValue
-            ? v('ended').defaultValue : localInput(start + s.minutes * 60000);
+            ? v('ended').defaultValue : localInput(start + (Number(v('minutes')?.value) || s.minutes) * 60000);
         });
       }
       const body = () => {
@@ -1343,6 +1375,9 @@ export function prose(parts) {
   }).join('');
 }
 
+/** A game's own cover, large and out of focus, as the light behind a card about it (none without art: the card is tinted by --ph-h). */
+export const artGlow = (g) => (g.cover_url ? `<span class="art-glow" aria-hidden="true" style="background-image:url('${esc(cssUrl(sized(g.cover_url)))}')"></span>` : '');
+
 /**
  * A Share button for one part of a page (the trophy case plaque, Year in review): inside the iOS app
  * it opens the share sheet with a picture of `selector` (window.vestigoApp.share). In a browser,
@@ -1379,4 +1414,10 @@ export function bindShare(view) {
       }
     } catch (e) { fail(e); } finally { b.disabled = false; }
   }));
+}
+
+/** An amount in the currency of Settings > Appearance ("$59.99"; whole amounts without ".00"). */
+export function money(n, currency = 'USD') {
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(n); } catch { return `${n.toFixed(whole ? 0 : 2)} ${currency}`; }
 }

@@ -1,8 +1,9 @@
-import { $, esc, state, fmtMin, fmtDate, plat, cover, icon, api, navigate, plural, setTitle, MARK } from '../app.js';
+import { $, esc, state, fmtMin, bigTime, fmtDate, plat, cover, coverHue, icon, api, navigate, plural, setTitle, MARK } from '../app.js';
 import { topList, mountCharts } from '../charts.js';
 import { dateWords } from './statusdates.js';
-import { emptyState, fmtRarity, shareButton, bindShare, addPlaySheet } from './shared.js';
+import { emptyState, fmtRarity, shareButton, bindShare, artGlow, addPlaySheet } from './shared.js';
 import { BRAND } from '../brand.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Month in review: Year in review for one month (/wrapped/2026-05; /wrapped/month opens the latest)
@@ -11,7 +12,8 @@ const at = (key) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 
 /** "May 2026" */
 export const monthName = (key) => at(key).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const monthOnly = (key) => at(key).toLocaleDateString(undefined, { month: 'long' });
-const dayWords = (day) => fmtDate(new Date(`${day}T12:00`).getTime(), { month: 'long', day: 'numeric' });
+// (a day of the month on the page: it does not say the year again)
+const dayWords = (t) => new Date(typeof t === 'string' ? `${t}T12:00` : t).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 const time = (m) => fmtMin(m, { precise: true });
 
 export async function month(view, asked, stale) {
@@ -20,7 +22,9 @@ export async function month(view, asked, stale) {
   const now = new Date();
   // a month still to come has nothing to say: the latest one instead
   const want = asked === 'month' || asked > `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` ? 'latest' : asked;
-  const w = await api(`/stats/month/${want}?estimates=${est}`);
+  const get = (m) => api(`/stats/month/${m}?estimates=${est}`);
+  // (a new month here that the server's clock has not reached yet: the latest one too)
+  const w = await get(want).catch((e) => { if (e.status !== 400 || want === 'latest') throw e; return get('latest'); });
   if (stale()) return;
   const key = w.month;
   if (key !== asked) history.replaceState(history.state, '', `/wrapped/${key}${location.search}`);
@@ -54,22 +58,22 @@ export async function month(view, asked, stale) {
   const share = (m) => Math.round((m / Math.max(1, w.total_minutes)) * 100);
   view.innerHTML = `<div class="wr">${head}
     <div class="wrapped fade-in">
-      <div class="wcard g1"><div class="muted">You played</div><div class="big">${time(w.total_minutes)}</div><div class="muted">${w.sessions ? `${plural(w.sessions, 'tracked session')} on ${plural(w.days_played, 'day')}` : 'before tracking began'}</div></div>
-      ${top ? `<a class="wcard g2" href="/game/${top.game_id}" data-link style="display:flex;gap:16px;align-items:center">${cover(top, '', 'width:90px;')}<div style="min-width:0"><div class="muted">Game of the month</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · ${plural(top.sessions, 'session')}` : ''}</div></div></a>` : ''}
-      ${w.longest_streak ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayWords(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
+      <div class="wcard g1"><div class="muted">You played</div><div class="big">${bigTime(time(w.total_minutes))}</div><div class="muted">${w.sessions ? `${plural(w.sessions, 'tracked session')} on ${plural(w.days_played, 'day')}` : 'before tracking began'}</div></div>
+      ${top ? `<a class="wcard g2" href="/game/${top.game_id}" data-link style="--ph-h:${coverHue(top.title)}">${artGlow(top)}${cover(top)}<div style="min-width:0"><div class="muted">Game of the month</div><div class="wr-gotm">${esc(top.title)}</div><div class="muted">${fmtMin(top.minutes)}${top.sessions ? ` · <span class="whole">${plural(top.sessions, 'session')}</span>` : ''}</div></div></a>` : ''}
+      ${!shows('streaks') ? (w.busiest_day ? `<div class="wcard g3"><div class="muted">Biggest day</div><div class="big">${bigTime(fmtMin(w.busiest_day.minutes))}</div><div class="muted">${dayWords(w.busiest_day.day)}</div></div>` : '') : w.longest_streak ? `<div class="wcard g3"><div class="muted">Longest streak</div><div class="big">${plural(w.longest_streak, 'day')}</div><div class="muted">${w.busiest_day ? `Biggest day: ${dayWords(w.busiest_day.day)} (${fmtMin(w.busiest_day.minutes)})` : ''}</div></div>` : ''}
       ${w.tracked_minutes ? `<div class="wcard wr-cal-card"><div class="muted">Day by day</div>${calendar(w)}</div>` : ''}
-      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${[`${w.new_games} for the first time`, w.finished ? `${w.finished} finished` : ''].filter(Boolean).join(' · ')}</div></div>
-      ${L ? `<a class="wcard" href="/game/${L.game_id}" data-link><div class="muted">Longest session</div><div class="big">${fmtMin(L.minutes)}</div><div class="muted">${esc(L.title)} · ${fmtDate(L.ended_at, { month: 'long', day: 'numeric' })}</div></a>` : ''}
+      <div class="wcard"><div class="muted">Games played</div><div class="big">${w.games_played}</div><div class="muted">${[`${w.new_games || 'none'} for the first time`, w.finished ? `${w.finished} finished` : ''].filter(Boolean).join(' · ')}</div></div>
+      ${L ? `<a class="wcard" href="/game/${L.game_id}" data-link><div class="muted">Longest session</div><div class="big">${bigTime(fmtMin(L.minutes))}</div><div class="muted">${esc(L.title)} · ${dayWords(L.ended_at)}</div></a>` : ''}
       ${w.platforms.length ? `<div class="wcard"><div class="muted">Played on</div><div class="big wr-mid">${esc(plat(w.platforms[0].platform).label)}</div><div class="muted">${share(w.platforms[0].minutes)}% of the month</div>
         <div class="split-bar" style="margin-top:14px" aria-hidden="true">${w.platforms.map((p) => `<i style="width:${(p.minutes / Math.max(1, w.total_minutes)) * 100}%;background:${plat(p.platform).color}"></i>`).join('')}</div>
         <div class="legend">${w.platforms.slice(0, 4).map((p) => `<span><i class="dot" style="background:${plat(p.platform).color}"></i>${esc(plat(p.platform).label)} ${time(p.minutes)}</span>`).join('')}</div></div>` : ''}
-      ${a.unlocked ? `<div class="wcard wr-ach"><div class="muted">Achievements</div><div class="big">${a.unlocked.toLocaleString()}</div><div class="muted">unlocked in ${plural(a.games, 'game')}${a.points ? ` · ${a.points.toLocaleString()}G` : ''}</div>
-        ${a.rarest ? `<div class="wr-rare"><div style="min-width:0"><div class="ellipsis"><b>${esc(a.rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(a.rarest.title)} · the rarest, ${fmtRarity(a.rarest.rarity)} of players</div></div></div>` : ''}</div>` : ''}
+      ${a.unlocked && shows('achievements') ? `<div class="wcard wr-ach"><div class="muted">Achievements</div><div class="big">${a.unlocked.toLocaleString()}</div><div class="muted">unlocked in ${plural(a.games, 'game')}${a.points ? ` · ${a.points.toLocaleString()}G` : ''}</div>
+        ${a.rarest && shows('rarity') ? `<div class="wr-rare"><div style="min-width:0"><div class="ellipsis"><b>${esc(a.rarest.name || 'Hidden achievement')}</b></div><div class="small muted">${esc(a.rarest.title)} · the rarest, ${fmtRarity(a.rarest.rarity)} of players</div></div></div>` : ''}</div>` : ''}
     </div>
     ${finishedCard(w, name)}
     <div class="grid grid-2" style="margin-top:16px">
-      <div class="card"><div class="card-h"><h2>Top games</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>
-      <div class="card"><div class="card-h"><h2>New this month</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || '<p class="muted">No game was new to you this month.</p>'}</div></div>
+      ${w.top_games.length ? `<div class="card"><div class="card-h"><h2>Top games</h2></div>${topList(w.top_games, { coverFn: (g) => cover(g), limit: 10 })}</div>` : ''}
+      <div class="card"><div class="card-h"><h2>New this month</h2></div><div class="list">${w.new_game_list.map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g)}<div class="grow ttl ellipsis">${esc(g.title)}</div><span class="small muted">${fmtDate(g.first)}</span></a>`).join('') || `<p class="muted">${w.new_games ? '—' : 'No game was new to you this month.'}</p>`}</div></div>
     </div></div>`;
   mountCharts(view);
   bind();
@@ -83,7 +87,7 @@ export async function month(view, asked, stale) {
 /** " That is 3h more than April." A running month is compared with the same part of the last one. */
 function compared(w) {
   const p = w.previous;
-  if (!p) return '';
+  if (!p || !shows('comparisons')) return '';
   const d = w.total_minutes - p.total_minutes;
   const than = `${esc(monthOnly(p.month))}${w.current ? ' by this day' : ''}`;
   return d ? ` That is ${time(Math.abs(d))} ${d > 0 ? 'more' : 'less'} than ${than}.` : ` The same as ${than}.`;
@@ -121,7 +125,7 @@ function shareCardOf(w, name, top) {
     rows: [
       ['Games played', String(w.games_played)],
       w.finished ? ['Finished', String(w.finished)] : null,
-      w.longest_streak > 1 ? ['Longest streak', `${w.longest_streak} days`] : null,
+      w.longest_streak > 1 && shows('streaks') ? ['Longest streak', `${w.longest_streak} days`] : null,
       w.platforms.length ? ['Mostly on', plat(w.platforms[0].platform).label] : null,
     ].filter(Boolean).slice(0, 3),
     foot: `${name} in review`,

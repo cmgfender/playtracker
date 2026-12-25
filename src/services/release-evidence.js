@@ -4,7 +4,7 @@ import { PLAYED_ON, playedOn } from './playedon.js';
 import { copyConsoles, gameConsoles } from './legends/consoles.js';
 import { canonicalPlatform } from './platforms.js';
 import { normalizeTitle } from './titles.js';
-import { BY_KEY, yearless, VERSION_KINDS } from './franchises/catalog.js';
+import { catalog, yearless, VERSION_KINDS } from './franchises/catalog.js';
 import { hardwareYears, splitSystem } from './franchises/parts.js';
 import { launchDay, shelfGame } from './release-catalog.js';
 export { launchDay };
@@ -15,6 +15,12 @@ export const localDay = day => {
   const [y,m,d] = day.split('-').map(Number);
   return new Date(y,m-1,d).getTime();
 };
+/**
+ * When a copy's release_at says it came out. Hours worked out from achievements carry IGDB's date, a
+ * calendar day at midnight UTC: read as a local time it is the evening before in the Americas, and a
+ * game out on New Year's Day is a year early. It is that day at noon here; a store's date stays as it is.
+ */
+export const releasedAt = stamp => stamp % 86400000 === 0 ? localDay(calendarDay(stamp)) + 43200000 : stamp;
 export const originalPlay = m => m?.release === 'original' || typeof m?.release?.title === 'string';
 const networks = {psn:'PlayStation Network',nintendo:'Nintendo Switch family'};
 export function copyLabel(platform) {
@@ -147,13 +153,13 @@ export function copyRelease(e, game, h = JSON.parse(e.hist || '{}')) {
       (e.first_played_at || h.first_played_at) && new Date(e.first_played_at || h.first_played_at).getFullYear() < y) return null;
   const explicitly = /\(((?:19|20)\d\d)\)$/.exec(splitSystem(title).name);
   if (explicitly && Number(explicitly[1]) + 1 < y) return null;
-  const catalog = BY_KEY.get(identity(title)) || [];
+  const known = catalog().byKey.get(identity(title)) || [];
   // The same title is sometimes used for the original and a reboot. An
   // older copy last played before the reboot cannot be dated by the reboot.
   const last = e.last_played_at || h.last_played_at;
-  if (last > 0 && last < date && catalog.some(({e:g}) => g.year && g.year + 1 < y && g.year <= new Date(last).getUTCFullYear())
-      && catalog.some(({e:g}) => g.year === y)) return null;
-  if (catalog.some(({e:g}) => VERSION_KINDS.has(g.kind) && g.year && g.year + 1 < y)) return null;
-  if (catalog.some(({e:g}) => g.year && g.year + 1 < y) && !catalog.some(({e:g}) => Math.abs(g.year - y) <= 1)) return null;
+  if (last > 0 && last < date && known.some(({e:g}) => g.year && g.year + 1 < y && g.year <= new Date(last).getUTCFullYear())
+      && known.some(({e:g}) => g.year === y)) return null;
+  if (known.some(({e:g}) => VERSION_KINDS.has(g.kind) && g.year && g.year + 1 < y)) return null;
+  if (known.some(({e:g}) => g.year && g.year + 1 < y) && !known.some(({e:g}) => Math.abs(g.year - y) <= 1)) return null;
   return date;
 }

@@ -21,9 +21,9 @@
 // when you played the 2019 remake; Halo 3 is in your library through The Master Chief Collection.
 
 import { normalizeTitle } from './titles.js';
-import { dayKey, keptLibraryMemo } from './stats.js';
+import { dayKey, unnamedGames, keptLibraryMemo } from './stats.js';
 import { seriesOf } from './series.js';
-import { BY_ALIAS, BY_ID, yearless, slug } from './franchises/catalog.js';
+import { catalog, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
@@ -33,7 +33,7 @@ import { partsOf } from './franchises/parts.js';
 // The parts, each on its own: franchises/catalog.js (the curated data, prepared), franchises/match.js
 // (what a game is: RULES for store titles), franchises/library.js (your games), franchises/timeline.js
 // (a franchise's timeline, eras, next and your order). The data: src/data/franchises/, one file each.
-export { KINDS, slug, CURATED_IDS } from './franchises/catalog.js';
+export { KINDS, slug } from './franchises/catalog.js';
 export { matchTitle } from './franchises/match.js';
 
 const record = (out, f) => {
@@ -79,7 +79,7 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
     for (const [id, names] of series) {
       if (placed.has(id) || !byGame.has(id)) continue;
       for (const name of names) {
-        const curated = BY_ALIAS.get(normalizeTitle(name));
+        const curated = catalog().byAlias.get(normalizeTitle(name));
         if (curated) { record(out, curated).extras.push(byGame.get(id)); placed.add(id); break; }
         const key = `s-${slug(name)}`;
         if (!inferred.has(key)) inferred.set(key, { id: key, name, curated: false, def: null, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -92,8 +92,8 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
   });
 }
 
-const summary = (r) => {
-  const covers = [...r.items].filter((it) => it.game?.cover_url).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
+const summary = (r, unnamed = null) => {
+  const covers = [...r.items].filter((it) => it.game?.cover_url && !unnamed?.has(it.game.id)).sort((a, b) => b.game.minutes - a.game.minutes).slice(0, 4).map((it) => it.game.cover_url);
   const era = r.your_era != null ? r.eras[r.your_era] : null;
   return { id: r.id, name: r.name, curated: r.curated, look: r.def?.look || null, ...r.totals, mainline: r.mainline, next: r.next, covers, era_count: r.eras.length, your_era: era ? { index: era.index, name: era.name, from: era.from, to: era.to } : null,
     // where each main game stands, in release order, a letter each; what its page suggests first
@@ -108,13 +108,29 @@ const dated = (r) => {
   return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
 };
 
-/** Every franchise with a game of yours, most played first. `q` filters by name. */
-export function franchiseList(db, { q = '', limit = 500, now = Date.now() } = {}) {
+/**
+ * Every franchise with a game of yours, most played first. `q` filters by name. named: no cover of a hidden
+ * game, and no series all of whose games are hidden.
+ */
+export function franchiseList(db, { q = '', limit = 500, now = Date.now(), named = false } = {}) {
+  const unnamed = unnamedGames(db, named);
+  const seen = (r) => !unnamed.size || r.items.some((it) => [it.game, ...(it.others || [])].some((g) => g && !unnamed.has(g.id)));
   const want = normalizeTitle(q);
-  const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && (!want || normalizeTitle(r.name).includes(want)));
+  const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && seen(r) && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));
   const there = launchTally(db, now, () => [...franchiseIndex(db, { now }).values()].map((r) => [r.id, dated(r)]));
-  return { total: all.length, curated: all.filter((r) => r.curated).length, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r), launch_days: there.by[r.id] || 0 })) };
+  return { total: all.length, curated: all.filter((r) => r.curated).length, known: catalog().byId.size, launch_days: there.games, items: all.slice(0, limit).map((r) => ({ ...summary(r, unnamed), launch_days: there.by[r.id] || 0 })) };
+}
+
+/** The curated franchises you have no game of, by name: what a search for a series can still open. */
+export function franchisesToFind(db, { now = Date.now() } = {}) {
+  const idx = franchiseIndex(db, { now });
+  const items = [...catalog().byId.values()].filter((f) => !(idx.get(f.id)?.totals.games > 0)).map((f) => {
+    const mains = f.entries.filter((e) => e.kind === 'main');
+    return { id: f.id, name: f.name, aliases: f.aliases.filter((a) => a !== f.name), look: f.look || null, main: mains.length, from: f.entries[0].year, to: f.entries.at(-1).year };
+  });
+  items.sort((a, b) => a.name.localeCompare(b.name));
+  return { total: items.length, items };
 }
 
 const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
@@ -122,11 +138,14 @@ const empty = (f) => ({ id: f.id, name: f.name, curated: true, def: f, matched: 
 /** One franchise by its id or its name (a series' name, an alias of a curated one), or null. */
 export function franchiseDetail(db, key, { now = Date.now() } = {}) {
   const idx = franchiseIndex(db, { now });
-  const k = String(key || '');
-  const r = idx.get(k) || idx.get(BY_ALIAS.get(normalizeTitle(k))?.id) || idx.get(`s-${slug(k)}`) || [...idx.values()].find((x) => normalizeTitle(x.name) === normalizeTitle(k));
+  const asked = String(key || '');
+  // a series known only from its titles ("s-hades") keeps its address once it is one of the curated ones
+  const was = !idx.has(asked) && asked.startsWith('s-') ? catalog().byAlias.get(normalizeTitle(asked.slice(2).replace(/-/g, ' '))) : null;
+  const k = was ? was.id : asked;
+  const r = idx.get(k) || idx.get(catalog().byAlias.get(normalizeTitle(k))?.id) || idx.get(`s-${slug(k)}`) || [...idx.values()].find((x) => normalizeTitle(x.name) === normalizeTitle(k));
   if (!r) {
     // a curated franchise you own nothing of yet: its timeline, all of it missing
-    const f = BY_ID.get(k) || BY_ALIAS.get(normalizeTitle(k));
+    const f = catalog().byId.get(k) || catalog().byAlias.get(normalizeTitle(k));
     if (!f) return null;
     const blank = empty(f);
     build(blank, now);

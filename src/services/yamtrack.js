@@ -71,9 +71,12 @@ const RANK = { completed: 5, playing: 4, paused: 3, dropped: 2, backlog: 1 };
 const date = (v) => {
   const s = String(v ?? '').trim();
   if (!s) return null;
-  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T12:00:00` : s.replace(' ', 'T'));
+  // (a day entered without a time comes out as midnight UTC, the evening before anywhere west of Greenwich)
+  const day = /^(\d{4}-\d{2}-\d{2})(?:[ T]00:00:00(?:\.0+)?(?:Z|\+00:?00))?$/.exec(s);
+  const t = Date.parse(day ? `${day[1]}T12:00:00` : s.replace(' ', 'T'));
   return Number.isFinite(t) && t > Date.UTC(1971, 0, 1) ? t : null;
 };
+const VESTIGO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const isoOf = (t) => (t ? new Date(t).toISOString() : '');
 
 /**
@@ -81,7 +84,11 @@ const isoOf = (t) => (t ? new Date(t).toISOString() : '');
  * add up), with the IGDB id where Yamtrack has one. Other media are counted, not imported.
  */
 export function yamtrackGames(text) {
-  const rows = parseCsv(text, { commaOnly: true });
+  // Floppy, which grew out of Yamtrack, says what kind each row is, and has a "status" of the game itself
+  // (released, in early access) in front of yours
+  const floppy = /^\uFEFF?"?row_type"?,/i.test(text);
+  const rows = parseCsv(floppy ? text.replace(/,("?)status\1(?=,)/i, ',$1release_status$1') : text, { commaOnly: true })
+    .filter((r) => !floppy || String(r.row_type).toLowerCase() === 'media'); // (not its lists, nor what you own)
   const games = new Map();
   const warnings = {};
   let otherMedia = 0;
@@ -94,7 +101,8 @@ export function yamtrackGames(text) {
     const id = String(r.media_id || '').trim();
     const key = id ? `${source}:${id}` : `title:${title.toLowerCase()}`;
     const g = games.get(key) || { title, source, id, image: '', minutes: 0, status: null, score: null, notes: [], first: null, last: null, ends: {} };
-    const duration = readProgress(r.progress);
+    // (hours Vestigo sent to Floppy, or Floppy read from Vestigo, are here already and would add to your own)
+    const duration = floppy && /^vestigo$/i.test(String(r.entry_source || '').trim()) ? 0 : readProgress(r.progress);
     if (duration === null) noteInvalidPlaytime(warnings, title);
     else g.minutes += duration;
     const st = FROM_YAMTRACK[String(r.status || '').trim().toLowerCase()];
@@ -115,11 +123,15 @@ export function yamtrackGames(text) {
     if (!g.image && /^https?:\/\//i.test(r.image || '') && !/\/none\.svg$|img_none/i.test(r.image)) g.image = r.image;
     games.set(key, g);
   }
-  const list = [...games.values()].map((g) => ({
+  // (those IGDB knows first: of two games with one title, the match goes to the first)
+  const list = [...games.values()].sort((a, b) => (b.source === 'igdb') - (a.source === 'igdb')).map((g) => ({
     title: g.title,
+    // (an id Vestigo made, see manualId: a game it kept apart from any other of its title)
+    ...(g.source === 'manual' && VESTIGO_ID.test(g.id) && { whole_key: g.id }),
     // no platform: Yamtrack doesn't say where a game was played, so a game one of your accounts
     // tracks keeps that account's total (the file adds dates and details), as any import
     platform: 'import',
+    whole_game: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : true, // (which of two games with one title)
     playtime_minutes: g.minutes,
     last_played: g.minutes > 0 && g.last ? isoOf(g.last) : '',
     first_played: g.minutes > 0 && g.first ? isoOf(g.first) : '',
@@ -134,7 +146,27 @@ export function yamtrackGames(text) {
     cover_url: g.image,
     igdb_id: g.source === 'igdb' && /^\d+$/.test(g.id) ? Number(g.id) : null,
   }));
-  return { games: list, otherMedia, rows: rows.length, warnings };
+  return { games: list, otherMedia, rows: rows.length, warnings, app: floppy ? 'Floppy' : 'Yamtrack' };
+}
+
+/**
+ * Different games with one title (Doom of 1993 and of 2016: two IGDB entries). One of them goes by the
+ * title, as any row does; the others are returned, to be games of their own.
+ */
+function sameTitles(db, games) {
+  const by = new Map();
+  for (const g of games) if (g.igdb_id) { const k = normalizeTitle(g.title); by.set(k, [...(by.get(k) || []), g]); }
+  // the one an earlier file, or an account, already has under that title
+  const here = db.prepare(`SELECT m.igdb_id FROM games g JOIN game_meta m ON m.game_id = g.id JOIN entries e ON e.game_id = g.id
+    WHERE g.norm_title = ? AND m.igdb_id IS NOT NULL ORDER BY e.ext_id = 'import:' || g.norm_title DESC, e.account_id IS NULL, g.id`);
+  const apart = new Set();
+  for (const [norm, list] of by) {
+    if (list.length < 2) continue;
+    const known = here.all(norm).map((r) => r.igdb_id).find((id) => list.some((g) => g.igdb_id === id));
+    const main = list.find((g) => g.igdb_id === known) || list.reduce((a, b) => (b.playtime_minutes > a.playtime_minutes ? b : a));
+    for (const g of list) if (g !== main) apart.add(g);
+  }
+  return apart;
 }
 
 /**
@@ -144,9 +176,14 @@ export function yamtrackGames(text) {
  */
 export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   if (!isYamtrackCsv(text)) throw new HttpError(400, 'That is not a Yamtrack CSV: export it in Yamtrack under Settings › Import / Export › Export CSV');
-  const { games, otherMedia, rows, warnings } = yamtrackGames(text);
-  const res = importRows(db, games.map(({ igdb_id: _, ...g }) => g), { settings, now });
+  const { games, otherMedia, rows, warnings, app } = yamtrackGames(text);
+  const apart = sameTitles(db, games);
+  const res = importRows(db, [...games].sort((a, b) => apart.has(a) - apart.has(b)).map((g) => {
+    const { igdb_id: id, ...row } = g;
+    return { ...row, ...(apart.has(g) && { account: `igdb ${id}`, separate_play: true, vestigo_group: id }) };
+  }), { settings, now });
   Object.assign(res, warnings);
+  res.yamtrack_app = app;
   res.yamtrack_rows = rows;
   res.yamtrack_games = games.length;
   res.other_media = otherMedia;
@@ -156,12 +193,16 @@ export function importYamtrack(db, text, { settings, now = Date.now() } = {}) {
   const setMeta = db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, ?, 'import', 0, 0, 0)
     ON CONFLICT(game_id) DO UPDATE SET igdb_id = excluded.igdb_id, matched_by = 'import', fetched_at = 0, tries = 0, name = NULL, slug = NULL, url = NULL, summary = NULL,
       release_date = NULL, rating = NULL, rating_count = NULL, ttb_main = NULL, ttb_extra = NULL, ttb_complete = NULL, cover_image = NULL`);
+  const held = db.prepare('SELECT 1 FROM game_meta m JOIN games g ON g.id = m.game_id WHERE m.igdb_id = ? AND g.norm_title = ?');
   const dropTags = db.prepare('DELETE FROM game_tags WHERE game_id = ?');
+  const apartOf = db.prepare("SELECT game_id id FROM entries WHERE ext_id = ?");
   for (const g of games) {
     if (!g.igdb_id) continue;
-    const id = gameOf.get(normalizeTitle(g.title))?.id;
+    const norm = normalizeTitle(g.title);
+    const id = (apart.has(g) ? apartOf.get(`import:igdb ${g.igdb_id}:${norm}`) : gameOf.get(norm))?.id;
     if (!id) continue;
     const m = metaOf.get(id);
+    if (m?.igdb_id !== g.igdb_id && held.get(g.igdb_id, normalizeTitle(g.title))) continue; // (another game of this title is that one)
     // only where IGDB has nothing yet, or matched by the title alone; a match you picked stays
     if (m && (m.locked || m.igdb_id === g.igdb_id || (m.igdb_id != null && m.matched_by !== 'title'))) continue;
     setMeta.run(id, g.igdb_id);

@@ -4,7 +4,8 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
-import { yamtrackMinutes, yamtrackDuration, yamtrackGames, isYamtrackCsv, manualId, YAMTRACK_COLS, baseUrl } from '../src/services/yamtrack.js';
+import { openDb } from '../src/db.js';
+import { yamtrackMinutes, yamtrackDuration, yamtrackGames, isYamtrackCsv, manualId, YAMTRACK_COLS, baseUrl, importYamtrack, yamtrackRows, yamtrackCsv } from '../src/services/yamtrack.js';
 import { parseCsv } from '../src/services/importer.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -50,6 +51,21 @@ describe('reading Yamtrack', () => {
     assert.equal(hb.status, 'paused');
   });
 
+  test('a day entered without a time is that day in every time zone; a real time is read as one', () => {
+    const own = process.env.TZ;
+    const row = (start, end) => `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes"\n"1","igdb","game","Hades","","","","","3h","Completed","${start}","${end}",""`;
+    const days = (start, end) => { const [g] = yamtrackGames(row(start, end)).games; return [g.started_on, g.completed_on]; };
+    try {
+      for (const tz of ['America/Los_Angeles', 'America/New_York', 'UTC', 'Asia/Kathmandu', 'Pacific/Kiritimati']) {
+        process.env.TZ = tz;
+        assert.deepEqual(days('2024-03-01 00:00:00+00:00', '2024-04-01T00:00:00Z'), ['2024-03-01', '2024-04-01'], tz);
+        assert.deepEqual(days('2024-03-01', '2024-04-01'), ['2024-03-01', '2024-04-01'], tz);
+      }
+      process.env.TZ = 'America/New_York';
+      assert.deepEqual(days('2024-03-01 05:00:00+00:00', '2024-04-02 01:30:00+00:00'), ['2024-03-01', '2024-04-01']);
+    } finally { if (own === undefined) delete process.env.TZ; else process.env.TZ = own; }
+  });
+
   test('manual ids are UUIDs, stable per game and library', () => {
     assert.match(manualId(7, 'a'), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(manualId(7, 'a'), manualId(7, 'a'));
@@ -57,6 +73,72 @@ describe('reading Yamtrack', () => {
     assert.notEqual(manualId(7, 'a'), manualId(7, 'b'));
     assert.equal(baseUrl('yamtrack.local:8000/'), 'http://yamtrack.local:8000');
     assert.equal(baseUrl('https://x.example/yamtrack/'), 'https://x.example/yamtrack');
+  });
+
+  test('its rows are whole games: your own export read back adds no hours and leaves the wishlist alone', () => {
+    const db = openDb(':memory:');
+    const read = (csv) => importYamtrack(db, csv, { settings: {} });
+    const game = (title, status) => Number(db.prepare('INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, ?, 1, 1)').run(title, title.toLowerCase(), status).lastInsertRowid);
+    const copy = (id, platform, extId, title, minutes, account = null) => db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at, baseline_min)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?)`).run(account, id, platform, extId, title, minutes, minutes);
+    const steam = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state, enabled) VALUES ('steam', 'Me', 1, '{}', '{}', 0)").run().lastInsertRowid);
+    const both = game('Tunic', 'playing');
+    copy(both, 'steam', '553420', 'Tunic', 88, steam);
+    copy(both, 'import', 'import:tunic', 'Tunic', 300);
+    const consoles = game('Hollow Knight', 'playing');
+    copy(consoles, 'steam', '367520', 'Hollow Knight', 60, steam);
+    copy(consoles, 'switch', 'import:hollow knight', 'Hollow Knight', 500);
+    const wish = game('Silksong', 'wishlist');
+    copy(wish, 'wishlist', 'w1', 'Silksong', 0);
+    const shape = (id) => ({ ...db.prepare('SELECT g.status, SUM(e.playtime_min) minutes, COUNT(*) copies FROM games g JOIN entries e ON e.game_id = g.id WHERE g.id = ?').get(id) });
+    for (let i = 0; i < 3; i++) {
+      read(yamtrackCsv(yamtrackRows(db)));
+      assert.deepEqual(shape(both), { status: 'playing', minutes: 388, copies: 2 });
+      assert.deepEqual(shape(consoles), { status: 'playing', minutes: 560, copies: 2 });
+      assert.deepEqual(shape(wish), { status: 'wishlist', minutes: 0, copies: 1 });
+    }
+    // two games with one title: the hours are compared with the one the row means
+    const old = game('Doom', 'paused'); const later = game('Doom', 'paused');
+    for (const [id, igdb] of [[old, 673], [later, 7351]]) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (?, ?, 'user', 1)").run(id, igdb);
+    copy(old, 'steam', '2280', 'Doom', 45, steam);
+    copy(later, 'steam', '379720', 'Doom', 88, steam);
+    copy(later, 'import', 'import:doom', 'Doom', 300);
+    for (let i = 0; i < 2; i++) read(yamtrackCsv(yamtrackRows(db)));
+    assert.deepEqual([shape(old).minutes, shape(later).minutes, db.prepare("SELECT COUNT(*) n FROM games WHERE title = 'Doom'").get().n], [45, 388, 2]);
+    // a copy you stopped counting, and a game of the same title IGDB has no match for
+    const off = game('Halo: Reach', 'paused'); db.prepare("UPDATE games SET norm_title = 'halo reach' WHERE id = ?").run(off);
+    copy(off, 'steam', '1064220', 'Halo: Reach', 1396, steam); copy(off, 'psn', 'import:halo reach', 'Halo: Reach', 50);
+    db.prepare("UPDATE entries SET excluded = 1 WHERE game_id = ? AND platform = 'psn'").run(off);
+    const loose = game('Doom', 'dropped'); copy(loose, 'steam', '208200', 'Doom', 20, steam);
+    read(yamtrackCsv(yamtrackRows(db)));
+    assert.equal(db.prepare('SELECT SUM(playtime_min) n FROM entries WHERE game_id = ? AND excluded = 0').get(off).n, 1396);
+    assert.deepEqual([old, later, loose].map((id) => shape(id).minutes), [45, 388, 20]);
+    assert.equal(db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(loose), undefined);
+    // played on in Yamtrack: only the hours beyond all the copies are new
+    const csv = `"media_id","source","media_type","title","image","season_number","episode_number","score","progress","status","start_date","end_date","notes","created_at","progressed_at"
+"1","igdb","game","Tunic","","","","","10h 00min","Completed","","","","",""`;
+    for (let i = 0; i < 2; i++) {
+      read(csv);
+      assert.equal(shape(both).minutes, 600);
+    }
+    db.close();
+  });
+
+  test('two games of one title that IGDB does not know stay two in an empty library, however often the file comes', () => {
+    const add = (db, title, minutes, igdb) => {
+      const id = Number(db.prepare("INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES (?, ?, 'paused', 1, 1)").run(title, title.toLowerCase()).lastInsertRowid);
+      db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, first_seen_at, baseline_min) VALUES (?, 'pc', ?, ?, ?, 1, ?)").run(id, `x${id}`, title, minutes, minutes);
+      if (igdb) db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, fetched_at) VALUES (?, ?, 'user', 1)").run(id, igdb);
+    };
+    const from = openDb(':memory:'); const to = openDb(':memory:');
+    for (const g of [['Hades', 3688], ['Hades', 900], ['Doom', 30], ['Doom', 50, 673], ['Doom', 20]]) add(from, ...g);
+    const read = (csv) => importYamtrack(to, csv, { settings: {} });
+    const games = () => to.prepare(`SELECT g.title, m.igdb_id, SUM(e.playtime_min) minutes FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id
+      GROUP BY g.id ORDER BY g.title, minutes`).all().map((g) => [g.title, g.igdb_id, g.minutes]);
+    const want = [['Doom', null, 20], ['Doom', null, 30], ['Doom', 673, 50], ['Hades', null, 900], ['Hades', null, 3688]];
+    for (let i = 0; i < 2; i++) { read(yamtrackCsv(yamtrackRows(from))); assert.deepEqual(games(), want); }
+    for (let i = 0; i < 2; i++) { read(yamtrackCsv(yamtrackRows(to, { salt: 'b' }))); assert.deepEqual(games(), want); }
+    from.close(); to.close();
   });
 });
 

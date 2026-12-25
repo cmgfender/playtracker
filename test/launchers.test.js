@@ -5,6 +5,7 @@ import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { createApp } from '../src/server.js';
+import { startApp, guardNetwork, restoreNetwork, clock, local } from './suite/helpers/sessions-stats-harness.js';
 import { tx } from '../src/db.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
 import { appFiles, dateReader, platformKey, romTitle, xmlItems } from '../src/services/launchers.js';
@@ -63,6 +64,106 @@ describe('reading names, dates and XML', () => {
     assert.equal(xmlItems(`<gameList>${'<game><x><name>A</name></game>'.repeat(50_000)}</gameList>`, 'game').length, 50_000);
     // (each of these took from 20 seconds to a minute when every unclosed tag was searched for)
     assert.ok(performance.now() - started < 5000);
+  });
+});
+
+describe('a newer copy of a file', () => {
+  let h;
+  beforeEach(async () => { guardNetwork(); clock.install(local(2026, 11, 2, 12)); h = await startApp(); });
+  afterEach(async () => { await h.close(); clock.uninstall(); restoreNetwork(); });
+  const playnite = (minutes, last) => h.post('/import', { csv: `Name,Platforms,Sources,Completion Status,Time Played,Last Played,Added\nTunic,PC (Windows),Playnite,Playing,${minutes * 60},${last},2026-01-05\n` });
+  const total = () => h.db.prepare('SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE excluded = 0').get().m;
+  const gameId = () => h.db.prepare('SELECT id FROM games').get().id;
+  const months = () => Object.fromEntries(h.db.prepare('SELECT substr(day, 1, 7) k, SUM(minutes) m FROM play_days WHERE excluded = 0 GROUP BY k ORDER BY k').all().map((x) => [x.k, Math.round(x.m)]));
+  const log = (day, minutes) => h.post('/sessions', { game_id: gameId(), started_at: `${day}T19:00:00`, minutes });
+  const placed = () => h.db.prepare("SELECT window_start a, window_end b, started_at s FROM sessions WHERE source = 'import' AND basis = 'gap' ORDER BY window_start").all();
+
+  test('what it adds was played since the last copy, up to the last play', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    const before = months();
+    assert.equal(before['2026-12'], undefined);
+    clock.set(local(2026, 12, 20, 12));
+    const r = await playnite(900, '2026-12-19 20:00:00');
+    assert.equal(r.tracked_minutes, 300);
+    assert.equal(total(), 900);
+    const { '2026-11': nov, '2026-12': dec, ...earlier } = months();
+    const { '2026-11': novBefore, ...earlierBefore } = before;
+    assert.deepEqual(earlier, earlierBefore, 'the months before the first copy keep their hours');
+    assert.equal(nov - novBefore + dec, 300);
+    assert.ok(dec > 0, 'December has play');
+    const days = placed();
+    assert.ok(days.every((d) => d.s == null && d.a >= local(2026, 11, 2, 12) && d.b < local(2026, 12, 20)), 'after the first import, by the end of the last day');
+    assert.ok(days.at(-1).a >= local(2026, 12, 19), 'the last-played day is one of them');
+    // a file can hold hundreds of games: none of them is a question on Home, each game's page has its own
+    assert.deepEqual((await h.get('/which-days')).items, []);
+    assert.equal((await h.get(`/which-days?game_id=${gameId()}`)).items[0].minutes, 300);
+  });
+
+  test('play you logged in those days is part of the new time, not on top of it', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    clock.set(local(2026, 12, 2, 12));
+    await log('2026-12-01', 60);
+    const r = await playnite(660, '2026-12-01 20:00:00');
+    assert.equal(r.logged_minutes, 60);
+    assert.equal(total(), 660);
+    await playnite(660, '2026-12-01 20:00:00');
+    assert.equal(total(), 660, 'the same file again changes nothing');
+    clock.set(local(2026, 12, 20, 12));
+    await playnite(720, '2026-12-19 20:00:00');
+    assert.equal(total(), 720, 'the next hour is new');
+    // the logged hour is deleted, and the app still says 720
+    await h.del(`/sessions/${h.db.prepare("SELECT id FROM sessions WHERE source = 'manual'").get().id}`);
+    assert.equal(total(), 660);
+    await playnite(720, '2026-12-19 20:00:00');
+    assert.equal(total(), 720, 'it comes back with the file');
+  });
+
+  test('play you logged before the first copy, and more than the app counted, still counts', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    await log('2026-10-20', 45);
+    clock.set(local(2026, 12, 2, 12));
+    await log('2026-11-20', 90);
+    await playnite(630, '2026-12-01 20:00:00');
+    assert.equal(total(), 735, '600 + 45 + 90: the app’s 30 new minutes are among the 90');
+  });
+
+  test('new time that does not fit since the last copy, or without a later play, is earlier play', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    clock.set(local(2026, 11, 4, 12));
+    await playnite(660, '2026-11-01 20:00:00');
+    assert.equal(total(), 660);
+    assert.deepEqual(placed(), []);
+    await playnite(6000, '2026-11-03 20:00:00');
+    assert.equal(total(), 6000);
+    assert.deepEqual(placed(), []);
+  });
+
+  test('a library moved with its export goes on from the last file it read', async () => {
+    await playnite(600, '2026-11-01 20:00:00');
+    clock.set(local(2026, 12, 2, 12));
+    await log('2026-12-01', 60);
+    await playnite(700, '2026-12-01 20:00:00');
+    const file = await h.get('/export');
+    await h.close();
+    h = await startApp();
+    await h.post('/import', file);
+    assert.equal(total(), 700);
+    await playnite(700, '2026-12-01 20:00:00');
+    assert.equal(total(), 700, 'the file it had read already');
+    clock.set(local(2026, 12, 20, 12));
+    await playnite(760, '2026-12-19 20:00:00');
+    assert.equal(total(), 760);
+  });
+
+  test('a spreadsheet is a list you keep: a larger total there is a correction', async () => {
+    const sheet = (m) => h.post('/import', { csv: `title,playtime_minutes,last_played\nTunic,${m},2026-10-01\n` });
+    await sheet(600);
+    clock.set(local(2026, 12, 2, 12));
+    await log('2026-12-01', 60);
+    const r = await sheet(660);
+    assert.equal(r.logged_minutes, undefined);
+    assert.equal(total(), 720);
+    assert.deepEqual(placed(), []);
   });
 });
 
@@ -214,6 +315,29 @@ Unreadable,GOG,PC (Windows),a while,,
     assert.deepEqual(body.notes, ['Only Me’s games are included, the most played on this Switch. Kid was left out.']);
     assert.deepEqual(brief(), [['Cat Quest', 'switch', 31], ['Hades', 'switch', 600]]);
     assert.equal(list()[0].last, 1577888350_000);
+  });
+
+  test('Switch (NX Activity Log): every sitting it logged, at its own times; a newer export adds only the new ones', async () => {
+    const T = 1700000000; // clock and steady timer run apart by a fixed amount, as on the console
+    const e = (type, s, steady = s) => ({ type, clockTimestamp: T + s, steadyTimestamp: 5000 + steady });
+    const sit = (from, on, off = 0) => [e('Launched', from), e('Gained Focus', from), e('Lost Focus', from + on), ...(off ? [e('Gained Focus', from + on + off), e('Lost Focus', from + on + off + 600)] : []), e('Closed', from + on + off + (off ? 600 : 0))];
+    const file = (events, playtime) => JSON.stringify({ exportString: 'x', exportTimestamp: T + 9e6, exportVersion: '1.4.0', users: [{ name: 'Me', titles: [
+      { id: '0100', name: 'Hades', events, summary: { firstPlayed: T, lastPlayed: T + 200000, launches: 3, playtime } }] }] });
+    // 60m 30s; 30 minutes, an hour asleep, 10 more;
+    // a crash with no Closed; and noise that says nothing
+    const events = [...sit(0, 3630), ...sit(86400, 1800, 3600), e('Launched', 180000), e('Gained Focus', 180000), e('Unknown', 180100), { type: 'Lost Focus', clockTimestamp: 'x' }, e('Lost Focus', 181830),
+      ...sit(200000, 1200), null, e('Closed', 300000)];
+    const plays = () => db.prepare("SELECT started_at s, ended_at e, minutes m FROM sessions WHERE kind = 'play' ORDER BY started_at").all().map((x) => [x.s / 1000 - T, x.e / 1000 - T, x.m]);
+    const { body } = await post('/import', file(events, 3630 + 2400 + 1830 + 1200 + 36000), 'application/json');
+    assert.equal(body.sessions, 4, JSON.stringify(body));
+    const want = [[0, 3630, 60], [86400, 92400, 40], [180000, 181830, 31], [200000, 201200, 20]];
+    assert.deepEqual(plays(), want);
+    assert.deepEqual(brief(), [['Hades', 'switch', 751]], 'the total is the console’s: what the log no longer holds is history');
+    await post('/import', file(events, 3630 + 2400 + 1830 + 1200 + 36000), 'application/json');
+    assert.deepEqual(plays(), want, 'the same file again adds nothing');
+    await post('/import', file([...events, ...sit(400000, 600)], 3630 + 2400 + 1830 + 1200 + 36000 + 600), 'application/json');
+    assert.deepEqual(plays(), [...want, [400000, 400600, 10]]);
+    assert.deepEqual(brief(), [['Hades', 'switch', 761]]);
   });
 
   test('Cemu: only the game list is read, by the name you gave a game', async () => {

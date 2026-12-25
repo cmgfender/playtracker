@@ -1,20 +1,22 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
-import { parseAccount } from '../../services/sync.js';
-import { computeStats, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
+import { INTERRUPTED, parseAccount } from '../../services/sync.js';
+import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { destination } from '../../services/webhook.js';
-import { milestones } from '../../services/milestones.js';
+import { milestones, milestonesKept } from '../../services/milestones.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex } from '../../services/franchises.js';
-import { legends, topSeries } from '../../services/legends.js';
+import { legends, legendsKept, topSeries } from '../../services/legends.js';
 import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
-import { showcaseExtras, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
+import { showcaseExtras, extrasKept, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
+import { hiddenKinds, showsTrophy, trimShowcase } from '../../services/show.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
+import { zoneName, unknownZone } from '../../timezone.js';
 import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -58,7 +60,8 @@ export function register(r, app, ctx) {
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => {
       const day = db.prepare('SELECT COALESCE(SUM(calls),0) calls, COALESCE(SUM(errors),0) errors, COALESCE(SUM(rate_limited),0) rate_limited FROM api_usage WHERE account_id = ? AND hour > ?').get(a.id, hour - 24);
       const last = db.prepare('SELECT status, error, duration_ms, started_at, trigger FROM syncs WHERE account_id = ? ORDER BY id DESC LIMIT 1').get(a.id);
-      const fails = count("SELECT COUNT(*) n FROM syncs WHERE account_id = ? AND status = 'error' AND started_at > ?", a.id, Date.now() - 7 * 86_400_000);
+      // (one a restart cut off, or iOS closing the app, is no failure of the account)
+      const fails = count("SELECT COUNT(*) n FROM syncs WHERE account_id = ? AND status = 'error' AND COALESCE(error, '') != ? AND started_at > ?", a.id, INTERRUPTED, Date.now() - 7 * 86_400_000);
       return {
         ...publicAccount(a, sync), api_usage_24h: day, last_sync: last || null, failed_syncs_7d: fails,
         can_enrich: !!providers[a.platform]?.enrich,
@@ -73,7 +76,7 @@ export function register(r, app, ctx) {
       releases: app.releases?.snapshot(),
       version, revision, node: process.version, platform: `${process.platform}/${process.arch}`, pid: process.pid, uid: process.getuid?.() ?? null,
       uptime_s: Math.round(process.uptime()), started_at: app.http?.started_at,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, tz_env: process.env.TZ || null,
+      tz: zoneName(), tz_env: process.env.TZ || null, tz_unknown: unknownZone(),
       data_dir: dbFile === ':memory:' ? null : dbFile, db_bytes: size(dbFile) + size(`${dbFile}-wal`), memory_mb: Math.round(mem.rss / 1048576), heap_mb: Math.round(mem.heapUsed / 1048576),
       http: app.http || null,
       auth_enabled: auth.enabled(),
@@ -103,12 +106,15 @@ export function register(r, app, ctx) {
     // seconds on a big library after a change: its slow parts first, one at a time, so a page opened
     // meanwhile is answered between them. Each part is remembered, and the answer below reads them.
     const warm = { weekStartsOn: settings.get('week_starts_on'), estimates: estimatesParam({}, settings) };
+    // (what only leads up to a part that is there already, as after a restart, is not worked out again: half a second)
+    const known = legendsKept(db, settings, { named: true });
+    const series = !known || !milestonesKept(db) || !extrasKept(db, { weekStartsOn: warm.weekStartsOn });
     await inTurns([
-      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude' }),
-      () => computeStats(db, { range: 'year', group: 'month', ...warm }),
-      () => franchiseIndex(db),
-      () => milestones(db, { limit: 5 }),
-      () => trophyCase(db),
+      () => computeStats(db, { range: 'week', group: 'day', weekStartsOn: warm.weekStartsOn, estimates: 'exclude', named: true }),
+      () => computeStats(db, { range: 'year', group: 'month', ...warm, named: true }),
+      ...(series ? [() => franchiseIndex(db)] : []),
+      () => milestones(db, { limit: 5, named: true }),
+      () => trophyCase(db, { named: true }),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
       () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
       () => yearRace(db, { estimates: warm.estimates }),
@@ -116,11 +122,13 @@ export function register(r, app, ctx) {
       () => timeMachine(db),
       () => lookback(db),
       // (Legends last, and its games only now: the parts above are worked out with that much more room)
-      () => careerGames(db),
-      () => topSeries(db),
-      () => letGo(db, 'franchises:'),
-      () => membership(db),
-      () => legends(db, settings),
+      ...(known ? [] : [
+        () => careerGames(db),
+        () => topSeries(db),
+        () => letGo(db, 'franchises:'),
+        () => membership(db),
+      ]),
+      () => legends(db, settings, { named: true }),
       () => legendsShowcase(db, settings),
       // (every part above keeps its own answer: what they were worked from is most of a small server's memory)
       () => letGo(db, 'legends:members:', 'legends:core:', 'franchises:'),
@@ -128,17 +136,19 @@ export function register(r, app, ctx) {
     const weekStartsOn = settings.get('week_starts_on');
     const now = new Date();
     const year = now.getFullYear();
-    let zone = null;
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* older embedded engines */ }
+    const zone = zoneName();
     const estimates = estimatesParam({}, settings);
     // like the dashboard: today and this week are tracked play only; the year and the heatmap
     // follow the estimates setting
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
-    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude' });
-    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates });
-    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC LIMIT 12`).all(recentFromDay()).map(gameRow));
-    const ms = milestones(db, { limit: 5 });
-    const playing = ctx.nowPlaying();
+    const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude', named: true });
+    const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates, named: true });
+    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const ms = milestones(db, { limit: 60, named: true });
+    const notShown = hiddenKinds(settings.get('hide_info'));
+    const trophy = showsTrophy(notShown);
+    const hidden = hiddenGames(db);
+    const playing = ctx.nowPlaying().filter((p) => !hidden.has(p.game_id));
     const extras = showcaseExtras(db, { weekStartsOn });
     const tc = extras.trophy_case;
     const race = yearRace(db, { estimates });
@@ -150,7 +160,7 @@ export function register(r, app, ctx) {
     const artFor = [...(race?.games || []).map((g) => g.game_id), ...playing.map((p) => p.game_id), ...recent.map((g) => g.id), ...(thisYear.top_games || []).map((g) => g.game_id),
       tc.top_game?.game_id, tc.rarest?.game_id, extras.records.longest_session?.game_id,
       ...todaysFacts.on_this_day.map((f) => f.game_id), ...todaysFacts.facts.map((f) => f.game_id), ...playedToday.map((f) => f.game_id)];
-    return {
+    return trimShowcase({
       generated_at: now.getTime(), year,
       reporting_day: dayKey(now.getTime()), reporting_hour: now.getHours(),
       reporting_zone: zone, reporting_offset: -now.getTimezoneOffset(),
@@ -162,19 +172,19 @@ export function register(r, app, ctx) {
       heatmap: heatmap(db, { year, estimates }),
       playing_now: playing,
       recent_games: recent,
-      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5 }),
+      achievements: achievementStats(db, { range: '30d', weekStartsOn, limit: 5, named: true }),
       facts: todaysFacts,
       played_on_this_day: playedToday,
       time_machine: timeMachine(db, { now: now.getTime() }),
-      milestones: { reached: ms.reached.slice(0, 5), coming: ms.coming.slice(0, 3) },
+      milestones: { reached: ms.reached.filter(trophy).slice(0, 5), coming: ms.coming.filter(trophy).slice(0, 3) },
       ...extras,
       lookback: lookback(db),
       ...legendsShowcase(db, settings),
       art: gameArt(db, artFor),
-    };
+    }, notShown);
   }, {
     summary: 'Everything a TV showcase rotates through, in one call: lifetime totals, today, this week, this year and its heatmap, what is being played now and lately, '
-      + 'achievements of the last 30 days, facts for today, recent and coming milestones',
+      + 'achievements of the last 30 days, facts for today, recent and coming milestones. Hidden games count in the figures and are never named. Leaves out what the hide_info setting names (and lists it in hide)',
     tag: 'stats',
     returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
@@ -191,12 +201,12 @@ export function register(r, app, ctx) {
       + 'art: { [game_id]: { hero, hero_alt?, logo, cover } } (TV-sized art for every game named above) }',
   });
 
-  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on') }), {
+  r.get('/api/v1/glance', () => glance(db, { nowPlaying: ctx.nowPlaying(), weekStartsOn: settings.get('week_starts_on'), hide: settings.get('hide_info') }), {
     summary: 'What the iPhone widgets show, in one small answer: the last 7 days, streak, next milestones, the game in hand and its finish forecast, '
-      + 'this week in years before, the year so far and the games played lately. Readable with a read-only token',
+      + 'this week in years before, the year so far and the games played lately. Readable with a read-only token. Leaves out what the hide_info setting names',
     tag: 'stats',
     returns: '{ generated_at, day, week: { minutes, usual_minutes | null, compare | null, text (Home\'s brief) | null, days: [{ day, minutes }] (7), games: [{ game_id, title, minutes }] (3) }, '
-      + 'today: { minutes, title | null }, streak: { current, longest }, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
+      + 'today: { minutes, title | null }, streak: { current, longest } | null, milestones: [{ id, kind, text, percent, game_id }] (2 nearest), '
       + 'playing: { game_id, title, live (being played now), platform?, minutes_now?, cover, week_minutes, forecast: { state, percent, remaining_minutes, weeks, text } | null } | null '
       + '(being played now, else the most played of the last 7 days), up_next: { game_id, title, reason, cover } | null (the suggestion, when it is not the game in hand), '
       + 'on_this_day: [{ game_id, title, day, event, minutes?, unlocks?, cover }], saved_memories: { YYYY-MM-DD: tracked play memory for the next week }, '
@@ -208,9 +218,9 @@ export function register(r, app, ctx) {
   r.get('/api/v1/widget', () => {
     const l = lifetime(db);
     // today / this week use tracked play only, like the dashboard KPIs
-    const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude' });
+    const w = computeStats(db, { range: 'week', weekStartsOn: settings.get('week_starts_on'), estimates: 'exclude', named: true });
     const t = computeStats(db, { range: '1d', estimates: 'exclude' });
-    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC LIMIT 1`).get();
+    const last = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 AND g.hidden = 0 ORDER BY s.sort_time DESC, s.id DESC LIMIT 1`).get();
     return {
       today_hours: +(t.total_minutes / 60).toFixed(1), week_hours: +(w.total_minutes / 60).toFixed(1), lifetime_hours: Math.round(l.total_minutes / 60),
       games: l.games, sessions: l.sessions, streak_days: w.streaks.current, top_game_week: w.top_games[0]?.title || null, last_played: last?.title || null,

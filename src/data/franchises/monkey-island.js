@@ -6,6 +6,11 @@ export default {
     ['The Secret of Monkey Island', 'LucasArts', "Guybrush Threepwood's four LucasArts adventures, and their Special Editions"],
     ['Tales of Monkey Island', 'Revival', "Telltale's episodic Tales, then Ron Gilbert's Return"],
   ],
+  guide: {
+    about: 'Comic pirate adventures begun at Lucasfilm Games by Ron Gilbert: Guybrush Threepwood, his great love Elaine and the ghost pirate LeChuck.',
+    start: 'The Secret of Monkey Island, also as a Special Edition, then 2. Return to Monkey Island opens where 2 ended.',
+  },
+  look: ['#1d4a6b', '#e09a3a'],
   entries: [
     [1990, 'The Secret of Monkey Island'],
     [1991, "Monkey Island 2: LeChuck's Revenge"],

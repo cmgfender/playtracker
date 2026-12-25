@@ -60,6 +60,18 @@ describe('where messages go', () => {
     assert.equal(sent[1].body.text, 'Vestigo · sync failed for Me: Steam is down');
   });
 
+  test('Apprise: its own shape, the login and the tag only when there is one, and a key with nothing saved is no success', async () => {
+    const sent = catchSent();
+    await sendSummary({ kind: 'apprise', url: 'http://a.local:8000/notify/me/', token: '', chat: '' }, {}, 'Vestigo · your week (Jun 1 – Jun 7)\n1. Pokémon — 3h');
+    assert.deepEqual(sent[0], { url: 'http://a.local:8000/notify/me', redirect: 'manual', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: { title: 'Your week (Jun 1 – Jun 7)', body: '1. Pokémon — 3h', type: 'info', format: 'text' } });
+    await sendAlerts({ kind: 'apprise', url: 'http://a.local/notify/me', token: 'joe:é', chat: 'phone' }, [], 'x');
+    assert.deepEqual([sent[1].headers.Authorization, sent[1].body.tag], [`Basic ${Buffer.from('joe:é').toString('base64')}`, 'phone']);
+    for (const [status, says] of [[204, /nothing is saved under this key/], [401, /login is wrong/], [424, /could not be reached, or no service has this tag/]]) {
+      globalThis.fetch = async () => new Response(status === 204 ? null : '{}', { status });
+      await assert.rejects(sendAlerts({ kind: 'apprise', url: 'http://a.local/notify/me', token: 'joe:SECRET', chat: '' }, [], 'x'), (e) => says.test(e.message) && !e.message.includes('SECRET'));
+    }
+  });
+
   test('a failure says what to check, and never carries the token', async () => {
     catchSent(401);
     await assert.rejects(sendAlerts({ kind: 'telegram', token: 'SECRET', chat: '1' }, [], 'x'), (e) => /bot token is wrong/.test(e.message) && !e.message.includes('SECRET'));
@@ -73,6 +85,12 @@ describe('settings', () => {
     assert.deepEqual(validateSettings({ webhook_kind: 'ntfy', webhook_url: 'https://ntfy.sh/topic' }).errors, []);
     for (const bad of [{ webhook_kind: 'ntfy', webhook_url: 'https://ntfy.sh' }, { webhook_kind: 'pager' }, { webhook_chat: 'my chat' }, { webhook_kind: 'gotify', webhook_url: 'gotify.local' }]) assert.equal(validateSettings(bad).errors.length, 1, JSON.stringify(bad));
     assert.deepEqual(validateSettings({ webhook_chat: '-100123' }).errors, []);
+  });
+
+  test('Apprise: an address with a key, and a tag in place of a chat id', () => {
+    const at = 'http://a.local:8000/notify/my-key';
+    for (const good of [{ webhook_url: at }, { webhook_url: `${at}/`, webhook_chat: 'phone' }, { webhook_url: 'https://h.example/apprise/notify/k' }]) assert.deepEqual(validateSettings({ webhook_kind: 'apprise', ...good }).errors, []);
+    for (const bad of [{ webhook_url: 'http://a.local:8000' }, { webhook_url: `${at}?x=1` }, { webhook_url: at, webhook_chat: '<b>' }]) assert.equal(validateSettings({ webhook_kind: 'apprise', ...bad }).errors.length, 1, JSON.stringify(bad));
   });
 
   test('the token is never sent out, and another address drops it; a test saves nothing', async () => {
@@ -148,6 +166,34 @@ describe('alerts', () => {
     await w.alerts.tick(NOW + 120 * MIN);
     assert.equal(done(w).length, 1);
     assert.equal(w.sent[0].to, 'https://hooks.example.test/x');
+  });
+
+  test('two people on one platform: each finish is told, and says whose; another platform’s is not told again', async () => {
+    const w = world();
+    const g = w.game('Hades', [NOW - DAY], { platform: 'psn', total: 2 });
+    const account = (platform, name) => Number(w.db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES (?, ?, 0, '{}', '{}')").run(platform, name).lastInsertRowid);
+    const copy = (platform, id) => {
+      const entry = Number(w.db.prepare("INSERT INTO entries(game_id, account_id, platform, ext_id, title, playtime_min, first_seen_at, last_synced_at) VALUES (?, ?, ?, ?, 'Hades', 0, 0, 0)").run(g.id, id, platform, `c${id}`).lastInsertRowid);
+      for (const a of ['a0', 'a1']) w.db.prepare("INSERT INTO achievements(entry_id, ach_id, name, unlocked, first_seen_at, updated_at) VALUES (?, ?, ?, 0, 0, 0)").run(entry, a, a);
+      return { entry };
+    };
+    w.db.prepare('UPDATE entries SET account_id = ? WHERE id = ?').run(account('psn', 'Ann'), g.entry);
+    await w.alerts.tick(NOW);
+    w.finish(g, NOW + MIN);
+    await w.alerts.tick(NOW + 2 * MIN);
+    assert.deepEqual(done(w), ['100% in Hades: all 2 achievements'], 'one account needs no name');
+    // a second account connected later: hers is not told again under its new wording
+    const ben = copy('psn', account('psn', 'Ben'));
+    const other = copy('steam', account('steam', 'Mine'));
+    await w.alerts.tick(NOW + 3 * MIN);
+    assert.equal(done(w).length, 1);
+    w.finish(ben, NOW + 4 * MIN);
+    await w.alerts.tick(NOW + 5 * MIN);
+    assert.deepEqual(done(w).slice(1), ['100% in Hades (Ben): all 2 achievements']);
+    w.finish(other, NOW + 6 * MIN);
+    await w.alerts.tick(NOW + 7 * MIN);
+    await w.alerts.tick(NOW + 8 * MIN);
+    assert.equal(done(w).length, 2);
   });
 
   test('merging the finished game into another record does not tell it again', async () => {

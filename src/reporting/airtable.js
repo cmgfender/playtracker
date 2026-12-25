@@ -106,7 +106,7 @@ export const airtable = {
 
   check(config) {
     const base = /(?:^|\/)(app[A-Za-z0-9]{14})(?=$|[/?#])/.exec(String(config.base || '').trim())?.[1];
-    if (!base) throw new ReportError('That is not a link to an Airtable base. It has a part that starts with app', { status: 400 });
+    if (!base) throw new ReportError('That is not a link to an Airtable base. It has a part that starts with app', { status: 400, field: 'address' });
     return { base, token: String(config.token || '').replace(/^Bearer\s+/i, '') };
   },
   where: (config) => `base ${config.base}`,

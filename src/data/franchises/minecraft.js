@@ -5,6 +5,11 @@ export default {
     ['Minecraft', 'Mojang', 'The sandbox game, released before Microsoft bought Mojang'],
     ['Minecraft: Story Mode', 'Microsoft', 'Spin-offs made after Microsoft bought Mojang in 2014'],
   ],
+  guide: {
+    about: 'A world of blocks to mine, build and survive in, first made by Markus Persson and then by Mojang.',
+    start: 'Minecraft.',
+  },
+  look: ['#3b6b26', '#8a5a34'],
   entries: [
     [2011, 'Minecraft', 'main', { aka: ['Minecraft: Java Edition', 'Minecraft: Bedrock Edition', 'Minecraft: Java & Bedrock Edition', 'Minecraft: Pocket Edition', 'Minecraft: Xbox 360 Edition'] }],
     [2015, 'Minecraft: Story Mode', 'spinoff'],

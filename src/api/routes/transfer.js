@@ -1,27 +1,30 @@
 // Import, export, Yamtrack, backups and the brief.
-import { tx } from '../../db.js';
+import { tx, libraryLease } from '../../db.js';
 import { DatabaseSync } from 'node:sqlite';
 import { takeSecrets } from '../../services/secrets.js';
 import { restoreHandler } from '../../services/restore.js';
 import fs from 'node:fs';
 import { validateSettings } from '../../services/settings.js';
 import { pipeline } from 'node:stream';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
+import { personalSheet } from '../../services/spreadsheet.js';
 import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
-import { gameTrackTables, importGameTrack } from '../../services/gametrack.js';
+import { gameTrackTables, importGameTrack, isGameTrackTable } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
-import { backupVersion, snapshotAsync, isBackupName } from '../../services/backup.js';
+import { backupVersion, snapshotAsync, isBackupName, isPacked, unpackedName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
-import { HttpError } from '../../util.js';
+import { HttpError, prepared } from '../../util.js';
 import { fulfilWishes } from '../../services/status.js';
-import { appCsv, appFiles, appHeader, appJson } from '../../services/launchers.js';
+import { appCsv, appFile, appFiles, appHeader, appJson } from '../../services/launchers.js';
+import { normalizeTitle } from '../../services/titles.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -31,7 +34,6 @@ export function register(r, app, ctx) {
   // A confirmation belongs to the file and the library the person reviewed.
   // Keep only short-lived references and digests, never a copy of the upload.
   const reviews = new Map();
-  let reviewedVersion;
   const stale = () => { throw new HttpError(412, 'This preview is out of date. No games were imported. Preview again to check what will change.'); };
   const fingerprint = c => createHash('sha256')
     .update(JSON.stringify([c.req.url.split('?')[0], c.rawType])).update(c.rawBuffer).digest('hex');
@@ -41,43 +43,68 @@ export function register(r, app, ctx) {
     COALESCE(SUM(CASE WHEN excluded=0 THEN playtime_min END),0) minutes,
     COALESCE(SUM(CASE WHEN excluded=1 THEN playtime_min END),0) excluded_minutes
     FROM entries`).get();
+  // Equal totals can hide a replacement game, a different console or a
+  // reassigned account. These temporary markers survive background
+  // enrichment and roll back with dry runs. External commits have their own
+  // SQLite version since another connection does not run our temp triggers.
+  const targetVersion = () => JSON.stringify(prepared(db, `SELECT titles, copies, import_keys,
+    (SELECT data_version FROM pragma_data_version) external FROM temp.play_state`).get());
   const importQuery = {
     dry_run: 'true previews changes and returns preview_id',
     if_preview: 'Send preview_id to confirm the same file against the same library. A stale preview returns 412.',
   };
+  // The server writes on its own too: game details from IGDB, achievements, a sync that found nothing
+  // new. For minutes after an update or a large import that is every second, and no preview would
+  // live long enough to be confirmed. So a write in between only makes it look again: the preview
+  // stands while the import would still do what it said to the games and hours.
+  const DETAILS = /^(titles|unread_columns|style_relearned|details_filled|synced_updated|unchanged|matches|statuses|dates|ratings|covers|notes|anchors|anchored_entries|estimated_minutes|undated_minutes|achievement.*)$/;
+  const promised = (result) => createHash('sha256').update(JSON.stringify(result, (k, v) => (DETAILS.test(k) ? undefined : v))).digest('hex');
   async function importBatch(c, apply, needsCopy = true) {
     const preview = dry(c);
     const id = c.query.if_preview;
-    const version = dataVersion(db);
-    // Rolling back a preview also advances SQLite's total_changes. Keep other
-    // tabs valid across those rollbacks, but discard reviews after a real edit.
-    if (version !== reviewedVersion) reviews.clear();
     const ticket = reviews.get(id);
     if (id !== undefined && (preview || !ticket || ticket.until <= Date.now() || ticket.digest !== fingerprint(c))) stale();
-    const backup = !preview && needsCopy ? await copyBeforeImport(c) : null;
-    const result = tx(db, () => {
-      if (id !== undefined && (reviews.get(id) !== ticket || ticket.until <= Date.now() || reviewedVersion !== dataVersion(db))) stale();
+    const sameLibrary = ticket?.sameLibrary ?? libraryLease(db);
+    let reviewedTargets;
+    const run = (options, check) => tx(db, () => {
+      const current = !ticket || (reviews.get(id) === ticket && ticket.until > Date.now());
+      const same = !ticket || ticket.version === dataVersion(db);
+      if (!current || !sameLibrary() || (ticket && ticket.targets !== targetVersion())) stale();
+      if (check && same) return null;
+      // Capture the identity under the same lock as the preview itself.
+      if (preview) reviewedTargets = targetVersion();
       const before = totals();
       const out = apply();
       fulfilWishes(db);
-      return { ...out, library: { before, after: totals() } };
-    }, { preview });
+      const result = { ...out, library: { before, after: totals() } };
+      if (!same && ticket.promised !== promised(result)) stale();
+      return result;
+    }, options);
+    // looked at before the safety copy, so that one that can't be confirmed never rotates a copy out
+    if (ticket) run({ preview: true }, true);
+    const backup = !preview && needsCopy ? await copyBeforeImport(c) : null;
+    const result = run({ preview });
     if (!preview) {
       reviews.clear();
       return { ...result, ...(backup ? { backup: backup.name } : {}) };
     }
-    reviewedVersion = dataVersion(db);
     const previewId = randomUUID();
     if (reviews.size >= 16) reviews.delete(reviews.keys().next().value);
-    reviews.set(previewId, { digest: fingerprint(c), until: Date.now() + 15 * 60_000 });
+    reviews.set(previewId, {
+      digest: fingerprint(c), until: Date.now() + 15 * 60_000, version: dataVersion(db),
+      promised: promised(result), sameLibrary, targets: reviewedTargets,
+    });
     return { ...result, dry_run:true, preview_id:previewId };
   }
 
   // ---------- import / export / backup ----------
   r.post('/api/v1/import', async (c) => {
     let rows;
-    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log
+    const other = c.rawType === 'csv' ? null : appJson(c.body); // Lutris, NX Activity Log, Savepoint, Slaanesh
     if (other) return importApp(c, other);
+    if (isGameTrackTable(c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : '')) {
+      throw new HttpError(400, 'This is one table of a GameTrack export. Choose the ZIP file GameTrack made instead, or all the files in its folder at once, so hours, dates and achievements come in together.');
+    }
     if (c.rawType === 'csv') rows = plainTitles(c.rawBody) || parseCsv(appHeader(c.rawBody));
     else if (Array.isArray(c.body)) rows = c.body;
     else if (Array.isArray(c.body.games)) rows = c.body.games;
@@ -90,48 +117,63 @@ export function register(r, app, ctx) {
     // a CSV another app wrote (Playnite, GOG Galaxy's export script, Grouvee, HowLongToBeat) means other things by its columns
     const known = c.rawType === 'csv' || typeof c.body?.csv === 'string' ? appCsv(rows) : null;
     if (known) return importApp(c, known);
+    // (Vestigo's own CSV already says everything its own way)
+    const typed = (c.rawType === 'csv' || typeof c.body?.csv === 'string') && !(rows[0] && 'vestigo_group' in rows[0]);
+    const sheet = typed ? personalSheet(rows) : { rows, warnings: [] };
+    rows = sheet.rows;
     return importBatch(c, () => {
       const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+      if (sheet.warnings.length) res.warnings = [...sheet.warnings, ...(res.warnings || [])];
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return dry(c) ? { ...res, ...describeFile(rows) } : res;
     }, rows.length > 0);
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
-  const importApp = (c, { rows, source_app, left_out, notes, unread = 0 }) => importBatch(c, () => {
-    const res = importRows(db, rows, { settings: settings.all() });
+  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false }) => importBatch(c, () => {
+    // a timer beside the game times what an account may already count, whatever console the file names
+    const counted = once ? new Set(db.prepare('SELECT DISTINCT g.title FROM entries e JOIN games g ON g.id = e.game_id WHERE e.account_id IS NOT NULL AND e.playtime_min > 0').all().map((g) => normalizeTitle(g.title))) : null;
+    const rows = counted ? all.filter((x) => !counted.has(normalizeTitle(x.title))) : all;
+    const twice = all.length - rows.length;
+    const left_out = unplayed + twice;
+    const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : said;
+    const res = importRows(db, rows, { settings: settings.all(), app: counts ? source_app : null });
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
     return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
-  }, rows.length > 0);
+  }, all.length > 0);
+
+  // several files, or a folder, as a browser read them: { files: [{ name, text }] }
+  const sentFiles = (c) => {
+    let body; try { body = JSON.parse(c.rawBuffer.toString('utf8')); } catch { body = null; }
+    const files = body?.files;
+    if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || (typeof f.text !== 'string' && typeof f.base64 !== 'string'))) {
+      throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name (base64 instead of text for a database)');
+    }
+    return files.map((f) => (typeof f.text === 'string' ? f : appFile(f.name, Buffer.from(f.base64, 'base64'))));
+  };
 
   r.post('/api/v1/import/apps', (c) => {
     const buf = c.rawBuffer;
-    let files;
-    if (isZip(buf)) files = [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => ({ name, text: data.toString('utf8') }));
-    else {
-      let body; try { body = JSON.parse(buf.toString('utf8')); } catch { body = null; }
-      files = body?.files;
-      if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f.text !== 'string')) {
-        throw new HttpError(400, 'Send a .zip, or { files: [{ name, text }] } with each file\'s folders in its name');
-      }
-    }
+    const files = isZip(buf) ? [...readZip(buf, { maxFiles: 20_000 })].map(([name, data]) => appFile(name, data)) : sentFiles(c);
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris and NX Activity Log, go to POST /import.)',
-    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] }',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
+    body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });
 
   r.post('/api/v1/import/gametrack', async (c) => {
     const buf = c.rawBuffer;
-    if (!isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
-    const tables = gameTrackTables(readZip(buf));
+    // (an export that was unpacked is a folder of the same tables)
+    const unpacked = !isZip(buf) && /^\s*\{/.test(buf.toString('latin1', 0, 64));
+    if (!unpacked && !isZip(buf)) throw new HttpError(400, 'Upload the GameTrack export .zip (Settings → Export in GameTrack)');
+    const tables = gameTrackTables(unpacked ? sentFiles(c).map((f) => [f.name, f.text]) : readZip(buf));
     const out = await importBatch(c, () => importGameTrack(db, tables, { settings: settings.all() }));
     // games given GameTrack's IGDB entry: their details are fetched now, not at the next hourly check
     if (out.matches && !out.dry_run) app.igdb?.kick?.();
     return out;
-  }, { query: importQuery, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip)', bodyType: ['application/zip'], bigBody: true, binary: true });
+  }, { query: importQuery, summary: 'Import a GameTrack export ZIP: unlock times date synced history, untracked hours become history, statuses/ratings/covers fill gaps. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported', body: 'the .zip file (Content-Type: application/zip), or its tables as { files: [{ name: "games.csv", text }] }', bodyType: ['application/zip', 'application/json'], bigBody: true, binary: true });
 
   r.post('/api/v1/import/yamtrack', async (c) => {
     const text = c.rawType === 'csv' ? c.rawBody : typeof c.body?.csv === 'string' ? c.body.csv : null;
@@ -287,7 +329,7 @@ export function register(r, app, ctx) {
     if (!b.dir) throw new HttpError(409, 'Backups need a database file (this instance runs in memory)');
     if (b.running) throw new HttpError(409, 'A backup is already running');
     return b.runAsync({ reason: 'manual' });
-  }, { summary: 'Make a backup now (kept with the scheduled ones)', returns: '{ name, bytes, removed: [names] }' });
+  }, { summary: 'Make a backup now (kept with the scheduled ones), compressed', returns: '{ name, bytes, removed: [names] }' });
   r.get('/api/v1/backups/:name', (c) => {
     if (!canDownload(c)) throw new HttpError(403, NEEDS_PASSWORD);
     const file = backupFile(c.params.name);
@@ -305,11 +347,17 @@ export function register(r, app, ctx) {
     try {
       const st = fs.fstatSync(fd);
       check(st);
+      // a compressed copy goes out unpacked: the .db a restore by hand, or another tool, wants
+      if (isPacked(file)) {
+        c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${unpackedName(c.params.name)}"` });
+        pipeline(fs.createReadStream(file,{fd}),zlib.createGunzip(),c.res,(err) => { if (err) app.log?.warn(`Backup ${c.params.name} was not sent whole: ${err.message}`); });
+        return undefined;
+      }
       c.stream(200, 'application/vnd.sqlite3', { 'Content-Disposition': `attachment; filename="${c.params.name}"`, 'Content-Length': st.size });
       pipeline(fs.createReadStream(file,{fd}),c.res,() => {});
     } catch (err) { fs.closeSync(fd); throw err; }
     return undefined;
-  }, { summary: 'Download one kept backup', query:{ if_version:'read_version from the backup list' } });
+  }, { summary: 'Download one kept backup (as a .db, also when it is kept compressed)', query:{ if_version:'read_version from the backup list' } });
   r.delete('/api/v1/backups/:name', (c) => {
     const file = backupFile(c.params.name);
     if (c.query.if_version !== undefined && c.query.if_version !== backupVersion(c.params.name, fs.statSync(file))) {
@@ -323,7 +371,7 @@ export function register(r, app, ctx) {
     summary: "Home's opening line: the last 7 days (today included) set against your usual week, in words, with the games behind it (tracked play only)",
     returns: '{ day, minutes, days: [{ day, minutes }] (the last 7, oldest first), usual_week_minutes | null (the average of up to 8 weeks before; null under 2 weeks of tracking), usual_day_minutes | null, '
       + 'compare: far_below|below|usual|above|far_above|null, games_played, games: [{ game_id, title, minutes }] (top 5), today: { minutes, game_id?, title? }, last_played: { game_id, title, day } | null, '
-      + 'parts: [text | { b: a figure } | { g: game id, t: title }], text (null before anything is tracked), '
+      + 'parts: [text | { b: a figure } | { g: game id, t: title }], plain_parts (the same without the comparison), text (null before anything is tracked), '
       + 'last_year: { from, to, minutes, game_id, title, game_minutes, estimated, parts } | null (the same 7 days a year ago, when one game held an hour of them; estimated history said with "about") }',
   });
 }

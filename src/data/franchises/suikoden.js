@@ -5,6 +5,11 @@ export default {
     ['Suikoden', 'Gate Rune and Dunan', 'The Gate Rune War and the Dunan Unification War, on PlayStation'],
     ['Suikoden III', 'PlayStation 2 and DS', 'III, IV and V, with the Tactics and Tierkreis spin-offs'],
   ],
+  guide: {
+    about: "Konami's role-playing games, each about gathering the 108 Stars of Destiny. Nearly all share one world.",
+    start: 'Suikoden, then II, remastered together.',
+  },
+  look: ['#1f4a5a', '#c9a24a'],
   entries: [
     [1995, 'Suikoden', 'main', { aka: ['Gensō Suikoden'] }],
     [1998, 'Suikoden II'],

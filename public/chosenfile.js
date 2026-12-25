@@ -1,0 +1,95 @@
+// Reading what someone chose to import: which importer a ZIP, a folder or several files belong to, and
+// a file's text. The importer is told by the files' names alone, never by what is inside them: a
+// GameTrack export is a ZIP stored without compression, and the picture links in it can hold ".xml"
+// by chance.
+
+const MAX_FILE = 64 * 1024 * 1024; // what the server unpacks at most, too
+const last = (name) => name.slice(name.lastIndexOf('/') + 1);
+const folder = (name) => name.slice(0, name.lastIndexOf('/') + 1);
+// (what macOS adds to a ZIP beside the files)
+const extra = (name) => name.endsWith('/') || name.startsWith('__MACOSX/') || last(name).startsWith('._');
+
+/** What the server reads of another app's folder: never a ROM, a save or a sign-in. */
+export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$/i.test(name);
+
+const isGames = (name) => /^games\.csv$/i.test(last(name));
+const isBeside = (name) => /^(playthroughs|diary|game_lists|steam_games|xbox_games|playstation_games|nintendo_games)\.csv$/i.test(last(name));
+
+/** The files of a GameTrack export among these names: its games.csv and the tables beside it, or none. */
+export function gameTrackFiles(names) {
+  const seen = names.filter((n) => !extra(n));
+  const games = seen.filter(isGames);
+  const at = games.find((g) => seen.some((n) => isBeside(n) && folder(n) === folder(g)));
+  if (at == null) return [];
+  return seen.filter((n) => folder(n) === folder(at) && /(\.csv|^manifest\.json)$/i.test(last(n)));
+}
+
+/** The files in a ZIP (an ArrayBuffer), read from its own list of them; null when it has none to read. */
+export function zipEntries(buffer) {
+  const v = new DataView(buffer);
+  const end = v.byteLength;
+  let at = end - 22;
+  while (at >= 0 && at >= end - 65_557 && v.getUint32(at, true) !== 0x06054b50) at--;
+  if (at < 0 || at < end - 65_557) return null;
+  const text = new TextDecoder();
+  const files = [];
+  let p = v.getUint32(at + 16, true);
+  for (let left = v.getUint16(at + 10, true); left > 0; left--) {
+    if (p + 46 > end || v.getUint32(p, true) !== 0x02014b50) return null;
+    const long = v.getUint16(p + 28, true);
+    if (p + 46 + long > end) return null;
+    files.push({
+      name: text.decode(new Uint8Array(buffer, p + 46, long)).replace(/\\/g, '/'),
+      locked: (v.getUint16(p + 8, true) & 1) === 1, method: v.getUint16(p + 10, true), packed: v.getUint32(p + 20, true), size: v.getUint32(p + 24, true), at: v.getUint32(p + 42, true),
+    });
+    p += 46 + long + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return files.filter((f) => !extra(f.name));
+}
+
+/**
+ * Where a ZIP with these files goes: to the 'gametrack' or the 'apps' importer whole, or, when it
+ * only wraps one list of games, that file ({ file }), to be read as if it had been chosen itself.
+ */
+export function zipImporter(files) {
+  const names = files.map((f) => f.name);
+  if (gameTrackFiles(names).length) return 'gametrack';
+  if (names.some((n) => appFile(n) || /\.xml$/i.test(n))) return 'apps';
+  const lists = files.filter((f) => /\.(csv|tsv|json)$/i.test(f.name));
+  const one = lists.length ? lists : files.filter((f) => /\.txt$/i.test(f.name));
+  return one.length === 1 && !one[0].locked && [0, 8].includes(one[0].method) && one[0].size <= MAX_FILE ? { file: one[0] } : 'apps';
+}
+
+/** The bytes of one file in a ZIP. Throws when it is damaged, or larger than the ZIP says. */
+export async function unzip(buffer, { at, packed, method, size }) {
+  const v = new DataView(buffer);
+  if (v.getUint32(at, true) !== 0x04034b50) throw new Error('Damaged ZIP');
+  const start = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true);
+  const data = new Uint8Array(buffer, start, packed);
+  if (method === 0) return data;
+  const out = new Uint8Array(size);
+  let n = 0;
+  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    if (n + r.value.length > size) { reader.cancel().catch(() => {}); throw new Error('Damaged ZIP'); }
+    out.set(r.value, n);
+    n += r.value.length;
+  }
+  if (n !== size) throw new Error('Damaged ZIP');
+  return out;
+}
+
+/**
+ * The text of a file. Excel's plain "CSV" is not UTF-8 on Windows, and its "Unicode Text" is UTF-16:
+ * read as UTF-8, "Pokémon" loses its é. A file mostly of such letters (Cyrillic, Japanese) is in an
+ * encoding there is no telling, and keeps the marks that say so.
+ */
+export function readText(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { /* another encoding */ }
+  let high = 0;
+  for (const x of b) if (x > 127) high++;
+  return new TextDecoder(high * 8 < b.length ? 'windows-1252' : 'utf-8').decode(b);
+}

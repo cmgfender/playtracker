@@ -8,6 +8,11 @@ export default {
     ['Atelier Sophie: The Alchemist of the Mysterious Book', 'Mysterious', 'Sophie, Firis and Lydie & Suelle on PS4, then Sophie 2'],
     ['Atelier Ryza: Ever Darkness & the Secret Hideout', 'Ryza and after', "Ryza's Secret trilogy, then Resleriana and Yumia"],
   ],
+  guide: {
+    about: "Gust's role-playing games about alchemists. Most come in groups of two to four, such as Arland, Dusk, Mysterious and Secret.",
+    start: 'The first game of any group: Rorona, Ayesha, Sophie or Ryza. Each group tells a story of its own.',
+  },
+  look: ['#6a4a7c', '#e6a86b'],
   entries: [
     [1997, 'Atelier Marie: The Alchemist of Salburg'],
     [1998, 'Atelier Elie: The Alchemist of Salburg 2'],

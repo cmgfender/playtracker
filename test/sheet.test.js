@@ -33,3 +33,25 @@ test('the link opens nothing else, and is gone when revoked', async (t) => {
   assert.equal((await fetch(s.origin + l.path, { method: 'POST' })).status, 405); assert.equal((await fetch(`${s.origin}/api/v1/tokens`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"scope":"sheet-games"}' })).status, 401);
   assert.equal((await s.call(`/api/v1/tokens/${l.id}`, null, 'DELETE')).status, 200); assert.equal((await fetch(s.origin + l.path)).status, 404); assert.ok(!lines.join('').includes(l.token), 'never logged');
 });
+
+test('consoles go by their names, and a last day is only as close as you said it', async (t) => {
+  const s = await start(t); const post = async (path, body) => { const r = await s.call(`/api/v1${path}`, body); assert.equal(r.status, 200, await r.clone().text()); return r.json(); };
+  const past = (title, played_on, history) => post('/games', { title, played_on, history: { minutes: 600, ...history } });
+  await past('Pitfall!', 'Atari 2600', { year: 1983 });
+  await past('Gears of War', 'Xbox 360', { first_played_at: '2007-03-01', last_played_at: '2007-06-30', coarse: true });
+  await past('Doom', 'Sega Pluto', { first_played_at: '2001-02-03', last_played_at: '2001-02-09' });
+  await post('/games', { title: 'Tetris', playtime_min: 60 });
+  const both = add(s.db, 'Portal', { at: new Date(2026, 3, 2, 21).getTime() }); // a Steam copy with a day of its own, and an older play known by its year
+  await post(`/games/${both}/playthroughs`, { platform: 'PS3', year: 2011, minutes: 300 });
+  const rows = parseCsv(await (await fetch(s.origin + (await s.link('sheet-games')).path)).text());
+  const cell = (title, name) => { const r = rows.find((x) => (Array.isArray(x) ? x[0] : x.title ?? x.Title) === title); return Array.isArray(r) ? r[rows[0].indexOf(name)] : r[name] ?? r[name.toLowerCase().replace(' ', '_')]; };
+  assert.deepEqual(['Pitfall!', 'Gears of War', 'Doom', 'Tetris', 'Portal'].map((x) => [cell(x, 'Platforms'), cell(x, 'Last played')]), [
+    ['Atari 2600', '1983'], ['Xbox 360', '2007-06'], ['Sega Pluto', '2001-02-09'], ['Added by hand', ''], ['PlayStation 3, Steam', '2026-04-02']]);
+});
+
+test('a private link that fails says so, instead of leaving the spreadsheet or calendar waiting', async (t) => {
+  const s = await start(t); add(s.db, 'Hades'); const links = [await s.link('sheet-games'), await s.link('sheet-plays'), await s.link('calendar')];
+  s.db.exec('ALTER TABLE games RENAME COLUMN title TO lost');
+  for (const l of links) assert.equal((await fetch(s.origin + l.path, { signal: AbortSignal.timeout(5000) })).status, 500, l.scope);
+  assert.ok(lines.some((x) => /request failed/.test(x))); for (const l of links) assert.ok(!lines.join('').includes(l.token), 'never logged');
+});

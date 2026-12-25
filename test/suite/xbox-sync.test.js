@@ -94,8 +94,8 @@ describe('title history import', () => {
       assert.deepEqual(x.calls.filter((c) => c.ep === 'stats').map((c) => c.titleId), ['1001'], 'no budget spent on home/app titles');
       assert.equal((await h.get('/stats/lifetime')).total_minutes, 300);
 
-      // a second account (same Microsoft account, different key) with apps tracked
-      const y = new FakeXbl({ key: 'xbl-key-B' });
+      // a second account with apps tracked
+      const y = new FakeXbl({ key: 'xbl-key-B', xuid: '2533274800000002' });
       for (const [id, t] of x.titles) y.title(id, { ...t });
       const acc2 = await h.link(y, { include_apps: 'on' }, 'Xbox with apps');
       await h.sync(acc2.id);
@@ -158,7 +158,8 @@ describe('title history import', () => {
       const r = await h.sync(acc.id);
       assert.equal(r.status, 200, r.text);
       const spent = x.callsSince(before);
-      assert.deepEqual(spent.map((c) => c.ep).filter((e) => e !== 'screenshots' && e !== 'gameclips' && e !== 'achievements'), ['titleHistory'], 'one request: the title list');
+      assert.deepEqual(spent.map((c) => c.ep).filter((e) => e !== 'screenshots' && e !== 'gameclips' && e !== 'achievements' && e !== 'activity'), ['titleHistory'], 'one request: the title list');
+      assert.equal(x.count('activity'), 1, 'the activity history is asked for once');
       assert.deepEqual(h.entries(acc.id).map((e) => e.playtime_min), totals);
       assert.equal(r.body.sessions_created, 0);
       assert.equal(h.playSessions(acc.id).length, 0);
@@ -1935,7 +1936,7 @@ describe('enrichment: achievements, screenshots and clips date history once the 
       assert.equal((await h.get('/system')).accounts.find((a) => a.id === acc.id).enrichment_pending, 0);
 
       // a 429 during enrichment: stop at once, pause the account
-      const y = new FakeXbl({ key: 'xbl-key-Q' });
+      const y = new FakeXbl({ key: 'xbl-key-Q', xuid: '2533274800000002' });
       for (let i = 0; i < 5; i++) y.title(String(600 + i), { name: `Q${i}`, minutes: 100 + i, lastPlayed: T0 - (i + 2) * DAY, achievements: [T0 - 60 * DAY] });
       let n = 0;
       // the 2nd achievements lookup is refused: another client spent the rest of the hour just then
@@ -2156,13 +2157,13 @@ describe('scheduler (real tick)', () => {
       const deferredBefore = 30 - h.entries(accA.id).length;
       assert.ok(deferredBefore > 0);
       // B: syncs hourly; its quota will be used up
-      const b = new FakeXbl({ key: 'key-B' });
+      const b = new FakeXbl({ key: 'key-B', xuid: '2533274800000002' });
       library(b, 2, { idBase: 8000 });
       const rb = await h.post('/accounts', { platform: 'xbox', name: 'B', config: { api_key: b.key }, schedule: { schedule_mode: 'hourly' }, sync: false });
       assert.equal(rb.status, 200, rb.text);
       await h.sync(rb.body.id);
       // C: presence off, daily
-      const c = new FakeXbl({ key: 'key-C' });
+      const c = new FakeXbl({ key: 'key-C', xuid: '2533274800000003' });
       library(c, 2, { idBase: 9000 });
       const accC = await h.link(c, { presence: 'off' }, 'C');
       await h.sync(accC.id);

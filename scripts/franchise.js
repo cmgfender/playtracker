@@ -9,7 +9,7 @@
 //       a new file to fill in, with every field of the format; then `npm run check:franchises <id>`
 import fs from 'node:fs';
 import { matchTitle } from '../src/services/franchises.js';
-import { CURATED, BY_ID } from '../src/services/franchises/catalog.js';
+import { catalog } from '../src/services/franchises/catalog.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : null; };
@@ -19,8 +19,8 @@ if (cmd === 'match' && positional[0]) {
   const r = matchTitle(positional[0], { year: opt('year') ? Number(opt('year')) : null, igdbName: opt('igdb'), ids: opt('id') ? [opt('id')] : [] });
   console.log(r ? r : 'No curated franchise: it would go by IGDB\'s franchises and the title (series.js), or stand alone.');
 } else if (cmd === 'show' && positional[0]) {
-  const f = BY_ID.get(positional[0]);
-  if (!f) { console.log(`No franchise ${positional[0]}. There are ${CURATED.length}: ${CURATED.map((x) => x.id).join(' ')}`); process.exit(1); }
+  const f = catalog().byId.get(positional[0]);
+  if (!f) { console.log(`No franchise ${positional[0]}. There are ${catalog().byId.size}: ${[...catalog().byId.keys()].join(' ')}`); process.exit(1); }
   console.log(`${f.name} (${f.id}) · aliases: ${f.aliases.join(', ')} · prefix: ${f.prefix.join(', ')}`);
   let era = -1;
   for (const e of f.entries) {

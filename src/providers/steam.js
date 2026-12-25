@@ -1,5 +1,5 @@
 import { minutesValue } from '../util.js';
-import { ProviderError, spacer } from './http.js';
+import { ProviderError, noAnswer, spacer } from './http.js';
 import { text, percent, cached } from '../services/achievements.js';
 import { STAYS_DAYS, steamDate } from '../services/upcoming.js';
 
@@ -48,6 +48,9 @@ export function parseSteamAchievements(player, schema = null, percentages = null
     };
   });
 }
+
+/** Is this Steam's answer for a game? (Now and then it sends an empty one, which says nothing about its achievements.) */
+const answered = (r) => !!r?.playerstats && typeof r.playerstats === 'object';
 
 /** The parts of a schema reply achievements need (kept small: it is cached per app). */
 function schemaAchievements(r) {
@@ -298,12 +301,15 @@ export const steam = {
         let r = null;
         try {
           r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
+          if (!answered(r)) { r = null; u.done = false; u.away = true; }
           for (const a of r?.playerstats?.achievements || []) if (a.achieved && a.unlocktime > 0) u.anchors.push(a.unlocktime * 1000);
         } catch (err) {
           // a rejected key says nothing about the game: stop, and leave every title to read again
           if (err.badKey) { u.done = false; updates.push(u); break; }
+          // neither does Steam's network turning every request away for a while
+          if (err.blocked || err.rateLimited) { u.done = false; u.away = 'all'; updates.push(u); break; }
           // 400/403 = game has no stats or stats are private: nothing to learn, not an error
-          if (!(err.status === 400 || err.status === 403)) { u.done = false; ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
+          if (!(err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
         }
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
       }
@@ -377,10 +383,12 @@ export const steam = {
         r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
       } catch (err) {
         if (err.badKey || err.rateLimited || err.status === 401) break;
+        if (err.blocked) { updates.push({ entryId: e.id, done: false, away: 'all' }); break; }
         if (err.status === 400 || err.status === 403) { updates.push({ entryId: e.id, achievements: null, done: true }); continue; }
-        updates.push({ entryId: e.id, done: false });
+        updates.push({ entryId: e.id, done: false, away: noAnswer(err) });
         continue;
       }
+      if (!answered(r)) { updates.push({ entryId: e.id, done: false, away: true }); continue; }
       details.max = maxCalls - calls;
       const achievements = await this.achievementDetails(account, e, r, ctx, gap, details);
       if (ctx.stopped?.()) break;

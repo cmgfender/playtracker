@@ -16,6 +16,17 @@ export function achievementTotals(db) {
     return counts(db).filter((t) => copies.has(t.entry_id)).map((t) => { const { game_id, platform, excluded } = copies.get(t.entry_id); return { ...t, game_id, platform, excluded }; });
   });
 }
+
+/**
+ * achievementTotals(), each `total` as the platform reports it when that is more than the list read so
+ * far: Xbox's are read a page at a time, and one half read must not look complete (as achievements.js
+ * summaryOf). For an answer kept no longer than entries' ach_total stands.
+ */
+export function achievementLists(db) {
+  const reported = new Map(db.prepare('SELECT id, ach_total FROM entries WHERE ach_total > 0').all().map((e) => [e.id, e.ach_total]));
+  return achievementTotals(db).map((a) => (reported.get(a.entry_id) > a.total ? { ...a, total: reported.get(a.entry_id) } : a));
+}
+
 const counts = (db) => listMemo(db, 'ach-counts', () => db.prepare(`SELECT entry_id, COUNT(*) total, SUM(unlocked) unlocked, SUM(unlocked = 1) unlocked_n,
         SUM(unlocked = 1 AND grade = 'platinum') platinums, SUM(CASE WHEN unlocked = 1 THEN points END) points,
         MIN(CASE WHEN unlocked = 1 THEN unlocked_at END) first, MAX(unlocked_at) last,

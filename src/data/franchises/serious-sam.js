@@ -6,6 +6,10 @@ export default {
     ['Serious Sam HD: The First Encounter', 'HD and BFE', 'HD remakes of the first two, BFE and the indie spin-offs'],
     ['Serious Sam 4', 'Serious Sam 4', 'Serious Sam 4, Siberian Mayhem and the Shatterverse roguelite'],
   ],
+  guide: {
+    about: "Croteam's shooters: wide open spaces and enemies by the hundred, all running at you.",
+    start: 'The First Encounter, also out as an HD version.',
+  },
   entries: [
     [2001, 'Serious Sam: The First Encounter', 'main', { aka: ['Serious Sam Classic: The First Encounter'] }],
     [2002, 'Serious Sam: The Second Encounter', 'main', { aka: ['Serious Sam Classic: The Second Encounter'] }],

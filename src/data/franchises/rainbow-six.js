@@ -6,6 +6,10 @@ export default {
     ["Tom Clancy's Rainbow Six: Lockdown", 'Console action', 'Faster action with cover: Lockdown and the two Vegas games'],
     ["Tom Clancy's Rainbow Six Siege", 'Siege', 'Five against five with walls to breach, and the Extraction spin-off'],
   ],
+  guide: {
+    about: "Tom Clancy's games about Rainbow, a secret international counter-terrorist team.",
+    start: 'Rainbow Six Siege, or Vegas for an older one.',
+  },
   look: ['#27405e', '#e2b23c'],
   map: {
     kind: 'lanes', title: 'How the team works',

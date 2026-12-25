@@ -81,7 +81,7 @@ export async function duplicates(view, stale) {
   view.innerHTML = `
     <div class="page-h"><div><h1>Duplicates</h1><p>Compare copies, separate different games and check for overlapping hours.</p></div></div>
     <div class="lr-switches" role="group" aria-label="Show duplicate checks">${filters.filter(([, ,n]) => n !== 0).map(([k,l,n]) => `<button class="btn sm" data-show="${k}" aria-pressed="${k === 'all'}">${l}${n ? ' · ' + n : ''}</button>`).join('')}</div>
-    <div class="stack">
+    <div class="stack${d.counts.double_counted ? '' : ' dc-order'}">
       <div data-dup="hours" class="card${d.counts.double_counted ? '' : ' dc-none'}"><div class="card-h"><h2>Possibly counted twice <span class="badge ${d.counts.double_counted ? 'warn' : ''}">${d.counts.double_counted.toLocaleString()}</span></h2></div>
         <p class="small muted dc-why" style="margin-top:-6px">Games where the same play may be in your totals twice, such as a spreadsheet you imported plus the live account. Pick the copy to stop counting, or say both are real. Nothing is deleted, and you can undo either choice.</p>
         <div class="list">${d.double_counted.map(doubleRow).join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}No likely overlaps found.</p>`}</div>

@@ -4,7 +4,7 @@
 // in your RomM library, on the console the file is for. RomM keeps one session per ROM and start, so
 // one sent twice is refused there and does no harm. Its sync into Vestigo knows them by the ROM and the
 // start that are remembered here, so what was sent never comes back as new play (providers/romm.js).
-import { ReportError, address, request } from './common.js';
+import { ReportError, address, request, START, END } from './common.js';
 import { rommEcho, rommKey } from '../providers/romm.js';
 import { copyConsoles, isConsole } from '../services/legends/consoles.js';
 import { playedOn } from '../services/playedon.js';
@@ -72,17 +72,17 @@ export const romm = {
 
   check(config) {
     const url = address(config.url);
-    if (!/^\S+$/.test(config.token)) throw new ReportError('Check the token: it has no spaces in it', { status: 400 });
+    if (!/^\S+$/.test(config.token)) throw new ReportError('Check the token: it has no spaces in it', { status: 400, field: 'token' });
     return { url, token: config.token };
   },
   where: (config) => { const u = new URL(config.url); return `${u.host}${u.pathname.replace(/\/$/, '')}`; },
 
   rows({ db, config }) {
     const at = this.where(config);
-    const list = db.prepare(`SELECT s.entry_id, s.started_at, s.ended_at, s.minutes, s.device, e.platform, e.meta, g.title, m.igdb_id
+    const list = db.prepare(`SELECT s.entry_id, ${START} started_at, ${END} ended_at, s.minutes, s.device, e.platform, e.meta, g.title, m.igdb_id
       FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN game_meta m ON m.game_id = g.id
-      WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at > s.started_at AND s.minutes > 0
-        AND e.excluded = 0 AND g.hidden = 0 AND e.platform != 'romm' ORDER BY s.started_at`).all();
+      WHERE s.kind = 'play' AND ${START} IS NOT NULL AND ${END} > ${START} AND s.minutes > 0
+        AND e.excluded = 0 AND g.hidden = 0 AND e.platform != 'romm' ORDER BY ${START}`).all();
     // (once: RomM keeps the first of two with the same start, so a second send could change nothing)
     return { rows: list.map((s) => ({ key: `${at}|${s.entry_id}|${s.started_at}`, sig: 'left out', once: true, title: s.title, igdb: s.igdb_id || null, consoles: consolesOf(s), start: s.started_at, end: s.ended_at, minutes: s.minutes })) };
   },

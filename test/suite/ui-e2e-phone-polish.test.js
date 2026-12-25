@@ -47,7 +47,8 @@ describe('phone polish', UI, () => {
     try {
       const r = await page.locator('.play-row').first().evaluate((row) => {
         const box = (s) => row.querySelector(s).getBoundingClientRect();
-        return { row: row.getBoundingClientRect(), name: box('.play-open'), amt: box('.amt'), what: box('.src-what') };
+        const words = (s) => { const r = document.createRange(); r.selectNodeContents(row.querySelector(s)); return r.getBoundingClientRect(); }; // (the name's touch area reaches past its words)
+        return { row: row.getBoundingClientRect(), name: words('.play-open'), amt: box('.amt'), what: box('.src-what') };
       });
       assert.ok(r.amt.top < r.name.bottom && r.amt.left >= r.name.right, 'hours beside the name');
       assert.ok(r.what.top >= r.name.bottom - 1, 'details under it');
@@ -55,6 +56,33 @@ describe('phone polish', UI, () => {
       assert.ok(await page.locator('[data-status-guide].linkbtn svg').first().evaluate((e) => parseFloat(getComputedStyle(e).marginRight)) >= 3, 'the icon keeps a space from its words');
       await noSideways(page);
     } finally { await close(); }
+  });
+
+  const view = async (page, as) => { // (remembered, so a test puts the covers back)
+    const saved = page.waitForResponse((r) => r.url().endsWith('/settings') && r.request().method() !== 'GET');
+    await page.getByRole('button', { name: as === 'list' ? 'Show as a list' : 'Show as covers' }).click();
+    await saved;
+    await page.locator(as === 'list' ? '#lib-items .li' : '#lib-items .tile').first().waitFor();
+  };
+  test('Library list: each game\'s hours stay on one line at the row\'s end', async () => {
+    for (const root of [0, 30]) {
+      const { page, close } = await inApp('/library', { root });
+      try {
+        await page.locator('#lib-items [data-game]').first().waitFor();
+        await view(page, 'list');
+        const rows = await page.locator('#lib-items .li').evaluateAll((all) => all.map((row) => {
+          const amt = row.querySelector('.amt'); const words = document.createRange(); words.selectNodeContents(amt);
+          return { text: amt.textContent, lines: new Set([...words.getClientRects()].map((r) => Math.round(r.top))).size,
+            end: Math.round(row.getBoundingClientRect().right - words.getBoundingClientRect().right) };
+        }));
+        const timed = rows.filter((r) => /h \d+m$/.test(r.text));
+        assert.ok(timed.length > 2, `${timed.length} rows with hours and minutes`);
+        assert.deepEqual(timed.filter((r) => r.lines > 1), [], `at ${root || 'the usual'} text size`);
+        assert.equal(new Set(timed.map((r) => r.end)).size, 1, 'the hours line up');
+        await noSideways(page);
+        await view(page, 'covers');
+      } finally { await close(); }
+    }
   });
 
   test('Fill in dates and statuses: a suggestion\'s words are not squeezed by its button', async () => {

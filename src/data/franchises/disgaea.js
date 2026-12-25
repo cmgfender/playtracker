@@ -6,6 +6,11 @@ export default {
     ['Disgaea 3: Absence of Justice', 'Disgaea 3, 4 and D2', 'The PS3 games, the Prinny spin-offs, and their later versions'],
     ['Disgaea 5: Alliance of Vengeance', 'Disgaea 5 to 7', '5, 6 and 7 on PS4 and Switch, their Complete editions, and Mayhem'],
   ],
+  guide: {
+    about: "Nippon Ichi's tactical role-playing games set in the Netherworld, where levels run into the thousands.",
+    start: 'Start with the first: Laharl, Etna and Flonne come back in the later ones.',
+  },
+  look: ['#6b1f4a', '#f0a63c'],
   entries: [
     [2003, 'Disgaea: Hour of Darkness'],
     [2006, 'Disgaea 2: Cursed Memories'],

@@ -110,4 +110,33 @@ describe('Vestigo web UI, selecting games in Library', { skip: skipReason || fal
       fine(h);
     } finally { await h.close(); empty.close(); }
   });
+
+  test('Sessions: a row is picked wherever it is pressed, never opened while selecting', async () => {
+    for (const phone of [false, true]) {
+      const h = await visit('/sessions', phone ? { phone: true, viewport: { width: 390, height: 844 } } : {}); const { page } = h;
+      try {
+        const picked = () => page.locator('#s-bulk-n').innerText();
+        await page.locator('#s-select').click();
+        const rows = page.locator('#s-list .sess');
+        assert.ok(await rows.count() >= 4);
+        const press = (loc, opts) => (phone ? loc.tap() : loc.click(opts));
+        await press(rows.nth(0).locator('.ttl'));
+        assert.equal(await picked(), '1 selected');
+        assert.ok(await rows.nth(0).locator('[data-sel]').isChecked());
+        assert.match(await rows.nth(0).getAttribute('class'), /\bsel\b/);
+        if (phone) for (const i of [1, 2, 3]) await press(rows.nth(i).locator(i === 1 ? '.cover, a[aria-hidden]' : '.amt').first());
+        else await press(rows.nth(3).locator('.amt'), { modifiers: ['Shift'] });
+        assert.equal(await picked(), '4 selected');
+        await press(rows.nth(1).locator('.ttl'));
+        await press(rows.nth(2).locator('[data-sel]'));
+        assert.equal(await picked(), '2 selected', 'pressed again, or its box: not picked any more');
+        assert.equal(new URL(page.url()).pathname, '/sessions', 'no game was opened');
+        // done selecting: a row opens its game again
+        await page.locator('#s-bulk-x').click();
+        await press(page.locator('#s-list .sess .ttl').first());
+        await waitUntil(() => new URL(page.url()).pathname.startsWith('/game/'), { message: 'the game opens' });
+        fine(h);
+      } finally { await h.close(); }
+    }
+  });
 });

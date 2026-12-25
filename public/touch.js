@@ -95,3 +95,49 @@ export function swipeRows(haptic) {
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
 }
+
+const TYPED = 'input:not([type]), input[type=text], input[type=search], input[type=number], input[type=email], input[type=url], input[type=password], input[type=tel]';
+/** The field after this one in its sheet. */
+const nextField = (f) => {
+  const all = [...(f.closest('.modal')?.querySelectorAll(TYPED) || [])].filter((x) => x === f || (x.getClientRects().length && !x.disabled && !x.readOnly && !x.closest('.search')));
+  return all[all.indexOf(f) + 1];
+};
+/** What Return does in a field: 'search', 'go' (a form is sent), 'next' (another field follows in the sheet) or 'done'. */
+function returnKey(f) {
+  if (f.type === 'search' || f.closest('.search')) return 'search';
+  if (f.form?.querySelector('button:not([type]), [type=submit]')) return 'go';
+  return nextField(f) ? 'next' : 'done';
+}
+/** The keyboard's Return key says what it does, and does it: on to the next field, or the keyboard goes away. */
+export function returnKeys() {
+  const named = new WeakSet(); // (worked out again each time: fields come and go in a sheet)
+  const name = (e) => {
+    const f = e.target;
+    if (!f.matches?.(TYPED) || (f.hasAttribute('enterkeyhint') && !named.has(f))) return;
+    named.add(f);
+    f.enterKeyHint = returnKey(f);
+  };
+  document.addEventListener('touchstart', name, { passive: true, capture: true }); // (before iOS brings the keyboard up)
+  document.addEventListener('focusin', name, true);
+  document.addEventListener('keydown', (e) => {
+    const f = e.target;
+    if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !f.matches?.(TYPED) || f.closest('.palette')) return;
+    const what = returnKey(f);
+    if (what === 'go') return;
+    if (what === 'next') { e.preventDefault(); nextField(f).focus(); } else setTimeout(() => f.blur()); // (a form of one field is sent first)
+  });
+}
+
+/** Scrolling what a search found puts the keyboard away, as it does in iOS's own lists. The words stay. */
+export function scrollHidesKeyboard() {
+  let y = null;
+  document.addEventListener('touchstart', (e) => {
+    const f = document.activeElement;
+    y = e.touches.length === 1 && f?.matches?.('input') && (f.type === 'search' || f.closest('.search')) && f.getAttribute('role') !== 'combobox' && e.target !== f ? e.touches[0].clientY : null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (y === null || Math.abs(e.touches[0].clientY - y) < 12) return;
+    y = null;
+    document.activeElement?.blur?.();
+  }, { passive: true });
+}

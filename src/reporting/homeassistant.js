@@ -6,40 +6,18 @@
 // may be believed: a phone put away in the middle of a game can't leave Home Assistant thinking
 // it is still being played.
 import { ReportError, address, hostOf, request } from './common.js';
-import { brief } from '../services/brief.js';
-import { computeStreaks, dayKey, lifetime, streakDays } from '../services/stats.js';
-import { widgetCover } from '../services/glance.js';
-import { providers } from '../providers/index.js';
+import { libraryId } from './library.js';
+import { homeState } from '../services/homeassistant.js';
 
-const MIN = 60_000;
-const AGAIN = 10 * MIN;    // how often it goes again while a game is on
-const BELIEVED = 25 * 60;  // seconds a "playing" stands without being repeated
+const AGAIN = 10 * 60_000; // how often it goes again while a game is on
 
 /** What is sent. */
-export function snapshot(db, { playing = [], from = 'server', now = Date.now() } = {}) {
-  const game = db.prepare('SELECT g.hidden, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?');
-  const on = [];
-  for (const p of playing) {
-    const g = p.game_id == null ? null : game.get(p.game_id);
-    if (g?.hidden) continue; // hidden games are nobody else's business
-    on.push({ title: p.title, platform: providers[p.platform]?.label || p.platform, since: new Date(p.started_at).toISOString(), cover: g ? widgetCover(g.cover_url, g.cover_image) : null });
-  }
-  const b = brief(db, { now });
-  const last = db.prepare(`SELECT g.title, MAX(p.day) day FROM play_days p JOIN games g ON g.id = p.game_id
-    WHERE p.excluded = 0 AND p.estimated = 0 AND g.hidden = 0 GROUP BY g.id ORDER BY day DESC, SUM(p.minutes) DESC LIMIT 1`).get();
-  return {
-    v: 1, from, day: dayKey(now),
-    playing: on, playing_seconds: BELIEVED,
-    today_minutes: b?.today.minutes || 0, week_minutes: b?.minutes || 0, usual_week_minutes: b?.usual_week_minutes ?? null,
-    total_minutes: Math.round(lifetime(db).total_minutes), streak_days: computeStreaks(streakDays(db), now).current,
-    last_played: last ? { title: last.title, day: last.day } : null,
-  };
-}
+export const snapshot = (db, opts) => homeState(db, opts);
 
 /** Our integration says so in its answer. Home Assistant itself answers "fine" to any webhook, also a wrong one. */
 async function post(config, body, fetch) {
   const answer = await request(config.url, { name: 'Home Assistant', fetch, body });
-  if (answer?.vestigo !== true) throw new ReportError(`${hostOf(config.url)} answered, but not the Vestigo integration. Check that it is added in Home Assistant, and copy its link again`);
+  if (answer?.vestigo !== true) throw new ReportError(`${hostOf(config.url)} answered, but not the Vestigo integration. Check that it is added in Home Assistant, and copy its link again`, { field: 'url' });
 }
 
 export const homeassistant = {
@@ -51,10 +29,10 @@ export const homeassistant = {
   snapshot: true, // one state, not a list of games
   live: true,     // also goes when a game starts or stops
   fields: [{ key: 'url', label: 'Your Home Assistant link', secret: true, placeholder: 'http://homeassistant.local:8123/api/webhook/...',
-    help: 'In HACS, add github.com/cmgfender/vestigo-homeassistant as a custom repository and install Vestigo. Then add it under Settings › Devices & services, and copy the link it shows.' }],
+    help: 'In HACS, add github.com/cmgfender/vestigo-homeassistant as a custom repository and install Vestigo. Then add it under Settings › Devices & services, choose the private link, and copy it here.' }],
   notes: [
-    'Home Assistant gets the games being played now, your hours today, in the last 7 days and in all, your streak, and the last game you played.',
-    'Hidden games are never sent as being played or last played. Their hours count in the totals, as they do here.',
+    'Home Assistant gets the games being played now, your hours, your streak, the last game you played, what to play next, your next release, new trophies and finished games, and whether each account still syncs.',
+    'Hidden games are never named. Their hours count in the totals, as they do here.',
     'From the iPhone it is sent while the app is open and when iOS lets it refresh in the background. A game counts as over after 25 minutes without news.',
     'Use the link from one place: a server or an iPhone, not both. The last one to send wins.',
   ],
@@ -62,13 +40,14 @@ export const homeassistant = {
   check(config) {
     const url = address(config.url);
     const u = new URL(url);
-    if (!/\/api\/webhook\/[^/]+$/.test(u.pathname) && !(u.hostname === 'hooks.nabu.casa' && u.pathname.length > 1)) throw new ReportError('A Home Assistant link has /api/webhook/ in it. Copy it from the Vestigo integration again', { status: 400 });
+    if (!/\/api\/webhook\/[^/]+$/.test(u.pathname) && !(u.hostname === 'hooks.nabu.casa' && u.pathname.length > 1)) throw new ReportError('A Home Assistant link has /api/webhook/ in it. Copy it from the Vestigo integration again', { status: 400, field: 'url' });
     return { url };
   },
   where: (config) => new URL(config.url).host,
 
-  rows({ db, playing = () => [], runtime, now = Date.now() }) {
-    const state = snapshot(db, { playing: playing(), from: runtime === 'ios' ? 'iphone' : 'server', now });
+  rows({ db, settings, playing = () => [], runtime, now = Date.now() }) {
+    const id = settings ? libraryId(settings) : null;
+    const state = snapshot(db, { playing: playing(), from: runtime === 'ios' ? 'iphone' : 'server', weekStartsOn: settings?.get('week_starts_on') ?? 1, id, now });
     const again = state.playing.length ? Math.floor(now / AGAIN) : 0;
     return { rows: [{ key: 'state', sig: JSON.stringify([state, again]), title: '', state }] };
   },

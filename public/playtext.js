@@ -9,7 +9,7 @@
 // readPlayText(text, ctx) -> {
 //   plays: [{ on: { platform, label, by } | null, from, to (YYYY-MM-DD) | null, minutes | null,
 //             minutes_by, status | null, separate, why: [text] }],
-//   asks: [{ kind: 'on' | 'year' | 'era' | 'days', ... }]  (questions to answer before saving),
+//   asks: [{ kind: 'on' | 'year' | 'era' | 'days' | 'day', ... }]  (questions to answer before saving),
 //   warn: [text], marks: [{ start, end, kind }] (the words used), unused: [word],
 // }
 // `by` says where a value came from: 'said' (you typed it) or a guess ('only', 'copy', 'launch',
@@ -20,7 +20,7 @@
 //   label, aliases }] (GET /playthroughs/platforms), eras: [{ name, from, to }] (your own),
 //   south: true below the equator (seasons flip), anchors: { beat, first, last, sequel } (days you
 //   played it, beat it, the sequel came out: "a little after beating it"), answers: { on, year, days,
-//   eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } }, app: the app's name (brand.js) }
+//   day: { '5/6/2023': 'YYYY-MM-DD' }, eras: { name: { from, to } }, anchors: { beat: 'YYYY-MM' } }, app: the app's name (brand.js) }
 
 const DAYMS = 86400000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -44,16 +44,50 @@ const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** "29 Jun 1998" */
 export const dayWords = (s) => { const [y, m, d] = parts(s); return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`; };
+/**
+ * A month typed by hand, as "2004-06": Firefox, and Safari on a Mac, have no month field and show a plain
+ * box instead. Reads "June 2004", "jun 2004", "6/2004" and "2004-06". '' = nothing typed, null = not a month.
+ */
+export function readMonth(text) {
+  const words = String(text || '').toLowerCase().match(/[a-z]+|\d+/g) || [];
+  if (!words.length) return String(text || '').trim() ? null : '';
+  const year = words.find((w) => /^(19|20)\d\d$/.test(w));
+  const [m, more] = words.filter((w) => w !== year);
+  if (!year || !m || more) return null;
+  const n = /^\d{1,2}$/.test(m) ? Number(m) : m.length >= 3 ? MONTHS.findIndex((x) => x.toLowerCase().startsWith(m)) + 1 : 0;
+  return n >= 1 && n <= 12 ? `${year}-${String(n).padStart(2, '0')}` : null;
+}
 
 // ---------------------------------------------------------------------------------------------
 // words
 // ---------------------------------------------------------------------------------------------
-const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, eighty: 80, hundred: 100, 'a hundred': 100, 'a couple': 2, 'a couple of': 2, couple: 2, 'a few': 3, few: 3, several: 5, dozens: 30, 'dozens of': 30, hundreds: 200, 'hundreds of': 200, 'a dozen': 12, dozen: 12 };
+const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100, 'a hundred': 100, 'a couple': 2, 'a couple of': 2, couple: 2, 'a few': 3, few: 3, several: 5, dozens: 30, 'dozens of': 30, hundreds: 200, 'hundreds of': 200, 'a dozen': 12, dozen: 12 };
 const VAGUE = new Set(['a couple', 'a couple of', 'couple', 'a few', 'few', 'several', 'dozens', 'dozens of', 'hundreds', 'hundreds of']);
-const NUMRE = '(\\d[\\d,]*(?:\\.\\d+)?|a hundred|a couple of|a couple|couple|a few|few|several|dozens of|dozens|hundreds of|hundreds|a dozen|dozen|an|a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|eighty|hundred)';
+const ONES = 'one|two|three|four|five|six|seven|eight|nine';
+const TEENS = 'ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen';
+const TENS = 'twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety';
+const UNDER100 = `(?:(?:${TENS})(?:[- ](?:${ONES}))?|${TEENS}|${ONES})`;
+// numbers of several words come first, or "twenty-five hours" would be read as five
+const COMPOUND = `(?:(?:(?:a\\s+)?couple(?:\\s+of)?|(?:a\\s+)?few|several)\\s+hundred|(?:a|${UNDER100})\\s+thousand|(?:a|${ONES})\\s+hundred(?:\\s+(?:and\\s+)?${UNDER100})?|hundred\\s+(?:and\\s+)?${UNDER100}|(?:${TENS})[- ](?:${ONES}))`;
+const NUMRE = `(\\d[\\d,]*(?:\\.\\d+)?(?:k|\\s*thousand)?|${COMPOUND}|a hundred|a couple of|a couple|couple|a few|few|several|dozens of|dozens|hundreds of|hundreds|a dozen|dozen|an|a|${ONES}|${TEENS}|${TENS}|hundred)`;
+/** "a hundred and fifty", "twenty-five", "two thousand": the words added up. */
+const wordNum = (w) => {
+  let sum = 0; let n = 0;
+  for (const x of w.replace(/\b(?:and|of)\b/g, ' ').replace(/\ba (?=couple|few)/g, '').split(/[\s-]+/).filter(Boolean)) {
+    if (x === 'hundred') n = (n || 1) * 100;
+    else if (x === 'thousand') { sum += (n || 1) * 1000; n = 0; } else if (Object.hasOwn(NUMW, x)) n += NUMW[x];
+    else return undefined;
+  }
+  return sum + n;
+};
+const isVague = (w) => VAGUE.has(w) || /\b(?:couple|few|several)\b/.test(w);
 // "1,234" is a thousand and more; "1,5" and "2,25" (one or two digits after the comma) are a decimal comma: 1.5, 2.25
-const num = (w) => (/^\d/.test(w) ? Number(/^\d+,\d{1,2}$/.test(w) ? w.replace(',', '.') : w.replace(/,/g, '')) : NUMW[w]);
-const MONRE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const num = (w) => {
+  if (!/^\d/.test(w)) return NUMW[w] ?? wordNum(w);
+  const d = w.replace(/\s*(?:k|thousand)$/, '');
+  return Number(/^\d+,\d{1,2}$/.test(d) ? d.replace(',', '.') : d.replace(/,/g, '')) * (d === w ? 1 : 1000);
+};
+const MONRE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
 const monOf = (w) => MON.indexOf(w.slice(0, 3)) + 1;
 const YRE = "(\\d{4}|'\\d{2})";
 // a year right after a month, season or holiday may be bare: "summer 98", "March 04"
@@ -66,7 +100,7 @@ const yr = (w, today) => {
 const FILLER = new Set(('i ive i\'ve id i\'d we me my mine it its it\'s the a an and or of for to in on at during about around roughly approximately approx maybe probably like ' +
   'played play playing plays was were is when back then over game this that whole all mostly just got had did do spent put into total altogether time times ' +
   'think guess some lot lots really so very least once first really pretty much basically straight solid good easily well over under than more less ' +
-  'started start finished-up up through thru from til till until while also too ~ + , . ! ? - – —').split(/\s+/));
+  'since started start finished-up up through thru from til till until while also too ~ + , . ! ? - – —').split(/\s+/));
 
 // life stretches: a phrase, the era name it is asked as, and the names an era of yours may have for it
 const LIFE = [
@@ -239,19 +273,26 @@ function readPart(seg, base, ctx, idx) {
     m => mixed(num(m[1]),30,m[2]));
   take(new RegExp(`\\b${NUMRE}(?:\\s+and\\s+a\\s+half|\\s*½)\\s*(?:hours?|hrs?|h)${rateSuffix}`), 'hours',
     m => mixed(num(m[1]),30,m[2]));
+  // "half an hour", "1/2 hour", "1 1/2 hours", "three quarters of an hour"
+  take(/(?:\b(\d+)\s*)?(?:\b(half|quarter|three[- ]quarters|[13]\/[24])|([½¼¾]))\s*(?:of\s+)?(?:an?\s+)?(?:hours?|hrs?|h)\b/, 'hours', (m) => {
+    const part = { half: 30, '1/2': 30, '½': 30, quarter: 15, '1/4': 15, '¼': 15, '3/4': 45, '¾': 45 }[m[2] || m[3]] || (/^three/.test(m[2] || '') ? 45 : 0);
+    if (!part) return false;
+    out.minutes = Number(m[1] || 0) * 60 + part; out.minutes_by = 'said';
+  });
+  // "1h30", as a timetable writes it
+  take(/\b(\d+)h([0-5]\d)\b/, 'hours', m => mixed(Number(m[1]),Number(m[2])));
   take(new RegExp(`\\b(\\d+)\\s*m${rateSuffix}`), 'hours', m => mixed(0,Number(m[1]),m[2]));
   // hours: a rate first ("2 hours a day"), then an amount ("about 100 hours", "100h", "4 days of play")
   take(new RegExp(`${NUMRE}\\s*(?:\\+\\s*)?(hours?|hrs?|h|minutes?|mins?)\\s*(?:a|per|each|every)\\s*(day|night|week(?:end)?)\\b`), 'hours', (m) => {
     const n = num(m[1]); if (!n) return false;
     const perDay = (/^m/.test(m[2]) ? n : n * 60) / (/^week/.test(m[3]) ? 7 : 1);
-    out.rate = perDay; out.minutes_by = VAGUE.has(m[1]) ? 'vague' : 'said';
+    out.rate = perDay; out.minutes_by = isVague(m[1]) ? 'vague' : 'said';
   });
-  take(/\bhalf an hour\b/, 'hours', () => { out.minutes = 30; out.minutes_by = 'said'; });
   take(new RegExp(`\\b${NUMRE}\\s*(?:\\+\\s*)?(?:(?:-|to)\\s*(\\d[\\d,]*)\\s*)?(hours?|hrs?|hr|h|minutes?|mins?)\\b`), 'hours', (m) => {
     let n = num(m[1]); if (!n) return false;
     if (m[2]) n = (n + num(m[2])) / 2;
     out.minutes = Math.round(/^m/.test(m[3]) ? n : n * 60);
-    out.minutes_by = VAGUE.has(m[1]) ? 'vague' : 'said';
+    out.minutes_by = isVague(m[1]) ? 'vague' : 'said';
   });
   take(new RegExp(`\\b${NUMRE}\\s+(days?|weeks?)\\s+(of\\s+(?:play(?:\\s?time)?|game\\s?time|in-?game(?: time)?)|played|straight)\\b`), 'hours', (m) => {
     const n = num(m[1]); if (!n) return false;
@@ -265,6 +306,117 @@ function readPart(seg, base, ctx, idx) {
     out.minutes = n; out.minutes_by = 'clock';
   });
   take(new RegExp(`\\b(?:for|over)\\s+${NUMRE}\\s+(days?)\\b`), 'hours', (m) => { const n = num(m[1]); if (!n) return false; out.daysAsk = n; });
+
+  // The day it was played, before the consoles: "on Dec 20" is a day, not a console called "Dec 20".
+  const range = (from, to, by = 'said', words = null) => out.ranges.push({ from, to, by, words });
+  {
+    const real = (y, mo, d) => mo >= 1 && mo <= 12 && d >= 1 && d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const exact = []; // days with their year
+    const open = []; // days without one: [month, day]
+    const before = marks.length;
+    const src = (m) => (m.index == null ? m[0] : seg.slice(m.index, m.index + m[0].length)); // as typed
+    const bad = (m) => { out.asks.push({ kind: 'day', text: src(m).replace(/^(?:on|in|of|during|around)\s+/i, '').trim(), options: [] }); };
+    const known = (m, y, mo, d) => (real(y, mo, d) ? void exact.push(ymd(y, mo, d)) : bad(m));
+    const yearless = (m, mo, d) => (real(2024, mo, d) ? void open.push([mo, d]) : bad(m));
+    // "before June 5", "until June 5": no day of play
+    const bound = (i) => /\b(?:before|after|by|until|till|til)\s+(?:the\s+)?$/.test(w.slice(0, i));
+    const DAY = '(\\d{1,2})(?:st|nd|rd|th)?';
+    const YEAR = "(\\d{4}|'\\d{2})";
+    const TO = '\\s*(?:-|–|to|through|thru|until|till|and)\\s*';
+    take(/\b(\d{4})-(\d{2})-(\d{2})\b/, 'when', (m) => known(m, +m[1], +m[2], +m[3]));
+    // "June 5-10, 2024", "June 5 to 10"; "5-10 June"
+    take(new RegExp(`\\b${MONRE}\\s+${DAY}${TO}${DAY}(?:,?\\s+${YEAR})?\\b(?![/.:]?\\d)(?!\\s+${MONRE})`), 'when', (m, i) => {
+      if (bound(i) || +m[2] > 31 || +m[3] > 31 || +m[2] > +m[3]) return false;
+      for (const d of [m[2], m[3]]) if (m[4]) known(m, yr(m[4], today), monOf(m[1]), +d); else yearless(m, monOf(m[1]), +d);
+    });
+    take(new RegExp(`\\b${DAY}${TO}${DAY}\\s+(?:of\\s+)?${MONRE}(?:,?\\s+${YEAR})?\\b`), 'when', (m, i) => {
+      if (bound(i) || +m[1] > 31 || +m[2] > 31 || +m[1] > +m[2]) return false;
+      for (const d of [m[1], m[2]]) if (m[4]) known(m, yr(m[4], today), monOf(m[3]), +d); else yearless(m, monOf(m[3]), +d);
+    });
+    // "Dec 20 to Dec 25": days, though each alone could be a year; "June 29 to July 4, 1998"
+    take(new RegExp(`\\b${MONRE}\\s+${DAY}${TO}${MONRE}\\s+${DAY}(?:,?\\s+${YEAR})?\\b(?![/.:]?\\d)`), 'when', (m, i) => {
+      if (bound(i) || !+m[2] || !+m[4] || +m[2] > 31 || +m[4] > 31 || m[2][0] === '0' || m[4][0] === '0') return false;
+      const [a, b] = [monOf(m[1]), monOf(m[3])];
+      if (!m[5]) { yearless(m, a, +m[2]); yearless(m, b, +m[4]); return; }
+      const y = yr(m[5], today);
+      known(m, a > b ? y - 1 : y, a, +m[2]); known(m, y, b, +m[4]);
+    });
+    take(new RegExp(`\\b${MONRE}\\s+${DAY},?\\s+${YEAR}\\b`), 'when', (m) => { if (+m[2] > 31) return false; return known(m, yr(m[3], today), monOf(m[1]), +m[2]); });
+    take(new RegExp(`\\b${DAY}\\s+(?:of\\s+)?${MONRE},?\\s+${YEAR}\\b`), 'when', (m) => { if (+m[1] > 31) return false; return known(m, yr(m[3], today), monOf(m[2]), +m[1]); });
+    take(/\b(christmas|xmas|new year'?s?) (eve|day)(?:,?\s+(?:of\s+)?(\d{4}|'\d{2}))?\b/, 'when', (m, i) => {
+      if (bound(i)) return false;
+      const eve = m[2] === 'eve';
+      const [mo, d] = /mas$/.test(m[1]) ? [12, eve ? 24 : 25] : eve ? [12, 31] : [1, 1];
+      return m[3] ? known(m, yr(m[3], today), mo, d) : yearless(m, mo, d);
+    });
+    // "20 Dec", "the 5th of June"
+    take(new RegExp(`\\b${DAY}\\s+(?:of\\s+)?${MONRE}\\b`), 'when', (m, i) => {
+      if (bound(i) || +m[1] > 31 || !+m[1]) return false;
+      return yearless(m, monOf(m[2]), +m[1]);
+    });
+    // "June 5", "June 5th", "on Dec 20". Two bare digits may be a year ("March 04", "December 98"): a day
+    // after "on", where play is dated today unless you say so (nowDefault), and when it is no year so far.
+    take(new RegExp(`\\b(?:(on|in|of|during|around)\\s+)?${MONRE}\\s+(\\d{1,2})(st|nd|rd|th)?\\b(?![/.:]?\\d)`), 'when', (m, i) => {
+      const d = +m[3];
+      if (bound(i) || !d || d > 31) return false;
+      const day = m[4] || m[3].length === 1 || m[1] === 'on' || d > ty % 100
+        || (m[3][0] !== '0' && ctx.nowDefault && !/^(?:in|of|during|around)$/.test(m[1] || ''));
+      if (!day) return false;
+      return yearless(m, monOf(m[2]), d);
+    });
+    // "12/20/2026", "20.12.2026", "on 12/20". A number over 12 is the day; when both could be the month, it is asked.
+    take(/(^|[^\w/.:,-])(\d{1,2})([/.-])(\d{1,2})\3(\d{4}|\d{2})\b(?![/.-]?\d)|(^|[^\w/.:,-])(\d{1,2})\/(\d{1,2})\b(?![/.-]?\d|\s*(?:hours?|hrs?|h|of)\b)/, 'when', (m, i) => {
+      const text = m[0].slice((m[1] ?? m[6]).length);
+      const [a, b] = m[2] ? [+m[2], +m[4]] : [+m[7], +m[8]];
+      if (!a || !b || (a > 12 && b > 12) || a > 31 || b > 31 || text === '24/7' || bound(i + m[0].length - text.length)) return false;
+      const y = m[5] ? yr(m[5], today) : null;
+      const on = /\bon\s*$/.test(w.slice(0, i + m[0].length - text.length));
+      const both = a <= 12 && b <= 12 && a !== b && m[3] !== '.';
+      // ("8/10" is as likely a rating)
+      if (!y && both && !on) return false;
+      if (both) {
+        const said = ctx.answers?.day?.[text];
+        if (said) { exact.push(said); return; }
+        const last = (mo, d) => { const x = ymd(y || ty, mo, d); return y || x <= today ? x : ymd(ty - 1, mo, d); };
+        out.asks.push({ kind: 'day', text, options: [[a, b], [b, a]].filter(([mo, d]) => real(y || 2024, mo, d)).map(([mo, d]) => last(mo, d)) });
+        return;
+      }
+      const [mo, d] = m[3] === '.' || a > 12 ? [b, a] : [a, b];
+      return y ? known([text], y, mo, d) : yearless([text], mo, d);
+    });
+    const since = marks.length > before && /\b(?:since|starting)\s+(?:on\s+)?$/.test(w.slice(0, marks[before].start - base));
+    if (exact.length) { exact.sort(); range(exact[0], since ? maxS(exact[0], today) : exact[exact.length - 1]); }
+    if (open.length) {
+      let [a, b] = [open[0], open[open.length - 1]];
+      // "Dec 22 and Dec 20": the short way round
+      const at = ([mo, d]) => (mo - 1) * 31 + d;
+      if ((at(b) - at(a) + 372) % 372 > 186) [a, b] = [b, a];
+      const name = ([mo, d]) => `${d} ${MONTHS[mo - 1]}`;
+      out.rec.push({ kind: 'day', a, b, since, words: at(a) === at(b) ? name(a) : `${name(a)} to ${name(b)}` });
+    }
+    // "on the 5th": the last one
+    if (!open.length && !exact.length) {
+      take(/\bon the (\d{1,2})(?:st|nd|rd|th)\b(?!\s+(?:of|day|time|try|attempt|run|play\w*|floor|level|anniversary)\b)/, 'when', (m) => {
+        const d = +m[1];
+        if (!d || d > 31 || new RegExp(`\\b${MONRE}\\b|\\b${YRE}\\b`).test(w)) return false;
+        for (let k = 0; k < 4; k++) {
+          const [y, mo] = parts(addMonths(`${today.slice(0, 8)}01`, -k));
+          if (real(y, mo, d) && ymd(y, mo, d) <= today) { range(ymd(y, mo, d), ymd(y, mo, d)); return; }
+        }
+        return false;
+      });
+    }
+  }
+  const dayRange = (d, end, words) => { range(d, d, 'said', words); if (end) out.endAt = end; };
+  /** The most recent such day before today. */
+  const weekday = (name, part) => {
+    const back = ((new Date(`${today}T12:00:00Z`).getUTCDay() - ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(name.slice(0, 3)) + 7) % 7) || 7;
+    dayRange(addDays(today, -back), { morning: '11:00', afternoon: '16:00', evening: '22:00', night: '23:00' }[part] || null);
+  };
+  // "Sat 3h", "on Sat for 3 hours": the day, not a Sega Saturn, where play is hours of a day or two
+  if (ctx.nowDefault || (out.minutes > 0 && out.minutes <= 24 * 60)) {
+    take(/(?:^|[,.;]|\b(?:on|last|this)\b)\s*(sun|mon|tues?|wed|thur?s?|fri|sat)(?:\s+(morning|afternoon|evening|night))?(?=\s*(?:$|[,.;]|(?:for|and)\b))/, 'when', (m) => weekday(m[1], m[2]));
+  }
 
   // someone else's console, or another time through: a play of its own (not in any account's hours)
   take(/\b(?:my|a|his|her|their|our)\s+(?:best\s+)?(friend|buddy|brother|sister|cousin|roommate|room-mate|dad|mom|mum|father|mother|uncle|aunt|neighbou?r|kid|son|daughter|grandparents|grandma|grandpa|parents|girlfriend|boyfriend|wife|husband)(?:'s|s'|s)\b/, 'on', () => { out.separate = true; });
@@ -294,7 +446,7 @@ function readPart(seg, base, ctx, idx) {
         // a console Vestigo does not know, written with capitals or numbers ("on my Atari Lynx"): kept as typed
         const orig = seg.slice(m.index + m[0].indexOf(m[1]));
         const mm = /^((?:[A-Z][\w-]*|\d[\w-]*)(?:\s+(?:[A-Z][\w-]*|\d[\w-]*)){0,2})/.exec(orig);
-        if (mm && !/^(?:Christmas|Thanksgiving|Halloween|Easter|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Steam\s+Deck)$/.test(mm[1]) && !/^\d+$/.test(mm[1])) {
+        if (mm && !/^(?:Christmas|Thanksgiving|Halloween|Easter|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Steam\s+Deck|\d+(?:st|nd|rd|th).*)$/.test(mm[1]) && !/^\d+$/.test(mm[1])) {
           const len = m[0].indexOf(m[1]) + mm[1].length;
           out.on = { platform: null, label: mm[1], by: 'said' };
           mark(base + m.index, base + m.index + len, 'on');
@@ -324,7 +476,7 @@ function readPart(seg, base, ctx, idx) {
   // when, tied to the game: "at release", "the year it came out", "two years after it came out"
   const ITCAME = "(?:it|the game)\\s+(?:first\\s+)?(?:came out|launched|was released|released|dropped|hit shelves)|(?:its\\s+)?(?:release|launch)";
   take(new RegExp(`\\b(?:the\\s+)?(?:first\\s+)?(day|week|month|year)\\s+(?:that\\s+)?(?:${ITCAME})\\b`), 'when', (m) => { out.release = { kind: m[1] }; });
-  take(new RegExp(`\\b${NUMRE}\\s+(years?|months?)\\s+(?:after|later than|since)\\s+(?:${ITCAME})\\b`), 'when', (m) => { const n = num(m[1]); if (!n) return false; out.release = { kind: 'after', n, unit: m[2][0] === 'y' ? 'y' : 'm', vague: VAGUE.has(m[1]) }; });
+  take(new RegExp(`\\b${NUMRE}\\s+(years?|months?)\\s+(?:after|later than|since)\\s+(?:${ITCAME})\\b`), 'when', (m) => { const n = num(m[1]); if (!n) return false; out.release = { kind: 'after', n, unit: m[2][0] === 'y' ? 'y' : 'm', vague: isVague(m[1]) }; });
   take(/\b(?:on\s+)?(?:day one|day 1|launch day|release day|the day it came out|launch night|midnight launch)\b/, 'when', () => { out.release = { kind: 'day' }; });
   take(new RegExp(`\\b(?:(?:right|just|soon)\\s+)?(?:at|on|around|near|after|when|from|since)\\s+(?:its\\s+|the\\s+)?(?:release|launch)\\b|\\b(?:(?:right|just)\\s+)?when\\s+(?:${ITCAME})\\b|\\bnew\\b(?=.*\\b(?:came out|release|launch))`), 'when', () => { if (!out.release) out.release = { kind: 'release' }; });
 
@@ -346,15 +498,6 @@ function readPart(seg, base, ctx, idx) {
   }
 
   // when, on the calendar
-  const range = (from, to, by = 'said', words = null) => out.ranges.push({ from, to, by, words });
-  // exact days: "June 29, 1998", "29 June 1998", "1998-06-29"
-  const dayFrom = (mon, d, y) => { const mo = monOf(mon); const dd = Number(d); return mo && dd >= 1 && dd <= 31 ? ymd(y, mo, dd) : null; };
-  const exact = [];
-  take(/\b(\d{4})-(\d{2})-(\d{2})\b/, 'when', (m) => { exact.push(ymd(+m[1], +m[2], +m[3])); });
-  take(new RegExp(`\\b${MONRE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`), 'when', (m) => { const d = dayFrom(m[1], m[2], +m[3]); if (!d) return false; exact.push(d); });
-  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONRE}\\s+(\\d{4})\\b`), 'when', (m) => { const d = dayFrom(m[2], m[1], +m[3]); if (!d) return false; exact.push(d); });
-  if (exact.length) { exact.sort(); range(exact[0], exact.length > 1 ? exact[exact.length - 1] : exact[0]); }
-
   // month ranges: "March to June 2010", "from Nov 2009 to Feb 2010", "March-June"
   take(new RegExp(`\\b(?:from\\s+|between\\s+)?${MONRE}(?:\\s+(?:of\\s+)?${YRE})?\\s*(?:-|–|to|through|thru|until|till|and)\\s*${MONRE}(?:\\s+(?:of\\s+)?${YRE})?\\b`), 'when', (m) => {
     const a = monOf(m[1]); const b = monOf(m[3]);
@@ -400,8 +543,6 @@ function readPart(seg, base, ctx, idx) {
   // not play yet: never read as part of the title, and never dated today instead
   take(/\b(?:tomorrow(?: (?:morning|afternoon|evening|night))?|next (?:week(?:end)?|month|year|(?:sun|mon|tues|wednes|thurs|fri|satur)day(?: (?:morning|afternoon|evening|night))?))\b/, 'when', () => { out.future = true; });
   // recent days: "today", "last night", "yesterday", "on Saturday", "3 days ago" (a session, when it has hours)
-  const DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-  const dayRange = (d, end, words) => { out.ranges.push({ from: d, to: d, by: 'said', words }); if (end) out.endAt = end; };
   take(/\b(?:just now|right now|earlier today|today|this evening|tonight)\b/, 'when', (m) => dayRange(today, 'now'));
   take(/\bthis morning\b/, 'when', () => dayRange(today, '11:00'));
   take(/\bthis afternoon\b/, 'when', () => dayRange(today, '16:00'));
@@ -412,9 +553,7 @@ function readPart(seg, base, ctx, idx) {
   take(/\byesterday\b/, 'when', () => dayRange(addDays(today, -1)));
   take(new RegExp(`\\b${NUMRE}\\s+days?\\s+ago\\b`), 'when', (m) => { const n = num(m[1]); if (!n || n > 400) return false; dayRange(addDays(today, -n)); });
   take(/\b(?:(?:on|last|this past|this)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?:\s+(morning|afternoon|evening|night))?\b/, 'when', (m) => {
-    // the most recent one before today
-    const back = ((new Date(`${today}T12:00:00Z`).getUTCDay() - DOW.indexOf(m[1]) + 7) % 7) || 7;
-    dayRange(addDays(today, -back), { morning: '11:00', afternoon: '16:00', evening: '22:00', night: '23:00' }[m[2]] || null);
+    weekday(m[1], m[2]);
   });
 
   // "last weekend", "over the weekend": the last Saturday and Sunday that have begun. Said on one of
@@ -434,7 +573,7 @@ function readPart(seg, base, ctx, idx) {
   take(/\blast month\b/, 'when', () => { const [y, mo] = parts(addMonths(today.slice(0, 8) + '01', -1)); range(ymd(y, mo, 1), lastOf(y, mo)); });
   take(new RegExp(`\\b${NUMRE}\\s+(years?|months?|weeks?)\\s+ago\\b`), 'when', (m) => {
     const n = num(m[1]); if (!n) return false;
-    const by = VAGUE.has(m[1]) ? 'vague' : 'said';
+    const by = isVague(m[1]) ? 'vague' : 'said';
     if (m[2][0] === 'y') { const y = ty - n; range(ymd(y, 1, 1), ymd(y, 12, 31), by); }
     else if (m[2][0] === 'm') { const s = addMonths(today, -n); const [y, mo] = parts(s); range(ymd(y, mo, 1), lastOf(y, mo), by); }
     else { const s = addDays(today, -7 * n); range(s, addDays(s, 6), by); }
@@ -480,6 +619,7 @@ function readPart(seg, base, ctx, idx) {
 function recIn(r, y, south) {
   if (r.kind === 'season') return seasonIn(r.name, y, r.part, south);
   if (r.kind === 'holiday') return HOLIDAY[r.key](y);
+  if (r.kind === 'day') return { from: ymd(y, ...r.a), to: r.since ? '9999-12-31' : ymd(r.b[0] < r.a[0] ? y + 1 : y, ...r.b) };
   return r.b >= r.a ? { from: ymd(y, r.a, 1), to: lastOf(y, r.b) } : { from: ymd(y, r.a, 1), to: lastOf(y + 1, r.b) };
 }
 const recName = (r, from) => (r.kind === 'season' && r.name === 'winter' ? `winter ${yearOf(from)}–${String(yearOf(from) + 1).slice(2)}` : `${r.words} ${yearOf(from)}`);
@@ -627,7 +767,7 @@ function guessOn(p, win, ctx, idx, asks, why, prev) {
   if (ctx.answers?.on) { const hit = consoleOf(idx, ctx.answers.on) || { platform: null, label: String(ctx.answers.on) }; return { ...hit, by: 'answer' }; }
   if (prev?.by === 'said') return { ...prev, by: 'before' };
   // when is still asked: the console is worked out from the answer
-  if (!win && asks.some((a) => a.kind === 'year' || a.kind === 'era')) return null;
+  if (!win && asks.some((a) => ['year', 'era', 'day'].includes(a.kind))) return null;
   const startYear = win ? yearOf(win.from) : null;
   const seen = new Set();
   const all = (ctx.releasedOn || []).map((n) => consoleOf(idx, n, true)).filter((c) => c && c.platform && !seen.has(c.platform) && seen.add(c.platform));
@@ -672,7 +812,7 @@ export function readPlayText(text, ctx = {}) {
       const between = src.slice(first.end,next.start);
       const split = /\band\b|,|\n|\+/i.exec(between);
       const point = split && first.end + split.index;
-      const dated = part => /\b(?:yesterday|today|last night|this (?:morning|afternoon|evening)|days? ago|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(part);
+      const dated = part => /\b(?:yesterday|today|last night|this (?:morning|afternoon|evening)|days? ago|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(part) || new RegExp(`\\b(?:${MONRE}\\s+\\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONRE})\\b|\\bon the \\d|\\b\\d{1,2}/\\d{1,2}\\b(?!\\s*h)`, 'i').test(part);
       if (point && dated(src.slice(cuts[i],point)) && dated(src.slice(point, cuts[i+1]))) {
         cuts.splice(i+1,0,point);
         i--;
@@ -696,6 +836,15 @@ export function readPlayText(text, ctx = {}) {
       else if (a !== 'span') asks.push({ kind: 'days', n: p.daysAsk });
     }
     if (p.future) { warn.push('That hasn’t happened yet. Add it once you’ve played, or change the day.'); asks.push({ kind: 'future' }); }
+    // "3 hours on Dec 20": the last one, when it is a sitting or two or play you log now; else the year is asked
+    const day = p.rec[0]?.kind === 'day' && !c.answers?.year && !p.ranges.length && !p.eras.length && !p.release && !p.rel && !p.asks.length ? p.rec[0] : null;
+    if (day && (c.nowDefault || (p.minutes != null && p.minutes <= 24 * 60))) {
+      const y = yearOf(c.today);
+      let at = recIn(day, y);
+      if ((day.since ? at.from : at.to) > c.today || (day.a[0] === 2 && day.a[1] === 29 && !at.from.endsWith('02-29'))) at = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => recIn(day, y - k)).find((x) => day.a[1] !== 29 || day.a[0] !== 2 || x.from.endsWith('02-29'));
+      p.rec.shift();
+      p.ranges.push({ from: at.from, to: minS(at.to, c.today), by: 'said' });
+    }
     // hours and nothing about when, where you log play (the + buttons): today, ending now
     if (c.nowDefault && !p.future && ((p.minutes != null && p.minutes <= 24 * 60) || p.rate) && !p.ranges.length && !p.rec.length && !p.eras.length && !p.release && !p.rel && !p.asks.length) {
       p.ranges.push({ from: c.today, to: c.today, by: 'now' }); p.endAt = 'now';
@@ -719,7 +868,7 @@ export function readPlayText(text, ctx = {}) {
     let minutes = p.minutes;
     let by = p.minutes_by;
     if (minutes == null && p.rate) {
-      if (wins.length) { minutes = Math.round(p.rate * wins.reduce((a, x) => a + days(x.from, x.to), 0)); why.push(`${Math.round((p.rate / 60) * 10) / 10} hours a day over ${wins.reduce((a, x) => a + days(x.from, x.to), 0)} days`); }
+      if (wins.length) { minutes = Math.round(p.rate * wins.reduce((a, x) => a + days(x.from, x.to), 0)); const over = wins.reduce((a, x) => a + days(x.from, x.to), 0); why.push(`${hoursADay(Math.round((p.rate / 60) * 10) / 10)} over ${over} ${over === 1 ? 'day' : 'days'}`); }
       else warn.push('Say when too, so the hours a day can be added up.');
     }
     if (by === 'vague' && minutes != null) why.push(`Hours: about ${Math.round(minutes / 60)}, from “${p.marks.find((x) => x.kind === 'hours') ? src.slice(p.marks.find((x) => x.kind === 'hours').start, p.marks.find((x) => x.kind === 'hours').end).trim() : ''}”`);
@@ -872,4 +1021,34 @@ export function exactPlaytime(minutes) {
   const h = Math.floor(Math.abs(m) / 60), rest = Math.abs(m) % 60;
   return (m < 0 ? '−' : '') + (h ? h.toLocaleString() + 'h' : '') +
     (h && rest ? ' ' : '') + (rest || !h ? rest + 'm' : '');
+}
+
+// How the engine explains the dates it gave to older hours, in words for the game page. (The notes
+// are saved with each game as the engine wrote them, so they are put into words here, where a
+// library dated long ago reads the same as one dated today.)
+/** @type {[RegExp, (m: RegExpMatchArray) => string][]} */
+const DATE_REASONS = [
+  [/^(\d+) min placed in the last (\d+) days/, (m) => `${exactPlaytime(Number(m[1]))} played in the ${m[2]} days before tracking began`],
+  [/^Charting disabled for this game$/, () => 'You left these hours out of the charts'],
+  [/^No dates available/, () => 'No dates are known, so these hours count only in your lifetime total'],
+  [/^The rest does not fit after the first played date/, () => 'Some hours don’t fit after the first played date, so they count only in your lifetime total'],
+  [/^Window set manually$/, () => 'You set these dates'],
+  [/^Platform reports first and last played dates$/, () => 'The platform gave the first and last day played'],
+  [/^(\d+) achievement\/trophy unlock times$/, (m) => `Dated by ${m[1]} ${m[1] === '1' ? 'achievement' : 'achievements'}`],
+  [/^Bounded by date added\/first activity and last played$/, () => 'Between the first sign of play and the last day played'],
+  [/^Only the last played date is known$/, () => 'Only the last day played is known'],
+  [/^(\d+) launches reported$/, (m) => `Started ${m[1]} ${m[1] === '1' ? 'time' : 'times'}`],
+  [/^Achievements unlocked after the platform's last played date/, () => 'Achievements came after the platform’s last played date, so play runs to the last one'],
+  [/^An achievement unlocked long after the platform's last played date/, () => 'An achievement came long after the platform’s last played date, so one session is placed there'],
+  [/^Played before the (release|account creation) date/, (m) => (m[1] === 'release' ? 'Played before the release date' : 'Played before the account was made')],
+  [/^Clamped to release date$/, () => 'Not before the release date'],
+];
+
+/** "1 hour a day", "2.5 hours a day". */
+export const hoursADay = (h) => `${h} ${h === 1 ? 'hour' : 'hours'} a day`;
+
+/** One of the engine's notes on how it dated older hours, in plain words (any other note as it is). */
+export function dateReason(note) {
+  for (const [re, say] of DATE_REASONS) { const m = re.exec(note); if (m) return say(m); }
+  return note;
 }

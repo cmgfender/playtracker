@@ -3,7 +3,7 @@ import { prepared } from '../util.js';
 import { normalizeTitle } from './titles.js';
 import { fillDates, DATE_FIELDS } from './statusdates.js';
 import { moveTimer } from './timer.js';
-import { fulfilWishes, markPlayingNow } from './status.js';
+import { forgetAnswers, fulfilWishes, markPlayingNow } from './status.js';
 
 // Helpers for games / entries shared by sync, import and the API.
 
@@ -22,6 +22,7 @@ export function findOrCreateGame(db, { title, coverUrl }, { autoMerge = true, no
   }
   const r = prepared(db, 'INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(title), normalizeTitle(title), coverUrl || null, now, now);
+  forgetAnswers(db, Number(r.lastInsertRowid));
   return Number(r.lastInsertRowid);
 }
 
@@ -90,8 +91,10 @@ export function mergeGames(db, targetId, sourceIds) {
     db.prepare(`UPDATE games SET
       cover_url = COALESCE(cover_url, ?), rating = COALESCE(rating, ?),
       notes = CASE WHEN COALESCE(notes,'') = '' THEN ? WHEN COALESCE(?, '') = '' THEN notes ELSE notes || char(10) || ? END,
-      favorite = MAX(favorite, ?), updated_at = ?
-      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, now, targetId);
+      favorite = MAX(favorite, ?),
+      have_via = CASE WHEN have IS NULL THEN ? ELSE have_via END, have = COALESCE(have, ?),
+      paid = CASE WHEN paid IS NULL AND ? IS NULL THEN NULL ELSE COALESCE(paid, 0) + COALESCE(?, 0) END, updated_at = ?
+      WHERE id = ?`).run(src.cover_url, src.rating, src.notes, src.notes, src.notes, src.favorite, src.have_via, src.have, src.paid, src.paid, now, targetId);
     // the status: the target's, unless it says less than the other's - no status, a wish, or a
     // backlog the other copy shows you played (a Completed duplicate merged into a Backlog one is
     // Completed). A wish never comes in over play (fulfilWishes runs at the end)
@@ -146,6 +149,7 @@ export function splitEntry(db, entryId) {
   const r = db.prepare('INSERT INTO games(title, norm_title, cover_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(cleanTitle(e.title), normalizeTitle(e.title), e.cover_url, now, now);
   const gid = Number(r.lastInsertRowid);
+  forgetAnswers(db, gid);
   db.prepare('UPDATE entries SET game_id = ? WHERE id = ?').run(gid, entryId);
   return gid;
 }

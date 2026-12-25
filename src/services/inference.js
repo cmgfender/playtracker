@@ -26,7 +26,7 @@
 // from streaks; anything we can't date at all stays 'baseline' (lifetime totals only).
 
 import { knownLaunch, localDay } from './release-evidence.js';
-import { tx, libraryLease } from '../db.js';
+import { tx, libraryLease, statsOutgrown } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay, dayCalendar } from './stats.js';
@@ -632,20 +632,54 @@ export function relearnStyle(db, { settings = null, log = null, now = Date.now()
 /** Evidence object for an entry row (+ account context). */
 export function evidenceFor(entry, account, trackingStart) {
   const h = typeof entry.hist === 'string' ? JSON.parse(entry.hist || '{}') : (entry.hist || {});
+  // the platform dated everything from this day on (sync/dated.js): what is left is from before it
+  const before = h.dated_from ?? Infinity;
   return {
     minutes: entry.baseline_min,
-    trackingStart: h.tracking_start || trackingStart || entry.first_seen_at,
-    lastPlayedAt: h.last_played_at ?? null,
+    trackingStart: Math.min(h.tracking_start || trackingStart || entry.first_seen_at, before),
+    lastPlayedAt: h.last_played_at ? Math.min(h.last_played_at, before) : null,
     firstPlayedAt: h.first_played_at ?? null,
     playCount: h.play_count ?? null,
     anchors: h.anchors || [],
-    recent: h.recent_min ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
+    recent: h.recent_min && !h.dated_seen ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
     dateAdded: h.date_added ?? null,
     releaseAt: h.release_at ?? null,
     accountCreatedAt: account?.state?.account_created_at ?? h.account_created_at ?? null,
     manual: h.manual || null,
     mode: h.mode || 'auto',
   };
+}
+
+// Dated history you took out of the charts (hist.left_out: [[start, end]], the span of each row): its
+// minutes still count, on no day. Kept with the copy, because its rows are made anew whenever it is
+// dated again; what falls mostly in one of those spans is left out again.
+// A note or times you gave a row are kept the same way (hist.row_edits: [[start, end, { note?, started_at?, ended_at? }]]).
+export const KEEP_SPANS = 500;
+const covers = ([a, b], c) => Math.min(b, c.end) - Math.max(a, c.start) >= Math.min(b - a, c.end - c.start) / 2 && a <= c.end && b >= c.start;
+const isLeftOut = (spans, c) => spans.some((x) => covers(x, c));
+const changeHist = (db, id, change) => {
+  const h = JSON.parse(db.prepare('SELECT hist FROM entries WHERE id = ?').get(id)?.hist || '{}');
+  change(h);
+  db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), id);
+};
+const hasSpan = (s) => s.source === 'inferred' && s.window_start != null && s.window_end != null;
+/** Remember that this row of dated history (a session of source 'inferred') stays out of the charts. */
+export function leaveOut(db, s) {
+  if (!hasSpan(s) || s.kind !== 'estimate') return;
+  changeHist(db, s.entry_id, (h) => {
+    h.left_out = [...(h.left_out || []), [s.window_start, s.window_end]].slice(-KEEP_SPANS);
+    // (said at once what dating it again would say: these minutes are on no day now)
+    if (h.inference?.estimated >= s.minutes) { h.inference.estimated -= s.minutes; h.inference.undated = (h.inference.undated || 0) + s.minutes; }
+  });
+}
+/** Remember the note or times (`edit`: what you changed) given to this row of dated history. */
+export function keepRowEdit(db, s, edit) {
+  if (!hasSpan(s) || !Object.keys(edit).length) return;
+  changeHist(db, s.entry_id, (h) => {
+    const mine = (x) => x[0] === s.window_start && x[1] === s.window_end;
+    const was = (h.row_edits || []).find(mine)?.[2];
+    h.row_edits = [...(h.row_edits || []).filter((x) => !mine(x)), [s.window_start, s.window_end, { ...was, ...edit }]].slice(-KEEP_SPANS);
+  });
 }
 
 /**
@@ -662,13 +696,17 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   if (manual?.confirmed && !manual.chunks) {
     const rows = prepared(db, "SELECT kind, minutes, window_start, window_end, note FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(entryId);
     if (rows.some((r) => r.kind === 'estimate') && rows.reduce((a, r) => a + r.minutes, 0) === entry.baseline_min) {
-      manual.chunks = rows.filter((r) => r.kind === 'estimate').map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
-      manual.undated = rows.filter((r) => r.kind === 'baseline').reduce((a, r) => a + r.minutes, 0);
+      // (a row taken out of the charts is one of them: it keeps its span)
+      manual.chunks = rows.filter((r) => r.window_start != null).map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
+      manual.undated = rows.filter((r) => r.window_start == null).reduce((a, r) => a + r.minutes, 0);
     }
   }
   prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
   const acc = account || (entry.account_id ? prepared(db, 'SELECT state FROM accounts WHERE id = ?').get(entry.account_id) : null);
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
+  // the hours changed since (corrected, uploaded late, added by a file): the stretches you set keep
+  // their dates and their shares of them, and the gaps between them stay empty
+  if (manual?.stretches?.length && entry.baseline_min > 0) manual.stretches = scaled(manual.stretches, entry.baseline_min);
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
   // Keep the original file intact for review. Only bound automatic estimates
   // for this copy, never measured sessions, user edits or synced account play.
@@ -699,18 +737,47 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
   } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
-  shared?.add(res.chunks);
+  const charted = h.left_out?.length ? res.chunks.filter((c) => !isLeftOut(h.left_out, c)) : res.chunks;
+  const out = charted === res.chunks ? null : new Set(res.chunks.filter((c) => !charted.includes(c)));
+  shared?.add(charted);
   const now = Date.now();
   // hours assumed for a game its platform reports no time for (services/assumed.js): the dates may
   // be good, the hours are a guess, and every chart says so
   const assumed = entry.account_id == null && String(entry.ext_id).startsWith('assumed:');
   const ins = prepared(db, `INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, confidence, note, basis, created_at)
     VALUES (?, 'inferred', ?, ?, ?, ?, ?, ?, ?, ?)`);
-  for (const c of res.chunks) ins.run(entryId, 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
+  for (const c of res.chunks) ins.run(entryId, out?.has(c) ? 'baseline' : 'estimate', c.minutes, c.start, c.end, c.confidence, assumed ? 'Hours assumed from achievements' : c.why === 'recent' ? 'Recent play before tracking' : 'Estimated from history', assumed ? 'assumed' : c.basis ?? null, now);
   if (res.undated > 0) ins.run(entryId, 'baseline', res.undated, null, ev.trackingStart, null, 'Undated history', null, now);
-  h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated, estimated: res.chunks.reduce((a, c) => a + c.minutes, 0), at: now };
+  if (h.row_edits?.length) {
+    const rows = prepared(db, "SELECT id, window_start start, window_end end FROM sessions WHERE entry_id = ? AND source = 'inferred' AND window_start IS NOT NULL ORDER BY window_start, id").all(entryId);
+    const put = prepared(db, "UPDATE sessions SET note = NULLIF(COALESCE(?, note), ''), started_at = ?, ended_at = ? WHERE id = ?");
+    for (const x of h.row_edits) {
+      // (its own row, else the first that covers its span: one row, one edit)
+      const i = rows.findIndex((c) => c.start === x[0] && c.end === x[1]);
+      const at = i >= 0 ? i : rows.findIndex((c) => covers(x, c));
+      if (at < 0) continue;
+      const [row] = rows.splice(at, 1);
+      put.run(x[2].note ?? null, x[2].started_at ?? null, x[2].ended_at ?? null, row.id);
+    }
+  }
+  const estimated = charted.reduce((a, c) => a + c.minutes, 0);
+  h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated + res.chunks.reduce((a, c) => a + c.minutes, 0) - estimated, estimated, at: now };
   prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
+}
+
+/** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
+function scaled(stretches, minutes) {
+  const sum = stretches.reduce((a, s) => a + s[2], 0);
+  if (sum === minutes || !(sum > 0)) return stretches;
+  let before = 0; let given = 0;
+  return stretches.map(([start, end, m]) => {
+    before += m;
+    const upTo = Math.round((before / sum) * minutes);
+    const part = upTo - given;
+    given = upTo;
+    return [start, end, part];
+  });
 }
 
 /**
@@ -755,6 +822,7 @@ function batchOf(db, list, settings) {
 export function reinferMany(db, ids, { account = null, settings = null } = {}) {
   const list = [...ids];
   if (!list.length) return [];
+  statsOutgrown(db);
   const { rows, load, style } = batchOf(db, list, settings);
   return rows.map((r) => reinferEntry(db, r.id, { account, load, settings, style }));
 }

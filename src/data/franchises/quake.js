@@ -6,6 +6,11 @@ export default {
     ['Quake 4', 'The Strogg war', "Raven's Quake 4 and Splash Damage's Quake Wars"],
     ['Quake Live', 'Arenas and remasters', 'Free-to-play arena shooters, and the originals made new'],
   ],
+  guide: {
+    about: "id Software's shooters: dark fantasy in the first, the war with the Strogg in II and 4, and matches against other players in III.",
+    start: 'Quake or Quake II.',
+  },
+  look: ['#5a2f1a', '#b8722c'],
   entries: [
     [1996, 'Quake'],
     [1997, 'Quake II'],

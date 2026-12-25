@@ -9,12 +9,37 @@ import { modelFor } from '../../services/model.js';
 import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
+import { accountLabelSql } from '../../services/accountnames.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
 export const SUGGESTED = ['completed', 'playing', 'backlog'];
 
 export const MIN = 60_000;
 export const STATUSES = ['unset', 'backlog', 'playing', 'paused', 'completed', 'beaten', 'dropped', 'wishlist'];
+/** How you have a game. No value means you have not said. */
+export const HAVE = ['bought', 'subscription', 'borrowed', 'disc'];
+export const HAVE_VIA_MAX = 60;
+/**
+ * `have` and `have_via` as sent ({ have?, have_via? }) -> the two values to store, or a 400.
+ * Clearing how you have it clears from what; "from what" alone needs a way to have it.
+ */
+export function haveFields(b, cur = {}) {
+  let have = cur.have ?? null; let via = cur.have_via ?? null;
+  if ('have' in b) {
+    if (b.have != null && b.have !== '' && !HAVE.includes(b.have)) throw new HttpError(400, `have must be one of ${HAVE.join(', ')}, or null`);
+    // ("Game Pass" is no lender: another way to have it starts without the old "from what")
+    if ((b.have || null) !== have && !('have_via' in b)) via = null;
+    have = b.have || null;
+  }
+  if ('have_via' in b) {
+    if (b.have_via != null && typeof b.have_via !== 'string') throw new HttpError(400, 'have_via must be text or null');
+    via = (b.have_via || '').replace(/\s+/g, ' ').trim() || null;
+    if (via && via.length > HAVE_VIA_MAX) throw new HttpError(400, `Keep it to ${HAVE_VIA_MAX} characters.`);
+    if (via && !have) throw new HttpError(400, 'Say how you have the game first.');
+  }
+  if (!have) via = null;
+  return { have, have_via: via };
+}
 
 export function mask(v) {
   const s = String(v ?? '');
@@ -44,6 +69,7 @@ export function publicAccount(a, sync) {
     hourly_limit: p?.hourlyLimit ? p.hourlyLimit(a) : null,
     // outlines of platform responses that had no playtime (diagnostics)
     missing_minutes_samples: a.state?.missing_minutes_samples || undefined,
+    activity_history: a.state?.activity ? (({ token, ...x }) => ({ ...x, more: !!token }))(a.state.activity) : undefined,
     history_model: p ? modelFor(p, a).describe() : null,
     profile: a.state?.persona ? { name: a.state.persona, avatar: a.state.avatar, account_created_at: a.state.account_created_at || null } : null,
     // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in
@@ -68,10 +94,13 @@ export const ACH_ITEM_DOC = '{ id (platform id: Steam apiname, Xbox achievement 
   + 'icon_url, icon_locked_url, unlocked, unlocked_at (null: locked, or the platform has no time), rarity (% of players), points (Xbox gamerscore), '
   + 'grade (PlayStation bronze|silver|gold|platinum), hidden, group (PlayStation trophy group) }';
 export const SESSION_ACH_DOC = 'achievements: { count, items: [{ id, entry_id, name, icon_url, rarity, points, grade, unlocked_at }] } - the unlocks that belong to the session (by time; see GET /games/{id}/achievements)';
-export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform, account_id, account_name, source, kind, minutes, window_start, window_end, started_at, ended_at, precise, confidence, device, note, sync_id, created_at, basis (tracked|imported|confirmed|anchored|estimated; null for undated history), '
+export const SESSION_DOC = '{ id, game_id, entry_id, title, cover_url, platform, account_id, account_name, account_label (the name where the platform has several accounts, else null), source, kind, minutes, window_start, window_end, started_at, ended_at, precise, confidence, device, note, sync_id, created_at, basis (tracked|imported|confirmed|anchored|estimated; null for undated history), '
   + `${SESSION_ACH_DOC} }`;
 
 export const ESTIMATES = new Set(['include', 'exclude', 'only']);
+/** `hidden=unnamed`: for what is shown to others, as Year in review: hidden games count in the figures and are not named. */
+export const namedParam = (q) => q.hidden === 'unnamed';
+export const HIDDEN_Q = 'unnamed = hidden games count in the figures and are not named';
 export const estimatesParam = (q, settings) => (ESTIMATES.has(q.estimates) ? q.estimates : settings.get('stats_estimates') || 'include');
 
 // An explicit Sync now still works for a platform with scheduled checks
@@ -112,7 +141,7 @@ export function checkSelectedGame(db, id, expected) {
   const row = db.prepare('SELECT title, created_at FROM games WHERE id = ?').get(id);
   if (!row || !expected || expected.title !== row.title ||
       (expected.created_at !== undefined && expected.created_at !== row.created_at)) {
-    throw new HttpError(409, 'This game changed or was removed. Pick it again before saving.');
+    throw new HttpError(409, 'This game changed or was removed. Pick it again before saving.', { code: 'game_changed' });
   }
 }
 
@@ -140,6 +169,9 @@ export function gameRow(g) {
   return {
     id: g.id, title: g.title, cover_url: g.cover_url, status: g.status, rating: g.rating, notes: g.notes,
     favorite: !!g.favorite, hidden: !!g.hidden, merge_locked: !!g.merge_locked,
+    have: g.have || null, have_via: g.have ? g.have_via || null : null,
+    // what you paid for it, in your currency (null: not said)
+    paid: g.paid == null ? null : g.paid / 100,
     played: !!g.is_played, minutes: g.minutes ?? 0, recent_minutes: g.recent_minutes ?? 0,
     ...(g.excluded_minutes ? { excluded_minutes: g.excluded_minutes } : {}),
     // A manual entry is where future sessions are logged. Keep that source
@@ -202,7 +234,7 @@ export const GAME_SORTS = {
 export function sessionRow(s) {
   return {
     id: s.id, game_id: s.game_id, entry_id: s.entry_id, title: s.title, cover_url: s.cover_url, platform: s.platform,
-    account_id: s.account_id, account_name: s.account_name, source: s.source, kind: s.kind, minutes: s.minutes,
+    account_id: s.account_id, account_name: s.account_name, account_label: s.account_label ?? null, source: s.source, kind: s.kind, minutes: s.minutes,
     window_start: s.window_start, window_end: s.window_end, started_at: s.started_at, ended_at: s.ended_at,
     ...(s.basis === 'steam-day' && !s.started_at ? { day_confirmed: true } : {}),
     precise: !!(s.started_at && s.ended_at), confidence: s.confidence || (s.started_at && s.ended_at ? 'pinned' : s.kind === 'play' ? 'window' : null),
@@ -212,8 +244,14 @@ export function sessionRow(s) {
   };
 }
 
-export const SESSION_SELECT = `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, g.title, g.cover_url
+// Only edit-capable reads need the copy identity. Keep private columns out
+// of sessionRow and skip metadata extraction on ordinary history reads.
+const sessionSelect = (extra) => `SELECT s.*, e.game_id, e.platform, e.account_id, a.name account_name, ${accountLabelSql('a')} account_label, g.title, g.cover_url${extra}
   FROM sessions s JOIN entries e ON e.id = s.entry_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id`;
+export const SESSION_SELECT = sessionSelect('');
+export const VERSIONED_SESSION_SELECT = sessionSelect(`,
+    g.created_at game_created_at, a.created_at account_created_at, e.first_seen_at, e.ext_id, e.excluded,
+    CASE WHEN e.account_id IS NULL AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END played_on`);
 
 /** tag=a|b: the items, with "\\|" and "\\\\" inside a name standing for | and \\ (names are free text). */
 export function splitTags(v) {
@@ -279,3 +317,10 @@ export function clientAddress(req) {
   const fwd = env('TRUST_PROXY') === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
   return fwd || req.socket?.remoteAddress || '?';
 }
+
+/**
+ * ?platform=, or null for every platform. A script with nothing chosen sends the word "null" or
+ * "undefined": taken as a platform, its empty answer was kept under the name of the one for all of
+ * them, and everybody was shown it until something changed.
+ */
+export const platformParam = (query) => (['null', 'undefined'].includes(query.platform) ? null : query.platform || null);

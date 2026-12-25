@@ -6,6 +6,11 @@ export default {
     ['Forza Motorsport 5', 'Xbox One', '5 to 7 on Xbox One, with cloud-trained Drivatars'],
     ['Forza Motorsport (2023)', 'The reboot', 'One game, rebuilt from the ground up'],
   ],
+  guide: {
+    about: "Turn 10's track racing series for Xbox and PC, the serious side of Forza next to the open-world Horizon games.",
+    start: 'The newest one.',
+  },
+  look: ['#14407a', '#e0457b'],
   entries: [
     [2005, 'Forza Motorsport'],
     [2007, 'Forza Motorsport 2'],

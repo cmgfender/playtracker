@@ -6,6 +6,10 @@ export default {
     ['Spyro: Season of Ice', 'After Insomniac', 'Other studios, on GBA, DS, PS2, GameCube and Xbox'],
     ['The Legend of Spyro: A New Beginning', 'The Legend of Spyro', 'A reboot trilogy with a new story and a darker tone'],
   ],
+  guide: {
+    about: "Insomniac's small purple dragon: collect gems, glide and set things alight. Others later started the series over as The Legend of Spyro.",
+    start: 'Spyro Reignited Trilogy, which remakes the first three.',
+  },
   look: ['#6a3fa0', '#f0a830'],
   map: {
     kind: 'lanes', title: 'Three Spyros',

@@ -1,7 +1,8 @@
 import { minutesValue } from '../util.js';
-import { ProviderError, spacer } from './http.js';
+import { noAnswer, ProviderError, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
+import { readActivity } from './xbox-activity.js';
 
 const API = 'https://xbl.io/api/v2';
 // Xbox Home / dashboard / app shells; 704208617 is the Xbox app on Windows (reported as "Online")
@@ -334,6 +335,10 @@ export const SAVE_MS = 4_000;
 // its requests spent for nothing (launch check DIAG-4). So on the phone each sync reads a minute's
 // worth and saves it; the rest wait as deferred titles, read by a back-fill sync two minutes later.
 export const DEVICE_READS = 24;
+// a one-title read that takes this long is waiting on Xbox, not on our clock: the title goes
+// behind the others next time. Left at the front, it used up one background refresh after another
+// and nothing else was read (177 titles stood still on a live phone, Dec 23 2026)
+export const SLOW_READ_MS = 5_000;
 // Batch requests on the phone: ten titles each, so this many settle 800 titles, a whole library
 // but the largest, in one sync a person started (several minutes, the import banner showing).
 // Spread over back-fills of DEVICE_READS requests, a live 721-title back-fill took hours (Dec 18
@@ -420,13 +425,23 @@ export const xbox = {
     const headers = this.headers(account);
     const phone = !!ctx.onDevice?.();
     const startedVisible = phone && !ctx.background?.();
-    const hist = await ctx.http(`${API}/player/titleHistory`, { headers }, { bodyStatus: envelopeCode });
+    // the list is several megabytes: a background refresh it outlasts is given up a second before
+    // iOS stops the app, so the sync ends and is recorded instead of being cut off
+    const hist = await ctx.http(`${API}/player/titleHistory`, { headers }, { bodyStatus: envelopeCode, leftMs: () => (ctx.leftMs?.() ?? Infinity) - 1_000 });
     const page = unwrap(hist)?.titles ?? hist?.titles;
     // A replacement key must belong to the same Xbox profile. Some
     // title lists omit the ID, so ask presence once before importing.
     // Also handle libraries saved while an older phone still had verification pending.
     const verify = account.state.verify_xuid;
-    const player = xuidOf(hist) || (verify ? await this.owner(account, ctx.http) : null);
+    // (and with several accounts here, a new one must not be one of the others under another key)
+    const ask = verify || (!account.state.xuid && ctx.several?.());
+    let player = xuidOf(hist);
+    if (!player && ask) {
+      try { player = await this.owner(account, ctx.http); } catch (err) {
+        // (one that was read before goes on without: its games are here already)
+        if (verify || !account.last_sync_at) throw err;
+      }
+    }
     if (player && [verify, account.state.xuid].some(id => id && String(id) !== String(player))) {
       throw new ProviderError('This key belongs to a different Xbox profile. Use the original profile’s key or add the other profile as a separate account.', { auth: true });
     }
@@ -537,6 +552,12 @@ export const xbox = {
     // Finish the normal queue first, then rotate through unconfirmed titles
     // across passes. Both batch and individual reads follow this same order.
     let nextRetry;
+    // titles Xbox was slow to answer for wait behind the rest, the longest waiting first
+    const slowReads = { ...(account.state.slow_reads || {}) };
+    if (Object.keys(slowReads).length) {
+      const slow = titles.filter(t => slowReads[t.titleId]).sort((a, b) => slowReads[a.titleId] - slowReads[b.titleId]);
+      titles = [...titles.filter(t => !slowReads[t.titleId]), ...slow];
+    }
     if (Object.keys(statFailures).length) {
       const retry = titles.filter(t => statFailures[t.titleId] >= 3);
       const start = retry.findIndex(t => String(t.titleId) === account.state.next_stat_retry);
@@ -757,6 +778,7 @@ export const xbox = {
       if (recheckOnly) rechecks++;
       let minutes = null;
       let stats = null;
+      const asked = Date.now();
       try {
         if (inBatch) minutes = batched.get(extId);
         else {
@@ -767,18 +789,22 @@ export const xbox = {
       } catch (err) {
         if (err.auth) throw err;
         // our time ran out, not Xbox's answer: read next time, not counted as a failure
-        if (err.outOfTime) { deferredIds.push(extId); pause(); continue; }
+        if (err.outOfTime) {
+          if (Date.now() - asked >= SLOW_READ_MS) slowReads[extId] = Date.now();
+          deferredIds.push(extId); pause(); continue;
+        }
         if (err.rateLimited) { deferredIds.push(extId); quotaReached(); continue; }
         // A rejected request is not evidence of zero hours. Retry transient
         // errors hourly up to three times. For a refused request wait for
         // the next normal sync without blocking other games' back-fill.
         const transient = !err.status || err.status >= 500 || err.status === 408;
         statFailures[extId] = transient ? Math.min(3, (statFailures[extId] || 0) + 1) : 3;
-        if (statFailures[extId] < 3) { deferredIds.push(extId); continue; }
+        if (statFailures[extId] < 3) { slowReads[extId] = Date.now(); deferredIds.push(extId); continue; }
         keepUnconfirmed(extId, existing, base);
         continue;
       }
       delete statFailures[extId];
+      delete slowReads[extId];
       if (minutes == null) {
         missing++;
         zeroChecked[extId] = Date.now();
@@ -956,6 +982,8 @@ export const xbox = {
     state.zero_fix = ZERO_FIX;
     state.read_soon = readSoon;
     state.stat_failures = statFailures;
+    // (only while a title still waits: once answered, it takes its usual place again)
+    state.slow_reads = Object.fromEntries(state.deferred_titles.filter(id => slowReads[id]).map(id => [id, slowReads[id]]));
     if (nextRetry || account.state.next_stat_retry) state.next_stat_retry = nextRetry;
     state.unmetered = unmetered;
     state.echoed = Object.fromEntries(Object.entries(echoedAt).slice(-5000));
@@ -965,6 +993,18 @@ export const xbox = {
     state.beyond_cap_tokens = beyondTokens;
     delete state.beyond_cap_token;
     const deferred = state.deferred_titles.length;
+    // Sessions Xbox may have kept from before tracking: once the library itself is read, on the
+    // server, from what the hour has over the enrichment's reserve
+    let dated = null;
+    if (!phone && !deferred && account.last_sync_at) {
+      // (half the hour stays free: achievements and live checks come before old history)
+      const keep = Math.ceil(this.hourlyLimit(account) * 0.5);
+      const got = await readActivity({ base: API, state: account.state, xuid: xuidNow, unwrap,
+        tokenOf: (r) => pagingOf(r).token ?? (typeof unwrap(r)?.continuationToken === 'string' && unwrap(r).continuationToken ? unwrap(r).continuationToken : null),
+        left: () => (ctx.stopped?.() ? 0 : (ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) - keep),
+        ask: (url) => ctx.http(url, { headers }, { retries: 0, bodyStatus: envelopeCode }) });
+      if (got) { state.activity = got.activity; dated = got.dated; }
+    }
     const retrying = deferredIds.some((id) => statFailures[id]);
     const wait = retrying
       ? `Xbox could not confirm playtime. ${deferred} ${deferred === 1 ? 'title' : 'titles'} deferred until the next sync.`
@@ -975,8 +1015,16 @@ export const xbox = {
       .filter(Boolean).join(' ') || null;
     // Complete means the library list can be checked for removals. A
     // failed stat for a listed title still has its prior entry in items.
+    if (!state.persona && budget > 0 && ctx.several?.() && !ctx.background?.()) {
+      // with several accounts here, the gamertag tells them apart (nice to have: a sync never fails on it)
+      try {
+        const me = unwrap(await ctx.http(`${API}/account`, { headers }, { retries: 0, bodyStatus: envelopeCode }));
+        const tag = me?.profileUsers?.[0]?.settings?.find((s) => s?.id === 'Gamertag')?.value;
+        if (typeof tag === 'string' && tag.trim()) state.persona = tag.trim().slice(0, 40);
+      } catch { /* it is asked again at the next sync */ }
+    }
     const complete = deferred === 0 && !capped && [...unconfirmed].every(id => onPage.has(id));
-    return { items, state, warning, complete, capped, steamEchoes: echoes, info: { titles: pageSize, ...(unresolved ? { unresolved } : {}), missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
+    return { items, state, warning, complete, capped, steamEchoes: echoes, ...(dated?.length ? { dated } : {}), info: { titles: pageSize, ...(unresolved ? { unresolved } : {}), missing_minutes: missing, deferred, ...(batchUnanswered ? { batch_unanswered: batchUnanswered } : {}), ...(programs ? { pc_programs: programs } : {}), ...(echoes.length ? { steam_echoes: echoes.length } : {}), ...(capped ? { capped: true } : {}), ...(Object.keys(state.beyond_cap).length ? { beyond_cap: Object.keys(state.beyond_cap).length } : {}), ...(beyondInfo ? { achievement_titles: beyondInfo } : {}) } };
   },
 
   async presence(account, ctx) {
@@ -1040,7 +1088,7 @@ export const xbox = {
       } catch (err) {
         if (err.rateLimited || err.auth || err.blocked) break;
         const none = err.status === 404 || err.status === 400; // the title has no achievements
-        updates.push({ entryId: e.id, anchors: captures.get(String(e.ext_id)) || [], done: none, ...(none ? { achievements: null, total: null } : {}) });
+        updates.push({ entryId: e.id, anchors: captures.get(String(e.ext_id)) || [], done: none, away: noAnswer(err), ...(none ? { achievements: null, total: null } : {}) });
       }
     }
     return { updates, ...(JSON.stringify(pages) !== JSON.stringify(account.state.ach_pages || {}) ? { state: { ach_pages: pages } } : {}) };
@@ -1253,7 +1301,7 @@ export const xbox = {
       } catch (err) {
         if (err.rateLimited || err.auth || err.blocked) break;
         const none = err.status === 404 || err.status === 400;
-        updates.push({ entryId: e.id, done: none, calls: budget.calls - calls0, ...(none ? { achievements: null, total: null } : {}) });
+        updates.push({ entryId: e.id, done: none, away: noAnswer(err), calls: budget.calls - calls0, ...(none ? { achievements: null, total: null } : {}) });
       }
     }
     return { updates, ...(JSON.stringify(pages) !== JSON.stringify(account.state.ach_pages || {}) ? { state: { ach_pages: pages } } : {}) };

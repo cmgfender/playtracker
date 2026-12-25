@@ -1,10 +1,11 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, toast, modal, state, tagItem, splitTags, rerender } from '../app.js';
+import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
-import { firstImport, emptyState, saveSettings, showHours, accountLabels } from './shared.js';
+import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet, changeToast } from './fix.js';
+import { shows } from '../show.js';
 
 // =====================================================================
 // Library
@@ -23,14 +24,16 @@ function libState() {
     view: state.settings?.library_view || 'grid',
     // null follows the owner's preference. An explicit filter survives reloads.
     played: q.get('played'), hidden: q.get('hidden') || '',
+    // how you have them: bought, subscription, borrowed, disc, or none (not said)
+    have: (q.get('have') || '').split(',').filter((h) => h === 'none' || Object.hasOwn(HAVE, h)),
     ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, q.get(k) === 'true'])),
   };
 }
 
 export async function library(view, stale) {
   const st = libState();
-  const restoreRows = window.vestigoApp && history.state?.y > 0 && Number.isSafeInteger(history.state.rows)
-    ? history.state.rows : 0;
+  const back = history.state?.y > 0 && Number.isSafeInteger(history.state.list?.rows)
+    ? { step: 120, ...history.state.list, y: history.state.y } : null;
   const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
   const accounts = linked || [];
   if (stale()) return;
@@ -38,15 +41,15 @@ export async function library(view, stale) {
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
   // The setting applies to browsing. A deliberate title, source, shelf, status or hidden
   // lookup should find those games too, unless the person explicitly filtered play.
-  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.favorite || st.hidden ? '' : playedDef);
+  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.have.length || st.favorite || st.hidden ? '' : playedDef);
   // the Genre menu and the release sort appear once IGDB has tagged games
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
-  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ['rating', 'Top rated'], ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
+  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
-      <div class="row wrap"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
+      <div class="row wrap h-acts"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
     <div class="toolbar lib-tb">
       <div class="row lib-row1">
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" autocorrect="off" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search…' : `Search ${platforms.games.toLocaleString()} games…`}" value="${esc(st.q)}" aria-label="Search library"></div>
@@ -66,10 +69,9 @@ export async function library(view, stale) {
     </div>
     <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
       <b id="lib-bulk-n" role="status">0 selected</b><button class="link linkbtn small" id="lib-bulk-all">Select all</button><span class="grow"></span>
-      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button></div>
+      <div class="lib-bulk-acts"><button class="btn sm" data-bulk="status">Status</button><button class="btn sm" data-bulk="favorite">Favorite</button><button class="btn sm" data-bulk="rating" data-info="ratings">Rate</button><button class="btn sm" data-bulk="hidden">Hide</button><button class="btn sm" data-bulk="have" data-info="have">How you have them</button></div>
       <button class="btn sm primary" id="lib-bulk-x">Done</button></div></div>
     <div id="lib-shelves"></div>
-    <button class="btn sm" id="lib-earlier" hidden>Load earlier games</button>
     <div id="lib-items"></div>
     <div id="lib-more" style="height:40px"></div>
     <button class="fab" id="fab-add" aria-label="Add play">${icon('plus')}</button>`;
@@ -95,8 +97,6 @@ export async function library(view, stale) {
   const revealAll = $('#lib-all');
   const privateInfo = $('#lib-private');
   hours.addEventListener('click', () => showHours(platforms));
-  const earlier = $('#lib-earlier');
-  let first = 0;
   // Remember the actual link in this browser history entry. A single game may
   // appear in several shelves and the grid. Keep no library data in storage.
   const place = !window.vestigoApp && history.state?.libraryPlace;
@@ -107,11 +107,7 @@ export async function library(view, stale) {
   if (!window.vestigoApp) view.addEventListener('click', (e) => {
     const a = e.target.closest('#lib-items a[data-link], .shelf-tile');
     if (!a || e.button || e.metaKey || e.shiftKey || e.ctrlKey || e.altKey) return;
-    const shelf = a.closest('[data-shelf]')?.dataset.shelf;
-    const index = shelf ? 0 : first + Array.prototype.indexOf.call(a.parentElement.children, a);
-    history.replaceState({ ...history.state, libraryPlace: {
-      href: a.getAttribute('href'), shelf, offset: Math.floor(index / PAGE) * PAGE,
-    } }, '');
+    history.replaceState({ ...history.state, libraryPlace: { href: a.getAttribute('href'), shelf: a.closest('[data-shelf]')?.dataset.shelf } }, '');
   });
   const edition = g => releaseHint(g) ? ' · '+esc(releaseHint(g)) : '';
   const system = (g) => g.manual_system
@@ -125,6 +121,56 @@ export async function library(view, stale) {
   const picked = new Map(); // id -> the game as listed
   const listed = new Map(); // every game drawn since the page opened
   const tiles = () => [...(box.firstElementChild?.querySelectorAll(':scope > [data-game]') || [])];
+  // ---- Back to a long list: only the pages in sight are read and drawn. Each page above them is a gap
+  // of the height it had, filled when it comes near.
+  const gaps = () => [...(box.firstElementChild?.querySelectorAll(':scope > .lib-gap') || [])];
+  /** What decides how tall a page of games is: a list left at another one is drawn whole. */
+  const shape = () => [window.innerWidth, getComputedStyle(document.documentElement).fontSize,
+    document.documentElement.dataset.covers, document.documentElement.dataset.coverTitles, st.view].join('/');
+  state.longList = { now: () => {
+    const grid = box.firstElementChild;
+    if (stale() || !loaded || !tiles().length) return undefined;
+    const list = { rows: loaded };
+    const style = getComputedStyle(grid);
+    // whole rows only: 120 games, or the few more that fill the last row of 7 or 9 columns
+    const cols = st.view === 'grid' ? style.gridTemplateColumns.split(' ').length : 1;
+    const step = cols * Math.ceil(PAGE / cols);
+    if (view.hidden || gaps().some((g) => Number(g.dataset.n) !== step)) return list;
+    const starts = [];
+    for (let i = 0; i < grid.children.length; i += grid.children[i].matches('.lib-gap') ? 1 : step) starts.push(grid.children[i].getBoundingClientRect().top);
+    const space = parseFloat(style.rowGap) || 0;
+    return { ...list, step, shape: shape(), shelves: box.getBoundingClientRect().top - $('#lib-shelves').getBoundingClientRect().top, space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
+  } };
+  /** The pages of a list left at `back` that were in sight, as [first, last], or null when all are needed. */
+  const inSight = () => {
+    if (!back?.tall?.length || back.shape !== shape()) return null;
+    let y = back.top; let from = 0;
+    while (from < back.tall.length && y + back.tall[from] < back.y - 300) y += back.tall[from++] + back.space;
+    let to = from;
+    while (to < back.tall.length && y + back.tall[to] < back.y + window.innerHeight + 300) y += back.tall[to++] + back.space;
+    return [from, to];
+  };
+  const fill = async (gap) => {
+    if (gap.dataset.busy) return;
+    gap.dataset.busy = '1';
+    const my = seq;
+    try {
+      const n = Number(gap.dataset.n);
+      const r = await api(`/games?${params(Number(gap.dataset.page) * n, n)}`);
+      if (my !== seq || stale() || !gap.isConnected) return;
+      const next = gap.nextElementSibling;
+      const y = next.getBoundingClientRect().top;
+      render(r.items, 'beforebegin', gap);
+      gap.remove();
+      // games below it stay where they are on the screen, whatever the page's height is now
+      const moved = next.getBoundingClientRect().top - y;
+      if (moved && y <= window.innerHeight) window.scrollBy(0, moved);
+    } catch (error) {
+      if (my !== seq || stale() || state.needLogin) return;
+      gap.innerHTML = `<div><span role="status">${error.offline ? 'These games need a connection.' : 'Couldn’t load these games.'}</span> <button type="button" class="btn sm">Try again</button></div>`;
+      gap.querySelector('button').onclick = () => { gap.replaceChildren(); delete gap.dataset.busy; fill(gap); };
+    }
+  };
   const mark = (a) => {
     if (!selecting) { a.removeAttribute('role'); a.removeAttribute('aria-checked'); return; }
     a.setAttribute('role', 'checkbox');
@@ -170,7 +216,7 @@ export async function library(view, stale) {
     const id = Number(a.dataset.game);
     const on = !picked.has(id);
     const row = tiles();
-    const from = e.shiftKey && lastPick != null ? row.findIndex((x) => Number(x.dataset.game) === lastPick) : -1;
+    const from = e.shiftKey && lastPick != null && !gaps().length ? row.findIndex((x) => Number(x.dataset.game) === lastPick) : -1;
     const to = row.indexOf(a);
     for (const x of from < 0 ? [a] : row.slice(Math.min(from, to), Math.max(from, to) + 1)) { pick(Number(x.dataset.game), on); mark(x); }
     lastPick = id;
@@ -208,7 +254,7 @@ export async function library(view, stale) {
     drawFilters();
     shelves().catch(fail);
     const y = window.scrollY;
-    await load(first, loaded);
+    await load(loaded);
     if (!stale()) window.scrollTo({ top: y });
     return undefined;
   };
@@ -244,13 +290,16 @@ export async function library(view, stale) {
       bulkSheet(`Status for ${n}`, `<div class="lib-bulk-list">${Object.entries(STATUSES).map(([k, v]) => `<button class="btn" data-v="${k}">${esc(v.long || v.label)}</button>`).join('')}</div>`,
         (v) => applyBulk({ status: v }, (x) => `${x} set to ${STATUSES[v].label}`));
     }
+    if (kind === 'have') {
+      bulkSheet(`How you have ${n}`, `<div class="lib-bulk-list">${Object.entries(HAVE).map(([k, v]) => `<button class="btn" data-v="${k}">${esc(v.label)}</button>`).join('')}<button class="btn ghost" data-v="">Not said</button></div>`,
+        (v) => applyBulk({ have: v || null }, (x) => (v ? `${x} set to ${HAVE[v].label}` : `Cleared on ${x}`)));
+    }
     if (kind === 'rating') {
       bulkSheet(`Rate ${n}`, `<div class="lib-bulk-list">${[5, 4, 3, 2, 1].map((i) => `<button class="btn" data-v="${i * 2}" aria-label="${i} of 5"><span class="lib-bulk-stars" aria-hidden="true">${icon('star').repeat(i)}</span></button>`).join('')}<button class="btn ghost" data-v="">Clear rating</button></div>`,
         (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
     }
   });
-  const render = (items, where = 'beforeend') => {
-    const host = box.firstElementChild;
+  const render = (items, where = 'beforeend', host = box.firstElementChild) => {
     for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
@@ -272,12 +321,13 @@ export async function library(view, stale) {
     if (st.account) p.set('account_id', st.account);
     for (const [k] of LIB_FLAGS) if (st[k]) p.set(k, 'true');
     if (st.hidden) p.set('hidden', st.hidden);
+    if (st.have.length) p.set('have', st.have.join(','));
     return p;
   };
-  const params = (offset) => {
+  const params = (offset, limit = PAGE) => {
     const p = filterParams();
     if (st.platform.length || st.account) p.set('scope', 'source');
-    p.set('limit', String(PAGE)); p.set('offset', String(offset)); p.set('sort', searchSort());
+    p.set('limit', String(limit)); p.set('offset', String(offset)); p.set('sort', searchSort());
     if (st.q) { p.set('identify','true'); p.set('close','true'); }
     if (playedFilter()) p.set('played', playedFilter());
     return p;
@@ -307,41 +357,29 @@ export async function library(view, stale) {
     } finally { if (my === seq) loading = false; }
     if (!restoring) checkMore();
   };
-  // On return read just the page that was open, even in a 50,000-game library.
-  // Earlier pages remain reachable without replaying every intervening request.
-  earlier.addEventListener('click', async () => {
-    if (!first || earlier.disabled) return;
-    const my = seq;
-    earlier.disabled = true;
-    const anchor = box.firstElementChild.firstElementChild;
-    try {
-      const r = await api(`/games?${params(first - PAGE)}`);
-      if (my !== seq || stale()) return;
-      first -= PAGE;
-      earlier.hidden = !first;
-      render(r.items, 'afterbegin');
-      const prev = anchor.previousElementSibling;
-      if (prev) { prev.focus({ preventScroll: true }); prev.scrollIntoView({ block: 'center' }); }
-    } catch (e) { if (my === seq && !stale()) fail(e); }
-    finally { if (my === seq) earlier.disabled = false; }
-  });
   // The shelves and grid can finish in either order. A private game can
   // count as played in the lifetime totals without being a jump target.
   const syncShelfJump = () => {
-    for (const el of view.querySelectorAll('#lib-jump, .shelf-all-h')) el.hidden = !total;
+    // (there while the games are on their way: shown later, it pushed the shelves down)
+    for (const el of view.querySelectorAll('#lib-jump, .shelf-all-h')) el.hidden = !total && !loading;
   };
-  const load = async (offset = 0, resume = 0) => {
+  const load = async (resume = 0, sight = null) => {
     paused = false;
     sentinel.replaceChildren();
-    earlier.hidden = true;
-    earlier.disabled = false;
     const my = ++seq;
     loading = true;
+    if (box.childElementCount) outdated(true, box, $('#lib-count'));
     let r, hasVisible = false, inHidden = 0;
     try {
-      r = await api(`/games?${params(offset)}`);
+      const pages = await Promise.all(sight
+        ? Array.from({ length: sight[1] - sight[0] + 1 }, (_, i) => api(`/games?${params((sight[0] + i) * back.step, back.step)}`))
+        : [api(`/games?${params(0)}`)]);
+      r = { ...pages.at(-1), items: pages.flatMap((p) => p.items) };
       if (my !== seq || stale()) return;
-      if (offset && !r.items.length) return load();
+      if (sight && !r.items.length) return load(resume);
+      // the shelves stand over the games: arriving second, they pushed the whole grid down
+      // (back at a place in a long list, that place is kept another way: below)
+      if (!sight) await Promise.race([shelving, new Promise((done) => setTimeout(done, 800))]);
       if (my !== seq || stale()) return;
       if (!r.total && platforms.games && !st.q && !activeCount() && playedFilter()) {
         hasVisible = (await api('/games?limit=1')).total > 0;
@@ -352,7 +390,8 @@ export async function library(view, stale) {
       }
     } catch {
       if (my !== seq || stale() || state.needLogin) return;
-      total = loaded = 0;
+      if (sight && back.step !== PAGE) return load(resume); // (offline, a saved copy is there for the usual pages only)
+      total = loaded = 0; loading = false;
       syncShelfJump();
       privateInfo.hidden = true;
       hours.hidden = true;
@@ -360,10 +399,9 @@ export async function library(view, stale) {
       $('#lib-count').textContent = 'Library unavailable';
       box.innerHTML = emptyState('library', 'Couldn’t load these games', 'Your search and filters are still here.', '<button class="btn primary" data-retry>Try again</button>');
       return;
-    } finally { if (my === seq) loading = false; }
+    } finally { if (my === seq) { loading = false; outdated(false, box, $('#lib-count')); } }
     if (my !== seq || stale()) return;
-    first = offset; earlier.hidden = !first;
-    total = r.total; loaded = first + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
+    total = r.total; loaded = (sight ? sight[0] * back.step : 0) + r.items.length; maxMin = Math.max(1, r.max_minutes || 1);
     syncShelfJump();
     if (selecting) drawBulk();
     $('#lib-count').textContent = !platforms.games ? '0 games' : `${r.total.toLocaleString()} game${r.total === 1 ? '' : 's'} · ${fmtMin(r.total_minutes, { precise:true })} total`;
@@ -432,7 +470,7 @@ export async function library(view, stale) {
       box.innerHTML = platforms.games
         ? emptyState('search', 'Nothing matches', st.account && st.platform.length && !st.q
           ? `Only copies from ${esc(accName(st.account))} on ${st.platform.map(p => esc(plat(p).label)).join(' or ')} can appear here. Remove the account or platform filter to see more games.`
-          : `No game in your library fits ${activeCount() ? 'these filters' : 'this search'}${st.q ? ` and “${esc(st.q)}”` : ''}.`, `<button class="btn primary" data-clear>${icon('x')}Clear filters</button>`)
+          : `No game in your library fits ${[activeCount() ? 'these filters' : '', st.q ? `“${esc(st.q)}”` : ''].filter(Boolean).join(' and ') || 'this search'}.`, `<button class="btn primary" data-clear>${icon('x')}Clear ${st.q && !activeCount() ? 'search' : 'filters'}</button>`)
         : window.vestigoApp?.readOnly ? emptyState('library', 'No games here yet', 'Subscribe to start your library.')
         : emptyState('library', pending ? 'No games here yet' : 'Your library is empty',
           pending?.text || 'Start with one title, connect a platform or <a class="link" href="/librarian/remember" data-link>remember old games</a> by console.',
@@ -440,11 +478,12 @@ export async function library(view, stale) {
       box.querySelector('[data-first-game]')?.addEventListener('click', () => addGameModal({title:st.q}).catch(fail));
       return;
     }
-    box.innerHTML = st.view === 'grid' ? '<div class="lib-grid"></div>' : '<div class="card pad-0 lib-list"></div>';
+    const above = sight ? back.tall.slice(0, sight[0]).map((h, i) => `<div class="lib-gap" data-page="${i}" data-n="${back.step}" style="height:${h}px"></div>`).join('') : '';
+    box.innerHTML = `<div class="${st.view === 'grid' ? 'lib-grid' : 'card pad-0 lib-list'}">${above}</div>`;
     render(r.items);
     // Only replay the pages this tab actually visited. Keep the regular
     // request keys so previously loaded pages also reopen offline.
-    while (my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
+    while (!sight && my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
       const previous = loaded;
       await more(true);
       if (loaded === previous) break;
@@ -461,12 +500,15 @@ export async function library(view, stale) {
     ['wishlist', 'Want to play', { status: 'wishlist', sort: 'added' }, 1, () => { st.status = ['wishlist']; }],
   ];
   // a small library shows only the games waiting to be played (backlog, wishlist): they have no hours,
-  // so they sit at the end of the grid where a new library's owner would never find them
+  // so they sit at the end of the grid where a new library's owner would never find them. There, and
+  // wherever few wait, one line says so: a row of covers for one game pushed the library down the screen
   const SMALL_SHELVES = new Set(['backlog', 'wishlist']);
   const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
   // a small library is the grid below, whole: shelves over it would show most games two or three times
   const SHELF_MIN = 40;
+  const WAIT_MIN = 4;
   let shelfSeq = 0;
+  let shelving = null; // the shelves on their way, while they are
   const shelves = async () => {
     const host = $('#lib-shelves');
     const my = ++shelfSeq;
@@ -488,17 +530,24 @@ export async function library(view, stale) {
     const sub = (g) => (g.minutes ? fmtMin(g.minutes, { precise:true }) : g.last_played_at ? ago(g.last_played_at) : displayTime(g));
     const html = SHELVES.map(([k, title, , min], i) => {
       const items = rows[i]?.items || [];
-      if (items.length < (small ? 1 : min)) return '';
-      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
+      const waiting = SMALL_SHELVES.has(k);
+      if (items.length < (waiting ? 1 : min)) return '';
+      const n = rows[i].total || items.length;
+      if (waiting && (small || n < WAIT_MIN)) {
+        return `<section class="shelf shelf-line" data-shelf="${k}" aria-label="${title}"><span class="shelf-line-c" aria-hidden="true">${items.slice(0, 3).map((g) => cover(g)).join('')}</span>
+          <div class="grow"><h2><button type="button" data-shelf-all="${k}">${title}</button></h2><div class="small muted ellipsis">${n === 1 ? esc(items[0].title) : `${n.toLocaleString()} games`}</div></div>${icon('chevR', 'ic-16')}</section>`;
+      }
+      return `<section class="shelf" data-shelf="${k}" aria-label="${title}"><div class="shelf-h"><h2>${title}</h2>${(rows[i].total || 0) > items.length ? `<button class="btn ghost sm" data-shelf-all="${k}">See all${rows[i].total ? ` <span class="dim">${rows[i].total.toLocaleString()}</span>` : ''}${icon('chevR', 'ic-14')}</button>` : ''}</div>
         <div class="shelf-row">${items.map((g) => `<a class="shelf-tile" href="/game/${g.id}" data-link>${cover(g, 'shelf-cover')}<span class="t ellipsis">${esc(g.title)}</span>${system(g)}<span class="m">${sub(g)}</span></a>`).join('')}</div></section>`;
     }).join('');
-    host.innerHTML = html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
+    // lines alone are short enough to need no way past them
+    host.innerHTML = html && !html.includes('shelf-row') ? html : html ? `<button class="btn ghost sm" id="lib-jump">Skip to ${playedFilter() ? 'played' : 'all'} games ${icon('down', 'ic-14')}</button>${html}<h2 class="shelf-all-h">${playedFilter() ? 'Played games' : 'All games'}</h2>` : '';
     syncShelfJump();
     rowArrows(host);
   };
   $('#lib-shelves').addEventListener('click', (e) => {
     if (e.target.closest('#lib-jump')) {
-      const item = earlier.hidden ? box.querySelector('a,button') : earlier;
+      const item = box.querySelector('a,button');
       item?.focus({ preventScroll: true });
       item?.scrollIntoView({ block: 'center' });
       return;
@@ -529,8 +578,8 @@ export async function library(view, stale) {
     if (st.sort !== (state.settings?.default_library_sort || 'recent') || (st.q && st.explicitSort)) p.set('sort', st.sort);
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
+    shelving = shelves().catch(fail);
     load().catch(fail);
-    shelves().catch(fail);
   };
 
   // ---- filter menus: Platform (platforms + one account), Status, More; pills for what is on
@@ -539,7 +588,8 @@ export async function library(view, stale) {
   const statusCount = (k) => platforms.status?.[k] || 0;
   const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'No play recorded'], ...(playedDef ? [['unplayed', 'Include games with no recorded play']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
   const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
-  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length });
+  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length });
+  const HAVE_OPTS = [...Object.entries(HAVE).map(([k, v]) => [k, v.label]), ['none', 'Not said']];
   const tagName = (t) => t.slice(t.indexOf(':') + 1);
   const activeCount = () => Object.values(counts()).reduce((a, b) => a + b, 0);
   const check = (name, value, on, label, extra = '', type = 'checkbox') => `<label class="opt"><input type="${type}" class="check${type === 'radio' ? ' radio' : ''}" name="${name}" value="${esc(value)}" ${on ? 'checked' : ''}><span class="grow">${label}</span>${extra}</label>`;
@@ -554,8 +604,9 @@ export async function library(view, stale) {
         || '<p class="small muted">No genres yet: IGDB is still matching your games.</p>';
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
-      <div class="row wrap" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
-    return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>`;
+      <div class="row wrap st-help" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
+    return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>
+      <fieldset data-info="have"><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
   };
   const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
   const star = $('#lib-favorites');
@@ -583,12 +634,13 @@ export async function library(view, stale) {
       ...st.status.map((s) => [`status:${s}`, esc(STATUSES[s]?.label || s)]),
       ...st.tag.map((t) => [`tag:${t}`, esc(tagName(t))]),
       ...MORE.filter(([k]) => moreOn(k)).map(([k, l]) => [`more:${k}`, esc(l)]),
+      ...st.have.map((h) => [`have:${h}`, h === 'none' ? 'Not said how you have it' : esc(HAVE[h].label)]),
     ];
     const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
     $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>` : '';
   };
   const apply = (name, value, on) => {
-    if (name === 'platform' || name === 'status' || name === 'tag') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
+    if (name === 'platform' || name === 'status' || name === 'tag' || name === 'have') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
     else if (name === 'account') st.account = on ? value : '';
     else if (value === 'played') st.played = on ? 'true' : null;
     else if (value === 'never') st.played = on ? 'false' : null;
@@ -599,7 +651,7 @@ export async function library(view, stale) {
     sync();
   };
   const clearAll = () => {
-    Object.assign(st, { platform: [], status: [], tag: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+    Object.assign(st, { platform: [], status: [], tag: [], have: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
     sync();
   };
   let menu = null; // the open popover: { el, btn, close }
@@ -611,10 +663,10 @@ export async function library(view, stale) {
     if (focus) m.btn.focus();
   };
   const bindMenu = (root, kind) => {
-    root.querySelector('[data-status-guide]')?.addEventListener('click', statusGuide);
-    root.querySelector('[data-status-suggest]')?.addEventListener('click', async () => {
-      closeMenu();
-      suggestStatuses();
+    // (heard on the menu itself: a choice made in it draws these two anew)
+    root.addEventListener('click', (e) => {
+      if (e.target.closest('[data-status-guide]')) statusGuide();
+      else if (e.target.closest('[data-status-suggest]')) { closeMenu(); suggestStatuses(); }
     });
     root.addEventListener('change', (e) => {
       const i = e.target;
@@ -632,12 +684,14 @@ export async function library(view, stale) {
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
-    if (kind === 'more') return MORE.map(([k, l]) => item('more', k, moreOn(k), l));
+    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
   };
   const suggestStatuses = async () => {
+    const wanted = stillWanted();
     try {
       const r = await api('/statuses/suggestions');
+      if (!wanted()) return;
       if (r.total) statusSuggestSheet(r); else toast('No status suggestions right now. You can set a status on any game.');
     } catch (e) { fail(e); }
   };
@@ -671,7 +725,7 @@ export async function library(view, stale) {
             if (kind === 'platform') Object.assign(st, { platform: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
-            else Object.assign(st, { played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+            else Object.assign(st, { played: null, hidden: '', have: [], ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
             sync();
             el.querySelector('.fbody').innerHTML = menuBody(kind);
           });
@@ -761,10 +815,31 @@ export async function library(view, stale) {
   $('#lib-play').addEventListener('click', addPlay);
   $('#fab-add').addEventListener('click', addPlay);
   const io = new IntersectionObserver((es) => { if (es.at(-1).isIntersecting && !stale()) more(); }, { rootMargin: '800px' });
-  const rows = shelves();
-  const offset = Number.isSafeInteger(place?.offset) && place.offset > 0 && place.offset % PAGE === 0 ? place.offset : 0;
-  await load(offset, restoreRows);
-  if (restoreRows) await rows;
+  const rows = shelving = shelves();
+  const sight = inSight();
+  const shelfBox = $('#lib-shelves');
+  // shelves above the screen keep the height they had, so the games needn't wait for them
+  const shelved = sight && back.y > back.top;
+  if (shelved) Object.assign(shelfBox.style, { height: `${back.shelves}px`, overflow: 'clip' });
+  // the whole library is counted already: said at once, the line doesn't push the page down when the games come
+  if (plain() && platforms.games_played && !platforms.hidden_games && !platforms.excluded_minutes) {
+    $('#lib-count').textContent = `${plural(playedFilter() ? platforms.games_played : platforms.games, 'game')} · ${fmtMin(platforms.total_minutes, { precise: true })} total`;
+  }
+  await load(back?.rows, sight);
+  if (back && !shelved) await rows;
+  // Once the page is at its place (it begins at the top, where every gap would be near):
+  if (sight) setTimeout(async () => {
+    await rows.catch(() => {});
+    if (stale()) return;
+    if (shelved) {
+      const y = box.getBoundingClientRect().top;
+      Object.assign(shelfBox.style, { height: '', overflow: '' });
+      const moved = box.getBoundingClientRect().top - y;
+      if (moved) window.scrollBy(0, moved);
+    }
+    const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
+    for (const gap of gaps()) near.observe(gap);
+  }, 300);
   if (place) {
     const my = seq;
     // Late shelves change the position of everything below them. Never take
@@ -773,9 +848,15 @@ export async function library(view, stale) {
       if (stale() || seq !== my || my !== 1 || (view.contains(document.activeElement) && document.activeElement !== view && document.activeElement !== view.querySelector('h1'))) return;
       const target = [...view.querySelectorAll('.shelf-tile, #lib-items a[data-link]')].find((a) =>
         a.getAttribute('href') === place.href && a.closest('[data-shelf]')?.dataset.shelf === place.shelf);
+      if (!target && back) return; // (gone from this list: your place in it is enough)
       const item = target || box.querySelector('a,button');
-      item?.focus({ preventScroll: true });
-      item?.scrollIntoView({ block: 'center', inline: 'center' });
+      if (!item) return;
+      item.focus({ preventScroll: true });
+      // the page is where you left it: only a row of covers has to be brought to the one you opened
+      const { top, bottom } = item.getBoundingClientRect();
+      const y = window.scrollY;
+      item.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      if (bottom > 0 && top < window.innerHeight) window.scrollTo({ top: y, behavior: 'instant' });
     }));
   }
 }

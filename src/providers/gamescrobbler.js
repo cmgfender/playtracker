@@ -1,4 +1,5 @@
 import { ProviderError } from './http.js';
+import { newPerson } from './serveruser.js';
 import { exactSession } from '../services/sync/exact.js';
 import { normalizeTitle } from '../services/titles.js';
 import { text } from '../services/achievements.js';
@@ -21,6 +22,7 @@ const named = (id) => id != null && String(id).length <= 100;
 
 export const gamescrobbler = {
   id: 'gamescrobbler',
+  identity: ['gamescrobbler_user'],
   label: 'GameScrobbler',
   group: 'tracker',
   exact: true, // every session comes with its own start and end
@@ -94,7 +96,7 @@ export const gamescrobbler = {
     const was = other ? {} : account.state || {};
     const state = { ...account.state, gamescrobbler_user: who, persona: text(me.displayName || me.handle, 80) };
     // (another person's token: their play is kept apart from what was here)
-    if (other) state.epoch = (state.epoch || 0) + 1;
+    if (other) newPerson(state, account.state.gamescrobbler_user, who);
     const ext = (id) => (state.epoch ? `${state.epoch}-${id}` : id);
 
     // The library first: whatever it already counts is then in the sessions read after it.

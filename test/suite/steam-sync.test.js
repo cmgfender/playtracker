@@ -511,6 +511,21 @@ describe('later syncs: deltas become sessions', () => {
     assert.equal(expect200(await api.get('/stats?range=all&estimates=exclude')).tracked_minutes, 60);
   }));
 
+  test('two sittings read together, one of them just older than the 2-week counter, do not make a new one "uploaded late"', () => scenario(async ({ h, api, id, fake }) => {
+    await syncAt(h, id, local(2026, 10, 25, 16, 0));
+    fake.play(HADES, { start: local(2026, 10, 25, 17, 0), minutes: 46 });
+    fake.play(HADES, { start: local(2026, 10, 25, 21, 30), minutes: 89 });
+    await syncAt(h, id, local(2026, 10, 26, 5, 0)); // both at once: one sitting of 135 minutes, at half past nine
+    assert.deepEqual(plays(h, id, HADES).map((x) => x.minutes), [135]);
+    await syncAt(h, id, local(2026, 11, 8, 9, 0));
+    const g = fake.play(HADES, { start: local(2026, 11, 8, 10, 0), minutes: 228 });
+    g.playtime_2weeks = 89 + 228; // the 46 minutes are two weeks old by now
+    await syncAt(h, id, local(2026, 11, 8, 18, 0));
+    assert.deepEqual(plays(h, id, HADES).map((x) => x.minutes), [135, 228], 'all of it is that day\u2019s play');
+    assert.equal(expect200(await api.get(`/sessions?kind=baseline&account_id=${id}&source=sync`)).total_minutes, 0, 'nothing is undated');
+    assert.equal(h.entry(id, HADES).playtime_min, 6000 + 135 + 228);
+  }));
+
   test('a monthly window is narrowed by the 2-week counter, large deltas are spread over the days (across DST), and old play stays before the counter', () => scenario({ extra: { schedule: { schedule_mode: 'monthly' } } }, async ({ h, id, fake }) => {
     const T1 = T0 + 30 * DAY;
     const hades = fake.game(HADES);
@@ -1270,7 +1285,7 @@ describe('account lifecycle and joining existing data', () => {
     assert.equal(g.rating, 9);
     assert.equal(g.notes, 'Heat 16 run');
     assert.equal(g.summary.tracked_minutes, 120, 'the imported real session is still tracked play');
-    assert.ok(g.sessions.some((s) => s.minutes === 120 && s.started_at === local(2026, 8, 1, 12, 0)));
+    assert.ok(g.sessions.some((s) => s.minutes === 120 && s.window_start === local(2026, 8, 1, 12, 0) && s.day_confirmed));
     assert.equal(expect200(await api.get('/stats/lifetime')).total_minutes, LIBRARY_TOTAL);
     assert.deepEqual(violations(h.db), []);
   }));

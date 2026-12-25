@@ -115,6 +115,23 @@ test('picks: at most three, never one not out yet, and with everything played th
   assert.equal(new Set(many.map((p) => p.key)).size, many.length);
 });
 
+test('picks: a curated game of this year is out, and one suggestion makes room for what you skipped or have not reached', () => {
+  const now = local(2026, 11, 24, 15);
+  const it = (key, year, state, more = {}) => ({ key, year, title: key, kind: 'main', state, curated: true, ...more });
+  const why = (items, next) => picksOf(items, { next, now }).map((p) => [p.why, p.key]);
+  assert.deepEqual(why([it('V', 2013, 'finished'), it('VI', 2026, 'missing')], { title: 'VI', year: 2026 }), [['newest', 'VI']]);
+  assert.deepEqual(why([it('V', 2013, 'finished'), it('VI', 2026, 'missing', { curated: false })], { title: 'VI', year: 2026 }), [], 'not known to be out');
+  // the next one is the newest too: then what was skipped, the closest first
+  const four = [it('One', 1995, 'missing'), it('Two', 2000, 'missing'), it('Three', 2010, 'played'), it('Four', 2021, 'missing')];
+  assert.deepEqual(why(four, { title: 'Four', year: 2021 }), [['newest', 'Four'], ['before', 'Two'], ['before', 'One']]);
+  const five = [it('One', 1995, 'played'), it('Two', 2000, 'missing'), it('Three', 2010, 'missing'), it('Four', 2021, 'missing')];
+  assert.deepEqual(why(five, { title: 'Two', year: 2000 }), [['newest', 'Four'], ['order', 'Two']], 'two are enough');
+  const last = [it('One', 1995, 'played'), it('Two', 2000, 'missing', { play: 'mmo' }), it('Three', 2010, 'missing')];
+  assert.deepEqual(why(last, { title: 'Three', year: 2010 }), [['newest', 'Three']], 'an online world is no game to finish');
+  const mid = [it('One', 1995, 'played'), it('Two', 2000, 'missing'), it('Three', 2010, 'missing')];
+  assert.deepEqual(why(mid, { title: 'Three', year: 2010 }), [['newest', 'Three'], ['after', 'Two']]);
+});
+
 test('picks: the newest not out yet does not end the suggestions: one after the last you played, else the closest before it', () => {
   const now = local(2026, 3, 18, 15);
   const main = (key, year, state) => ({ key, year, title: key, kind: 'main', state });
@@ -252,4 +269,13 @@ test('launch days are counted once in the list, and the rarest achievements are 
     assert.equal((await h.get('/franchises')).launch_days, 1);
     assert.deepEqual((await h.get('/franchises/halo')).rarest.items.map((x) => x.game_id), [h4, h4]);
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); }
+});
+
+test('picks: the line you play goes on with its next main game, a spin-off between them only when no main one is left', () => {
+  const now = local(2026, 3, 18, 15);
+  const it = (key, year, state, kind = 'main') => ({ key, year, title: key, kind, state, via: null, of: [], versions: [], game: state === 'missing' ? null : { id: 1, minutes: 600, last_day: '2020-01-01' } });
+  const line = (...items) => picksOf(items, { lines: [{ name: 'L', played: 1, total: items.length, keys: items.map((x) => x.key) }], now }).find((p) => p.why === 'line')?.key;
+  assert.equal(line(it('Breath', 2017, 'played'), it('Calamity', 2020, 'missing', 'spinoff'), it('Tears', 2023, 'missing')), 'Tears');
+  assert.equal(line(it('Breath', 2017, 'played'), it('Calamity', 2020, 'missing', 'spinoff')), 'Calamity', 'nothing else in it is left');
+  assert.equal(line(it('First', 2001, 'missing'), it('Side', 2003, 'missing', 'spinoff'), it('Last', 2005, 'played')), 'First', 'before the last played, the same');
 });

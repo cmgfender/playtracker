@@ -6,6 +6,11 @@ export default {
     ['Guilty Gear Xrd: Sign', 'Xrd', 'Cel-shaded 3D made to look hand-drawn, in Unreal Engine 3'],
     ['Guilty Gear -Strive-', 'Strive', 'Rebuilt in Unreal Engine 4, with rollback netcode'],
   ],
+  guide: {
+    about: "Arc System Works' loud fighting games, full of rock and heavy metal.",
+    start: 'Guilty Gear -Strive-, the newest. The story goes on from game to game.',
+  },
+  look: ['#8a1414', '#e6a21f'],
   entries: [
     [1998, 'Guilty Gear'],
     [2000, 'Guilty Gear X'],

@@ -18,7 +18,7 @@ before(async () => {
 after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 
 async function inApp(path, { bars = true, readOnly = false, viewport = PHONE } = {}) {
-  const h = await openPage(browser, S.origin, { viewport, colorScheme: 'light' });
+  const h = await openPage(browser, S.origin, { viewport, phone: true, colorScheme: 'light' });
   await h.page.addInitScript(({ bars, readOnly }) => {
     window.told = [];
     window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {},
@@ -51,6 +51,19 @@ describe('the iPhone app draws the bars', UI, () => {
       assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.tabbar')).visibility), 'hidden');
       assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector('.topbar')).visibility), 'hidden');
     } finally { await h.close(); }
+  });
+
+  test('a phone on its side keeps them, the wider ones too; an iPad on its side has the sidebar', async () => {
+    for (const [width, height, bars] of [[852, 393, true], [874, 402, true], [956, 440, true], [1180, 820, false]]) {
+      const h = await inApp('/settings', { viewport: { width, height } });
+      try {
+        await h.until((s) => !!s === bars, `${width}x${height}: ${bars ? 'the bars' : 'no bars'}`);
+        const side = await h.page.evaluate(() => getComputedStyle(document.querySelector('.side')).display);
+        assert.equal(side === 'none', bars, `${width}x${height}`);
+        // Settings is one list with the bars, a list beside a pane with the sidebar
+        assert.equal(await h.page.evaluate(() => !!document.querySelector('.set-pane.on')), !bars, `${width}x${height}`);
+      } finally { await h.close(); }
+    }
   });
 
   test('a tap opens a tab, a game is one deeper, and Back returns', async () => {

@@ -1,5 +1,5 @@
-import { matchScore, normalizeTitle, numbers, similarity } from './titles.js';
-import { BY_KEY, yearless } from './franchises/catalog.js';
+import { matches, matchScore, normalizeTitle, numbers, plusName, similarity } from './titles.js';
+import { catalog, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { editionLabel } from './release-evidence.js';
 import { RULES, entryOf } from './franchises/match.js';
@@ -88,8 +88,9 @@ export function sameGame(a, b) {
 }
 import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
-import { HttpError } from '../util.js';
-import { memo, unmarkedMemo } from './stats.js';
+import { HttpError, safeJson } from '../util.js';
+import { playerOf } from './accountmerge.js';
+import { memo, keptUnmarkedMemo } from './stats.js';
 import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
@@ -100,7 +101,7 @@ const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|r
 const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'remaster') || '') +
   (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
 
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
@@ -186,7 +187,7 @@ function compatibleTitles(a, b) {
   // never expand initials for a series that reused the full title.
   const acronym = (full, short) => {
     const m = /^([a-z]{3,}) (\d+)$/.exec(short);
-    if (!m || BY_KEY.get(full)?.length > 1) return false;
+    if (!m || catalog().byKey.get(full)?.length > 1) return false;
     const words = full.split(' ');
     return words.pop() === m[2] && words.map(w=>w[0]).join('') === m[1];
   };
@@ -202,7 +203,7 @@ export function canSuggestMerge(db, a, b) {
   const key = normalizeTitle(yearless(left.name));
   const sameName = key === normalizeTitle(yearless(right.name));
   if (editionLabel(a.title) !== editionLabel(b.title)) return false;
-  const versions = BY_KEY.get(key);
+  const versions = catalog().byKey.get(key);
   if (!sameName || !(versions?.length > 1)) {
     const dateTag = name => /\(((?:19|20)\d{2})\)$/.exec(name)?.[1];
     if (sameName && dateTag(left.name) !== dateTag(right.name)) return false;
@@ -283,10 +284,10 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     }
   }
   // (which titles are alike is most of the work, and stands while no title or copy changes)
-  const alike = unmarkedMemo(db, `alike:${threshold}`, () => {
+  const alike = keptUnmarkedMemo(db, `alike:${threshold}`, () => {
     const out = [];
     const consider = (a, b) => {
-      if (a.id !== b.id && (matchScore(a.norm_title, b.norm_title) >= threshold || a.base === b.base)) out.push([a.id, b.id]);
+      if (a.id !== b.id && (a.base === b.base || matches(a.norm_title, b.norm_title, threshold))) out.push([a.id, b.id]);
     };
     const sweep = (list) => {
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j <= i + WINDOW && j < list.length; j++) consider(list[i], list[j]);
@@ -307,7 +308,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
     SELECT e.id, e.game_id, e.account_id, e.platform, ${CONSOLE_META}, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
-      a.name account_name, g.created_at game_created, g.title game_title, g.cover_url
+      a.name account_name, CASE WHEN e.account_id IS NULL THEN json_extract(e.hist, '$.source.account') END source_account, g.created_at game_created, g.title game_title, g.cover_url
     FROM multi m JOIN entries e ON e.game_id = m.game_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE g.hidden=0 ORDER BY e.game_id, e.id`).all();
   const byGame = new Map();
@@ -321,6 +322,13 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     byEntry.set(e.id, e);
     byGame.get(e.game_id).push(e);
   }
+
+  // two people's accounts, as the platform itself names them (a copy a file brought keeps its account's name)
+  const players = new Map(db.prepare('SELECT id, platform, state FROM accounts').all().map((a) => [a.id, playerOf({ platform: a.platform, state: safeJson(a.state, {}) })]));
+  const twoPeople = (a, b) => {
+    const [x, y] = [a, b].map((e) => (e.account_id == null ? e.source_account : players.get(e.account_id)));
+    return a.platform === b.platform && (a.account_id == null) === (b.account_id == null) && !!x && !!y && x !== y;
+  };
 
   const doubleCounted = [];
   let ignored = 0;
@@ -351,8 +359,9 @@ function compute(db, threshold, limit, includeReviewed, cache) {
           && Math.abs(a.playtime_min - b.playtime_min) <= Math.max(5, 0.02 * Math.max(a.playtime_min, b.playtime_min));
         let kind = null;
         // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
-        if (a.family === b.family && (imported(a) || imported(b))) kind = 'import';
-        else if (near) kind = 'mirrored';
+        // (two people can have played a game equally long; one person's account renamed has the same hours)
+        if (a.family === b.family && (imported(a) || imported(b))) kind = twoPeople(a, b) && !near ? null : 'import';
+        else if (near && !twoPeople(a, b)) kind = 'mirrored';
         // A legacy group can contain a sequel, demo or unrelated release.
         // Strip platform names before interpreting the X in a title.
         if (!kind || (a.base !== b.base && !compatibleTitles(a,b))) continue;
@@ -388,13 +397,15 @@ function compute(db, threshold, limit, includeReviewed, cache) {
       groups.get(k).push(e);
     }
     if (groups.size < 2) continue;
-    if (new Set(list.map(e => e.release)).size < 2) continue;
+    // (N and N+ have no edition to tell them by: the signs are the name)
+    const signs = [...groups.keys()].some(plusName);
+    if (!signs && new Set(list.map(e => e.release)).size < 2) continue;
     const apart = [...groups.keys()];
     const key = `split:${gameId}:${apart.sort().join('|')}`;
     if (!includeReviewed && dismissed.has('lib:' + list[0].game_created + ':' + key)) continue;
     if (dismissed.has(key)) { hidden.push(key); ignoredSplits++; continue; }
     const g = { id: gameId, title: list[0].game_title, cover_url: list[0].cover_url };
-    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter(e => e.release).map(slimEntry) });
+    differentGames.push({ key, game: g, reason: 'Grouped by an older title rule: a remaster, remake or another game in the series may be a game of its own', copies: apart.flatMap((k) => groups.get(k)).filter(e => e.release || (signs && e.titleKey !== normalizeTitle(list[0].game_title))).map(slimEntry) });
   }
   // Version only the rows returned. Restore or reconnect can reuse numeric
   // IDs, so include the identity of each game and entry behind the label.

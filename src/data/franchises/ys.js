@@ -6,6 +6,19 @@ export default {
     ['Ys VI: The Ark of Napishtim', 'Solo action', 'Fast 3D action with jumping: VI, The Oath in Felghana and Origin'],
     ['Ys Seven', 'Party action', 'Parties of three from Seven on, through VIII, IX and X'],
   ],
+  guide: {
+    about: "Falcom's action role-playing games about the adventurer Adol Christin.",
+    start: 'Ys VIII: Lacrimosa of Dana, or Ys I & II Chronicles for the beginning.',
+  },
+  look: ['#8a2418', '#3f86b8'],
+  map: {
+    kind: 'rail', title: "Adol's travels, in his order",
+    note: 'The numbers follow the releases, not his life. Origin is set 700 years before him.',
+    rows: [
+      ['Before Adol', 'The two goddesses', [['Ys Origin', 'The tower, 700 years before']]],
+      ['His journeys', 'As he lived them', [['Ys I: Ancient Ys Vanished', 'Esteria'], ['Ys II: Ancient Ys Vanished – The Final Chapter', 'Ys, in the sky'], ['Ys X: Nordics', 'Obelia Gulf'], ['Ys IV: Mask of the Sun', 'Celceta'], ['Ys IV: The Dawn of Ys', 'Celceta, told differently'], ['Ys III: Wanderers from Ys', 'Felghana'], ['Ys VIII: Lacrimosa of Dana', 'The Isle of Seiren'], ['Ys V: Lost Kefin, Kingdom of Sand', 'Xandria and Kefin'], ['Ys VI: The Ark of Napishtim', 'The Canaan Islands'], ['Ys Seven', 'Altago'], ['Ys IX: Monstrum Nox', 'The prison city of Balduq']]],
+    ],
+  },
   entries: [
     [1987, 'Ys I: Ancient Ys Vanished', 'main', { aka: ['Ys: The Vanished Omens', 'Ancient Ys Vanished'] }],
     [1988, 'Ys II: Ancient Ys Vanished – The Final Chapter', 'main', { aka: ['Ys II'] }],

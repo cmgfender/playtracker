@@ -9,14 +9,17 @@ import { scanRows } from '../util.js';
 const MONTH = { entry_id: 'int', game_id: 'int', platform: 'text', ym: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
 
 /** The months of before and those since, each by copy then month, as one list in that order (they meet at the first of a month: none is in both). */
-function* byCopy(past, recent) {
+function byCopy(past, recent) {
+  const order = new Int32Array(past.length + recent.length); let k = 0;
+  const pastEntry = past.field('entry_id'); const recentEntry = recent.field('entry_id');
   let n = 0;
   for (let i = 0; i < past.length; i++) {
-    const id = past.get(i, 'entry_id');
-    while (n < recent.length && recent.get(n, 'entry_id') < id) yield recent.at(n++);
-    yield past.at(i);
+    const id = pastEntry(i);
+    while (n < recent.length && recentEntry(n) < id) order[k++] = ~n++;
+    order[k++] = i;
   }
-  while (n < recent.length) yield recent.at(n++);
+  while (n < recent.length) order[k++] = ~n++;
+  return Columns.merged(past, recent, order);
 }
 
 /**
@@ -29,9 +32,9 @@ export function playMonths(db) {
     const read = (where) => new Columns(MONTH, scanRows(db, `SELECT entry_id, game_id, platform, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
       FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id, ym ORDER BY entry_id, ym`));
     const parts = playParts(db, 'play-months', read);
-    const rows = parts.length > 1 ? new Columns(MONTH, byCopy(...parts)) : parts[0];
-    let last = '';
-    for (let n = 0; n < rows.length; n++) { const l = rows.get(n, 'l'); if (l > last) last = l; }
+    const rows = parts.length > 1 ? byCopy(...parts) : parts[0];
+    let last = ''; const lastDay = rows.field('l');
+    for (let n = 0; n < rows.length; n++) { const l = lastDay(n); if (l > last) last = l; }
     playMemo(db, 'play-last', () => last);
     return rows;
   });
@@ -75,8 +78,8 @@ export const playMonthsTo = (db, today) => { const rows = playMonths(db); return
 /** The places of playMonths' rows by game, then month, then copy. */
 const byGame = (db, rows) => playMemo(db, 'play-months-by-game', () => {
   const game = new Int32Array(rows.length); const month = new Int32Array(rows.length);
-  let n = 0;
-  for (const r of rows) { game[n] = r.game_id; month[n++] = Number(r.ym.slice(0, 4)) * 12 + Number(r.ym.slice(5, 7)); }
+  const gameAt = rows.field('game_id'); const ymAt = rows.field('ym');
+  for (let n = 0; n < rows.length; n++) { const ym = ymAt(n); game[n] = gameAt(n); month[n] = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)); }
   return Uint32Array.from(game.keys()).sort((a, b) => game[a] - game[b] || month[a] - month[b] || a - b);
 });
 
@@ -91,17 +94,18 @@ export function gameMonthsTo(db, today, { ifRead = false } = {}) {
   return rows && gameMonths(rows, byGame(db, rows));
 }
 function* gameMonths(rows, order) {
+  const [gameAt, ymAt, minutesAt, estimatedAt, firstAt, lastAt] = ['game_id', 'ym', 'm', 'e', 'f', 'l'].map((k) => rows.field(k));
   let x = null;
   for (const n of order) {
-    const r = rows.at(n);
-    if (x && x.game_id === r.game_id && x.k === r.ym) {
-      x.m += r.m; x.e += r.e;
-      if (r.f < x.first) x.first = r.f;
-      if (r.l > x.last) x.last = r.l;
+    const id = gameAt(n); const k = ymAt(n); const f = firstAt(n); const l = lastAt(n);
+    if (x && x.game_id === id && x.k === k) {
+      x.m += minutesAt(n); x.e += estimatedAt(n);
+      if (f < x.first) x.first = f;
+      if (l > x.last) x.last = l;
       continue;
     }
     if (x) yield x;
-    x = { game_id: r.game_id, k: r.ym, m: r.m, e: r.e, first: r.f, last: r.l };
+    x = { game_id: id, k, m: minutesAt(n), e: estimatedAt(n), first: f, last: l };
   }
   if (x) yield x;
 }

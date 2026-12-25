@@ -4,6 +4,7 @@
 // Play dated from history before tracking is told by the month, with "around".
 
 import { libraryMemo, dayKey, playedGameIds } from './stats.js';
+import { achievementLists } from './ach-totals.js';
 import { careerGames } from './legends/members.js';
 import { hrs } from './legends/story.js';
 import { fmtMinutes } from '../util.js';
@@ -17,7 +18,7 @@ const when = (k, estimated) => (estimated ? ['around ', { d: k, p: 'month' }] : 
 const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 /** "the Halo series", "The Legend of Zelda series" (no "the The"). */
 const theSeries = (name) => (/^the\s/i.test(name) ? '' : 'the ');
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch' };
 
 /** Every game's place: by lifetime minutes, by the minutes of each year, by the minutes on each platform. */
 function places(db, now) {
@@ -66,8 +67,9 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const sum = ids.reduce((a, x) => a + x.minutes, 0);
     if (ids.length > 1 && g.minutes > 0) series = { id: g.series, name: P.m.seriesNames.get(g.series) || g.series, rank: ids.findIndex((x) => x.id === id) + 1, of: ids.length, share: Math.round((g.minutes / sum) * 100) };
   }
-  const unlocks = db.prepare(`SELECT COUNT(*) total, COALESCE(SUM(a.unlocked), 0) unlocked, MIN(CASE WHEN a.unlocked = 1 AND a.unlocked_at > 0 THEN a.unlocked_at END) first, MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last
+  const unlocks = db.prepare(`SELECT COALESCE(SUM(a.unlocked), 0) unlocked, MIN(CASE WHEN a.unlocked = 1 AND a.unlocked_at > 0 THEN a.unlocked_at END) first, MAX(CASE WHEN a.unlocked = 1 THEN a.unlocked_at END) last
     FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND e.game_id = ?`).get(id);
+  unlocks.total = achievementLists(db).reduce((t, a) => (a.game_id === id && !a.excluded ? t + a.total : t), 0);
   const months = db.prepare('SELECT substr(day, 1, 7) k, SUM(minutes) m, SUM(minutes * estimated) e FROM play_days WHERE excluded = 0 AND game_id = ? GROUP BY k ORDER BY k').all(id);
   const busiest = months.reduce((a, x) => (x.m > (a?.m || 0) ? x : a), null);
   const first = g.years[0]?.first || null; const last = g.years.at(-1)?.last || null;
@@ -130,7 +132,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   const ses = db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(s.minutes), 0) m, MAX(s.minutes) longest FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'`).get(id);
   if (ses.c >= 2) {
-    const big = db.prepare(`SELECT s.minutes, COALESCE(s.started_at, s.ended_at, s.window_end) t FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'
+    const big = db.prepare(`SELECT s.minutes, COALESCE(s.started_at, s.ended_at, CASE WHEN s.basis = 'steam-day' THEN s.window_start END, s.window_end) t FROM sessions s INDEXED BY sessions_entry_kind_time JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND s.kind = 'play' AND s.source != 'inferred'
       ORDER BY s.minutes DESC, s.id LIMIT 1`).get(id);
     chapter('played', 'How you play it', B(count(ses.c, 'session')), ` on record, ${fmtMinutes(ses.m / ses.c)} at a time.`,
       // (as the figures above it on the game page put them: "1h 12m", never "1.2 hours" beside it)
@@ -162,10 +164,11 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const l = [last, g.last_day, openedDay].filter(Boolean).sort().at(-1);
     const quiet = Math.round((new Date(`${today}T12:00`) - new Date(`${l}T12:00`)) / DAY);
     const state = g.state === 'finished' ? 'You finished it. ' : g.state === 'dropped' ? 'You set it down. ' : '';
+    // (weeks, then full months: as the top of the page says it)
     chapter('now', 'Where it is now', quiet <= 14 && g.state === 'finished' ? 'You finished it, and still go back: ' : state,
       quiet <= 14 ? [g.state === 'finished' ? 'you' : 'It is still going: you', ' last played it ', when(l, false), '.']
-      : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${count(Math.max(1, Math.round(quiet / 30.44)), 'month')} ago.`]
-        : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? `${Math.floor(quiet / 365.25)} years` : 'over a year'}.`]);
+      : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${quiet < 30 ? count(Math.round(quiet / 7), 'week') : count(Math.max(1, Math.floor(quiet / 30.44)), 'month')} ago.`]
+        : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? count(Math.floor(quiet / 365.25), 'year') : 'over a year'}.`]);
   } else if (g.state === 'finished') chapter('now', 'Where it is now', 'You finished it.');
   return { standing, span, chapters };
 }

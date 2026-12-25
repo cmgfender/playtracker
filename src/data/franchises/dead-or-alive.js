@@ -6,6 +6,10 @@ export default {
     ['Dead or Alive 3', 'Xbox', '3, Ultimate and 4 on Xbox and Xbox 360, and the first Xtreme games'],
     ['Dead or Alive Paradise', 'After Itagaki', 'Team Ninja after Tomonobu Itagaki left: Dimensions, 5, 6 and later Xtreme games'],
   ],
+  guide: {
+    about: "Team Ninja's fast 3D fighting games, built on counters and on stages with several levels.",
+    start: 'Dead or Alive 6, now also as Last Round.',
+  },
   entries: [
     [1996, 'Dead or Alive'],
     [1999, 'Dead or Alive 2'],

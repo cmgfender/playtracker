@@ -261,3 +261,26 @@ test('Import • a newcomer can fix split hours and minutes using the example be
   assert.deepEqual(titles(),[['Lake',135]]);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+for (const runtime of ['server', 'ios']) {
+  test(runtime + ' • system changed after preview, check again before saving', UI, async t => {
+    const { page, paste, titles, server, text, rec } = await open(t, false, runtime);
+    const game = await server.ok('/games', { method: 'POST', body: { title: 'GoldenEye 007', played_on: 'N64' } });
+    const csv = 'title,minutes,notes\nGoldenEye 007,120,On the N64';
+    await paste(csv);
+    await server.ok('/entries/' + game.entries[0].id, { method: 'PATCH', body: { played_on: 'Xbox' } });
+    await page.locator('#imp-apply').click();
+    await page.locator('#imp-recheck').waitFor();
+    assert.match(await page.locator('#imp-r').innerText(), /no games were imported/i);
+    assert.equal(await text.inputValue(), csv);
+    assert.deepEqual(titles(), [['GoldenEye 007', 0]]);
+    await page.locator('#imp-recheck').click();
+    await page.locator('#imp-apply').waitFor();
+    assert.deepEqual(titles(), [['GoldenEye 007', 0]], 'a new preview must not confirm itself');
+    await page.locator('#imp-cancel').click();
+    assert.equal(await text.inputValue(), csv);
+    assert.deepEqual(titles(), [['GoldenEye 007', 0]]);
+    assert.deepEqual(invariantViolations(server.db), []);
+    assert.deepEqual(rec.pageErrors, []);
+  });
+}

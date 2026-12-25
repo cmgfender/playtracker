@@ -1,6 +1,6 @@
 // The menu iOS shows when a game is touched and held in the iPhone app. The app draws it; what it
 // offers, and every change it makes, stays here: the same requests, checks and Undo as the game's page.
-import { api, state, STATUSES, sessionGuard, navigate, rerender, undoToast, fail, haptic } from '../app.js';
+import { api, state, STATUSES, sessionGuard, navigate, rerender, undoToast, failOnGame, haptic } from '../app.js';
 import { addPlaySheet } from './shared.js';
 import { expectedGame } from './fix.js';
 import { DATE_ROWS, dateWords } from './statusdates.js';
@@ -55,7 +55,7 @@ export async function gameMenu({ action, id, value } = {}) {
     if (action === 'favorite') await favorite(g);
     else if (action === 'status') await status(g, value);
     else return false;
-  } catch (e) { fail(e); return false; }
+  } catch (e) { failOnGame(e); return false; }
   haptic('success');
   await rerender();
   return true;

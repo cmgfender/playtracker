@@ -8,6 +8,10 @@ export default {
     ['Dirt Rally', 'Dirt Rally', 'Simulation rallying returns, beside Dirt 4 and the arcade Dirt 5'],
     ['EA Sports WRC', 'EA Sports WRC', 'Same lineage: begun as a sequel to Dirt Rally 2.0; the WRC licence, on Unreal Engine 4'],
   ],
+  guide: {
+    about: "Codemasters' off-road racing games, which grew out of Colin McRae Rally.",
+    start: 'Any of them. The Dirt Rally games are the demanding ones, and the numbered games are easier going.',
+  },
   entries: [
     [1998, 'Colin McRae Rally'],
     [2000, 'Colin McRae Rally 2.0'],

@@ -208,6 +208,25 @@ describe('history played in stretches', () => {
     assertInvariants(h, 'after stretches undone');
   });
 
+  test('hours corrected later keep the stretches: their dates, their shares, and the gap between them', async () => {
+    const set = await h.call('PATCH', `/entries/${entry}/history`, body(6000, null));
+    const p = await h.call('PATCH', `/entries/${entry}?dry_run=true`, { playtime_min: 9090 });
+    assert.deepEqual(p.body.effect.games[0].after.years, { 2024: 9000, 2026: 90 }, 'the preview says so');
+    const up = await h.call('PATCH', `/entries/${entry}`, { playtime_min: 9090 });
+    assert.equal(up.status, 200);
+    assert.deepEqual(byYear(), { 2024: 9000, 2026: 90 }, 'half as much again, and nothing in 2025');
+    const stretches = () => JSON.parse(h.db.prepare('SELECT hist FROM entries WHERE id = ?').get(entry).hist).manual.stretches.map((s) => s[2]);
+    assert.deepEqual(stretches(), [9000, 90], 'the page says the hours each stretch has now');
+    const down = await h.call('PATCH', `/entries/${entry}`, { playtime_min: 3030 });
+    assert.deepEqual(byYear(), { 2024: 3000, 2026: 30 });
+    assertInvariants(h, 'after corrected hours');
+    await undo(h, down.body.change);
+    await undo(h, up.body.change);
+    assert.deepEqual(byYear(), { 2024: 6000, 2026: 60 });
+    assert.deepEqual(stretches(), [6000, 60]);
+    await undo(h, set.body.change);
+  });
+
   test('stretches that overlap, or do not add up to the history, are refused', async () => {
     const bad = await h.call('PATCH', `/entries/${entry}/history`, body(6000, 100));
     assert.equal(bad.status, 400);

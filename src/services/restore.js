@@ -7,7 +7,7 @@ import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
 import { rememberSeparatePlays } from './platforms.js';
-import { backupVersion } from './backup.js';
+import { backupVersion, isPacked, unpackBackup } from './backup.js';
 import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
@@ -166,18 +166,22 @@ function replace(db, source) {
 
 // Only the working copy may be migrated. Keep the original read-only for
 // both preview and restore. A fresh copy must reproduce the approved hash.
-function openSource(file, current, log) {
-  let db, work;
+// A compressed copy is read from an unpacked one of its own, removed with the rest.
+async function openSource(file, current, log) {
+  let db, work, unpacked;
   // The live transaction may have committed. A cleanup warning must never
   // tell someone that a restore failed and encourage them to repeat it.
   const close = () => {
     try { db?.close(); } catch { log?.warn('Could not close the backup reader.'); }
-    if (!work) return;
-    try { fs.unlinkSync(work); } catch (err) {
-      if (err.code !== 'ENOENT') log?.warn('Could not remove the temporary backup copy. Check backup folder permissions.');
+    for (const temporary of [work, unpacked]) {
+      if (!temporary) continue;
+      try { fs.unlinkSync(temporary); } catch (err) {
+        if (err.code !== 'ENOENT') log?.warn('Could not remove the temporary backup copy. Check backup folder permissions.');
+      }
     }
   };
   try {
+    if (isPacked(file)) file = unpacked = await unpackBackup(file);
     db = new DatabaseSync(file, { readOnly:true });
     db.exec('PRAGMA trusted_schema=OFF');
     const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -240,9 +244,13 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       if (!current?.isFile() || backupVersion(name,current,true) !== selected) stale();
     };
     const preview = dry(c);
-    if (!preview && (!pending || pending.token !== c.body?.token || pending.until < Date.now() || pending.version !== version())) stale();
-    const {source, upgraded, close} = openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
+    const confirmed = () => preview || (pending && pending.token === c.body?.token && pending.until >= Date.now() && pending.version === version());
+    if (!confirmed()) stale();
+    const {source, upgraded, close} = await openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
     try {
+      // (unpacking takes a moment: another confirmation, or a rotation, may have come first)
+      if (!confirmed()) stale();
+      checkFile();
       // (a damaged file can open and only fail once its rows are read: that is the copy's fault, not a server error)
       const readable = (read) => {
         try { return read(); } catch (err) {

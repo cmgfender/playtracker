@@ -1,6 +1,7 @@
-import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, fail, state, plural } from '../app.js';
+import { $, $$, esc, fmtMin, fmtDate, dayLabel, plat, platDot, icon, api, fail, state, plural, outdated } from '../app.js';
 import { sessionItem, sessionRows, sameLaunches, groupByDay, sessionStart, emptyState, addPlaySheet, bindSessionEdits, D, dayKey } from './shared.js';
 import { fixSheet, fixCall, changeToast } from './fix.js';
+import { haptic } from '../app.js';
 
 // =====================================================================
 // Sessions
@@ -43,19 +44,26 @@ function weekOf(t) {
   return d.getTime();
 }
 
+const PAGE = 150; // sessions read at once
 export async function sessions(view, stale) {
   const q0 = new URLSearchParams(location.search);
+  // (a day that isn't one, in an address typed by hand, is no limit)
+  const dayOf = (k) => { const d = q0.get(k) || ''; return /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d)) ? d : ''; };
   const f = {
     platform: q0.get('platform') || '', game_id: q0.get('game_id') || '',
     // the source chips, history and the search are in the URL like the rest: a reload or a link keeps them
     source: SOURCES.some(([k]) => k === q0.get('source')) ? q0.get('source') : '', q: q0.get('q') || '', kind: q0.get('kind') === 'baseline' ? 'baseline' : 'play',
-    period: PERIODS_S.some(([k]) => k === q0.get('period')) ? q0.get('period') : 'all', from: q0.get('from') || '', to: q0.get('to') || '',
+    period: PERIODS_S.some(([k]) => k === q0.get('period')) ? q0.get('period') : 'all', from: dayOf('from'), to: dayOf('to'),
   };
   if ((f.from || f.to) && !q0.get('period')) f.period = 'custom';
   let cursor = null; let all = []; let total = 0; let totalMin = 0; let selecting = false; let lastPick = null; const sel = new Set();
+  // Page cursors order sessions by time. An edit can move a row behind the
+  // cursor, and a deletion can let another game reuse its id. Never replace
+  // a version the user selected with one from a later page.
+  const displayed = new Map();
   const range = () => periodRange(f.period, f);
-  const fetchPage = (reset) => {
-    const p = new URLSearchParams({ limit: '150', kind: f.kind, versions: '1' });
+  const fetchPage = (reset, limit = PAGE) => {
+    const p = new URLSearchParams({ limit: String(limit), kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
     const r0 = range();
     if (r0.from) p.set('from', r0.from);
@@ -66,14 +74,31 @@ export async function sessions(view, stale) {
     if (f.game_id) p.set('game_id', f.game_id);
     return api(`/sessions?${p}`);
   };
-  const [lt, first] = await Promise.all([api('/stats/lifetime'), fetchPage(true)]);
+  // Back to a list scrolled far down: as many sessions as it held, or your place isn't there to return to
+  const kept = history.state?.y > 0 ? history.state.list?.rows || 0 : 0;
+  const upTo = (n) => Math.min(1000, Math.max(PAGE, n)); // (the most the server gives at once)
+  const firstPages = async () => {
+    try {
+      let r = await fetchPage(true, upTo(kept));
+      while (r.next && r.items.length < kept) {
+        cursor = r.next;
+        const more = await fetchPage(false, upTo(kept - r.items.length));
+        r = { ...more, items: [...r.items, ...more.items] };
+      }
+      return r;
+    } catch (error) {
+      if (kept <= PAGE) throw error;
+      return fetchPage(true); // (offline, only the pages read as you scrolled are kept)
+    }
+  };
+  const [lt, first] = await Promise.all([api('/stats/lifetime'), firstPages()]);
   if (stale()) return;
   // nothing played at all yet: no filters or Select to offer, only the way to add some
   const nothing = !lt.sessions && !lt.total_minutes;
   const chip = (attr, value, label, on, title = '') => `<button class="chip${on ? ' on' : ''}" ${attr}="${value}"${title ? ` title="${title}"` : ''}>${label}</button>`;
   view.innerHTML = `
     <div class="page-h"><div><h1>Sessions</h1><p id="s-count" aria-live="polite">&nbsp;</p></div>
-      <div class="row"><button class="btn${nothing ? ' hide' : ''}" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
+      <div class="row h-acts"><button class="btn${nothing ? ' hide' : ''}" id="s-select">${icon('check')}Select</button><button class="btn primary desk-only" id="s-log">${icon('plus')}Add play</button></div></div>
     <div class="toolbar${nothing ? ' hide' : ''}">
       <div class="row wrap s-row1">
         <div class="search grow">${icon('search')}<input class="input" id="s-q" type="search" placeholder="Filter by game" aria-label="Filter sessions by game" value="${esc(f.q)}"></div>
@@ -96,6 +121,17 @@ export async function sessions(view, stale) {
     <div class="card" style="padding-top:0"><div class="list" id="s-list"></div><div id="s-more" class="center" style="padding:14px"></div></div>
     <button class="fab" id="fab-log" aria-label="Add play">${icon('plus')}</button>`;
   const list = $('#s-list');
+  // what Back needs: how many sessions were here, and which row was at the top of the screen
+  const rowsNow = () => [...list.querySelectorAll(':scope > .item')];
+  state.longList = {
+    now: () => {
+      if (stale() || !all.length) return undefined;
+      const items = rowsNow();
+      const at = items.findIndex((el) => el.getBoundingClientRect().bottom > 160);
+      return at < 0 ? { rows: all.length } : { rows: all.length, at, top: Math.round(items[at].getBoundingClientRect().top) };
+    },
+    row: (at) => (stale() ? null : rowsNow()[at]),
+  };
   const dayMin = new Map(); // minutes shown in each day header
   const weeks = new Map(); // week -> { minutes, n } shown in its subtotal row
   // a week subtotal row ahead of each week, once the period is longer than a week
@@ -126,7 +162,7 @@ export async function sessions(view, stale) {
       : f.period !== 'all' || f.q || f.platform || f.source || f.game_id
         ? emptyState('sessions', 'No sessions in this view', 'Nothing matches these filters. Try a different period or clear the filters.', '<button class="btn" data-s-reset>Show all sessions</button>')
         : f.kind === 'baseline' ? emptyState('history', 'Nothing here', 'Undated play from before tracking, and sessions you set to count in the lifetime total only, show up here.', '<button class="btn" data-s-reset>Show all sessions</button>')
-          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime — or log one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
+          : emptyState('sessions', 'No sessions yet', 'They appear after a sync spots new playtime. You can also add one yourself.', `<button class="btn primary" data-s-log>${icon('plus')}Add play</button>`);
     drawFoot();
   };
   // the next page is appended, not redrawn: the cost stays flat at thousands of rows
@@ -161,6 +197,7 @@ export async function sessions(view, stale) {
     more.firstElementChild.onclick = () => load(retry);
   };
   const load = async (reset = true, initial = null) => {
+    if (stale()) return;
     if (reset) clearTimeout(t);
     // only the latest request may draw (fast filter clicks / typing overlap)
     const my = ++seq;
@@ -172,12 +209,27 @@ export async function sessions(view, stale) {
       cursor = null;
       if (selecting) $('#s-bulk-n').textContent = '0 selected';
       list.inert = true;
+      if (all.length) outdated(true, list, $('#s-count'));
     }
-    try { r = initial ?? await fetchPage(reset); }
-    catch (err) {
+    try {
+      r = initial ?? await fetchPage(reset);
+      if (my !== seq || stale()) return;
+      if (reset) displayed.clear();
+      for (const row of r.items) {
+        if (displayed.has(row.id)) {
+          // Includes restoring multiple pages on Back. Retry from one fresh
+          // page only, even if the server keeps returning duplicate rows.
+          if (reset && !initial) throw new Error('Could not load a consistent list of sessions.');
+          fail(sel.size ? 'Sessions changed while you were scrolling. Select your plays again.' : 'Sessions changed. Reloading the list.');
+          return load();
+        }
+        displayed.set(row.id, row);
+      }
+    } catch (err) {
       if (my !== seq || stale()) return;
       retry = reset;
       if (reset) {
+        displayed.clear();
         all = []; total = 0; totalMin = 0;
         list.inert = false;
         list.replaceChildren();
@@ -186,7 +238,7 @@ export async function sessions(view, stale) {
       showRetry();
       fail(err);
       return;
-    } finally { if (my === seq) loading = false; }
+    } finally { if (my === seq) { loading = false; outdated(false, list, $('#s-count')); } }
     if (my !== seq || stale()) return;
     const more = !reset && all.length;
     retry = null;
@@ -268,7 +320,7 @@ export async function sessions(view, stale) {
       setPeriod('all');
     }
   });
-  const toggleSelect = (on) => { selecting = on; sel.clear(); lastPick = null; $('#s-bulk').classList.toggle('hide', !on); draw(); };
+  const toggleSelect = (on) => { selecting = on; sel.clear(); lastPick = null; $('#s-bulk').classList.toggle('hide', !on); list.classList.toggle('picking', on); draw(); };
   $('#s-select').addEventListener('click', () => toggleSelect(!selecting));
   // Done hides the bar it is in: focus goes back to Select, which opened it
   $('#s-bulk-x').addEventListener('click', () => { toggleSelect(false); $('#s-select').focus(); });
@@ -286,6 +338,15 @@ export async function sessions(view, stale) {
       b.indeterminate = !b.checked && rows.some(x => sel.has(x.id));
     }
   };
+  // while selecting, a session is picked wherever its row is pressed: its game's page would drop the selection
+  // (before the page's own link handler; a press with Ctrl or Cmd still opens the game in a new tab)
+  list.addEventListener('click', (e) => {
+    const box = selecting && !e.ctrlKey && !e.metaKey && !e.target.closest('[data-sel]') && e.target.closest('.sess')?.querySelector('[data-sel]');
+    if (!box) return;
+    e.preventDefault(); e.stopPropagation();
+    box.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: e.shiftKey }));
+    haptic('selection');
+  }, true);
   // shift-click: everything between the last ticked row and this one takes this one's state
   list.addEventListener('click', (e) => {
     const box = e.target.closest('[data-sel]');
@@ -314,10 +375,10 @@ export async function sessions(view, stale) {
     const b = e.target.closest('[data-bulk]'); if (!b || !sel.size || list.inert) return;
     const action = b.dataset.bulk;
     const ids = [...sel];
-    const picked = all.filter((x) => sel.has(x.id));
+    const picked = ids.map(id => displayed.get(id));
     const versions = Object.fromEntries(picked.map(x => [x.id, x.version]));
     const n = plural(ids.length, 'session');
-    const done = () => { toggleSelect(false); load(); };
+    const done = () => { if (!stale()) { toggleSelect(false); load(); } };
     if (action === 'delete') {
       const synced = picked.filter(x => x.source === 'sync' || (x.source === 'inferred' && x.account_id != null)).length;
       const linked = picked.filter(x => x.source === 'import' && x.account_id != null).length;

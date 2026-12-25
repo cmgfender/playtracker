@@ -1,4 +1,5 @@
 import { ProviderError } from './http.js';
+import { newPerson } from './serveruser.js';
 import { minutesValue } from '../util.js';
 import { text } from '../services/achievements.js';
 
@@ -13,6 +14,7 @@ const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFin
 
 export const tetrio = {
   id: 'tetrio',
+  identity: ['user_id'],
   label: 'TETR.IO',
   group: 'game',
   fields: [
@@ -73,7 +75,7 @@ export const tetrio = {
     const was = account.state?.user_id;
     const state = { ...account.state, user_id: id, persona: text(me.username, 40), account_created_at: time(me.ts) ?? undefined };
     // (another player, under this name or a new one: kept apart from what was here)
-    if (was && was !== id) state.epoch = (state.epoch || 0) + 1;
+    if (was && was !== id) newPerson(state, was, id);
     if (me.gametime === -1) throw new ProviderError('Your TETR.IO profile hides its play time. Show it in TETR.IO’s account settings, then sync again.', { field: 'username' });
     if (!Number.isFinite(me.gametime) || me.gametime < 0) throw new ProviderError('TETR.IO did not say how long you have played. Your saved time is unchanged. Try syncing again later.');
     const playtimeMin = minutesValue(Math.floor(me.gametime / 60));

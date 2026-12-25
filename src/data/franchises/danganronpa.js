@@ -5,6 +5,11 @@ export default {
     ['Danganronpa: Trigger Happy Havoc', "Hope's Peak Academy", "Makoto, Hajime and Komaru, and the saga of Hope's Peak Academy"],
     ['Danganronpa V3: Killing Harmony', 'Killing Harmony and after', 'A new cast in V3, then the board-game spin-off S'],
   ],
+  guide: {
+    about: "Spike Chunsoft's murder mysteries: a robotic teddy bear forces students to kill each other, and each case ends in a class trial.",
+    start: 'Trigger Happy Havoc, then Goodbye Despair, then V3.',
+  },
+  look: ['#8c1230', '#e05a8a'],
   entries: [
     [2010, 'Danganronpa: Trigger Happy Havoc'],
     [2012, 'Danganronpa 2: Goodbye Despair'],

@@ -74,8 +74,9 @@ describe('Vestigo web UI: Insights patterns', UI, () => {
         assert.match(lines[4], /^13 days without play, your longest break \(.+ – .+\)\.$/);
         // the number of each line is what stands out
         assert.deepEqual(await sec.locator('[data-patterns] li:nth-child(-n+3) b').allInnerTexts(), ['80% more', '6 of 30 days', '1h']);
-        // the highlights above them are still there, in a list of their own
-        assert.ok((await sec.locator('.hl:not([data-patterns]) li').count()) >= 5);
+        // the highlights above them are still there, in a list of their own: only what no record card says already
+        const own = await sec.locator('.hl:not([data-patterns]) li').allInnerTexts();
+        assert.ok(own.length >= 1 && !own.some((x) => /longest session|biggest day|best week|longest streak/.test(x)), own.join('\n'));
         const o = await overflow(h.page, viewport.width);
         assert.ok(o.doc <= o.client, `no horizontal overflow: ${JSON.stringify(o)}`);
         clean(h);

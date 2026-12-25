@@ -138,3 +138,15 @@ test('titles are escaped, long lines folded by bytes, hidden copies, hidden game
   assert.equal(ev[0].SUMMARY.replace(/\\([\\;,])/g, '$1'), title);
   assert.equal(await s.feed(path), ics, 'the same until something changes');
 });
+
+test('an event says where it was played: every service and console, and who told of it when that is no place', async (t) => {
+  const s = await start(t);
+  const id = await s.game('Alpha');
+  await s.ok('/api/v1/sessions', { game_id: id, started_at: Date.now() - 3 * DAY, minutes: 60 });
+  const { path } = await s.link();
+  for (const [platform, text] of [['steam', 'Played 1h on Steam'], ['retroachievements', 'Played 1h on RetroAchievements'], ['chesscom', 'Played 1h on Chess.com'], ['n64', 'Played 1h on Nintendo 64'],
+    ['mobile', 'Played 1h on a phone or tablet'], ['activitywatch', 'Played 1h\\, from ActivityWatch'], ['manual', 'Played 1h'], ['other', 'Played 1h'], ['constructor', 'Played 1h']]) {
+    s.db.prepare('UPDATE entries SET platform = ? WHERE game_id = ?').run(platform, id);
+    assert.equal(events(await s.feed(path))[0].DESCRIPTION, text, platform);
+  }
+});

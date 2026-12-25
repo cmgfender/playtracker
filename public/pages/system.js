@@ -42,7 +42,7 @@ export async function apidocs(view, stale) {
           suffix: h</pre></div>
     </div>
     <div class="card" style="margin-top:16px">${Object.entries(groups).map(([tag, ops]) => `<h2 style="margin:18px 0 8px;text-transform:capitalize">${esc(tag)}</h2>
-      <div class="scroll-x"><table class="tbl api-table"><thead class="vh"><tr><th scope="col">Method</th><th scope="col">Address and what it does</th></tr></thead><tbody>${ops.map(({ p, m, op }) => `<tr><td style="width:70px"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
+      <div class="scroll-x"><table class="tbl api-table"><thead class="vh"><tr><th scope="col">Method</th><th scope="col">Address and what it does</th></tr></thead><tbody>${ops.map(({ p, m, op }) => `<tr><td style="width:1%"><span class="method m-${m}">${m.toUpperCase()}</span></td><td><span class="mono">${esc(p)}</span><div class="small muted">${esc(op.summary)}</div>
         ${op.parameters.filter((x) => x.in === 'query').length ? `<div class="tiny dim">query: ${op.parameters.filter((x) => x.in === 'query').map((x) => `<code>${esc(x.name)}</code>${x.description ? ` ${esc(x.description)}` : ''}`).join(' · ')}</div>` : ''}
         ${op.requestBody ? `<div class="tiny dim">body: <code>${esc(Object.values(op.requestBody.content)[0]?.schema?.description || '')}</code>${Object.keys(op.requestBody.content).filter((t) => t !== 'application/json').map((t) => ` <span class="badge">${esc(t)}</span>`).join('')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}</div>`;
 }
@@ -150,7 +150,8 @@ export async function system(view, stale) {
     <div class="page-h sys-heading"><div>
       <div class="sys-heading-title"><h1>System</h1><span class="badge ${health[0]}">${health[1]}</span></div>
       <p>${BRAND.name} ${esc(sys.version)} · ${onPhone ? `on this ${DEVICE}` : 'Running for '+up(sys.uptime_s)}</p>
-      <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p></div>
+      <p class="sys-zone">${onPhone ? 'Time zone' : sys.tz_env ? 'Server time zone' : 'System time zone'} · ${esc(sys.tz)}</p>${sys.tz_unknown ? `
+      <p class="sys-zone">“${esc(sys.tz_unknown)}” wasn’t applied. Daily stats use ${esc(sys.tz)}. Set TZ to a name like America/New_York, then restart.</p>` : ''}</div>
       <div class="row sys-tools"><button class="btn" id="sys-dl">${icon('download')}Diagnostics</button><a class="btn" href="mailto:${CONTACT.help}?subject=${encodeURIComponent(`${BRAND.name} help (version ${sys.version})`)}" title="Attach the diagnostics file to the email">${icon('mail')}Email help</a></div></div>
     ${attention ? `<section class="system-attention" aria-label="Needs attention">
       ${issues.length ? `<a data-link href="/accounts">${icon('sync')}<span>${issues.length===1 ? esc(issues[0].name) + (issues[0].last_status==='error' ? ' couldn’t sync.' : ' synced with a warning.') : issues.length+' accounts have sync issues.'} <b>Review accounts</b></span>${icon('chevR')}</a>` : ''}
@@ -178,7 +179,7 @@ export async function system(view, stale) {
         <td class="nowrap small">${a.presence ? (a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">${esc(a.presence.error)}</span>` : a.presence.last_poll ? `ok · ${ago(a.presence.last_poll)}` : 'waiting') : 'off') : '—'}</td>
         <td class="small">${!a.can_enrich ? '<span class="muted">from platform dates</span>' : a.enrichment_pending ? `${a.enrichment_pending} titles queued` : 'up to date'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No accounts.</td></tr>'}
       </tbody></table></div>
-      <div class="row wrap" style="margin-top:12px"><button class="btn sm" id="sys-reinfer">Re-date all history</button><a class="btn sm ghost" href="/librarian/dates" data-link>Date old games${icon('arrowR')}</a>${sys.accounts.filter((a) => a.enrichment_pending && a.can_enrich).map((a) => `<button class="btn sm ghost" data-enrich="${a.id}" style="white-space:normal;text-align:left">Fetch history dates for ${esc(a.name)}</button>`).join('')}</div>
+      <div class="row wrap" style="margin-top:12px"><button class="btn sm" id="sys-reinfer">Re-date all history</button><a class="btn sm ghost" href="/librarian/dates" data-link>Date old games${arrow()}</a>${sys.accounts.filter((a) => a.enrichment_pending && a.can_enrich).map((a) => `<button class="btn sm ghost" data-enrich="${a.id}" style="white-space:normal;text-align:left">Fetch history dates for ${esc(a.name)}</button>`).join('')}</div>
     </div>
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Error log</h2><div class="row wrap" style="min-width:0;max-width:100%">
         <div class="seg" id="log-lvl" aria-label="Show"><button data-l="error,warn" class="on">Errors &amp; warnings</button><button data-l="error">Errors</button><button data-l="warn">Warnings</button></div>
@@ -205,14 +206,22 @@ export async function system(view, stale) {
   const drawLogs = (items) => {
     $('#log-list').innerHTML = items.length ? items.map((l) => `<details class="log-row"><summary><span class="lvl lvl-${l.level}">${l.level}</span><span class="tiny muted nowrap">${fmtDate(l.time)} ${fmtTime(l.time)}</span><span class="tiny dim nowrap">${esc(l.source)}</span><span class="grow small" style="word-break:break-word">${esc(plainText(l.message))}</span></summary>
       ${l.context ? `<pre class="code">${esc(JSON.stringify(l.context, null, 2))}</pre>` : ''}${l.stack ? `<pre class="code">${esc(l.stack)}</pre>` : ''}</details>`).join('')
-      : `<div class="empty" style="padding:24px"><div class="em-ic">${icon('check')}</div><h2>All clear</h2><p>No ${level === 'warn' ? 'warnings' : 'errors'} logged.</p></div>`;
+      : `<div class="empty" style="padding:24px"><div class="em-ic">${icon(q ? 'search' : 'check')}</div>${q ? `<h2>No matches</h2><p>Nothing in the log matches “${esc(q)}”.</p>` : `<h2>All clear</h2><p>No ${level === 'warn' ? 'warnings' : 'errors'} logged.</p>`}</div>`;
   };
   drawLogs(logs.items);
-  const reload = async () => drawLogs((await api(`/logs?level=${level}&limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`)).items);
+  // (only the newest answer is drawn, and none once the page is left)
+  let asked = 0;
+  const reload = async () => {
+    const n = ++asked;
+    try {
+      const { items } = await api(`/logs?level=${level}&limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+      if (n === asked && !stale()) drawLogs(items);
+    } catch (e) { if (n === asked && !stale()) fail(e); }
+  };
   $('#log-lvl').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (!b) return; level = b.dataset.l; $$('#log-lvl button').forEach((x) => x.classList.toggle('on', x === b)); reload(); });
   let t;
   $('#log-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); reload(); }, 250); });
-  $('#log-clear').addEventListener('click', async () => { if (await confirmBox('Every stored log entry will be deleted. This cannot be undone.', { ok: 'Clear', danger: true, title: 'Clear the log?' })) { await api('/logs', { method: 'DELETE' }); rerender(); } });
+  $('#log-clear').addEventListener('click', async () => { if (await confirmBox('Every stored log entry will be deleted. This cannot be undone.', { ok: 'Clear', danger: true, title: 'Clear the log?' })) { try { await api('/logs', { method: 'DELETE' }); rerender(); } catch (e) { fail(e); } } });
   $('#sys-reinfer').addEventListener('click', async () => { try { const r = await api('/history/reinfer', { method: 'POST' }); toast(`Re-dated history for ${r.entries} titles`); } catch (e) { fail(e); } });
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-enrich]');

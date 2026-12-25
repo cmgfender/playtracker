@@ -22,7 +22,7 @@ must hold. The few files still named after a scan (`scan3-fixes`, `scan5-fixes`,
 | Stats, Insights, Year in review | `stats-compare`, `stats-insights`, `insights-edge`, `insights-new`, `insights-patterns`, `streak-days`, `brief`, `facts-edge`, `facts-forecast`, `speed-facts`, `game-story`, `suite/sessions-stats` |
 | Achievements and trophies | `achievements`, `trophy-case`, `milestones`, `suite/achievements-overview` |
 | Series, franchises, Legends | `series`, `franchises`, `franchise-parts`, `legends`, `legends-consoles` |
-| Suggestions, typed plays | `suggest`, `playtext`, `suite/playtext-api` |
+| Suggestions, typed plays | `suggest`, `suggest-words`, `playtext`, `suite/playtext-api` |
 | IGDB, covers | `igdb`, `sized-images` |
 | API, auth, security | `api`, `api-edge`, `api-hardening`, `host-check`, `review-hardening`, `impossible-values`, `suite/auth-security` |
 | Database, backups, settings, logs | `db-downgrade`, `backup-digest`, `logs`, `suite/server-db`, `suite/settings-system` |

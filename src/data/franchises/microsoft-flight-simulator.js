@@ -7,6 +7,10 @@ export default {
     ['Microsoft Flight', 'After ACES', 'ACES closed in 2009: Microsoft Flight and the Steam edition of FSX'],
     ['Microsoft Flight Simulator (2020)', 'Asobo', "Asobo Studio's games, with scenery of the whole Earth streamed from Bing Maps"],
   ],
+  guide: {
+    about: 'Flying with real aircraft to real airports. One of the longest-running series there is: Bruce Artwick began it in 1977, and Microsoft has published it since 1982.',
+    start: 'The newest one.',
+  },
   entries: [
     [1982, 'Microsoft Flight Simulator', 'main', { aka: ['Microsoft Flight Simulator 1.0'] }],
     [1984, 'Microsoft Flight Simulator 2.0'],

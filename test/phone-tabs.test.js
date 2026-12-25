@@ -32,6 +32,7 @@ function phone() {
     const scrollBack = (y) => window.scrollTo({ top: y });
     let slide = null; const sliding = () => {}; // (the page moves: ui-e2e-phone-native)
     const route = () => {}, barTitle = () => location.pathname, $ = () => null;
+    const renewed = () => false; // (an update of the server: ui-e2e-after-update)
     ${code}
     return { navigate, switchTab, keepPlace };
   `)(history, location, window, { setItem(_, value) { saved = value; } });

@@ -18,10 +18,11 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 - **Platforms:** connect as many accounts as you like, and each syncs on its own ([what each one needs](#connecting-platforms)).
   - **Consoles and stores:** Steam, Xbox, PlayStation and Nintendo Switch.
-  - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous and Questarr.
-  - **Single games:** Lichess, Chess.com, TETR.IO and Guild Wars 2.
-  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch (any game on your own PC).
+  - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo (MiSTer and handhelds) and muOS handhelds.
+  - **Single games:** Lichess, Lishogi, Chess.com, Online-Go, TETR.IO, Guild Wars 2, and rhythm games through Tachi.
+  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
   - **Anything else:** a **custom account** you push totals to over the API.
+  - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two people own is one page with the sum.
 - **Add a game by hand:** Vestigo looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
 - **Imports:** bring in what other apps know, from Playnite, GOG Galaxy, RetroArch, Batocera, LaunchBox, Heroic, Lutris, HowLongToBeat, GameTrack and more, or from any spreadsheet. A preview shows the hours before anything is saved ([the full list](#importing-history)).
 - **Live presence:** Vestigo watches what you're playing right now on Steam, PlayStation and Xbox.
@@ -54,21 +55,36 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **Insights:** what the data shows that you would not have guessed. It opens with **Findings** for the range you pick, each a sentence with its figure: how long after release you get to a game, how much of your time one game or one series takes, the weekday and the hours you really play, how much went to games that were new to you, how often you finish what you start, the games you tasted once and never again, the unlocks few players have, the engine most of it ran on, your longest day. Below them, the charts to explore: when you play, what you played (reigns, platforms), how you play, records, achievements, year over year and your library; with IGDB, genres, makers and **engines** (Unreal against Unity against the rest).
 - **Milestones:** your career, year by year, as badges: hours in all, by year and by platform; games played, platforms, decades of releases, old games and launch days; genres; series ("10 years of Halo"); achievements (rare, ultra-rare, Gamerscore, completions, platinums, a big day); the career's years and decades; and habits. History from before tracking counts: a milestone it carries is dated "around March 2015" or "in 2015", tracked play and achievement unlocks to the day. A single game is a milestone only from 100 hours on. Badges live here and nowhere else; a series badge links to its story in Legends.
 - **Legends:** the stories. Your whole career with a **series** (all of Zelda), a **maker** (Nintendo, Blizzard, BioWare, Rockstar and 60 more publishers and studios, plus any developer you have played three games of), a **console generation** (the Xbox 360, PS3 and Wii era: the games that came out in it, whenever you got to them), a **trend** ("When space marines were cool", World War II shooters, plastic instruments, battle royale, soulslikes, toys-to-life… 40 of them), a **genre** (your role-playing career, your horror years: from three games of one), a **platform**, and **eras of your own**: name one ("College", "High school", "Post married"), give it two dates, and it is told as what you played then, what was new to you, and the badges you earned in it. Eras are also **found in your play** for you to adopt or set aside: the months one game was your most played ("The Fortnite years"), the years one platform held nearly everything. Every era is measured the same way (hours a week, games, games new to you, achievements) and set **side by side** with your others and the whole record; one still going says how the last 30 days compare. Every legend says **where it stands**: its place among its kind by hours and its share of all your time. Every legend is told in chapters (where it began, the peak, what defined it, how far it went, where you stand, in its day and after, the long break, where it stands now) with its hours by year, its games, its series and its platforms. Makers, trends, genres and generations are plain lists in `src/data/legends/`, each file explaining its fields.
-  - **Series** are first-class: for about 300 series, from the biggest to niche favourites (every Nintendo, Blizzard, BioWare and Rockstar series; Final Fantasy, Persona, Shin Megami Tensei, Xenoblade, Trails, Ys; Halo, Call of Duty, The Sims, FIFA/EA Sports FC, Madden; Hollow Knight, Spelunky, Myst…) every main entry, spin-off, remake, remaster, re-release and collection in release order, the ones you don't own too, grouped into the series' eras (Bungie and 343 Industries; GTA's 2D, 3D and HD universes; Pokémon's generations), with how much of each era you have played. Versions are understood: playing the Resident Evil 2 remake counts as playing Resident Evil 2, a collection you own (The Master Chief Collection) holds its games, "- Master Collection Version" and later releases under a game's name are its re-releases, betas and bonus content stay with their game, and launchers (the Call of Duty app) are apps, not the 2003 game. The story order where the story is told out of order (Halo, Metal Gear, Assassin's Creed, God of War, The Elder Scrolls). 84 of them have a **map** of how the games connect (Zelda's split timeline, who is in which Resident Evil). Each page shows what to play next, why, and as which version, when you played each game against when it came out, where your hours went, your rarest achievements in it, and how much of the main series you have played and finished. The rest of your series come from IGDB and the titles. A game page shows its place in its series, its era, what it is a version of, and the main games either side; search finds your series too. Each series is one file in `src/data/franchises/` (see its README to add or update one; `npm run check:franchises` and `npm run franchise` help).
+  - **Series** are first-class: for more than 400 series, from the biggest to niche favourites (every Nintendo, Blizzard, BioWare and Rockstar series; Final Fantasy, Persona, Shin Megami Tensei, Xenoblade, Trails, Ys; Halo, Call of Duty, The Sims, FIFA/EA Sports FC, Madden; Hollow Knight, Spelunky, Myst…) every main entry, spin-off, remake, remaster, re-release and collection in release order, the ones you don't own too, grouped into the series' eras (Bungie and 343 Industries; GTA's 2D, 3D and HD universes; Pokémon's generations), with how much of each era you have played. Versions are understood: playing the Resident Evil 2 remake counts as playing Resident Evil 2, a collection you own (The Master Chief Collection) holds its games, "- Master Collection Version" and later releases under a game's name are its re-releases, betas and bonus content stay with their game, and launchers (the Call of Duty app) are apps, not the 2003 game. The story order where the story is told out of order (Halo, Metal Gear, Assassin's Creed, God of War, The Elder Scrolls). 84 of them have a **map** of how the games connect (Zelda's split timeline, who is in which Resident Evil). Each page shows what to play next, why, and as which version, when you played each game against when it came out, where your hours went, your rarest achievements in it, and how much of the main series you have played and finished. The rest of your series come from IGDB and the titles. A game page shows its place in its series, its era, what it is a version of, and the main games either side; search finds your series too. Each series is one file in `src/data/franchises/` (see its README to add or update one; `npm run check:franchises` and `npm run franchise` help).
 - **Library:** cover grid or list, search, platform and status filters, favorites, ratings, notes, hidden games, statuses (playing, backlog, beaten, completed, dropped…). **Select** changes the status, rating, favorite or hidden of many games at once, with one Undo. **Tidy up**, a section of the same page, gathers what needs fixing: missing dates and statuses, duplicates and games without a match.
+- **How you have a game, and what an hour cost you:** bought, through a subscription, borrowed, or on a disc or cartridge. Type what you paid, or what a subscription costs a month, and Vestigo shows what an hour of each game cost.
+- **PlayStation add-ons:** a line for each on the game's page, with its trophies, when you played it and about how long it took.
+- **What to show:** a switch in Settings for each kind of information, from achievements and streaks to ratings and prices. Nothing is deleted.
 - **Home opens on Today:** one sentence about your last 7 days against your usual week ("21 hours in the last 7 days, about your usual. Baldur's Gate 3 took most of it."), today and your streak under it, then the pick for tonight, the milestones you're closest to, each of the last 7 days against your usual day, and a single *Quick fixes* row for anything that keeps your numbers wrong (paused or failing accounts, games counted twice, history with rough dates). The older cards (stat tiles, 30-day chart, accounts, heatmap) are a switch away under Customize. `GET /api/v1/summary/brief` gives the brief to widgets.
 - **What should I play?** A Home card (and the `P` key) that picks from your library for the time you have and your mood: Quick fix, Keep going, Finish something, Start something new, Give it a real try, Rediscover or Surprise me. It tells a game you never opened from one you tried for ten minutes and left, leaves out demos and betas, and says what starting a game asks of you ("around 12h to finish, about a week at your pace"). Rate 40 games or more and it also learns which unplayed ones you are likely to enjoy, and says how it knows. Tell it more about a pick (I want to play this, I played it already, not for me) and it sets the status for you and later shows what came of the picks you took up. It keeps the forecast it first showed for a game, and once you rate that game it tells you how close it was. Open the wish list by itself and the games you would likely enjoy most are shown first.
   - Each pick says why, with your numbers: "Sessions here run about 40m, fits in 1h", "10h in the last 60 days, nothing in the last 2 weeks", "92% of achievements, 2 left".
   - Not now (a week) and Never set a game aside; Pick again never repeats. Hidden, wishlist, completed and dropped games are never suggested.
 - **Apps:** the **Vestigo** iPhone app shows your server's pages with native navigation (free), or runs the same engine on the phone with no server (subscription). It can log play with Siri and Shortcuts, find your games in iPhone search, and keep a calendar of your play sessions. **Vestigo on Apple TV** is a big-screen showcase of your stats, read only: pair it with **Settings → API tokens → Pair a TV**, which gives it a read-only token for `GET /api/v1/showcase` and the game pages.
-- **Notifications:** messages through ntfy, Gotify, Telegram or a webhook (Discord and Slack formatted). Each is sent once and has its own switch: a milestone reached, a game at 100% (or its platinum), a PlayStation sign-in that ends within a week, and a weekly summary with last week's hours, top games, new games and achievements.
+- **Home Assistant:** a real place in [Home Assistant](https://www.home-assistant.io), set up with a six-letter code. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository; everything on Vestigo's side is under **Settings › Home Assistant**.
+  - The game being played as a media player with its cover, your hours, streak, trophies, next release and accounts as sensors, a release calendar, your captures in the media browser, and every tracked day in Home Assistant's own graphs.
+  - Triggers for a game that starts or ends, a trophy, a finished game and a release, and ready-made automations for lights, a trophy flash and "that's enough for today".
+  - Start, pause and stop the play timer, log play and change a status, from an automation or by voice. Off until you allow changes.
+  - A console no service reports, such as a Nintendo 64 on a smart plug: Home Assistant sees it on, and Vestigo asks which game it was. It adds no hours until you answer, and none that an account already counts.
+- **Notifications:** messages through ntfy, Gotify, Telegram, [Apprise](https://github.com/caronc/apprise-api) (and the many services it sends to) or a webhook (Discord and Slack formatted). Each is sent once and has its own switch: a milestone reached, a game at 100% (or its platinum), a PlayStation sign-in that ends within a week, and a weekly summary with last week's hours, top games, new games and achievements.
 - **Report to other apps:** Vestigo can pass on what you play, from the server or the iPhone. Everything here is off until you turn it on under **Settings › Report to other apps**.
-  - **[Home Assistant](https://www.home-assistant.io):** what you are playing, your hours and your streak as sensors, ready for automations such as dimming the lights when a game starts. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository.
-  - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com) or [Grist](https://www.getgrist.com) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only; what you write in a note is left alone).
+  - **An e-ink display:** [TRMNL](https://trmnl.com) shows your week, your streak and what you played last. [How to set it up](docs/TRMNL.md), with a layout ready to paste.
+  - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com), [Grist](https://www.getgrist.com) or [Baserow](https://baserow.io) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only), [Trilium](https://triliumnotes.org) or [SilverBullet](https://silverbullet.md). What you write in a note is left alone.
   - **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
+  - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
+  - **Slaanesh:** your own [Slaanesh](https://github.com/h-quer/Slaanesh) list gets your games with their status. Hours, rating and date go along once you finish or drop a game, because Slaanesh keeps them with a finished playthrough. What you logged there is left alone. Slaanesh has no sign-in, so keep it off the internet.
+  - **A shelf of what you own:** [VideoGameTrackarr](https://github.com/wwwescape/VideoGameTrackarr) gets the games you have on one platform, without hours (from a server only).
+  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here.
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
+  - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
-  - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), never for anything from before you turned it on.
+  - **A habit:** [Beaver Habits](https://github.com/daya0576/beaverhabits) ticks a habit of yours on each day you played.
+  - **A time tracker:** [solidtime](https://www.solidtime.io) gets your play sessions from the last 30 days as time entries, with their real start and end.
+  - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), or on your own blog through [Micropub](https://micropub.net) (WordPress has [a plugin](https://wordpress.org/plugins/micropub/)), never for anything from before you turned it on.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
   - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → API tokens, TV & calendar**). A second link shows when the games on your Steam and Vestigo wishlists come out.
@@ -78,7 +94,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - No dependencies at all: Node 22 plus the built-in SQLite.
   - Optional password, a JSON/CSV export and a one-click SQLite backup.
   - **Yamtrack:** import a [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) CSV export (its games join your library with their time, status, score, notes and IGDB entry), download your games as a CSV Yamtrack imports, or let Vestigo **send them to your Yamtrack server after every sync** (Settings → Yamtrack). Yamtrack has no API to write to, so the send signs in with your Yamtrack username and password and uses its own CSV import in merge mode: time only goes up, nothing you set in Yamtrack is replaced, and only games that changed are sent again.
-  - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, plus a copy before an update changes the database. Settings → Export & backups shows them; to restore, stop the container, delete `vestigo.db-wal` and `vestigo.db-shm` if they are there (left by a stop that wasn't clean, they would put the newer data back into the backup), and put the backup in place of `vestigo.db` (or `playtracker.db`).
+  - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, compressed to about a third of the size, plus a plain copy before an update changes the database. Settings → Export & backups shows them; to restore, stop the container, unpack the backup if its name ends in `.gz` (`gunzip vestigo-….db.gz`; one downloaded from Settings is already unpacked), delete `vestigo.db-wal` and `vestigo.db-shm` if they are there (left by a stop that wasn't clean, they would put the newer data back into the backup), and put the backup in place of `vestigo.db` (or `playtracker.db`).
   - Installable as a mobile web app (PWA).
 
 ## Screenshots
@@ -183,7 +199,7 @@ Switching to the new names later is optional:
 | Platform | What you need | Notes |
 |---|---|---|
 | **Steam** | A [Web API key](https://steamcommunity.com/dev/apikey) and your SteamID64, vanity name or profile URL | Profile → Privacy → *Game details* must be **Public**. Reports lifetime minutes, last-2-weeks minutes and the last played time. |
-| **Nintendo** | A sign-in link: **Open Nintendo sign-in** in the account form, sign in, then copy the link of "Select this account" (right-click, or long-press on a phone; don't click it: the link opens Nintendo's phone app, so a browser does nothing with it) | It's exchanged for a session token that lasts about 2 years. Covers Switch and Switch 2 play history: total minutes, first/last played, and the last 7 days day by day. No live presence or achievements. |
+| **Nintendo** | A sign-in link: **Open Nintendo sign-in** in the account form, sign in, then copy the link of "Select this account" (right-click, or long-press on a phone; don't click it: the link opens Nintendo's phone app, so a browser does nothing with it) | It's exchanged for a session token that lasts about 2 years. Covers Switch and Switch 2 play history: total minutes, first/last played, and the last 7 days day by day. If your console is linked to Nintendo's free Parental Controls app, a second sign-in in the same form adds the days before that. No live presence or achievements. |
 | **PlayStation** | An NPSSO token: sign in on playstation.com, then open `https://ca.account.sony.com/api/v1/ssocookie` | It's exchanged for a refresh token, which lasts about 2 months; re-enter the NPSSO when it expires. Covers PS4 and PS5 titles with play duration and first/last played times. |
 | **Xbox** | An [OpenXBL](https://xbl.io) API key (sign in with your Microsoft account) | Reads title history and the `MinutesPlayed` stat for each title. Only titles whose last-played time changed are looked up again, which keeps you under OpenXBL's free rate limits. A large first import can take a couple of syncs. |
 | **RetroAchievements** | Your username and the Web API Key from your [settings page](https://retroachievements.org/settings) | For retro games played in an emulator that is signed in to RetroAchievements. Reads time played, last played, the console and your achievements. A large first import takes a few syncs, two minutes apart. |
@@ -191,7 +207,14 @@ Switching to the new names later is optional:
 | **GameVault** | Your server's address and your username and password there | For DRM-free PC games started from the [GameVault](https://gamevau.lt) app. Reads time played, last played and covers. Vestigo signs out after each check. |
 | **Lichess** | Your username | All your chess on [lichess.org](https://lichess.org) as one game: total time playing, your last game and whether you are in one now. No key or password: it is on your public profile. |
 | **Chess.com** | Your username | Every live game on [Chess.com](https://www.chess.com), with its real start and end, as one game. No key or password. Daily games are left out. Vestigo is not affiliated with Chess.com. |
+| **Online-Go** | Your username | Every live game of Go on [Online-Go.com](https://online-go.com), with its real start and end, as one game. No key or password. Correspondence games are left out. |
 | **ActivityWatch** | The address of [ActivityWatch](https://activitywatch.net) on your PC, and which program is which game | Play sessions of any PC game, from any store, with their real start and end: the time its window was in front. Games another of your accounts already reads are left out. From a server only, not the iPhone app. |
+| **Home Assistant** | Its address, a long-lived access token, and the sensors to read | Any game a sensor there sees, from any store, with real start and end times: a sensor that says which game is on, or one that is on while a game runs. Games another of your accounts already reads are left out. |
+| **RescueTime** | An API key from [RescueTime](https://www.rescuetime.com), and which program is which game | Play sessions of any PC or Mac game, to within five minutes, from the last three months on. Games another of your accounts already reads are left out. From a server only, not the iPhone app. |
+| **Tachi** | Your username on [Kamaitachi](https://kamai.tachi.ac) or [Bokutachi](https://boku.tachi.ac) | Rhythm games whose scores you send there: every session, from its first score to its last. No key or password. From a server only, not the iPhone app. |
+| **Lishogi** | Your username | All your shogi (Japanese chess) on [lishogi.org](https://lishogi.org) as one game: total time playing, your last game and whether you are in one now. No key or password. From a server only, not the iPhone app. |
+| **muOS** | The address of your handheld's Web Dashboard | Retro games on a handheld with [muOS](https://muos.dev) Andromeda (2606.0) or later: every session with its real start and length, and the totals from before it kept sessions. Read over your home network while the handheld is on. Games your RetroAchievements account already reads are left out. From a server only, not the iPhone app. |
+| **Zaparoo** | The address of the MiSTer, handheld or PC that runs [Zaparoo](https://zaparoo.org), and this server's address in its settings file | Every session with its real start and end, and the console of each game. Most devices other than a MiSTer also need an API key you make up. Games your RetroAchievements account already reads are left out. From a server only, not the iPhone app. |
 | **GameScrobbler** | A personal token from [GameScrobbler](https://gamescrobbler.com/dashboard/hub/settings/developer/tokens) (Settings › Developer › Tokens) with the profile, library and activity permissions | Play on Epic, GOG, EA, Ubisoft and Battle.net that it tracks, such as through its Playnite add-on: sessions with their real times, and the total from before it was watching. Games another of your accounts already reads are left out. Its tokens expire, so you paste a new one now and then. |
 | **TETR.IO** | Your username | All of [TETR.IO](https://tetr.io) as one game: the total time you have played, on and offline. Your play time has to be visible on your profile. |
 | **Drop** | Your [Drop](https://droposs.org) server's address and an API token from your account there (read, collections:read) | Time played for each game in your Drop library, started from the Drop app. |
@@ -218,7 +241,7 @@ It then spreads the time over that period:
 
 The result:
 
-- **Charts and year-in-review** show this **estimated history** hatched, with a confidence of high, medium or low per game. Toggle it on the Stats page.
+- **Charts and year-in-review** show this **estimated history** hatched, with a confidence of high, medium or low per game. Turn it on or off on the Activity page.
 - **Today, this week, streaks, session counts and averages** only ever use **tracked** play.
 - **Time that can't be dated** stays as undated history (lifetime totals only).
 - **Games with no playtime at all (optional):** Xbox 360, PS3 and PS Vita games report achievements and a last-played date, and no hours. With **Settings › Games with no playtime › Assume their hours** on (off by default), each gets a guess from what its unlock times show of the play (how many sittings, how long they ran, over how many days, how rare the achievements are) and the kind of game it is, weighed with IGDB's typical time for the game × the share of its achievements you unlocked where IGDB knows one. Tested on 473 games that do report hours, the guess was within a factor of two for two in three; each game's page shows the range its hours likely fall in. Once a platform has 40 games with real hours and achievements, those tune its guesses to how you play: when your real hours usually run 15% or more over or under such a guess, the guesses move with them (between half and twice). The unlock times date it. An Xbox 360 game Xbox does report time for gets a guess too, for its years on the 360: that time is only the play on a newer console. These **assumed hours** are entries of their own with their own pattern and name in every chart and total; nothing a platform reported is changed, and with the setting off none are left. `GET /api/v1/history/assumed` says what the setting adds, or would add.
@@ -241,7 +264,7 @@ With a free Twitch app, Vestigo adds IGDB's metadata to your games: genres, them
 
 - **Insights:** Genres, makers & engines (genres over time, developers, engines, your pace against the typical time to beat), and the findings that need them.
 - **Legends:** makers beyond the built-in list, and console generations told by the platforms a game came out on.
-- **Stats:** a Genres card.
+- **Activity:** a Genres card.
 - **Library:** a Genre filter and a Release date sort.
 - **Game page:** an About card with links and the time to beat against yours.
 - **A game's story:** every game page leads with where the game stands in your career (its place among everything you played, its share of all your time, the years it was your most played, its place in its series) and tells it in a few sentences: how it began, where it stands, its years, how you played it, what it left, where it is now. The four figures under the cover are chosen from what is known of the game: tracked sessions when there are any, its place and years when its hours come from history, its achievements when its platform reported no time.
@@ -251,7 +274,7 @@ To set it up:
 
 1. Sign in at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps). The Twitch account needs two-factor authentication.
 2. Register an application: any name, OAuth redirect URL `http://localhost`, category Application Integration, client type Confidential.
-3. Copy the Client ID, create a secret, and paste both under **Settings → Game metadata** (or set `VESTIGO_IGDB_CLIENT_ID` and `VESTIGO_IGDB_CLIENT_SECRET`).
+3. Copy the Client ID, create a secret, and paste both under **Settings → Game details** (or set `VESTIGO_IGDB_CLIENT_ID` and `VESTIGO_IGDB_CLIENT_SECRET`).
 
 How matching works:
 
@@ -306,8 +329,11 @@ and set a library password before enabling it on a shared network.
 
 Use JPG, PNG, WebP, AVIF, GIF, BMP, MP4, M4V, MOV or WebM. Playback depends on the browser and codec. Preserve the
 Steam `remote/<app id>/screenshots` structure when copying files. Vestigo also recognizes game titles
-in filenames from Xbox, PlayStation, NVIDIA and Windows. Nintendo Switch files carry only a time. Check **Review** for ambiguous releases and timing suggestions. A modified date can
-change when you copy a file. Time alone never assigns a game. Choose **Select** on several items
+in filenames from Xbox, PlayStation, NVIDIA and Windows. When a name carries only a time, as on Nintendo Switch, that time decides if it falls inside one tracked session or
+within five minutes of an achievement, and no other game was played within the hour. Anything less certain waits in
+**Review**, where captures that probably show the same game, or were taken together, can be answered at once. A capture taken between
+two others of one game, each within half an hour, takes that game too. A modified date can
+change when you copy a file, so it only suggests a game. Choose **Select** on several items
 to assign them together. **Not from a game** keeps the item in **All** and removes it from
 **Review** until you restore automatic matching. Search by title and platform together,
 such as **GoldenEye N64**. If someone changes one of your selected matches, refresh the
@@ -344,13 +370,18 @@ Totals not covered by sessions are filed as history and dated from those columns
 Other sources, also under **Settings → Import**:
 - **RetroArch, Batocera, ES-DE, LaunchBox and Heroic:** choose the folder the app keeps its play time in. Vestigo reads each game's hours, last play and console, and leaves out games you never played. Heroic's folder must include `store` and `store_cache`.
 - **Lutris, Cemu, Prism Launcher and MultiMC:** choose the output of `lutris -lj`, Cemu's `settings.xml` or the launcher's `instances` folder. Minecraft instances are added up as one game.
-- **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports. If several people play on the console, only the one who played most is included.
+- **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports, with every session the console logged. If several people play on the console, only the one who played most is included.
+- **PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu:** choose the emulator's data folder. Each keeps one total per game. All but OpenEmu keep it by the number on the disc, so the name comes from the emulator's own game list or from your saves, and a game with no name in either is left out and listed.
+- **Gaming Gaiden, Vaultime, Onion, GameDiary and the Steam Deck's PlayTime plugin:** choose `GamingGaiden.db`, Vaultime's JSON or CSV export, Onion's `play_activity_db.sqlite`, GameDiary's `backup.json` or PlayTime's `storage.db`. Each session comes in with its date. Steam's own games in PlayTime stay out, because Steam already has their hours.
+- **LiveSplit:** choose your `.lss` files. Attempts less than 15 minutes apart become one session, without pauses. A game one of your accounts already counts stays out, so its hours never count twice.
 - **Gamery:** its CSV export, with progress, scores, reviews and dates. Gamery keeps no hours.
 - **HowLongToBeat:** the CSV exported from your profile, with your times, statuses, scores and notes.
 - **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
 - **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
-- **Yamtrack:** its CSV export (see *Ops* above).
+- **Savepoint:** its JSON export, with your statuses, ratings, hours, dates and what you wrote. Hours Vestigo sent there stay out.
+- **Slaanesh:** open `/api/games` at its address, save the page as a file and choose it. Your statuses, playthroughs with their hours and dates, ratings and comments come in. What Vestigo sent there stays out.
+- **Yamtrack** and **Floppy:** their CSV export (see *Ops* above).
 
 Importing a newer copy of any of these files adds only the new time.
 
@@ -421,10 +452,11 @@ Main endpoints:
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `7720` | HTTP port |
-| `TZ` | `UTC` | Timezone for daily buckets and scheduled sync times |
+| `TZ` | `UTC` | Timezone for daily buckets and scheduled sync times: a name such as `America/New_York`. The System page says so when it is not one |
 | `VESTIGO_DATA` | `/data` | The data folder. It holds `vestigo.db`, or the `playtracker.db` an earlier version created (used in place). |
 | `VESTIGO_DB` | | Full path to the database file instead (overrides `VESTIGO_DATA`) |
 | `VESTIGO_BACKUP_DIR` | `<data>/backups` | Where automatic backups go |
+| `VESTIGO_CAPTURES_DIR` | | The folder of screenshots and clips to show under Captures, an absolute path, e.g. `/captures` (see [Screenshots and clips](#screenshots-and-clips)) |
 | `VESTIGO_IGDB_CLIENT_ID` / `VESTIGO_IGDB_CLIENT_SECRET` | | A Twitch app's id and secret for IGDB metadata, instead of Settings (see above) |
 | `VESTIGO_PASSWORD` | | Password for the UI and API. You can also set one in Settings. With no password, access is open (fine on a trusted LAN). |
 | `VESTIGO_SECURE_COOKIE` | `false` | Set to `true` when served over HTTPS |
@@ -435,6 +467,7 @@ Main endpoints:
 | `VESTIGO_PORT_FALLBACK` | `true` | With host networking, move to the next free port if the chosen one is taken |
 | `VESTIGO_MDNS` | `true` | Advertise the server on the local network (Bonjour, `_vestigo._tcp`) so the iPhone app finds it. Needs host networking; in a bridge network the app finds the server on port 7720 instead. Set to `false` to turn it off. |
 | `VESTIGO_KEEP_ANSWERS` | `true` | Keep the slow answers (milestones, legends, the Apple TV showcase) in `vestigo.db.answers` beside the library, so the first page after a restart or an update is quick on a big library. They are used only while the library is unchanged. Set to `false` to turn it off. |
+| `VESTIGO_UMASK` | `077` | Who else can read the database, its backups and the log, which hold your platform sign-ins: nobody by default. `027` lets the group read them, e.g. to copy backups from a share |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
 
@@ -444,11 +477,16 @@ Every `VESTIGO_` variable (here and in the logging table above) also works under
 | `VESTIGO_DB` | `PLAYTRACKER_DB` |
 | `VESTIGO_BACKUP_DIR` | `PLAYTRACKER_BACKUP_DIR` |
 | `VESTIGO_IGDB_CLIENT_ID` / `_SECRET` | `PLAYTRACKER_IGDB_CLIENT_ID` / `_SECRET` |
+| `VESTIGO_CAPTURES_DIR` | `PLAYTRACKER_CAPTURES_DIR` |
 | `VESTIGO_PASSWORD` | `PLAYTRACKER_PASSWORD` |
 | `VESTIGO_SECURE_COOKIE` | `PLAYTRACKER_SECURE_COOKIE` |
+| `VESTIGO_TRUST_PROXY` | `PLAYTRACKER_TRUST_PROXY` |
 | `VESTIGO_CORS_ORIGIN` | `PLAYTRACKER_CORS_ORIGIN` |
 | `VESTIGO_ALLOWED_HOSTS` | `PLAYTRACKER_ALLOWED_HOSTS` |
 | `VESTIGO_PORT_FALLBACK` | `PLAYTRACKER_PORT_FALLBACK` |
+| `VESTIGO_MDNS` | `PLAYTRACKER_MDNS` |
+| `VESTIGO_KEEP_ANSWERS` | `PLAYTRACKER_KEEP_ANSWERS` |
+| `VESTIGO_UMASK` | `PLAYTRACKER_UMASK` |
 | `VESTIGO_LOG_FILE` | `PLAYTRACKER_LOG_FILE` |
 
 When both names are set, the `VESTIGO_` one wins. An empty value counts as not set (Unraid passes a template's empty fields as empty variables).
@@ -491,7 +529,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop and Gaseous clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi and Tachi clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
@@ -503,7 +541,7 @@ Vestigo is free and open source. There are no ads, no sign-up and no tracking, a
 Why it helps:
 
 - **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
-- **Testing takes real time.** Each release has to pass about 2,100 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
+- **Testing takes real time.** Each release has to pass more than 6,000 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
 - **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
 
 Not able to give? A GitHub star, a bug report or telling a friend helps too.
@@ -514,7 +552,7 @@ Vestigo is written with the help of AI coding assistants (Anthropic's Claude), d
 
 Nothing reaches the published image without passing the checks:
 
-- **About 2,100 automated tests** run on every change in CI (`npm test`): the session engine, imports, migrations, backups and restores, sign-in and API security, and every page in a real Chromium browser at phone and desktop sizes. CI fails if the browser tests were skipped.
+- **More than 6,000 automated tests** run on every change in CI (`npm test`): the session engine, imports, migrations, backups and restores, sign-in and API security, and every page in a real Chromium browser at phone and desktop sizes. CI fails if the browser tests were skipped.
 - **The same engine on the iPhone:** the iPhone app runs this server's code on the phone, and CI runs its engine tests against every change here, so the numbers match everywhere.
 - **Data checks against the platforms:** Vestigo's totals and dates are compared with what Steam, Xbox, PlayStation and Nintendo report themselves, using real libraries and seeded test worlds that simulate years of play across time zones and clock changes.
 - **Adversarial release checks** before each release try to break sync, imports, undo and the upgrade path from PlayTracker.
@@ -539,7 +577,7 @@ Yes, through a Nintendo Account sign-in, using the play history the Nintendo Sto
 Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler, ActivityWatch or a Playnite export. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
-Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then paste the link it shows under **Settings › Report to other apps**.
+Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
 
 **Is there an iPhone or Apple TV app?**
 Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. The Apple TV app is in beta and free to try: see [Help test the Apple TV app](#help-test-the-apple-tv-app).

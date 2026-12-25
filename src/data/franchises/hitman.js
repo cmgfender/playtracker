@@ -6,6 +6,10 @@ export default {
     ['Hitman: Sniper Challenge', 'Absolution', 'A story-driven detour'],
     ['Hitman (2016)', 'World of Assassination', 'Sandbox levels around the world, gathered into one game'],
   ],
+  guide: {
+    about: "IO Interactive's games about Agent 47, a contract killer who works in disguise.",
+    start: 'Hitman World of Assassination, which holds the 2016 game and its two sequels.',
+  },
   look: ['#8f1d1d', '#c9ccd1'],
   map: {
     kind: 'lanes', title: "Agent 47's contracts",

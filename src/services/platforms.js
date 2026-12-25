@@ -23,12 +23,12 @@ export function familyOf(platform) {
 }
 
 /** Accounts that hold games of many consoles, each copy naming its own (meta.device). */
-export const MANY_CONSOLES = new Set(['retroachievements', 'romm']);
+export const MANY_CONSOLES = new Set(['retroachievements', 'romm', 'zaparoo', 'muos']);
 /** SQL: a copy's meta when its platform is one of those (elsewhere it can be large and says nothing here). */
 export const CONSOLE_META = `CASE WHEN e.platform IN (${[...MANY_CONSOLES].map((p) => `'${p}'`).join(', ')}) THEN e.meta END meta`;
 
 /** Services other apps (Vestigo too, for RomM and Questarr) report play to: the same sitting can be in another copy here. */
-export const RETELLS = new Set(['romm', 'questarr', 'activitywatch', 'gamescrobbler']);
+export const RETELLS = new Set(['romm', 'questarr', 'activitywatch', 'gamescrobbler', 'rescuetime', 'homeassistant', 'zaparoo', 'muos', 'tachi']);
 
 /**
  * The family of a copy. RetroAchievements and RomM are services for many consoles: their SNES game

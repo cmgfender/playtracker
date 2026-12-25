@@ -3,6 +3,7 @@ import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, 
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
 import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
+import { cssColor } from '../older.js';
 
 // =====================================================================
 // Improve history: answer "when did you play this?" for the least certain games, with what is
@@ -14,7 +15,7 @@ export async function historyPage(view, stale) {
   const steam = (accts.items || accts).filter((a) => a.platform === 'steam');
   const m = rev.meter;
   const all = Object.values(m).reduce((a, x) => a + x, 0);
-  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', 'color-mix(in srgb, var(--good) 45%, var(--panel))', 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
+  const seg = [['high', 'var(--good)', 'Strong clues'], ['manual', 'var(--accent-mark)', 'Set by you'], ['medium', cssColor('color-mix(in srgb, var(--good) 45%, var(--panel))'), 'Some clues'], ['low', 'var(--guess-fill)', 'Rough guess'], ['undated', 'var(--line)', 'Undated']];
   // years from the oldest evidence (release, first unlock, first played...) to tracking start;
   // with none, 25 years back (and never later than 1970: an old console's games go back that far)
   const years = (it) => {
@@ -40,7 +41,7 @@ export async function historyPage(view, stale) {
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
         <div class="tiny">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.window
-          ? `${BRAND.name}’s guess: <b>${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} – ${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
+          ? `${BRAND.name}’s guess: <b><span class="whole">${fmtDate(it.window[0], { year: 'numeric', month: 'short' })} –</span> <span class="whole">${fmtDate(it.window[1], { year: 'numeric', month: 'short' })}</span></b>, <span class="conf-${it.confidence}">${sureWord(it.confidence)}</span>`
           : 'Included in your total. Choose a date to include this play in charts.'}${it.window && it.undated ? ` · ${fmtMin(it.undated)} undated` : ''}</div>
         ${ev ? `<div class="tiny muted">${esc(ev)}</div>` : ''}
         ${it.enrich_pending ? '<div class="tiny" style="color:var(--warn-ink)">Achievement times are still being read: the guess may move.</div>' : ''}
@@ -59,7 +60,7 @@ export async function historyPage(view, stale) {
       ${cover({ title: it.title, cover_url: it.cover_url }, 'sm')}
       <div class="grow stack" style="gap:6px;min-width:0">
         <div class="row between wrap"><a class="ttl" href="/game/${it.game_id}" data-link>${esc(it.title)}</a><b class="nowrap">${fmtMin(it.minutes, { short: it.minutes >= 600 })}</b></div>
-        <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.manual.confirmed ? 'you confirmed' : 'you set'} <b>${it.manual.start ? fmtDate(it.manual.start, { year: 'numeric', month: 'short' }) : '…'} – ${it.manual.end ? fmtDate(it.manual.end, { year: 'numeric', month: 'short' }) : '…'}</b></div>
+        <div class="tiny muted">${platDot(it.platform)} ${esc(it.account_name || plat(it.platform).label)} · ${it.manual.confirmed ? 'you confirmed' : 'you set'} <b><span class="whole">${it.manual.start ? fmtDate(it.manual.start, { year: 'numeric', month: 'short' }) : '…'} –</span> <span class="whole">${it.manual.end ? fmtDate(it.manual.end, { year: 'numeric', month: 'short' }) : '…'}</span></b></div>
         ${evidenceLine(it) ? `<div class="tiny">${esc(evidenceLine(it))}</div>` : ''}
         ${conflictList(it.conflicts)}
         <div class="row wrap" style="gap:6px"><button class="btn sm primary" data-exact>${icon('edit')}Check dates</button>
@@ -283,7 +284,7 @@ export async function historyPage(view, stale) {
       try {
         const p = await api(url(true), { method: 'POST', body: { text } });
         if (stale() || request !== revision) return;
-        $('#lic-res').innerHTML = `Preview: ${p.licenses} licenses · ${p.matched} games matched · ${p.history_redated} would be re-dated${p.unmatched ? ` · ${p.unmatched} not in library (bundles, DLC, removed)` : ''} <button class="btn sm primary" id="lic-apply">Apply</button>`;
+        $('#lic-res').innerHTML = `Preview: ${plural(p.licenses, 'license')} · ${plural(p.matched, 'game')} matched · ${p.history_redated} would be re-dated${p.unmatched ? ` · ${p.unmatched} not in library (bundles, DLC, removed)` : ''} <button class="btn sm primary" id="lic-apply">Apply</button>`;
         $('#lic-apply').addEventListener('click', async ev => {
           const apply = ev.currentTarget;
           if (request !== revision || apply.disabled) return;
@@ -291,8 +292,8 @@ export async function historyPage(view, stale) {
           try {
             const r = await api(url(false), { method: 'POST', body: { text } });
             if (stale() || request !== revision) return;
-            $('#lic-res').textContent = `${r.licenses} licenses read · ${r.matched} games matched · ${r.history_redated} re-dated`;
-            toast(`Purchase dates added to ${r.matched} games`);
+            $('#lic-res').textContent = `${plural(r.licenses, 'license')} read · ${plural(r.matched, 'game')} matched · ${r.history_redated} re-dated`;
+            toast(`Purchase dates added to ${plural(r.matched, 'game')}`);
           } catch (err) { apply.disabled = false; fail(err); }
         });
       } catch (err) { fail(err); }

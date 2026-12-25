@@ -1,5 +1,6 @@
 import { minutesValue } from '../util.js';
-import { ProviderError, spacer } from './http.js';
+import { noAnswer, ProviderError, spacer } from './http.js';
+import { otherPlayer } from './serveruser.js';
 import { text, percent } from '../services/achievements.js';
 
 // RetroAchievements' official web API (api-docs.retroachievements.org). It lists every game you
@@ -79,6 +80,7 @@ const metaOf = (e) => { try { return JSON.parse(e?.meta || '{}') || {}; } catch 
 
 export const retroachievements = {
   id: 'retroachievements',
+  identity: ['ulid'],
   label: 'RetroAchievements',
   group: 'tracker',
   fields: [
@@ -179,6 +181,7 @@ export const retroachievements = {
         if (err.status !== 404) ctx.warn?.(`Profile lookup failed: ${err.message}`);
       }
       if (p?.User) {
+        if (account.id && account.state?.ulid && p.ULID && text(p.ULID, 40) !== account.state.ulid) throw otherPlayer('RetroAchievements', 'username');
         Object.assign(state, {
           persona: p.User, avatar: image(p.UserPic), ulid: text(p.ULID, 40) ?? undefined,
           account_created_at: raTime(p.MemberSince) ?? state.account_created_at, profile_at: now, username_input: cfg.username,
@@ -273,7 +276,8 @@ export const retroachievements = {
   /** One game's achievements, or null when it has none; throws what the request threw. */
   async readGame(account, e, ctx) {
     const r = await this.ask(account, ctx, 'GetGameInfoAndUserProgress', { g: e.ext_id }, { retries: 1 });
-    if (String(r?.ID ?? '') !== String(e.ext_id)) return null;
+    // (an empty answer, or one for another game, says nothing about this one's)
+    if (String(r?.ID ?? '') !== String(e.ext_id)) throw new ProviderError(`RetroAchievements returned no details for ${e.title}`);
     const list = parseRaAchievements(r);
     return list.length ? list : null;
   },
@@ -296,7 +300,7 @@ export const retroachievements = {
         updates.push({ entryId: e.id, achievements: await this.readGame(account, e, ctx), done: true });
       } catch (err) {
         if (err.auth || err.rateLimited) break;
-        updates.push({ entryId: e.id, done: false });
+        updates.push({ entryId: e.id, done: false, away: noAnswer(err) });
       }
     }
     return { updates };

@@ -18,8 +18,8 @@ async function finishGameCopies() {
   } finally { clearTimeout(timer); }
 }
 const VERSION = 'vestigo-v2';
-const SHELL = ['/', '/brand.css', '/app.css', '/brand.js', '/app.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
-  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js'];
+const SHELL = ['/', '/brand.css', '/app.css', '/brand.js', '/app.js', '/older.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/show.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
+  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/homeassistant.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js', '/chosenfile.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
 
@@ -27,7 +27,7 @@ const API_MAX = 60;
 function cacheable(url) {
   const p = url.pathname.replace(/^\/api\/v1/, '');
   const q = url.searchParams;
-  if (['/summary', '/summary/brief', '/settings', '/accounts', '/stats/lifetime', '/stats/years'].includes(p)) return !url.search;
+  if (['/summary', '/summary/brief', '/settings', '/accounts', '/stats/lifetime', '/stats/years'].includes(p)) return !url.search || url.search === '?played=true';
   if (p === '/stats/heatmap') return !q.get('game_id');
   if (p === '/stats/milestones') return q.get('limit') === '1' && !q.get('category') && !q.get('all'); // Home's "Almost there"
   if (/^\/games\/\d+$/.test(p)) return true;
@@ -159,7 +159,10 @@ async function apiResponse(e, url) {
   const logout = url.pathname === '/api/v1/auth/logout' && req.method === 'POST';
   const keep = req.method === 'GET' && !restoring && cacheable(url);
   let res;
-  try { res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req); } catch (err) {
+  try {
+    res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req);
+    if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
+  } catch (err) {
     if (req.method !== 'GET') throw err;
     return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
   }
@@ -247,6 +250,8 @@ self.addEventListener('fetch', (e) => {
   const key = !url.pathname.includes('.') ? '/' : named ? url.pathname : e.request;
   e.respondWith((named ? fetch(e.request) : fetch(e.request, { cache: 'no-cache' })).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(key, copy)); }
+    // a proxy's own "502 Bad Gateway": the app as it was last seen, which says what is going on
+    else if (globalThis.vestigoServerAway(res)) return caches.match(key).then((hit) => hit || res);
     return res;
   }).catch(() => caches.match(key)));
 });

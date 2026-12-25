@@ -1,5 +1,5 @@
 import { esc, icon, api, toast, fail, modal, rerender, cover, ago, plat, navigate, gameIdentity, releaseHint } from '../app.js';
-import { exactPlaytime, readPlayText, playBody, playWords } from '../playtext.js';
+import { dayWords, exactPlaytime, hoursADay, readMonth, readPlayText, playBody, playWords } from '../playtext.js';
 import { BRAND } from '../brand.js';
 
 // =====================================================================
@@ -87,7 +87,7 @@ export function editPlayHours(g, e, move = false) {
   };
   const input = `<div class="lr-fields"><label>Hours<input class="input" id="lr-hours" type="number" inputmode="numeric" min="0" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : Math.floor(value / 60)}"></label>
     <label>Minutes<input class="input" id="lr-min" type="number" inputmode="numeric" min="0" max="59" ${unknown ? 'placeholder="0"' : 'required'} value="${unknown ? '' : value % 60}"></label></div>
-    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" min="1950"></label></div>Move to${pick.input}` : ''}`;
+    ${move ? `<div class="lr-fields"><label>Platform<input class="input" id="lr-platform" required value="${esc(e.meta?.played_on || e.platform_label || e.platform)}"></label><label>Year (optional)<input class="input" id="lr-year" type="number" inputmode="numeric" min="1950"></label></div>Move to${pick.input}` : ''}`;
   const build = el => [{ type: move ? 'transfer' : 'hours', entry: e.id, game: g.id, expected_game: expectedGame(g), expected_copy: e.copy_version, expected: e.playtime_min, minutes: minutes(el),
     ...(move ? { target: pick.picked(el), expected_target: pick.expected(), platform: el.querySelector('#lr-platform').value, year: Number(el.querySelector('#lr-year').value) || undefined } : {}) }];
   fixSheet({ onRefresh:rerender, title: move ? 'Move earlier play' : unknown ? 'How long did you play?' : 'Correct total time',
@@ -170,9 +170,9 @@ export function effectHtml(effect, kind = '') {
   return `<div class="fx-rows">${games.join('')}</div>${total}`;
 }
 
-// Both local and server writes may commit before the reply disappears.
+// Both local and server writes may commit before the reply disappears. (507, a full disk: nothing was saved.)
 export function uncertainSave(err) {
-  return !err?.status || err.status >= 500 || err.status === 408;
+  return !err?.status || (err.status >= 500 && err.status !== 507) || err.status === 408;
 }
 
 export function reviewSave(el, close, button, destination, saved = 0, session = null) {
@@ -663,10 +663,10 @@ export function playthroughFields(id, { release = null, hint = null } = {}) {
     </div>
     <div class="field"><label for="${id}-when">When</label><select class="input" id="${id}-when" name="when">
       <option value="months">From a month to a month</option><option value="year">During one year</option>${release ? `<option value="release">At release (${new Date(release).getUTCFullYear()}, the first 3 months)</option>` : ''}<option value="none">I don’t remember</option></select></div>
-    <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" max="${yr}-12"></div>
-      <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" max="${yr}-12"></div></div>
+    <div class="grid grid-2" data-when="months"><div class="field"><label for="${id}-from">From</label><input class="input" id="${id}-from" name="from" type="month" data-month max="${yr}-12"></div>
+      <div class="field"><label for="${id}-to">To</label><input class="input" id="${id}-to" name="to" type="month" data-month max="${yr}-12"></div></div>
     ${whenSug ? `<div data-when="months" class="play-when-sug">${whenSug}</div>` : ''}
-    <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
+    <div class="field" data-when="year" hidden><label for="${id}-yr">Year</label><input class="input" id="${id}-yr" name="year" type="number" inputmode="numeric" min="1950" max="${yr}" placeholder="${yr - 20}"></div>
     <label class="row small" style="gap:8px"><input type="checkbox" name="separate"> Another play, not in any account’s hours (a second copy, another console)</label>
     ${hint?.assumed ? `<label class="row small" style="gap:8px"><input type="checkbox" name="keep_assumed"> Keep the ${exactPlaytime(hint.assumed)} assumed from its achievements too: this was other play</label>` : ''}
   </div>`;
@@ -694,6 +694,18 @@ export function mountPlaythroughFields(el, id, refresh) {
   });
   sync();
 }
+/** The two months of the form as "2004-06" ('' = blank, null = not a month). A year alone is all of it. */
+function formMonths(el, id) {
+  return [['from', '01'], ['to', '12']].map(([name, m]) => {
+    const typed = el.querySelector(`[data-pt="${id}"] [name=${name}]`).value.trim();
+    return /^(19|20)\d\d$/.test(typed) ? `${typed}-${m}` : readMonth(typed);
+  });
+}
+/** What is wrong with the months typed, or ''. */
+function monthsProblem(el, id) {
+  if (el.querySelector(`[data-pt="${id}"] [name=when]`).value !== 'months') return '';
+  return formMonths(el, id).includes(null) ? 'Write each month like June 2004.' : '';
+}
 export function readPlaythroughForm(el, id) {
   const f = el.querySelector(`[data-pt="${id}"]`);
   const v = (n) => f.querySelector(`[name=${n}]`).value.trim();
@@ -705,7 +717,8 @@ export function readPlaythroughForm(el, id) {
   if (w === 'release') body.at_release = true;
   else if (w === 'year' && v('year')) body.year = Number(v('year'));
   else if (w === 'months') {
-    const [a, b] = [v('from'), v('to') || v('from')];
+    const [a, z] = formMonths(el, id);
+    const b = z || (/^\d{4}$/.test(v('from')) ? `${v('from')}-12` : a);
     if (a) {
       const [ya, ma] = a.split('-').map(Number); const [yb, mb] = b.split('-').map(Number);
       body.first_played_at = new Date(ya, ma - 1, 1, 12).toISOString();
@@ -781,10 +794,11 @@ export const sayField = (id, { label = 'Say it in your words', how = `Say where,
     </details>
     <div class="say-read" id="${id}-say-read" aria-live="polite"></div>
   </div>`;
-export const addSayField = (id) => sayField(id, {
+/** `game`: it is already chosen, so only how long and when are asked. */
+export const addSayField = (id, game) => sayField(id, {
   label: 'What did you play?',
-  how: 'Name the game, how long and when, like you’d tell a friend: “2 hours of Hades last night”. Hours with no day are today’s. Play from long ago works too: “Banjo-Kazooie at release, summer, 100 hours”.',
-  placeholder: '2 hours of Hades last night',
+  how: game ? 'How long and when, like you’d tell a friend: “2 hours last night”. Hours with no day are today’s. Play from long ago works too: “at release, summer, 100 hours”.' : 'Name the game, how long and when, like you’d tell a friend: “2 hours of Hades last night”. Hours with no day are today’s. Play from long ago works too: “Banjo-Kazooie at release, summer, 100 hours”.',
+  placeholder: game ? '2 hours last night' : '2 hours of Hades last night',
   help: ADD_HELP,
   quick: ['30 minutes', 'an hour', '2 hours', 'today', 'last night', 'yesterday'],
 });
@@ -823,6 +837,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   Promise.all([playedOnList(), myEras()]).then(([platforms, eras]) => {
     state.ctx = { platforms, eras, south: southern() };
     if (state.text) render(true);
+    opts.ready?.(); // (nothing was read of the sentence before this)
   });
   const chip = (attrs, text, on = false) => `<button type="button" class="chip${on ? ' on' : ''}" ${attrs}>${esc(text)}</button>`;
   const hl = (text, marks) => {
@@ -866,7 +881,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
           ${f('to', 'To', `<input class="input" data-f="to" type="date" value="${dayIn(p.to)}" max="${todayKey()}">`)}
           ${f('hours', 'Hours', `<input class="input" data-f="hours" type="number" min="0" max="99999" step="0.5" inputmode="decimal" value="${p.minutes != null ? Math.round((p.minutes / 60) * 10) / 10 : ''}" placeholder="None">`, p.minutes_by)}
         </div>
-        <div class="say-meta tiny muted">${w.perDay && w.perDay >= 0.1 ? `<span data-perday>About ${w.perDay} hours a day</span>` : '<span data-perday></span>'}${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</div>
+        <div class="say-meta tiny muted">${w.perDay && w.perDay >= 0.1 ? `<span data-perday>About ${hoursADay(w.perDay)}</span>` : '<span data-perday></span>'}${p.status ? `<span class="badge">${esc({ beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped' }[p.status] || p.status)}</span>` : ''}${p.separate ? '<span class="badge">Another play</span>' : ''}</div>
       </li>`;
     }).join('');
     const why = r.plays.flatMap((p) => p.why);
@@ -874,12 +889,13 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
+      if (a.kind === 'day') return a.options.length ? `<div class="say-ask"><span class="small">Which day is ${esc(a.text)}?</span><div class="chips">${a.options.map((d) => chip(`data-say-day="${d}" data-day-text="${esc(a.text)}"`, dayWords(d))).join('')}</div></div>` : `<p class="say-ask">There is no such day as “${esc(a.text)}”. Check the date.</p>`;
       if (a.kind === 'weekend') return `<div class="say-ask"><span class="small">Which day?</span><div class="chips">${[['sat', a.sat], ['sun', a.sun]].map(([k, d]) => chip(`data-say-weekend="${k}"`, new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))).join('')}${chip('data-say-weekend="both"', 'Half on each day')}</div></div>`;
       if (a.kind === 'days') return `<div class="say-ask"><span class="small">${a.n} days: of play, or on the calendar?</span><div class="chips">${chip('data-say-days="play"', `${a.n} days of play (${a.n * 24} hours)`)}${chip('data-say-days="span"', `Over ${a.n} days`)}</div></div>`;
       if (a.kind === 'era') return `<div class="say-ask"><span class="small">When was ${esc(a.name.toLowerCase())}? <span class="muted">Saved as an era of yours, for next time.</span></span><div class="row" style="gap:8px;align-items:center"><input class="input say-era" data-era="${esc(a.name)}" data-end="0" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="From (year)" aria-label="${esc(a.name)} began (year)" style="width:9em"><span class="muted">to</span><input class="input say-era" data-era="${esc(a.name)}" data-end="1" type="number" inputmode="numeric" min="1950" max="${new Date().getFullYear()}" placeholder="To (year)" aria-label="${esc(a.name)} ended (year)" style="width:9em"></div></div>`;
       if (a.kind === 'release_year') return `<div class="say-ask"><span class="small">When did it come out on ${esc(a.on)}? <span class="muted">${BRAND.name}’s date is for another version of it.</span></span><div class="chips">${a.options.map((y) => chip(`data-say-relyear="${y}"`, String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed, like “in 1998”.</span></div>`;
       if (a.kind === 'release') return `<p class="small muted">${BRAND.name} doesn’t know when this game came out. Say a year instead, like “in 1998”.</p>`;
-      if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
+      if (a.kind === 'anchor') return `<div class="say-ask"><label class="small" for="${id}-anchor-${a.anchor}">${esc(a.words)}</label><input class="input say-anchor" id="${id}-anchor-${a.anchor}" data-anchor="${a.anchor}" type="month" data-month max="${todayKey().slice(0, 7)}" style="width:12em"><span class="tiny muted">Or say it, like “a little after beating it in 1999”.</span></div>`;
       return '';
     }).join('');
     // a guessed console can be changed with a tap
@@ -903,11 +919,12 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend]');
+    const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend],[data-say-day]');
     if (!b) return;
     if (b.dataset.sayRelyear) state.answers.release_year = Number(b.dataset.sayRelyear);
     if (b.dataset.sayOn) state.answers.on = b.dataset.sayOn;
     if (b.dataset.sayYear) state.answers.year = Number(b.dataset.sayYear);
+    if (b.dataset.sayDay) (state.answers.day ||= {})[b.dataset.dayText] = b.dataset.sayDay;
     if (b.dataset.sayDays) state.answers.days = b.dataset.sayDays;
     if (b.dataset.sayWeekend) state.answers.weekend = b.dataset.sayWeekend;
     render(true);
@@ -933,12 +950,12 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     const duration = x.closest('.say-play').querySelector('[data-exact-duration]');
     if (duration) duration.textContent = p.minutes ? exactPlaytime(p.minutes) : 'Enter a duration';
     const per = x.closest('.say-play').querySelector('[data-perday]');
-    if (per) per.textContent = p.from && p.to && p.minutes ? `About ${Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10} hours a day` : '';
+    if (per) per.textContent = p.from && p.to && p.minutes ? `About ${hoursADay(Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10)}` : '';
     clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
   });
   read.addEventListener('change', (e) => {
     const an = e.target.closest('.say-anchor');
-    if (an) { if (/^\d{4}-\d{2}$/.test(an.value)) { state.answers.anchors[an.dataset.anchor] = an.value; render(true); } return; }
+    if (an) { const month = readMonth(an.value); if (month) { state.answers.anchors[an.dataset.anchor] = month; render(true); } return; }
     const x = e.target.closest('.say-era');
     if (!x) return;
     const name = x.dataset.era;
@@ -973,6 +990,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     if (!state.res) return null;
     if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
     if (state.res.asks.some((a) => a.kind === 'future')) return 'Pick a day that has already happened.';
+    if (state.res.asks.some((a) => a.kind === 'day' && !a.options.length)) return 'Check the date you typed.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';
     const ps = edited();
     if (ps.some((p) => !p.on && !p.session)) return 'Say where you played it.';
@@ -1025,8 +1043,12 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
     choices: [{
       id: 'add', label: 'Add it', cta: 'Add this play',
       input: `${sayField(id)}<details class="say-fields" data-say-fields="${id}" open><summary class="small">Or fill it in field by field</summary>${playthroughFields(id, { release: g.meta?.release_date || null, hint })}</details>`,
-      ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim()),
-      get waiting() { return sayOn() ? say.waiting() : hint.on ? `Say where you played it. Tap a suggestion to fill it in.` : 'Say where you played it.'; },
+      ready: (el) => (sayOn() ? say.ready() : !!el.querySelector(`#${id}-on`)?.value.trim() && !monthsProblem(el, id)),
+      waiting: (el) => {
+        if (sayOn()) return say.waiting();
+        if (el.querySelector(`#${id}-on`).value.trim()) return monthsProblem(el, id);
+        return hint.on ? 'Say where you played it. Tap a suggestion to fill it in.' : 'Say where you played it.';
+      },
       mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show, { ctx: { sessions: false } }); },
       request: async (dry, el) => {
         const fromSay = sayOn();
@@ -1054,7 +1076,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
   let selection = null;
   return {
     expected: () => selection,
-    input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
+    input: `<div class="search">${icon('search')}<input class="input" data-gp="${id}" data-search aria-label="Search your games" placeholder="Search your games" value="${esc(q)}" autocomplete="off"></div><div class="list fx-picks" data-gp-list="${id}" role="radiogroup" aria-label="Games"></div>`,
     ready: (el) => !!el.querySelector(`[data-gp-list="${id}"]`)?.dataset.picked,
     picked: (el) => Number(el.querySelector(`[data-gp-list="${id}"]`).dataset.picked),
     mount(el, refresh) {

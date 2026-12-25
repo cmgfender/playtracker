@@ -132,3 +132,117 @@ test('A large library with overlap, excluded copies and notes keeps the same tot
     assert.equal(h.db.prepare("SELECT COUNT(*) n FROM games WHERE notes LIKE 'Remember %'").get().n,2000);
   }
 });
+
+// the server's own work between the preview and the click: game details, covers, achievements
+const background=h=>{
+  h.db.prepare("INSERT INTO game_meta(game_id,igdb_id,matched_by,locked,fetched_at,tries,summary) SELECT id,900000+id,'title',0,1,0,'x' FROM games WHERE true ON CONFLICT(game_id) DO UPDATE SET fetched_at=fetched_at+1").run();
+  h.db.prepare("UPDATE games SET cover_url='https://images.example/a.jpg' WHERE cover_url IS NULL").run();
+};
+for(const [name,route,body] of cases){
+  test('Details that arrive in the background do not expire a preview • '+name,async t=>{
+    const h=await library(t);
+    await h.ok(h.post('/games',{title:'Here before',merge:false}));
+    const send=query=>h.post(route,body,{query});
+    const p=await h.ok(send(preview));
+    background(h);
+    const saves=t.mock.method(h.inst.app.backups,'beforeImport',async()=>{ background(h); return {name:'fixture.db'}; });
+    const done=await h.ok(send({if_preview:p.preview_id}));
+    assert.deepEqual(done.library,p.library);
+    assert.equal(saves.mock.calls.length,1);
+    assert.equal(games(h).length,2);
+    assert.equal((await send({if_preview:p.preview_id})).status,412,'one preview, one import');
+  });
+}
+test('A change to the hours or games still expires a preview, before a safety copy is made',async t=>{
+  const h=await library(t);
+  await h.ok(h.importCsv(file));
+  const more=file.replace('125','300');
+  const saves=t.mock.method(h.inst.app.backups,'beforeImport');
+  const entry=h.db.prepare('SELECT id FROM entries').get().id;
+  for(const change of [
+    ()=>h.db.prepare('UPDATE entries SET playtime_min=200,baseline_min=200 WHERE id=?').run(entry),
+    ()=>h.db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(entry),
+    ()=>h.ok(h.post('/games',{title:'Island',merge:false})),
+  ]){
+    const p=await h.ok(h.importCsv(more,preview));
+    await change();
+    const before=games(h);
+    assert.equal((await h.importCsv(more,{if_preview:p.preview_id})).status,412);
+    assert.deepEqual(games(h),before);
+  }
+  assert.equal(saves.mock.calls.length,0);
+});
+
+for (const format of ['csv', 'json']) {
+  for (const action of ['replace', 'relabel', 'move']) {
+    for (const when of ['before confirmation', 'during backup']) {
+      test(format + ' • ' + action + ' a copy ' + when + ' without changing totals', async t => {
+        const h = await library(t);
+        const title = 'GoldenEye 007';
+        const original = await h.ok(h.post('/games', { title, played_on: 'N64' }));
+        const id = original.entries[0].id;
+        const other = action === 'move' && await h.ok(h.post('/games', { title: 'Other game' }));
+        const send = query => format === 'csv'
+          ? h.importCsv('title,minutes,notes\nGoldenEye 007,120,My N64 play', query)
+          : h.importJson({ games: [{ title, minutes: 120, notes: 'My N64 play' }] }, query);
+        const review = await h.ok(send(preview));
+        const change = async () => {
+          if (action === 'replace') {
+            await h.ok(h.del('/games/' + original.id));
+            const next = await h.ok(h.post('/games', { title, played_on: 'Xbox' }));
+            assert.equal(next.id, original.id, 'the old number was reused');
+          } else if (action === 'relabel') {
+            await h.ok(h.patch('/entries/' + id, { played_on: 'Xbox' }));
+          } else {
+            h.db.prepare('UPDATE entries SET game_id=CASE game_id WHEN ? THEN ? ELSE ? END')
+              .run(original.id, other.id, original.id);
+          }
+        };
+        if (when === 'before confirmation') await change();
+        const saves = t.mock.method(h.inst.app.backups, 'beforeImport', async () => {
+          if (when === 'during backup') await change();
+          return { name: 'fixture.db' };
+        });
+        const result = await send({ if_preview: review.preview_id });
+        assert.equal(result.status, 412);
+        assert.equal(saves.mock.calls.length, when === 'before confirmation' ? 0 : 1);
+        assert.equal((await h.lifetime()).total_minutes, 0);
+        assert.equal(h.db.prepare('SELECT COUNT(*) n FROM games WHERE notes=?').get('My N64 play').n, 0);
+        assert.equal((await send({ if_preview: review.preview_id })).status, 412);
+        saves.mock.restore();
+        const fresh = await h.ok(send(preview));
+        await h.ok(send({ if_preview: fresh.preview_id }));
+        assert.equal((await h.lifetime()).total_minutes, 120);
+      });
+    }
+  }
+}
+
+for (const [name, route, body] of cases) {
+  test('A change of account name needs another preview • ' + name, async t => {
+    const h = await library(t);
+    h.db.prepare('INSERT INTO accounts (platform,name,created_at) VALUES (?,?,?)').run('steam','Player one',1);
+    const send = query => h.post(route, body, { query });
+    const review = await h.ok(send(preview));
+    h.db.prepare('UPDATE accounts SET name=?').run('Player two');
+    assert.equal((await send({ if_preview: review.preview_id })).status, 412);
+    assert.deepEqual(games(h), []);
+  });
+}
+
+test('Another preview, an interrupted safety copy and background details leave a review usable', async t => {
+  const h = await library(t);
+  await h.ok(h.post('/games', { title: 'Here before' }));
+  const review = await h.ok(h.importCsv(file, preview));
+  await h.ok(h.importCsv(file.replace('Lighthouse','Other'), preview));
+  const send = () => h.importCsv(file, { if_preview: review.preview_id });
+  const rejected = t.mock.method(h.inst.app.backups, 'beforeImport', async () => { throw new Error('disk full'); });
+  assert.equal((await send()).status, 409);
+  assert.deepEqual(games(h), [['Here before',0]]);
+  rejected.mock.restore();
+  background(h);
+  h.db.exec('UPDATE entries SET ach_total=5, last_synced_at=7');
+  await h.ok(send());
+  assert.equal((await send()).status, 412);
+  assert.equal((await h.lifetime()).total_minutes, 125);
+});

@@ -104,6 +104,22 @@ describe('Add play: the right game, and nothing saved before the button', UI, ()
     });
   });
 
+  test('5/6 asks which day it is; a day that does not exist cannot be saved', async () => {
+    await visit(S, '/', async (page) => {
+      const sheet = await openAdd(page);
+      const say = sheet.locator('#add-say'); const go = sheet.locator('#fx-go');
+      await say.fill('Celeste 1 hour on February 30');
+      await sheet.getByText('There is no such day as “February 30”').waitFor();
+      assert.equal(await go.isDisabled(), true);
+      await say.fill('Celeste 1 hour on 5/6/2023');
+      await sheet.getByText('Which day is 5/6/2023?').waitFor();
+      assert.equal(await go.isDisabled(), true);
+      await sheet.locator('[data-say-day="2023-06-05"]').click();
+      await waitUntil(async () => !(await go.isDisabled()), { message: 'a day chosen' });
+      assert.equal(await sheet.locator('[data-f=from]').inputValue(), '2023-06-05');
+    });
+  });
+
   test('a session from Thursday to Monday for two hours of play is questioned before it is saved', async () => {
     const at = (t) => { const d = new Date(t); const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`; };
     await visit(S, `/game/${ids.hollow}`, async (page, { go }) => {

@@ -1,5 +1,6 @@
 import { minutesValue } from '../util.js';
 import { ProviderError } from './http.js';
+import { otherPlayer } from './serveruser.js';
 import { text } from '../services/achievements.js';
 
 // Guild Wars 2's official API (wiki.guildwars2.com/wiki/API:Main), with a key you make on your
@@ -13,9 +14,12 @@ const TITLE = 'Guild Wars 2';
 const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) && t > 0 ? t : null; };
 /** A character is its name and the moment it was made: a name given to a new one is another character. */
 const keyOf = (c) => `${c.name}|${c.created ?? ''}`;
+/** The key a character had under an earlier name: made at the same moment, no longer listed, and not older in play. */
+const renamedFrom = (c, kept, here) => Object.keys(kept).find((k) => !here.has(k) && k.endsWith(`|${c.created}`) && kept[k] <= c.age);
 
 export const guildwars2 = {
   id: 'guildwars2',
+  identity: ['gw2_id', 'characters'],
   label: 'Guild Wars 2',
   group: 'game',
   fields: [
@@ -74,10 +78,16 @@ export const guildwars2 = {
       throw new ProviderError('Guild Wars 2 returned an incomplete list of characters. Your saved time is unchanged. Try syncing again later.');
     }
     const old = account.state || {};
+    if (old.gw2_id && old.gw2_id !== String(me.id) && ctx.getEntry(GAME)) throw otherPlayer('Guild Wars 2', 'api_key');
     // a key of another account is another player's characters: the ones kept are not theirs
     const kept = old.gw2_id === me.id ? { ...old.characters } : {};
     // (a deleted character leaves the list, and its time stays yours; one that is here says its own)
-    for (const c of list) kept[keyOf(c)] = Math.max(Math.floor(c.age), kept[keyOf(c)] || 0);
+    const here = new Set(list.map(keyOf));
+    for (const c of list) {
+      const was = keyOf(c) in kept ? null : renamedFrom(c, kept, here);
+      if (was) delete kept[was]; // (or its whole time would count again)
+      kept[keyOf(c)] = Math.max(Math.floor(c.age), kept[keyOf(c)] || 0);
+    }
     const state = { ...old, gw2_id: String(me.id), persona: text(me.name, 60), account_created_at: time(me.created) ?? undefined, characters: kept };
     const seconds = Object.values(kept).reduce((n, s) => n + s, 0);
     const playtimeMin = minutesValue(Math.floor(seconds / 60));

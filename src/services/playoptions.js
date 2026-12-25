@@ -5,7 +5,7 @@
 // offer as hours, and whether to ask if you finished it.
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { MORE_FROM, MORE_TO, isMore } from '../data/consoles.js';
-import { consoleLaunch } from './legends/consoles.js';
+import { consoleLaunch, copyConsoles } from './legends/consoles.js';
 import { launchDay, shelfGame } from './release-catalog.js';
 import { originalOf, originalBefore as originalFor, versionYear } from './originals.js';
 
@@ -57,6 +57,19 @@ export function consolesOfYear(year) {
   return [...keys.filter((k) => !HANDHELD.has(k)).slice(0, 4), 'pc', ...keys.filter((k) => HANDHELD.has(k)).slice(0, 1)].map((k) => playedOn(k));
 }
 
+const COMPUTER = new Set(['pc', 'steam', 'gog', 'ea', 'epic', 'ubisoft', 'battlenet', 'gamevault', 'drop', 'guildwars2', 'linux']);
+const PHONE = new Set(['mobile', 'ios', 'android']);
+/** The systems your own copies of a game are on, newest first: what to offer when nothing says when it came out. */
+export function consolesOfCopies(db, gameId) {
+  const keys = new Set();
+  for (const e of db.prepare('SELECT platform, meta FROM entries WHERE game_id = ? ORDER BY playtime_min DESC, id').all(gameId)) {
+    const c = copyConsoles(e.platform, e.meta);
+    for (const k of c.keys) keys.add(k);
+    if (COMPUTER.has(c.place)) keys.add('pc'); else if (PHONE.has(c.place)) keys.add('mobile'); else if (c.place === 'mac') keys.add('mac');
+  }
+  return [...keys].sort((a, b) => (LAUNCH[b] || 0) - (LAUNCH[a] || 0)).slice(0, 6).map((k) => playedOn(k));
+}
+
 /** The titles IGDB is asked about for a game's play options: { original (when it has one that came out years before), self }. */
 export function playLookupTitles(db, gameId, { now = Date.now() } = {}) {
   const o = originalFor(db, gameId, { now });
@@ -80,9 +93,9 @@ export function playOptions(db, gameId, { hits = null, now = Date.now() } = {}) 
   const consoles = (h, title, year) => { const c = h ? consolesFromIgdb(h, title, year) : []; return c.length ? c : consolesOfYear(year); };
   const releases = [];
   if (o) releases.push({ release: 'original', title: yearless(o.title), year: o.year, consoles: consoles(hits?.original, o.title, o.year) });
-  // (this version's own consoles: IGDB's for its year; without IGDB, the consoles of its year)
+  // (this version's own consoles: IGDB's for its year; without IGDB, the consoles of its year; with no year, your copies')
   const mine = hits?.self ? consolesFromIgdb(hits.self, g.title, vy) : [];
-  releases.push({ release: 'this', title: g.title, year: vy, kind: raw?.version?.kind || null, consoles: mine.length ? mine : consolesOfYear(vy) });
+  releases.push({ release: 'this', title: g.title, year: vy, kind: raw?.version?.kind || null, consoles: mine.length ? mine : vy ? consolesOfYear(vy) : consolesOfCopies(db, gameId) });
   // A typed system can be outside the suggested consoles. Resolve each copy
   // separately and never use the remaster's metadata for the original.
   for (const rel of releases) {

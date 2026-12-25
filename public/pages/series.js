@@ -7,7 +7,8 @@ import { prose } from './shared.js';
 import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { youCards, rarestCard } from './series-you.js';
-import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords, keepsPlace } from './franchises.js';
+import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords } from './franchises.js';
+import { shownStories } from '../show.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
 const hours = (m) => fmtMin(m, { short: m >= 600 });
@@ -95,9 +96,11 @@ const WHY = {
   carry_on: (p, it) => ['Carry on', `${it.game?.minutes ? `${hours(it.game.minutes)} so far, last` : 'Last'} played ${fmtDate(dayTime(it.game.last_day), { month: 'long', day: 'numeric' })}.`],
   line: (p) => ['More of what you play most', `${p.line}: ${p.played} of ${p.total} played.`],
   yours: (p) => ['Already yours', p.via ? `It is in ${p.via}, which you have.` : 'In your library, not played yet.'],
-  newest: () => ['The newest one', 'Out now, and you have not played it.'],
+  newest: (p) => ['The newest one', new Date().getFullYear() - p.year > 1 ? `From ${p.year}, and you have not played it.` : 'Out now, and you have not played it.'],
   recent: (p) => [new Date().getFullYear() - p.year > 3 ? 'The last one before this year' : 'A recent one', `From ${p.year}, and you have not played it.`],
   order: () => ['Next in release order', 'The next main game you have not played.'],
+  after: () => ['Further on', 'It came out after the last one you played.'],
+  before: () => ['One you skipped', 'You have played one that came out after it.'],
   start: () => ['Where it starts', 'The first of its main games.'],
   finish: (p) => ['Not marked finished', `You played it for ${hours(p.minutes)}, and every other main game too.`],
 };
@@ -129,7 +132,7 @@ function storyCards(l, f, chart) {
   // with none of it played there is no story of yours to tell
   if (!l.totals.played) return about ? `<div class="sp-two one">${about}</div>` : '';
   const story = `<div class="card lg-story"><div class="card-h"><h2>Your story in it</h2></div>
-    ${l.chapters.length ? l.chapters.map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('') : '<p class="muted">There is nothing to tell yet: none of it has been played.</p>'}</div>`;
+    ${l.chapters.length ? shownStories(l.chapters).map((c) => `<div class="lg-ch" data-ch="${c.id}"><h3>${esc(c.title)}</h3><p>${prose(c.parts)}</p></div>`).join('') : '<p class="muted">There is nothing to tell yet: none of it has been played.</p>'}</div>`;
   return `<div class="sp-two${about || chart ? '' : ' one'}">${story}<div class="sp-side">${about}${chart}</div></div>`;
 }
 
@@ -139,7 +142,6 @@ export function seriesPage(view, l, { back, standing, chart, mount }) {
   view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${youCards(f)}${rarestCard(f)}${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
   mount(view);
   franchiseBody(view.querySelector('#lg-series'), f);
-  keepsPlace(view);
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
     if (add) addGameModal({ title: add.dataset.addGame, note: `Played it before, or somewhere ${BRAND.name} does not see? Add it with roughly how long and when.` }).catch(() => {});

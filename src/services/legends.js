@@ -13,7 +13,7 @@
 
 import { HttpError } from '../util.js';
 import { PLAYED_ON } from './playedon.js';
-import { dayKey, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
+import { dayKey, isKept, unnamedGames, namedKey, playedGameIds, keptMemo, keptLibraryMemo, libraryMemo, letGo } from './stats.js';
 import { franchiseIndex, franchiseList, franchiseDetail } from './franchises.js';
 import { milestones } from './milestones.js';
 import { membership, unitGame, careerGames } from './legends/members.js';
@@ -29,7 +29,7 @@ export const LEGEND_KINDS = ['series', 'maker', 'generation', 'trend', 'genre', 
 const TREND_MIN_GAMES = 2;
 /** A genre, from this many: one horror game is not a horror career. */
 const GENRE_MIN_GAMES = 3;
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch (imported games)', manual: 'games added by hand' };
 // (a console you typed by its key: its own name, Xbox 360 and not X360)
 const platformName = (p) => PLATFORM_NAMES[p] || (p !== 'xbox' && PLAYED_ON[p]) || (/^(?:pc|gog|ea|vr|ps[1-5])$/.test(p) ? p.toUpperCase() : String(p).replace(/^\w/, (c) => c.toUpperCase()));
 // a place play happened: a console by its own name (a Switch you played on is not "imported games"), else the platform's
@@ -105,16 +105,22 @@ function offConsole(places, total) {
  */
 export const topSeries = (db, { now = Date.now() } = {}) => libraryMemo(db, `legends:series-top:${dayKey(now)}`, () => franchiseList(db, { now, limit: 8 }));
 
-export function legends(db, settings, { now = Date.now() } = {}) {
+const homeKey = (today, eras, settings, unnamed) => `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}${namedKey(unnamed)}`;
+/** Is the Legends page's answer there already (isKept)? */
+export const legendsKept = (db, settings, { now = Date.now(), named = false } = {}) => isKept(db, homeKey(dayKey(now), listEras(settings), settings, unnamedGames(db, named)));
+
+/** (named: no card's top game or cover is a hidden game, and no era found in your play is called after one.) */
+export function legends(db, settings, { now = Date.now(), named = false } = {}) {
   const today = dayKey(now);
+  const unnamed = unnamedGames(db, named);
   const eras = listEras(settings);
-  return keptLibraryMemo(db, `legends:home:${today}:${JSON.stringify(eras)}:${dismissedEras(settings).join(',')}`, () => {
+  return keptLibraryMemo(db, homeKey(today, eras, settings, unnamed), () => {
     // (the games first, then the series, whose index can go before the rest: on a very small server they do not all fit)
     careerGames(db, { now });
     const fr = topSeries(db, { now });
     letGo(db, 'franchises:');
     const m = membership(db, { now });
-    const card = (kind, id, name, plays, extra = {}) => ({ kind, id, name, ...extra, ...brief(plays) });
+    const card = (kind, id, name, plays, extra = {}) => ({ kind, id, name, ...extra, ...brief(plays, unnamed) });
     const eraUnlocks = db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT e.game_id) games FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at >= ? AND a.unlocked_at < ?`);
     const byMinutes = (a, b) => b.minutes - a.minutes || b.games - a.games || a.name.localeCompare(b.name);
@@ -129,7 +135,7 @@ export function legends(db, settings, { now = Date.now() } = {}) {
         const plays = windowPlays(db, m.games, w.from, w.to);
         return card('era', String(e.id), e.name, plays, { from_day: e.from, to_day: e.to, note: e.note, unlocks: u.n, unlock_games: u.games, weekly: round1(minutesOf(plays) / 60 / weeksOf(w)) });
       }),
-      suggested: suggestEras(db, settings, { today, platformName: placeName, places: m.places, consoleEnds: m.consoleEnds }),
+      suggested: suggestEras(db, settings, { today, platformName: placeName, places: m.places, consoleEnds: m.consoleEnds, unnamed }),
       series: fr.items.map((f) => ({ kind: 'series', id: f.id, name: f.name, games: f.games, played: f.played, minutes: f.minutes, from: f.first_day ? Number(f.first_day.slice(0, 4)) : null, to: f.last_day ? Number(f.last_day.slice(0, 4)) : null,
         covers: f.covers.slice(0, 3), mainline: f.mainline, your_era: f.your_era?.name || null })),
       series_total: fr.total,

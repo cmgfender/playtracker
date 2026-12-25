@@ -30,7 +30,7 @@ export function barState() {
   const [tab = '', depth = '0'] = (top.dataset.at || '').split(' ');
   return {
     // a sheet is up: it covers the bars
-    covered: app.inert,
+    covered: app.hasAttribute('aria-hidden'),
     title: title?.textContent || '',
     titleShown: !!title?.classList.contains('shown'),
     under: top.classList.contains('under'), // the page has scrolled beneath the bar
@@ -52,7 +52,7 @@ export function barState() {
 /** A tap in the app's bars. */
 function tap(id) {
   const app = document.getElementById('app');
-  if (!app || app.inert) return;
+  if (!app || app.hasAttribute('aria-hidden')) return;
   const el = id === 'back' ? app.querySelector('.topbar .top-back')
     : BUTTONS[id] ? app.querySelector(`.topbar ${BUTTONS[id]}`)
       : [...app.querySelectorAll('.tabbar a')].find((a) => a.dataset.nav === id);
@@ -79,7 +79,7 @@ export function nativeBars(app) {
     app.barState(now);
   };
   app.bars((message) => { if (message?.tap) tap(message.tap); else if (message?.fit) fit(message.fit); });
-  // the bars' own changes, the shell being drawn, a sheet opening (#app goes inert), the theme and accent
+  // the bars' own changes, the shell being drawn, a sheet opening (#app is hidden from screen readers), the theme and accent
   const seen = new MutationObserver((changes) => {
     if (changes.some((c) => c.target.id === 'app' && c.type === 'childList')) watch();
     tell();
@@ -89,7 +89,7 @@ export function nativeBars(app) {
     const host = document.getElementById('app');
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-theme-auto', 'style'] });
     if (!host) return;
-    seen.observe(host, { childList: true, attributes: true, attributeFilter: ['inert'] });
+    seen.observe(host, { childList: true, attributes: true, attributeFilter: ['aria-hidden'] });
     for (const bar of host.querySelectorAll('.topbar, .tabbar')) seen.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-label', 'data-at'] });
   };
   addEventListener('resize', tell);

@@ -7,7 +7,7 @@
 // of the title (joined by a dash, a colon, brackets or just a space) before looking the rest up.
 
 import { normalizeTitle } from '../titles.js';
-import { BY_KEY, BY_ALIAS, PREFIXES, WITH_HUBS, VERSION_KINDS, yearless } from './catalog.js';
+import { catalog, VERSION_KINDS, yearless } from './catalog.js';
 
 const tail = (words) => new RegExp(`\\s*(?:[-–—:|]\\s*|\\(\\s*|\\[\\s*)?(?:${words})\\s*[)\\]]?\\s*$`, 'i');
 
@@ -34,7 +34,7 @@ const strip = (t, re) => { let s = t; for (let i = 0; i < 2; i++) { const n = s.
  * version of the entry (the Call of Duty app is not the 2003 game).
  */
 function matchKey(key, g, igdbKey) {
-  const cands = key && BY_KEY.get(key);
+  const cands = key && catalog().byKey.get(key);
   if (!cands?.length) return null;
   const y = g.release_year;
   if (y == null) {
@@ -63,8 +63,6 @@ function matchKey(key, g, igdbKey) {
   return d < 0 && named ? { hit: best, how: 'title' } : null;
 }
 
-const HUB_BY_ID = new Map();
-for (const f of WITH_HUBS) for (const hub of f.hubs) for (const id of hub.idset) if (!HUB_BY_ID.has(id)) HUB_BY_ID.set(id, { f, hub });
 const known = new Map();
 const KNOWN_MAX = 20000;
 
@@ -74,7 +72,7 @@ const KNOWN_MAX = 20000;
  */
 export function entryOf(g) {
   const ids = g.ids || [];
-  for (const id of ids) { const h = HUB_BY_ID.get(id); if (h) return { ...h, how: 'hub' }; }
+  for (const id of ids) { const h = catalog().hubById.get(id); if (h) return { ...h, how: 'hub' }; }
   // the rest hangs on the title, IGDB's name and two years only, and a library asks it again after
   // every sync: each is worked out once
   const year = new Date().getFullYear();
@@ -125,9 +123,9 @@ function byTitle(g) {
 export function curatedOf(g) {
   const key = normalizeTitle(g.title);
   let best = null;
-  for (const { f, p } of PREFIXES.get(key.split(' ')[0]) || []) if ((key === p || key.startsWith(`${p} `)) && (!best || p.length > best.p.length)) best = { f, p };
+  for (const { f, p } of catalog().prefixes.get(key.split(' ')[0]) || []) if ((key === p || key.startsWith(`${p} `)) && (!best || p.length > best.p.length)) best = { f, p };
   if (best) return best.f;
-  for (const n of g.franchises || []) { const f = BY_ALIAS.get(normalizeTitle(n)); if (f) return f; }
+  for (const n of g.franchises || []) { const f = catalog().byAlias.get(normalizeTitle(n)); if (f) return f; }
   return null;
 }
 

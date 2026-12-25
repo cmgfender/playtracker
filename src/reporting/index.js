@@ -16,7 +16,9 @@
 //   batch        how many rows one send() gets
 //   unit         what a row is, when it is not a game ('session')
 //   offer        said with the count when it is turned on, when not every row will go
+//   pairs        its token is got by a code you approve there, so it can be empty at first (see videogametrackarr.js)
 //   keep         what was sent is remembered after disconnecting too (its keys then name the server)
+//                (each row comes to send with was: the sig last sent for its key)
 //   send(rows, { config, fetch, memo })   resolves to what is settled: keys, or { key, sig?, passed? } to
 //                remember another sig, or a row it has no place for (passed). memo is a Map for one whole send
 //   test({ config, fetch })         resolves to a sentence, or throws a ReportError
@@ -30,7 +32,20 @@ import { neodb } from './neodb.js';
 import { questarr } from './questarr.js';
 import { beeminder } from './beeminder.js';
 import { mastodon, bluesky, discord, slack, matrix } from './social.js';
+import { micropub } from './micropub.js';
 import { airtable } from './airtable.js';
 import { grist } from './grist.js';
+import { baserow } from './baserow.js';
+import { memos } from './memos.js';
+import { trilium } from './trilium.js';
+import { silverbullet } from './silverbullet.js';
+import { savepoint } from './savepoint.js';
+import { slaanesh } from './slaanesh.js';
+import { trmnl } from './trmnl.js';
+import { videogametrackarr } from './videogametrackarr.js';
+import { floppy } from './floppy.js';
+import { habitica } from './habitica.js';
+import { solidtime } from './solidtime.js';
+import { beaverhabits } from './beaverhabits.js';
 
-export const targets = [homeassistant, romm, ryot, obsidian, notion, airtable, grist, neodb, questarr, beeminder, mastodon, bluesky, discord, slack, matrix];
+export const targets = [homeassistant, trmnl, romm, ryot, obsidian, trilium, silverbullet, notion, airtable, grist, baserow, memos, neodb, savepoint, floppy, slaanesh, videogametrackarr, questarr, beeminder, beaverhabits, solidtime, mastodon, bluesky, discord, slack, matrix, micropub, ...(habitica.creator ? [habitica] : [])];

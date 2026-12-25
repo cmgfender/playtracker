@@ -30,7 +30,7 @@ const ROMAN_HIGH_RE = /(?<![\p{L}\p{N}\p{M}])(?:xi|xii|xiii|xiv|xv|xvi|xvii|xvii
  * (db.js titleRules), so its games are found by the titles that now group with them. A test
  * (test/title-rules.test.js) fails when the output changes and this number did not.
  */
-export const TITLE_RULES = 1;
+export const TITLE_RULES = 2;
 
 // the library-wide views (series, franchises, a game's standing) normalise every title again after
 // each write: a pure function of the title, so its answers are kept (cleared past a bound)
@@ -44,6 +44,13 @@ export function givenTitle(value) {
   const t = typeof value === 'string' ? value.trim() : '';
   return t.replace(UNSEEN, '') ? t : '';
 }
+
+/**
+ * Whether a normalised title is one of a very short name's own: N, N+ and N++ are three games, so there a
+ * plus is read as a word. A longer name's plus is a store's label ("Stardew Valley+" is Stardew Valley),
+ * and is dropped with the other signs.
+ */
+export const plusName = (norm) => /^\S{1,2}(?: plus)+$/.test(norm);
 
 export function normalizeTitle(title) {
   const key = typeof title === 'string' ? title : String(title || '');
@@ -70,6 +77,7 @@ function normalizeUncached(title) {
     t = t.replace(/\s+/g, ' ').trim().replace(EDITION_SUFFIX, '');
     if (t === before) break;
   }
+  if (t.replace(/[^\p{L}\p{N}\p{M}]+/gu, '').length <= 2) t = t.replace(/\+/g, ' plus '); // (see plusName)
   t = t
     .replace(/&/g, ' and ')
     .replace(/\b(?:the)\b/g, ' ')
@@ -162,6 +170,12 @@ export function matchScore(a, b) {
   // a possessive publisher prefix ("sid meier s civilization 5" vs "civilization 5")
   if (short.length >= 5 && long.endsWith(' ' + short) && / s$/.test(long.slice(0, -short.length - 1))) return Math.max(sim, 0.82);
   return sim;
+}
+
+/** Whether matchScore(a, b) is `least` or more, without working out a score that cannot be. */
+export function matches(a, b, least) {
+  if (a !== b && least > 0.5 && numbers(a) !== numbers(b)) return false;
+  return matchScore(a, b) >= least;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -7,12 +7,25 @@
 //    playing?"), once: answering "yes" keeps it off the list until another STILL_PLAYING_DAYS pass
 // Vestigo's own export is your library as you left it: its statuses are restored as they are.
 
+import { prepared } from '../util.js';
+
 const DAY = 86400000;
 export const PLAYING_DAYS = 60;
 export const STILL_PLAYING_DAYS = 90;
 // the "yes, still playing" answers live beside the duplicate-page answers, so the undo journal
 // (changes.js) already takes them back
 const KEY = (gameId) => `still:${gameId}`;
+
+/**
+ * A new game starts with nothing answered about it. Its id may have been a deleted game's (SQLite hands the
+ * highest one out again), and what you said about that one is kept by id: still playing, a status or a check
+ * turned down, the day a status was set.
+ */
+export function forgetAnswers(db, gameId) {
+  prepared(db, `DELETE FROM dismissed_duplicates WHERE key = ? OR (key >= ? AND key < ?) OR (key >= ? AND key < ?)
+    OR (key >= 'check:' AND key < 'check;' AND (key LIKE ? OR key LIKE ?))`)
+    .run(KEY(gameId), `suggest:${gameId}:`, `suggest:${gameId};`, `stamp:${gameId}:`, `stamp:${gameId};`, `check:%:${gameId}`, `check:gone:${gameId}:%`);
+}
 
 /**
  * The last time a game was really played: copies' last-played dates, logged or synced sessions and
@@ -24,7 +37,7 @@ export function lastPlayOf(db, gameId, { counted = false, before = null } = {}) 
   const ex = counted ? ' AND excluded = 0' : '';
   // before: only play that ended by then (what had happened at that moment)
   // (and only days known: the days a lump over a gap was spread on are Vestigo's guess, not when you played)
-  const by = (t) => (before == null ? '' : ` AND ${t} <= ${Math.floor(Number(before))}${t === end ? " AND COALESCE(s.basis, '') <> 'gap'" : ''}`);
+  const by = (t) => (before == null ? '' : ` AND ${t} <= ${Math.floor(Number(before))}${t === end ? " AND COALESCE(s.basis, '') NOT IN ('gap', 'spread')" : ''}`);
   const end = 'COALESCE(s.ended_at, s.started_at, s.window_end)';
   const r = db.prepare(`SELECT MAX(t) t FROM (
       SELECT MAX(last_played_at) t FROM entries WHERE game_id = ? AND last_played_at > 0${ex}${by('last_played_at')}

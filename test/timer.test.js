@@ -116,6 +116,60 @@ describe('play timer', () => {
     assert.equal((await start(id, { anyway: true })).running, true);
   });
 
+  for (const via of ['merge', 'Librarian']) {
+    for (const mode of ['running', 'paused', 'reused number', 'redo', 'new timer', 'discarded', 'stopped']) {
+      test(via + ' • Undo moves only the original timer • ' + mode, async () => {
+        const source = await addGame(h, 'Tetris (Game Boy)');
+        const timer = await start(source);
+        clock.advance(10 * MIN);
+        const path = via === 'merge' ? '/games/' + id + '/merge' : '/librarian/apply';
+        const body = via === 'merge' ? { source_ids: [source] }
+          : { actions: [{ type: 'merge', game: id, source }] };
+        const preview = await ok('POST', path + '?dry_run=true', body);
+        const state = () => ok('GET', '/timer');
+        assert.equal((await state()).game.id, source, 'a preview cannot move the timer');
+        const { change } = await ok('POST', path, { ...body, version: preview.version });
+        assert.equal((await state()).game.id, id);
+        if (mode === 'paused') await ok('POST', '/timer/pause', { id: timer.id });
+        if (mode === 'reused number') {
+          clock.advance(MIN);
+          assert.equal(await addGame(h, 'Other game'), source);
+        }
+        if (mode === 'stopped') await ok('POST', '/timer/stop', { id: timer.id });
+        if (mode === 'discarded' || mode === 'new timer') await ok('DELETE', '/timer?id=' + timer.id);
+        const next = mode === 'new timer' && await start(id);
+        clock.advance(7 * MIN);
+        const undo = await ok('POST', '/changes/' + change.id + '/undo', {});
+        const current = await state();
+        if (mode === 'stopped' || mode === 'discarded') {
+          assert.equal(current.running, false);
+          return;
+        }
+        if (next) {
+          assert.equal(current.id, next.id);
+          assert.equal(current.game.id, id);
+          return;
+        }
+        assert.equal(current.id, timer.id);
+        assert.equal(current.game.title, 'Tetris (Game Boy)');
+        assert.equal(current.paused, mode === 'paused');
+        if (mode === 'reused number') assert.notEqual(current.game.id, source);
+        else assert.equal(current.game.id, source);
+        if (mode === 'redo') {
+          await ok('POST', '/changes/' + undo.change.id + '/undo', {});
+          assert.equal((await state()).game.id, id);
+        }
+        const target = mode === 'redo' ? id : current.game.id;
+        const result = await ok('POST', '/timer/stop', { id: timer.id });
+        assert.equal(result.session.game_id, target);
+        const minutes = mode === 'paused' ? 10 : mode === 'reused number' ? 18 : 17;
+        assert.equal(result.session.minutes, minutes);
+        assert.equal((await sessions(target))[0].minutes, minutes);
+        assert.deepEqual(await sessions(target === id ? source : id), []);
+      });
+    }
+  }
+
   test('the timer follows a merge, and survives its game being deleted', async () => {
     const other = await addGame(h, 'Tetris (Game Boy)');
     await start(other); clock.advance(10 * MIN);
@@ -220,4 +274,35 @@ test('a timer runs on through a restart', async () => {
     h = await startApp({ dbFile: path.join(dir, 'v.db') });
     assert.equal((await h.call('POST', '/timer/stop', {})).body.session.minutes, 25);
   } finally { await h.close(); clock.uninstall(); restoreNetwork(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the paused timer follows an undone merge after a restart', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timer-merge-'));
+  const dbFile = path.join(dir, 'v.db');
+  guardNetwork(); clock.install(T0);
+  let h;
+  try {
+    h = await startApp({ dbFile });
+    const target = await addGame(h, 'Tetris');
+    const source = await addGame(h, 'Tetris (Game Boy)');
+    const timer = await h.post('/timer/start', { game_id: source });
+    clock.advance(20 * MIN);
+    const { change } = await h.post('/games/' + target + '/merge', { source_ids: [source] });
+    await h.post('/timer/pause', { id: timer.id });
+    await h.close();
+    clock.advance(45 * MIN);
+    h = await startApp({ dbFile });
+    await h.post('/changes/' + change.id + '/undo', {});
+    const after = await h.get('/timer');
+    assert.equal(after.id, timer.id);
+    assert.equal(after.game.id, source);
+    assert.equal(after.paused, true);
+    await h.post('/timer/resume', { id: timer.id });
+    clock.advance(5 * MIN);
+    const { session } = await h.post('/timer/stop', { id: timer.id });
+    assert.deepEqual([session.game_id, session.minutes], [source, 25]);
+  } finally {
+    await h?.close(); clock.uninstall(); restoreNetwork();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

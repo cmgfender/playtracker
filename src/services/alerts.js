@@ -4,7 +4,7 @@
 // Only what is new is news. An import, a first sync or a corrected date can add years of milestones
 // at a time: what happened before alerts were turned on, or over a week ago, is never sent.
 import { background } from '../util.js';
-import { achievementOverview } from './achoverview.js';
+import { finishes } from './achoverview.js';
 import { milestones } from './milestones.js';
 import { dataVersion, dayKey } from './stats.js';
 import { destination, sendAlerts } from './webhook.js';
@@ -39,11 +39,12 @@ export function newsSince(db, since, now = Date.now()) {
     const day = new Date(ends).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
     out.push({ key: `sign_in:${row.id}:${ends}`, type: 'sign_in', account_id: row.id, platform: row.platform, ends_at: ends, text: `The sign-in for ${row.name || 'an account'} ends on ${day}. Renew it in Accounts to keep syncing.` });
   }
-  for (const c of achievementOverview(db).completed) {
+  for (const c of finishes(db)) {
     if (!(c.completed_at >= from) || c.completed_at > now || hidden.has(c.game_id)) continue;
+    const whose = c.account_label ? ` (${c.account_label})` : '';
     // (also: the same finish under another game, once two records are merged)
-    out.push({ key: `completed:${gameKey(c.game_id)}`, also: `finish:${c.platform}:${c.completed_at}:${c.total}`, type: 'completed', game_id: c.game_id, title: c.title, platform: c.platform, completed_at: c.completed_at,
-      text: c.platinum ? `Platinum in ${c.title}` : `100% in ${c.title}: all ${c.total} achievement${c.total === 1 ? '' : 's'}` });
+    out.push({ key: `completed:${gameKey(c.game_id)}${c.account_label ? `:${c.account_id}` : ''}`, also: `finish:${c.platform}:${c.completed_at}:${c.total}`, type: 'completed', game_id: c.game_id, title: c.title, platform: c.platform, completed_at: c.completed_at,
+      text: c.platinum ? `Platinum in ${c.title}${whose}` : `100% in ${c.title}${whose}: all ${c.total} achievement${c.total === 1 ? '' : 's'}` });
   }
   // (a milestone counts from the day it was reached on, so only one known to the day)
   const first = dayKey(from);

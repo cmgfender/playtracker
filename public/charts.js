@@ -1,5 +1,6 @@
-import { esc, fmtMin, plat, navigate } from './app.js';
+import { esc, fmtMin, dateText, plat, navigate } from './app.js';
 import { curveColumns, spanWords } from './curve-spans.js';
+import { cssColor } from './older.js';
 
 /*
  * Charts: hand-written SVG drawn at the real pixel size of their box.
@@ -70,10 +71,10 @@ export function chart(kind, data, opts = {}) {
   return `<div class="chart ${kind}${opts.cls ? ` ${opts.cls}` : ''}" data-chart="${id}" ${attrs}><div class="tip" aria-hidden="true"></div>${live}</div>`;
 }
 
-function draw(c) {
+/** `size`: the box as already measured, when several charts are drawn at once (mountCharts then notes the heights too). */
+function draw(c, size) {
   const { el } = c;
-  const w = el.clientWidth;
-  const h = el.clientHeight;
+  const [w, h] = size || [el.clientWidth, el.clientHeight];
   if (!w) return false; // not laid out yet (hidden view): the observer draws it once it is
   const first = !c.w;
   const out = KINDS[c.kind](c.data, c.opts, { w, h, id: el.dataset.chart });
@@ -82,8 +83,8 @@ function draw(c) {
   el.querySelector(':scope > svg')?.remove();
   // SVG references resolve across the entire page, including hidden charts.
   const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
-  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${graphic}</svg>`);
-  c.w = w; c.h = el.clientHeight; // a drawing that sets its own height has just changed the box's
+  el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${cssColor(graphic)}</svg>`);
+  c.w = w; c.h = size ? h : el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
   return true;
 }
@@ -116,14 +117,16 @@ const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) =
 export function mountCharts(root = document) {
   sweep();
   epoch++;
-  root.querySelectorAll('[data-chart]').forEach((el) => {
-    const c = charts.get(el.dataset.chart);
-    if (!c || c.el === el) return;
+  const fresh = [...root.querySelectorAll('[data-chart]')].map((el) => [el, charts.get(el.dataset.chart)]).filter(([el, c]) => c && c.el !== el);
+  // every box is measured before any chart is drawn: a drawing between two measurements lays the page out again
+  const sizes = fresh.map(([el]) => [el.clientWidth, el.clientHeight]);
+  fresh.forEach(([el, c], i) => {
     c.el = el;
-    draw(c);
+    draw(c, sizes[i]);
     ro?.observe(el);
     bindTip(el);
   });
+  for (const [el, c] of fresh) if (c.w) c.h = el.clientHeight;
 }
 export const bindTips = mountCharts;
 /** How many charts are kept alive (drawn or waiting to be): for leak tests. */
@@ -307,7 +310,7 @@ export const BASIS_FILL = { imported: 'url(#vg-imported)', confirmed: 'url(#vg-c
 // ---------- bar chart ----------
 // Stack order, bottom up: neighbours differ in lightness (Steam and PlayStation 2.7:1 apart in dark),
 // other keys follow in their own order, estimated history always on top.
-const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'custom', 'manual', 'import'];
+const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'custom', 'manual', 'import'];
 const HISTORY_ORDER = { imported: 60, confirmed: 70, anchored: 80, estimated: 98, assumed: 99 };
 const stackRank = (k) => HISTORY_ORDER[k] ?? (STACK_ORDER.includes(k) ? STACK_ORDER.indexOf(k) : 50);
 
@@ -395,10 +398,10 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     const future = d > today;
     const est = estimated[key] || 0;
     const mostlyEst = m && est >= m / 2;
-    const name = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const name = dateText(d, { weekday: 'short', month: 'short', day: 'numeric' });
     const tip = `${name}: ${m ? fmtMin(m) : 'no play'}${est ? ` (${fmtMin(est)} estimated)` : ''}`;
     const x = left + col * pitch; const y = top + row * pitch;
-    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }; }
+    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
     if (d.toDateString() === today.toDateString()) todayX = x;
     rects += `<rect class="hit" x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2.5" fill="${future ? 'transparent' : color(m)}" ${future ? 'stroke="var(--line)" stroke-dasharray="2 2"' : ''} data-tip="${esc(tip)}"/>`;
     // estimated days keep their intensity colour, with a hatch overlay
@@ -406,7 +409,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     if (d.getMonth() !== lastMonth) {
       lastMonth = d.getMonth();
       // a month starting in the last column of the year has no room for its name
-      if (col < 52) months += `<text x="${x}" y="12">${d.toLocaleDateString(undefined, { month: 'short' })}</text>`;
+      if (col < 52) months += `<text x="${x}" y="12">${dateText(d, { month: 'short' })}</text>`;
     }
     d.setDate(d.getDate() + 1);
   }
@@ -425,9 +428,9 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
 function heatColor(max) {
   const levels = [0, 0.15, 0.35, 0.6, 1];
   return (m) => {
-    if (!m) return 'var(--bg2)';
+    if (!m) return 'var(--track)';
     const lvl = levels.findIndex((l) => m / max <= l);
-    return `color-mix(in srgb, var(--accent-mark) ${[0, 30, 50, 75, 100][lvl < 0 ? 4 : lvl]}%, var(--bg2))`;
+    return `color-mix(in srgb, var(--accent-mark) ${[0, 30, 50, 75, 100][lvl < 0 ? 4 : lvl]}%, var(--track))`;
   };
 }
 
@@ -471,7 +474,7 @@ export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) 
     return el;
   }).join('');
   const aria = `${title}: ${segments.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}`;
-  return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--bg2)" stroke-width="16"/>${arcs}
+  return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--track)" stroke-width="16"/>${arcs}
     <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">${esc(label)}</text>
     <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(sub)}</text></svg>`;
 }
@@ -484,7 +487,7 @@ export function topList(games, { coverFn, limit = 10 } = {}) {
       ${coverFn(g)}
       <div style="min-width:0"><div class="ellipsis" style="font-weight:600">${esc(g.title)}</div>
         <div class="track" style="display:flex"><i style="width:${((g.minutes - (g.estimated_minutes || 0)) / max) * 100}%;background:${i === 0 ? 'var(--accent-grad)' : 'var(--accent-mark)'};opacity:${1 - i * 0.05}"></i>${g.estimated_minutes ? `<i class="hatch-bg" style="width:${(g.estimated_minutes / max) * 100}%" title="${fmtMin(g.estimated_minutes)} estimated from history"></i>` : ''}</div></div>
-      <div class="hb-val nowrap">${fmtMin(g.minutes, { short: g.minutes > 600 })}<div class="tiny muted">${g.sessions ? `${g.sessions} sess.` : g.estimated_minutes ? 'est.' : ''}</div></div>
+      <div class="hb-val nowrap">${fmtMin(g.minutes, { short: g.minutes > 600 })}<div class="tiny muted">${g.sessions ? `${g.sessions.toLocaleString()} sess.` : g.estimated_minutes ? 'est.' : ''}</div></div>
     </a>`).join('');
 }
 
@@ -496,7 +499,7 @@ export function platformLegend(list, extra = '') {
 /** The estimated-history hatch in a series' own colour, as a <pattern id=…> for a chart's <defs>. */
 export const hatchDef = (id, color) => `<pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="color-mix(in srgb, ${color} 22%, transparent)"/><line x1="0" y1="0" x2="0" y2="6" stroke="color-mix(in srgb, ${color} 75%, transparent)" stroke-width="2.2"/></pattern>`;
 /** "Mon" / "Monday" for getDay() index d (Jan 7 2024 was a Sunday). */
-export const dayName = (d, weekday = 'short') => new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday });
+export const dayName = (d, weekday = 'short') => dateText(new Date(2024, 0, 7 + d), { weekday });
 const ticksFor = (box, reserve = 28) => Math.max(2, Math.min(5, Math.floor((box.h - reserve) / 34)));
 /** Labels every k-th slot so none is narrower than its text; xLabels() thins again if they would touch. */
 const everyFor = (labels, width) => {
@@ -668,7 +671,7 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
     const room = rowH - 10;
     const max = r.others ? peak(r) : gmax;
     const t = r.title.length > fit ? `${r.title.slice(0, fit - 1).trimEnd()}…` : r.title;
-    lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--bg2)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
+    lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--track)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
     for (let i = 0; i < n; i++) {
       const tr = r.tracked[i] || 0; const es = r.estimated[i] || 0;
       if (tr + es <= 0) continue;
@@ -706,8 +709,8 @@ export const swimlanes = (data, opts = {}) => chart('lanes', data, opts);
  * pattern, the whole area fading toward the baseline so a block of assumed hours never outweighs
  * the line. Under the plot: sessions per month (bars) and unlocks (dots).
  */
-const MONTH_SHORT = (key) => new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
-const MONTH_LONG = (key) => new Date(`${key}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+const MONTH_SHORT = (key) => dateText(`${key}-01T12:00`, { month: 'short' });
+const MONTH_LONG = (key) => dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
 /** What a month's minutes rest on, in words: "6h assumed from achievements", "3h (1h tracked, 2h estimated)". */
 function monthKinds(s) {
   const parts = s.by_basis

@@ -80,6 +80,24 @@ test('a note per game, found again wherever it was moved, with your own text lef
   assert.equal(v.puts, puts, 'nothing to change, nothing written');
 });
 
+test('a rating or a finish taken back leaves the note Vestigo made; what you added to it stays', async () => {
+  const { db, add, settings } = library(); const v = vault();
+  const a = add('Hades', { status: 'beaten', rating: 9, beaten_on: '2025-05-21', tags: [['genre', 'Action'], ['genre', 'Indie']] });
+  db.prepare("UPDATE games SET beaten_on = '2025-05-21' WHERE id = ?").run(a);
+  const r = new Reporting({ db, settings, fetch: v.fetch, targets: [obsidian] }); connect(r);
+  await r.send('obsidian');
+  const [path] = v.notes.keys();
+  assert.match(v.notes.get(path), /^finished: 2025-05-21$/m);
+  v.notes.set(path, v.notes.get(path).replace('genre: ["Action", "Indie"]', 'genre:\n  - Action\n  - Indie\nstarted: 2025-01-01'));
+  db.prepare("UPDATE games SET status = 'playing', rating = NULL, beaten_on = NULL WHERE id = ?").run(a);
+  db.prepare('DELETE FROM game_tags').run();
+  await r.send('obsidian');
+  const text = v.notes.get(path);
+  assert.doesNotMatch(text, /^(?:finished|rating|genre)|Action/m);
+  assert.match(text, /^status: "playing"$/m);
+  assert.match(text, /^started: 2025-01-01$/m, 'yours: Vestigo never sent one');
+});
+
 test('a note you already had is used, and keeps your values', async () => {
   const { db, add, settings } = library(); const v = vault();
   const a = add('Chrono Trigger', { status: 'completed', rating: 7, minutes: 1500 });
