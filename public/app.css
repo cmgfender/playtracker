@@ -2700,6 +2700,8 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .sg-taste-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
 .sg-taste-row .grow { min-width: 0; overflow-wrap: anywhere; }
 .sg-taste-row .seg { flex: none; }
+.sg-dial { flex-wrap: wrap; }
+.sg-dial .grow { min-width: max-content; }
 .sg-dialog details > summary, .modal details:has(.sg-taste-row) > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 html.big-type .sg-taste-row { flex-wrap: wrap; }
 /* ---------- Settings: a list of sections that open one at a time (beside the list on a wide screen, in its place on a phone) ---------- */

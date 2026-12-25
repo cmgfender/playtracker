@@ -110,7 +110,26 @@ describe('picks for words, and for tonight', () => {
     assert.ok(!('suggest_taste' in await h.get('/settings')));
     await h.post('/suggest/taste', { clear: true });
     assert.deepEqual([...(await all()).values()].map((p) => p.score), [...before.values()].map((p) => p.score));
-    for (const body of [{}, { kind: 'mode', name: 'x', lean: 'more' }, { kind: 'genre', name: '__proto__', lean: 'more' }, { kind: 'genre', name, lean: 'lots' }]) assert.throws(() => setGameTaste(h.db, null, body), { status: 400 });
+    for (const body of [{}, { kind: 'mode', name: 'x', lean: 'more' }, { kind: 'genre', name: '__proto__', lean: 'more' }, { kind: 'genre', name, lean: 'lots' }, { kind: 'dial', name: 'constructor', lean: 'more' }, { kind: 'dial', name: 'praise', lean: 'less' }]) assert.throws(() => setGameTaste(h.db, null, body), { status: 400 });
+  });
+
+  test('shorter, newer, well reviewed: a game moves by what is known of it, and says why', async () => {
+    const all = async () => new Map((await pick()).picks.map((p) => [p.game_id, p]));
+    const before = await all();
+    const moved = async (name, lean) => {
+      await h.post('/suggest/taste', { kind: 'dial', name, lean });
+      const now = await all();
+      await h.post('/suggest/taste', { clear: true });
+      return { by: (id) => now.get(id).score - before.get(id).score, why: (id) => now.get(id).reasons.find((r) => r.id === 'taste')?.text };
+    };
+    const short = await moved('length', 'less');
+    assert.ok(short.by(g.duo) > 0 && short.by(g.old) < 0 && short.by(g.old) >= -9);
+    assert.deepEqual([short.why(g.duo), short.why(g.old)], ['You asked for shorter games', 'You asked for shorter games, so it moved down']);
+    const recent = await moved('age', 'more');
+    assert.ok(recent.by(g.old) < 0);
+    // nobody has reviewed these: nothing to go by, so nothing moves
+    const good = await moved('praise', 'more');
+    assert.deepEqual([good.by(g.old), good.why(g.old)], [0, undefined]);
   });
 });
 

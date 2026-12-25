@@ -180,12 +180,12 @@ export function register(r, app, ctx) {
   r.get('/api/v1/suggest/taste', () => gameTaste(db), {
     summary: 'Your taste: the genres, themes and makers of the games you played for an hour or rated, and what you asked for more or less of',
     returns: '{ games, rated, usual (your average rating, 0-10) | null, genre, theme, developer: [{ name, games, minutes, rated, average (0-10) | null }] (most played first, up to 40; a maker from two games), '
-      + 'tuned: { genre, theme, developer: { name: more | less } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
+      + 'tuned: { genre, theme, developer: { name: more | less }, dial: { length, age, known, praise: more | less } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
   });
   r.post('/api/v1/suggest/taste', (c) => setGameTaste(db, settings, c.body), {
-    summary: 'Ask What should I play? for more or less of a genre, a theme or a maker. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
-    body: '{ kind: genre | theme | developer, name, lean: less | same | more } or { clear: true }',
-    returns: '{ ok, tuned: { genre, theme, developer: { name: more | less } } }',
+    summary: 'Ask What should I play? for more or less of a genre, a theme or a maker, or for shorter or longer (dial length), older or newer (age), lesser or well known (known) or well-reviewed (praise, more only) games. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
+    body: '{ kind: genre | theme | developer | dial, name, lean: less | same | more } or { clear: true }',
+    returns: '{ ok, tuned: { genre, theme, developer, dial: { name: more | less } } }',
   });
 
   // ---------- duplicates ----------
