@@ -504,8 +504,10 @@ export function suggest(db, opts = {}) {
     const asks = toward.get(c.g.id);
     if (asks?.by) {
       c.score = clamp01(c.score + asks.by);
-      const said = asks.by > 0 ? asks.more : asks.less;
-      c.x.why.taste = { text: `You asked for ${asks.by > 0 ? 'more' : 'less'} ${said.slice(0, 2).join(' and ')}`, value: null, negative: true };
+      const up = asks.by > 0;
+      const names = (up ? asks.more : asks.less).slice(0, 2).join(' and ');
+      const said = [names && `${up ? 'more' : 'less'} ${names}`, ...(up ? asks.toward : asks.off)].filter(Boolean).slice(0, 2);
+      if (said.length) c.x.why.taste = { text: `You asked for ${said.join(' and ')}${up || names ? '' : ', so it moved down'}`, value: null, negative: true };
     }
     const off = lean.get(c.g.id);
     if (off) {

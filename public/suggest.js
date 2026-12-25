@@ -432,6 +432,8 @@ async function manageModal(onChange) {
 // ---------------------------------------------------------------- your taste
 const TASTE = [['genre', 'Genres'], ['theme', 'Themes'], ['developer', 'Makers']];
 const LEANS = [['less', 'Less'], ['same', 'Same'], ['more', 'More']];
+// what a choice usually comes down to: { name, label, the words for less, same and more }
+const DIALS = [['length', 'Length', 'Shorter', 'Longer'], ['age', 'Age', 'Older', 'Newer'], ['known', 'How well known', 'Hidden gems', 'Well known'], ['praise', 'Reviews', '', 'Well reviewed']];
 /** What the library says you go for, with Less, Same and More on each (services/gametaste.js). */
 async function tasteModal(onChange) {
   const wanted = stillWanted();
@@ -452,13 +454,17 @@ async function tasteModal(onChange) {
     const rest = all.filter((x) => !top.includes(x));
     return all.length ? `<h3 class="sg-sub">${label}</h3>${top.map((x) => line(kind, x)).join('')}${rest.length ? `<details><summary>${rest.length} more</summary>${rest.map((x) => line(kind, x)).join('')}</details>` : ''}` : '';
   };
-  const parts = TASTE.map(part).join('');
+  const dial = ([name, label, less, more]) => {
+    const on = d.tuned.dial[name] || 'same';
+    return `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  };
+  const found = TASTE.map(part).join('');
+  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.map(dial).join('')}${found || '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
   const notes = () => d.doubts.map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
   modal({
     title: 'Your taste',
-    body: parts ? `<p class="small muted" style="margin:0">From ${plural(d.games, 'game')} you played for an hour or rated${d.usual != null ? `, ${(d.usual / 2).toFixed(1)} of 5 on average` : ''}. Less and More nudge “What should I play?”. What you play and rate still decides.</p>
-      <p class="small" data-taste-note aria-live="polite">${esc(notes())}</p>${parts}<p style="margin:16px 0 0"><button type="button" class="btn sm" data-taste-clear>Start over</button></p>`
-      : '<p class="muted" style="margin:0">Nothing to show yet. Play a game for an hour or rate one, and its genres appear here.</p>',
+    body: `<p class="small muted" style="margin:0">${d.games ? `From ${plural(d.games, 'game')} you played for an hour or rated${d.usual != null ? `, ${(d.usual / 2).toFixed(1)} of 5 on average` : ''}. ` : ''}These nudge “What should I play?”. What you play and rate still decides.</p>
+      <p class="small" data-taste-note aria-live="polite">${esc(notes())}</p>${parts}<p style="margin:16px 0 0"><button type="button" class="btn sm" data-taste-clear>Start over</button></p>`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-taste], [data-taste-clear]');

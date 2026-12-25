@@ -1,11 +1,12 @@
 // "Your taste": what your library says you go for, by genre, theme and maker, and a way to ask "What
-// should I play?" for more or less of any of it. It lasts until you take it back (tonight.js is for one
+// should I play?" for more or less of any of it, or for shorter, newer, better reviewed or lesser known
+// games: what a choice usually comes down to. It lasts until you take it back (tonight.js is for one
 // evening) and is about no game in particular (the picker's feedback is).
 //
 // It cannot break the picks. A lean moves a game by at most 8 of the 100 its score has, however many of
 // its tags agree, so what you have time for, what you are playing and what you marked still decide. It
 // counts half when your own ratings say the opposite.
-// Kept in one setting: { genre: { Puzzle: more | less }, theme: {}, developer: {} }.
+// Kept in one setting: { genre: { Puzzle: more | less }, theme: {}, developer: {}, dial: { length: less } }.
 import { HttpError } from '../util.js';
 
 export const TUNED = 'suggest_taste';
@@ -15,14 +16,23 @@ const RATED = 3; // rated games before the ratings can contradict you
 const APART = 0.5; // ... by this much of ten
 const MOST = 60; // names of a kind
 const SHOWN = 40;
-const KINDS = ['genre', 'theme', 'developer'];
+const TAGS = ['genre', 'theme', 'developer'];
+const KINDS = [...TAGS, 'dial'];
+/** Per dial, what less and more ask for. Reviews have no less: nobody wants worse games. */
+export const DIALS = {
+  length: { less: 'shorter games', more: 'longer games' },
+  age: { less: 'older games', more: 'newer games' },
+  known: { less: 'hidden gems', more: 'well-known games' },
+  praise: { more: 'well-reviewed games' },
+};
+const DIAL = 0.6; // beside 1 for a genre
 
 const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 /** What you asked for: { genre, theme, developer: { name: more | less } }. */
 export function tuned(db) {
   let raw = {};
   try { raw = object(JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get(TUNED)?.value || '{}')); } catch { /* unreadable: nothing asked */ }
-  return Object.fromEntries(KINDS.map((k) => [k, Object.fromEntries(Object.entries(object(raw[k])).filter(([, x]) => x === 'more' || x === 'less'))]));
+  return Object.fromEntries(KINDS.map((k) => [k, Object.fromEntries(Object.entries(object(raw[k])).filter(([n, x]) => (k === 'dial' ? Object.hasOwn(DIALS, n) && Object.hasOwn(DIALS[n], x) : x === 'more' || x === 'less')))]));
 }
 
 /** kind|name -> { games, minutes, rated, sum } over the games you played or rated, and your average rating. */
@@ -53,22 +63,53 @@ const doubted = ({ all, usual }, kind, name, lean) => {
   return lean === 'more' ? apart <= -APART : apart >= APART;
 };
 
-/** For each of these games, how far your taste settings move it: game id -> { by (-LEAN_CAP to LEAN_CAP), more: [name], less: [name] }. */
+const unit = (x) => Math.max(-1, Math.min(1, x));
+/** Where a game stands on each dial, -1 to 1. One it has no facts for is left out, and nothing moves. */
+function standing(m, middle) {
+  const out = {};
+  if (m.ttb > 0) out.length = unit(Math.log2(m.ttb / 720) / 1.5); // 12 hours is neither short nor long
+  if (m.released != null && middle != null) out.age = unit((new Date(m.released).getUTCFullYear() - middle) / 8);
+  if (m.score > 0 && m.votes > 0) {
+    // few votes say little: pulled to an ordinary 75, as the picks read it
+    out.praise = unit(((m.score - 75) / 15) * Math.sqrt(m.votes / (m.votes + 20)));
+    out.known = unit((Math.log10(m.votes) - 2) / 0.7);
+    if (out.known < 0 && m.score < 75) out.known = 0; // little known is no gem unless the few liked it
+  }
+  return out;
+}
+
+/** For each of these games, how far your taste settings move it: game id -> { by (-LEAN_CAP to LEAN_CAP), more: [name], less: [name], toward: [words], off: [words] }. */
 export function leanToward(db, ids) {
   const out = new Map();
   const set = tuned(db);
   if (!ids.length || !KINDS.some((k) => Object.keys(set[k]).length)) return out;
+  const move = (id) => { if (!out.has(id)) out.set(id, { by: 0, more: [], less: [], toward: [], off: [] }); return out.get(id); };
+  const dials = Object.entries(set.dial);
+  if (dials.length) {
+    const facts = db.prepare('SELECT game_id id, release_date released, ttb_main ttb, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids));
+    const years = facts.filter((m) => m.released != null).map((m) => new Date(m.released).getUTCFullYear()).sort((a, b) => a - b);
+    const middle = years.length ? years[years.length >> 1] : null; // newer and older are for this library
+    for (const m of facts) {
+      const at = standing(m, middle);
+      for (const [dial, lean] of dials) {
+        const s = (at[dial] || 0) * (lean === 'more' ? 1 : -1);
+        if (!s) continue;
+        const g = move(m.id);
+        g.by += s * DIAL;
+        if (Math.abs(s) >= 0.3) (s > 0 ? g.toward : g.off).push(DIALS[dial][lean]);
+      }
+    }
+  }
   const rec = record(db);
-  const strength = new Map(KINDS.flatMap((k) => Object.entries(set[k]).map(([name, lean]) => [`${k}|${name}`, (lean === 'more' ? 1 : -1) * (doubted(rec, k, name, lean) ? DOUBT : 1)])));
+  const strength = new Map(TAGS.flatMap((k) => Object.entries(set[k]).map(([name, lean]) => [`${k}|${name}`, (lean === 'more' ? 1 : -1) * (doubted(rec, k, name, lean) ? DOUBT : 1)])));
   for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'developer') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify(ids))) {
     const s = strength.get(`${t.kind}|${t.name}`);
     if (!s) continue;
-    const g = out.get(t.game_id) || { by: 0, more: [], less: [] };
+    const g = move(t.game_id);
     g.by += s;
     (s > 0 ? g.more : g.less).push(t.name);
-    out.set(t.game_id, g);
   }
-  for (const g of out.values()) g.by = Math.max(-1, Math.min(1, g.by)) * LEAN_CAP;
+  for (const g of out.values()) g.by = unit(g.by) * LEAN_CAP;
   return out;
 }
 
@@ -81,9 +122,9 @@ export function gameTaste(db) {
     .map(({ name, games, minutes, rated, sum }) => ({ name, games, minutes, rated, average: rated ? Math.round((sum / rated) * 10) / 10 : null }));
   return {
     games: rec.games, rated: rec.rated, usual: rec.usual == null ? null : Math.round(rec.usual * 10) / 10,
-    ...Object.fromEntries(KINDS.map((k) => [k, list(k)])),
+    ...Object.fromEntries(TAGS.map((k) => [k, list(k)])),
     tuned: set,
-    doubts: KINDS.flatMap((kind) => Object.entries(set[kind]).filter(([name, lean]) => doubted(rec, kind, name, lean)).map(([name, lean]) => ({ kind, name, lean }))),
+    doubts: TAGS.flatMap((kind) => Object.entries(set[kind]).filter(([name, lean]) => doubted(rec, kind, name, lean)).map(([name, lean]) => ({ kind, name, lean }))),
   };
 }
 
@@ -94,6 +135,7 @@ export function setGameTaste(db, settings, body) {
   if (!KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(', ')}`);
   if (typeof name !== 'string' || !name.trim() || name.length > 160 || name === '__proto__') throw new HttpError(400, 'name is required');
   if (!['less', 'same', 'more'].includes(lean)) throw new HttpError(400, 'lean must be less, same or more');
+  if (kind === 'dial' && !(Object.hasOwn(DIALS, name) && (lean === 'same' || Object.hasOwn(DIALS[name], lean)))) throw new HttpError(400, `dial must be one of ${Object.keys(DIALS).join(', ')}, and praise is same or more`);
   const now = tuned(db);
   const rest = Object.entries(now[kind]).filter(([n]) => n !== name);
   now[kind] = Object.fromEntries((lean === 'same' ? rest : [...rest, [name, lean]]).slice(-MOST));
