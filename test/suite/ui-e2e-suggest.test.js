@@ -98,6 +98,34 @@ describe('What should I play?', UI, () => {
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_tonight'").run(); await h.close?.(); }
   });
 
+  test('Your taste: what the library says, tuned from the picker, on a phone', async () => {
+    const tag = S.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) SELECT id, 'genre', ? FROM games WHERE id % ? = 0");
+    ['Test role-playing', 'Test puzzle', 'Test racing', 'Test shooter', 'Test strategy', 'Test platform'].forEach((n, i) => tag.run(n, i + 1));
+    const h = await home({ viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      await card(page).getByRole('button', { name: 'Your taste' }).click();
+      const box = page.getByRole('dialog');
+      await box.getByRole('heading', { name: 'Genres' }).waitFor();
+      const less = box.locator('[data-kind=genre][data-taste=less]').first();
+      const name = await less.getAttribute('data-name');
+      await less.click();
+      await box.locator('[data-taste=less].on').first().waitFor();
+      await box.getByRole('radio', { name: 'Shorter' }).click();
+      await box.locator('[data-name=length][data-taste=less].on').waitFor();
+      assert.equal(await less.getAttribute('aria-checked'), 'true');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vestigo-taste.png` });
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      assert.deepEqual(await labelViolations(page), []);
+      assert.ok(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).genre[name]);
+      assert.deepEqual(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).dial, { length: 'less' });
+      await box.getByRole('button', { name: 'Start over' }).click();
+      await box.locator('[data-taste=less].on').first().waitFor({ state: 'detached' });
+      clean(h);
+    } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
+  });
+
   test('Home card: the API\'s main pick and two alternates with their reasons; labelled controls; links to the game', async () => {
     const h = await home();
     const { page } = h;

@@ -2697,6 +2697,13 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .sg-row p { margin: 4px 0 0; color: var(--muted); }
 .sg-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .sg-sub { font-size: 1rem; margin: 18px 0 6px; }
+.sg-taste-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
+.sg-taste-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.sg-taste-row .seg { flex: none; }
+.sg-dial { flex-wrap: wrap; }
+.sg-dial .grow { min-width: max-content; }
+.sg-dialog details > summary, .modal details:has(.sg-taste-row) > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+html.big-type .sg-taste-row { flex-wrap: wrap; }
 /* ---------- Settings: a list of sections that open one at a time (beside the list on a wide screen, in its place on a phone) ---------- */
 .set-split { display: grid; grid-template-columns: minmax(270px, 330px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .set-nav { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; padding: 2px; margin: -2px; scrollbar-width: thin; }
