@@ -10,6 +10,7 @@
 // category at a time.
 import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity, dayKey } from './shared.js';
+import { secretDoor, secretsPage } from './secret-trophies.js';
 import { BRAND } from '../brand.js';
 import { shows, shownTrophies } from '../show.js';
 
@@ -211,6 +212,7 @@ function firstsRow(m) {
 
 export async function milestonesPage(view, stale) {
   const q = new URLSearchParams(location.search);
+  if (q.get('view') === 'secrets') return secretsPage(view, stale, q);
   const st = { cat: CAT[q.get('category')] ? q.get('category') : '', every: q.get('show') === 'all' };
   const [all, life, rec] = await Promise.all([
     api('/stats/milestones?all=true&limit=1000'),
@@ -235,6 +237,7 @@ export async function milestonesPage(view, stale) {
     kicker: 'My trophy case', foot: 'Every platform, all time', big: num(m.total), bigLabel: m.total === 1 ? 'trophy for my gaming life' : 'trophies for my gaming life', title: medals ? medals[0].toUpperCase() + medals.slice(1) : '',
     rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && shows('achievements') && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
   }) : ''}</div>
+    ${secretDoor(q)}
     ${has ? trophyCase(life, m) : ''}
     ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
     ${has && life ? recordsGrid(life, rec) + firstsRow(m) : ''}
