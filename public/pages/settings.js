@@ -133,10 +133,13 @@ export function ytStatus(st) {
     <div class="row wrap" style="margin-top:10px"><button class="btn sm${st.pending ? ' primary' : ''}" id="yt-send" ${st.busy ? 'disabled' : ''}>${icon('sync')}${st.pending ? `Send ${plural(st.pending, 'game')} now` : 'Send now'}</button>${l?.ok && l.sent ? '<button class="btn sm ghost" id="yt-all">Send every game again</button>' : ''}</div>`;
 }
 
-/** What to show: a switch for each kind of information (show.js), and what charts count from before tracking. */
+/**
+ * What to show: a switch for each kind of information (show.js), and what charts count from before tracking.
+ * (The iPhone's own library has captures too, from its Photos album: the app says so.)
+ */
 function showPane(s, onDevice) {
   const off = (s.hide_info || '').split(',');
-  const row = ([kind, name, desc, where]) => (where === 'server' && onDevice ? '' : `<div class="setting"><div><div class="t">${name}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-show="${kind}" ${off.includes(kind) ? '' : 'checked'} ${kind === 'rarity' && off.includes('achievements') ? 'disabled' : ''} aria-label="${name}"><span></span></label></div>`);
+  const row = ([kind, name, desc, where]) => (where === 'server' && onDevice && !window.vestigoApp?.captureAlbum ? '' : `<div class="setting"><div><div class="t">${name}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-show="${kind}" ${off.includes(kind) ? '' : 'checked'} ${kind === 'rarity' && off.includes('achievements') ? 'disabled' : ''} aria-label="${name}"><span></span></label></div>`);
   const groups = SHOW_GROUPS.map(([g, rows]) => [g, rows.map(row).join('')]).filter(([, html]) => html);
   return `<div class="card set-pane" id="show"><div class="card-h"><h2>What to show</h2></div>
           <p class="small muted" style="margin-top:-6px">Turn off what you don’t want to see here, in widgets and on Apple TV. Nothing is deleted, and it all comes back when you turn it on again.</p>
@@ -761,7 +764,7 @@ Celeste,PC,1:30</pre>
   // what to show: one setting names the kinds that are off; one save at a time, each from the switches as they stand
   const showBoxes = $$('[data-show]', view);
   const saveShow = async (at) => {
-    // (a kind this page has no switch for, such as Captures on the iPhone's own library, stays as it is)
+    // (a kind this page has no switch for, such as Captures without a server or the app, stays as it is)
     const kept = (state.settings?.hide_info || '').split(',').filter((k) => k && !showBoxes.some((el) => el.dataset.show === k));
     const off = showBoxes.filter((el) => !el.checked).map((el) => el.dataset.show);
     showBoxes.forEach((el) => { el.disabled = true; });

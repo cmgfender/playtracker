@@ -52,6 +52,23 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
     } finally { await h.close(); }
   });
 
+  test('the iPhone’s own library can turn off the captures its Photos album puts on games', async () => {
+    const D = await startApp({ runtime: 'ios' });
+    const h = await openPage(browser, D.origin, { viewport: PHONE });
+    const { page } = h;
+    try {
+      // (a browser on that library has no album, so no switch)
+      await page.goto(`${D.origin}/settings#show`); await waitView(page);
+      assert.equal(await page.locator('[data-show="captures"]').count(), 0);
+      await page.addInitScript(() => { window.vestigoApp = { mode: 'device', captureAlbum: true, openSettings() {} }; });
+      await page.reload(); await waitView(page);
+      await flip(page, 'captures');
+      await waitUntil(async () => (await D.ok('/settings')).hide_info === 'captures', { message: 'saved' });
+      await waitUntil(() => page.evaluate(() => document.documentElement.dataset.hide === 'captures'), { message: 'the app can see it' });
+      clean(h);
+    } finally { await h.close(); D.close(); }
+  });
+
   test('a save that fails puts the switch back', async () => {
     const h = await openPage(browser, S.origin, {});
     const { page } = h;
