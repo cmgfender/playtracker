@@ -28,7 +28,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
   <Changes>### 1.2.51 (2026-12-27)&#xD;
 - Opening a game in a large library takes less work. Copies on different platforms keep their own play dates.&#xD;
-- A game with a very large library ID could show days played on a different game. Each game now keeps its own history in the yearly totals.&#xD;
+- A game with a very large library ID could show days played on a different game. Each game now keeps its own history in both monthly and yearly totals.&#xD;
 - When two different games have captures at the same time, Vestigo leaves nearby pictures for you to identify. Your saved choices stay as they are.&#xD;
 - Closing Restore Points while a preview loads keeps it closed. Buttons show when you need to wait, and Close stays available.&#xD;
 - The Unraid template opens again in XML readers that rejected the previous release notes.&#xD;

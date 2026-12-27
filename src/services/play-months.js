@@ -46,7 +46,7 @@ export function playMonths(db) {
  * lists: the play of before the last few months, not added up again for a day of play, then that since (the
  * year both have days of is in both).
  */
-const YEAR = { game_id: 'num', y: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
+const YEAR = { game_id: 'int', y: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
 export const gameYears = (db) => playMemo(db, 'game-years', () => playParts(db, 'game-years', (where) => new Columns(YEAR, scanRows(db, `SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
   FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id, y ORDER BY game_id, y`))));
 
@@ -101,7 +101,7 @@ export const playMonthsTo = (db, today) => { const rows = playMonths(db); return
 
 /** The places of playMonths' rows by game, then month, then copy. */
 const byGame = (db, rows) => playMemo(db, 'play-months-by-game', () => {
-  const game = new Int32Array(rows.length); const month = new Int32Array(rows.length);
+  const game = new Float64Array(rows.length); const month = new Int32Array(rows.length);
   const gameAt = rows.field('game_id'); const ymAt = rows.field('ym');
   for (let n = 0; n < rows.length; n++) { const ym = ymAt(n); game[n] = gameAt(n); month[n] = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)); }
   return Uint32Array.from(game.keys()).sort((a, b) => game[a] - game[b] || month[a] - month[b] || a - b);

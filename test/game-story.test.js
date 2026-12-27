@@ -4,7 +4,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 import { libraryGames } from '../src/services/franchises/library.js';
-import { copyDays } from '../src/services/play-months.js';
+import { copyDays, gameMonthsTo } from '../src/services/play-months.js';
 import { daysMemo } from '../src/services/stats.js';
 
 const NOW = local(2026, 3, 18, 15);
@@ -132,6 +132,8 @@ test('a cold game page shares the yearly history, even across a split year, hidd
       return [summary.first_day, summary.last_day, game.story.span.days, game.minutes];
     };
     assert.deepEqual(await dates(), ['2024-11-03', '2026-05-03', 3, 90]);
+    const months = [...gameMonthsTo(db, '2026-06-15')].map((r) => [r.game_id, r.k]);
+    assert.deepEqual(months, [[1, '2024-11'], [1, '2026-01'], [1, '2026-05'], [4294967297, '2023-02']]);
     db.exec('UPDATE entries SET game_id = 1 WHERE id = 2');
     assert.deepEqual(await dates(), ['2023-02-03', '2026-05-03', 4, 120]);
     const copies = libraryGames(db, Date.now())[0].entries;
