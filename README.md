@@ -6,7 +6,7 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **Official site:** [charleschuckcharlie.com/vestigo](https://charleschuckcharlie.com/vestigo)
 
-**Have an Apple TV?** [Join the free beta on TestFlight](https://testflight.apple.com/join/KudQVe3r) and help test the app ([screenshots and how to join](#help-test-the-apple-tv-app))
+**Have an iPhone, iPad or Apple TV?** [Join the free beta on TestFlight](https://testflight.apple.com/join/KudQVe3r) and help test the apps ([screenshots and how to join](#help-test-ios-and-apple-tv))
 
 <p align="center">
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
@@ -118,11 +118,17 @@ On a phone (installable as a web app):
 
 <sub>All screenshots come from the built-in demo library (<code>npm run demo</code>), with no real accounts.</sub>
 
-## Help test the Apple TV app
+<a id="help-test-the-apple-tv-app"></a>
 
-Vestigo on Apple TV puts your play history on the big screen: what you're playing now, your year, your rarest trophies and your eras. Leave it on and **Frame Mode** turns your play into moving art. I'd love a few more people trying it on real TVs before it reaches the App Store.
+## Help test iOS and Apple TV
+
+I'd love a few more people trying Vestigo on real iPhones, iPads and TVs before the apps reach the App Store. One link covers all of them, and testing is free.
 
 **[Join the beta on TestFlight](https://testflight.apple.com/join/KudQVe3r)**
+
+**On iPhone and iPad**, Vestigo is your whole library in your pocket: add play by typing or with Siri, get a pick for tonight, and look back at your year. Connect it to your server, or run it on the device with no server at all.
+
+**On Apple TV**, it puts your play history on the big screen: what you're playing now, your year, your rarest trophies and your eras. Leave it on and **Frame Mode** turns your play into moving art.
 
 <p>
   <img src="docs/screenshots/tv-now-playing.jpg" alt="Vestigo on Apple TV, Now playing: Elden Ring with a live session timer, this week and all-time hours" width="49%">
@@ -133,16 +139,37 @@ Vestigo on Apple TV puts your play history on the big screen: what you're playin
   <img src="docs/screenshots/tv-frame-mode.jpg" alt="Vestigo on Apple TV, Frame Mode: a year of play drawn as a flower" width="49%">
 </p>
 
-<sub>Screenshots show the app's sample library.</sub>
+<sub>Apple TV screenshots, with the app's sample library.</sub>
 
-You need an Apple TV on tvOS 18 or later, and an iPhone or iPad to accept the invite.
+### Join on iPhone or iPad
 
-1. Install **TestFlight** from the App Store on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
+You need iOS or iPadOS 17 or later.
+
+1. Install **TestFlight** from the App Store.
+2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on the device, tap **Accept**, then install **Vestigo Play Tracker**.
+3. Choose how to use it:
+   - **With my Vestigo server** shows your server's library. It's free, in the beta and after.
+   - **On this iPhone** (or iPad) needs no server. Pick a plan to use it.
+   - **Look around with a sample library** if you only want to see it first.
+
+### Join on Apple TV
+
+You need tvOS 18 or later, and an iPhone or iPad to accept the invite.
+
+1. Install **TestFlight** on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
 2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on your iPhone or iPad and tap **Accept**.
 3. Open TestFlight on the Apple TV and install **Vestigo Play Tracker**.
-4. Choose **Try the demo** to look around with a sample library. To see your own games, pick a plan (**you are not charged in the beta**), then choose your server and pair it under **Settings → API tokens → Pair a TV**. If you use Vestigo on iPhone without a server, choose your iCloud library instead. A beta plan stops after about a week; pick one again, still free.
+4. Choose **Try the demo** to look around. To see your own games, pick a plan, then choose your server and pair it under **Settings → API tokens, TV & calendar → Pair a TV**. If you use Vestigo on your iPhone without a server, choose your iCloud library instead.
 
-**What helps most:** anything slow, cut off or hard to read from the couch, numbers that don't match your server, trouble pairing, and how Frame Mode looks after an hour on your TV. Email help@charleschuckcharlie.com or open a [GitHub issue](https://github.com/cmgfender/playtracker/issues) with your Apple TV model and a photo of the screen.
+**You are not charged for a plan in the beta.** It stops after about a week; pick one again, still free.
+
+### What helps most
+
+- **On any of them:** anything slow, cut off or confusing, and numbers that don't match your platform or your server.
+- **On iPhone and iPad:** connecting accounts, finding your server, large text, and turning an iPad while a page is open.
+- **On Apple TV:** anything hard to read from the couch, trouble pairing, and how Frame Mode looks after an hour.
+
+Send feedback from TestFlight, email help@charleschuckcharlie.com, or open a [GitHub issue](https://github.com/cmgfender/playtracker/issues). Include your device model and a screenshot, or a photo of the TV.
 
 ## Quick start
 
@@ -473,13 +500,13 @@ These pages read the dates of your old hours, so do [tutorial 3](#3-set-dates-fo
 ### 14. Use it on iPhone, iPad and Apple TV
 
 **iPhone and iPad, with your server (free)**
-1. Install [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo).
+1. Install Vestigo Play Tracker. It is in beta: [how to join](#help-test-ios-and-apple-tv).
 2. Choose **With my Vestigo server** and allow local network access. The app looks for your server. If it doesn't find it, type the address you use in a browser.
 3. Say "Log Hades in Vestigo" to Siri to add play.
 
-**iPhone and iPad, without a server (subscription).** Choose **On this iPhone**. The same engine runs on the phone and checks your accounts while the app is open, and in the background when iOS allows. This library is separate from a server's.
+**iPhone and iPad, without a server (subscription, [free in the beta](#help-test-ios-and-apple-tv)).** Choose **On this iPhone**. The same engine runs on the phone and checks your accounts while the app is open, and in the background when iOS allows. This library is separate from a server's.
 
-**Apple TV (subscription, [free in the beta](#help-test-the-apple-tv-app))**
+**Apple TV (subscription, [free in the beta](#help-test-ios-and-apple-tv))**
 1. Open Vestigo on the TV and choose your server. If your server has a password, the TV shows six letters.
 2. On your computer or phone, go to **Settings › API tokens, TV & calendar › Pair a TV** and type them.
 
@@ -932,7 +959,7 @@ Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importi
 Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. The Apple TV app is in beta and free to try: see [Help test the Apple TV app](#help-test-the-apple-tv-app).
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) connects to your server for free on iPhone and iPad. Apple TV and standalone use on iPhone or iPad require a subscription. Both apps are in beta and free to try: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
 
 **Is it free?**
 Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
