@@ -23,7 +23,7 @@ export function cents(v, what = 'The amount') {
   if (n > PAID_MAX * 100) throw new HttpError(400, `${what} can be ${PAID_MAX.toLocaleString('en-US')} at most.`);
   return n;
 }
-const money = (c) => (c == null ? null : c / 100);
+export const money = (c) => (c == null ? null : c / 100);
 const perHour = (c, minutes) => (c != null && minutes >= 1 ? Math.round(c / (minutes / 60)) / 100 : null);
 /** The key a subscription is found by: its name, whatever the capitals and spaces. */
 export const subKey = (name) => String(name ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -73,8 +73,11 @@ export function costOverview(db, settings) {
     s.games += r.games;
     found.set(key, s);
   }
-  for (const r of db.prepare(`SELECT g.have_via name, substr(d.day, 1, 7) month, SUM(d.minutes) minutes FROM play_days d
-    JOIN games g ON g.id = d.game_id WHERE d.excluded = 0 AND g.have = 'subscription' AND g.have_via IS NOT NULL GROUP BY 1, 2`).all()) {
+  // Start at the games on plans and use play_days_game for just their days.
+  // A library without subscriptions needs no history walk at all.
+  const months = found.size ? db.prepare(`SELECT g.have_via name, substr(d.day, 1, 7) month, SUM(d.minutes) minutes FROM games g
+    CROSS JOIN play_days d ON d.game_id = g.id WHERE d.excluded = 0 AND g.have = 'subscription' AND g.have_via IS NOT NULL GROUP BY 1, 2`).all() : [];
+  for (const r of months) {
     const s = found.get(subKey(r.name));
     s.months.add(r.month);
     s.minutes += r.minutes;
