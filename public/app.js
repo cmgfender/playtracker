@@ -1670,6 +1670,8 @@ export function appCanGoBack() {
   if (window.vestigoApp) $('#app .topbar')?.setAttribute('data-at', `${history.state?.tab || ''} ${history.state?.n || 0}`);
   // A Settings pane pushes a step without rerendering the whole page.
   const back = window.vestigoApp && $('#app .top-back');
+  // (beside the sidebar only this Back shows, and not on a page the sidebar itself opens)
+  back?.closest('.topbar').classList.toggle('stepped', !back.hidden && !document.querySelector(`#app .side a[href="${CSS.escape(location.pathname)}"]`));
   if (back && !back.hidden) {
     const label = backLabel();
     back.querySelector('.bl').textContent = label;
