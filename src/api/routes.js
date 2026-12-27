@@ -17,7 +17,7 @@ import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
-import { GAME_PLAYED } from '../services/stats.js';
+import { GAME_PLAYED, gameMemo } from '../services/stats.js';
 import { signInStore, gameRow, recentFromDay, platformParam, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
@@ -100,7 +100,7 @@ function context(app) {
     const base = db.prepare(`SELECT g.*, ${GAME_PLAYED} AS is_played FROM games g WHERE g.id = ?`).get(id);
     const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, COUNT(*) entry_count,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries WHERE game_id = ?`).get(id);
-    const rec = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE game_id = ? AND excluded = 0 AND day >= ?').get(id, recentFromDay()).m;
+    const rec = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE game_id = ? AND excluded = 0 AND estimated IN (0, 1) AND day >= ?').get(id, recentFromDay()).m;
     const g = base && ea.entry_count ? { ...base, ...ea, recent_minutes: rec } : null;
     if (!g) {
       const bare = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
@@ -141,8 +141,8 @@ function context(app) {
           achievements: ach.get(e.id) ?? null,
         };
       });
-    const agg = db.prepare(`SELECT s.kind, COUNT(*) n, COALESCE(SUM(s.minutes),0) m, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, MAX(s.minutes) longest
-      FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 GROUP BY s.kind`).all(id);
+    const agg = gameMemo(db, `game-kinds:${id}`, () => db.prepare(`SELECT s.kind, COUNT(*) n, COALESCE(SUM(s.minutes),0) m, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) first, MAX(s.minutes) longest
+      FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE e.game_id = ? AND e.excluded = 0 GROUP BY s.kind`).all(id));
     const k = Object.fromEntries(agg.map((x) => [x.kind, x]));
     const gameAch = combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements));
     const firstSeen = Math.min(...entries.map((e) => e.first_seen_at));

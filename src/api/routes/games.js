@@ -19,7 +19,7 @@ import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../serv
 import { gameStory } from '../../services/gamestory.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 // Fetch just the copies in this page and filter. Do not hydrate game detail
@@ -69,7 +69,7 @@ export function register(r, app, ctx) {
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
     const recent = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC, s.id DESC LIMIT 12`).all().map(sessionRow);
     // (the library aggregate behind it is most of this call: kept until the next write)
-    const nowPlaying = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const nowPlaying = playingLately(db);
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => publicAccount(a, sync));
     const pending = db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play' AND sort_time > ? AND created_at > ?").get(Date.now() - 30 * 86_400_000, Date.now() - 86_400_000).n;
     const errors24h = db.prepare("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?").get(Date.now() - 86_400_000).n;
@@ -153,12 +153,14 @@ export function register(r, app, ctx) {
     const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
-    const base = `${source ? gameListSQL(source) : GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+    const conditions = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const cacheKey = JSON.stringify([source, args, where]);
-    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${base})`).get(...args));
+    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${gameOrderSQL(source, conditions)} ${conditions})`).get(...args));
     const identify = q.identify === 'true';
     const items = memo(db, `games:${cacheKey}:${order}:${limit}:${offset}:${identify}`, () => {
-      const page = db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args,...rank,limit,offset).map(gameRow);
+      // which games are on the page, in order, then what each of them shows
+      const ids = db.prepare(`${gameOrderSQL(source, `${conditions} ${order}`)} ${conditions} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, ...rank, limit, offset).map((g) => g.id);
+      const page = gamesOf(db, ids, source, source ? values : []);
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
@@ -324,7 +326,9 @@ export function register(r, app, ctx) {
     const game = getGame(routeId(c.params.id));
     // sessions=n: the newest n only (the TV draws 8); 300 at most, as always
     const sessionLimit = clamp(c.query.sessions, 300, 0, 300);
-    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(game.id, sessionLimit).map(sessionRow);
+    // (which ones, from the index alone; then those and no others are read whole)
+    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.id IN (SELECT n.id FROM sessions n INDEXED BY sessions_entry_kind_time WHERE n.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND n.kind IN ('play', 'baseline')
+      ORDER BY n.sort_time DESC, n.id DESC LIMIT ?) ORDER BY s.sort_time DESC, s.id DESC`).all(game.id, sessionLimit).map(sessionRow);
     const stats = computeStats(db, { range: 'all', gameId: game.id, group: 'month', weekStartsOn: settings.get('week_starts_on'), topLimit: 1 });
     return { ...game, delete_version: deleteVersion(game.id), sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
   }, {

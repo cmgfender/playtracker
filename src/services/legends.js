@@ -228,7 +228,7 @@ export function legend(db, settings, kind, id, { now = Date.now() } = {}) {
       if (!e.to || e.to >= today) {
         const since = dayKey(new Date(`${today}T12:00`).getTime() - 29 * 86_400_000);
         const from30 = since > w.from ? since : w.from;
-        const recent = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ?').get(from30, today).m;
+        const recent = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ? AND day <= ?').get(from30, today).m;
         L.pace = { recent: recent / 60 / weeksOf({ from: from30, to: today }), days: Math.round(weeksOf({ from: from30, to: today }) * 7) + 1 };
       }
       // every era side by side: the same few measures of each, so one can be set against another

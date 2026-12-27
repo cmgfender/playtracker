@@ -71,7 +71,7 @@ export function platformPlays(db, games, platform) {
 export function windowPlays(db, games, fromDay, toDay) {
   const by = new Map();
   for (const r of scanRows(db, `SELECT game_id, substr(day, 1, 7) ym, platform, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l
-      FROM play_days WHERE excluded = 0 AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`, fromDay, toDay)) {
+      FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ? AND day <= ? GROUP BY game_id, ym, platform ORDER BY game_id, ym`, fromDay, toDay)) {
     const g = games.get(r.game_id);
     if (!g) continue;
     if (!by.has(g.id)) by.set(g.id, { game: g, minutes: 0, dated: 0, estimated: 0, months: new Map(), years: new Map(), plat: new Map(), first: r.f, last: r.l, firstEstimated: false });

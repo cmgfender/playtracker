@@ -18,7 +18,7 @@ import { catalogConflicts } from './catalog-conflicts.js';
 import { assumedSql } from './assumed.js';
 import { scanRows, HttpError, fmtMinutes } from '../util.js';
 import { everFinishedIds, EVER_FINISHED_SQL } from './statusdates.js';
-import { memo, unnamedGames, namedKey, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, keptUnmarkedMemo, playedGameIds } from './stats.js';
+import { memo, unnamedGames, namedKey, resolveRange, groupFor, groupKey, emptySeries, filter, dayKey, parseDay, startOfDay, nextDay, dailyTotals, computeStreaks, streakDays, keptMemo, playRows, playRange, playMemo, playParts, libraryMemo, unmarkedMemo, gameMemo, keptUnmarkedMemo, playedGameIds } from './stats.js';
 import { ENTRY_HISTORY } from './played.js';
 
 const DAY = 86_400_000;
@@ -474,13 +474,18 @@ export function segmentEras(months, R = ERA_RULES) {
   // (a month's games are put in order again when they are needed, not kept: a long career has 50,000)
   const ranked = (x) => [...x?.games || []].filter((g) => g.m > 0).sort(byMinutes);
   const cls = months.map((x) => {
-    const games = ranked(x);
-    const total = games.reduce((a, g) => a + g.m, 0);
+    // (the first two and the sum of all are found in one pass: nothing here needs the rest in order)
+    let first = null; let second = null; let total = 0;
+    for (const g of x?.games || []) {
+      if (!(g.m > 0)) continue;
+      total += g.m;
+      if (!first || byMinutes(g, first) < 0) { second = first; first = g; } else if (!second || byMinutes(g, second) < 0) second = g;
+    }
     if (total < 0.5) return { month: x.month, of: null, top: null, total: 0, kind: 'break', key: 'break' };
-    const s1 = games[0].m / total;
-    const s2 = (games[1]?.m || 0) / total;
+    const s1 = first.m / total;
+    const s2 = (second?.m || 0) / total;
     const clear = s1 >= R.lead || (s1 >= R.edge && s1 >= R.ratio * s2);
-    return { month: x.month, of: x, top: games[0], total, kind: clear ? 'game' : 'variety', game_id: clear ? games[0].game_id : null, key: clear ? `g${games[0].game_id}` : 'variety' };
+    return { month: x.month, of: x, top: first, total, kind: clear ? 'game' : 'variety', game_id: clear ? first.game_id : null, key: clear ? `g${first.game_id}` : 'variety' };
   });
   // a narrow lead held two months or more running is a lead too
   for (let i = 0; i < cls.length;) {
@@ -558,7 +563,7 @@ export function segmentEras(months, R = ERA_RULES) {
 // 5. one game: cumulative curve, sessions and unlocks per period
 // =====================================================================================
 export function gameCurve(db, gameId, { group = 'month', estimates = 'include', weekStartsOn = 1, now = Date.now() } = {}) {
-  return memo(db, `game-curve:${gameId}:${group}:${estimates}:${weekStartsOn}`, () => {
+  return gameMemo(db, `game-curve:${gameId}:${group}:${estimates}:${weekStartsOn}`, () => {
     const game = db.prepare('SELECT id, title, cover_url, status FROM games WHERE id = ?').get(gameId);
     if (!game) throw new HttpError(404, 'Game not found');
     const f = filter('p', { gameId, estimates });

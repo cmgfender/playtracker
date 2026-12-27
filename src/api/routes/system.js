@@ -17,7 +17,7 @@ import { hiddenKinds, showsTrophy, trimShowcase } from '../../services/show.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
 import { zoneName, unknownZone } from '../../timezone.js';
-import { publicAccount, estimatesParam, gameRow, recentFromDay, GAME_LIST, SESSION_SELECT } from './common.js';
+import { publicAccount, estimatesParam, playingLately, SESSION_SELECT } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -143,7 +143,7 @@ export function register(r, app, ctx) {
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude', named: true });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates, named: true });
-    const recent = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const recent = playingLately(db);
     const ms = milestones(db, { limit: 60, named: true });
     const notShown = hiddenKinds(settings.get('hide_info'));
     const trophy = showsTrophy(notShown);

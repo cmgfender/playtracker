@@ -193,13 +193,16 @@ function ranking(db, { now, today, weekStartsOn }) {
     const recent = new Map();
     for (const x of week) { const r = recent.get(x.game_id) || { m: 0, first: x.day, last: x.day, days: [] }; r.m += x.m; r.last = x.day; r.days.push(x); recent.set(x.game_id, r); }
     const before = (x) => x.m - (recent.get(x.game_id)?.m || 0);
+    // how many games have come as far as each step (counted once a step, not once a game)
+    const far = new Map();
+    const farAs = (step) => { if (!far.has(step)) far.set(step, totals.filter((y) => y.m >= step * 60).length); return far.get(step); };
     for (const x of totals) {
       const r = recent.get(x.game_id);
       if (!r || r.m < 1) continue;
       const step = passed(x.m, GAME_HOURS);
       if (!step || before(x) >= step * 60) continue;
       // news only while few games have come that far: the forty-first game past ten hours is not
-      const reached = totals.filter((y) => y.m >= step * 60).length;
+      const reached = farAs(step);
       if (reached > RARE_GAMES) continue;
       let sum = before(x); let on = r.last;
       for (const d of r.days) { sum += d.m; if (sum >= step * 60) { on = d.day; break; } }
