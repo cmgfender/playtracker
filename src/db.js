@@ -7,6 +7,7 @@ import { playedOn } from './services/playedon.js';
 import { canonicalPlatform, rememberSeparatePlays, repairPlatforms } from './services/platforms.js';
 import { BRAND } from './brand.js';
 import { FIRST_DATE } from './util.js';
+import { SMALL } from './services/small.js';
 import { env } from './env.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
@@ -627,8 +628,9 @@ export function openDb(file) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
   // an 8 MB page cache (SQLite's default is 2 MB: stats over a large library re-read the same pages
   // from the OS on every query), and a WAL that shrinks back to 32 MB once checkpointed instead of
-  // keeping the size a big import or index rebuild once grew it to
-  db.exec('PRAGMA cache_size = -8192; PRAGMA journal_size_limit = 33554432;');
+  // keeping the size a big import or index rebuild once grew it to (3 MB where memory is short: the
+  // system's own cache still holds the pages, and gives way when something needs the room)
+  db.exec(`PRAGMA cache_size = ${SMALL ? -3072 : -8192}; PRAGMA journal_size_limit = 33554432;`);
   migrate(db);
   rememberSeparatePlays(db);
   titleRules(db);

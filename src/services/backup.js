@@ -17,6 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { env } from '../env.js';
 import { BRAND } from '../brand.js';
 import { nextRun } from './schedule.js';
+import { SMALL, makeRoom } from './small.js';
 
 const HOUR = 3600_000;
 // A small tolerance covers filesystem rounding and network shares. A
@@ -105,7 +106,7 @@ try { db.exec(workerData.sql); } finally { db.close(); }
  * either: every piece waits for its turn, and on a busy server that is what takes the time.
  * `started` is told what stops it.
  */
-const PIECE = 1024 * 1024;
+const PIECE = SMALL ? 128 * 1024 : 1024 * 1024;
 async function packBackup(file, dest, started) {
   const digest = createHash('sha256'); const back = createHash('sha256');
   const seen = (hash) => async function* (chunks) { for await (const chunk of chunks) { hash.update(chunk); yield chunk; } };
@@ -150,7 +151,8 @@ export async function snapshotAsync({ db, dbFile, dest, track }) {
   try {
     await fs.promises.rm(part, { force: true }); // none left over
     await new Promise((resolve, reject) => {
-      const w = new Worker(VACUUM_WORKER, { eval: true, workerData: { file: dbFile, sql: `VACUUM INTO '${part.replace(/'/g, "''")}'` } });
+      makeRoom();
+      const w = new Worker(VACUUM_WORKER, { eval: true, resourceLimits: { maxYoungGenerationSizeMb: 2, maxOldGenerationSizeMb: 32 }, workerData: { file: dbFile, sql: `VACUUM INTO '${part.replace(/'/g, "''")}'` } });
       track?.(w, [part]);
       w.once('error', reject);
       w.once('exit', (code) => (code ? reject(new Error(`The backup was stopped (worker exit ${code})`)) : resolve()));

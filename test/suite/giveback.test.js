@@ -42,7 +42,8 @@ test('without --expose-gc nothing runs', () => {
 
 test('the image and npm start pass --expose-gc', () => {
   const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
-  assert.match(read('Dockerfile'), /CMD \["node", "--expose-gc"/);
+  assert.match(read('Dockerfile'), /CMD \["sh", "start\.sh"\]/);
+  assert.match(read('start.sh'), /exec node "\$@" --expose-gc/);
   assert.match(JSON.parse(read('package.json')).scripts.start, /--expose-gc/);
 });
 

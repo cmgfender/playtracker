@@ -1,5 +1,16 @@
 # Vestigo Play Tracker (formerly PlayTracker) - zero-dependency Node app (built-in SQLite, bundled ICU time zones).
 # No packages are installed: the image builds offline and starts with no configuration.
+
+# The web files compressed and the source made smaller in memory: the same for every processor, so done
+# once, on the builder's own (scripts/prepare-image.js).
+FROM --platform=$BUILDPLATFORM node:26-alpine AS prepared
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+COPY public ./public
+COPY scripts/prepare-image.js ./scripts/
+RUN node --disable-warning=ExperimentalWarning scripts/prepare-image.js files packed
+
 FROM node:26-alpine
 
 # The data folder default keeps its PlayTracker name on purpose: the app reads VESTIGO_DATA first,
@@ -12,9 +23,17 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY package.json ./
-COPY src ./src
+COPY --from=prepared /app/src ./src
+COPY --from=prepared /app/packed ./packed
 COPY public ./public
 COPY unraid/vestigo.xml ./unraid/vestigo.xml
+COPY start.sh ./
+
+# The code compiled ahead, which a slow machine otherwise spends a second or two on at every start. Only
+# a help: a builder that cannot run this processor's Node (or not in time) leaves it out.
+ENV NODE_COMPILE_CACHE=/app/compiled
+COPY scripts/prepare-image.js ./scripts/
+RUN timeout 300 node --expose-gc --disable-warning=ExperimentalWarning scripts/prepare-image.js code || echo "Not compiled ahead"
 
 # Runs as root only long enough to chown /data, then drops to PUID:PGID (Unraid: 99:100).
 RUN mkdir -p /data
@@ -38,5 +57,5 @@ ARG REVISION=
 ENV VESTIGO_REVISION=$REVISION
 
 STOPSIGNAL SIGTERM
-# (--expose-gc: a quiet server gives back the memory a busy moment took, src/services/giveback.js)
-CMD ["node", "--expose-gc", "--disable-warning=ExperimentalWarning", "src/server.js"]
+# (start.sh tells Node how much memory there is, and becomes it)
+CMD ["sh", "start.sh"]
