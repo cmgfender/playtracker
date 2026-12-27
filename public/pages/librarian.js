@@ -388,7 +388,9 @@ async function restorePoints(notice = '') {
   if (!list.can_download) return toast(`Sign in or open ${BRAND.name} on the server to restore a library.`);
   const files = list.files;
   const labels = backupLabels(files);
-  modal({ title:'Restore points', body:`<div class="bk-intro">
+  // A dismissed sheet can stay connected until its exit animation finishes.
+  let dismissed = false;
+  modal({ title:'Restore points', onClose() { dismissed = true; }, body:`<div class="bk-intro">
     ${notice ? `<p class="bk-notice" role="alert">${esc(notice)}</p>` : ''}
     <p>${files.length ? 'Compare a saved copy with your library. Previewing won’t change anything.' : 'No saved copies yet. Save your library now so you can return to it later.'}</p>
     <button class="btn sm" id="lr-save-copy">${icon('plus')}Save a copy now</button></div>
@@ -396,22 +398,28 @@ async function restorePoints(notice = '') {
       ${labels[i].html}
       <button class="btn sm" data-preview="${i}" aria-label="Preview ${esc(labels[i].text)}">Preview${icon('chevR','ic-16')}</button></div>`).join('')}`,
     onMount(el,close) {
+      const active = () => !dismissed && el.isConnected;
+      const actions = '#lr-save-copy,[data-preview]';
+      const busy = waiting => {
+        if (waiting) el.setAttribute('aria-busy','true');
+        else el.removeAttribute('aria-busy');
+        for (const button of el.querySelectorAll(actions)) button.disabled = waiting;
+      };
       el.addEventListener('click', async ev => {
-        const b = ev.target.closest('#lr-save-copy,[data-preview]');
-        if (!b || el.getAttribute('aria-busy')) return;
-        el.setAttribute('aria-busy','true');
-        b.disabled = true;
+        const b = ev.target.closest(actions);
+        if (!b || !active() || el.getAttribute('aria-busy')) return;
+        busy(true);
         try {
           if (b.id === 'lr-save-copy') {
             await api('/backups',{method:'POST'});
-            if (el.isConnected) { close(); await restorePoints(); }
+            if (active()) { close(); await restorePoints(); }
             return;
           }
           const file = files[Number(b.dataset.preview)];
           const path = '/backups/' + encodeURIComponent(file.name) + '/restore';
           const guard = file.read_version ? 'if_version=' + encodeURIComponent(file.read_version) : '';
           const p = await api(path + '?dry_run=true' + (guard ? '&' + guard : ''),{method:'POST',body:{}});
-          if (!el.isConnected) return;
+          if (!active()) return;
           close();
           modal({title:'Restore this library?', body:restoreComparison(file,p,labels[Number(b.dataset.preview)]),
             foot:'<button class="btn" data-close>Cancel</button><button class="btn danger solid" id="lr-restore" disabled>Restore library</button>',
@@ -432,13 +440,14 @@ async function restorePoints(notice = '') {
               };
             } });
         } catch (err) {
-          if (b.hasAttribute('data-preview') && el.isConnected && [404,409].includes(err.status)) {
+          if (b.hasAttribute('data-preview') && !active()) return;
+          if (b.hasAttribute('data-preview') && [404,409].includes(err.status)) {
             close();
             const message = err.status===404 ? 'This copy is no longer available. Choose a different backup.' : err.message;
             try { return await restorePoints(message); } catch (reload) { return fail(reload); }
           }
           fail(err);
-        } finally { el.removeAttribute('aria-busy'); b.disabled = false; }
+        } finally { if (active()) busy(false); }
       });
     } });
 }
