@@ -25,6 +25,12 @@ export const parentalFields = [
       'Open this second Nintendo sign-in with the Nintendo Account the app uses.',
       'Copy the link of "Select this account" the same way as above, and paste it here.',
     ],
+    // (the app fills in the first sign-in's link by itself, not this one's: "as above" would mislead)
+    app_steps: [
+      'For this your console has to be linked to Nintendo\'s free Parental Controls app. No play limit is needed.',
+      'Open this second Nintendo sign-in with the Nintendo Account the app uses.',
+      'On the page that follows, press and hold "Select this account", copy its link and paste it here.',
+    ],
     help: `Gives the days each game was played on from before ${BRAND.name}, as far back as the app has them. They replace estimated dates; your hours stay the same.` },
   { key: 'parental_player', label: 'Your name on the console', type: 'text', required: false, server_only: true, more,
     help: 'Only needed for older days, when several people play on the console: the user name shown there.' },
