@@ -2,29 +2,8 @@
 // two clues. Its name and the games behind it only leave here once earned.
 import { statementRows } from '../util.js';
 import { addDays, dayKey, memo, parseDay } from './stats.js';
-
-const deck = [
-  ['leap', 'Bonus level', 'An extra square on the calendar.', 'Play on February 29.', d => d.endsWith('-02-29')],
-  ['lucky', 'Lucky thirteen', 'Some people would stay home today.', 'Play on a Friday the 13th.', d => d.endsWith('-13') && new Date(parseDay(d)).getDay() === 5],
-  ['halloween', 'Trick or cheat', 'A night for masks and extra lives.', 'Play on October 31.', d => d.endsWith('-10-31')],
-  ['year', 'Save across years', 'One session. Two calendars.', 'Keep a timed session going across midnight on New Year’s Eve.', d => d.endsWith('-12-31')],
-  ['midnight', 'One more turn', 'Tomorrow arrived before you put it down.', 'Play through midnight in one timed session.'],
-  ['breakfast', 'Before breakfast', 'The early bird gets the controller.', 'Start a timed session at or after 5 am and before 7 am.'],
-  ['split', 'Double shift', 'The same world before breakfast and after dinner.', 'Start the same game before 9 am and again at or after 8 pm on one day.'],
-  ['mirror', 'Twice upon a time', 'Your clock has a favourite minute.', 'Start the same game at the same hour and minute on two different days.'],
-  ['sampler', 'Arcade hopper', 'Five worlds, one ticket.', 'Start sessions in five different games on the same day.'],
-  ['alphabet', 'From A to Z', 'At opposite ends of the shelf.', 'Play a game starting with A and one starting with Z on the same day.'],
-  ['echo', 'Triple letter score', 'The same letter opens three doors.', 'Play three different games whose titles start with the same letter on one day.'],
-  ['return', 'Back to the save', 'An old save survived a trip around the sun.', 'Play the same game on the same date in two different years.'],
-  ['tradition', 'A tradition', 'Your calendar knows when you’ll be back.', 'Play the same game in the same month three years in a row.'],
-  ['weekdays', 'Seven save slots', 'A slot for every day of the week.', 'Play one game on all seven days of the week. Any weeks count.'],
-  ['weekend', 'Saturday regular', 'The weekend has a standing appointment.', 'Play the same game on three consecutive Saturdays.'],
-  ['bookends', 'Start to finish', 'The opening scene and the credits share a page.', 'Have the same exact date for starting and beating a game.'],
-  ['journey', 'The long way home', 'Some endings wait years for you.', 'Beat a game at least five years after its recorded start date.'],
-  ['encore', 'The last one percent', 'You saw the ending. There was still more to do.', 'Reach 100% at least a year after beating the game.'],
-  ['double', 'Double feature', 'Two sets of credits before the day is out.', 'Beat two different games on the same date.'],
-  ['goodbyes', 'Three goodbyes', 'A busy week for endings.', 'Beat three different games within seven calendar days.'],
-];
+import { calendar, collections } from './secret-cards.js';
+import { titlePatterns } from './secret-titles.js';
 
 const fullDay = d => /^\d{4}-\d\d-\d\d$/.test(d) && dayKey(parseDay(d)) === d;
 const anniversary = (day, years) => String(Number(day.slice(0, 4)) + years) + day.slice(4);
@@ -43,6 +22,14 @@ export function secretTrophies(db, now = Date.now()) {
     { valid: result => now >= result.at && (result.next == null || now < result.next) }).deck;
 }
 
+const monthNumber = day => Number(day.slice(0,4)) * 12 + Number(day.slice(5,7)) - 1;
+const lastOfMonth = day => ago(day, -1).endsWith('-01');
+// Interleave themes in the first hand while still giving seasonal clues
+// and near misses priority when we sort the remaining cards.
+const deck = Object.entries(collections).flatMap(([theme, cards]) =>
+  cards.map(([id,name,hint,clue,occasion], index) => ({id,name,hint,clue,occasion,theme,index})))
+  .sort((a,b) => a.index-b.index);
+
 function collect(db, now, today) {
   const won = new Map(), near = new Map();
   const earn = (key, day, ids, note, since) => {
@@ -51,14 +38,55 @@ function collect(db, now, today) {
   const close = (key, day) => {
     if (!near.has(key) || near.get(key) < day) near.set(key, day);
   };
+  const next = playStories(db, now, earn, close);
+  finishStories(db, today, earn, close);
+  const found = [], hints = [];
+  const details = db.prepare('SELECT id, title, cover_url FROM games WHERE id=? AND hidden=0');
+  const games = new Map();
+  function game(id) {
+    if (!games.has(id)) games.set(id, details.get(id));
+    return games.get(id);
+  }
+  for (const {id, name, hint, clue, occasion, theme} of deck) {
+    const award = won.get(id);
+    if (!award) {
+      hints.push({ theme, hint, clue, today: !!occasion?.(today), close: near.get(id) || null });
+      continue;
+    }
+    const { day, ids, since, note } = award;
+    found.push({ id, theme, name, day, since: since || null, note, games: ids.map(game) });
+  }
+  found.sort((a, b) => b.day.localeCompare(a.day));
+  hints.sort((a, b) => Number(b.today) - Number(a.today) || (b.close || '').localeCompare(a.close || ''));
+  return { at: now, next, deck: { found, hints } };
+}
+
+function playStories(db, now, earn, close) {
   let next = null;
   const perGame = new Map();
-  let group;
+  let group, yesterday;
+  // Wait until every session on a day has been read before calling it a
+  // solo day. Keep just the previous two solo days for the weekend story.
+  const solos = [];
+  function finishDay() {
+    if (!group) return;
+    const { day, games, weekday } = group;
+    if (games.size !== 1 || !yesterday) solos.length = 0;
+    if (games.size !== 1) return;
+    solos.push({day, id:games.values().next().value});
+    if (solos.length < 3) return;
+    const ids = solos.map(x => x.id);
+    if (new Set(ids).size === 3) {
+      earn('solo', day, ids, 'A different game had each of three days to itself.', solos[0].day);
+      if (weekday === 0) earn('tour', day, ids, 'One game on Friday, a second on Saturday and a third on Sunday.', solos[0].day);
+    }
+    solos.shift();
+  }
   // Sort by the start of the evidence, never by sync, insert or edit order.
-  const sessions = db.prepare(`SELECT e.game_id id, g.title,
+  const sessions = db.prepare(`SELECT e.game_id id, g.title, g.completed_on done,
     CASE WHEN s.confidence = 'exact' AND s.ended_at > s.started_at
       AND abs(s.ended_at - s.started_at - s.minutes * 60000) < 60000 THEN s.started_at END precise,
-    s.window_start, s.window_end, s.ended_at
+    s.window_start, s.window_end, s.ended_at, s.minutes
     FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id
     WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') != 'gap'
       AND e.excluded=0 AND g.hidden=0
@@ -74,79 +102,191 @@ function collect(db, now, today) {
     // A sync window proves a play day only if all its minutes fit on it.
     if (precise == null && day !== last) continue;
     if (group?.day !== day) {
-      group = { day, games: new Set(), initials: new Map(), weekday: new Date(a).getDay() };
+      finishDay();
+      yesterday = group?.day === ago(day, 1) ? group.games : null;
+      group = { day, weekday: new Date(a).getDay(), games: new Set(), rematch: [], reunions: new Map(),
+        initials: new Map(), vowels: [], tokens: new Map(), titles: new Map(), subtitles: new Map(),
+        sequels: new Map(), numbers: new Map(), lengths: new Map(), morning: new Set() };
+      for (const [key,,,, matches] of calendar) {
+        if (matches(day)) earn(key, day, [id], key === 'lucky' ? 'You played on Friday the 13th.' :
+          key === 'byte' ? 'You played on the 256th day of the year.' :
+          'You played on ' + new Date(a).toLocaleDateString('en-US', { month:'long', day:'numeric' }) + '.');
+      }
     }
-    const { games, initials, weekday } = group;
-    if (!games.has(id)) {
+    if (!perGame.has(id)) perGame.set(id, {
+      dates: new Map(), months: new Set(), week: new Set(), times: new Map(),
+      monthDays: new Map(), recent: [], quarters: new Set(), blocks: new Set(),
+    });
+    const history = perGame.get(id);
+    if (row.done && row.done < day && fullDay(row.done)) earn('victory', day, [id], 'You returned to play after reaching 100%.', row.done);
+    if (!group.games.has(id)) {
+      const { games, rematch } = group;
       games.add(id);
       if (games.size === 4) close('sampler', day);
       if (games.size === 5) earn('sampler', day, [...games], 'You visited five games in a single day.');
-      const initial = title.trim().match(/^\p{L}/u)?.[0].toUpperCase();
-      if (initial) {
-        if (!initials.has(initial)) initials.set(initial, []);
-        const same = initials.get(initial);
-        same.push(id);
-        if (same.length === 2) close('echo', day);
-        if (same.length === 3) earn('echo', day, same.slice(), `Three games starting with ${initial} in a single day.`);
-        if (initials.has('A') && initials.has('Z')) earn('alphabet', day, [initials.get('A')[0], initials.get('Z')[0]], 'You played both ends of the alphabet on one day.');
+      if (yesterday?.has(id)) {
+        rematch.push(id);
+        if (rematch.length === 2) earn('rematch', day, rematch.slice(), 'Both games came back for a second day together.', ago(day,1));
       }
-      const date = day.slice(5);
-      if (date === '02-29') earn('leap', day, [id], 'You played on the extra day of a leap year.');
-      if (date === '10-31') earn('halloween', day, [id], 'You played on Halloween.');
-      if (weekday === 5 && date.endsWith('-13')) earn('lucky', day, [id], 'You played on Friday the 13th.');
+      titlePatterns(group, title, id, earn, close);
+      rituals(group, history, id, earn, close);
     }
-    if (!perGame.has(id)) perGame.set(id, { dates: new Map(), months: new Set(), week: new Set(), times: new Map() });
-    const history = perGame.get(id);
-    if (history.day !== day) {
-      history.day = day;
-      const date = day.slice(5);
-      if (history.dates.has(date)) earn('return', day, [id], 'You played on the same calendar date in different years.', history.dates.get(date));
-      else history.dates.set(date, day);
-      const lastYear = anniversary(day, -1).slice(0, 7);
-      const twoYearsAgo = anniversary(day, -2).slice(0, 7);
-      if (history.months.has(lastYear)) {
-        if (history.months.has(twoYearsAgo)) earn('tradition', day, [id], 'You came back in the same month three years running.');
-        else close('tradition', day);
-      }
-      history.months.add(day.slice(0, 7));
-      if (!history.week.has(weekday)) {
-        history.week.add(weekday);
-        if (history.week.size === 6) close('weekdays', day);
-        if (history.week.size === 7) earn('weekdays', day, [id], 'You’ve played this game on every day of the week.');
-      }
-      if (weekday === 6) {
-        history.run = history.saturday === ago(day, 7) ? history.run + 1 : 1;
-        history.saturday = day;
-        if (history.run === 2) close('weekend', day);
-        if (history.run === 3) earn('weekend', day, [id], 'Three Saturdays in a row, the same game.', ago(day, 14));
-      }
-    }
-    if (precise == null) continue;
-    const minute = clock(a);
-    if (day !== last) {
-      if (day.slice(0, 4) !== last.slice(0, 4)) earn('year', `${Number(day.slice(0, 4)) + 1}-01-01`, [id], 'The year changed while you were playing.', day);
-      earn('midnight', dayKey(addDays(a, 1)), [id], 'You kept playing past midnight.', day);
-    }
-    if (minute >= 300 && minute < 420) earn('breakfast', day, [id], `Your session began at ${clockText(minute)}.`);
-    if (minute < 540) history.morning = day;
-    if (minute >= 1200 && history.morning === day) earn('split', day, [id], 'You started before 9 am and came back at or after 8 pm.');
-    const first = history.times.get(minute);
-    if (!first) history.times.set(minute, day);
-    else if (first !== day) earn('mirror', day, [id], `Both sessions began at ${clockText(minute)}.`, first);
+    if (precise != null) timed(group, history, row, last, earn);
   }
+  finishDay();
+  return next;
+}
 
-  const finishes = db.prepare(`SELECT id,started_on,beaten_on,completed_on FROM games g
-    WHERE hidden=0 AND length(beaten_on)=10 AND beaten_on<=?
+function rituals(group, history, id, earn, close) {
+  const { day, weekday, reunions } = group;
+  const date = day.slice(5);
+  if (!history.dates.has(date)) history.dates.set(date, []);
+  const years = history.dates.get(date);
+  if (years.length) earn('return', day, [id], 'You played on the same calendar date in different years.', years[0]);
+  for (const previous of years) {
+    if (reunions.has(previous)) earn('reunion', day, [reunions.get(previous), id], 'These games shared a date in two different years.', previous);
+    else reunions.set(previous, id);
+  }
+  years.push(day);
+  const month = monthNumber(day);
+  if (history.months.has(month - 12)) {
+    if (history.months.has(month - 24)) earn('tradition', day, [id], 'You came back in the same month three years running.');
+    else close('tradition', day);
+  }
+  history.months.add(month);
+  if (!history.week.has(weekday)) {
+    history.week.add(weekday);
+    if (history.week.size === 6) close('weekdays', day);
+    if (history.week.size === 7) earn('weekdays', day, [id], 'You’ve played this game on every day of the week.');
+  }
+  if (weekday === 6) {
+    history.run = history.saturday === ago(day, 7) ? history.run + 1 : 1;
+    history.saturday = day;
+    if (history.run === 2) close('weekend', day);
+    if (history.run === 3) earn('weekend', day, [id], 'Three Saturdays in a row, the same game.', ago(day, 14));
+  }
+  const previous = history.day;
+  const consecutive = previous && previous === ago(day,1);
+  history.streak = consecutive ? history.streak + 1 : 1;
+  if (consecutive && weekday === 0) earn('both', day, [id], 'You played both days of the weekend.', previous);
+  if (consecutive && date === '01-01') earn('turn', day, [id], 'You closed one year and opened the next with this game.', previous);
+  if (previous && anniversary(previous,1) <= day) earn('rescue', day, [id], 'A year or more passed between recorded play days.', previous);
+  if (weekday === 1 && history.recent.includes(ago(day,3))) earn('bridge', day, [id], 'You played on Friday and came back on Monday.', ago(day,3));
+  if (weekday === 5 && history.streak >= 5) earn('workweek', day, [id], 'You played every day from Monday through Friday.', ago(day,4));
+  if (history.recent.at(-2) === ago(day,4) && previous === ago(day,2)) earn('alternate', day, [id], 'You played every other day for five days.', ago(day,4));
+  history.recent.push(day);
+  if (history.recent.length > 3) history.recent.shift();
+  const number = day.slice(8);
+  const monthly = history.monthDays.get(number);
+  const count = monthly?.month === month - 1 ? monthly.count + 1 : 1;
+  if (count === 3) earn('standing', day, [id], 'You played on this day of the month three months running.');
+  history.monthDays.set(number, {month, count});
+  if (number === '01') history.opening = day;
+  if (history.opening?.slice(0,7) === day.slice(0,7) && lastOfMonth(day)) {
+    earn('month', day, [id], 'You played on the first and last day of the same month.', history.opening);
+  }
+  if (previous?.slice(0,4) !== day.slice(0,4)) history.quarters.clear();
+  history.quarters.add(Math.floor(month / 3));
+  if (history.quarters.size === 4) earn('quarters', day, [id], 'You played in every quarter of this year.');
+  history.day = day;
+  history.blocks.clear();
+}
+
+function timed(group, history, row, last, earn) {
+  const { day } = group;
+  const { precise:a, ended_at:b, id, minutes } = row;
+  const minute = clock(a);
+  if (day !== last) {
+    if (day.slice(0,4) !== last.slice(0,4)) earn('year', `${Number(day.slice(0,4)) + 1}-01-01`, [id], 'The year changed while you were playing.', day);
+    earn('midnight', dayKey(addDays(a, 1)), [id], 'You kept playing past midnight.', day);
+  }
+  if (minute >= 300 && minute < 420) earn('breakfast', day, [id], `Your session began at ${clockText(minute)}.`);
+  if (minute < 540) group.morning.add(id);
+  if (minute >= 1200) {
+    if (group.morning.has(id)) earn('split', day, [id], 'You started before 9 am and came back at or after 8 pm.');
+    for (const other of group.morning) {
+      if (other !== id) { earn('dawn', day, [other,id], 'One game before 9 am and another at or after 8 pm.'); break; }
+    }
+  }
+  const first = history.times.get(minute);
+  if (!first) history.times.set(minute, day);
+  else if (first !== day) earn('mirror', day, [id], `Both sessions began at ${clockText(minute)}.`, first);
+  if (minute < 720 && b > parseDay(day)) earn('lunch', day, [id], 'You were already playing at noon and carried on past it.');
+  if (minute === 754) earn('staircase', day, [id], 'Your session began at 12:34 pm.');
+  if (minute === 964) earn('lost', day, [id], 'You started at 4:04 pm.');
+  if (minute === 671) earn('wish', day, [id], 'You started at 11:11 am.');
+  if (minutes === 60) earn('hour', day, [id], 'This session lasted one whole hour.');
+  if (minutes === 42) earn('answer', day, [id], 'Your session lasted 42 minutes.');
+  if (clock(b) === 1439) earn('curfew', dayKey(b), [id], 'Your session ended at 11:59 pm.');
+  const weekAgo = ago(day,7);
+  const appointments = history.appointments ??= new Map();
+  for (const d of appointments.keys()) {
+    if (d >= weekAgo) break;
+    appointments.delete(d);
+  }
+  if (appointments.get(weekAgo)?.has(minute)) earn('appointment', day, [id], `Both sessions started at ${clockText(minute)}, a week apart.`, weekAgo);
+  if (!appointments.has(day)) appointments.set(day, new Set());
+  appointments.get(day).add(minute);
+  history.blocks.add(Math.floor(minute / 360));
+  if (history.blocks.size === 4) earn('round', day, [id], 'You started in every six-hour block of the day.');
+  if (minutes >= 15) {
+    const other = group.lengths.get(minutes);
+    if (other == null) group.lengths.set(minutes, id);
+    else if (other !== id) earn('equal', day, [other,id], `Both sessions lasted ${minutes} minutes.`);
+  }
+  const { prior, previous } = group;
+  if (previous && previous.end <= a) {
+    if (previous.id !== id && a - previous.end <= 300000) {
+      earn('relay', day, [previous.id,id], 'You switched games within five minutes.');
+    }
+    if (prior && prior.end <= previous.start) {
+      if (id === prior.id && id !== previous.id) earn('sandwich', day, [id,previous.id], 'You left for another game and came right back.');
+      if (id !== prior.id && id !== previous.id && previous.id !== prior.id) earn('rotation', day, [prior.id,previous.id,id], 'You switched games twice in three sessions.');
+      if (id === prior.id && id === previous.id && prior.minutes < previous.minutes && previous.minutes < minutes) {
+        earn('crescendo', day, [id], `Three sessions lasted ${prior.minutes}, ${previous.minutes} and ${minutes} minutes.`);
+      }
+    }
+  }
+  group.prior = previous;
+  group.previous = {id, start:a, end:b, minutes};
+}
+
+// Completion dates can stand on their own. Never fill a missing start or
+// credits date from an import timestamp, a partial date or an achievement.
+function finishStories(db, today, earn, close) {
+  const rows = db.prepare(`SELECT id,started_on,beaten_on,completed_on FROM games g
+    WHERE hidden=0 AND (started_on IS NOT NULL OR beaten_on IS NOT NULL OR completed_on IS NOT NULL)
       AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id=g.id AND e.excluded=0)
     ORDER BY beaten_on, id`);
-  const recent = [];
-  for (const { id, started_on: start, beaten_on: day, completed_on: done } of statementRows(finishes, today)) {
-    if (!fullDay(day)) continue;
-    if (start === day) earn('bookends', day, [id], 'You started and beat this game on the same day.');
-    if (fullDay(start) && anniversary(start, 5) <= day) earn('journey', day, [id], 'At least five years passed between starting and beating this game.', start);
-    if (fullDay(done) && done <= today && anniversary(day, 1) <= done) earn('encore', done, [id], 'You reached 100% at least a year after beating this game.', day);
-    if (recent.at(-1)?.day === day) earn('double', day, [recent.at(-1).id, id], 'You beat both games on the same day.');
-    while (recent.length && recent[0].day < ago(day, 6)) recent.shift();
+  const beats = new Map(), starts = new Map(), endings = new Map(), recent = [], completions = [];
+  const valid = d => fullDay(d) && d <= today;
+  for (const { id, started_on:start, beaten_on:day, completed_on:done } of statementRows(rows)) {
+    if (valid(start)) {
+      if (!starts.has(start)) starts.set(start, []);
+      starts.get(start).push(id);
+    }
+    if (valid(done)) completions.push({ id, done, day, start });
+    if (!valid(day)) continue;
+    if (!beats.has(day)) beats.set(day, []);
+    beats.get(day).push(id);
+    if (lastOfMonth(day)) earn('finale', day, [id], 'You beat the game on the last day of the month.');
+    if (valid(start) && start <= day) {
+      if (start === day) earn('bookends', day, [id], 'You started and beat this game on the same day.');
+      if (anniversary(start,5) <= day) earn('journey', day, [id], 'At least five years passed between starting and beating this game.', start);
+      if (ago(day,7) === start) earn('seven', day, [id], 'You beat the game exactly a week after starting.', start);
+      if (anniversary(start,1) === day) earn('birthday', day, [id], 'You beat the game on the anniversary of your first day.', start);
+      if (start.slice(5,7) === '01' && day.slice(5,7) === '12' && start.slice(0,4) === day.slice(0,4)) earn('yearbook', day, [id], 'A January start and a December ending in one year.', start);
+      if (new Date(parseDay(day)).getDay() === 0 && ago(day,2) === start) earn('longWeekend', day, [id], 'You started on Friday and beat it on Sunday.', start);
+      if (day.slice(5,7) === '01' && monthNumber(start) === monthNumber(day)-1) earn('newChapter', day, [id], 'You started in December and beat it in January.', start);
+      const sameStart = endings.get(start);
+      if (sameStart?.day === day && day !== start) earn('photo', day, [sameStart.id,id], 'You started and beat both games together.', start);
+      if (sameStart && sameStart.day !== day) earn('parallel', day, [sameStart.id,id], 'Both games started together and ended on different days.', start);
+      endings.set(start, { id, day });
+    }
+    const previous = recent.at(-1);
+    if (previous?.day === day) earn('double', day, [previous.id,id], 'You beat both games on the same day.');
+    if (previous?.day === ago(day,1)) earn('cliff', day, [previous.id,id], 'Two endings on consecutive days.', previous.day);
+    while (recent.length && recent[0].day < ago(day,6)) recent.shift();
     recent.push({ day, id });
     if (recent.length === 2) close('goodbyes', day);
     if (recent.length === 3) {
@@ -154,18 +294,41 @@ function collect(db, now, today) {
       recent.shift();
     }
   }
-  const found = [], hints = [];
-  const details = db.prepare('SELECT id, title, cover_url FROM games WHERE id=? AND hidden=0');
-  for (const [id, name, hint, clue, occasion] of deck) {
-    const award = won.get(id);
-    if (!award) {
-      hints.push({ hint, clue, today: !!occasion?.(today), close: near.get(id) || null });
-      continue;
+  // A start or 100% may belong to a game that never had a beaten date.
+  for (const [day,ids] of beats) {
+    if (!starts.has(day)) continue;
+    for (const id of ids) {
+      const other = starts.get(day).find(i => i !== id);
+      if (other != null) { earn('curtain', day, [id,other], 'You beat one game and started the next on the same day.'); break; }
     }
-    const { day, ids, since, note } = award;
-    found.push({ id, name, day, since: since || null, note, games: ids.map(i => details.get(i)) });
   }
-  found.sort((a, b) => b.day.localeCompare(a.day));
-  hints.sort((a, b) => Number(b.today) - Number(a.today) || (b.close || '').localeCompare(a.close || ''));
-  return { at: now, next, deck: { found, hints } };
+  completions.sort((a,b) => a.done.localeCompare(b.done) || a.id-b.id);
+  const months = new Map();
+  let previous;
+  for (const {id, done, day, start} of completions) {
+    if (valid(day)) {
+      if (anniversary(day,1) <= done) earn('encore', done, [id], 'You reached 100% at least a year after beating this game.', day);
+      if (day === done) earn('clean', done, [id], 'You reached 100% the day you beat this game.');
+      if (ago(done,1) === day) {
+        earn('nextDay', done, [id], 'You reached 100% the day after beating this game.', day);
+        if (ago(day,1) === start) earn('hat', done, [id], 'Start, credits and 100% on three consecutive days.', start);
+      }
+    }
+    if (valid(start)) {
+      if (ago(done,100) === start) earn('hundred', done, [id], 'You reached 100% exactly 100 days after starting.', start);
+      if (start.slice(0,3) < done.slice(0,3)) earn('decade', done, [id], 'You reached 100% in a different decade.', start);
+      if (start.endsWith('-01') && start.slice(0,7) === done.slice(0,7) && lastOfMonth(done)) earn('book', done, [id], 'You started on the first and reached 100% on the last day of the month.', start);
+    }
+    if (previous?.done === done) earn('twoPerfect', done, [previous.id,id], 'You reached 100% in both games on this date.');
+    if (done.endsWith('-01')) earn('opening', done, [id], 'You began the month with a perfect score.');
+    const other = beats.get(done)?.find(i => i !== id);
+    if (other != null) earn('catch', done, [id,other], 'You reached 100% in one game and beat another.');
+    const month = monthNumber(done);
+    if (months.has(month-1) && months.has(month-2)) {
+      const first = months.get(month-2);
+      earn('collector', done, [first.id, months.get(month-1).id,id], 'You reached 100% in three consecutive months.', first.done);
+    }
+    if (!months.has(month)) months.set(month, {id, done});
+    previous = {id, done};
+  }
 }

@@ -24,15 +24,19 @@ export function secretDoor(query) {
 }
 
 // Earned cards show a different emblem from the face-down deck.
-const emblems = [
-  ['leap lucky halloween year return tradition weekdays weekend', '<rect x="35" y="37" width="30" height="27" rx="4"/><path d="M35 45H65M43 34V40M57 34V40M42 52H47M53 52H58M42 58H47"/>'],
-  ['midnight breakfast split mirror', '<circle cx="50" cy="50" r="15"/><path d="M50 40V50L58 55"/>'],
-  ['sampler alphabet echo', '<path d="m32 43 18-9 18 9-18 9ZM33 51l17 9 17-9M33 59l17 9 17-9"/>'],
-  ['bookends journey encore double goodbyes', '<path d="M37 66V34M38 36H63L57 45 63 54H38"/>'],
-];
+const emblems = new Map([
+  ['Calendar', '<rect x="35" y="37" width="30" height="27" rx="4"/><path d="M35 45H65M43 34V40M57 34V40M42 52H47M53 52H58M42 58H47"/>'],
+  ['Clock', '<circle cx="50" cy="50" r="15"/><path d="M50 40V50L58 55"/>'],
+  ['Variety', '<path d="m32 43 18-9 18 9-18 9ZM33 51l17 9 17-9M33 59l17 9 17-9"/>'],
+  ['Credits', '<path d="M37 66V34M38 36H63L57 45 63 54H38"/>'],
+  ['Rituals', '<path d="M64 45a15 15 0 1 0 0 11M64 36v10H54M43 50l5 5 9-10"/>'],
+  ['Wordplay', '<path d="M32 62l10-25 10 25M36 54h12M54 38h13L54 62h13"/>'],
+  ['Title pairs', '<rect x="32" y="39" width="22" height="25" rx="5"/><rect x="46" y="35" width="22" height="25" rx="5"/>'],
+  ['100%', '<path d="M50 32l6 12 13 1-10 10 3 13-12-7-12 7 3-13-10-10 13-1Z"/>'],
+]);
 
-function medal(id) {
-  const mark = emblems.find(([ids]) => ids.split(' ').includes(id))?.[1];
+function medal(theme) {
+  const mark = emblems.get(theme);
   return mark ? emblem(`<g stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${mark}</g>`) : seal;
 }
 
@@ -40,7 +44,7 @@ function earned(x) {
   const when = x.since && x.since !== x.day
     ? `${dateText(x.since)} · ${dateText(x.day)}` : dateText(x.day);
   return `<li class="sc-award">
-    <div class="sc-award-h">${medal(x.id)}<div><h3>${esc(x.name)}</h3><span>${esc(when)}</span></div></div>
+    <div class="sc-award-h">${medal(x.theme)}<div><h3>${esc(x.name)}</h3><span>${esc(when)}</span></div></div>
     <p>${esc(x.note)}</p>
     <div class="sc-links">${x.games.map(g => `<a data-link aria-label="${esc(g.title)}" href="/game/${g.id}">${cover(g,'sc-cover')}<span>${esc(g.title)}</span>${icon('chevR','ic-inline')}</a>`).join('')}</div>
   </li>`;
@@ -53,8 +57,8 @@ function card(b, data, step) {
   const action = ['Turn over','Another clue','Hide clue'][step];
   const text = step === 1 ? data.hint : step === 2 ? data.clue : '';
   b.dataset.step = step;
-  b.setAttribute('aria-label', [`Secret card ${n}`,when,text,action].filter(Boolean).join('. '));
-  b.innerHTML = `<span class="sc-number">№ ${String(n).padStart(2,'0')}</span>
+  b.setAttribute('aria-label', [`Secret card ${n}`,data.theme,when,text,action].filter(Boolean).join('. '));
+  b.innerHTML = `<span class="sc-number">№ ${String(n).padStart(2,'0')}${data.theme ? ' · ' + esc(data.theme) : ''}</span>
     ${text ? `<span class="sc-clue">${esc(text)}</span>` : seal}
     ${when ? `<span class="sc-near">${esc(when)}</span>` : ''}
     <span class="sc-action">${action}</span>`;
@@ -79,26 +83,62 @@ export async function secretsPage(view, stale, query) {
     return;
   }
   if (stale()) return;
-  const { found, hints } = data;
-  const total = found.length + hints.length;
-  const groups = found.length && hints.length;
+  const themes = [...new Set([...data.found,...data.hints].map(x => x.theme).filter(Boolean))].sort();
+  const themeMenu = themes.length ? `<label class="sc-theme">Theme
+    <select class="input" data-sc-theme><option value="">All themes</option>
+    ${themes.map(theme => `<option value="${esc(theme)}">${esc(theme)}</option>`).join('')}</select></label>` : '';
   view.innerHTML = `<div class="sc-page">${back}
     <header class="sc-head"><div><h1>Secret trophies</h1>
-      <p>${hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
-      </header><div class="sc-overview"><div class="sc-score"><b>${found.length}</b> of ${total} found<progress max="${total}" value="${found.length}" aria-label="Secret trophies found"></progress></div>
-    ${groups ? '<button class="btn sm" data-sc-jump>Jump to clues ↓</button>' : ''}</div>
-    ${found.length ? `<section class="sc-section"><h2>Discovered</h2><ul class="sc-grid">${found.map(earned).join('')}</ul></section>` : ''}
+      <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
+      ${themeMenu}</header><div data-sc-results></div>
+    <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
+      <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
+      <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
+      <p>For title pairs, look for the two words in different games you played that day. A single game or two copies of it can’t make a pair.</p>
+    </details>
+    </div>`;
+  const selector = view.querySelector('[data-sc-theme]');
+  const results = view.querySelector('[data-sc-results]');
+  const render = () => {
+    const theme = selector?.value;
+    const matches = x => !theme || x.theme === theme;
+    showTheme(results, data.found.filter(matches), data.hints.filter(matches), theme);
+  };
+  if (selector) selector.onchange = render;
+  render();
+}
+
+function showTheme(view, found, hints, theme) {
+  const total = found.length + hints.length;
+  const groups = found.length && hints.length;
+  view.innerHTML = `<div class="sc-overview"><div class="sc-score" role="status"><b>${found.length}</b> of ${total} found${theme ? ' in ' + esc(theme) : ''}<progress max="${total}" value="${found.length}" aria-label="Secret trophies found"></progress></div>
+    ${groups ? `<button class="btn sm" data-sc-jump>Jump to clues ${icon('down','ic-16')}</button>` : ''}</div>
+    ${found.length ? `<section class="sc-section"><h2>Discovered · ${found.length}</h2>
+      <ul class="sc-grid" data-sc-awards></ul>
+      ${found.length > hand ? '<button class="btn sc-more" data-sc-older></button>' : ''}</section>` : ''}
     ${hints.length ? `<section class="sc-section">
       <div class="sc-bar"><h2 tabindex="-1">Still face down · ${hints.length}</h2>
       ${hints.length > hand ? '<button class="btn sm" data-sc-deal>Shuffle clues</button>' : ''}</div>
       <p>Turn over a card for a riddle. Ask for another clue to see exactly what counts.</p>
       <ul class="sc-grid" data-sc-deck></ul><span role="status" class="vh" data-sc-status></span>
       ${hints.length > hand ? '<button class="btn sc-more" data-sc-more></button>' : ''}
-    </section>` : ''}
-    <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
-      <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
-      <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
-    </details></div>`;
+    </section>` : ''}`;
+  if (found.length) {
+    const awards = view.querySelector('[data-sc-awards]');
+    const older = view.querySelector('[data-sc-older]');
+    function reveal() {
+      const start = awards.childElementCount;
+      awards.insertAdjacentHTML('beforeend', found.slice(start,start + hand).map(earned).join(''));
+      if (older) {
+        const left = found.length - awards.childElementCount;
+        older.hidden = !left;
+        older.textContent = `More discoveries · ${left} left`;
+      }
+      if (start) awards.children[start].querySelector('a').focus();
+    }
+    if (older) older.onclick = reveal;
+    reveal();
+  }
   if (!hints.length) return;
   const list = view.querySelector('[data-sc-deck]');
   const more = view.querySelector('[data-sc-more]');

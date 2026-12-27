@@ -215,7 +215,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/stats/secret-trophies', () => secretTrophies(db), {
     summary: 'Personal discoveries from dated play and exact game dates. Hidden games and excluded copies are left out.',
     tag: 'stats',
-    returns: '{ found: [{ id, name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ hint, clue, today, close }] }',
+    returns: '{ found: [{ id, theme, name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ theme, hint, clue, today, close }] }',
   });
 
   r.get('/api/v1/stats/milestones', async (c) => {

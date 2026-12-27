@@ -28,11 +28,11 @@ test('empty deck has anonymous clues and the local occasion comes first', t => {
   const {read} = setup(t);
   const empty = read(at('2024-02-29'));
   assert.equal(empty.found.length,0);
-  assert.equal(empty.hints.length,20);
+  assert.equal(empty.hints.length,100);
   assert.equal(empty.hints[0].today,true);
   assert.match(empty.hints[0].clue,/February 29/);
   for (const card of empty.hints) {
-    assert.deepEqual(Object.keys(card).sort(),['close','clue','hint','today']);
+    assert.deepEqual(Object.keys(card).sort(),['close','clue','hint','theme','today']);
     assert.ok(card.clue && card.hint);
   }
   assert.equal(read(at('2024-03-01')).hints.filter(x => x.today).length,0);
@@ -49,7 +49,7 @@ test('use the earliest qualifying day regardless of input order, once per discov
   assert.equal(found('lucky').day,'2022-05-13');
   assert.equal(found('halloween').games[0].title,'Aurora');
   assert.equal(read().found.length,new Set(read().found.map(x=>x.id)).size);
-  assert.equal(read().found.length+read().hints.length,20);
+  assert.equal(read().found.length+read().hints.length,100);
 });
 
 test('a sync window can establish a day but cannot earn a clock award', t => {
@@ -157,10 +157,232 @@ test('the read route follows manual date-only play and hiding without changing o
   const totals = async () => [(await h.game(g.id)).minutes,(await h.get('/stats/milestones')).data.total];
   const before = await totals();
   const get = async () => (await h.get('/stats/secret-trophies')).data;
-  assert.deepEqual((await get()).found.map(x=>x.id),['leap']);
+  assert.deepEqual((await get()).found.map(x=>x.id),['leap','initials']);
   assert.deepEqual(await totals(),before);
   await h.patch('/games/'+g.id,{hidden:true});
   assert.deepEqual((await get()).found,[]);
   await h.patch('/games/'+g.id,{hidden:false});
   assert.equal((await get()).found[0].games[0].id,g.id);
+});
+
+// Each example has a final deciding action. Check that the trophy is absent
+// before it, appears once, and disappears again when the evidence is hidden.
+const january = d => '2024-01-' + String(d).padStart(2,'0');
+const session = (d, time, minutes, id = 1) => ({id, day:typeof d === 'number' ? january(d) : d, time, minutes});
+const days = (...dates) => dates.map(d => session(d));
+const together = (d,...ids) => ids.map(id => session(d, undefined, undefined, id));
+const titles = (...names) => names.map((title,i) => ({...session(9,'12:00',10,i+1),title}));
+const finish = (day,start,done,id=1) => ({id, finish:true, day, start, done});
+const perfect = (done,id=1) => finish(null,null,done,id);
+const examples = {
+  leap:days('2024-02-29'), lucky:days('2024-09-13'), halloween:days('2024-10-31'),
+  pie:days('2024-03-14'), jester:days('2024-04-01'), fourth:days('2024-05-04'),
+  slot:days('2024-07-07'), byte:days('2024-09-12'), sticks:days('2024-11-11'),
+  gift:days('2024-12-25'), reset:days(1), half:days('2024-06-30'),
+  midnight:[session(3,'23:55')], year:[session('2023-12-31','23:55')],
+  breakfast:[session(5,'05:00')], split:[session(5,'08:59'),session(5,'20:00')],
+  mirror:days(3,6), lunch:[session(3,'11:55')], staircase:[session(3,'12:34')],
+  lost:[session(3,'16:04')], wish:[session(3,'11:11')], hour:[session(3,'12:10',60)],
+  answer:[session(3,'12:10',42)], curfew:[session(3,'23:49')],
+  return:days('2020-03-01','2024-03-01'), tradition:days('2022-01-28','2023-01-05',8),
+  weekdays:days(1,2,3,4,5,6,7), weekend:days(6,13,20), both:days(6,7), bridge:days(5,8),
+  workweek:days(1,2,3,4,5), alternate:days(1,3,5), standing:days('2023-12-10',10,'2024-02-10'),
+  quarters:days(3,'2024-04-01','2024-09-30','2024-10-01'), month:days(1,31),
+  turn:days('2023-12-31',1), appointment:days(2,9), rescue:days('2023-01-07',7),
+  sampler:together(5,1,2,3,4,5), rematch:[...together(1,1,2), ...together(2,2,1)],
+  solo:[session(1),session(2,'12:00',10,2),session(3,'12:00',10,3)],
+  tour:[session(5),session(6,'12:00',10,2),session(7,'12:00',10,3)],
+  round:['05:59','06:00','12:00','18:00'].map(time=>session(4,time,1)),
+  sandwich:[session(1,'09:00'),session(1,'10:00',20,2),session(1,'11:00')],
+  relay:[session(1,'09:00'),session(1,'09:15',10,2)],
+  crescendo:[session(1,'09:00'),session(1,'10:00',11),session(1,'11:00',12)],
+  equal:[session(1,'09:00',15),session(1,'16:00',15,2)],
+  rotation:[session(1,'09:00'),session(1,'10:00',10,2),session(1,'11:00',10,3)],
+  dawn:[session(1,'08:59'),session(1,'20:00',10,2)],
+  reunion:[...together('2020-04-02',1,2),...together('2021-04-02',1,2)],
+  alphabet:titles('Arcade','Zero'), echo:titles('Ace','Ant','Ash'), abc:titles('Ace','Bee','Cat'),
+  vowels:titles('Island','Ocean','Echo'), punctuation:titles('Who?','Run!'),
+  colour:titles('Deep Blue','Red Earth'), count:titles('Thief 3','Portal 2'),
+  sequel:titles('Portal 2','Portal'), subtitle:titles('Story','Story: The Return'),
+  palindrome:titles('Race Car'), initials:titles('Quiet Orchard'), repeat:titles('Choo Choo'),
+  eclipse:titles('Sun Rise','Moon Rise'), thaw:titles('Fire','Ice'), twilight:titles('Night','Day'),
+  check:titles('Queen','King'), compass:titles('North','South'), potion:titles('Gold','Silver'),
+  knight:titles('Dragon','Knight'), contrast:titles('White','Black'), sandbox:titles('Sea','Sky'),
+  balance:titles('Shield','Sword'), void:titles('Light','Dark'), frontier:titles('Space','Earth'),
+  bookends:[finish(january(1),january(1))], journey:[finish(january(4),'2019-01-04')],
+  double:[finish(january(6)),finish(january(6),null,null,2)],
+  goodbyes:[finish(january(2)),finish(january(6),null,null,2),finish(january(8),null,null,3)],
+  curtain:[finish(january(2)),finish(null,january(2),null,2)],
+  seven:[finish(january(8),january(1))], birthday:[finish(january(2),'2023-01-02')],
+  yearbook:[finish('2024-12-10',january(31))], longWeekend:[finish(january(7),january(5))],
+  newChapter:[finish(january(31),'2023-12-01')],
+  photo:[finish(january(3),january(2)),finish(january(3),january(2),null,2)],
+  cliff:[finish(january(7)),finish(january(8),null,null,2)], finale:[finish('2024-02-29')],
+  parallel:[finish(january(3),january(2)),finish(january(4),january(2),null,2)],
+  encore:[finish(january(5),null,'2025-01-05')], clean:[finish(january(2),null,january(2))],
+  hundred:[finish(null,january(1),'2024-04-10')], twoPerfect:[perfect(january(2)),perfect(january(2),2)],
+  victory:[perfect(january(8)),session(9)], nextDay:[finish(january(2),null,january(3))],
+  hat:[finish(january(2),january(1),january(3))], decade:[finish(null,'2019-12-31','2020-01-01')],
+  opening:[perfect(january(1))], catch:[perfect(january(2)),finish(january(2),null,null,2)],
+  book:[finish(null,'2024-02-01','2024-02-29')],
+  collector:[perfect('2023-12-10'),perfect(january(10),2),perfect('2024-02-10',3)],
+};
+
+function record(h, action) {
+  const {id, day, title, time, minutes, start, done} = action;
+  if (title) h.db.prepare('UPDATE games SET title=? WHERE id=?').run(title,id);
+  if (action.finish) h.beat(id,day,start,done);
+  else h.play(id,day,time,minutes);
+}
+
+for (const [key, steps] of Object.entries(examples)) {
+  test('discovery and reversal · '+key, t => {
+    const h = setup(t);
+    for (const step of steps.slice(0,-1)) record(h,step);
+    assert.equal(h.found(key),undefined);
+    const last = steps.at(-1);
+    record(h,last);
+    const award = h.found(key);
+    assert.ok(award?.name && award.note && award.theme);
+    assert.ok(award.games.some(g => g.id === last.id));
+    assert.equal(new Set(award.games.map(g=>g.id)).size,award.games.length);
+    assert.equal(h.read().found.length + h.read().hints.length,100);
+    h.db.prepare('UPDATE entries SET excluded=1 WHERE id=?').run(last.id);
+    assert.equal(h.found(key),undefined);
+    h.db.prepare('UPDATE entries SET excluded=0 WHERE id=?').run(last.id);
+    assert.deepEqual(h.found(key),award);
+    h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(last.id);
+    assert.equal(h.found(key),undefined);
+  });
+}
+
+test('a fresh deck has eight themes and every clue has an independent example', t => {
+  const {read} = setup(t);
+  const {hints} = read();
+  assert.equal(Object.keys(examples).length,100);
+  assert.equal(new Set(hints.map(x => x.theme)).size,8);
+  assert.equal(new Set(hints.map(x => x.hint)).size,100);
+  assert.equal(new Set(hints.map(x => x.clue)).size,100);
+});
+
+test('a single title never fills both sides of a pair and words cannot be substrings', t => {
+  const h = setup(t);
+  for (const action of titles('Sun and Moon', 'Sunshine', 'Moonlight', 'A sunken city', 'Moonstone')) record(h,action);
+  assert.equal(h.found('eclipse'),undefined);
+  h.db.exec("UPDATE games SET title='Moon!' WHERE id=4");
+  assert.deepEqual(h.found('eclipse').games.map(x=>x.id),[1,4]);
+  h.db.exec("UPDATE games SET title='Sun' WHERE id=1; UPDATE games SET title='Sun and Moon' WHERE id=4");
+  assert.deepEqual(h.found('eclipse').games.map(x=>x.id),[1,4]);
+  h.db.exec("UPDATE games SET hidden=1 WHERE id=1");
+  assert.equal(h.found('eclipse'),undefined);
+});
+
+test('a longer title must match its base in full, including in reverse play order', t => {
+  const h = setup(t);
+  for (const action of titles('Portal Jump', 'Portal II', 'Portal: Still Here', 'Portal III')) record(h,action);
+  assert.equal(h.found('subtitle'),undefined);
+  assert.equal(h.found('sequel'),undefined);
+  h.db.exec("UPDATE games SET title='PORTAL' WHERE id=1");
+  assert.ok(h.found('sequel') && h.found('subtitle'));
+  h.db.exec("UPDATE games SET title='Portal Jump' WHERE id=1; UPDATE games SET title='Portal' WHERE id=4");
+  assert.ok(h.found('sequel') && h.found('subtitle'));
+});
+
+test('a missing time, overlapping sessions and six minutes between games cannot invent a hot swap', t => {
+  const h = setup(t);
+  h.play(1,january(1),'11:11',60,{confidence:'window'});
+  h.play(2,january(1),'12:12');
+  assert.equal(h.found('hour'),undefined);
+  assert.equal(h.found('lunch'),undefined);
+  assert.equal(h.found('wish'),undefined);
+  h.play(1,january(2),'12:00',30);
+  h.play(2,january(2),'12:28',20);
+  h.play(1,january(2),'12:54',10);
+  assert.equal(h.found('relay'),undefined);
+  assert.equal(h.found('sandwich'),undefined);
+  h.play(3,january(3),'11:50',10);
+  assert.equal(h.found('lunch'),undefined);
+  h.play(3,january(3),'12:06',42);
+  assert.equal(h.found('relay'),undefined);
+});
+
+test('calendar calculations survive daylight saving, leap years and short months', t => {
+  const h = setup(t);
+  for (const d of ['2024-03-08','2024-03-11','2024-03-15']) h.play(1,d,'19:00');
+  assert.ok(h.found('bridge') && h.found('appointment'));
+  for (const d of ['2024-01-31','2024-03-31','2024-04-30']) h.play(2,d);
+  assert.equal(h.found('standing'),undefined);
+  h.play(3,'2023-09-12');
+  h.play(3,'2024-09-13');
+  assert.equal(h.found('byte'),undefined);
+  h.play(3,'2023-09-13');
+  assert.equal(h.found('byte').day,'2023-09-13');
+  h.beat(1,'2024-02-28',null,'2024-02-30');
+  assert.equal(h.found('finale'),undefined);
+  assert.equal(h.found('nextDay'),undefined);
+  h.beat(1,'2024-02-29',null,'2024-03-01');
+  assert.ok(h.found('nextDay') && h.found('finale'));
+});
+
+test('backfill can remove a quiet stretch, a solo day or an every-other-day pattern', t => {
+  const h = setup(t);
+  for (const a of [...examples.tour,...days(12,14,16)]) record(h,a);
+  assert.ok(h.found('tour') && h.found('alternate'));
+  h.play(4,january(7),'20:00');
+  h.play(1,january(15));
+  assert.equal(h.found('tour'),undefined);
+  assert.equal(h.found('solo'),undefined);
+  assert.equal(h.found('alternate'),undefined);
+  h.play(5,'2021-10-04');
+  h.play(5,'2022-10-04');
+  assert.ok(h.found('rescue'));
+  h.play(5,'2022-04-30');
+  assert.equal(h.found('rescue'),undefined);
+});
+
+test('the same pair must share an earlier day, even after many separate visits', t => {
+  const h = setup(t);
+  h.play(1,'2021-04-01');
+  h.play(2,'2022-04-01');
+  for (const d of ['2023-04-01','2024-04-01']) {
+    h.play(1,d);
+    h.play(2,d);
+    assert.equal(h.found('reunion')?.day,d.startsWith('2024') ? d : undefined);
+  }
+  assert.equal(h.found('reunion').since,'2023-04-01');
+});
+
+test('all 100 in one library, complete removal, restore and one corrected session', t => {
+  const h = setup(t);
+  const {db} = h;
+  let id = 5;
+  // Give each story its own games. Isolate the sequences that require a
+  // quiet day from the overlapping visits in the rest of the collection.
+  const separate = {sandwich:22, crescendo:23, rotation:24, relay:25};
+  for (const [key,steps] of Object.entries(examples)) {
+    const ids = new Map();
+    for (const action of steps) {
+      if (!ids.has(action.id)) {
+        ids.set(action.id,++id);
+        const name = action.title || 'Quest ' + id;
+        db.prepare('INSERT INTO games(id,title,norm_title,created_at,updated_at) VALUES(?,?,?,1,1)').run(id,name,name);
+        db.prepare("INSERT INTO entries(id,game_id,title,platform,ext_id,first_seen_at) VALUES(?,?,?,'manual',?,1)").run(id,id,name,String(id));
+      }
+      const day = key === 'tour' ? action.day.replace('-01-', '-04-') :
+        separate[key] ? january(separate[key]) : action.day;
+      record(h,{...action,id:ids.get(action.id),day});
+    }
+  }
+  const first = h.read();
+  assert.deepEqual(first.hints,[]);
+  assert.equal(new Set(first.found.map(x=>x.name)).size,100);
+  assert.deepEqual(first.found.map(x=>x.id).sort(),Object.keys(examples).sort());
+  db.exec('UPDATE games SET hidden=1');
+  assert.deepEqual(h.read().found,[]);
+  assert.equal(h.read().hints.length,100);
+  db.exec('UPDATE games SET hidden=0');
+  assert.deepEqual(h.read(),first);
+  db.prepare('DELETE FROM sessions WHERE started_at=?').run(at('2023-12-31','23:55'));
+  const retained = new Set(h.read().found.map(x=>x.id));
+  assert.deepEqual(first.found.filter(x=>!retained.has(x.id)).map(x=>x.id),['year']);
 });

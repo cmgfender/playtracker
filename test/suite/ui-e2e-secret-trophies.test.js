@@ -37,20 +37,29 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   assert.notEqual(await card.locator('.sc-clue').innerText(),riddle);
   await page.keyboard.press('Enter');
   assert.equal(await card.locator('.sc-clue').count(),0);
+  const select = page.locator('[data-sc-theme]');
+  assert.equal(await select.locator('option').count(),9);
+  for (const [name,n] of [['Clock',12],['Rituals',14],['Credits',14],['100%',12],['Variety',12],['Wordplay',12],['Title pairs',12],['Calendar',12]]) {
+    await select.selectOption(name);
+    assert.match(await page.locator('.sc-score').innerText(),new RegExp('0 of '+n+' found'));
+    assert.equal(await cards.count(),6);
+    assert.match(await card.getAttribute('aria-label'),new RegExp(name));
+  }
+  await select.selectOption('');
   const seen = new Set();
-  for (let i=0; i<4; i++) {
+  for (let i=0; i<17; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 3) {
+    if (i < 16) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,20);
+  assert.equal(seen.size,100);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<3; i++) await more.click();
-  assert.equal(await cards.count(),20);
+  for (let i=0; i<16; i++) await more.click();
+  assert.equal(await cards.count(),100);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();
@@ -90,5 +99,32 @@ test('an older server leaves the original Trophy case available and a retry can 
   assert.equal(await page.locator('.sc-back').getAttribute('href'),'/milestones');
   await page.locator('[data-sc-retry]').click();
   await page.locator('[data-sc-deck]').waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test('a full collection can be browsed by theme and expanded with the keyboard', ui, async t => {
+  const {page,visit,errors} = await open(t,{viewport:PHONE});
+  const themes = ['Clock','Calendar','100%'];
+  await page.route('**/stats/secret-trophies', r => r.fulfill({json:{
+    hints:[], found:Array.from({length:100},(_,i) => ({
+      theme:themes[i%3], id:'card'+i, name:'Discovery '+i, day:'2024-04-03', note:'A timed game.',
+      games:[{id:1+i,title:'Game '+i}]
+    }))
+  }}));
+  await visit('/milestones?view=secrets');
+  const cards = page.locator('.sc-award');
+  const more = page.locator('[data-sc-older]');
+  assert.equal(await cards.count(),6);
+  assert.equal(await page.locator('[data-card],[data-sc-jump]').count(),0);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('.sc-award a:focus').getAttribute('href'),'/game/7');
+  for (let i=1;i<16;i++) await more.click();
+  assert.equal(await cards.count(),100);
+  assert.equal(await more.isVisible(),false);
+  await page.locator('[data-sc-theme]').selectOption('Calendar');
+  assert.match(await page.locator('.sc-score').innerText(),/33 of 33/);
+  assert.equal(await cards.count(),6);
+  assert.equal(await cards.first().locator('a').getAttribute('href'),'/game/2');
   assert.deepEqual(errors,[]);
 });
