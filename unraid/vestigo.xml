@@ -33,6 +33,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Runs in a container with 128 MB for a library of up to about 2,500 games, and the first page opens sooner on a slow machine such as a Raspberry Pi. There is nothing to set.&#xD;
 - A slow server no longer cuts off a page that waits behind a long answer.&#xD;
 - On a phone without a connection, a game shows the subscription and prices you saved last.&#xD;
+- The Library opens, sorts and searches faster on a large library, and a game's page is quicker after you change something.&#xD;
 - PlayStation add-on hours are worked out faster for games with a long history. The hours are the same.&#xD;
 - With every account paused, pulling to refresh says so once.&#xD;
 - The README explains how Vestigo works and has step-by-step guides.&#xD;
