@@ -3,6 +3,9 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
+import { libraryGames } from '../src/services/franchises/library.js';
+import { copyDays } from '../src/services/play-months.js';
+import { daysMemo } from '../src/services/stats.js';
 
 const NOW = local(2026, 3, 18, 15);
 const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.t ?? p.b ?? `<${p.d}:${p.p}>`)).join('');
@@ -101,4 +104,43 @@ describe('how long ago a game was last played', () => {
     }
     assert.deepEqual(said, { 15: '2 weeks ago.', 22: '3 weeks ago.', 29: '4 weeks ago.', 31: '1 month ago.', 50: '1 month ago.', 62: '2 months ago.', 200: '6 months ago.' });
   });
+});
+
+test('a cold game page shares the yearly history, even across a split year, hidden copies and moves', async () => {
+  guardNetwork();
+  clock.install(local(2026, 6, 15, 12));
+  let h;
+  try {
+    h = await startApp();
+    const db = h.db;
+    // These two valid SQLite ids have the same low 32 bits. Their years must stay separate.
+    db.exec(`
+      INSERT INTO games(id, title, norm_title, created_at, updated_at) VALUES (1, 'Hades', 'hades', 0, 0), (4294967297, 'Celeste', 'celeste', 0, 0);
+      INSERT INTO entries(id, game_id, platform, ext_id, title, playtime_min, first_seen_at, excluded) VALUES
+        (1, 1, 'steam', '1', 'Hades', 90, 0, 0), (2, 4294967297, 'xbox', '2', 'Celeste', 30, 0, 0), (3, 1, 'psn', '3', 'Hades', 30, 0, 1);`);
+    const play = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, created_at) VALUES (?, 'sync', 'play', 30, ?, ?, ?, ?, ?)");
+    for (const [id, year, month] of [[1, 2024, 11], [1, 2026, 1], [1, 2026, 5], [2, 2023, 2], [3, 2001, 8]]) {
+      const start = local(year, month, 3, 12); const end = start + 30 * 60_000;
+      play.run(id, start, end, start, end, end);
+    }
+    h.inst.app.rebuildRollups();
+    const dates = async () => {
+      const game = await h.get('/games/1');
+      const summary = libraryGames(db, Date.now()).find((g) => g.id === 1);
+      assert.deepEqual([summary.first_day, summary.last_day], [game.story.span.first_day, game.story.span.last_day]);
+      assert.equal(daysMemo.has(db, 'copy-days'), false, 'no second pass over the whole library for individual dates');
+      return [summary.first_day, summary.last_day, game.story.span.days, game.minutes];
+    };
+    assert.deepEqual(await dates(), ['2024-11-03', '2026-05-03', 3, 90]);
+    db.exec('UPDATE entries SET game_id = 1 WHERE id = 2');
+    assert.deepEqual(await dates(), ['2023-02-03', '2026-05-03', 4, 120]);
+    const copies = libraryGames(db, Date.now())[0].entries;
+    assert.deepEqual(copies.map((e) => [e.id, e.first_day, e.last_day]), [[1, '2024-11-03', '2026-05-03'], [2, '2023-02-03', '2023-02-03']]);
+    db.exec('UPDATE entries SET game_id = 4294967297 WHERE id = 2; UPDATE entries SET excluded = 0 WHERE id = 3');
+    assert.deepEqual(await dates(), ['2001-08-03', '2026-05-03', 4, 120]);
+    assert.equal(copyDays(db).size, 3, 'the full lookup still includes the other game');
+    db.exec('UPDATE entries SET excluded = 1 WHERE id = 3');
+    assert.equal(libraryGames(db, Date.now())[0].first_day, '2024-11-03');
+    assert.equal(copyDays(db).get(3).f, '2001-08-03', 'a hidden copy keeps its own day');
+  } finally { await h?.close(); clock.uninstall(); restoreNetwork(); }
 });

@@ -1553,7 +1553,7 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
     assert.equal(Object.values(one.days).reduce((a, b) => a + b, 0), exp.byGame.get(gid).minutes);
   });
 
-  test('/summary, /stats/lifetime and deep session paging are fast and consistent', async () => {
+  test('/summary, /stats/lifetime and deep session paging are fast and consistent', async (t) => {
     fast(await timed('/api/v1/summary'), 'summary');
     const life = fast(await timed('/api/v1/stats/lifetime'), 'lifetime');
     assert.equal(life.total_minutes, exp.total);
@@ -1577,7 +1577,9 @@ describe('scale: 20k games and 200k sessions seeded directly', () => {
     assert.ok(seen.size >= 15_000);
     fast(await timed('/api/v1/sessions?limit=100&offset=190000'), 'sessions deep offset');
     const gid = [...exp.byGame.keys()][4242];
-    const g = fast(await timed(`/api/v1/games/${gid}`), 'game detail');
+    const detail = await timed(`/api/v1/games/${gid}`);
+    t.diagnostic(`Game detail on ${GAMES} games and ${GAMES * PER} sessions took ${detail.ms} ms (limit ${LIMIT} ms)`);
+    const g = fast(detail, 'game detail');
     assert.equal(g.minutes, exp.byGame.get(gid).minutes);
     assert.equal(g.summary.sessions, PER);
     assert.equal(g.sessions.length, PER);

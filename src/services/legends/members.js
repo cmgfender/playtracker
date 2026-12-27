@@ -86,10 +86,12 @@ export function membership(db, { now = Date.now() } = {}) {
  */
 export function careerGames(db, { now = Date.now() } = {}) {
   return libraryMemo(db, `legends:core:${dayKey(now)}`, () => {
+    // These rows also give libraryGames the first and last days of each game.
+    const years = gameYears(db);
     // (a game only on your wish list is no part of your career: it is left out)
     const games = new Map(libraryGames(db, now).filter((g) => g.state !== 'wanted').map((g) => [g.id, { ...g, series: null, entry: null, years: [], dated: 0 }]));
     // dated play, by game and year
-    for (const part of gameYears(db)) for (const r of part) {
+    for (const part of years) for (const r of part) {
       const g = games.get(r.game_id);
       if (!g) continue;
       const year = Number(r.y); const y = g.years.at(-1);

@@ -46,7 +46,7 @@ export function playMonths(db) {
  * lists: the play of before the last few months, not added up again for a day of play, then that since (the
  * year both have days of is in both).
  */
-const YEAR = { game_id: 'int', y: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
+const YEAR = { game_id: 'num', y: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
 export const gameYears = (db) => playMemo(db, 'game-years', () => playParts(db, 'game-years', (where) => new Columns(YEAR, scanRows(db, `SELECT game_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
   FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY game_id, y ORDER BY game_id, y`))));
 
@@ -60,9 +60,33 @@ export const copyDays = (db) => daysMemo(db, 'copy-days', () => {
   return out;
 });
 
+/** Only games with multiple counted copies need individual dates here. Never store a
+ * partial list under the full copy-days key. Other pages also need excluded copies. */
+export function editionDays(db, entries) {
+  if (!entries.length) return new Map();
+  if (daysMemo.has(db, 'copy-days')) return copyDays(db);
+  const rows = db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
+    FROM play_days WHERE entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id`).all(JSON.stringify(entries.map((e) => e.id)));
+  return new Map(rows.map((r) => [r.entry_id, r]));
+}
+
 /** Each game's first and last day of play that counts: Map game id -> { first, last }. */
 export const gameDays = (db) => sittingMemo(db, 'game-days', () => {
-  const days = copyDays(db); const out = new Map();
+  const out = new Map();
+  // The yearly totals already cover every counted day, in chronological parts.
+  // A game can have several years in each part, including the year they share.
+  if (playMemo.has(db, 'game-years')) {
+    for (const part of gameYears(db)) {
+      const game = part.field('game_id'); const first = part.field('f'); const last = part.field('l');
+      for (let i = 0; i < part.length; i++) {
+        const id = game(i); const x = out.get(id);
+        if (x) x.last = last(i);
+        else out.set(id, { first: first(i), last: last(i) });
+      }
+    }
+    return out;
+  }
+  const days = copyDays(db);
   for (const e of db.prepare('SELECT id, game_id FROM entries WHERE excluded = 0 ORDER BY game_id').all()) {
     const d = days.get(e.id); const x = out.get(e.game_id);
     if (!d) continue;

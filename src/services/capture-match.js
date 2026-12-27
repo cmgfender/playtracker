@@ -299,15 +299,22 @@ export function captureMatcher(catalog) {
 export function besideCaptures(items) {
   const known = items.filter(f=>f.assigned!=null && f.timeSource==='filename').map(f=>({time:f.time,game:f.assigned})).sort((a,b)=>a.time-b.time);
   if (!known.length) return;
+  // Keep a conflicting timestamp as a boundary. Neither file order nor
+  // looking past a disputed neighbor should choose a game.
+  const disputed = new Set();
+  for (let i=1; i<known.length; i++) {
+    const a=known[i-1], b=known[i];
+    if (a.time===b.time && a.game!==b.game) disputed.add(a.time);
+  }
   for (const f of items) {
     if (f.assigned!=null || f.dismissed || f.manual || f.hidden || !f.open) continue;
     let lo = 0, hi = known.length;
     while (lo < hi) { const mid = (lo+hi) >> 1; if (known[mid].time < f.time) lo = mid+1; else hi = mid; }
     // (one taken in the same second stands on both sides, unless others of that second differ)
     let after = known[lo], before = after?.time===f.time ? after : known[lo-1];
-    for (let i=lo; known[i]?.time===f.time; i++) after = known[i].game===before.game ? after : known[i];
     if (before && f.time-before.time > 2*hour) before = undefined;
     if (after && after.time-f.time > 2*hour) after = undefined;
+    if ((before && disputed.has(before.time)) || (after && disputed.has(after.time))) continue;
     const game = (before || after)?.game;
     if (game==null || (before && after && before.game!==after.game) || (f.open.length && !f.open.includes(game))) continue;
     const others = f.suggestions.filter(s=>s.id!==game);

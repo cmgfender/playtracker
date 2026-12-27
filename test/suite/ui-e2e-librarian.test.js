@@ -75,8 +75,35 @@ for (const runtime of ['server','ios']) {
     await page.locator('#lr-mark').click();
     assert.ok(await page.locator('#lr-new').isDisabled());
     await page.locator('#lr-points').click();
-    await page.locator('#lr-save-copy').click();
-    await page.locator('.lr-line[data-kind="scheduled"]').locator('[data-preview]').first().click();
+    // The iPhone sheet slides in again after saving. Wait for the actual
+    // sheet, including the new copy, before aiming at a moving control.
+    const settled = button => button.evaluate(async b => {
+      await Promise.all(b.closest('.modal').getAnimations().map(a => a.finished));
+    });
+    const save = page.locator('#lr-save-copy');
+    const saved = page.locator('.lr-line[data-kind="scheduled"] [data-preview]').first();
+    await settled(save);
+    await save.click();
+    await settled(saved);
+    // Hold one real comparison while the user closes the sheet.
+    let resume;
+    const holding = new Promise(resolve => { resume = resolve; });
+    const previewURL = u => u.pathname.endsWith('/restore') && u.searchParams.get('dry_run') === 'true';
+    await page.route(previewURL, async route => { await holding; await route.continue(); }, {times:1});
+    let response;
+    try {
+      await saved.click();
+      await page.locator('.modal[aria-busy="true"]').waitFor();
+      assert.ok(await save.isDisabled());
+      assert.equal(await page.locator('.modal [data-preview]:enabled').count(),0);
+      await page.locator('.modal [data-close]').click();
+      response = page.waitForResponse(r => previewURL(new URL(r.url())));
+    } finally { resume(); }
+    assert.ok((await response).ok());
+    await page.locator('.modal').waitFor({state:'detached'});
+    await page.locator('#lr-points').click();
+    await settled(saved);
+    await saved.click();
     // the server opens and compares a whole copy first: that can take a loaded machine a while. If it never
     // comes, say what was on the page instead
     await page.locator('#lr-restore').waitFor({timeout:15_000}).catch(async err => {

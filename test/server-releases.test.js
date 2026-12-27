@@ -16,6 +16,7 @@ test('bundled notes are tied to the exact version, regardless of changelog order
   assert.equal(installedNotes('', '1.0.14'), '');
   const version = JSON.parse(readFileSync(new URL('../package.json',import.meta.url))).version;
   const bundled = readFileSync(new URL('../unraid/vestigo.xml',import.meta.url),'utf8');
+  assert.doesNotMatch(bundled, /&(?!(?:amp|apos|gt|lt|quot|#\d+|#x[\da-fA-F]+);)/, 'Escape ampersands in the Unraid template, including old release notes');
   assert.ok(installedNotes(bundled,version), 'Add installed release notes to the Unraid template when changing version');
 });
 
