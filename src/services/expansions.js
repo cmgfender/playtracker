@@ -66,35 +66,45 @@ export function gameExpansions(db, gameId) {
     const sessions = held.size ? db.prepare(`SELECT id, kind, minutes, started_at, ended_at, window_start, window_end, created_at FROM sessions
       WHERE entry_id = ? AND kind IN ('play', 'estimate')`).all(e.id).map((s) => { const [a, b] = sessionInterval(s); return { id: s.id, kind: s.kind, minutes: s.minutes, a, b }; })
       .sort((x, y) => x.a - y.a || x.id - y.id) : [];
-    // a sitting with unlocks: the group most of them are of (a tie: the add-on, its unlocks are the rarer sign)
+    // Each unlock sets the span for its group, even if another group won
+    // that sitting. For unlabelled play keep only non-contained intervals.
+    // An earlier sitting enclosing a later one is always at least as close
+    // and wins a tie. The remaining start and end times both increase.
+    const spans = new Map();
+    const candidates = [];
     for (const s of sessions) {
       const m = held.get(s.id);
       if (!m) continue;
       s.label = [...m].sort((x, y) => y[1] - x[1] || (x[0] === BASE) - (y[0] === BASE))[0][0];
+      for (const key of m.keys()) {
+        if (!spans.has(key)) spans.set(key, { from: s.a, minutes: 0, count: 0, kinds: new Set() });
+        spans.get(key).to = s.b;
+      }
+      if (!candidates.length || candidates.at(-1).b < s.b) candidates.push(s);
     }
-    const labelled = sessions.filter((s) => s.label);
+    // As the sessions advance, only the last earlier interval and the
+    // first interval not yet past can be nearest. Count each sitting once.
+    let next = 0;
+    for (const s of sessions) {
+      let label = s.label;
+      if (!label) {
+        while (next < candidates.length && candidates[next].b < s.a) next++;
+        const before = candidates[next - 1];
+        const after = candidates[next];
+        const earlier = before && (!after || s.a - before.b <= after.a - s.b);
+        label = (earlier ? before : after)?.label;
+      }
+      const span = spans.get(label);
+      if (!span || s.b < span.from || s.a > span.to) continue;
+      span.minutes += s.minutes;
+      span.count++;
+      span.kinds.add(s.kind);
+    }
     let number = 0;
     for (const g of addons) {
       number++;
       if (!g.unlocked) continue;
-      const own = labelled.filter((s) => held.get(s.id).has(g.key));
-      let minutes = null; let count = 0; const kinds = new Set();
-      if (own.length) {
-        const from = own[0].a; const to = own.at(-1).b;
-        minutes = 0;
-        for (const s of sessions) {
-          if (s.b < from || s.a > to) continue;
-          let label = s.label;
-          if (!label) {
-            // the nearest sitting with unlocks, in time (the earlier one when both are as near)
-            let best = null; let gap = Infinity;
-            for (const l of labelled) { const d = l.b < s.a ? s.a - l.b : l.a > s.b ? l.a - s.b : 0; if (d < gap) { gap = d; best = l; } }
-            label = best?.label;
-          }
-          if (label !== g.key) continue;
-          minutes += s.minutes; count++; kinds.add(s.kind);
-        }
-      }
+      const { minutes = null, count = 0, kinds } = spans.get(g.key) || {};
       out.push({
         entry_id: e.id, platform: e.platform, key: g.key, group_id: g.group_id, name: typeof names[g.key] === 'string' && names[g.key].trim() ? names[g.key].trim() : null, number,
         achievements: { unlocked: g.unlocked, total: g.total },

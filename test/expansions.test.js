@@ -71,6 +71,30 @@ test('a sitting that earns both goes to the group most of its unlocks are of; on
   assert.equal(x.sessions, 3);
 });
 
+test('equal gaps favour the earlier sitting, even when that choice falls outside its own add-on span', async () => {
+  const g = await world('Exp Ties', [-2, 0, 2, 4, 6, 8, 10, 12, 14].map((day) => [day, 60]),
+    [['001', 0], ['002', 4], ['001', 8], ['002', 12]]);
+  // Day 2 goes to 001 and day 6 to 002. Day 10 is closest to 001 on the tie,
+  // but its last unlock was day 8. Neither add-on gets the extra hour.
+  const rows = (await ach(g.id)).expansions;
+  assert.deepEqual(rows.map((x) => [x.group_id, x.minutes, x.sessions]), [['001', 180, 3], ['002', 180, 3]]);
+});
+
+test('a nested sitting keeps its own unlock while the enclosing one wins shared gaps', async () => {
+  const g = await world('Exp Nested', [[0, 300], [1 / 24, 60], [3 / 24, 30], [1, 60], [2, 60]],
+    [['001', 0], ['002', 1 / 24], ['002', 1], ['001', 2]]);
+  // The 30 minutes are inside the first sitting, after the nested one ends.
+  const rows = (await ach(g.id)).expansions;
+  assert.deepEqual(rows.map((x) => [x.group_id, x.minutes, x.sessions]), [['001', 390, 3], ['002', 120, 2]]);
+});
+
+test('a base game sitting can be the nearest neighbour inside an add-on span', async () => {
+  const g = await world('Exp Base', [[0, 60], [1, 40], [4, 60], [5, 90], [9, 60]],
+    [['001', 0], ['default', 4], ['001', 9]]);
+  const [addon] = (await ach(g.id)).expansions;
+  assert.deepEqual([addon.minutes, addon.sessions], [160, 3]);
+});
+
 test('two add-ons, and two sets with the same group id, are told apart', async () => {
   const g = await world('Exp Two', [[0, 60], [5, 100], [9, 200]],
     [['default', 0], ['001', 5], ['002', 9], ['001', 9, 12, 'NPWR2_00']]);
