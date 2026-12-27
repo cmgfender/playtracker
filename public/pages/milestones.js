@@ -219,6 +219,13 @@ export async function milestonesPage(view, stale) {
   ]);
   if (stale()) return;
   const m = shownTrophies(all);
+  // A bookmark can outlive the trophies available under What to show.
+  if (q.has('category') && !CATS.some(([k]) => k === st.cat && m.categories[k])) {
+    st.cat = '';
+    const url = new URL(location.href);
+    url.searchParams.delete('category');
+    history.replaceState(history.state, '', url);
+  }
   const firstYear = m.first_day ? m.first_day.slice(0, 4) : null;
   const has = m.total || (life && (life.minutes || life.games));
   const g = m.grades || {};
@@ -250,7 +257,7 @@ export async function milestonesPage(view, stale) {
     const open = (xs) => { const yes = !shown || shown + xs.length <= room; shown += xs.length; return yes; };
     host.innerHTML = `<div class="row wrap between" style="gap:10px;margin-bottom:14px">
         <div class="chips" role="group" aria-label="Category"><button class="chip${st.cat ? '' : ' on'}" data-cat="" aria-pressed="${!st.cat}">All <span class="dim">${m.total.toLocaleString()}</span></button>${CATS.filter(([k]) => m.categories[k]).map(([k, l]) => `<button class="chip${st.cat === k ? ' on' : ''}" data-cat="${k}" aria-pressed="${st.cat === k}">${l} <span class="dim">${m.categories[k].toLocaleString()}</span></button>`).join('')}</div>
-        <div class="seg" aria-label="Show"><button data-every="0" class="${st.every ? '' : 'on'}">Highlights</button><button data-every="1" class="${st.every ? 'on' : ''}">Everything</button></div></div>
+        <div class="seg" role="group" aria-label="Show"><button data-every="0" aria-pressed="${!st.every}" class="${st.every ? '' : 'on'}">Highlights</button><button data-every="1" aria-pressed="${st.every}" class="${st.every ? 'on' : ''}">Everything</button></div></div>
       ${list.length ? [...years].map(([y, xs]) => `<details class="ms-year" data-year="${y}"${open(xs) ? ' open' : ''}><summary class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'trophy', 'trophies')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span>${icon('chevR', 'ic-16')}</summary>
           <div class="ms-grid${xs.length > 14 ? ' cut' : ''}">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div>${xs.length > 14 ? `<button type="button" class="btn sm ms-all">Show all ${xs.length}</button>` : ''}</details>`).join('')
         : `<div class="card"><p class="muted" style="margin:0">Nothing here yet${st.every ? '' : ': the highlights are the highest rungs of each kind, and Everything shows the rest'}.</p></div>`}
@@ -278,5 +285,7 @@ export async function milestonesPage(view, stale) {
     st.every ? u.searchParams.set('show', 'all') : u.searchParams.delete('show');
     history.replaceState(history.state, '', u);
     paint();
+    const target = c ? `[data-cat="${st.cat}"]` : `[data-every="${v.dataset.every}"]`;
+    host.querySelector(target)?.focus({ preventScroll: true });
   });
 }
