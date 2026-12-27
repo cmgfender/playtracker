@@ -12,6 +12,8 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
   <img src="docs/screenshots/home.png" alt="Vestigo Today page: hours in the last 7 days, quick fixes and a pick for what to play next" width="100%">
 </p>
 
+**New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
+
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Connecting to your server is free on iPhone and iPad. Using an on-device library or watching on Apple TV requires a subscription. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
@@ -194,6 +196,343 @@ Switching to the new names later is optional:
 - **Compose:** the bundled [`docker-compose.yml`](docker-compose.yml) names the service `vestigo`. Run `docker compose down` *before* switching to it (otherwise the old `playtracker` container keeps running and holds port 7720), and keep the same `./data` folder.
 - **Variables:** rename `PLAYTRACKER_X` to `VESTIGO_X` whenever you like. If both are set, `VESTIGO_X` wins.
 
+## How it all works
+
+This part explains Vestigo from the beginning. For steps to follow, go to the [tutorials](#tutorials).
+
+### The idea in one minute
+
+Your platforms know one number per game: hours played in total. Vestigo writes that number down on a schedule and compares it with the last time.
+
+```mermaid
+flowchart LR
+  A["Your accounts<br>Steam, Xbox, PlayStation…"] -->|"checked every day,<br>or as often as you like"| B["Total per game"]
+  B --> C{"Seen before?"}
+  C -->|"First time"| D["History<br>dated from clues"]
+  C -->|"Total went up"| E["Session<br>the difference"]
+  F["You<br>Add play, timer, imports"] --> D
+  F --> E
+  D --> G["Your library, charts,<br>trophies and stories"]
+  E --> G
+```
+
+Say Hades was at 41h 20m yesterday and is at 43h today. You played 1h 40m, and that becomes a session. Do that every day for every game and you have a diary of your play that no platform keeps for you.
+
+### Two kinds of hours
+
+This is the one distinction worth knowing, because it explains nearly every number you see.
+
+| | Tracked play | History |
+|---|---|---|
+| **What it is** | Play since you started using Vestigo | Hours your games already had, and old play you add yourself |
+| **How sure the hours are** | Measured | As the platform reports them, or as you typed them |
+| **How sure the dates are** | Exact, or within the time between two checks | Worked out from clues, or given by you |
+| **How charts draw it** | Solid | Hatched |
+| **Counts in your lifetime total** | Yes | Yes |
+| **Counts in today, streaks and session counts** | Yes | No |
+
+So on your first day, your lifetime total is already right, and today is still zero. **Hours before Vestigo** on Activity, Insights and the year in review shows or hides the history. **How hours add up** on Today shows both parts of your own total.
+
+### What happens when Vestigo checks an account
+
+1. It asks the platform for your games and their totals.
+2. A game it has never seen comes in with its hours as history. A new game you only just started comes in as a session.
+3. A total that went up becomes one or more sessions, placed as exactly as the platform allows.
+4. A total that went down is ignored, because that is nearly always a glitch.
+5. New achievements are read and attached to the session you earned them in.
+6. Copies of one game on different platforms are put together as one game.
+
+The default is once a day at 4:00 AM. **Sync all** checks right now.
+
+### How exact the times are
+
+| What Vestigo knew | What you see |
+|---|---|
+| It saw you playing live | Exact start and end |
+| The platform said when you last played | A start and end marked **≈** |
+| Only that the total grew between two checks | "Sometime between 9:30 PM and 1 AM" |
+
+Two things make times better: leave **See when you start and stop playing** on for Steam, Xbox and PlayStation, and check more often. The hours are the same either way.
+
+### Where to find everything
+
+| Page | What it is for |
+|---|---|
+| **Today** | Your last 7 days in a sentence, a pick for tonight, and anything that needs you. **Customize** chooses and orders the cards. |
+| **Library** | Every game, with search, filters and sorting. Its second tab, **Tidy up**, fixes hours, dates, duplicates and statuses. |
+| **Trophies** | **Trophy case** holds Vestigo's own awards for your play. **Achievements** holds the ones from your platforms. |
+| **Activity** | Charts of when you played, and a tab with every session. |
+| **You** | **Insights** (what stands out), **Legends** (the stories of your series, consoles and eras) and **Year in review**. |
+| **Captures** | Your screenshots and clips, by game. |
+| **Settings** | Accounts, schedule, look, import, backups, notifications and everything else. |
+| **A game's page** | Its hours and where they come from, its story, sessions, achievements and your progress. **Fix this game** at the bottom corrects anything on it. |
+
+Search opens with `Ctrl K` and finds games, series, pages, settings and actions. On a computer, `N` adds play, `P` asks what to play and `?` lists the other shortcuts.
+
+### Words you will see
+
+| Word | Meaning |
+|---|---|
+| **Account** | One sign-in to one platform. You can have several on the same platform. |
+| **Sync** or **check** | Vestigo reading an account. |
+| **Session** | One stretch of play. |
+| **Copy** | A game on one platform. A game you have on Steam and PlayStation is one game with two copies, and its hours are the sum. |
+| **Vestigo's guess** | Dates worked out from clues. They move as more is learned, until you confirm or change them. |
+| **Assumed hours** | An estimate for games whose platform reports no hours, such as Xbox 360. Off unless you turn it on. |
+| **Backlog** | You have it and mean to play it. |
+| **Playing**, **Paused** | You are in the middle of it, or you put it down for a while. |
+| **Beaten** | You finished the main story. |
+| **Completed (100%)** | You did everything. It includes Beaten. |
+| **Dropped** | You stopped for good. Its hours still count. |
+| **Wishlist** | You want it and don't have it. |
+| **Era** | A stretch of your life with a name, such as "College", told by what you played in it. |
+
+### Your data
+
+Everything is in one database file in your `/data` folder: games, sessions, settings and the sign-ins you gave. There is no Vestigo account and nothing is sent to the developer. The server talks to the platforms you connect and to the services you turn on, and [the privacy policy](docs/PRIVACY.md) lists each one.
+
+A fix you make in Vestigo can be undone, from the message right after it or later under **Library › Tidy up › Recent fixes** (the last 200 fixes, for up to 120 days). Vestigo only reads your platforms, so nothing you do here changes anything on Steam, Xbox or PlayStation.
+
+## Tutorials
+
+Each one stands on its own. If you are new, do the first three.
+
+**Start:** [Your first ten minutes](#1-your-first-ten-minutes) · [Connect your accounts](#2-connect-your-accounts) · [Set dates for your old hours](#3-set-dates-for-your-old-hours)<br>
+**Add play:** [Something you just played](#4-add-something-you-just-played) · [Time a game](#5-time-a-game-while-you-play) · [Games from years ago](#6-add-the-games-you-grew-up-with) · [From another app](#7-bring-in-your-history-from-another-app)<br>
+**Keep it right:** [Fix a mistake](#8-fix-a-mistake) · [Duplicates](#9-sort-out-duplicates) · [Statuses](#10-give-your-games-a-status) · [Backups](#11-back-up-restore-and-move)<br>
+**Get more from it:** [What to play](#12-decide-what-to-play) · [Eras and reviews](#13-tell-your-story) · [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Notifications](#15-get-a-message-when-something-happens) · [Home Assistant and dashboards](#16-connect-home-assistant-or-a-dashboard) · [Away from home](#17-open-it-away-from-home)<br>
+**Stuck?** [When something looks wrong](#when-something-looks-wrong)
+
+### 1. Your first ten minutes
+
+<img src="docs/screenshots/guide-first-run.png" alt="A new Vestigo: connect an account, add play, remember old games or import a file" width="100%">
+
+1. Install Vestigo ([Unraid](#unraid-zero-configuration) or [Docker](#docker)) and open `http://your-server:7720`.
+2. Choose **Set a password**. Without one, anyone on your network can open and change your library.
+3. Choose **Connect an account** and start with the platform you play most.
+4. Wait for the first import. A big library can take a while, and achievements and dates keep arriving in the background after the games are in.
+5. Look at **Today**. Your lifetime total is there. Today and your streak start from now.
+6. Play something, then choose **Sync all** when you're done. A platform can need a few minutes to report it. Your first session appears.
+
+No accounts to connect? Skip step 3 and use tutorials 4 to 7. Vestigo works without any.
+
+### 2. Connect your accounts
+
+<img src="docs/screenshots/guide-connect.png" alt="Connecting Steam: numbered steps for the key, the profile and a Test button" width="60%">
+
+Go to **Settings › Accounts › Connect** and choose a platform. The form shows the steps, and **Test** tells you whether the details work before you save.
+
+**Steam** (about 2 minutes)
+1. Open [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey), sign in, type any domain name and register. Steam only gives keys to accounts that have spent at least 5 US dollars.
+2. Copy the key into Vestigo and paste the link to your Steam profile below it.
+3. In Steam, under **Edit Profile › Privacy Settings**, set both **My profile** and **Game details** to Public.
+4. Choose **Connect & import**.
+
+**Xbox** (about 2 minutes)
+1. Open [xbl.io](https://xbl.io) and sign in with the Microsoft account you play with.
+2. Create an API key there. The free plan is enough.
+3. Paste it into Vestigo and choose **Connect & import**.
+
+**PlayStation** (about 1 minute)
+1. Sign in at [playstation.com](https://www.playstation.com).
+2. In the same browser, open `https://ca.account.sony.com/api/v1/ssocookie`.
+3. Copy the 64 letters and numbers after `npsso`, without the quotes, and paste them into Vestigo. Treat them like a password.
+4. The sign-in lasts about two months. When it runs out, the account says so and you paste a new one.
+
+**Nintendo** (about 1 minute)
+1. Choose **Open Nintendo sign-in** in the form and sign in.
+2. On the next page, don't click **Select this account**. Right-click it (press and hold on a phone) and copy the link address.
+3. Paste that link into Vestigo within an hour. It works once.
+
+[Connecting platforms](#connecting-platforms) lists what each of the others needs. A second person's account is added the same way and keeps its own name and hours.
+
+**How often to check.** **Settings › Sync schedule** sets it for every account, from hourly to monthly. An account can have its own times under **Edit › Its own check times**.
+
+### 3. Set dates for your old hours
+
+<img src="docs/screenshots/guide-date-old-games.png" alt="Date old games: each game with Vestigo's guess and the years to choose from" width="100%">
+
+Your old hours always count. Dating them puts them in the right years on your charts.
+
+1. Open **Library › Tidy up › Date old games**. The games with the least certain hours come first.
+2. Next to **Mostly played in**, choose the year. That answers it.
+3. If the guess looks right, choose **The guess is right** and Vestigo keeps it.
+4. For anything finer, choose **More choices**: a season, a month, or **Exact dates…**, which shows your achievements and release date next to the date fields.
+5. No idea? Choose **Not now**, or **Leave out of charts** under **More choices**.
+
+If you have Steam, open the **Steam dates** tab, copy the table from your Steam licenses page and paste it. Each game it recognizes can then start no earlier than the day you got it.
+
+Do the ten biggest games and stop there. They usually hold most of your hours.
+
+### 4. Add something you just played
+
+<img src="docs/screenshots/guide-add-play.png" alt="Add play: typing “2 hours of Hades last night” fills in the game, the day and the hours" width="60%">
+
+1. Choose **Add play** (or press `N`).
+2. Type it the way you'd say it: *2 hours of Hades last night*.
+3. Check what Vestigo understood. **What changes** shows your totals before and after.
+4. Choose **Add play**.
+
+*30 minutes of Tetris today* works, and so does *Banjo-Kazooie at release, summer, 100 hours*. If you'd rather have fields, choose **Fill in a form instead**.
+
+Don't add play by hand for a game a connected account already counts. It would be counted twice.
+
+### 5. Time a game while you play
+
+For a console or a game no account reports.
+
+1. Open the game, then its **⋯** menu, and choose **Start a timer**. You can also search for "Start a timer".
+2. Play. Pause it when you take a break.
+3. Stop it when you're done, from any device. The time becomes a session.
+
+The timer runs on the server, so you can close the page. If you forget it overnight, Vestigo asks how long you really played.
+
+### 6. Add the games you grew up with
+
+<img src="docs/screenshots/guide-remember.png" alt="Remember old games: Nintendo 64 games with Played, Beat it and Skip" width="100%">
+
+**Many at once**
+1. Open **Library › Tidy up › Remember old games** and pick a console. There are 88.
+2. Go down the list and choose **Played** or **Beat it** for each one you remember. Dates and hours are optional.
+3. Open **Review**, check your choices and save. One **Undo** takes back the whole batch.
+
+**One game, in detail**
+1. If you have the game already, open it and choose **Add past play**. It asks where, when and roughly how long.
+2. If you don't, go to **Library › Add game**, then fill in the console, the hours and the year.
+
+Old play is history. It never lands on today, and it never changes your streak.
+
+### 7. Bring in your history from another app
+
+1. Go to **Settings › Import**.
+2. Open the section you're moving from (a launcher or emulator, a play time tracker, or another tracker) to see which file or folder it needs.
+3. Choose the file. You see how your library would change, and nothing is saved yet.
+4. If it looks right, import it.
+
+For a spreadsheet, include a `title` column and any of `platform`, `playtime_hours`, `last_played`, `status` and `rating`. [Importing history](#importing-history) has an example and every app Vestigo reads.
+
+Importing a newer copy of the same file later adds only what is new.
+
+### 8. Fix a mistake
+
+Everything can be fixed from the game's own page, under **Fix this game** at the bottom.
+
+| What's wrong | What to do |
+|---|---|
+| A session has the wrong day or time | Choose the session. Hours from a platform stay as reported, and you can set when they happened. |
+| A session shouldn't count on that day | Open the session and choose **Lifetime total only**. |
+| Old hours are in the wrong years | **When you played it** |
+| The name or cover is wrong | **Name and cover** |
+| IGDB matched the wrong game | **Wrong game?** in the About card |
+| Two entries are one game | **Same game as another** |
+| You never want to see it | **Hide or delete** |
+| The start or finish date is wrong | Choose the date under **Your progress** |
+
+Each fix shows **What changes** before you save. To take one back later, open **Library › Tidy up › Recent fixes**.
+
+### 9. Sort out duplicates
+
+1. Open **Library › Tidy up › Duplicates**.
+2. **Possibly counted twice** comes first, because it affects your hours: usually an import next to the live account for the same game. Choose which one counts.
+3. **Merge suggestions** are two names for what may be one game. Choose **Merge** or **Not the same**. Vestigo remembers your answer.
+
+A game you own on two platforms isn't a duplicate. You played both, and both count.
+
+### 10. Give your games a status
+
+- **One game:** choose **Playing**, **Beaten** or another under its cover. Vestigo dates it to your last play, or asks.
+- **Many games:** in **Library**, choose **Select**, tick the games, then **Status**. Rating, favorite and hidden work the same way.
+- **Let Vestigo suggest them:** open **Library › Tidy up › Fill in dates and statuses**. It reads your recent play and achievements, and you check the list before anything changes.
+
+### 11. Back up, restore and move
+
+<img src="docs/screenshots/guide-tidy-up.png" alt="Tidy up: check hours, remember old games, date old games, duplicates and dates and statuses" width="100%">
+
+- **Backups are automatic.** Vestigo makes one every night and keeps the last 7. Change that in **Settings › Export & backups**, where **Back up now** makes one on the spot. They hold your sign-ins, so keep them private.
+- **Keep a copy somewhere else.** They sit in `/data/backups`, on the same disk as your library. Include that folder in your usual backup.
+- **Go back to an earlier day.** Open **Restore points** in **Settings › Export & backups** and preview a copy. You see what would change first, and Vestigo saves a safety copy before it restores. Your accounts and settings stay as they are.
+- **Move to another machine.** Stop the container, copy the whole `/data` folder, and start Vestigo there with that folder. Don't run both at once.
+- **Update.** Update the container as you do any other. Your data stays in `/data`.
+
+### 12. Decide what to play
+
+1. Press `P`, or find **What should I play?** on Today.
+2. Choose how long you have, and a mood if you like: **Quick fix**, **Finish something**, **Start something new**.
+3. Read why it picked that one. **Pick again** gives another, **Not now** sets it aside for a week, and **Never** stops suggesting it.
+
+It gets better with two things: ratings, and [IGDB details](#game-metadata-from-igdb-optional), which tell it how long games take.
+
+### 13. Tell your story
+
+- **Name an era.** **You › Legends › Add an era**. Give it a name and two dates, such as College, September 2008 to June 2012. Vestigo tells you what defined it. It also finds eras in your play and offers them.
+- **Look back at a year or a month.** **You › Year in review**. **Share** makes a picture of it.
+- **Follow a series.** Open any series in **Legends** to see every game in it, what you've played and what to play next.
+
+These pages read the dates of your old hours, so do [tutorial 3](#3-set-dates-for-your-old-hours) first.
+
+### 14. Use it on iPhone, iPad and Apple TV
+
+**iPhone and iPad, with your server (free)**
+1. Install [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo).
+2. Choose **With my Vestigo server** and allow local network access. The app looks for your server. If it doesn't find it, type the address you use in a browser.
+3. Say "Log Hades in Vestigo" to Siri to add play.
+
+**iPhone and iPad, without a server (subscription).** Choose **On this iPhone**. The same engine runs on the phone and checks your accounts while the app is open, and in the background when iOS allows. This library is separate from a server's.
+
+**Apple TV (subscription, [free in the beta](#help-test-the-apple-tv-app))**
+1. Open Vestigo on the TV and choose your server. If your server has a password, the TV shows six letters.
+2. On your computer or phone, go to **Settings › API tokens, TV & calendar › Pair a TV** and type them.
+
+**Any other phone.** Open your server in the browser and choose **Add to Home Screen**. A full install outside iPhone needs HTTPS.
+
+### 15. Get a message when something happens
+
+1. Go to **Settings › Notifications** and choose where: Discord or Slack, ntfy, Gotify, Telegram or Apprise.
+2. Fill in its address. The form says where to find it.
+3. Turn on what you want: milestones, games at 100%, a sign-in about to end, a weekly summary, or errors only.
+4. Choose **Send last week's now** to see that it arrives.
+
+If you turn on only one, make it **Sign-ins about to end**. It warns you a week before PlayStation stops syncing.
+
+### 16. Connect Home Assistant or a dashboard
+
+**Home Assistant**
+1. In HACS, add [vestigo-homeassistant](https://github.com/cmgfender/vestigo-homeassistant) as a custom repository, install **Vestigo** and restart.
+2. Under **Settings › Devices & services**, add Vestigo. It usually finds your server and shows six letters.
+3. In Vestigo, open **Settings › Home Assistant**, type the letters and choose **Connect**. Allow changes if you want to start the timer or log play from there.
+
+**Homarr or Homepage:** make a **Read only** token in **Settings › API tokens, TV & calendar**, then follow [docs/DASHBOARDS.md](docs/DASHBOARDS.md).
+
+**A calendar or a spreadsheet:** the same settings page makes a private link for Apple Calendar, Google Calendar, Outlook, Google Sheets or Excel. Anyone with the link can read it, and you can turn it off there.
+
+**Your own script:** see [API](#api).
+
+### 17. Open it away from home
+
+Set a password first. Then pick one:
+
+- **A VPN** such as Tailscale or WireGuard. This is the simpler and safer choice, because Vestigo is never on the public internet.
+- **A reverse proxy** with HTTPS. Set `VESTIGO_SECURE_COOKIE=true` and `VESTIGO_TRUST_PROXY=true`, and restart. [Configuration](#configuration) explains both.
+
+Don't forward port 7720 straight from your router. The connection would not be encrypted.
+
+### When something looks wrong
+
+| What you see | Why, and what to do |
+|---|---|
+| **Today says zero but I just played** | Vestigo hasn't checked yet, or the platform hasn't reported it. Steam reports when the game closes, and PlayStation about 15 minutes after. Choose **Sync all** a little later. |
+| **No Steam games come in** | **Game details** isn't Public in Steam's privacy settings. |
+| **An account shows a sign-in problem** | The sign-in ran out or was revoked. Open the account's **Edit** and paste a new key or token. Your history stays. |
+| **Xbox is still importing** | A large library takes several syncs, because OpenXBL limits requests per hour. It continues by itself. |
+| **An Xbox 360, PS3 or Vita game shows 0h** | Those platforms report achievements but no hours. Type the hours in, or turn on **Settings › Games with no hours**. |
+| **A game's total is too high** | It may be counted twice. Look in **Tidy up › Duplicates**. |
+| **A big block of hours sits in the wrong year** | That is history with a rough guess. [Set its dates](#3-set-dates-for-your-old-hours). |
+| **Sessions only say "sometime between…"** | Checks are far apart and live play wasn't seen. Turn on **See when you start and stop playing**, or check more often. |
+| **Times are off by some hours** | The container's `TZ` is wrong. The **System** page shows which one is in use. |
+| **I forgot my password** | Set `VESTIGO_PASSWORD` on the container and restart. That one is used in place of the one in Settings. |
+| **A 403 at my own domain name** | Without a password, Vestigo only answers to local names. Set a password, or list the name in `VESTIGO_ALLOWED_HOSTS`. |
+| **Something else** | Open **Settings › System** for the error log and **Diagnostics**, then see [Help & contact](#help--contact). |
+
 ## Connecting platforms
 
 | Platform | What you need | Notes |
@@ -245,9 +584,9 @@ The result:
 - **Today, this week, streaks, session counts and averages** only ever use **tracked** play.
 - **Time that can't be dated** stays as undated history (lifetime totals only).
 - **Games with no playtime at all (optional):** Xbox 360, PS3 and PS Vita games report achievements and a last-played date, and no hours. With **Settings › Games with no playtime › Assume their hours** on (off by default), each gets a guess from what its unlock times show of the play (how many sittings, how long they ran, over how many days, how rare the achievements are) and the kind of game it is, weighed with IGDB's typical time for the game × the share of its achievements you unlocked where IGDB knows one. Tested on 473 games that do report hours, the guess was within a factor of two for two in three; each game's page shows the range its hours likely fall in. Once a platform has 40 games with real hours and achievements, those tune its guesses to how you play: when your real hours usually run 15% or more over or under such a guess, the guesses move with them (between half and twice). The unlock times date it. An Xbox 360 game Xbox does report time for gets a guess too, for its years on the 360: that time is only the play on a newer console. These **assumed hours** are entries of their own with their own pattern and name in every chart and total; nothing a platform reported is changed, and with the setting off none are left. `GET /api/v1/history/assumed` says what the setting adds, or would add.
-- **Corrections:** the **Improve history** page lists the least certain games first. Answer "mostly played in 2023, Apr–Jun" with two taps per game (spread evenly over that period), or choose "Don't chart". It also shows how much of your history is solidly dated, and takes the Steam licenses paste.
-- **Context for every answer:** each game shows what is known about it: the release date (store or IGDB), the day it was added to your library, first and last played, the first and last achievement before tracking (with their names), the unlocks by month, the first tracked session, and the other platforms' history of the same game. **When did you play this?** (a game's **Set dates**, or **Exact dates…** on Improve history) puts all of it beside the date fields, with "Start here" / "End here" on each date and **Use the evidence** for the whole span.
-- **Check your dates:** dates you set, or estimates you confirmed, that achievements or the platform's own dates disagree with ("21 achievements unlocked before this start", "Xbox says it was last played after this end") are listed on Improve history and on the game page, until you fix them, let Vestigo date them, or keep yours.
+- **Corrections:** the **Date old games** page (Library › Tidy up) lists the least certain games first. Answer "mostly played in 2023, Apr–Jun" with two taps per game (spread evenly over that period), or choose "Leave out of charts". It also shows how much of your history is solidly dated, and takes the Steam licenses paste.
+- **Context for every answer:** each game shows what is known about it: the release date (store or IGDB), the day it was added to your library, first and last played, the first and last achievement before tracking (with their names), the unlocks by month, the first tracked session, and the other platforms' history of the same game. **When did you play this?** (**When you played it** under a game's **Fix this game**, or **Exact dates…** on Date old games) puts all of it beside the date fields, with "Start here" / "End here" on each date and **Use the evidence** for the whole span.
+- **Check your dates:** dates you set, or estimates you confirmed, that achievements or the platform's own dates disagree with ("21 achievements unlocked before this start", "Xbox says it was last played after this end") are listed on Date old games and on the game page, until you fix them, let Vestigo date them, or keep yours.
 
 Each platform also *reports* history differently:
 - Steam writes totals when a game closes and stamps last-played at **launch**.
@@ -309,7 +648,7 @@ Synced sessions can be moved to history: delete them, or untick "count in stats"
 
 ## Screenshots and clips
 
-Open **More → Captures**, or choose **Captures** on a game. The server folder is optional.
+Open **Captures** in the menu (under **More** on a phone), or choose **Captures** on a game. The server folder is optional.
 Everyone who can open the library can view the media in that folder. Use a dedicated folder
 and set a library password before enabling it on a shared network.
 

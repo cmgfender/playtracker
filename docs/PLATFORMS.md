@@ -39,7 +39,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - **Retries:** 429 and 5xx responses are retried, and `Retry-After` is respected.
 
 **Limitations:**
-- **No session history and no purchase date.** The API only returns lifetime totals. The purchase date is on your [licenses page](https://store.steampowered.com/account/licenses/), which the API can't read: copy the table and paste it on **Improve history** (`POST /api/v1/accounts/:id/licenses`). Products are matched to games by title (editions included; soundtracks, DLC and bundles are skipped), and the earliest date becomes the start of that game's history window. English month names are parsed.
+- **No session history and no purchase date.** The API only returns lifetime totals. The purchase date is on your [licenses page](https://store.steampowered.com/account/licenses/), which the API can't read: copy the table and paste it on **Date old games** (Steam dates) (`POST /api/v1/accounts/:id/licenses`). Products are matched to games by title (editions included; soundtracks, DLC and bundles are skipped), and the earliest date becomes the start of that game's history window. English month names are parsed.
 - **Playtime is written when the game exits.** A game left running shows up on the sync after it closes.
 - **Offline play** is reported when the client reconnects. It's tracked through `playtime_disconnected`, and sessions are tagged "includes offline play". If the delta is larger than the real time since the last sync, the excess is filed as undated history instead of an impossible session.
 - **Privacy:** your profile and "Game details" must be **Public**. Presence also needs a public profile; private profiles get a clear warning.
@@ -574,5 +574,5 @@ When a game is first seen with existing playtime, that time is history, not play
    - **Undatable time:** kept as undated history, which counts toward lifetime totals only.
 5. **Re-dating:**
    - **Automatic:** whenever new evidence arrives (achievements or release dates from background enrichment).
-   - **Manual:** the **Improve history** page ranks games by uncertain hours (low-confidence + undated, medium at half weight) and takes a year / quarter / month answer per game (`GET /api/v1/history/review`). Exact dates can be set on the game page, or choose "Don't chart".
+   - **Manual:** the **Date old games** page ranks games by uncertain hours (low-confidence + undated, medium at half weight) and takes a year / quarter / month answer per game (`GET /api/v1/history/review`). Exact dates can be set on the game page, or choose "Don't chart".
    - **Everything at once:** from the System page.
