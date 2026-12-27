@@ -18,7 +18,8 @@ export function hiddenKinds(value) {
 
 /** Whether a trophy, reached or coming, may be shown. */
 export const showsTrophy = (hide) => (x) => !(hide.has('achievements') && ACHIEVEMENT_TROPHIES.has(x.kind))
-  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && x.kind === 'streak');
+  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && x.kind === 'streak')
+  && !(hide.has('genres') && ['genres', 'genre_games', 'genre_hours'].includes(x.kind));
 /** Whether a fact, of today or of this day in earlier years, may be shown. */
 export const showsFact = (hide) => (x) => !(hide.has('achievements') && x.event === 'unlocked') && !(hide.has('streaks') && x.kind === 'streak');
 
