@@ -43,6 +43,7 @@ import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
+import { leanToward, ruledOut } from './gametaste.js';
 import { askGames } from './ask-games.js';
 import { BRAND } from '../brand.js';
 
@@ -421,16 +422,18 @@ export function suggest(db, opts = {}) {
   let justPlayed = null;
   if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
   const scored = [];
+  // a genre or theme you never want (gametaste.js): not what you are playing, Keep going, or what you asked for in words
+  const never = mode === 'keep' || asked ? null : ruledOut(db);
   for (const g of rows) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
         : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
-          : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);
@@ -466,6 +469,7 @@ export function suggest(db, opts = {}) {
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
+  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
@@ -498,6 +502,14 @@ export function suggest(db, opts = {}) {
     if (over) {
       c.score = clamp01(c.score - over.less);
       c.x.why.passed = { text: `Suggested first on ${over.days} days and not taken up, so it moved down for now`, value: over.days, negative: true };
+    }
+    const asks = toward.get(c.g.id);
+    if (asks?.by) {
+      c.score = clamp01(c.score + asks.by);
+      const up = asks.by > 0;
+      const names = (up ? asks.more : asks.less).slice(0, 2).join(' and ');
+      const said = [names && `${up ? 'more' : 'less'} ${names}`, ...(up ? asks.toward : asks.off)].filter(Boolean).slice(0, 2);
+      if (said.length) c.x.why.taste = { text: `You asked for ${said.join(' and ')}${up || names ? '' : ', so it moved down'}`, value: null, negative: true };
     }
     const off = lean.get(c.g.id);
     if (off) {
@@ -560,6 +572,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
+  if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });
   if (x.why.tonight) reasons.push({ id: 'tonight', text: x.why.tonight.text, value: x.why.tonight.value });
   return {
     game_id: g.id,
