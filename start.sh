@@ -14,7 +14,8 @@ for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; 
   case $limit in '' | *[!0-9]*) continue ;; esac # ("max": no limit)
   [ $((limit / 1048576)) -lt "$mb" ] && mb=$((limit / 1048576))
 done
-case $VESTIGO_MEMORY_MB in '' | *[!0-9]*) ;; *) mb=$VESTIGO_MEMORY_MB ;; esac
+# (without zeros in front: the shell reads 0128 as an octal number, and stops)
+case $VESTIGO_MEMORY_MB in '' | *[!0-9]*) ;; *) mb=$(echo "$VESTIGO_MEMORY_MB" | sed 's/^0*//'); mb=${mb:-0} ;; esac
 
 case $NODE_OPTIONS in
   *max-old-space-size* | *max_old_space_size*) ;;

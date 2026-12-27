@@ -25,6 +25,7 @@ test('start.sh tells Node how much memory there is, only where that is little', 
   assert.equal(run({ VESTIGO_MEMORY_MB: '512' }), server);
   assert.equal(run({ VESTIGO_MEMORY_MB: '16000' }), server);
   assert.equal(run({ VESTIGO_MEMORY_MB: '128', NODE_OPTIONS: '--max-old-space-size=90' }), server, 'one set by hand is kept');
+  assert.equal(run({ VESTIGO_MEMORY_MB: '0128' }), `--max-old-space-size=57 --max-semi-space-size=1 ${server}`, 'a zero in front does not stop the start');
   assert.match(run({ VESTIGO_MEMORY_MB: 'lots' }), /--expose-gc/, 'one that is no number is not used');
 });
 
