@@ -178,10 +178,11 @@ async function apiResponse(e, url) {
       const label = old?.label || crypto.randomUUID();
       await cache.put(SESSION, Response.json({ label, at: Date.now(), authEnabled: auth.auth_enabled === true }));
     });
-  } else if (game && (req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
+  } else if (game && (req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
     const data = await res.clone().json().catch(() => null);
     await finishGameCopies();
     if (epoch !== generation || revision !== libraryRevision) return res;
+    if (res.redirected || res.headers.has('X-Vestigo-Offline')) return res;
     const edit = game.confirm(req.method, res.status, data);
     if (edit) await updateCache(cache => reviseSavedGames(cache, edit));
   } else if (keep && res.ok) {

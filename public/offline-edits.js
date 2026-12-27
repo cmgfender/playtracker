@@ -1,13 +1,14 @@
 // Use only gameRow fields for a new list item. Edit receipts and details
 // (including entries, dates and private change history) stay out of lists.
 const listFields = ['id','title','cover_url','status','rating','notes','favorite','hidden','merge_locked',
-  'played','is_played','minutes','recent_minutes','manual_system','platforms','entry_count','last_played_at','created_at','updated_at'];
+  'have','have_via','paid','played','is_played','minutes','recent_minutes','manual_system','platforms','entry_count','last_played_at','created_at','updated_at'];
 
 function belongs(game, url) {
   if (!game) return false;
   const hidden = url.get('hidden');
   if (hidden === 'only' ? !game.hidden : !['true','all'].includes(hidden) && game.hidden) return false;
   if (['true','1'].includes(url.get('favorite')) && !game.favorite) return false;
+  if (url.get('have') && !url.get('have').split(',').includes(game.have || 'none')) return false;
   return !url.get('status') || url.get('status').split(',').includes(game.status);
 }
 
@@ -31,20 +32,30 @@ function orderRows(items, sort) {
 // Only a live, confirmed result can change an offline game. The PATCH reply
 // lacks the detail page's sessions and charts. Keep those from the GET.
 function gameEdit(path, method, status, data) {
-  const [route, query] = path.split('?');
+  const [target, query] = path.split('?');
+  const ownership = method === 'PUT' && target.endsWith('/ownership');
+  const route = ownership ? target.slice(0,-'/ownership'.length) : target;
   const match = /^\/games\/(\d+)$/.exec(route);
   if (!match || ['1','true'].includes(new URLSearchParams(query).get('dry_run'))) return null;
   const id = Number(match[1]);
   const ok = status >= 200 && status < 300;
   const remove = (method === 'DELETE' && ok && data?.ok === true)
     || (method === 'GET' && status === 404 && data?.error === 'Game not found');
-  if (!remove && !(method === 'PATCH' && ok && data?.id === id && typeof data.title === 'string')) return null;
+  if (ownership) {
+    // A partial receipt updates just these three fields. Never put the
+    // subscription table, or any detail-only fields, into saved list rows.
+    if (!ok || !data || (data.id !== undefined && data.id !== id)
+        || !(data.have === null || typeof data.have === 'string')
+        || !(data.have_via === null || typeof data.have_via === 'string')
+        || !(data.paid === null || (Number.isFinite(data.paid) && data.paid >= 0))) return null;
+    data = {have:data.have,have_via:data.have_via,paid:data.paid};
+  } else if (!remove && !(method === 'PATCH' && ok && data?.id === id && typeof data.title === 'string')) return null;
   function patch(game) {
     const next = {...game};
-    for (const key of ['title','notes','status','rating','cover_url','hidden','favorite','merge_locked','played','is_played','dates','updated_at']) {
+    for (const key of ['title','notes','status','rating','cover_url','hidden','favorite','merge_locked','played','is_played','dates','updated_at','have','have_via','paid']) {
       if (key in data && key in game) next[key] = data[key];
     }
-    if (Array.isArray(game.sessions) && game.title !== data.title) {
+    if (!ownership && Array.isArray(game.sessions) && game.title !== data.title) {
       next.sessions = game.sessions.map(row => row.game_id === id ? {...row,title:data.title} : row);
     }
     return next;
@@ -70,15 +81,16 @@ function gameEdit(path, method, status, data) {
       if (index < 0) {
         // For an incomplete page we need the previous detail from this
         // session to know whether the totals already included the game.
-        if ([...url.keys()].some(k => !['limit','offset','sort','hidden','favorite','status'].includes(k))) return value;
+        if ([...url.keys()].some(k => !['limit','offset','sort','hidden','favorite','status','have'].includes(k))) return value;
         const hasRow = g => g?.id === id && g.entry_count > 0 && Number.isFinite(g.minutes) && Array.isArray(g.platforms);
         if (total > value.items.length) {
           if (!hasRow(detail)) return value;
           if (belongs(detail,url)) before = detail;
         }
         if (!remove) {
-          if (!hasRow(data)) return value;
-          if (belongs(data,url)) next = Object.fromEntries(listFields.filter(k => k in data).map(k => [k,data[k]]));
+          const row = ownership && hasRow(detail) ? patch(detail) : data;
+          if (!hasRow(row)) return value;
+          if (belongs(row,url)) next = Object.fromEntries(listFields.filter(k => k in row).map(k => [k,row[k]]));
         }
         if (!!before === !!next) return value;
       } else {
@@ -107,27 +119,61 @@ function gameEdit(path, method, status, data) {
   };
 }
 
+// The older subscription save returns a list in currency units. The
+// combined ownership save returns Settings' map in hundredths. Only
+// replace the saved subscription table after a complete live receipt.
+function priceEdit(path, data, game) {
+  const prices = data?.subscriptions;
+  const list = path === '/subscriptions';
+  if (!prices || typeof prices !== 'object' || Array.isArray(prices) !== list) return null;
+  const subscriptions = Object.create(null);
+  for (const row of Object.values(prices)) {
+    if (typeof row?.name !== 'string' || !row.name.trim() || !Number.isFinite(row.monthly) || row.monthly < 0) return null;
+    const monthly = list ? Math.round(row.monthly * 100) : row.monthly;
+    if (!Number.isSafeInteger(monthly)) return null;
+    subscriptions[row.name.toLowerCase()] = {name:row.name,monthly};
+  }
+  return {
+    route: game?.route || '/settings',
+    matches: key => key === '/settings' || !!game?.matches(key),
+    update(key, value, detail) {
+      if (key !== '/settings') return game.update(key,value,detail);
+      return value && typeof value === 'object' && !Array.isArray(value) ? {...value,subscriptions} : value;
+    },
+  };
+}
+
 // A pending read must not replace a newer edit. Two edits may both
 // succeed, including on different games. Only reject the older result
 // when a later request for the same game has already been confirmed.
 globalThis.vestigoGameRequests = function () {
   const latest = new Map();
-  let issued = 0, listRevision = 0;
+  let issued = 0, listRevision = 0, priceOrder = 0;
   return path => {
-    const match = /^\/games(?:\/(\d+))?(?:\?|$)/.exec(path);
-    if (!match) return null;
-    const id = match[1];
-    const snapshot = id ? latest.get(id) : listRevision;
+    const match = /^\/games(?:\/(\d+)(?:\/ownership)?)?(?:\?|$)/.exec(path);
+    const prices = path === '/subscriptions' || path === '/settings';
+    if (!match && !prices) return null;
+    const id = match?.[1];
+    const revision = () => prices ? priceOrder : id ? latest.get(id) : listRevision;
+    const snapshot = revision();
     const order = ++issued;
     return {
-      current: () => snapshot === (id ? latest.get(id) : listRevision),
+      current: () => snapshot === revision(),
       confirm(method, status, data) {
-        if (!id || latest.get(id) > order) return null;
-        const edit = gameEdit(path, method, status, data);
-        if (!edit) return null;
-        latest.set(id, order);
-        listRevision++;
-        return edit;
+        if (id && latest.get(id) > order) return null;
+        const edit = id && gameEdit(path, method, status, data);
+        if (edit) {
+          latest.set(id, order);
+          listRevision++;
+        }
+        if (method === 'PUT' && status >= 200 && status < 300 && order > priceOrder && (edit || path === '/subscriptions')) {
+          const withPrices = priceEdit(path,data,edit);
+          if (withPrices) {
+            priceOrder = order;
+            return withPrices;
+          }
+        }
+        return edit || null;
       },
     };
   };

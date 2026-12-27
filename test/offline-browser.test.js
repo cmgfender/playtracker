@@ -405,3 +405,84 @@ test('a stalled offline copy cannot hold the live library open indefinitely', {t
     release('{"items":[],"total":0}');
   }
 });
+
+for (const method of ['PATCH', 'PUT']) {
+  test('offline ownership and price follow the saved game after ' + method, async () => {
+    const cache = new Map(), run = worker(cache);
+    await run('/auth/status',ok);
+    const old = {id:4,title:'Lantern Lake',have:'bought',have_via:null,paid:49,minutes:90,hidden:false,platforms:['manual'],entry_count:1};
+    const detail = {...old,sessions:[{game_id:4,title:old.title,minutes:90}]};
+    const change = {have:'subscription',have_via:'Second Pass',paid:null};
+    const reply = method === 'PATCH' ? {...old,...change} : {...change,subscriptions:{'second pass':{monthly:1700}}};
+    const path = '/games/4' + (method === 'PUT' ? '/ownership' : '');
+    await run('/games/4',() => Response.json(detail));
+    const page = {items:[old],total:1,total_minutes:90};
+    for (const url of ['/games','/games?have=bought']) await run(url,() => Response.json(page));
+    await run('/games?have=subscription,none',() => Response.json({items:[],total:0,total_minutes:0}));
+    await run(path,() => Response.json(reply),method);
+    const next = worker(cache);
+    const read = async route => (await next(route,disconnected)).json();
+    assert.deepEqual(await read('/games/4'),{...detail,...change});
+    assert.deepEqual(await read('/games'),{...page,items:[{...old,...change}]});
+    assert.deepEqual(await read('/games?have=bought'),{items:[],total:0,total_minutes:0});
+    assert.deepEqual(await read('/games?have=subscription,none'),{...page,items:[{...old,...change}]});
+  });
+}
+
+test('ownership receipts reject previews, errors, other IDs and missing fields', () => {
+  const request = globalThis.vestigoGameRequests();
+  const path = '/games/7/ownership';
+  const change = { have: null, have_via: null, paid: 0 };
+  const earlier = request('/games/7');
+  assert.equal(request(path + '?dry_run=true').confirm('PUT',200,change),null);
+  assert.equal(request(path).confirm('PUT',409,change),null);
+  assert.equal(request(path).confirm('PUT',200,{...change,id:9}),null);
+  assert.equal(request(path).confirm('PUT',200,{have:null,paid:0}),null);
+  assert.equal(request(path).confirm('PUT',200,{...change,paid:'unknown'}),null);
+  assert.equal(earlier.current(),true);
+  const pending = request(path);
+  const edit = request(path).confirm('PUT',200,change);
+  assert.equal(earlier.current(),false);
+  assert.equal(pending.confirm('PUT',200,change),null);
+  const old = {id:7,title:'Evergreen',have:'borrowed',have_via:'Library',paid:null,minutes:35,entry_count:1,platforms:['manual']};
+  assert.deepEqual(edit.update('/games/7?sessions=8',old),{...old,...change});
+  assert.deepEqual(edit.update('/games?have=none',{items:[],total:0},old),{items:[{...old,...change}],total:1});
+  assert.equal(edit.matches('/games/70'),false);
+});
+
+test('a restart keeps the monthly price in Settings after either save, including zero and removal', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status',ok);
+  const settings = {currency:'CAD',subscriptions:{}};
+  await run('/settings',() => Response.json(settings));
+  const read = async () => (await worker(cache)('/settings',disconnected)).json();
+  const save = subscriptions => run('/subscriptions',() => Response.json({subscriptions}),'PUT');
+  await save([{name:'Day Pass',monthly:9.95}]);
+  assert.deepEqual(await read(),{...settings,subscriptions:{'day pass':{name:'Day Pass',monthly:995}}});
+  const reply = {have:'subscription',have_via:'Day Pass',paid:null,subscriptions:{'day pass':{name:'Day Pass',monthly:0}}};
+  await run('/games/2/ownership',() => Response.json(reply),'PUT');
+  assert.deepEqual(await read(),{...settings,subscriptions:reply.subscriptions});
+  await save([]);
+  assert.deepEqual(await read(),settings);
+});
+
+test('late and invalid receipts cannot overwrite a newer shared rate', () => {
+  const request = globalThis.vestigoGameRequests();
+  const earlier = request('/settings');
+  const old = request('/games/1/ownership');
+  const rate = {name:'Pass',monthly:1250};
+  const data = {have:'subscription',have_via:'Pass',paid:null,subscriptions:{pass:rate}};
+  const edit = request('/games/2/ownership').confirm('PUT',200,data);
+  assert.equal(earlier.current(),false);
+  assert.equal(edit.matches('/settings'),true);
+  assert.equal(edit.matches('/games/1'),false);
+  const late = old.confirm('PUT',200,{...data,subscriptions:{}});
+  assert.equal(late.matches('/games/1'),true);
+  assert.equal(late.matches('/settings'),false);
+  const fresh = request('/settings');
+  for (const bad of [null,{},[{name:'Pass',monthly:-1}],[{name:'Pass'}]]) {
+    assert.equal(request('/subscriptions').confirm('PUT',200,{subscriptions:bad}),null);
+  }
+  assert.equal(request('/subscriptions').confirm('PUT',409,{subscriptions:[]}),null);
+  assert.equal(fresh.current(),true);
+});
