@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason, PHONE } from './helpers/ui-e2e-harness.js';
+
+const ui = { skip:skipReason || false, timeout:60000 };
+async function open(t, options = {}) {
+  const guard = installFetchGuard();
+  t.after(() => guard.restore());
+  const server = await startApp();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const h = await openPage(browser,server.origin,options);
+  t.after(() => h.close());
+  h.page.setDefaultTimeout(7000);
+  const visit = async path => {
+    await h.page.goto(server.origin+path);
+    await waitView(h.page);
+  };
+  return {page:h.page,server,visit,errors:h.rec.pageErrors};
+}
+
+test('on a phone every riddle is reachable without giving away the answer', ui, async t => {
+  const {page,visit,errors} = await open(t,{viewport:PHONE,reducedMotion:'reduce'});
+  await visit('/milestones');
+  await page.locator('.sc-door').click();
+  const cards = page.locator('[data-card]');
+  await cards.first().waitFor();
+  assert.equal(await cards.count(),6);
+  assert.equal(await page.locator('.sc-award').count(),0);
+  assert.equal(await page.locator('.sc-clue').count(),0);
+  const card = cards.first();
+  await card.focus();
+  await page.keyboard.press('Enter');
+  const riddle = await card.locator('.sc-clue').innerText();
+  await page.keyboard.press('Space');
+  assert.notEqual(await card.locator('.sc-clue').innerText(),riddle);
+  await page.keyboard.press('Enter');
+  assert.equal(await card.locator('.sc-clue').count(),0);
+  const seen = new Set();
+  for (let i=0; i<4; i++) {
+    for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
+    if (i < 3) {
+      await card.click();
+      await page.locator('[data-sc-deal]').click();
+      assert.equal(await page.locator('.sc-clue').count(),0);
+      assert.equal(await page.locator('[data-card]:focus').count(),1);
+    }
+  }
+  assert.equal(seen.size,20);
+  const more = page.locator('[data-sc-more]');
+  for (let i=0; i<3; i++) await more.click();
+  assert.equal(await cards.count(),20);
+  assert.equal(await more.isVisible(),false);
+  assert.equal(await page.locator('[data-card]:focus').count(),1);
+  await page.locator('.sc-back').click();
+  await page.locator('.sc-door').waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test('found cards link to the right game, preserve filters and fit narrow screens with large text', ui, async t => {
+  const {page,visit,server,errors} = await open(t,{viewport:{width:340,height:750},colorScheme:'light',phone:true});
+  const title = 'Moon & Star <Edition> ' + 'Quest'.repeat(18);
+  const {id} = await server.ok('/games',{method:'POST',body:{title}});
+  await server.ok('/sessions',{method:'POST',body:{game_id:id,date:'2024-02-29',minutes:75}});
+  await visit('/milestones?show=all');
+  await page.locator('.sc-door').click();
+  const game = page.locator('.sc-award a').first();
+  await game.waitFor();
+  assert.equal(await game.getAttribute('href'),'/game/'+id);
+  assert.equal(await game.locator(':scope > span').textContent(),title);
+  assert.match(await page.locator('.sc-award').first().innerText(),/2024/);
+  await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; document.documentElement.classList.add('big-type'); });
+  await page.locator('[data-sc-jump]').click();
+  assert.equal(await page.locator('.sc-bar h2:focus').count(),1);
+  await page.locator('[data-card]').first().click({clickCount:2});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1));
+  assert.match(await page.locator('.sc-back').getAttribute('href'),/show=all/);
+  await game.click();
+  await page.locator('#g-more').waitFor();
+  assert.equal(new URL(page.url()).pathname,'/game/'+id);
+  assert.deepEqual(errors,[]);
+});
+
+test('an older server leaves the original Trophy case available and a retry can recover', ui, async t => {
+  const {page,visit,errors} = await open(t);
+  await page.route('**/stats/secret-trophies',r => r.fulfill({status:404,json:{error:'Unavailable'}}),{times:1});
+  await visit('/milestones?view=secrets');
+  assert.match(await page.locator('#view [role=alert]').innerText(),/Update/);
+  assert.equal(await page.locator('.sc-back').getAttribute('href'),'/milestones');
+  await page.locator('[data-sc-retry]').click();
+  await page.locator('[data-sc-deck]').waitFor();
+  assert.deepEqual(errors,[]);
+});
