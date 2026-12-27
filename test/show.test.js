@@ -3,7 +3,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
-import { INFO_KINDS, hiddenKinds, trimGlance, trimShowcase } from '../src/services/show.js';
+import { INFO_KINDS, hiddenKinds, trimGlance, trimShowcase, showsTrophy } from '../src/services/show.js';
 import { validateSettings } from '../src/services/settings.js';
 import * as page from '../public/show.js';
 
@@ -112,4 +112,11 @@ describe('the widgets and the TV', () => {
     await set('');
     assert.deepEqual(Object.keys(await h.get('/showcase')), Object.keys(whole.showcase));
   });
+});
+
+test('hiding genres keeps awards out of the TV and widget even with no category field', () => {
+  const hide = hiddenKinds('genres');
+  const list = ['genres', 'genre_hours', 'genre_games', 'series_games', 'hours'].map(kind => ({kind}));
+  assert.deepEqual(list.filter(showsTrophy(hide)), list.slice(3));
+  assert.deepEqual(list.filter(showsTrophy(new Set())), list);
 });

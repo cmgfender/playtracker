@@ -127,6 +127,15 @@ function secondAccount(info, names) {
 }
 
 export async function accountModal(platforms, existing = null, label = existing?.name, linked = []) {
+  // the app's sample library has no services to sign in to: say where to do it, not an empty list
+  if (window.vestigoApp?.demo) {
+    modal({
+      title: 'This is the sample library',
+      body: `<p style="margin:0">Its accounts are made up, so there is nothing to connect here. To connect Steam, Xbox, PlayStation or Nintendo, open your own library with the button at the top of the screen.</p>`,
+    });
+    return;
+  }
+  const inApp = Boolean(window.vestigoApp);
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
@@ -140,13 +149,13 @@ export async function accountModal(platforms, existing = null, label = existing?
         ${a.sign_in?.waiting ? '<p class="small">Waiting for iCloud Keychain. You can rename this account now. To change connection settings, wait for your sign-in or enter a new one below.</p>' : ''}
         <div class="field"><label for="acc-name">Display name</label><input class="input" id="acc-name" name="name" value="${esc(a.name)}"></div>
         ${info.fields.map((f, i, all) => `${f.more && f.more !== all[i - 1]?.more ? `<details class="acc-more"${a.config[f.key] ? ' open' : ''}><summary class="small" style="cursor:pointer">${esc(f.more)}</summary><div class="stack" style="margin-top:12px">` : ''}<div class="field"><label for="acc-field-${f.key}">${esc(f.label)}${f.required || (f.sign_in && !f.optional) ? '' : ' <span class="dim">(optional)</span>'}</label>
-          ${f.steps?.length ? `<ol class="acc-steps">${f.steps.map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
+          ${f.steps?.length ? `<ol class="acc-steps">${((inApp && f.app_steps) || f.steps).map((t) => `<li>${linkify(t)}</li>`).join('')}</ol>` : ''}
           ${f.sign_in ? `<button type="button" class="btn sm" data-sign-in="${f.sign_in === true ? '' : esc(f.sign_in)}" style="justify-self:start">${icon('external')}Open ${esc(info.label)} ${f.sign_in === true ? '' : 'Parental Controls '}sign-in</button>` : ''}
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o[0].toUpperCase() + o.slice(1))}</option>`).join('')}</select>`
             : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
             : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false">`}
           ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
-          ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>${f.more && f.more !== all[i + 1]?.more ? '</div></details>' : ''}`).join('')}
+          ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : (inApp && f.app_help) || f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>${f.more && f.more !== all[i + 1]?.more ? '</div></details>' : ''}`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}

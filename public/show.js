@@ -39,8 +39,9 @@ export const shows = (kind) => { const h = hidden(); return !h.includes(kind) &&
 // Vestigo's own trophies that count achievements (as in src/services/show.js)
 const ACHIEVEMENT_TROPHIES = ['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums'];
 export const showsTrophy = (x) => (shows('achievements') || !ACHIEVEMENT_TROPHIES.includes(x.kind))
-  && (shows('rarity') || !['rare', 'ultra_rare'].includes(x.kind)) && (shows('streaks') || x.kind !== 'streak');
-export const allTrophies = () => shows('rarity') && shows('streaks');
+  && (shows('rarity') || !['rare', 'ultra_rare'].includes(x.kind)) && (shows('streaks') || x.kind !== 'streak')
+  && (shows('genres') || !['genres', 'genre_games', 'genre_hours'].includes(x.kind));
+export const allTrophies = () => shows('rarity') && shows('streaks') && shows('genres');
 export const showsFact = (x) => (shows('achievements') || x.event !== 'unlocked') && (shows('streaks') || x.kind !== 'streak');
 
 /** GET /stats/milestones without the trophies that are hidden, its counts made anew. */
@@ -66,6 +67,6 @@ export function shownStories(list) {
 }
 
 // (a pick's reasons that say something about one of the kinds, by the ids GET /suggest gives them)
-const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings' };
+const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
 /** Why a game is suggested ([{ id, text }]), without the reasons about something hidden. */
 export const shownReasons = (list) => list.filter((r) => !REASON_KIND[r.id] || shows(REASON_KIND[r.id]));

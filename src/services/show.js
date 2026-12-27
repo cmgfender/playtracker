@@ -18,7 +18,8 @@ export function hiddenKinds(value) {
 
 /** Whether a trophy, reached or coming, may be shown. */
 export const showsTrophy = (hide) => (x) => !(hide.has('achievements') && ACHIEVEMENT_TROPHIES.has(x.kind))
-  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && x.kind === 'streak');
+  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && x.kind === 'streak')
+  && !(hide.has('genres') && ['genres', 'genre_games', 'genre_hours'].includes(x.kind));
 /** Whether a fact, of today or of this day in earlier years, may be shown. */
 export const showsFact = (hide) => (x) => !(hide.has('achievements') && x.event === 'unlocked') && !(hide.has('streaks') && x.kind === 'streak');
 
@@ -40,6 +41,7 @@ export function trimGlance(g, hide) {
 export function trimShowcase(s, hide) {
   if (!hide.size) return s;
   const out = { ...s, hide: [...hide], milestones: { reached: s.milestones.reached.filter(showsTrophy(hide)), coming: s.milestones.coming.filter(showsTrophy(hide)) } };
+  if (hide.has('genres') && s.legends) out.legends = s.legends.filter(x => x.kind !== 'genre' && x.kind !== 'maker');
   const fact = showsFact(hide);
   out.facts = { ...s.facts, facts: s.facts.facts.filter(fact), on_this_day: s.facts.on_this_day.filter(fact) };
   out.played_on_this_day = s.played_on_this_day.filter(fact);

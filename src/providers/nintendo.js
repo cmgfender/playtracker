@@ -228,6 +228,13 @@ export const nintendo = {
         'On the page that follows, do not click "Select this account". Right-click it (on a phone, press and hold) and choose Copy Link Address.',
         'Paste the link below within an hour, then Connect.',
       ],
+      // in the iPhone app the sign-in opens in the system's sheet, which catches that link and fills it in
+      app_steps: [
+        'Open the Nintendo sign-in and sign in to your Nintendo Account.',
+        'Tap "Select this account". The sheet closes and the link is filled in below for you.',
+        'Then tap Connect & import (or Save, for an account you already have).',
+      ],
+      app_help: 'The link works once, and for about an hour.',
       help: `Clicking "Select this account" does nothing in Chrome, and Safari says the address is invalid: the link opens Nintendo's phone app, which a browser cannot do. That is expected. The link you copy starts with ${REDIRECT} and works once.` },
     { key: 'session_token', label: 'Session token', type: 'password', required: false, help: 'Instead of a sign-in link: a Nintendo Account session token for the Nintendo Store app (My Nintendo), from another tool. One for the Nintendo Switch Online app does not work here.' },
     ...parentalFields,

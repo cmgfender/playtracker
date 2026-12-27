@@ -98,6 +98,47 @@ describe('What should I play?', UI, () => {
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_tonight'").run(); await h.close?.(); }
   });
 
+  test('Your taste: what the library says, tuned from the picker, on a phone', async () => {
+    const tag = S.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) SELECT id, 'genre', ? FROM games WHERE id % ? = 0");
+    ['Test role-playing', 'Test puzzle', 'Test racing', 'Test shooter', 'Test strategy', 'Test platform'].forEach((n, i) => tag.run(n, i + 1));
+    const h = await home({ viewport: PHONE_SMALL });
+    const { page } = h;
+    try {
+      await card(page).getByRole('button', { name: 'Your taste' }).click();
+      const box = page.getByRole('dialog');
+      await box.getByRole('heading', { name: 'Genres' }).waitFor();
+      const less = box.locator('[data-kind=genre][data-taste=less]').first();
+      const name = await less.getAttribute('data-name');
+      await less.click();
+      await box.locator('[data-taste=less].on').first().waitFor();
+      await box.getByRole('radio', { name: 'Shorter' }).click();
+      await box.locator('[data-name=length][data-taste=less].on').waitFor();
+      assert.equal(await less.getAttribute('aria-checked'), 'true');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vestigo-taste.png` });
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      assert.deepEqual(await labelViolations(page), []);
+      assert.ok(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).genre[name]);
+      assert.deepEqual(JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value).dial, { length: 'less' });
+      // a lot shows once the dial points somewhere, and Never rules a genre out
+      const lot = box.getByRole('button', { name: 'A lot: Length' });
+      assert.equal(await box.getByRole('button', { name: 'A lot: Age' }).count(), 0);
+      await lot.click();
+      await box.locator('[data-firm=length].on[aria-pressed=true]').waitFor();
+      await box.locator(`[data-kind=genre][data-taste=never][data-name="${name}"]`).click();
+      await box.locator('[data-taste=never].on').waitFor();
+      const kept = JSON.parse(S.db.prepare("SELECT value FROM settings WHERE key = 'suggest_taste'").get().value);
+      assert.deepEqual([kept.firm, kept.genre[name]], [{ length: true }, 'never']);
+      const wide = await overflow(page, PHONE_SMALL.width);
+      assert.ok(wide.doc <= wide.client, JSON.stringify(wide));
+      assert.deepEqual(await labelViolations(page), []);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/vestigo-taste-never.png` });
+      await box.getByRole('button', { name: 'Start over' }).click();
+      await box.locator('[data-taste=less].on, [data-taste=never].on, [data-firm].on').first().waitFor({ state: 'detached' });
+      clean(h);
+    } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
+  });
+
   test('Home card: the API\'s main pick and two alternates with their reasons; labelled controls; links to the game', async () => {
     const h = await home();
     const { page } = h;

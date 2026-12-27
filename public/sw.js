@@ -19,7 +19,7 @@ async function finishGameCopies() {
 }
 const VERSION = 'vestigo-v2';
 const SHELL = ['/', '/brand.css', '/app.css', '/brand.js', '/app.js', '/older.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/show.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
-  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/homeassistant.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js', '/chosenfile.js'];
+  '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/homeassistant.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/secret-trophies.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js', '/chosenfile.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
 
@@ -178,10 +178,11 @@ async function apiResponse(e, url) {
       const label = old?.label || crypto.randomUUID();
       await cache.put(SESSION, Response.json({ label, at: Date.now(), authEnabled: auth.auth_enabled === true }));
     });
-  } else if (game && (req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
+  } else if (game && (req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE' || res.status === 404)) {
     const data = await res.clone().json().catch(() => null);
     await finishGameCopies();
     if (epoch !== generation || revision !== libraryRevision) return res;
+    if (res.redirected || res.headers.has('X-Vestigo-Offline')) return res;
     const edit = game.confirm(req.method, res.status, data);
     if (edit) await updateCache(cache => reviseSavedGames(cache, edit));
   } else if (keep && res.ok) {

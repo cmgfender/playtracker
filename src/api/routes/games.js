@@ -6,7 +6,7 @@ import { computeStats, dataVersion, lifetime, memo, sessionMemo } from '../../se
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
-import { cents } from '../../services/cost.js';
+import { cents, money, setSubscription, subscriptions, subKey } from '../../services/cost.js';
 import { gameExpansions } from '../../services/expansions.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -19,7 +19,7 @@ import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../serv
 import { gameStory } from '../../services/gamestory.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameListSQL, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 // Fetch just the copies in this page and filter. Do not hydrate game detail
@@ -69,7 +69,7 @@ export function register(r, app, ctx) {
     const today = computeStats(db, { range: '1d', group: 'day', weekStartsOn, estimates: 'exclude' });
     const recent = db.prepare(`${SESSION_SELECT} WHERE s.kind = 'play' AND e.excluded = 0 ORDER BY s.sort_time DESC, s.id DESC LIMIT 12`).all().map(sessionRow);
     // (the library aggregate behind it is most of this call: kept until the next write)
-    const nowPlaying = memo(db, `now-playing:${recentFromDay()}`, () => db.prepare(`${GAME_LIST} WHERE rec.recent_minutes > 0 AND g.hidden = 0 ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map(gameRow));
+    const nowPlaying = playingLately(db);
     const accounts = db.prepare('SELECT * FROM accounts ORDER BY id').all().map(parseAccount).map((a) => publicAccount(a, sync));
     const pending = db.prepare("SELECT COUNT(*) n FROM sessions WHERE kind = 'play' AND sort_time > ? AND created_at > ?").get(Date.now() - 30 * 86_400_000, Date.now() - 86_400_000).n;
     const errors24h = db.prepare("SELECT COUNT(*) n FROM logs WHERE level = 'error' AND time > ?").get(Date.now() - 86_400_000).n;
@@ -153,12 +153,14 @@ export function register(r, app, ctx) {
     const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
-    const base = `${source ? gameListSQL(source) : GAME_LIST} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
+    const conditions = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const cacheKey = JSON.stringify([source, args, where]);
-    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${base})`).get(...args));
+    const totals = memo(db, `games-count:${cacheKey}`, () => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(minutes), 0) m, COALESCE(MAX(minutes), 0) mx FROM (${gameOrderSQL(source, conditions)} ${conditions})`).get(...args));
     const identify = q.identify === 'true';
     const items = memo(db, `games:${cacheKey}:${order}:${limit}:${offset}:${identify}`, () => {
-      const page = db.prepare(`${base} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args,...rank,limit,offset).map(gameRow);
+      // which games are on the page, in order, then what each of them shows
+      const ids = db.prepare(`${gameOrderSQL(source, `${conditions} ${order}`)} ${conditions} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, ...rank, limit, offset).map((g) => g.id);
+      const page = gamesOf(db, ids, source, source ? values : []);
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
@@ -324,7 +326,9 @@ export function register(r, app, ctx) {
     const game = getGame(routeId(c.params.id));
     // sessions=n: the newest n only (the TV draws 8); 300 at most, as always
     const sessionLimit = clamp(c.query.sessions, 300, 0, 300);
-    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND s.kind IN ('play', 'baseline') ORDER BY s.sort_time DESC, s.id DESC LIMIT ?`).all(game.id, sessionLimit).map(sessionRow);
+    // (which ones, from the index alone; then those and no others are read whole)
+    const sessions = db.prepare(`${SESSION_SELECT} WHERE s.id IN (SELECT n.id FROM sessions n INDEXED BY sessions_entry_kind_time WHERE n.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND n.kind IN ('play', 'baseline')
+      ORDER BY n.sort_time DESC, n.id DESC LIMIT ?) ORDER BY s.sort_time DESC, s.id DESC`).all(game.id, sessionLimit).map(sessionRow);
     const stats = computeStats(db, { range: 'all', gameId: game.id, group: 'month', weekStartsOn: settings.get('week_starts_on'), topLimit: 1 });
     return { ...game, delete_version: deleteVersion(game.id), sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
   }, {
@@ -369,6 +373,47 @@ export function register(r, app, ctx) {
   // what services/assumed.js reads of a game as finished, and whether hours are guessed for a copy of it
   const finished = (g) => !!(g && (['beaten', 'completed'].includes(g.status) || g.beaten_on || g.completed_on));
   const guessable = (id) => !!db.prepare(`SELECT 1 FROM entries e WHERE e.game_id = ? AND ${assumedSql('e')} LIMIT 1`).get(id);
+  // The game and a shared subscription rate are one save in "How you have it".
+  // A stale sheet must not change another game's rate or erase a newer purchase.
+  r.put('/api/v1/games/:id/ownership', (c) => {
+    const id = routeId(c.params.id);
+    const b = c.body;
+    if (!b?.expected_game || !b.previous || !('have' in b) || !('paid' in b)) {
+      throw new HttpError(400, 'Open the game again before saving how you have it.');
+    }
+    checkSelectedGame(db, id, b.expected_game);
+    const cur = db.prepare('SELECT have, have_via, paid FROM games WHERE id = ?').get(id);
+    if (cur.have !== b.previous.have || cur.have_via !== b.previous.have_via || money(cur.paid) !== b.previous.paid) {
+      throw new HttpError(409, 'How you have this game changed elsewhere. Reload the game and check the price.');
+    }
+    const { have, have_via } = haveFields(b);
+    const paid = cents(b.paid, 'What you paid');
+    const rate = 'monthly' in b;
+    if (rate) {
+      if (have !== 'subscription' || !have_via) throw new HttpError(400, 'Name the subscription to give it a price.');
+      const current = subscriptions(settings)[subKey(have_via)]?.monthly ?? null;
+      if (money(current) !== b.expected_monthly) {
+        throw new HttpError(409, 'This subscription price changed elsewhere. Reload the game and check the monthly price.');
+      }
+    }
+    try {
+      return tx(db, () => {
+        const prices = rate ? setSubscription(settings, have_via, b.monthly) : subscriptions(settings);
+        db.prepare('UPDATE games SET have = ?, have_via = ?, paid = ?, updated_at = ? WHERE id = ?')
+          .run(have, have_via, paid, Date.now(), id);
+        return { have, have_via, paid: money(paid), subscriptions: prices };
+      }, { preview: dry(c) });
+    } finally {
+      // A preview or a failed second write must not leave a new rate in memory.
+      if (rate) settings.cache = null;
+    }
+  }, {
+    summary: 'Save how you have a game and optionally change the shared monthly price together',
+    body: '{ expected_game: { title, created_at }, previous: { have, have_via, paid }, have, have_via?, paid, monthly?, expected_monthly? (required with monthly, null if unpriced) }',
+    query: { dry_run: 'true to preview without saving' },
+    returns: '{ have, have_via, paid, subscriptions (as in Settings, prices in hundredths) }',
+  });
+
   r.patch('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     checkSelectedGame(db, id, c.body?.expected_game);

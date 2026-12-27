@@ -4,7 +4,8 @@ test
 node_modules
 *.db*
 .github
-scripts
+scripts/*
+!scripts/prepare-image.js
 docs
 unraid/*
 !unraid/vestigo.xml

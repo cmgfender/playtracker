@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
+import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
@@ -51,6 +52,7 @@ export const readOnlyAllowed = (method, pathname) => (method === 'GET' || method
 const HOME_PATHS = /^\/api\/v1\/(homeassistant\/[\w/-]+|captures\/(media|thumb)\/\w+)\/?$/;
 export const homeAllowed = (method, pathname) => HOME_PATHS.test(pathname) && (method === 'GET' || method === 'HEAD' || !pathname.includes('/captures/'));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const PACKED_DIR = path.join(__dirname, '..', 'packed'); // (in the image: scripts/prepare-image.js)
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 // the commit the image was built from (CI sets it), so diagnostics say exactly which build runs
 const REVISION = /^[0-9a-f]{7,40}$/i.test(env('REVISION', '')) ? env('REVISION').slice(0, 7) : null;
@@ -167,7 +169,10 @@ export function versionedPage(html, files) {
   };
 }
 
-function staticServer(dir, { dev }) {
+/** What a file of public/ is called once compressed: by its content, so another version's is never served for it. */
+export const packedName = (raw, coding) => `${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32)}.${coding}`;
+
+function staticServer(dir, { dev, packed = PACKED_DIR }) {
   const cache = new Map();
   const read = async (file) => {
     let raw, stat;
@@ -208,7 +213,10 @@ function staticServer(dir, { dev }) {
     return { versions, entry: { ...index, raw, etag: `"${crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 16)}"`, csp: pageCsp(html), br: undefined, gz: undefined } };
   };
   const opening = () => (page ??= versioned().catch(() => null).then((v) => { if (!v) page = null; return v; }));
-  const encoded = (f, coding) => (f[coding] ??= (coding === 'br' ? brotli(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(f.raw, { level: 9 })));
+  const compress = (raw, coding) => (coding === 'br' ? brotli(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(raw, { level: 9 }));
+  // (compressed already when the image was built, found by its content: seconds of work on a slow machine)
+  const encoded = (f, coding) => (f[coding] ??= dev ? compress(f.raw, coding)
+    : fs.promises.readFile(path.join(packed, packedName(f.raw, coding))).catch(() => compress(f.raw, coding)));
   return async (req, res, pathname, version = null) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
@@ -335,7 +343,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
   backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'));
-  const db = openDb(dbFile);
+  const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
   let answers = null;
@@ -602,6 +610,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     });
   });
   server.on('clientError', (err, socket) => { socket.destroy(); });
+  // Node hangs up on a browser that was quiet for 5 seconds. While a slow machine worked on a long answer, a
+  // request could already be waiting on such a connection: it was cut off instead of answered.
+  server.keepAliveTimeout = 75_000;
   if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
   let closed = false;
   return {
@@ -622,8 +633,13 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       server.close();
       log.detachDb();
       if (answers) { keepAnswers(db, null); answers.close(); }
+      let checkWeekly = false;
+      try { checkWeekly = settings.get('library_check') === 'weekly'; } catch { /* already closed */ }
       try { db.close(); } catch { /* already closed */ }
+      noteLeft(db, dbFile, codeId, checkWeekly);
     },
+    // (the iPhone's app put away: iOS may end it there)
+    putAway: () => { if (!closed) noteLeft(db, dbFile, codeId, settings.get('library_check') === 'weekly'); },
   };
 }
 

@@ -4,6 +4,7 @@ import { records } from '../../services/insights.js';
 import { libraryLease } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
+import { gameTaste, setGameTaste } from '../../services/gametaste.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { forgetToday, recordSeen } from '../../services/passed.js';
 import { setTonight } from '../../services/tonight.js';
@@ -105,7 +106,7 @@ export function register(r, app, ctx) {
 
   // ---------- what should I play? ----------
   const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or tonight: shares genres with one you are not in the mood for), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed and tonight), '
+    + 'reasons: [{ id (fit|recent|momentum|finish|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or tonight: shares genres with one you are not in the mood for, or taste: you asked for more or less of its genre, theme or maker), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed, taste and tonight), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
@@ -132,7 +133,7 @@ export function register(r, app, ctx) {
       q: 'a few plain words, up to 160 characters: only games that fit them ("90s RPGs", "short co-op", "something like Hades but not horror"). Read by fixed rules on this server',
     },
     returns: `{ mode, mode_label, minutes (the time used for the fit, null = any), long, platform, chase, seed, count, typical_session_minutes (the player's median tracked session) | null, picks: [${PICK_DOC}], `
-      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode or with q), tonight (not in the mood for it), not_asked (does not fit q) }, '
+      + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, ruled_out (a genre or theme set to never in POST /suggest/taste; not a game you are playing, keep mode or with q), platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode or with q), tonight (not in the mood for it), not_asked (does not fit q) }, '
       + 'asked: { understood: [text], ignored: [words nothing matched] } | null (with q), tonight: { until, games: [{ id, title }] } | null (POST /suggest/tonight), '
       + 'taken_up (picks you said you want to play; GET /suggest/feedback says what came of them), '
       + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new, tried and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
@@ -174,6 +175,17 @@ export function register(r, app, ctx) {
     summary: 'Not in the mood: leave a game out, and move the ones like it down, until 4 in the morning. Nothing lasting is learned from it',
     body: '{ game_id, undo? } or { clear: true }',
     returns: '{ ok, tonight: { until, games: [{ id, title }] } | null }',
+  });
+
+  r.get('/api/v1/suggest/taste', () => gameTaste(db), {
+    summary: 'Your taste: the genres, themes and makers of the games you played for an hour or rated, and what you asked for more or less of',
+    returns: '{ games, rated, usual (your average rating, 0-10) | null, genre, theme, developer: [{ name, games, minutes, rated, average (0-10) | null }] (most played first, up to 40; a maker from two games), '
+      + 'tuned: { genre, theme: { name: more | less | never }, developer: { name: more | less }, dial: { length, age, known, praise: more | less }, firm: { dial: true (a lot) } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
+  });
+  r.post('/api/v1/suggest/taste', (c) => setGameTaste(db, settings, c.body), {
+    summary: 'Ask What should I play? for more or less of a genre, a theme or a maker, or for shorter or longer (dial length), older or newer (age), lesser or well known (known) or well-reviewed (praise, more only) games. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
+    body: '{ kind: genre | theme | developer | dial, name, lean: less | same | more, or never for a genre or theme: its games leave the picks, except one you are playing; firm (on a dial): true = a lot, twice the pull and up to 12 of 100 } or { clear: true }',
+    returns: '{ ok, tuned (as GET /suggest/taste) }',
   });
 
   // ---------- duplicates ----------

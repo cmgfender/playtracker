@@ -71,8 +71,8 @@ export async function legendsPage(view, stale) {
       `<a class="btn sm ghost" href="/legends/series" data-link>${l.series_total > l.series.length ? `All ${l.series_total} series` : 'All series'}${arrow()}</a>`) : ''}
     ${l.generations.length || l.off_console ? section('generations', 'Console generations', 'What you played on each generation\'s consoles, from when you got one until most of your play moved to the next.', grid(l.generations) + offConsole(l.off_console)) : ''}
     ${l.trends.length ? section('trends', 'Trends', 'The things games were into for a while, and whether you were there', grid(l.trends, 'trends')) : ''}
-    ${(l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
-    ${l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}
+    ${shows('genres') && (l.genres || []).length ? section('genres', 'Genres and worlds', 'The kinds of games you keep choosing, each with its own career', grid(l.genres, 'genres')) : ''}
+    ${shows('genres') && l.makers.length ? section('makers', 'Makers', 'The studios and publishers behind what you play', grid(l.makers, 'makers')) : ''}
     ${l.platforms.length > 1 ? section('platforms', 'Platforms', 'Where you played', grid(l.platforms)) : ''}`;
   view.addEventListener('click', async (e) => {
     if (e.target.closest('[data-era-add]')) return eraModal();
@@ -162,6 +162,12 @@ function gameRow(g) {
 }
 
 export async function legendPage(view, kind, id, stale) {
+  if (!shows('genres') && (kind === 'genre' || kind === 'maker')) {
+    setTitle('Legends');
+    view.innerHTML = `<div class="page-h"><div><h1>Legends</h1><p>Genres and makers are hidden. To see this story, turn on “Genres and details” in Settings.</p></div></div>
+      <div class="row wrap"><a href="/settings#show" data-link class="btn primary">What to show</a><a href="/legends" data-link class="btn">Back to Legends</a></div>`;
+    return;
+  }
   let key = id;
   try { key = decodeURIComponent(id); } catch { /* a malformed %-escape: the id as it is */ }
   const l = await api(`/legends/${kind}/${encodeURIComponent(key)}`);

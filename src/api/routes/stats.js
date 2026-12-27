@@ -7,6 +7,7 @@ import { achievementOverview } from '../../services/achoverview.js';
 import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
 import { milestones, milestonesKept, MARKS, CATEGORIES } from '../../services/milestones.js';
+import { secretTrophies } from '../../services/secret-trophies.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail, franchisesToFind } from '../../services/franchises.js';
 import { legends, legend, addEra, listEras, updateEra, removeEra, dismissEra, LEGEND_KINDS } from '../../services/legends.js';
@@ -211,6 +212,12 @@ export function register(r, app, ctx) {
     returns: '{ minutes, games, platforms: [{ platform, name, minutes, games }] (most played first), achievements, gamerscore, platinums, completed, '
       + 'rarest: { name, description, icon_url, rarity (%), unlocked_at, game_id, title, platform } | null, top_game: { game_id, title, cover_url, minutes, share } | null }',
   });
+  r.get('/api/v1/stats/secret-trophies', () => secretTrophies(db), {
+    summary: 'Personal discoveries from dated play and exact game dates. Hidden games and excluded copies are left out.',
+    tag: 'stats',
+    returns: '{ found: [{ id, theme, name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ theme, hint, clue, today, close }] }',
+  });
+
   r.get('/api/v1/stats/milestones', async (c) => {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);

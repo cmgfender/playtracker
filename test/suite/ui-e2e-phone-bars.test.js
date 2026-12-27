@@ -21,7 +21,7 @@ async function inApp(path, { bars = true, readOnly = false, viewport = PHONE } =
   const h = await openPage(browser, S.origin, { viewport, phone: true, colorScheme: 'light' });
   await h.page.addInitScript(({ bars, readOnly }) => {
     window.told = [];
-    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {},
+    window.vestigoApp = Object.freeze({ mode: 'server', demo: false, readOnly, server: location.origin, version: '1.1', openSettings() {}, share() {}, haptic() {}, nav() {}, pullToRefresh(f) { window.pull = f; },
       ...(bars ? { bars(f) { window.fromApp = f; }, barState(s) { window.told.push(s); } } : {}) });
   }, { bars, readOnly });
   await h.page.goto(`${S.origin}${path}`);
@@ -126,6 +126,17 @@ describe('the iPhone app draws the bars', UI, () => {
       await h.until((s) => s && !s.titleShown, 'the large title says it');
       await h.page.evaluate(() => window.scrollTo(0, 600));
       await h.until((s) => s.titleShown, 'the bar says it');
+    } finally { await h.close(); }
+  });
+
+  test('pulling again and again with every account paused says so once', async () => {
+    const h = await inApp('/sessions');
+    try {
+      await h.page.evaluate(async () => { for (let i = 0; i < 3; i++) await window.pull(); });
+      const toasts = h.page.locator('#toasts .toast:not(.out)');
+      assert.deepEqual(await toasts.locator('.toast-msg').allTextContents(), ['All your accounts are paused']);
+      await toasts.locator('.toast-act').click();
+      await waitUntil(() => new URL(h.page.url()).pathname === '/accounts', { message: 'its button still opens Accounts' });
     } finally { await h.close(); }
   });
 

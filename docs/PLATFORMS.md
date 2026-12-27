@@ -39,7 +39,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - **Retries:** 429 and 5xx responses are retried, and `Retry-After` is respected.
 
 **Limitations:**
-- **No session history and no purchase date.** The API only returns lifetime totals. The purchase date is on your [licenses page](https://store.steampowered.com/account/licenses/), which the API can't read: copy the table and paste it on **Improve history** (`POST /api/v1/accounts/:id/licenses`). Products are matched to games by title (editions included; soundtracks, DLC and bundles are skipped), and the earliest date becomes the start of that game's history window. English month names are parsed.
+- **No session history and no purchase date.** The API only returns lifetime totals. The purchase date is on your [licenses page](https://store.steampowered.com/account/licenses/), which the API can't read: copy the table and paste it on **Date old games** (Steam dates) (`POST /api/v1/accounts/:id/licenses`). Products are matched to games by title (editions included; soundtracks, DLC and bundles are skipped), and the earliest date becomes the start of that game's history window. English month names are parsed.
 - **Playtime is written when the game exits.** A game left running shows up on the sync after it closes.
 - **Offline play** is reported when the client reconnects. It's tracked through `playtime_disconnected`, and sessions are tagged "includes offline play". If the delta is larger than the real time since the last sync, the excess is filed as undated history instead of an impossible session.
 - **Privacy:** your profile and "Game details" must be **Public**. Presence also needs a public profile; private profiles get a clear warning.
@@ -123,7 +123,7 @@ Nintendo has no public API. Vestigo reads the play history the Nintendo Store ap
 
 **Signing in:**
 1. In the account form, choose **Open Nintendo sign-in** and sign in to your Nintendo Account.
-2. On the "Select this account" page, don't click the button: right-click it (long-press on a phone) and copy the link. It starts with `npf5c38e31cd085304b://auth`. The link opens Nintendo's phone app, so clicking it in a browser does nothing (Chrome) or says the address is invalid (Safari). That is expected.
+2. On the "Select this account" page, don't click the button: right-click it (long-press on a phone) and copy the link (in the iPhone app, tap it: the app fills the link in). It starts with `npf5c38e31cd085304b://auth`. The link opens Nintendo's phone app, so clicking it in a browser does nothing (Chrome) or says the address is invalid (Safari). That is expected.
 3. Paste it into **Sign-in link** within an hour and save. Each link works once.
 
 Vestigo exchanges the link for a session token, which lasts about two years. The code verifier behind the link never leaves the server. If you already have a session token for the Nintendo Store app (My Nintendo) from another tool, you can paste it instead; one for the Nintendo Switch Online app does not work here.
@@ -574,5 +574,5 @@ When a game is first seen with existing playtime, that time is history, not play
    - **Undatable time:** kept as undated history, which counts toward lifetime totals only.
 5. **Re-dating:**
    - **Automatic:** whenever new evidence arrives (achievements or release dates from background enrichment).
-   - **Manual:** the **Improve history** page ranks games by uncertain hours (low-confidence + undated, medium at half weight) and takes a year / quarter / month answer per game (`GET /api/v1/history/review`). Exact dates can be set on the game page, or choose "Don't chart".
+   - **Manual:** the **Date old games** page ranks games by uncertain hours (low-confidence + undated, medium at half weight) and takes a year / quarter / month answer per game (`GET /api/v1/history/review`). Exact dates can be set on the game page, or choose "Don't chart".
    - **Everything at once:** from the System page.

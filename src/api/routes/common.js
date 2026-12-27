@@ -2,6 +2,7 @@
 import { knownLaunch, originalPlay } from '../../services/release-evidence.js';
 import { playedOn } from '../../services/playedon.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from '../../services/played.js';
+import { memo } from '../../services/stats.js';
 import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
 import { describeSchedule } from '../../services/schedule.js';
@@ -195,16 +196,19 @@ export function recentFromDay() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 export const IS_PLAYED = `(agg.played_entry OR ${GAME_HISTORY})`;
+// A title-wide completion alone cannot tell us which of several copies was played.
+const playedSQL = (source) => (source
+  ? `(agg.played_entry OR (${GAME_HISTORY} AND NOT EXISTS
+        (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.id NOT IN selected)))`
+  : IS_PLAYED);
 // Keep the original list contract for unfiltered pages and older clients.
 // A source filter selects entry IDs once, before summing, sorting or paging.
 // Only literal SQL from the route is used here. All filter values are bound.
-export function gameListSQL(source = '') {
+// `of`: only the games of a JSON list of ids, named twice (after the source's values, and after the day).
+// (estimated is named so that the index by day is searched for these days, not read through)
+export function gameListSQL(source = '', { of = false } = {}) {
   const selected = source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : '';
-  // A title-wide completion alone cannot tell us which of several copies was played.
-  const played = source
-    ? `(agg.played_entry OR (${GAME_HISTORY} AND NOT EXISTS
-        (SELECT 1 FROM entries x WHERE x.game_id=g.id AND x.id NOT IN selected)))`
-    : IS_PLAYED;
+  const played = playedSQL(source);
   return `WITH ${selected} agg AS (
     SELECT game_id,
       COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
@@ -215,14 +219,51 @@ export function gameListSQL(source = '') {
       MAX(${ENTRY_HISTORY}) played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
-    FROM entries e ${source ? 'WHERE e.id IN selected' : ''} GROUP BY game_id),
+    FROM entries e WHERE ${source ? 'e.id IN selected' : '1'} ${of ? 'AND e.game_id IN (SELECT value FROM json_each(?))' : ''} GROUP BY game_id),
   rec AS (
-    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND day >= ?
-      ${source ? 'AND entry_id IN selected' : ''} GROUP BY game_id)
+    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ?
+      ${source ? 'AND entry_id IN selected' : ''} ${of ? 'AND game_id IN (SELECT value FROM json_each(?))' : ''} GROUP BY game_id)
   SELECT g.*, ${played} is_played, agg.minutes, agg.excluded_minutes, agg.platforms, agg.manual_system, agg.entry_count, agg.last_played_entry, agg.last_session, COALESCE(rec.recent_minutes, 0) recent_minutes
   FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
 }
 export const GAME_LIST = gameListSQL();
+
+/**
+ * The same games, the same values asked for in the same places, with only what a list is counted and put in
+ * order by: g.id, minutes and recent_minutes. A page of a big library is told apart by this, and the rest
+ * (names of systems, what each copy says of its play) is read for the games on the page alone.
+ * needs: the conditions and the order it is for. What they do not name is not worked out.
+ */
+export function gameOrderSQL(source, needs) {
+  const played = /\b(played_entry|is_played)\b/.test(needs);
+  const recent = /\brecent_minutes\b/.test(needs);
+  return `WITH ${source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : ''} agg AS (
+    SELECT game_id,
+      COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
+      COUNT(*) entry_count,
+      ${played ? `MAX(${ENTRY_HISTORY}) played_entry,` : ''}
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
+    FROM entries e ${source ? 'WHERE e.id IN selected' : ''} GROUP BY game_id),
+  rec AS (${recent ? `
+    SELECT game_id, SUM(minutes) recent_minutes FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND day >= ?
+      ${source ? 'AND entry_id IN selected' : ''} GROUP BY game_id` : 'SELECT 0 game_id, 0 recent_minutes WHERE ? IS NULL'})
+  SELECT g.id, agg.minutes, ${played ? `${playedSQL(source)} is_played,` : ''} COALESCE(rec.recent_minutes, 0) recent_minutes
+  FROM games g JOIN agg ON agg.game_id = g.id LEFT JOIN rec ON rec.game_id = g.id`;
+}
+
+/** The rows of these games, as a list shows them, in the order of `ids`. source: only these copies of them, with its values. */
+export function gamesOf(db, ids, source = '', values = []) {
+  const list = JSON.stringify(ids);
+  const rows = new Map(db.prepare(gameListSQL(source, { of: true })).all(...values, list, recentFromDay(), list).map((g) => [g.id, gameRow(g)]));
+  return ids.map((id) => rows.get(id));
+}
+
+/** The dozen games played in the last two weeks, the latest first (kept until the next write). */
+export const playingLately = (db) => memo(db, `now-playing:${recentFromDay()}`, () => {
+  const where = 'WHERE rec.recent_minutes > 0 AND g.hidden = 0';
+  return gamesOf(db, db.prepare(`${gameOrderSQL('', where)} ${where} ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map((g) => g.id));
+});
 
 export const GAME_SORTS = {
   recent: 'MAX(agg.last_session, agg.last_played_entry) DESC, agg.minutes DESC, g.id',

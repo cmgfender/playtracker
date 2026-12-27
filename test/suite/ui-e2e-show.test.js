@@ -52,6 +52,23 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
     } finally { await h.close(); }
   });
 
+  test('the iPhone’s own library can turn off the captures its Photos album puts on games', async () => {
+    const D = await startApp({ runtime: 'ios' });
+    const h = await openPage(browser, D.origin, { viewport: PHONE });
+    const { page } = h;
+    try {
+      // (a browser on that library has no album, so no switch)
+      await page.goto(`${D.origin}/settings#show`); await waitView(page);
+      assert.equal(await page.locator('[data-show="captures"]').count(), 0);
+      await page.addInitScript(() => { window.vestigoApp = { mode: 'device', captureAlbum: true, openSettings() {} }; });
+      await page.reload(); await waitView(page);
+      await flip(page, 'captures');
+      await waitUntil(async () => (await D.ok('/settings')).hide_info === 'captures', { message: 'saved' });
+      await waitUntil(() => page.evaluate(() => document.documentElement.dataset.hide === 'captures'), { message: 'the app can see it' });
+      clean(h);
+    } finally { await h.close(); D.close(); }
+  });
+
   test('a save that fails puts the switch back', async () => {
     const h = await openPage(browser, S.origin, {});
     const { page } = h;
@@ -145,6 +162,47 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
       assert.doesNotMatch(text, /of 5/);
       clean(h);
     } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
+  });
+
+  test('Your taste leaves out the stars, genres and lengths that are hidden', async () => {
+    S.db.prepare("INSERT INTO game_tags(game_id, kind, name) VALUES (?, 'genre', 'Puzzle')").run(id);
+    const read = async (hide) => {
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: hide } });
+      const h = await openPage(browser, S.origin, {});
+      try {
+        await h.page.goto(`${S.origin}/`);
+        await waitView(h.page);
+        await h.page.locator('#dash-suggest').getByRole('button', { name: 'Your taste' }).click();
+        const box = h.page.getByRole('dialog');
+        await box.getByRole('radio', { name: 'Newer' }).waitFor();
+        const text = await box.innerText();
+        clean(h);
+        return { stars: /of 5/.test(text), genres: /Puzzle|Genres|Never/.test(text), lengths: /Shorter/.test(text) };
+      } finally { await h.close?.(); }
+    };
+    try {
+      assert.deepEqual(await read(''), { stars: true, genres: true, lengths: true });
+      assert.deepEqual(await read('ratings'), { stars: false, genres: true, lengths: true });
+      assert.deepEqual(await read('genres,lengths'), { stars: true, genres: false, lengths: false });
+    } finally {
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } });
+      S.db.prepare("DELETE FROM game_tags WHERE game_id = ? AND name = 'Puzzle'").run(id);
+    }
+  });
+
+  test('at the largest text sizes every choice in Your taste is in view', async () => {
+    const h = await openPage(browser, S.origin, { viewport: { width: 390, height: 844 } });
+    try {
+      await h.page.goto(`${S.origin}/`);
+      await waitView(h.page);
+      await h.page.evaluate(() => { document.documentElement.style.fontSize = '150%'; window.dispatchEvent(new Event('resize')); });
+      await h.page.locator('html.big-type').waitFor();
+      await h.page.locator('#dash-suggest').getByRole('button', { name: 'Your taste' }).click();
+      await h.page.getByRole('radio', { name: 'Well known' }).waitFor();
+      const cut = await h.page.locator('.sg-taste-row .seg').evaluateAll((all) => all.filter((s) => s.scrollWidth > s.clientWidth + 1).map((s) => s.getAttribute('aria-label')));
+      assert.deepEqual(cut, []);
+      clean(h);
+    } finally { await h.close?.(); }
   });
 
   test('on a phone the switches fit, are named and readable', async () => {

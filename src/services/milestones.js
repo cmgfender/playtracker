@@ -606,12 +606,14 @@ function career(db, now, today, { names: series, notAGame }, marked) {
         const before = past?.count || 0;
         const due = MARKS.sessions.map((i) => i - before).filter((i) => i > 0 && i <= count);
         // (of the long ones, the first at least as long as each mark: only they can reach one)
+        // (the longest of all is found at once, from the index by length: no session is looked through for a mark above it)
         const first = db.prepare(`SELECT s.minutes, s.sort_time t ${some} AND s.minutes >= ? ${inOrder} LIMIT 1`);
+        const longest = db.prepare(`SELECT s.minutes m ${some.replace('sessions s', 'sessions s INDEXED BY sessions_kind_minutes')} ORDER BY s.minutes DESC LIMIT 1`).get()?.m ?? 0;
         return {
           count,
           marks: !due.length ? [] : db.prepare(`SELECT i + ${before} i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${some} ${inOrder} LIMIT ${due.at(-1)})
             WHERE i IN (${due.join(',')}) ORDER BY i`).all(),
-          long: MARKS.long_session.map((h) => first.get(h * 60)),
+          long: MARKS.long_session.map((h) => (longest >= h * 60 ? first.get(h * 60) : undefined)),
           late: db.prepare(`SELECT s.started_at, s.ended_at ${some} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
             AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
         };

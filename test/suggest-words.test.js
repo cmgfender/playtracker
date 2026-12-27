@@ -3,6 +3,8 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork } from './suite/helpers/sessions-stats-harness.js';
+import { openDb } from '../src/db.js';
+import { gameTaste, leanToward, ruledOut, setGameTaste, LEAN_CAP, LEAN_FAR } from '../src/services/gametaste.js';
 import { parseAsk } from '../src/services/ask-games.js';
 
 const NOW = local(2026, 3, 18, 21);
@@ -91,4 +93,125 @@ describe('picks for words, and for tonight', () => {
     assert.equal((await h.post('/suggest/tonight', { clear: true })).tonight, null);
     assert.equal((await score(g.newer)).score, before.score);
   });
+
+  test('more or less of a genre nudges the picks, within limits, until it is taken back', async () => {
+    const all = async () => new Map((await pick()).picks.map((p) => [p.game_id, p]));
+    const before = await all();
+    const [name] = h.db.prepare("SELECT name FROM game_tags WHERE kind = 'genre' AND game_id = ?").all(g.old).map((x) => x.name);
+    const has = new Set(h.db.prepare("SELECT game_id id FROM game_tags WHERE kind = 'genre' AND name = ?").all(name).map((x) => x.id));
+    await h.post('/suggest/taste', { kind: 'genre', name, lean: 'less' });
+    for (const [id, p] of await all()) {
+      const moved = p.score - before.get(id).score;
+      if (has.has(id)) { assert.ok(moved < 0 && moved >= -9, `${p.title} ${moved}`); assert.ok(p.reasons.some((r) => r.id === 'taste')); } else assert.equal(moved, 0, p.title);
+    }
+    assert.equal((await all()).size, before.size); // a nudge leaves nothing out
+    const d = await h.get('/suggest/taste');
+    assert.deepEqual(d.tuned.genre, { [name]: 'less' });
+    assert.ok(!('suggest_taste' in await h.get('/settings')));
+    await h.post('/suggest/taste', { clear: true });
+    assert.deepEqual([...(await all()).values()].map((p) => p.score), [...before.values()].map((p) => p.score));
+    for (const body of [{}, { kind: 'mode', name: 'x', lean: 'more' }, { kind: 'genre', name: '__proto__', lean: 'more' }, { kind: 'genre', name, lean: 'lots' }, { kind: 'dial', name: 'constructor', lean: 'more' }, { kind: 'dial', name: 'praise', lean: 'less' }]) assert.throws(() => setGameTaste(h.db, null, body), { status: 400 });
+  });
+
+  test('never: a genre’s games leave the picks, but not one you are playing, Keep going or what you ask for', async () => {
+    const ids = async (q = '') => (await h.get(`/suggest?count=50&seed=7${q}`)).picks.map((p) => p.game_id);
+    const before = await ids();
+    const [name] = h.db.prepare("SELECT name FROM game_tags WHERE kind = 'genre' AND game_id = ?").all(g.old).map((x) => x.name);
+    const has = new Set(h.db.prepare("SELECT game_id id FROM game_tags WHERE kind = 'genre' AND name = ?").all(name).map((x) => x.id));
+    assert.ok(before.some((id) => has.has(id)) && before.some((id) => !has.has(id)));
+    const keep = await ids('&mode=keep');
+    await h.post('/suggest/taste', { kind: 'genre', name, lean: 'never' });
+    assert.deepEqual([...ruledOut(h.db)].sort(), [...has].sort());
+    const after = await h.get('/suggest?count=50&seed=7');
+    assert.deepEqual(after.picks.map((p) => p.game_id), before.filter((id) => !has.has(id)), 'only those games go, and nothing else moves');
+    assert.equal(after.excluded_counts.ruled_out, before.filter((id) => has.has(id)).length);
+    assert.deepEqual(await ids('&mode=keep'), keep);
+    // one you are in the middle of stays
+    const was = h.db.prepare('SELECT status FROM games WHERE id = ?').get(g.old).status;
+    h.db.prepare("UPDATE games SET status = 'playing' WHERE id = ?").run(g.old);
+    assert.ok((await ids()).includes(g.old));
+    h.db.prepare('UPDATE games SET status = ? WHERE id = ?').run(was, g.old);
+    assert.ok(!(await ids()).includes(g.old));
+    assert.deepEqual((await h.get('/suggest/taste')).doubts, []);
+    // taken back with one tap, or by starting over
+    await h.post('/suggest/taste', { kind: 'genre', name, lean: 'same' });
+    assert.deepEqual(await ids(), before);
+    assert.equal(ruledOut(h.db), null);
+    await h.post('/suggest/taste', { kind: 'theme', name: 'No such theme', lean: 'never' });
+    assert.deepEqual(await ids(), before);
+    await h.post('/suggest/taste', { clear: true });
+    for (const body of [{ kind: 'developer', name: 'x', lean: 'never' }, { kind: 'dial', name: 'length', lean: 'never' }, { kind: 'genre', name, lean: 'more', firm: true }, { kind: 'dial', name: 'length', lean: 'less', firm: 'yes' }]) assert.throws(() => setGameTaste(h.db, null, body), { status: 400 }, JSON.stringify(body));
+  });
+
+  test('a lot: a dial pulls harder the same way, within its own limit, and goes when the dial does', async () => {
+    const all = async () => new Map((await pick()).picks.map((p) => [p.game_id, p.score]));
+    const before = await all();
+    await h.post('/suggest/taste', { kind: 'dial', name: 'length', lean: 'less' });
+    const some = await all();
+    assert.deepEqual((await h.post('/suggest/taste', { kind: 'dial', name: 'length', lean: 'less', firm: true })).tuned.firm, { length: true });
+    const lot = await all();
+    let further = 0;
+    for (const [id, was] of before) {
+      const a = some.get(id) - was; const b = lot.get(id) - was;
+      assert.ok(Math.sign(a) === Math.sign(b) || a === 0 || b === 0, `${id} ${a} ${b}`);
+      assert.ok(Math.abs(b) >= Math.abs(a) && Math.abs(b) <= LEAN_FAR * 100 + 1, `${id} ${a} ${b}`);
+      if (Math.abs(b) > Math.abs(a)) further++;
+    }
+    assert.ok(further > 0);
+    for (const x of leanToward(h.db, [...before.keys()]).values()) assert.ok(Math.abs(x.by) <= LEAN_FAR && !('far' in x));
+    assert.ok(LEAN_FAR > LEAN_CAP);
+    assert.deepEqual((await h.post('/suggest/taste', { kind: 'dial', name: 'length', lean: 'less', firm: false })).tuned.firm, {});
+    assert.deepEqual([...(await all())], [...some]);
+    await h.post('/suggest/taste', { kind: 'dial', name: 'length', lean: 'more', firm: true });
+    assert.deepEqual((await h.post('/suggest/taste', { kind: 'dial', name: 'length', lean: 'same' })).tuned.firm, {});
+    assert.deepEqual([...(await all())], [...before]);
+    // a lot kept for a dial that is not set means nothing
+    h.db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('suggest_taste', ?)").run(JSON.stringify({ firm: { length: true, age: 'yes' }, genre: { X: 'never' }, developer: { Y: 'never' } }));
+    const odd = gameTaste(h.db).tuned;
+    assert.deepEqual([odd.firm, odd.genre, odd.developer], [{}, { X: 'never' }, {}]);
+    await h.post('/suggest/taste', { clear: true });
+  });
+
+  test('shorter, newer, well reviewed: a game moves by what is known of it, and says why', async () => {
+    const all = async () => new Map((await pick()).picks.map((p) => [p.game_id, p]));
+    const before = await all();
+    const moved = async (name, lean) => {
+      await h.post('/suggest/taste', { kind: 'dial', name, lean });
+      const now = await all();
+      await h.post('/suggest/taste', { clear: true });
+      return { by: (id) => now.get(id).score - before.get(id).score, why: (id) => now.get(id).reasons.find((r) => r.id === 'taste')?.text };
+    };
+    const short = await moved('length', 'less');
+    assert.ok(short.by(g.duo) > 0 && short.by(g.old) < 0 && short.by(g.old) >= -9);
+    assert.deepEqual([short.why(g.duo), short.why(g.old)], ['You asked for shorter games', 'You asked for shorter games, so it moved down']);
+    const recent = await moved('age', 'more');
+    assert.ok(recent.by(g.old) < 0);
+    // nobody has reviewed these: nothing to go by, so nothing moves
+    const good = await moved('praise', 'more');
+    assert.deepEqual([good.by(g.old), good.why(g.old)], [0, undefined]);
+  });
+});
+
+test('your own ratings push back, and no number of settings passes the limit', () => {
+  const db = openDb(':memory:');
+  const settings = { set: (o) => { for (const [k, v] of Object.entries(o)) db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, JSON.stringify(v)); } };
+  const add = (id, rating, tags) => {
+    db.prepare("INSERT INTO games(id, title, norm_title, status, rating, created_at, updated_at) VALUES (?, ?, ?, 'unset', ?, 0, 0)").run(id, `G${id}`, `g${id}`, rating);
+    db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, first_seen_at) VALUES (?, 'manual', ?, 'x', ?, 0)").run(id, `m${id}`, rating == null ? 0 : 120);
+    for (const [kind, name] of tags) db.prepare('INSERT INTO game_tags(game_id, kind, name) VALUES (?, ?, ?)').run(id, kind, name);
+  };
+  for (let i = 1; i <= 4; i++) add(i, 9, [['genre', 'Puzzle']]);
+  for (let i = 5; i <= 8; i++) add(i, 4, [['genre', 'Racing'], ['theme', 'Speed']]);
+  add(20, null, [['genre', 'Puzzle']]);
+  add(21, null, [['genre', 'Racing'], ['theme', 'Speed'], ['developer', 'Fast Co']]);
+  const by = (id) => leanToward(db, [20, 21]).get(id)?.by ?? 0;
+  setGameTaste(db, settings, { kind: 'genre', name: 'Puzzle', lean: 'less' });
+  assert.equal(by(20), -LEAN_CAP / 2);
+  assert.deepEqual(gameTaste(db).doubts, [{ kind: 'genre', name: 'Puzzle', lean: 'less' }]);
+  setGameTaste(db, settings, { kind: 'genre', name: 'Puzzle', lean: 'more' });
+  assert.equal(by(20), LEAN_CAP);
+  for (const [kind, name] of [['genre', 'Racing'], ['theme', 'Speed'], ['developer', 'Fast Co']]) setGameTaste(db, settings, { kind, name, lean: 'less' });
+  assert.equal(by(21), -LEAN_CAP);
+  assert.deepEqual(gameTaste(db).genre.map((x) => [x.name, x.games, x.average]), [['Puzzle', 4, 9], ['Racing', 4, 4]]);
+  db.close();
 });
