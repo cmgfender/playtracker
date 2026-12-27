@@ -6,7 +6,7 @@ import { computeStats, dataVersion, lifetime, memo, sessionMemo } from '../../se
 import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../services/library.js';
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
-import { cents } from '../../services/cost.js';
+import { cents, money, setSubscription, subscriptions, subKey } from '../../services/cost.js';
 import { gameExpansions } from '../../services/expansions.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -369,6 +369,47 @@ export function register(r, app, ctx) {
   // what services/assumed.js reads of a game as finished, and whether hours are guessed for a copy of it
   const finished = (g) => !!(g && (['beaten', 'completed'].includes(g.status) || g.beaten_on || g.completed_on));
   const guessable = (id) => !!db.prepare(`SELECT 1 FROM entries e WHERE e.game_id = ? AND ${assumedSql('e')} LIMIT 1`).get(id);
+  // The game and a shared subscription rate are one save in "How you have it".
+  // A stale sheet must not change another game's rate or erase a newer purchase.
+  r.put('/api/v1/games/:id/ownership', (c) => {
+    const id = routeId(c.params.id);
+    const b = c.body;
+    if (!b?.expected_game || !b.previous || !('have' in b) || !('paid' in b)) {
+      throw new HttpError(400, 'Open the game again before saving how you have it.');
+    }
+    checkSelectedGame(db, id, b.expected_game);
+    const cur = db.prepare('SELECT have, have_via, paid FROM games WHERE id = ?').get(id);
+    if (cur.have !== b.previous.have || cur.have_via !== b.previous.have_via || money(cur.paid) !== b.previous.paid) {
+      throw new HttpError(409, 'How you have this game changed elsewhere. Reload the game and check the price.');
+    }
+    const { have, have_via } = haveFields(b);
+    const paid = cents(b.paid, 'What you paid');
+    const rate = 'monthly' in b;
+    if (rate) {
+      if (have !== 'subscription' || !have_via) throw new HttpError(400, 'Name the subscription to give it a price.');
+      const current = subscriptions(settings)[subKey(have_via)]?.monthly ?? null;
+      if (money(current) !== b.expected_monthly) {
+        throw new HttpError(409, 'This subscription price changed elsewhere. Reload the game and check the monthly price.');
+      }
+    }
+    try {
+      return tx(db, () => {
+        const prices = rate ? setSubscription(settings, have_via, b.monthly) : subscriptions(settings);
+        db.prepare('UPDATE games SET have = ?, have_via = ?, paid = ?, updated_at = ? WHERE id = ?')
+          .run(have, have_via, paid, Date.now(), id);
+        return { have, have_via, paid: money(paid), subscriptions: prices };
+      }, { preview: dry(c) });
+    } finally {
+      // A preview or a failed second write must not leave a new rate in memory.
+      if (rate) settings.cache = null;
+    }
+  }, {
+    summary: 'Save how you have a game and optionally change the shared monthly price together',
+    body: '{ expected_game: { title, created_at }, previous: { have, have_via, paid }, have, have_via?, paid, monthly?, expected_monthly? (required with monthly, null if unpriced) }',
+    query: { dry_run: 'true to preview without saving' },
+    returns: '{ have, have_via, paid, subscriptions (as in Settings, prices in hundredths) }',
+  });
+
   r.patch('/api/v1/games/:id', (c) => {
     const id = routeId(c.params.id);
     checkSelectedGame(db, id, c.body?.expected_game);

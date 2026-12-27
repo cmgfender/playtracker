@@ -770,17 +770,26 @@ export async function game(view, id, stale) {
       const price = el.querySelector('#gh-price'); const priceF = el.querySelector('#gh-price-f');
       // a price is what you paid for a game of your own, or what a subscription costs a month
       const priced = (k) => (k === 'subscription' ? 'monthly' : k === 'borrowed' ? '' : 'paid');
-      const monthly = () => { const c = subs()[via.value.replace(/\s+/g, ' ').trim().toLowerCase()]?.monthly; return c == null ? null : c / 100; };
+      const previous = { have: g.have, have_via: g.have_via, paid: g.paid };
+      const prices = subs();
+      const key = () => via.value.replace(/\s+/g, ' ').trim().toLowerCase();
+      const monthly = () => (prices[key()]?.monthly == null ? null : prices[key()].monthly / 100);
       const show = (n) => (n == null ? '' : String(n));
-      let shownFor = null; // the kind of price the box was last filled for
+      // A different subscription has its own shared rate, even when the old field wasn't empty.
+      const drafts = new Map();
+      let shownFor;
       const drawPrice = () => {
         const kind = priced(picked());
-        priceF.hidden = !kind;
-        priceF.querySelector('label').textContent = kind === 'monthly' ? 'What it costs a month (optional)' : 'What you paid (optional)';
-        if (shownFor !== kind) { price.value = show(kind === 'monthly' ? monthly() : kind === 'paid' ? g.paid : null); shownFor = kind; }
+        const target = kind === 'monthly' ? 'monthly:' + key() : kind;
+        priceF.hidden = !kind || (kind === 'monthly' && !key());
+        priceF.querySelector('label').textContent = kind === 'monthly' ? 'Monthly price for all games on this subscription (optional)' : 'What you paid (optional)';
+        if (shownFor !== target) {
+          if (shownFor) drafts.set(shownFor, price.value);
+          price.value = drafts.get(target) ?? show(kind === 'monthly' ? monthly() : kind === 'paid' ? g.paid : null);
+          shownFor = target;
+        }
       };
-      // a subscription already given a price shows it as soon as it is named
-      via.addEventListener('change', () => { if (priced(picked()) === 'monthly' && !price.value) price.value = show(monthly()); });
+      via.addEventListener('input', drawPrice);
       const draw = () => {
         const way = HAVE[picked()];
         drawPrice();
@@ -806,17 +815,16 @@ export async function game(view, id, stale) {
       el.querySelector('#gh-save').addEventListener('click', async () => {
         const have = picked() || null;
         const kind = priced(have || ''); const typed = price.value.trim(); const before = g.paid;
-        const body = { expected_game: expectedGame(g), have, have_via: have && HAVE[have].via ? via.value : null, paid: kind === 'paid' && typed ? typed : null };
-        if (kind === 'monthly' && typed && !via.value.trim()) { toast('Name the subscription to give it a price.', { bad: true }); via.focus(); return; }
+        const body = { expected_game: expectedGame(g), previous, have, have_via: have && HAVE[have].via ? via.value : null, paid: kind === 'paid' && typed ? typed : null };
+        if (kind === 'monthly' && key() && typed !== show(monthly())) {
+          body.monthly = typed || null;
+          body.expected_monthly = monthly();
+        }
         let r;
         try {
-          r = await api(`/games/${id}`, { method: 'PATCH', body });
-          // the subscription's price belongs to the subscription: every game you have through it shares it
-          if (kind === 'monthly' && r.have_via && typed !== show(monthly())) {
-            const out = await api('/subscriptions', { method: 'PUT', body: { name: r.have_via, monthly: typed || null } });
-            if (state.settings) state.settings.subscriptions = Object.fromEntries(out.subscriptions.map((x) => [x.name.toLowerCase(), { name: x.name, monthly: Math.round(x.monthly * 100) }]));
-          }
+          r = await api(`/games/${id}/ownership`, { method: 'PUT', body });
         } catch (e) { return fail(e); }
+        if (state.settings) state.settings.subscriptions = r.subscriptions;
         Object.assign(g, { have: r.have, have_via: r.have_via, paid: r.paid });
         close(); toast(haveText(g) ? `Saved: ${haveText(g)}` : 'Saved');
         if (r.paid !== before) rerender(); // the hour's cost stands on the cover
