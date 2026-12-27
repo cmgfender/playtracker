@@ -485,6 +485,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chip.on .dot { box-shadow: 0 0 0 1.5px var(--on-accent); }
 /* a count inside the chosen chip is the chip's own colour, a little quieter: grey on the accent could not be read */
 html:not(.in-app) .chip.on .badge { color: var(--accent); background: var(--on-accent); border-color: transparent; }
+/* (on a phone the app's section chips are a segmented control, where the chosen one is white) */
+@media (min-width: 601px) and (min-height: 501px), (min-width: 1001px) { html.in-app .chip.on .badge { color: var(--accent); background: var(--on-accent); border-color: transparent; } }
 .chip.on .dim, .chip.on .muted { color: inherit; } /* (full strength: faded, a count on the accent fell under 4.5:1) */
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
 .badge { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 600; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
@@ -2102,7 +2104,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .sc-door { display: flex; align-items: center; gap: 18px; padding: 14px 22px; border-radius: var(--radius); border: 1px solid #625582; margin: 0 0 18px; text-decoration: none; }
 .sc-door b { display: block; font-size: 1.0625rem; }
 .sc-door small { display: block; margin-top: 2px; color: #dcdcf5; font-size: .875rem; }
-.sc-door > svg, .sc-links svg { margin-left: auto; flex: none; }
+.sc-door > svg.ic-inline:last-child, .sc-links a > svg.ic-inline:last-child { margin-left: auto; flex: none; }
 .sc-seal { width: 3rem; height: auto; flex: none; color: #ffdb88; }
 .sc-stack { flex: none; position: relative; display: grid; place-items: center; width: 42px; height: 52px; margin: 0 6px; }
 .sc-stack i, .sc-stack::before { content: ""; position: absolute; inset: 0; border: 1px solid #d8befa; transform: rotate(-16deg); background: #443777; border-radius: 6px; }
@@ -3389,7 +3391,7 @@ html.big-type .sp-era .fr-era-h { grid-template-columns: minmax(0, 1fr); }
 html.read-only :is(.memory-time, .memory-year) { display:none; }
 .hero-play { display:contents; }
 /* where the header's buttons take two rows, Captures and Add play move down together, to the right edge */
-@media (min-width:601px) and (max-width:1100px) { .hero-play { display:flex; gap:10px; margin-left:auto; } }
+@media (min-width:601px) { .hero-play { display:flex; gap:10px; margin-left:auto; } }
 @media (max-width:600px) {
   .hero-act #g-fill-hours, .hero-act #g-fill-hours + .hero-play #g-log { flex:1 1 114px; padding-inline:8px; }
   .hero-act .hero-play:has(a[href^="/captures"], [data-open-album]) {
@@ -4545,6 +4547,12 @@ html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-
   html.in-app .side { padding-left: max(14px, env(safe-area-inset-left)); }
   html.in-app .main { padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
   html.in-app .offline-bar { left: calc(240px + env(safe-area-inset-left, 0px)); padding-right: max(clamp(16px, 3vw, 40px), env(safe-area-inset-right)); }
+  /* beside the menu there is no bar, and an app has no browser's Back: a page the menu doesn't open starts with one */
+  html.in-app .shell:has(> .topbar.stepped) { grid-template-rows: auto minmax(0, 1fr); }
+  html.in-app .shell:has(> .topbar.stepped) > .side { grid-row: 1 / span 2; }
+  html.in-app .shell:has(> .topbar.stepped) > .main { grid-column: 2; padding-top: 8px; }
+  html.in-app .topbar.stepped { display: flex; visibility: visible; grid-column: 2; width: 100%; max-width: 1400px; margin-inline: auto; padding: calc(12px + var(--offline-h, 0px)) clamp(16px, 3vw, 40px) 0; }
+  html.in-app .topbar.stepped > :not(.top-back) { display: none; }
 }
 @media (hover: none) { html.in-app .side-search kbd, .pal-opt kbd { display: none; } } /* (no keyboard to press it on) */
 /* the largest text: two covers across, so names and badges have room, and a page's line never outgrows its title */

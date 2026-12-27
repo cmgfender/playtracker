@@ -77,6 +77,49 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await close(); }
   });
 
+  test('an iPad on its side: a page the menu does not open starts with Back, and the menu\'s own pages have none', async () => {
+    const { page, close } = await inApp('/library', 'server', { viewport: { width: 1210, height: 834 } });
+    const back = page.locator('.top-back');
+    try {
+      assert.equal(await back.isVisible(), false, 'Library is in the menu');
+      await page.locator('#view a[href^="/game/"]').first().click();
+      await back.waitFor();
+      assert.equal(await back.innerText(), 'Library');
+      const at = await page.evaluate(() => {
+        const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+        return { menu: box('.side'), back: box('.top-back'), page: box('#view') };
+      });
+      assert.ok(at.back.left >= at.menu.right, 'beside the menu');
+      assert.ok(at.back.bottom <= at.page.top + 1, 'above the page');
+      assert.equal(at.menu.height, 834, 'the menu keeps the full height');
+      await page.setViewportSize({ width: 834, height: 1210 });
+      await waitUntil(async () => (await page.locator('.tabbar').isVisible()) && (await back.isVisible()), { message: 'upright: the bars, Back among them' });
+      await page.setViewportSize({ width: 1210, height: 834 });
+      await back.click();
+      await waitUntil(() => page.evaluate(() => location.pathname === '/library'), { message: 'back on Library' });
+      await back.waitFor({ state: 'hidden' });
+      await page.locator('.side a[href="/settings"]').click();
+      await waitUntil(() => page.evaluate(() => location.pathname === '/settings'));
+      await waitView(page);
+      assert.equal(await back.isVisible(), false, 'Settings is in the menu too');
+    } finally { await close(); }
+  });
+
+  test('an iPad: the count in the chosen section can be read', async () => {
+    for (const viewport of [{ width: 834, height: 1210 }, { width: 1210, height: 834 }]) {
+      const { page, close } = await inApp('/librarian', 'server', { viewport });
+      try {
+        const c = await page.evaluate(() => {
+          const chip = document.querySelector('.subnav .chip.on');
+          const count = chip.querySelector('.badge') || chip.appendChild(Object.assign(document.createElement('span'), { className: 'badge accent', textContent: '1' }));
+          return { chip: getComputedStyle(chip).backgroundColor, count: getComputedStyle(count).backgroundColor, text: getComputedStyle(count).color };
+        });
+        assert.equal(c.text, c.chip, 'the accent on white');
+        assert.notEqual(c.count, c.chip);
+      } finally { await close(); }
+    }
+  });
+
   test('the tab you are on is tinted, label and all', async () => {
     const { page, close } = await inApp('/library');
     try {
