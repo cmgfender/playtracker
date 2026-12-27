@@ -172,6 +172,13 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'weekly', { message: 'saved' });
       await page.locator('[data-seg=backup_mode] [data-v=daily]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'daily', { message: 'saved back' });
+      // how often the file is checked for damage: every time until you choose Weekly
+      const check = page.locator('[data-seg=library_check]');
+      assert.equal(await check.locator('.on').innerText(), 'Every time');
+      await check.locator('[data-v=weekly]').click();
+      await waitUntil(async () => (await S.ok('/settings')).library_check === 'weekly', { message: 'weekly saved' });
+      await check.locator('[data-v=always]').click();
+      await waitUntil(async () => (await S.ok('/settings')).library_check === 'always', { message: 'every time again' });
       // The list may be out of date while the confirmation is open.
       // Check the displayed version, not a token fetched after the change.
       const file = path.join(dir, 'backups', name);

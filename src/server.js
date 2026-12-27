@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
+import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
@@ -342,7 +343,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
   backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'));
-  const db = openDb(dbFile);
+  const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
   let answers = null;
@@ -632,8 +633,13 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       server.close();
       log.detachDb();
       if (answers) { keepAnswers(db, null); answers.close(); }
+      let checkWeekly = false;
+      try { checkWeekly = settings.get('library_check') === 'weekly'; } catch { /* already closed */ }
       try { db.close(); } catch { /* already closed */ }
+      noteLeft(db, dbFile, codeId, checkWeekly);
     },
+    // (the iPhone's app put away: iOS may end it there)
+    putAway: () => { if (!closed) noteLeft(db, dbFile, codeId, settings.get('library_check') === 'weekly'); },
   };
 }
 

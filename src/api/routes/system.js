@@ -1,7 +1,7 @@
 // Logs, system details, the TV showcase and the widget numbers.
 import { providers } from '../../providers/index.js';
 import { INTERRUPTED, parseAccount } from '../../services/sync.js';
-import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime, memo } from '../../services/stats.js';
+import { computeStats, hiddenGames, dayKey, heatmap, letGo, lifetime } from '../../services/stats.js';
 import { achievementStats, achievementProgress } from '../../services/achievements.js';
 import { facts, playedOnThisDay } from '../../services/facts.js';
 import { destination } from '../../services/webhook.js';

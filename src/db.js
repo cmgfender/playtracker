@@ -8,6 +8,7 @@ import { canonicalPlatform, rememberSeparatePlays, repairPlatforms } from './ser
 import { BRAND } from './brand.js';
 import { FIRST_DATE } from './util.js';
 import { SMALL } from './services/small.js';
+import { lastCheck, checked } from './services/filecheck.js';
 import { env } from './env.js';
 
 /** Shipped steps never change (test/migrations-order.test.js), so their text is not type-checked. @type {any[]} */
@@ -610,16 +611,20 @@ function renormalizeTitles(db) {
 /** The schema version this build migrates a database to. */
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-export function openDb(file) {
+/** version(): of the program opening it, for Settings' Weekly check (services/filecheck.js). Without one the file is always checked. */
+export function openDb(file, { version = null } = {}) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   // Check existing libraries before changing the journal or running migrations.
-  if (file !== ':memory:') {
+  const known = file !== ':memory:' && version ? lastCheck(file, version) : null;
+  if (known != null) checked(db, known);
+  else if (file !== ':memory:') {
     try {
       db.exec('PRAGMA busy_timeout = 5000');
       if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') {
         throw new Error('Library integrity check failed. Keep the original file and compare a verified backup before restoring.');
       }
+      checked(db, Date.now());
     } catch (error) {
       db.close();
       throw error;

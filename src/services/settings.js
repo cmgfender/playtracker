@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
   backup_time: '03:30',
   fixes_keep: 200,
   fixes_days: 120,
+  library_check: 'always',    // the library file is checked for damage: 'always' (each time it is opened) | 'weekly' (services/filecheck.js)
   backup_keep: 7,             // scheduled backups kept (1..90); the oldest beyond this are removed
 
   // UI (stored server-side so every device gets the same look)
@@ -87,6 +88,7 @@ const ENUMS = {
   webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise'],
   webhook_on: ['sessions', 'always', 'errors'],
   backup_mode: ['daily', 'weekly', 'off'],
+  library_check: ['always', 'weekly'],
 };
 const BOOLS = new Map([[true, true], ['true', true], [1, true], ['1', true], [false, false], ['false', false], [0, false], ['0', false]]);
 

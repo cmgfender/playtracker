@@ -275,7 +275,7 @@ export const SETTINGS_INDEX = [
   ]],
   ['Your data', [
     ['import', 'Import', 'upload', '#0ea5e9', 'csv json gametrack trueachievements yamtrack floppy savepoint slaanesh switch spreadsheet paste file zip'],
-    ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy'],
+    ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy damage check integrity'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
     ['homeassistant', 'Home Assistant', 'home', '#18bcf2', 'smart home hacs automation voice assist lights console plug timer webhook'],
@@ -670,6 +670,7 @@ Celeste,PC,1:30</pre>
             : onDevice ? `Your library is on this ${DEVICE}. Check iCloud status in App settings before switching devices or removing the app.`
             : bk && !bk.dir ? 'This server keeps the library in memory. Restarting it clears the library.'
             : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
+          ${bk && !bk.dir ? '' : segSetting('library_check', 'Check for damage', [['always', 'Every time'], ['weekly', 'Weekly']], s, `${BRAND.name} checks your library when it ${onDevice ? 'opens' : 'starts'}. Weekly makes a large library open sooner, but damage could go unnoticed for up to a week. It still checks after an update, or if ${BRAND.name} stopped in the middle of a change.`)}
           <h2 style="margin:16px 0 2px" id="backups">Automatic backups</h2>
           ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'

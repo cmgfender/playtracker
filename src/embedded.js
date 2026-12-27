@@ -15,6 +15,7 @@ let instance = null;
 export const schemaVersion = SCHEMA_VERSION;
 
 let readOnly = false;
+let shown = false; // the app is on the screen (setForeground): away from it iOS may end it at any moment
 
 /**
  * Open (migrating when needed) the library at `dbFile` and start the scheduler. readOnly: a viewer
@@ -119,12 +120,14 @@ export function handle({ method = 'GET', url, headers = {}, body = null }) {
  */
 export async function syncDue(opts) {
   if (!instance || readOnly) return { ran: 0 };
-  return instance.app.sync.syncDue(opts || {});
+  try { return await instance.app.sync.syncDue(opts || {}); } finally { if (!shown) instance?.putAway(); }
 }
 
 /** The app went to the background (no live presence polls: iOS stops them anyway) or came back. */
 export function setForeground(foreground) {
+  shown = !!foreground;
   instance?.app.sync.setPresencePaused(!foreground);
+  if (!shown) instance?.putAway();
 }
 
 /** A consistent copy of the library at `dest` (for iCloud). Returns its size in bytes. */
