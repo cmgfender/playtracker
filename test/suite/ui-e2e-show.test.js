@@ -173,6 +173,21 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
     }
   });
 
+  test('at the largest text sizes every choice in Your taste is in view', async () => {
+    const h = await openPage(browser, S.origin, { viewport: { width: 390, height: 844 } });
+    try {
+      await h.page.goto(`${S.origin}/`);
+      await waitView(h.page);
+      await h.page.evaluate(() => { document.documentElement.style.fontSize = '150%'; window.dispatchEvent(new Event('resize')); });
+      await h.page.locator('html.big-type').waitFor();
+      await h.page.locator('#dash-suggest').getByRole('button', { name: 'Your taste' }).click();
+      await h.page.getByRole('radio', { name: 'Well known' }).waitFor();
+      const cut = await h.page.locator('.sg-taste-row .seg').evaluateAll((all) => all.filter((s) => s.scrollWidth > s.clientWidth + 1).map((s) => s.getAttribute('aria-label')));
+      assert.deepEqual(cut, []);
+      clean(h);
+    } finally { await h.close?.(); }
+  });
+
   test('on a phone the switches fit, are named and readable', async () => {
     const h = await openPage(browser, S.origin, { ...PHONE });
     const { page } = h;
