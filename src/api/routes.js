@@ -15,6 +15,7 @@ import { whichDays } from '../services/gaps.js';
 import { timerPlaying } from '../services/timer.js';
 import { memoryYearOptions } from '../services/classics.js';
 import { isPlaythrough, PLAYED_ON, playthroughQuestions } from '../services/playthroughs.js';
+import { gameStory } from '../services/gamestory.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED, gameMemo } from '../services/stats.js';
@@ -96,7 +97,7 @@ function context(app) {
   };
   const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
   const FIX_RET = ` The answer carries change: ${CHANGE_DOC} (POST /changes/{id}/undo takes it back).`;
-  function getGame(id) {
+  function getGame(id, { withStory = false } = {}) {
     const base = db.prepare(`SELECT g.*, ${GAME_PLAYED} AS is_played FROM games g WHERE g.id = ?`).get(id);
     const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, COUNT(*) entry_count,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries WHERE game_id = ?`).get(id);
@@ -147,7 +148,11 @@ function context(app) {
     const gameAch = combineSummaries(entries.filter((e) => !e.excluded).map((e) => e.achievements));
     const firstSeen = Math.min(...entries.map((e) => e.first_seen_at));
     const meta = gameMeta(db, id);
+    // On a full game page the story also builds the franchise index. Let it share the
+    // yearly history with that index. Edit and preview responses need no story.
+    const story = withStory ? gameStory(db, id) : null;
     return {
+      ...(withStory ? { story } : {}),
       ...gameRow(g),
       entries,
       earliest_release: earliestLaunch(rows),

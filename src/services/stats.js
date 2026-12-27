@@ -165,6 +165,7 @@ playMemo.has = (db, key) => !!partOf(db, 'play')?.has(key);
  * copy leaves it. Only for a query of play_days' entry_id, day, minutes and estimated.
  */
 export const daysMemo = (db, key, fn) => keptWhile(db, 'days', key, fn);
+daysMemo.has = (db, key) => !!partOf(db, 'days')?.has(key);
 /** playMemo() for what does not tell one game from another (neither game_id nor anything by game): merging or moving a copy leaves it. */
 const countedMemo = (db, key, fn) => keptWhile(db, 'counted', key, fn);
 /** The same for the unlocks and the copies they are in: achievements' unlocked, unlocked_at, rarity, points and grade; entries' game_id, platform and excluded. */

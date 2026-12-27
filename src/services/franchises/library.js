@@ -5,7 +5,7 @@
 
 import { dayKey, libraryMemo, ownedMemo, SMALL } from '../stats.js';
 import { achievementLists } from '../ach-totals.js';
-import { gameDays, copyDays } from '../play-months.js';
+import { gameDays, editionDays } from '../play-months.js';
 import { releasedAt } from '../release-evidence.js';
 
 const DAY = 86_400_000;
@@ -91,9 +91,10 @@ function readCopies(db) {
   // the entries of games that have more than one: what each says of its hardware and its first play
   const entriesOf = new Map();
   const multi = `SELECT game_id FROM entries WHERE excluded = 0 GROUP BY game_id HAVING COUNT(*) > 1`;
-  const entryDays = copyDays(db);
-  for (const e of db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
-      json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all()) {
+  const editions = db.prepare(`SELECT id, game_id, platform, ext_id, title, playtime_min, last_played_at lp, json_extract(meta, '$.device') device, json_extract(meta, '$.played_on') played_on,
+      json_extract(hist, '$.first_played_at') fp, json_extract(hist, '$.manual.start') ms FROM entries WHERE excluded = 0 AND game_id IN (${multi}) ORDER BY id`).all();
+  const entryDays = editionDays(db, editions);
+  for (const e of editions) {
     const d = entryDays.get(e.id);
     if (!entriesOf.has(e.game_id)) entriesOf.set(e.game_id, []);
     entriesOf.get(e.game_id).push({

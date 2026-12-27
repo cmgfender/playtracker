@@ -26,7 +26,13 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.2.5 (2026-12-27)&#xD;
+  <Changes>### 1.2.51 (2026-12-27)&#xD;
+- Opening a game in a large library takes less work. Copies on different platforms keep their own play dates.&#xD;
+- A game with a very large library ID could show days played on a different game. Each game now keeps its own history in both monthly and yearly totals.&#xD;
+- When two different games have captures at the same time, Vestigo leaves nearby pictures for you to identify. Your saved choices stay as they are.&#xD;
+- Closing Restore Points while a preview loads keeps it closed. Buttons show when you need to wait, and Close stays available.&#xD;
+- The Unraid template opens again in XML readers that rejected the previous release notes.&#xD;
+### 1.2.5 (2026-12-27)&#xD;
 - What should I play? has Your taste: say less, more or never to a genre or theme, less or more of a maker, and pick shorter or longer, older or newer, hidden gems or well known games.&#xD;
 - Moving a game to another subscription no longer changes that subscription's price for your other games. If you moved one in 1.2.0, check your monthly prices.&#xD;
 - An amount that isn't accepted no longer clears the price you had saved.&#xD;
@@ -35,7 +41,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - A slow server no longer cuts off a page that waits behind a long answer.&#xD;
 - On a phone without a connection, a game shows the subscription and prices you saved last.&#xD;
 - The Library opens, sorts and searches faster on a large library, and a game's page is quicker after you change something.&#xD;
-- Vestigo checks your library file for damage each time it starts, as before. Settings › Export & backups can now make that weekly, so a large library opens sooner.&#xD;
+- Vestigo checks your library file for damage each time it starts, as before. Settings › Export &amp; backups can now make that weekly, so a large library opens sooner.&#xD;
 - Genres and details turned off in What to show now also leaves the Trophy case, Legends and the Apple TV.&#xD;
 - PlayStation add-on hours are worked out faster for games with a long history. The hours are the same.&#xD;
 - With every account paused, pulling to refresh says so once.&#xD;

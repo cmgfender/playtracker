@@ -16,7 +16,6 @@ import { manualDestination, manualGame, dateTypedPlay } from '../../services/cla
 import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
-import { gameStory } from '../../services/gamestory.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
 import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
@@ -323,14 +322,14 @@ export function register(r, app, ctx) {
   };
 
   r.get('/api/v1/games/:id', (c) => {
-    const game = getGame(routeId(c.params.id));
+    const { story = null, ...game } = getGame(routeId(c.params.id), { withStory: true });
     // sessions=n: the newest n only (the TV draws 8); 300 at most, as always
     const sessionLimit = clamp(c.query.sessions, 300, 0, 300);
     // (which ones, from the index alone; then those and no others are read whole)
     const sessions = db.prepare(`${SESSION_SELECT} WHERE s.id IN (SELECT n.id FROM sessions n INDEXED BY sessions_entry_kind_time WHERE n.entry_id IN (SELECT id FROM entries WHERE game_id = ?) AND n.kind IN ('play', 'baseline')
       ORDER BY n.sort_time DESC, n.id DESC LIMIT ?) ORDER BY s.sort_time DESC, s.id DESC`).all(game.id, sessionLimit).map(sessionRow);
     const stats = computeStats(db, { range: 'all', gameId: game.id, group: 'month', weekStartsOn: settings.get('week_starts_on'), topLimit: 1 });
-    return { ...game, delete_version: deleteVersion(game.id), sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story: gameStory(db, game.id) };
+    return { ...game, delete_version: deleteVersion(game.id), sessions, sessions_truncated: game.summary && game.summary.sessions > sessionLimit, series: stats.series, weekday: stats.weekday, story };
   }, {
     summary: 'Game detail with entries, latest 300 sessions, monthly history, achievement summaries',
     query: { sessions: '0..300: how many of the newest sessions to send (default 300)' },

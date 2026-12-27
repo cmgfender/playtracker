@@ -924,6 +924,20 @@ function row(match,t,list) {
   besideCaptures(items);
   return items.map(f=>f.assigned ?? (f.likely ? 'maybe '+f.likely : null));
 }
+test('conflicting games at a neighboring time cannot choose a capture by file order',()=>{
+  const t=at('2024-05-04T20:11:07');
+  const none=captureMatcher({games,sessions:[],moments:[]});
+  for(const time of [-1,0,1]) {
+    for(const order of [[1,2],[2,1],[1,2,1]]) {
+      const conflict=order.map(id=>[time,null,id]);
+      for(const extra of [[],[[-time,null,1]]]) {
+        assert.equal(row(none,t,[...conflict,...extra,[0,null]]).at(-1),null);
+      }
+    }
+    assert.equal(row(none,t,[[time,null,1],[time,null,1],[-time,null,1],[0,null]]).at(-1),1);
+  }
+  assert.equal(row(none,t,[[-121,null,1],[-121,null,2],[0,null],[1,null,1]])[2],'maybe 1');
+});
 test('a capture between two others of one game is of that game, and beside one it probably is',()=>{
   const t=at('2024-05-04T20:11:07'), hades={id:7,title:'Hades',aliases:[],steamIDs:[]}, all=[...games,hades];
   const none=captureMatcher({games:all,sessions:[],moments:[]});

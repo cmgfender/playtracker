@@ -28,7 +28,13 @@ export class Columns {
     const names = this.#names; const texty = this.#texty; const blocks = this.#blocks;
     for (let i = 0; i < names.length; i++) {
       const v = row[names[i]];
-      if (!texty[i]) { blocks[i][n] = v; continue; }
+      if (!texty[i]) {
+        // SQLite ids may exceed 32 bits. Keep the compact representation until
+        // this column needs more room, including when the first large id arrives late.
+        if ((v > 2147483647 || v < -2147483648) && blocks[i] instanceof Int32Array) blocks[i] = Float64Array.from(blocks[i]);
+        blocks[i][n] = v;
+        continue;
+      }
       let at = this.#textAt.get(v);
       if (at === undefined) at = this.#text(v);
       blocks[i][n] = at;
@@ -80,7 +86,9 @@ export class Columns {
     const textOf = Uint32Array.from(b.#texts, (t) => out.#text(t)); // (a text both have is kept once)
     out.#blocks = a.#blocks.map((from, i) => {
       const also = a.#texty[i] ? b.#blocks[i].map((v) => textOf[v]) : b.#blocks[i];
-      const block = new from.constructor(order.length);
+      // Only one side may have encountered a large id.
+      const Type = also.BYTES_PER_ELEMENT > from.BYTES_PER_ELEMENT ? also.constructor : from.constructor;
+      const block = new Type(order.length);
       for (let n = 0; n < order.length; n++) block[n] = order[n] < 0 ? also[~order[n]] : from[order[n]];
       return block;
     });

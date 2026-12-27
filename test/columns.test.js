@@ -55,3 +55,17 @@ test('one field at a time, and two lists as one, give what the rows give', () =>
   assert.deepEqual([...Columns.merged(new Columns(spec), cb, [~1, ~0])], [b[1], b[0]]);
   assert.deepEqual([...Columns.merged(ca, new Columns(spec), [])], []);
 });
+
+test('a large game or entry id survives growth and either side of a history merge', () => {
+  const small = monthGames(); small.add({ game_id: 1, m: 90, e: 0 });
+  const large = monthGames();
+  const ids = [1, 2147483647, 2147483648, 4294967297, Number.MAX_SAFE_INTEGER, ...Array.from({ length: 32 }, (_, i) => i + 2)];
+  for (const game_id of ids) large.add({ game_id, m: 60, e: 0 });
+  assert.deepEqual([...large].map((r) => r.game_id), ids);
+  for (const [a, b, order] of [[small, large, [0, ~3]], [large, small, [~0, 3]]]) {
+    const both = Columns.merged(a, b, order);
+    assert.deepEqual([...both].map((r) => r.game_id), [1, 4294967297]);
+  }
+  const entry = new Columns({ entry_id: 'int' }, [{ entry_id: 4294967298 }]);
+  assert.equal(entry.field('entry_id')(0), 4294967298);
+});
