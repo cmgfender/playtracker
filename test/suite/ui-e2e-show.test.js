@@ -147,6 +147,32 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
     } finally { await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } }); await h.close(); }
   });
 
+  test('Your taste leaves out the stars, genres and lengths that are hidden', async () => {
+    S.db.prepare("INSERT INTO game_tags(game_id, kind, name) VALUES (?, 'genre', 'Puzzle')").run(id);
+    const read = async (hide) => {
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: hide } });
+      const h = await openPage(browser, S.origin, {});
+      try {
+        await h.page.goto(`${S.origin}/`);
+        await waitView(h.page);
+        await h.page.locator('#dash-suggest').getByRole('button', { name: 'Your taste' }).click();
+        const box = h.page.getByRole('dialog');
+        await box.getByRole('radio', { name: 'Newer' }).waitFor();
+        const text = await box.innerText();
+        clean(h);
+        return { stars: /of 5/.test(text), genres: /Puzzle|Genres|Never/.test(text), lengths: /Shorter/.test(text) };
+      } finally { await h.close?.(); }
+    };
+    try {
+      assert.deepEqual(await read(''), { stars: true, genres: true, lengths: true });
+      assert.deepEqual(await read('ratings'), { stars: false, genres: true, lengths: true });
+      assert.deepEqual(await read('genres,lengths'), { stars: true, genres: false, lengths: false });
+    } finally {
+      await S.ok('/settings', { method: 'PUT', body: { hide_info: '' } });
+      S.db.prepare("DELETE FROM game_tags WHERE game_id = ? AND name = 'Puzzle'").run(id);
+    }
+  });
+
   test('on a phone the switches fit, are named and readable', async () => {
     const h = await openPage(browser, S.origin, { ...PHONE });
     const { page } = h;

@@ -443,9 +443,11 @@ async function tasteModal(onChange) {
   try { d = await api('/suggest/taste'); } catch (e) { return fail(e); }
   if (!wanted()) return;
   const FEW = 5;
+  // what Settings › What to show turned off is not said here either (a choice made before still counts)
+  const stars = shows('ratings'); const kinds = shows('genres');
   const line = (kind, x) => {
     const on = d.tuned[kind][x.name] || 'same';
-    const facts = [x.games && plural(x.games, 'game'), x.minutes >= 1 && about(x.minutes), x.average != null && `${(x.average / 2).toFixed(1)} of 5`].filter(Boolean).join(' · ');
+    const facts = [x.games && plural(x.games, 'game'), x.minutes >= 1 && about(x.minutes), stars && x.average != null && `${(x.average / 2).toFixed(1)} of 5`].filter(Boolean).join(' · ');
     return `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(x.name)}</div><div class="sub">${facts}</div></div><div class="seg" aria-label="${esc(x.name)}">${[...(NEVER.includes(kind) ? [['never', 'Never']] : []), ...LEANS].map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(x.name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
   };
   const part = ([kind, label]) => {
@@ -460,12 +462,12 @@ async function tasteModal(onChange) {
     const on = d.tuned.dial[name] || 'same';
     return `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div><button type="button" class="chip sm sg-lot${d.tuned.firm[name] ? ' on' : ''}" data-firm="${name}" aria-pressed="${!!d.tuned.firm[name]}" aria-label="A lot: ${label}"${on === 'same' ? ' hidden' : ''}>A lot</button></div>`;
   };
-  const found = TASTE.map(part).join('');
-  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.map(dial).join('')}<p class="tiny muted" style="margin:4px 0 0">“A lot” pulls twice as hard. “Never” on a genre or theme leaves its games out, except one you’re playing.</p>${found || '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
-  const notes = () => d.doubts.map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
+  const found = kinds ? TASTE.map(part).join('') : '';
+  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.filter(([name]) => name !== 'length' || shows('lengths')).map(dial).join('')}<p class="tiny muted" style="margin:4px 0 0">“A lot” pulls twice as hard.${kinds ? ' “Never” on a genre or theme leaves its games out, except one you’re playing.' : ''}</p>${found || !kinds ? found : '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
+  const notes = () => (stars && kinds ? d.doubts : []).map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
   modal({
     title: 'Your taste',
-    body: `<p class="small muted" style="margin:0">${d.games ? `From ${plural(d.games, 'game')} you played for an hour or rated${d.usual != null ? `, ${(d.usual / 2).toFixed(1)} of 5 on average` : ''}. ` : ''}These nudge “What should I play?”. What you play and rate still decides.</p>
+    body: `<p class="small muted" style="margin:0">${d.games ? `From ${plural(d.games, 'game')} you played for an hour or rated${stars && d.usual != null ? `, ${(d.usual / 2).toFixed(1)} of 5 on average` : ''}. ` : ''}These nudge “What should I play?”. What you play and rate still decides.</p>
       <p class="small" data-taste-note aria-live="polite">${esc(notes())}</p>${parts}<p style="margin:16px 0 0"><button type="button" class="btn sm" data-taste-clear>Start over</button></p>`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
