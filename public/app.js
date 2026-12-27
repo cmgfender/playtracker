@@ -593,7 +593,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
     if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Could not confirm logout');
     if (stale || !data || typeof data !== 'object') throw new Error('Couldn’t confirm the change. Check your library before trying again.');
   }
-  if (game && (method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
+  if (game && (method === 'PUT' || method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
     const edit = game.confirm(method, res.status, data);
     if (edit) await reviseSavedGames(edit);
   }
@@ -649,7 +649,8 @@ async function reviseSavedGames(edit) {
             const read = store.get(key);
             read.onsuccess = () => {
               const record = read.result;
-              if (record?.library !== library) return;
+              const label = key === '/settings' ? offlineLabel(key) : library;
+              if (!label || record?.library !== label || offlineLabel('/games') !== library) return;
               const data = edit.update(key, record.data, detail);
               if (!data) store.delete(key);
               else if (data !== record.data) store.put({...record,data}, key);
