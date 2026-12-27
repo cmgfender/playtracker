@@ -298,6 +298,11 @@ describe('Vestigo web UI: legends and series', UI, () => {
       assert.match(await tip(late), /played in 2009, on launch day/);
       assert.match(await tip(eve), /played in 2016, on launch day/);
       assert.match(await page.locator('.sp-there').innerText(), /You played 2 of 3 the year they came out, each on launch day\./);
+      await page.goto(`${S.origin}/franchises`);
+      await waitView(page);
+      const badge = page.locator('.fr-card[href="/legend/series/uncharted"] .sl-star');
+      assert.equal((await badge.innerText()).trim(), '2 on launch day');
+      assert.equal(await badge.locator('svg.ic-inline').getAttribute('aria-hidden'), 'true');
       clean(h);
     } finally { await h.close(); }
   });
