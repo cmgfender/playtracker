@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
 import { personalSheet } from '../../services/spreadsheet.js';
-import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '../../services/importer.js';
+import { importRows, describeFile, plainTitles, exportChunks, parseCsv, COUNTING_SETTINGS } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
@@ -121,12 +121,28 @@ export function register(r, app, ctx) {
     const typed = (c.rawType === 'csv' || typeof c.body?.csv === 'string') && !(rows[0] && 'vestigo_group' in rows[0]);
     const sheet = typed ? personalSheet(rows) : { rows, warnings: [] };
     rows = sheet.rows;
-    return importBatch(c, () => {
-      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+    const ownExport = c.body?.format === 'playtracker-export';
+    const out = await importBatch(c, () => {
+      // An empty library takes the settings its numbers rest on from our own export: hours assumed for
+      // games with no time, the limits history is dated under. Any other library keeps its own.
+      const said = ownExport && c.body.settings && typeof c.body.settings === 'object' && !db.prepare('SELECT 1 FROM entries LIMIT 1').get() ? c.body.settings : {};
+      const stored = new Set(db.prepare('SELECT key FROM settings').all().map((x) => x.key));
+      const carried = validateSettings(Object.fromEntries(COUNTING_SETTINGS.filter((k) => Object.hasOwn(said, k) && !stored.has(k)).map((k) => [k, said[k]])));
+      const taken = carried.errors.length ? {} : carried.values;
+      const res = importRows(db, rows, { settings: { ...settings.all(), ...taken }, ownExport });
       if (sheet.warnings.length) res.warnings = [...sheet.warnings, ...(res.warnings || [])];
+      if (Object.keys(taken).length) {
+        res.settings = Object.keys(taken);
+        if (!dry(c)) {
+          settings.set(taken);
+          // (copies with achievements and no time get their estimate again at once; a synced copy, when its account is signed in again)
+          if (taken.assumed_hours === true) res.assumed = reconcileAssumed(db, settings, { log: app.log });
+        }
+      }
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return dry(c) ? { ...res, ...describeFile(rows) } : res;
-    }, rows.length > 0);
+    }, rows.length > 0).catch((e) => { settings.cache = null; throw e; });
+    return out;
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
