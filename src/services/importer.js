@@ -17,6 +17,7 @@ import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFO
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { BRAND } from '../brand.js';
+import { Settings, DEFAULT_SETTINGS } from './settings.js';
 
 const playUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const legacyKey = /^[0-9a-f]{64}$/;
@@ -269,6 +270,14 @@ function accountKey({ platform, state }) {
 const BASIS_OUT = { __proto__: null, gap: 'gap', spread: 'gap', 'steam-day': 'steam-day' };
 const BASIS_IN = { __proto__: null, gap: 'spread', 'steam-day': 'steam-day' };
 
+// The settings that decide what a library's numbers are, where they are not the defaults: an export says them,
+// and an empty library takes them with the games (the route). No address, sign-in or look is among them.
+export const COUNTING_SETTINGS = ['assumed_hours', 'history_max_day_minutes', 'history_max_game_day_minutes', 'history_learn', 'stats_estimates', 'week_starts_on', 'min_session_minutes'];
+function countingSettings(db) {
+  const all = new Settings(db).all();
+  return Object.fromEntries(COUNTING_SETTINGS.filter((k) => all[k] !== DEFAULT_SETTINGS[k]).map((k) => [k, all[k]]));
+}
+
 // app: the app whose own count of each game these rows are (launchers.js), so that a newer copy of its file adds play since the last one
 export function importRows(db, rows, { settings, now = Date.now(), ownExport = false, app = null } = {}) {
   if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `This file lists ${rows.length.toLocaleString('en-US')} games; one import can hold up to ${MAX_IMPORT_ROWS.toLocaleString('en-US')}. Split it into smaller files.`);
@@ -302,6 +311,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     exportedAs: db.prepare(`SELECT e.* FROM games g JOIN entries e ON e.game_id = g.id
       WHERE g.norm_title = ? AND e.account_id IS NULL AND e.platform = ? AND COALESCE(e.ext_id, '') NOT LIKE 'assumed:%'
       ORDER BY (+g.title) COLLATE NOCASE, e.id`),
+    keepMatch: db.prepare('INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT(game_id) DO NOTHING'),
     linkedById: db.prepare('SELECT * FROM entries WHERE account_id = ? AND platform = ? AND ext_id = ?'),
     sourced: db.prepare(`SELECT id, json_extract(hist, '$.source.id') source, json_extract(hist, '$.source.account') account
       FROM entries WHERE account_id IS NULL AND ext_id LIKE 'import:%' AND json_extract(hist, '$.source.id') IS NOT NULL ORDER BY id`),
@@ -560,6 +570,9 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const fillGame = (gameId, row) => {
     const g = st.game.get(gameId);
     if (!g) return false;
+    // which game IGDB knows it as, from our own export: kept where this library has no match of its own yet
+    const igdb = ownExport ? Number(row.igdb_id) : 0;
+    if (Number.isSafeInteger(igdb) && igdb > 0) st.keepMatch.run(gameId, igdb, row.igdb_chosen === true ? 'manual' : 'import', row.igdb_chosen === true ? 1 : 0);
     const said = str(row.status).toLowerCase();
     // (an imported "Playing" counts only with recent play; your own export is restored as it was)
     // (Vestigo's own CSV says what its JSON does, and is believed the same)
@@ -635,6 +648,21 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return Array.isArray(list) ? list.slice(0, max) : [];
   };
 
+  /** What else our own export says a platform saw of a copy before tracking: days of play, play in the last weeks. True if any is new. */
+  const fillActivity = (entryId, row) => {
+    const h = JSON.parse(st.getEntry.get(entryId)?.hist || '{}');
+    const known = new Set(h.anchors || []);
+    const days = listOf(row.activity, 500).map((t) => past(t)).filter((t) => t && !known.has(t));
+    const recent = Number(row.recent_minutes); const over = Number(row.recent_days);
+    const patch = {
+      ...(days.length && known.size < 500 ? { anchors: days } : {}),
+      ...(Number.isSafeInteger(recent) && recent > 0 && !h.recent_min && !h.dated_seen ? { recent_min: recent, recent_days: Number.isSafeInteger(over) && over > 0 && over <= 90 ? over : 14 } : {}),
+    };
+    if (!Object.keys(patch).length) return false;
+    mergeEvidence(db, entryId, patch);
+    return true;
+  };
+
   /**
    * Your history choice from the file (Don't chart / a first-played window / a confirmed
    * estimate), for an entry that has history and no choice of its own here. True if applied.
@@ -663,6 +691,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       && list.reduce((a, c) => a + c[2], 0) === e.baseline_min;
     if (parts) h.manual = { start: list[0][0], end: list.at(-1)[1], stretches: list };
     else if (start || end) h.manual = { start, end, ...(exact ? { confirmed: true, chunks, undated: Math.max(0, Math.round(Number(x.undated) || 0)) } : {}) };
+    // (dates you said are right are not asked about again)
+    if (ownExport && h.manual && x.acknowledged === true) h.manual.ack = true;
     st.setHist.run(JSON.stringify(h), entryId);
     toInfer.add(entryId);
     res.history_choices = (res.history_choices || 0) + 1;
@@ -897,6 +927,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // This is a memory about the copy, independent of a later status change.
         // Restoring it must not create a finish date or add time.
         if (flag(row.kept_playing)) p.kept_playing = true;
+        if (ownExport && row.history?.acknowledged === true) p.ack = true;
         // The year can be known even when there is no chart window. Restore
         // that precision without turning the year into a day or a finish date.
         const yr=Number(row.memory_year);
@@ -1362,6 +1393,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // their times say when the hours before tracking were played, as they did where the file came from
         if (fillUnlocks(entry.id) && entry.baseline_min + baseline > 0) { changed = true; toInfer.add(entry.id); }
       }
+      if (ownExport && entry.account_id == null && fillActivity(entry.id, row) && entry.baseline_min + baseline > 0) { changed = true; toInfer.add(entry.id); }
       if (ownExport ? fillUncharted(entry.id, uncharted, Infinity, baseline)
         : !existed && fillUncharted(entry.id, unchartedOf(row))) changed = true;
       if (fillChoice(entry.id, row)) changed = true;
@@ -1443,8 +1475,8 @@ export function* exportChunks(db, format = 'json') {
   const rowQuery = `SELECT g.id source_game,
       EXISTS (SELECT 1 FROM games other WHERE other.norm_title = g.norm_title AND other.id != g.id) siblings,
       e.id, e.platform, e.playtime_min, e.last_played_at, e.excluded, e.hist, e.ext_id, e.account_id, e.meta, a.name account_name, a.platform account_platform, a.state account_state,
-      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on, g.have, g.have_via, g.paid
-    FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
+      g.title, g.status, g.rating, g.notes, g.favorite, g.hidden, g.merge_locked, g.cover_url, g.started_on, g.beaten_on, g.completed_on, g.dropped_on, g.have, g.have_via, g.paid, gm.igdb_id, gm.locked igdb_locked
+    FROM entries e JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id LEFT JOIN game_meta gm ON gm.game_id = g.id
     WHERE NOT (e.account_id IS NULL AND e.ext_id LIKE 'assumed:%')
     ORDER BY (+g.title) COLLATE NOCASE, e.id`;
   // ((+title): sorted whole before the first row goes out, never walked along games_title as it
@@ -1468,7 +1500,7 @@ export function* exportChunks(db, format = 'json') {
     const m = h.manual;
     const win = m && (m.start || m.end) ? { start: iso(m.start), end: iso(m.end) } : {};
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
-      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
+      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.ack ? { acknowledged: true } : {}), ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
@@ -1476,6 +1508,9 @@ export function* exportChunks(db, format = 'json') {
       ...(r.account_id == null && r.ext_id?.startsWith('import:') && h.separate_play === true ? { separate_play: true } : {}),
       ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
       ...(h.file ? { app_file: h.file } : {}),
+      // what else a platform said of the time before tracking (the unlock times are with the achievements)
+      ...(r.account_id != null && h.play_count > 0 ? { play_count: h.play_count } : {}),
+      ...(r.account_id != null && h.recent_min > 0 && !h.dated_seen ? { recent_minutes: h.recent_min, recent_days: h.recent_days || 14 } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // what you changed on single rows of that history: taken out of the charts, a note, times of your own
@@ -1489,6 +1524,10 @@ export function* exportChunks(db, format = 'json') {
   const datesOf = (r) => Object.fromEntries(['started_on', 'beaten_on', 'completed_on', 'dropped_on'].filter((k) => r[k]).map((k) => [k, r[k]]));
   // a game kept apart from another of its name (yamtrack.js): said, so that a restore keeps it the same one
   const keptApart = (r) => (r.account_id == null && /^import:(igdb \d+):/.exec(r.ext_id || '')?.[1]) || null;
+  // a copy from a TrueAchievements collection: said, so that it is that copy again (its hours can be assumed, the same collection fills it)
+  const collectionOf = (r) => { const m = r.account_id == null && /^import:trueachievements( 360)?(?: \(copy \d+\))?:/.exec(r.ext_id || ''); return m ? `TrueAchievements${m[1] || ''}` : null; };
+  // which game IGDB knows it as, and whether you picked that yourself
+  const matchOf = (r) => (r.igdb_id ? { igdb_id: r.igdb_id, ...(r.igdb_locked ? { igdb_chosen: true } : {}) } : {});
   // how you have it, and from what (only when you said)
   const haveOf = (r) => ({ ...(r.have ? { have: r.have, ...(r.have_via ? { have_via: r.have_via } : {}) } : {}), ...(r.paid != null ? { paid: r.paid / 100 } : {}) });
   // which copy of which account this is (importRows: linkedById)
@@ -1512,14 +1551,14 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed, ...(m.ack ? { acknowledged: true } : {}) } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
     let buf = '';
     const seenCsv = new Map();
     for (const r of scanRows(db, rowQuery)) {
-      r.account_name ||= keptApart(r);
+      r.account_name ||= keptApart(r) || collectionOf(r);
       const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
       const copy = (seenCsv.get(key) || 0) + 1;
       seenCsv.set(key, copy);
@@ -1542,14 +1581,14 @@ export function* exportChunks(db, format = 'json') {
     return;
   }
   // "playtracker-export" is the data format's id: kept, so older versions and scripts still read the file
-  yield `{"format":"playtracker-export","version":1,"app":"${BRAND.name}","exported_at":"${new Date().toISOString()}","games":[`;
+  yield `{"format":"playtracker-export","version":1,"app":"${BRAND.name}","exported_at":"${new Date().toISOString()}","settings":${JSON.stringify(countingSettings(db))},"games":[`;
   let first = true;
   let buf = '';
   // entries that share a title, platform and account (two copies kept apart): the second is copy 2, and
   // an import keeps them apart again. Without it a restore folded them into one and lost the smaller total.
   const seen = new Map();
   for (const r of scanRows(db, rowQuery)) {
-    r.account_name ||= keptApart(r);
+    r.account_name ||= keptApart(r) || collectionOf(r);
     const key = `${r.platform}|${(r.account_name || '').toLowerCase()}|${normalizeTitle(r.title)}`;
     const revisions = JSON.parse(r.hist || '{}').session_revisions;
     const copy = (seen.get(key) || 0) + 1;
@@ -1557,7 +1596,7 @@ export function* exportChunks(db, format = 'json') {
     const rec = {
       ...groupOf(r), ...sourceOf(r), ...manualConsole(r), title: r.title, platform: r.platform, account: r.account_name || null, ...(copy > 1 ? { copy } : {}), playtime_minutes: r.playtime_min, last_played: iso(r.last_played_at),
       status: r.status, rating: r.rating, notes: r.notes, favorite: !!r.favorite, hidden: !!r.hidden, merge_locked: !!r.merge_locked,
-      excluded: !!r.excluded, cover_url: r.cover_url, ...datesOf(r), ...haveOf(r), ...historyOf(r), ...rowsOf(r), ...playthroughOf(r),
+      excluded: !!r.excluded, cover_url: r.cover_url, ...matchOf(r), ...datesOf(r), ...haveOf(r), ...historyOf(r), ...rowsOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({ ...sessionOf(s), ...sessionOrigin(revisions,s) })),
     };
     // (a list of its own: read as sessions, older versions would put them in the charts)
@@ -1565,6 +1604,13 @@ export function* exportChunks(db, format = 'json') {
     if (apart.length) rec.uncharted_sessions = apart;
     const ach = achievementsOf(r.id);
     if (ach.length) rec.achievements = ach;
+    // days a platform saw it played that no achievement says (Nintendo's play days, a second clock on a trophy)
+    const stored = r.account_id == null ? [] : JSON.parse(r.hist || '{}').anchors || [];
+    if (stored.length) {
+      const said = new Set(ach.map((a) => a.unlocked_at));
+      const days = stored.map(iso).filter((t) => t && !said.has(t));
+      if (days.length) rec.activity = days;
+    }
     buf += (first ? '\n' : ',\n') + JSON.stringify(rec);
     first = false;
     if (buf.length > 64_000) { yield buf; buf = ''; }

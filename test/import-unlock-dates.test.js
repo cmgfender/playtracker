@@ -3,8 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
+import { createApp } from '../src/server.js';
 import { Settings } from '../src/services/settings.js';
-import { importRows } from '../src/services/importer.js';
+import { importRows, exportChunks } from '../src/services/importer.js';
+import { applyItems, parseAccount } from '../src/services/sync.js';
+import { reinferPending, reinferMany, mergeEvidence } from '../src/services/inference.js';
+import { flushRollups } from '../src/services/rollup.js';
 import { findDuplicates } from '../src/services/duplicates.js';
 
 const unlock = (id, unlocked_at) => ({ id, name: `Unlock ${id}`, unlocked: true, unlocked_at });
@@ -63,4 +67,141 @@ test('two titles of one account are not one play counted twice, two files are', 
   files.load([row()]);
   files.load([{ title: 'Harbor Lights', platform: 'xbox', account: 'Spreadsheet', playtime_minutes: 700 }], false);
   assert.equal(findDuplicates(files.db).counts.double_counted, files.db.prepare('SELECT COUNT(*) n FROM entries').get().n === 2 ? 1 : 0);
+});
+
+// A library synced here, exported and read into an empty one.
+function moved(t, platform, items, { edit } = {}) {
+  const from = openDb(':memory:'); const to = openDb(':memory:');
+  t.after(() => { from.close(); to.close(); });
+  const settings = new Settings(from);
+  const now = Date.UTC(2026, 9, 22, 12);
+  from.prepare("INSERT INTO accounts(platform, name, created_at) VALUES (?, 'Mine', ?)").run(platform, now);
+  applyItems(from, parseAccount(from.prepare('SELECT * FROM accounts').get()), items, { settings: settings.all(), now, initial: true });
+  reinferPending(from, { settings });
+  edit?.(from);
+  flushRollups(from);
+  const file = JSON.parse([...exportChunks(from)].join(''));
+  importRows(to, file.games, { settings: new Settings(to).all(), ownExport: true, now: now + 60_000 });
+  flushRollups(to);
+  const days = (db) => db.prepare('SELECT day, ROUND(SUM(minutes)) m FROM play_days GROUP BY day ORDER BY day').all().map((r) => `${r.day}:${r.m}`);
+  const hist = (db) => JSON.parse(db.prepare('SELECT hist FROM entries ORDER BY id').get().hist);
+  return { file, from: { days: days(from), hist: hist(from) }, to: { days: days(to), hist: hist(to) } };
+}
+const at = (day, hour = 20) => Date.parse(`${day}T${String(hour).padStart(2, '0')}:00:00.000Z`);
+
+test('days a platform saw a game played, with no achievement to say so, move with the library', (t) => {
+  const days = ['2020-03-20', '2020-03-21', '2020-03-22', '2020-04-04', '2020-04-05', '2021-01-01', '2024-07-13'];
+  const m = moved(t, 'nintendo', [{ extId: 'isle', title: 'Quiet Isle', playtimeMin: 6000, firstPlayedAt: at('2020-03-20'), lastPlayedAt: at('2024-07-13') }], { edit: (db) => {
+    // (as a sync's second pass stores them)
+    const id = db.prepare('SELECT id FROM entries').get().id;
+    mergeEvidence(db, id, { anchors: days.map((d) => at(d)) });
+    reinferMany(db, [id]);
+  } });
+  assert.equal(m.from.hist.anchors.length, 7);
+  assert.deepEqual(m.file.games[0].activity, days.map((d) => `${d}T20:00:00.000Z`));
+  assert.deepEqual(m.to.hist.anchors, m.from.hist.anchors);
+  assert.deepEqual(m.to.days, m.from.days, 'the same minutes on the same days');
+});
+
+test('launches and the play of the last weeks before tracking move with the library', (t) => {
+  const m = moved(t, 'psn', [{ extId: 'np1', title: 'Night Drive', playtimeMin: 300, firstPlayedAt: at('2025-02-01'), lastPlayedAt: at('2025-02-09'), playCount: 3 }]);
+  assert.equal(m.from.hist.play_count, 3);
+  assert.equal(m.file.games[0].play_count, 3);
+  assert.equal(m.to.hist.play_count, 3);
+  assert.deepEqual(m.to.days, m.from.days);
+  const s = moved(t, 'steam', [{ extId: '77', title: 'Lantern', playtimeMin: 900, recentMin: 240, lastPlayedAt: at('2026-10-20') }]);
+  assert.equal(s.from.hist.recent_min, 240);
+  assert.deepEqual([s.file.games[0].recent_minutes, s.to.hist.recent_min], [240, 240]);
+  assert.deepEqual(s.to.days, s.from.days);
+});
+
+test('dates you said are right are not asked about again after a move', (t) => {
+  const m = moved(t, 'steam', [{ extId: '78', title: 'Old Mill', playtimeMin: 900, lastPlayedAt: at('2019-05-01') }], { edit: (db) => {
+    const e = db.prepare('SELECT id, hist FROM entries').get();
+    const h = JSON.parse(e.hist);
+    h.manual = { start: at('2019-01-01'), end: at('2019-05-01'), ack: true };
+    db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(h), e.id);
+    reinferMany(db, [e.id]);
+  } });
+  assert.equal(m.file.games[0].history.acknowledged, true);
+  assert.equal(m.to.hist.manual.ack, true);
+  assert.deepEqual(m.to.days, m.from.days);
+});
+
+test('a copy from a TrueAchievements collection is that copy again after a move', (t) => {
+  const from = openDb(':memory:'); const to = openDb(':memory:');
+  t.after(() => { from.close(); to.close(); });
+  importRows(from, [{ title: 'Stone Keep', platform: 'xbox', account: 'TrueAchievements 360', playtime_minutes: 0, last_played: '2009-11-30', achievements: [unlock('1', '2009-11-24T20:00:00.000Z')] },
+    { title: 'Stone Keep West', platform: 'xbox', account: 'TrueAchievements', playtime_minutes: 0 }, { title: 'Typed In', platform: 'xbox', account: 'My sheet', playtime_minutes: 30 }], { settings: new Settings(from).all() });
+  const ids = (db) => db.prepare('SELECT ext_id FROM entries ORDER BY title').all().map((r) => r.ext_id);
+  assert.deepEqual(ids(from), ['import:trueachievements 360:stone keep', 'import:trueachievements:stone keep west', 'import:my sheet:typed in']);
+  const file = JSON.parse([...exportChunks(from)].join(''));
+  assert.deepEqual(file.games.map((g) => g.account), ['TrueAchievements 360', 'TrueAchievements', null]);
+  importRows(to, file.games, { settings: new Settings(to).all(), ownExport: true });
+  assert.deepEqual(ids(to).slice(0, 2), ids(from).slice(0, 2));
+});
+
+test('the game IGDB knows it as moves with the library, and one you picked stays picked', (t) => {
+  const from = openDb(':memory:'); const to = openDb(':memory:');
+  t.after(() => { from.close(); to.close(); });
+  importRows(from, [{ title: 'Harbor Lights', platform: 'xbox', playtime_minutes: 60 }, { title: 'Night Drive', platform: 'psn', playtime_minutes: 60 }, { title: 'Lantern', platform: 'steam', playtime_minutes: 60 }], { settings: new Settings(from).all() });
+  const game = (db, title) => db.prepare('SELECT id FROM games WHERE title = ?').get(title).id;
+  const match = from.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, name, fetched_at) VALUES (?, ?, ?, ?, 'x', 5)");
+  match.run(game(from, 'Harbor Lights'), 4101, 'manual', 1);
+  match.run(game(from, 'Night Drive'), 4102, 'title', 0);
+  const file = JSON.parse([...exportChunks(from)].join(''));
+  assert.deepEqual(file.games.map((g) => [g.title, g.igdb_id, g.igdb_chosen]), [['Harbor Lights', 4101, true], ['Lantern', undefined, undefined], ['Night Drive', 4102, undefined]]);
+  // a match this library already has is its own
+  to.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Night Drive', 'night drive', 1, 1)").run();
+  to.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at) VALUES (?, 9, 'manual', 1, 5)").run(game(to, 'Night Drive'));
+  importRows(to, file.games, { settings: new Settings(to).all(), ownExport: true });
+  const meta = (title) => { const m = to.prepare('SELECT igdb_id, matched_by, locked, fetched_at FROM game_meta WHERE game_id = ?').get(game(to, title)); return m && [m.igdb_id, m.matched_by, m.locked, m.fetched_at]; };
+  assert.deepEqual(meta('Harbor Lights'), [4101, 'manual', 1, 0], 'looked up again, never matched again');
+  assert.deepEqual(meta('Night Drive'), [9, 'manual', 1, 5]);
+  assert.equal(meta('Lantern'), undefined);
+  // only our own export says it
+  const other = openDb(':memory:'); t.after(() => other.close());
+  importRows(other, [{ title: 'Harbor Lights', platform: 'xbox', playtime_minutes: 60, igdb_id: 4101 }], { settings: new Settings(other).all() });
+  assert.equal(other.prepare('SELECT COUNT(*) n FROM game_meta').get().n, 0);
+});
+
+test('an empty library takes the settings its numbers rest on from the export, another keeps its own', async (t) => {
+  const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const server = async () => {
+    const inst = createApp({ dbFile: ':memory:', log: quiet, scheduler: false, password: '' });
+    t.after(() => { inst.server.closeAllConnections?.(); inst.close(); });
+    await new Promise((r) => inst.server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${inst.server.address().port}/api/v1`;
+    return { db: inst.app.db, call: async (p, method = 'GET', body) => (await fetch(base + p, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })).json() };
+  };
+  const old = await server();
+  await old.call('/import', 'POST', [{ title: 'Stone Keep', platform: 'xbox', account: 'TrueAchievements 360', playtime_minutes: 0, last_played: '2009-11-30',
+    achievements: ['2009-11-24', '2009-11-25', '2009-11-26', '2009-11-29', '2009-11-30'].map((d, i) => unlock(String(i), `${d}T20:00:00.000Z`)) }]);
+  await old.call('/settings', 'PUT', { assumed_hours: true, history_max_day_minutes: 600, theme: 'dark' });
+  const hours = (s) => s.db.prepare("SELECT COALESCE(SUM(playtime_min), 0) m FROM entries WHERE ext_id LIKE 'assumed:%'").get().m;
+  assert.ok(hours(old) > 0, 'the game with achievements and no time has assumed hours');
+  const file = await old.call('/export');
+  assert.deepEqual(file.settings, { assumed_hours: true, history_max_day_minutes: 600 }, 'only what counts, only where it is not the default');
+
+  const fresh = await server();
+  const preview = await fresh.call('/import?dry_run=true', 'POST', file);
+  assert.deepEqual(preview.settings, ['assumed_hours', 'history_max_day_minutes']);
+  assert.equal((await fresh.call('/settings')).assumed_hours, false, 'a preview changes nothing');
+  const done = await fresh.call('/import', 'POST', file);
+  assert.deepEqual(done.settings, ['assumed_hours', 'history_max_day_minutes']);
+  const s = await fresh.call('/settings');
+  assert.deepEqual([s.assumed_hours, s.history_max_day_minutes, s.theme], [true, 600, 'auto']);
+  assert.equal(hours(fresh), hours(old), 'the same assumed hours, at once');
+
+  const mine = await server();
+  await mine.call('/import', 'POST', [{ title: 'Typed In', platform: 'xbox', playtime_minutes: 30 }]);
+  const kept = await mine.call('/import', 'POST', file);
+  assert.equal(kept.settings, undefined);
+  assert.equal((await mine.call('/settings')).assumed_hours, false);
+  // a setting chosen here before the first game stays too
+  const chosen = await server();
+  await chosen.call('/settings', 'PUT', { history_max_day_minutes: 300 });
+  await chosen.call('/import', 'POST', { ...file, settings: { ...file.settings, week_starts_on: 99, theme: 'black' } });
+  const c = await chosen.call('/settings');
+  assert.deepEqual([c.history_max_day_minutes, c.assumed_hours, c.week_starts_on, c.theme], [300, false, 1, 'auto'], 'a value that cannot be is no setting, and none of it is taken then');
 });
