@@ -31,6 +31,8 @@ test('a phone connected to a server keeps the subscription name and price after 
   await name.fill('Second Pass');
   await page.locator('#gh-price').fill('12.50');
   await page.locator('#gh-save').click();
+  // (the sheet closes once the phone's own copy has the change too: leaving before that would keep the old one)
+  await page.locator('#gh-via').waitFor({state:'detached'});
   await h.settle();
   assert.equal((await server.ok(path)).have_via,'Second Pass');
   assert.equal((await server.ok('/subscriptions')).subscriptions[0].monthly,12.5);
