@@ -2061,28 +2061,68 @@ export function dropDoubledPresence(db) {
  * untouched ones: with a note or times of yours it stays. Undo brings it back for good, since only the
  * sync that writes the platform's session looks.
  */
-export function dropRetold(db, account, ids) {
-  if (!ids.length || RETELLS.has(account.platform)) return 0;
-  const matches = db.prepare(`SELECT s.id reported, r.id, r.minutes, r.entry_id, e.game_id,
+export function dropRetold(db, account, ids, now = Date.now()) {
+  if (RETELLS.has(account.platform)) return 0;
+  // A platform can credit a sitting in parts (23 of its 45 minutes, the rest on the next read). A part never
+  // takes the tracker's session, but is remembered with it: once the parts add up, that session gives way.
+  const open = new Map(db.prepare("SELECT id, hist FROM entries WHERE account_id = ? AND json_valid(hist) AND json_type(hist, '$.told_parts') = 'array'").all(account.id)
+    .map((e) => [e.id, safeJson(e.hist, {}).told_parts]));
+  if (!ids.length && !open.size) return 0;
+  const untouched = `e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
+      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
+      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes`;
+  const matches = db.prepare(`SELECT s.id reported, s.minutes got, mine.id mine, r.id, r.minutes, r.started_at start, r.entry_id, e.game_id,
       ABS(s.started_at - r.started_at) + ABS(s.ended_at - r.ended_at) distance
     FROM json_each(?) n JOIN sessions s ON s.id = n.value JOIN entries mine ON mine.id = s.entry_id
       JOIN entries e ON e.game_id = mine.game_id AND e.id != mine.id JOIN sessions r ON r.entry_id = e.id
-    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0
-      AND e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
-      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
-      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes
-      AND s.minutes + ? >= r.minutes
+    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0 AND ${untouched}
       AND (MIN(s.ended_at, r.ended_at) - MAX(s.started_at, r.started_at)) * 2 >= MIN(s.ended_at - s.started_at, r.ended_at - r.started_at)`)
-    .all(JSON.stringify(ids), JSON.stringify([...RETELLS]), CRUMB_MIN);
+    .all(JSON.stringify(ids), JSON.stringify([...RETELLS]));
+  // What you brought back with Undo stays, also when the account's next part arrives.
+  const kept = new Set(matches.length || open.size ? db.prepare("SELECT data FROM changes WHERE kind = 'duplicate_play' AND undone_at IS NOT NULL AND json_valid(data)").all()
+    .flatMap((c) => (safeJson(c.data, {}).sessions?.before || []).map((x) => `${x.entry_id}:${x.started_at}`)) : []);
+  const free = matches.filter((m) => !kept.has(`${m.entry_id}:${m.start}`));
   // Two sensors can be two people. One platform session only accounts for
   // one tracker session. If the closest times tie, don't guess between them.
-  const best = new Map();
-  for (const row of matches) {
-    const prev = best.get(row.reported);
-    if (!prev || row.distance < prev.distance) best.set(row.reported, row);
-    else if (row.distance === prev.distance && row.id !== prev.id) prev.tied = true;
+  const closest = (list) => {
+    const best = new Map();
+    for (const row of list) {
+      const prev = best.get(row.reported);
+      if (!prev || row.distance < prev.distance) best.set(row.reported, { ...row, tied: false });
+      else if (row.distance === prev.distance && row.id !== prev.id) prev.tied = true;
+    }
+    return best;
+  };
+  const isPart = (m, p) => p.id === m.id && p.start === m.start;
+  const later = new Set(free.filter((m) => open.get(m.mine)?.some((p) => isPart(m, p))).map((m) => m.reported));
+  const whole = closest(free.filter((m) => !later.has(m.reported) && m.got + CRUMB_MIN >= m.minutes));
+  const short = closest(free.filter((m) => (later.has(m.reported) ? open.get(m.mine).some((p) => isPart(m, p)) : !whole.has(m.reported))));
+  const gone = new Map([...whole.values()].filter((m) => !m.tied).map((m) => [m.id, m]));
+  for (const m of short.values()) {
+    if (m.tied) continue;
+    if (!open.has(m.mine)) open.set(m.mine, []);
+    const had = open.get(m.mine).find((p) => isPart(m, p));
+    if (!had) open.get(m.mine).push({ id: m.id, start: m.start, parts: [m.reported] });
+    else if (!had.parts.includes(m.reported)) had.parts.push(m.reported);
   }
-  const rows = [...new Map([...best.values()].filter(r => !r.tied).map(r => [r.id, r])).values()];
+  const told = db.prepare(`SELECT r.id, r.minutes, r.entry_id, e.game_id FROM sessions r JOIN entries e ON e.id = r.entry_id JOIN entries mine ON mine.id = ? AND mine.game_id = e.game_id AND mine.excluded = 0
+    WHERE r.id = ? AND r.started_at = ? AND ${untouched}`);
+  // (a last minute or two the account reports but no session holds yet counts too)
+  const credited = db.prepare(`SELECT COALESCE(SUM(s.minutes), 0) + COALESCE((SELECT json_extract(hist, '$.crumb') FROM entries WHERE id = ?1), 0) m
+    FROM sessions s WHERE s.entry_id = ?1 AND s.kind = 'play' AND s.source = 'sync' AND s.id IN (SELECT value FROM json_each(?2))`);
+  for (const [mine, list] of open) {
+    const wait = list.filter((p) => {
+      const r = !gone.has(p.id) && now - p.start < 7 * DAY && told.get(mine, p.id, p.start, JSON.stringify([...RETELLS]));
+      if (!r) return false; // (given way already, edited, removed, or no more is coming)
+      if (credited.get(mine, JSON.stringify(p.parts)).m + CRUMB_MIN < r.minutes) return true;
+      gone.set(r.id, r);
+      return false;
+    });
+    // (before the change below: Undo must not bring the waiting back with the session)
+    if (wait.length) db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.told_parts', json(?)) WHERE id = ? AND json_extract(hist, '$.told_parts') IS NOT json(?)").run(JSON.stringify(wait), mine, JSON.stringify(wait));
+    else db.prepare("UPDATE entries SET hist = json_remove(hist, '$.told_parts') WHERE id = ? AND json_type(hist, '$.told_parts') IS NOT NULL").run(mine);
+  }
+  const rows = [...gone.values()];
   if (!rows.length) return 0;
   correction(db, { kind: 'duplicate_play', label: 'Removed duplicate play confirmed by another account', scope: { games: [...new Set(rows.map((r) => r.game_id))] } }, () => {
     for (const r of rows) {
