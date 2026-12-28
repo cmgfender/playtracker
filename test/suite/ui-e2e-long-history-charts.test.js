@@ -155,6 +155,50 @@ describe('charts of decades of play', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a game page on a small phone: the curve says when it was played, By month shows only what it draws', async () => {
+    const add = (title, history) => S.ok('/games', { method: 'POST', body: { title, played_on: 'PC', history } });
+    const once = await add('One Month Only', { minutes: 25, first_played_at: `${Y - 3}-05-03`, last_played_at: `${Y - 3}-05-20` });
+    const h = await open(`/game/${once.id}`, { width: 320, height: 700 });
+    try {
+      const texts = () => h.page.locator('#g-curve svg text').allTextContents();
+      assert.ok((await texts()).some((t) => t.includes(String(Y - 3)) || t.includes(`’${String(Y - 3).slice(2)}`)), 'a year on the curve');
+      const cut = await h.page.locator('#g-curve svg').evaluate((svg) => {
+        const b = svg.getBoundingClientRect();
+        return [...svg.querySelectorAll('text')].filter((t) => { const r = t.getBoundingClientRect(); return r.left < b.left - 0.6 || r.right > b.right + 0.6; }).map((t) => t.textContent);
+      });
+      assert.deepEqual(cut, []);
+    } finally { await h.close(); }
+    const now = S.app.db.prepare("SELECT id FROM games WHERE title = 'Played Lately'").get();
+    const p = await open(`/game/${now.id}`);
+    try {
+      const sessions = p.page.locator('#g-curve ~ .legend span', { hasText: 'Sessions' });
+      assert.ok(await sessions.isVisible());
+      await p.page.click('[data-cm="month"]');
+      assert.equal(await sessions.isVisible(), false, 'no strip of sessions under the bars, none in the legend');
+    } finally { await p.close(); }
+  });
+
+  test('chart helpers: the years go before the length of a pause under a row of months', async () => {
+    const h = await open('/stats');
+    try {
+      const texts = await h.page.evaluate(async () => {
+        const { barChart, mountCharts } = await import('/charts.js');
+        const box = document.createElement('div');
+        box.style.width = '320px';
+        document.body.append(box);
+        const data = [];
+        for (let i = 0; i < 18; i++) data.push(i % 2 ? { pause: true, label: '10 mo', value: 0, stack: [] } : { label: String(2001 + i), value: 60 });
+        box.innerHTML = barChart(data, { labelEvery: 1 });
+        mountCharts(box);
+        const t = [...box.querySelectorAll('svg text')].map((x) => x.textContent);
+        box.remove();
+        return t;
+      });
+      assert.ok(texts.filter((t) => /^20\d\d$/.test(t)).length >= 5, texts.join(' '));
+      assert.equal(texts.filter((t) => t === '10 mo').length, 0, texts.join(' '));
+    } finally { await h.close(); }
+  });
+
   test('Nintendo 64 is not the green of Xbox, on dark or light', async () => {
     for (const scheme of ['dark', 'light']) {
       const h = await open('/stats', DESKTOP, scheme);
