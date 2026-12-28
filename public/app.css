@@ -745,6 +745,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .stars button { border: 0; background: none; padding: 2px; cursor: pointer; color: var(--line-strong); }
 .stars button svg { width: 22px; height: 22px; display: block; }
 .stars button.on { color: var(--star); }
+/* (an imported 9 of 10 is four and a half stars: a second star over the grey one, its right half cut away) */
+.stars button { position: relative; }
+.stars button .half-star { position: absolute; inset: 0; margin: auto; color: var(--star); clip-path: inset(0 50% 0 0); }
 .fav-on { color: var(--fav); }
 .split-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--bg2); }
 .split-bar i { display: block; height: 100%; }
@@ -2040,7 +2043,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   /* a bar or a dot is nothing but its color, so it keeps it */
   .switch span, .bar, .bar > i, .dot, .hbar .bar > *, .tc-dot, :is(.track, .split-bar, .meter, .mbar, .ms-bar, .wk7-c, .wr-months) i { forced-color-adjust: none; }
   .stars button { color: GrayText; }
-  .stars button.on { color: Highlight; }
+  .stars button.on, .stars button .half-star { color: Highlight; }
   .skip:focus, .toast, .modal, .card, .wcard { border: 1px solid CanvasText; }
 }
 /* ---------- on paper ---------- */
