@@ -46,8 +46,11 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(dialog,'Continue');
   const link = await dialog.getByLabel('Private link').inputValue();
   assert.ok(link.startsWith(server.origin+'/#join='));
+  await phone.route('**/auth/status',route=>route.abort(),{times:1});
   await phone.route('**/household/inspect',route=>route.abort(),{times:1});
   await phone.goto(link);
+  await phone.getByText(/Server unavailable. Reconnect/).waitFor();
+  await click(phone,'Try again');
   await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
   assert.equal(await phone.getByText(title).count(),0);
   await click(phone,'Try again');

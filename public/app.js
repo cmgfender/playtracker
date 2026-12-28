@@ -3148,8 +3148,9 @@ export function applyTheme(s) {
 let themeWatch = false;
 async function boot({ focus = false, afterLogin = false } = {}) {
   let st;
+  const joining = /^#join=[\w-]{24}$/.test(location.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin });
+    st = await api('/auth/status', { live: afterLogin || joining });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3158,11 +3159,19 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       st = { auth_enabled: true, authenticated: false };
     } else {
       setTitle('Check connection');
-      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Server unavailable. Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
       retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
+      if (joining) {
+        $('#app [role="alert"]').textContent = 'Server unavailable. Reconnect to the server to check this invitation.';
+      }
       return;
     }
+  }
+  if (joining && !st.household) {
+    history.replaceState(null,'','/');
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Invitation unavailable</h1><p>This server cannot accept that invitation. Check the address with the person who invited you.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
   }
   state.household = st.household;
   if (st.household) {
