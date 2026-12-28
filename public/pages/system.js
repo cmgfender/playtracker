@@ -231,7 +231,9 @@ export async function system(view, stale) {
   $('#sys-dl').addEventListener('click', async () => {
     const [d, l, syncs] = await Promise.all([api('/system'), api('/logs?limit=1000'), api('/syncs?limit=200')]);
     delete d.releases;
-    const blob = new Blob([JSON.stringify({ generated_at: new Date().toISOString(), system: d, logs: l.items, syncs }, null, 2)], { type: 'application/json' });
+    // the iPhone app: when iOS woke it in the background (only the app knows; none from an older one)
+    const wakes = await Promise.resolve(window.vestigoApp?.wakeUps?.()).catch(() => null);
+    const blob = new Blob([JSON.stringify({ generated_at: new Date().toISOString(), system: d, ...(Array.isArray(wakes) ? { background_wake_ups: wakes } : {}), logs: l.items, syncs }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `vestigo-diagnostics-${new Date().toISOString().slice(0, 10)}.json`; a.click();
   });
 }
