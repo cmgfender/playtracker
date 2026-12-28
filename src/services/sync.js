@@ -845,7 +845,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'bungie'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")

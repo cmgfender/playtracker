@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { providers, providerInfo } from '../src/providers/index.js';
 
 test('every service is in a group, and one that reports exact sessions says so', () => {
-  const groups = new Set(['store', 'tracker', 'game', 'server']);
+  const groups = new Set(['store', 'tracker', 'game', 'server', 'stats']);
   for (const p of providerInfo().filter((x) => !x.push)) {
     assert.ok(groups.has(p.group), p.id);
     const source = fs.readFileSync(new URL(`../src/providers/${p.id}.js`, import.meta.url), 'utf8');
