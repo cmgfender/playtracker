@@ -1888,11 +1888,12 @@ export class SyncService {
     // the same account every 30 seconds (requests are bounded by their timeouts)
     this.tickOnce = tick;
     const run = () => {
+      this.trim();
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
       if (this.ticking || this.presencePaused || this.closed) return;
       this.ticking = true;
-      tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; this.trim(); });
+      tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
     this.timer = setInterval(run, 30_000);
     this.timer.unref?.();
