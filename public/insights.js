@@ -737,7 +737,7 @@ export function eraStrip(tl, { through } = {}) {
 
 /** A pattern of GET /stats/records as a line, the number first (its own text otherwise). Also used by the game page. */
 export function pattern(h) {
-  const span = (a, b) => `${fmtDate(day(a))} – ${longDay(b)}`;
+  const span = (a, b) => `<span class="whole">${fmtDate(day(a))}</span> – <span class="whole">${longDay(b)}</span>`;
   switch (h.id) {
     case 'trend': return h.value === 0 ? `<b>${fmtMin(h.minutes, { short: h.minutes >= 600 })}</b>, the same as the ${h.days} days before.`
       : `<b>${Math.abs(h.value)}% ${h.value > 0 ? 'more' : 'less'}</b> play than the ${h.days} days before: ${fmtMin(h.minutes, { short: h.minutes >= 600 })} against ${fmtMin(h.previous_minutes, { short: h.previous_minutes >= 600 })}.`;

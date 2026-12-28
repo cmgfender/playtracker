@@ -132,7 +132,7 @@ export async function stats(view, stale) {
       [s, tags] = await Promise.all([api(`/stats?${p}&compare=true&highlights=true`), api(`/stats/tags?${p}&kind=genre&limit=8`).catch(() => null)]);
     } catch (e) {
       if (my !== loadSeq || stale()) return;
-      body.innerHTML = `<div class="card">${emptyState('stats', 'Stats did not load', esc(e.message), '<button class="btn" data-st-retry>Try again</button>')}</div>`;
+      body.innerHTML = `<div class="card">${emptyState('stats', 'Activity did not load', esc(e.message), '<button class="btn" data-st-retry>Try again</button>')}</div>`;
       body.querySelector('[data-st-retry]').addEventListener('click', () => load());
       return;
     } finally { if (my === loadSeq) outdated(false, body); }
