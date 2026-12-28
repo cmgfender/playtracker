@@ -268,7 +268,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         continue;
       }
       if (copy) {
-        const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap, extId });
+        const a = adopt(entry, copy, playtime, { unknown: !!(it.meta?.beyond_cap || it.meta?.no_time), extId });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
         continue;
       }

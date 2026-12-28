@@ -140,7 +140,7 @@ export function earnedTimes(payload) {
   for (const t of payload?.trophies || []) {
     if (!t.earned || !t.earnedDateTime) continue;
     const ms = Date.parse(t.earnedDateTime);
-    if (Number.isFinite(ms) && ms > Date.UTC(2013, 0, 1)) out.push(ms);
+    if (Number.isFinite(ms) && ms > Date.UTC(2008, 6, 1)) out.push(ms);
   }
   return out;
 }
@@ -172,6 +172,16 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
 
 // An explicit empty array means no sets. A missing or malformed answer
 // must stay retryable, even when other titles in the batch were answered.
+/** A trophy set's own id. A PS3 or Vita game is kept under it: Sony lists no title id for those. */
+const SET_ID = /^NPWR\d+_\d+$/;
+/** The console a trophy set is for, when it is one Sony keeps no play time for, or null. */
+function olderConsole(platforms) {
+  const on = String(platforms ?? '').toUpperCase().split(',').map((p) => p.trim());
+  // (a set shared with the PS4 or PS5 can be a game that is in the list of those)
+  if (on.some((p) => !['PS3', 'PSVITA', 'VITA', 'PSTV'].includes(p))) return null;
+  return on.includes('PS3') ? 'ps3_game' : 'psvita_game';
+}
+
 function trophySets(value) {
   if (!Array.isArray(value)) return null;
   const distinct = new Map();
@@ -200,7 +210,7 @@ export const psn = {
   ],
   need: 'A sign-in token, copied from playstation.com',
   minutes: 1,
-  about: 'Your PS4 and PS5 games with when you first and last played them, what you are playing right now, and your trophies.',
+  about: 'Your PS4 and PS5 games with when you first and last played them, what you are playing right now, and your trophies, those from the PS3 and PS Vita included.',
   notes: 'The richest data of any platform: total play duration, first AND last played time and launch count per PS4/PS5 title - pre-tracking history is dated with high confidence. Live presence pins sessions to exact times. Your trophies (grade, rarity, earned times) are kept too.',
   profile: {
     history: {
@@ -227,7 +237,7 @@ export const psn = {
     achievements: 'Earned trophies (the enrichment request: earned time, grade, % of players) + the title\'s trophy list (names, details, icons; 1 request per trophy set, only while not stored yet)',
     rate_limit: 'Undocumented; roughly 300 requests per 15 minutes. A sync costs ~1 request per 200 titles.',
     limitations: [
-      'Only PS4 / PS5 (and PC titles using PSN) - no PS3, Vita or PSP.',
+      'PS3 and PS Vita games come from your trophies: which ones, and when each trophy was earned. Sony keeps no play time for them, so their hours can only be estimated (Settings › Games with no hours). PSP games had no trophies and are not listed.',
       'Uses the PlayStation App\'s private API; the NPSSO must be refreshed roughly every 2 months.',
       'playDuration can lag the end of a session by several minutes; streaming (PS Plus cloud) may not be counted.',
       'Titles you only own but never launched do not appear.',
@@ -275,6 +285,7 @@ export const psn = {
       if (data.nextOffset == null) {
         if (expected != null && expected !== items.length) throw incomplete();
         await nameOf(state, ctx);
+        items.push(...await this.olderGames(account, ctx, state));
         return { items, state };
       }
       const next = Number(data.nextOffset);
@@ -282,6 +293,57 @@ export const psn = {
       offset = next;
     }
     throw incomplete();
+  },
+
+  /**
+   * PS3 and PS Vita games with a trophy earned: { items }, without play time, which Sony does not keep
+   * for them. They are only in the list of trophy sets, read once a day. The games already here stay as
+   * they were on the days between and when Sony does not answer.
+   */
+  async olderGames(account, ctx, state) {
+    const kept = () => (state.older || []).map((id) => [id, ctx.getEntry?.(id)]).filter(([, e]) => e).map(([id, e]) => ({
+      extId: id, title: e.title, cachedPlaytime: true, playtimeMin: e.playtime_min, lastPlayedAt: e.last_played_at, iconUrl: e.icon_url, coverUrl: e.cover_url, meta: JSON.parse(e.meta || '{}'),
+    }));
+    if (Date.now() - state.older_at < DAY || ctx.onDevice?.()) return kept();
+    const found = new Map(); let expected = null;
+    try {
+      for (let offset = 0, seen = 0; ;) {
+        if (ctx.stopped?.()) return kept();
+        const r = await ctx.http(`${M}/trophy/v1/users/me/trophyTitles?limit=800&offset=${offset}`, { headers: { Authorization: `Bearer ${state.access_token}`, 'Accept-Language': 'en-US' } }, { retries: 1 });
+        if (!Array.isArray(r?.trophyTitles)) throw new ProviderError('PlayStation returned no list of trophy sets');
+        expected ??= r.totalItemCount;
+        seen += r.trophyTitles.length;
+        for (const t of r.trophyTitles) {
+          const category = olderConsole(t?.trophyTitlePlatform);
+          const title = text(t?.trophyTitleName, 300)?.replace(/\s+/g, ' ').trim();
+          const earned = Object.values(t?.earnedTrophies || {}).reduce((n, x) => n + (Number(x) || 0), 0);
+          if (!category || !title || !earned || !SET_ID.test(t.npCommunicationId)) continue;
+          const last = Date.parse(t.lastUpdatedDateTime);
+          found.set(t.npCommunicationId, {
+            extId: t.npCommunicationId, title, lastPlayedAt: Number.isFinite(last) ? last : null,
+            iconUrl: text(t.trophyTitleIconUrl), coverUrl: null, meta: { category, no_time: true },
+          });
+        }
+        const next = Number(r.nextOffset);
+        if (r.nextOffset == null || !(next > offset) || !r.trophyTitles.length) {
+          if (Number.isFinite(expected) && seen < expected) throw new ProviderError('PlayStation returned an incomplete list of trophy sets');
+          break;
+        }
+        offset = next;
+      }
+    } catch (err) {
+      // (an account whose trophies Sony won't give has nothing to put right: asked again tomorrow)
+      if (err.status === 403 || err.status === 404) state.older_at = Date.now();
+      else ctx.warn?.(`PS3 and PS Vita games: ${err.message}`);
+      return kept();
+    }
+    // (one that is gone from the list, hidden on PlayStation, stays here)
+    const items = [...[...found.values()].map((it) => {
+      const e = ctx.getEntry?.(it.extId);
+      return { ...it, cachedPlaytime: true, playtimeMin: e?.playtime_min ?? 0, lastPlayedAt: Math.max(it.lastPlayedAt || 0, e?.last_played_at || 0) || null };
+    }), ...kept().filter((it) => !found.has(it.extId))];
+    Object.assign(state, { older: items.map((it) => it.extId), older_at: Date.now() });
+    return items;
   },
 
   /**
@@ -308,14 +370,16 @@ export const psn = {
       const batch = entries.slice(i, i + 5);
       let titles;
       // reading achievements again (knownSets): trophy sets mapped within the last day are reused
-      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(setsKey(e))) : [];
-      if (knownSets && mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
+      // (a PS3 or Vita game is a trophy set itself, so nothing has to be looked up)
+      const mapped = batch.map((e) => (SET_ID.test(e.ext_id) ? { value: [{ npCommunicationId: e.ext_id, npServiceName: 'trophy' }] } : knownSets ? ctx.cache?.get(setsKey(e)) : null));
+      if (mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
       else {
         await gap();
         if (ctx.stopped?.()) break;
         calls++;
         try {
-          const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
+          const ask = batch.filter((e) => !SET_ID.test(e.ext_id));
+          const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${ask.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
           if (!Array.isArray(r?.titles)) throw new ProviderError('PlayStation returned no trophy sets');
           titles = new Map();
           for (const row of r.titles) {
@@ -324,7 +388,8 @@ export const psn = {
             // Conflicting rows for a single title are not a complete reply.
             titles.set(id, titles.has(id) ? null : trophySets(row.trophyTitles));
           }
-          for (const e of batch) {
+          for (const [k, e] of batch.entries()) if (SET_ID.test(e.ext_id)) titles.set(e.ext_id, mapped[k].value);
+          for (const e of ask) {
             const sets = titles.get(e.ext_id);
             if (sets) ctx.cache?.set(setsKey(e), sets, DAY);
           }

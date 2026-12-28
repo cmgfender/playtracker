@@ -67,7 +67,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 **Limits:** undocumented, roughly 300 requests per 15 minutes. A sync is cheap: 1 request per 200 titles.
 
 **Limitations:**
-- **PS4 and PS5 only**, plus PC titles that use PSN. No PS3, Vita or PSP.
+- **PS3 and PS Vita games have no play time.** Sony keeps none for them. They come from your list of trophy sets (`trophy/v1/users/me/trophyTitles`, read once a day, by the server only: Vestigo on a phone alone does not ask), so a game needs at least one trophy earned. They show their trophies and when each was earned, and with **Settings › Games with no hours** on, their hours are estimated from those. A set shared with a PS4 or PS5 version is left to that version. PSP games had no trophies.
 - **Private API:** it can change without notice. Responses are parsed defensively.
 - **Lag:** `playDuration` can trail the end of a session by several minutes.
 - **Cloud streaming** may not be counted.
