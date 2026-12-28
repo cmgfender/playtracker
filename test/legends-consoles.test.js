@@ -254,6 +254,10 @@ describe('eras the hours mark by themselves', () => {
     assert.equal(out[0].why, '3 times your usual month: 90 hours a month against 30 hours');
     assert.match(out[1].why, /^Only 9 hours in 9 months, against 30 hours in a usual month\. You came back in December 2018$/);
   });
+  test('an hour in all is "1 hour"', () => {
+    const [quiet] = life((y, mo) => (y === 2018 && mo >= 3 && mo <= 11 ? (mo === 5 ? 1.2 : 0) : 30));
+    assert.match(quiet.why, /^Only 1 hour in 9 months, against 30 hours in a usual month\./);
+  });
   test('not a busy pair of months, nor the quiet you are still in, nor a record too short or too light to have a usual', () => {
     assert.deepEqual(life((y, mo) => (y === 2020 && mo <= 2 ? 90 : 30)), []);
     assert.deepEqual(life((y) => (y === 2021 ? 0 : 30)), []);
