@@ -128,3 +128,23 @@ test('a full collection can be browsed by theme and expanded with the keyboard',
   assert.equal(await cards.first().locator('a').getAttribute('href'),'/game/2');
   assert.deepEqual(errors,[]);
 });
+
+test('the page goes by its own name, and the app shows one Back, to the Trophy case', ui, async t => {
+  const {page,server,visit,errors} = await open(t,{viewport:PHONE});
+  await visit('/milestones?view=secrets');
+  assert.match(await page.title(),/^Secret trophies/);
+  assert.equal((await page.locator('.sc-back').innerText()).trim(),'Trophy case');
+  await page.addInitScript(() => { window.vestigoApp = { mode:'server', share() {}, haptic() {}, nav() {} }; });
+  // opened with nothing behind it, as after a reload
+  await page.evaluate(() => history.replaceState(null,''));
+  await page.goto(server.origin+'/milestones?view=secrets');
+  await waitView(page);
+  assert.equal(await page.locator('.top-title').textContent(),'Secret trophies');
+  assert.equal(await page.locator('#view .subnav').count(),0);
+  assert.equal(await page.locator('.sc-back').isVisible(),false);
+  await page.locator('.top-back').click();
+  await page.locator('.sc-door').waitFor();
+  assert.equal(await page.locator('.top-title').textContent(),'Trophy case');
+  assert.equal(await page.locator('.top-back').isVisible(),false);
+  assert.deepEqual(errors,[]);
+});

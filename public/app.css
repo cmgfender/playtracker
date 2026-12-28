@@ -2112,9 +2112,8 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .sc-stack i:last-of-type { transform: none; background: #21274c; border-color: #ffdb88; }
 .sc-stack .sc-seal { position: relative; width: 35px; }
 .sc-page { max-width: 1100px; margin-inline: auto; }
-.sc-back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .sc-head, .sc-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; }
-.sc-head { margin: 8px 0 14px; }
+.sc-head { margin: 0 0 14px; }
 .sc-theme { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .9375rem; font-weight: 600; max-width: 100%; }
 .sc-theme select.input { width: auto; max-width: 100%; min-height: 44px; height: auto; padding-block: 8px; }
 .sc-page :is(h1,h2,h3,p) { margin: 0; }
@@ -2139,7 +2138,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .sc-clue { margin-block: auto; font-size: 1rem; line-height: 1.4; font-weight: 600; }
 .sc-card:not([data-step="0"])::before { background: none; }
 .sc-card:not([data-step="0"]) .sc-action { text-decoration: underline; text-underline-offset: .18em; }
-.sc-page .btn, .sc-how summary { min-height: 44px; }
+.sc-page .btn:not(.page-back), .sc-how summary { min-height: 44px; }
 .sc-more { display: flex; margin: 12px auto 0; }
 .sc-how { border-top: 1px solid var(--line); margin-top: 24px; padding: 10px 0; }
 .sc-how summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
@@ -2153,7 +2152,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .sc-links .sc-cover { flex: none; width: 34px; border-radius: 6px; }
 .sc-links .ph .full { display: none; }
 .sc-links .sc-cover .ph { padding: 0; }
-.sc-links .sc-cover .ph .ini { display: block; font-size: .8125rem; }
+.sc-links .sc-cover .ph .ini { display: block; font-size: min(.8125rem, 40cqi); white-space: nowrap; }
 .sc-links .ic-inline { margin-left: auto; }
 .sc-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .sc-score { min-width: min(100%,9rem); flex: 1; max-width: 18rem; }
