@@ -4312,6 +4312,10 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
 @media (max-width: 360px) {
   #lib-filters .fbtn { padding-inline:8px; gap:4px }
 }
+@media (max-width: 430px) { /* "Status · 1" is wider: the four filters still share one line */
+  #lib-filters:has(#lib-pills:not(:empty)) { column-gap:6px }
+  #lib-filters:has(#lib-pills:not(:empty)) .fbtn { padding-inline:8px; gap:4px }
+}
 
 /* Selecting an edition should work without its box art. */
 .edition-option { min-width:0; overflow-wrap:anywhere; text-align:left }

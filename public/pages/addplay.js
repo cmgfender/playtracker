@@ -39,7 +39,7 @@ export async function addPlaySteps(g, { release = null, onDone = rerender, onSam
   const origOn = orel?.consoles || []; const thisOn = trel?.consoles || [];
   const relYear = () => (st.rel === 'original' ? o.year : vYear);
   const option = (attrs, label, small = '', pick = false) => `<button type="button" class="ap-opt${pick ? ' pick' : ''}" ${attrs}><span class="ap-l">${label}</span>${small ? `<small>${small}</small>` : ''}</button>`;
-  const head = (n, q) => `<p class="ap-step">Add past play${n ? ` · ${n} of ${askFin() ? 4 : 3}` : ''}</p><h3 class="ap-q">${q}</h3>`;
+  const head = (n, q) => `${n ? `<p class="ap-step">Step ${n} of ${askFin() ? 4 : 3}</p>` : ''}<h3 class="ap-q">${q}</h3>`;
   const title = esc(o ? o.title.replace(/\s*\((?:19|20)\d{2}\)$/, '') : g.title);
 
   function where() {
