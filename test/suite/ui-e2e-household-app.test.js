@@ -8,13 +8,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, skipReason, startApp, openPage, waitUntil, PHONE } from './helpers/ui-e2e-harness.js';
 
-test('Household • in the iPhone app every screen leads to App settings, More switches people, and an invitation can be pasted', { skip: skipReason || false, timeout: 60000 }, async (t) => {
+// A touch viewport with the host Mac's user agent looks like iPadOS. Give
+// each app case the identity a real WebView reports, independent of the host.
+for (const profile of [
+  { device: 'iPhone', viewport: PHONE, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' },
+  { device: 'iPad', viewport: { width: 768, height: 1024 }, userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' },
+]) {
+  test(`Household • in the ${profile.device} app every screen leads to App settings, More switches people, and an invitation can be pasted`,
+    { skip: skipReason || false, timeout: 60000 }, t => householdJourney(t, profile));
+}
+
+async function householdJourney(t, { device, viewport, userAgent }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vestigo-family-app-'));
   const server = await startApp({ dbFile: path.join(dir, 'library.db'), password: 'home server' });
   const browser = await chromium.launch();
   t.after(async () => { await browser.close(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const inApp = async () => {
-    const h = await openPage(browser, server.origin, { viewport: PHONE, phone: true });
+    const h = await openPage(browser, server.origin, { viewport, phone: true, userAgent });
     h.page.setDefaultTimeout(8000);
     await h.page.addInitScript(() => {
       window.told = []; window.opened = 0;
@@ -28,14 +38,14 @@ test('Household • in the iPhone app every screen leads to App settings, More s
   const dialog = page.locator('dialog[open]');
   const covered = (want) => waitUntil(async () => (await page.evaluate(() => window.told.at(-1)?.covered)) === want, { message: `bars covered: ${want}` });
   const reachesSettings = async (where, p = page) => {
-    await click(p, 'iPhone app settings');
+    await click(p, `${device} app settings`);
     assert.equal(await p.evaluate(() => { const n = window.opened; window.opened = 0; return n; }), 1, where);
   };
   await page.goto(`${server.origin}/settings#household`);
   await page.locator('#login-password').fill('home server');
   await page.locator('#login-form button').click();
   await click(page, 'Set up household');
-  assert.equal(await dialog.locator('[name=device]').inputValue(), 'My iPhone');
+  assert.equal(await dialog.locator('[name=device]').inputValue(), `My ${device}`);
   await covered(true);
   // a tap that reaches iOS's bars all the same does nothing behind the dialog
   await page.evaluate(() => window.fromApp({ tap: '/library' }));
@@ -95,7 +105,7 @@ test('Household • in the iPhone app every screen leads to App settings, More s
   await phone.locator('.shell').waitFor();
   assert.deepEqual(rec.pageErrors, []);
   assert.deepEqual(other.pageErrors, []);
-});
+}
 
 test('Household • a browser is offered neither', { skip: skipReason || false, timeout: 30000 }, async (t) => {
   const server = await startApp({});
