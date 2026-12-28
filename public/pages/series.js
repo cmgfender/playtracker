@@ -8,7 +8,8 @@ import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { youCards, rarestCard } from './series-you.js';
 import { franchiseBody, paceWords, youWords, shortTitle, seriesTile, nameIn, lookVars, stateWords } from './franchises.js';
-import { shownStories } from '../show.js';
+import { shows, shownStories } from '../show.js';
+import { seriesStats } from '../gamestats.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
 const hours = (m) => fmtMin(m, { short: m >= 600 });
@@ -127,6 +128,7 @@ function storyCards(l, f, chart) {
   const you = youWords(g?.you, f.name, { first: false });
   const about = g && (g.about || pace || you.length) ? `<div class="card fr-guide"><div class="card-h"><h2>${g.about ? 'How the series works' : l.chapters.length && l.totals.played ? 'The series and you' : 'The series so far'}</h2></div>
     ${g.about ? `<p class="fr-about">${esc(g.about)}</p>` : ''}${g.start ? `<p class="small muted"><b>Where to start.</b> ${esc(g.start)}</p>` : ''}
+    ${g.links?.length ? `<p class="small muted fr-links"><b>Your record elsewhere.</b> ${g.links.map((x) => `<a class="link" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>: ${esc(x.note)}`).join('. ')}.</p>` : ''}
     ${pace ? `<p class="small fr-pace">${icon('clock', 'ic-inline')}${pace}</p>` : ''}
     ${you.length ? `<ul class="small fr-you">${you.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}</div>` : '';
   // with none of it played there is no story of yours to tell
@@ -139,8 +141,10 @@ function storyCards(l, f, chart) {
 /** The whole page. `parts`: what the legend pages share (its standing among your series, the hours by year). */
 export function seriesPage(view, l, { back, standing, chart, mount }) {
   const f = l.series_detail;
-  view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${youCards(f)}${rarestCard(f)}${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
+  view.innerHTML = `${back}${hero(l, f, standing)}${mapCard(f)}${picksCard(f)}<div style="${lookVars(f)}">${youCards(f)}<div id="sp-counts" data-info="gamestats" hidden></div>${rarestCard(f)}${storyCards(l, f, chart)}</div><div id="lg-series" style="${lookVars(f)}"></div>`;
   mount(view);
+  const counts = view.querySelector('#sp-counts');
+  if (shows('gamestats')) seriesStats(counts, f, () => !counts.isConnected);
   franchiseBody(view.querySelector('#lg-series'), f);
   view.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add-game]');
