@@ -13,6 +13,10 @@ Ran with disposable libraries, simulated poll results, a simulated Home Assistan
 | Device changes during a poll | Two notifications lead to one later check, respecting the existing 45-second minimum. A new regular poll, reset, pause or restore cancels queued work. |
 | The outgoing webhook is slow | The next snapshot reflects the remaining game and timer. Pausing the timer leaves the game, and stopping that game clears the list. Snapshots add no minutes. |
 
-Thirteen of the sixteen new cases failed on c8733d5. All 1,009 local checks passed on Node 26.15.1, including Home Assistant, presence, timers, account lifecycle, Steam, PlayStation, Xbox and reporting. The overlapping files from #598, #611, #612 and #615 also passed 150 focused checks together. Counts overlap. Local HTTP tests ran over in-memory streams.
+The push API also runs alongside the platform scheduler. Four tests hold a platform poll open, report a newer game or stop from an automation, then return a stale start, stop, failure or unverified reply. Only the next fresh poll can replace the push. An invalid push cannot stop play or supersede a real answer. An empty list still stops that account. The polling interval accepts whole seconds from 1 to 86,400.
+
+A custom tracker and the recorder reported one 45-minute sitting. The sensor used to arrive first and the same game gained 90 minutes. A report for a different title also released it too early. The sensor now waits on the specific title, and can still count the play if the tracker never reports hours. Two independent automation accounts with identical game IDs retained their own 30- and 45-minute sessions after repeated reports.
+
+Twenty-one of the 27 new cases failed on c8733d5. All 1,020 local checks passed on Node 26.15.1. A combined run with #608, #611, #612 and #615 passed 3,232 checks. Another 317 passed with the overlapping changes from #598 and #627, including the parallel poll test. Counts overlap. Local HTTP tests ran over in-memory streams.
 
 The server re-reads the contributing sensors while a title is unresolved. A first sighting or paused timer can hold a match for up to a day after the last observation or pause. Recovery depends on Home Assistant retaining those state changes. No past sessions are rewritten.

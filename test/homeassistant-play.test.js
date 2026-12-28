@@ -274,6 +274,35 @@ test('a paused timer that ended before the sensor started does not block a new s
   });
 });
 
+for (const order of ['report first', 'sensor first', 'only presence', 'unrelated report']) {
+  test('a custom automation and a sensor see the same sitting • ' + order, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house(); const { db, svc, id } = service('sensor.pc');
+    const acc = source(db, 'custom');
+    const item = { extId: 'source1', title: 'Control' };
+    const report = minutes => svc.report(acc, [{ ...item, playtimeMin: minutes }]);
+    const tell = playing => svc.applyPresence(svc.account(acc), playing ? [{ extId: item.extId, ...(order === 'unrelated report' ? {} : { title: item.title }) }] : []);
+    await report(0);
+    t.mock.timers.tick(HOUR);
+    s.play('sensor.pc', Date.now(), 45, 'Control');
+    tell(true); t.mock.timers.tick(44 * MIN); tell(true);
+    t.mock.timers.tick(MIN); tell(false);
+    t.mock.timers.tick(20 * MIN);
+    if (order === 'report first') await report(45);
+    if (order === 'unrelated report') await svc.report(acc, [{ extId: 'other', title: 'Control 2', playtimeMin: 0 }]);
+    await on(s, async () => {
+      await svc.sync(id);
+      if (order === 'sensor first' || order === 'unrelated report') await report(45);
+      t.mock.timers.tick(2 * DAY);
+      await svc.sync(id);
+      await svc.sync(id);
+    });
+    const rows = db.prepare("SELECT e.platform, s.minutes FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE s.kind='play'").all();
+    assert.deepEqual(rows.map(p => [p.platform, p.minutes]), [[order === 'only presence' ? 'homeassistant' : 'custom', 45]]);
+    assert.equal(db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 45);
+  });
+}
+
 test('a sensor that sticks for days never comes back as a shorter play', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const s = house(); const { svc, id, plays } = service('sensor.pc'); s.says('sensor.pc', NOW - HOUR, 'Control');

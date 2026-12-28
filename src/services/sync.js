@@ -670,13 +670,18 @@ const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 
 // first sighting. Wait only for the same title and the overlapping span.
 // A failed platform cannot hold back a sensor indefinitely.
 function pendingSensorPlays(db, now) {
-  const rows = db.prepare(`SELECT p.title, p.started_at start, COALESCE(p.ended_at, p.last_seen_at) end
+  // An automation can report totals one game at a time. A report for
+  // another title does not settle this one, even on the same account.
+  const rows = db.prepare(`SELECT COALESCE(NULLIF(p.title,''), e.title) title, p.started_at start,
+      COALESCE(p.ended_at, p.last_seen_at) end
     FROM accounts a JOIN presence p ON p.account_id = a.id
-    WHERE a.enabled = 1 AND a.platform IN (SELECT value FROM json_each(?))
-      AND p.last_seen_at > ? AND p.title IS NOT NULL AND COALESCE(p.session_id, -1) != 0
-      AND (p.ended_at IS NULL OR a.last_sync_at IS NULL OR a.last_sync_at < p.ended_at OR a.last_status != 'ok')
-      AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.account_id = a.id AND e.ext_id = p.ext_id)`)
-    .all(JSON.stringify(AT_THE_SOURCE), now - DAY);
+    LEFT JOIN entries e ON e.account_id = a.id AND e.ext_id = p.ext_id
+    WHERE a.enabled = 1 AND p.last_seen_at > ? AND p.session_id IS NULL
+      AND ((a.platform = 'custom' AND COALESCE(e.excluded, 0) = 0
+          AND (p.ended_at IS NULL OR e.last_synced_at IS NULL OR e.last_synced_at < p.ended_at))
+        OR (a.platform IN (SELECT value FROM json_each(?)) AND e.id IS NULL
+          AND (p.ended_at IS NULL OR a.last_sync_at IS NULL OR a.last_sync_at < p.ended_at OR a.last_status != 'ok')))`)
+    .all(now - DAY, JSON.stringify(AT_THE_SOURCE));
   const timer = timerState(db, now);
   if (timer.running && timer.game && !timer.forgotten) {
     const play = timedPlay(db, { now });
@@ -1513,6 +1518,15 @@ export class SyncService {
     return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account) && !countedBy(this.db, account);
   }
 
+  // An automation may report the current state while this account's
+  // older platform poll is still waiting. Only supersede it on success.
+  pushPresence(account, playing, intervalSec) {
+    const result = this.applyPresence(account, playing, { intervalSec });
+    const pending = this.presencePolls.get(account.id);
+    if (pending) pending.superseded = true;
+    return result;
+  }
+
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
   applyPresence(account, playing, { intervalSec = 120, now = Date.now() } = {}) {
     const db = this.db;
@@ -1733,7 +1747,7 @@ export class SyncService {
     const live = () => this.presencePolls.get(account.id) === st;
     try {
       const res = await provider.presence(account, ctx);
-      if (!live()) return; // paused, locked, disconnected or credentials changed during this request
+      if (!live() || st.superseded) return; // invalidated, or replaced by a newer push
       if (res === null || res.unverified) {
         if (res?.unverified) {
           st.error = res.unavailable;
@@ -1760,13 +1774,14 @@ export class SyncService {
       if (st.failures >= 3) this.plog.info(`${account.platform}/${account.name}: presence recovered`);
       st.failures = 0;
     } catch (err) {
-      if (!live()) return;
+      if (!live() || st.superseded) return;
       this.confirmedPresence?.delete(account.id);
       st.failures++;
       st.error = err.message;
       // log the first failure and then only every 10th to avoid flooding
       if (st.failures === 1 || st.failures % 10 === 0) this.plog.warn(`${account.platform}/${account.name}: presence check failed (${st.failures}x): ${err.message}`, { account_id: account.id });
     } finally {
+      delete st.superseded;
       st.lastPoll = now;
       if (live()) {
         const again = st.lookAgain;
