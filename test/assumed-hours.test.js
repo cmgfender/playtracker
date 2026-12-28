@@ -564,6 +564,22 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
     assertInvariants(h);
   });
 
+  test('a day of the guess you delete stays deleted when the hours are worked out again', async () => {
+    const e = of('stretched');
+    const [day, other] = db.prepare("SELECT id, minutes, window_start, window_end FROM sessions WHERE entry_id = ? AND kind = 'estimate' ORDER BY window_start").all(e.id);
+    await h.del(`/sessions/${day.id}`);
+    h.inst.app.sync.assume();
+    const now = of('stretched');
+    assert.equal(now.playtime_min, e.playtime_min - day.minutes);
+    assert.deepEqual(db.prepare('SELECT minutes, window_start FROM sessions WHERE entry_id = ?').all(e.id).map((r) => [r.minutes, r.window_start]), [[other.minutes, other.window_start]]);
+    // the guess itself changes: the day still takes its own hours off it, and none of the rest
+    db.prepare('UPDATE game_meta SET ttb_complete = 6000 WHERE game_id = ?').run(id.stretched);
+    h.inst.app.sync.assume();
+    assert.ok(of('stretched').playtime_min > now.playtime_min);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND window_start <= ? AND window_end >= ?').get(e.id, day.window_end, day.window_start).n, 0);
+    assertInvariants(h);
+  });
+
   test('hours by hand that are left out of the totals do not stand in the way of an estimate', () => {
     assert.equal(of('excluded hand'), undefined, 'your own hours count');
     db.prepare('UPDATE entries SET excluded = 1 WHERE game_id = ? AND account_id IS NULL').run(id['excluded hand']);
