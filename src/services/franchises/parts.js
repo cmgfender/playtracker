@@ -94,7 +94,7 @@ export function splitSystem(title) {
 // An unresolved title stays excluded. Never guess a release from the latest year.
 export function releaseOf(title, year, hardware) {
   const versions = catalog().byKey.get(normalizeTitle(yearless(title)));
-  if (!versions || versions.length < 2) return null;
+  if (!versions || versions.length < 2 || versions[0].f.plain_titles) return null;
   const typed = /\(((?:19|20)\d{2})\)$/.exec(title);
   if (typed) year = Number(typed[1]);
   if (!year) {
