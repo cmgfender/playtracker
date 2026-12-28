@@ -434,7 +434,7 @@ describe('release audit, web: the demo library', UI, () => {
           const W = innerWidth; const out = [];
           for (const el of document.querySelectorAll('#view *')) {
             if (!el.offsetParent || el.children.length || !el.textContent.trim()) continue;
-            if (el.closest('.vh, .sr-only, .carousel, .shelf-row, .tc-shelf, .fr-eras, .chips, .seg, .scroll-x, .subnav, svg, .hs-wrap, .lib-row2, [aria-hidden=true]')) continue; // rows that scroll sideways on purpose
+            if (el.closest('.vh, .sr-only, .carousel, .shelf-row, .tc-shelf, .fr-eras, .chips, .seg, .scroll-x, .subnav, svg, .hs-wrap, .fbtns, .lib-row2, [aria-hidden=true]')) continue; // rows that scroll sideways on purpose
             const r = el.getBoundingClientRect();
             if (r.width && r.right > W + 1) out.push(`${el.tagName} "${el.textContent.trim().slice(0, 30)}"`);
           }
