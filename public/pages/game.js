@@ -14,6 +14,7 @@ import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInpu
 import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
+import { memoryWindow } from '../memories.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
 import { shows, shownStories } from '../show.js';
 import { gameStats } from '../gamestats.js';
@@ -1056,11 +1057,12 @@ function evidenceChips(h) {
 
 // A remembered year is not an exact launch or a session timestamp.
 function playYears(e) {
-  if (e.year_options?.year) return String(e.year_options.year);
+  // (the years its hours are on come first: a play given as 2001 that runs on, or until 2004, says both)
   const manual = e.history?.manual;
   const a = manual?.start ? new Date(manual.start).getFullYear() : null;
   const b = manual?.end ? new Date(manual.end).getFullYear() : a;
   if (a || b) return a && b && b!==a ? a+' – '+b : String(a || b);
+  if (e.year_options?.year) return String(e.year_options.year);
   const year = e.meta?.memory?.year;
   return Number.isInteger(year) ? String(year) : '';
 }
@@ -1201,9 +1203,12 @@ function editPlayYear(g, e) {
   const preview=year=>{
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
-    if (year===launch && o.release.length===4) return 'Played in '+year+'. We don’t know the release day, so the hours stay off your calendar.';
-    const start=year===launch ? new Date(o.release+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Jan 1, '+year;
-    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+start+' through '+(year===o.max && e.first_seen_at ? fmtDate(e.first_seen_at,DAYF) : 'Dec 31, '+year)+'.';
+    // (many hours of a game out late in the year run on into the next: memoryWindow)
+    // (the part of the year and the last year it already has stay, and a dated finish holds it: setMemoryYear)
+    const was=e.meta?.memory || {};
+    const done=e.meta?.kept_playing ? [] : ['beaten','completed','dropped'].map(k=>Number(String(g.dates?.[k]?.on || '').slice(0,4))).filter(Boolean);
+    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()),was.until >= year ? was.until : null,was.part,done.length ? Math.max(...done) : null);
+    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({
     title:'What year did you play?', onRefresh:rerender, refreshLabel:'Review current play',

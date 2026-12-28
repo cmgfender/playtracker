@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { matchExportSessions, sessionReplay, sessionOrigin } from './session-revisions.js';
-import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
+import { copyPlatform, filePeriod, launchDay, launchPlayEnd, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
@@ -999,6 +999,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const year=Number.isInteger(yr) && yr>=1950 && yr<=new Date(now).getFullYear() && (!released || yr>=released) ? yr : null;
         if (year || (release && released>=1950 && released<=new Date(now).getFullYear())) {
           p.memory={platform:p.platform,year,release_year:released || null,release_on:release?.length===10 ? release : null};
+          // (the last year and the part of the year that were given with it: dateMemory)
+          const last=Number(row.memory_until);
+          const pinned=year===released && !!p.memory.release_on;
+          const until=year && Number.isInteger(last) && last<=new Date(now).getFullYear() && (last>year || (pinned && last===year)) ? last : null;
+          if (until) p.memory.until=until;
+          if (year && ['early','mid','late'].includes(str(row.memory_part))) p.memory.part=str(row.memory_part);
           if (year && p.coarse && p.start && p.end) {
             // A remembered year is a local calendar period. UTC midnight in
             // the exporting zone can be yesterday or tomorrow on this device.
@@ -1006,8 +1012,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
             p.year_only=true;
             const launch=year===released;
             const lower=localDay((launch && p.memory.release_on) || year+'-01-01');
-            const upper=Math.min(now,localDay((year+1)+'-01-01')-1);
-            if ((launch && !p.memory.release_on) || p.end<lower || p.start>upper) {
+            // (many hours run on from a launch day, and a play can last until a later year)
+            const lastDay=localDay(((until || year)+1)+'-01-01')-1;
+            const upper=Math.min(now,pinned && !until ? launchPlayEnd(lower,p.minutes,lastDay) : lastDay);
+            if (p.end<lower || p.start>upper) {
               p.start=p.end=null;
               p.undated=true;
             } else {
@@ -1015,7 +1023,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
               // outside the local window. Keep partial years cut by tracking.
               if (p.start<lower || p.end>upper) {
                 const drift=26*3600000; // UTC-12 to UTC+14
-                const closed=year<new Date(now).getFullYear();
+                const closed=upper<now;
                 p.start=p.start<=lower+drift ? lower : p.start;
                 p.end=p.end>upper || (closed && p.end>=upper-drift) ? upper : p.end;
               }
@@ -1532,7 +1540,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'memory_until', 'memory_part', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -1638,7 +1646,7 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(year && meta.memory?.until ? {memory_until:meta.memory.until} : {}), ...(year && meta.memory?.part ? {memory_part:meta.memory.part} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -1660,7 +1668,7 @@ export function* exportChunks(db, format = 'json') {
       if (hx.history?.stretches) rec.history_stretches = JSON.stringify(hx.history.stretches);
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, memory_until:pt.memory_until, memory_part:pt.memory_part, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

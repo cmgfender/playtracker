@@ -172,7 +172,11 @@ for (const system of systems) test(system.label+' • every offline game rejects
     if (g.release_on) {
       assert.ok(days.d>=g.release_on && days.d<=g.year+'-12-31',JSON.stringify([g.title,days]));
       assert.equal(days.m,90);
-    } else assert.equal(days.d,null,g.title);
+    } else {
+      // no launch day known: the whole launch year
+      assert.ok(days.d>=g.year+'-01-01' && days.d<=g.year+'-12-31',JSON.stringify([g.title,days]));
+      assert.equal(days.m,90);
+    }
   }
 });
 
@@ -275,13 +279,13 @@ test('Changing an undated memory updates its release evidence and Undo puts it b
   assert.deepEqual(persisted(),before);
 });
 
-test('Add a Game accepts a launch year without creating a January session',async t=>{
+test('Add a Game starts a launch year on launch day, and spreads it over the year where the day is unknown',async t=>{
   const db=library(t);
   const a=await add(smash,'GameCube',{history:{minutes:600,year:2001}});
   const b=await add('Demon’s Souls','PS5',{history:{minutes:900,year:2020}});
   const days=id=>db.prepare('SELECT min(day) d FROM play_days WHERE game_id=?').get(id).d;
   assert.ok(days(a.id)>='2001-12-03');
-  assert.equal(days(b.id),null);
+  assert.ok(days(b.id)>='2020-01-01' && days(b.id)<='2020-12-31');
   assert.equal((await call('/games/'+b.id)).minutes,900);
 });
 
@@ -300,7 +304,10 @@ for (const g of shelf) test('Add a Game • '+g.platform+' • '+g.title+' • '
   if (g.release_on) {
     assert.ok(day.d>=g.release_on && day.last<=g.year+'-12-31',JSON.stringify(day));
     assert.equal(day.m,95);
-  } else assert.equal(day.d,null);
+  } else {
+    assert.ok(day.d>=g.year+'-01-01' && day.last<=g.year+'-12-31',JSON.stringify(day));
+    assert.equal(day.m,95);
+  }
   const e=db.prepare('SELECT * FROM entries WHERE game_id=?').get(saved.id);
   assert.equal(e.platform,g.platform);
   assert.equal(e.playtime_min,95);

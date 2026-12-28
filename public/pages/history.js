@@ -333,7 +333,11 @@ function bindBulk(view, system, title) {
     const h = Number(v('hours'));
     const status = v('status') === 'kept' ? 'beaten' : v('status');
     const confirmed = r.querySelector('[data-confirm-year]')?.checked;
-    return { ...yearAnswer(status,v('year'),confirmed), title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') === 'kept' ? {status:'beaten',kept_playing:true} : v('status') ? { status: v('status') } : {}) };
+    // (not played on after the ending: the result is dated where the play ends, which only the server
+    // knows when many hours run on from a launch day into the next year)
+    const dated = yearAnswer(status,v('year'),confirmed);
+    if (dated.status_year && v('status') !== 'kept') dated.status_year = 'end';
+    return { ...dated, title: v('title'), platform: v('on') || 'other', ...(v('year') ? { year: Number(v('year')) } : {}), ...(h > 0 ? { minutes: Math.round(h * 60) } : {}), ...(v('status') === 'kept' ? {status:'beaten',kept_playing:true} : v('status') ? { status: v('status') } : {}) };
   }).filter(Boolean);
   let revision = 0, approved;
   const stale = () => { ++revision; approved = null; save.disabled = true; out.hidden = true; };
@@ -344,8 +348,11 @@ function bindBulk(view, system, title) {
     if (!row || !e.target.matches('[name=status],[name=year],[name=title],[name=on]')) return;
     const status=row.querySelector('[name=status]').value;
     const year=row.querySelector('[name=year]');
-    const label=year.validity.valid && yearQuestion(status==='kept'?'beaten':status,year.value);
-    row.querySelector('.ptb-milestone').innerHTML=label ? `<label><input type="checkbox" data-confirm-year> ${esc(label)}</label>` : '';
+    const asked=year.validity.valid && yearQuestion(status==='kept'?'beaten':status,year.value);
+    // (ticked unless you untick it; "when this play ended", because many hours of a game out late in a year run on)
+    const label=asked && (status==='kept' ? asked : ({beaten:'I beat it when this play ended',completed:'I got 100% when this play ended',dropped:'I stopped when this play ended'})[status]);
+    const was=row.querySelector('[data-confirm-year]');
+    row.querySelector('.ptb-milestone').innerHTML=label ? `<label><input type="checkbox" data-confirm-year ${!was || was.checked ? 'checked' : ''}> ${esc(label)}</label>` : '';
   });
   box.addEventListener('click', async (e) => {
     if (e.target.closest('#ptb-more')) { box.querySelector('.ptb-rows').insertAdjacentHTML('beforeend', ptbRow()); box.querySelector('.ptb-row:last-child [name=title]').focus(); return; }
@@ -370,7 +377,8 @@ function bindBulk(view, system, title) {
         approved = list;
         const memories = list.filter(x=>x.kept_playing || yearSummary(x)).map(x=>{
           const note=x.kept_playing ? 'Beat it and kept playing. '+(x.minutes ? 'Hours include all your play.' : 'Hours unknown.')+' ' : '';
-          return `<p><b>${esc(x.title)}</b> · ${note}${yearSummary(x) || 'No finish date added.'}</p>`;
+          const dated=x.status_year==='end' ? ({beaten:'You beat it when this play ended.',completed:'You got 100% when this play ended.',dropped:'You stopped when this play ended.'})[x.status] : yearSummary(x);
+          return `<p><b>${esc(x.title)}</b> · ${note}${dated || 'No finish date added.'}</p>`;
         }).join('');
         out.innerHTML = `<h3>What changes</h3>${memories}${effectHtml(p.effect, p.kind)}`;
         save.disabled = false; save.textContent = list.length === 1 ? 'Add it' : `Add ${list.length} plays`;
