@@ -1590,7 +1590,7 @@ Celeste,PC,1:30</pre>
     onMount(el) {
       const go = async () => {
         try {
-          const r = await api('/pair/approve', { method: 'POST', body: { code: el.querySelector('#pair-code').value } });
+          const r = await api('/pair/approve', { method: 'POST', body: { code: el.querySelector('#pair-code').value, for: 'tv' } });
           toast(`${r.name} is paired`);
           el.querySelector('[data-close]').click();
           rerender();
@@ -1607,7 +1607,12 @@ Celeste,PC,1:30</pre>
   if (pairCode && location.hash === '#homeassistant') {
     history.replaceState({}, '', '/settings#homeassistant');
     const code = $('#ha-code');
-    if (code) { code.value = pairCode.replace(/[^A-Za-z]/g, '').slice(0, 6).toUpperCase(); $('#homeassistant button.primary')?.focus(); }
+    if (code) {
+      const more = code.closest('details');
+      if (more) more.open = true;
+      code.value = pairCode.replace(/[\s-]/g, '').toUpperCase();
+      code.form.querySelector('button.primary')?.focus();
+    }
   } else if (pairCode && $('#tok-pair')) {
     history.replaceState({}, '', '/settings');
     $('#tok-pair').click();
