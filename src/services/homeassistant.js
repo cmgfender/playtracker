@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { providers } from '../providers/index.js';
 import { HttpError } from '../util.js';
+import { roundedDays } from './chart-minutes.js';
 import { newsSince, signInEnds } from './alerts.js';
 import { finishForecast, backlogReality } from './forecast.js';
 import { glance, widgetCover } from './glance.js';
@@ -44,13 +45,15 @@ export function saveHome(db, patch) {
 }
 
 /** One of its keys ended: what is sent goes to the Home Assistant that key belongs to, so that ends too. */
-export async function endHomeKey(db, reporting, id) {
+export function endHomeKey(db, reporting, id) {
   const ended = db.prepare("DELETE FROM api_tokens WHERE id = ? AND scope = 'home'").run(id).changes;
+  if (!ended) return false;
+  const last = !db.prepare("SELECT 1 FROM api_tokens WHERE scope = 'home'").get();
   const { link } = homeSettings(db);
-  if (!ended || !link || (link.key !== id && db.prepare("SELECT 1 FROM api_tokens WHERE scope = 'home'").get())) return;
-  await reporting.sending.get('homeassistant')?.catch(() => {}); // (a send under way holds its settings)
-  reporting.remove('homeassistant');
-  saveHome(db, { link: null });
+  const unlink = link && (link.key === id || last);
+  if (unlink) reporting.remove('homeassistant', { disconnect: true });
+  if (unlink || last) saveHome(db, { ...(unlink && { link: null }), ...(last && { changes: false }) });
+  return true;
 }
 
 // ---------- the picture ----------
@@ -137,6 +140,8 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
   const where = (p) => (OWN[p.platform] ? (p.game_id == null ? null : console.get(p.game_id, p.platform)?.name || null) : label(p.platform));
   const on = [];
   for (const p of playing) {
+    // Integration 1.0 rejects the entire snapshot beyond 20 visible items.
+    if (on.length === 20) break;
     const g = p.game_id == null ? null : game.get(p.game_id);
     if (g?.hidden) continue; // hidden games are nobody else's business
     on.push({ title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
@@ -167,7 +172,9 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
 
 /** Tracked minutes a day since a day, oldest first: what Home Assistant's own long-term graphs are filled with. */
 export function trackedDays(db, since = null) {
-  return [...dailyTotals(db)].filter(([d, m]) => m > 0 && (!since || d >= since)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, m]) => ({ day, minutes: Math.round(m) }));
+  // Round before filtering so polling since a day agrees with a full export.
+  const days = [...dailyTotals(db)].filter(([, m]) => m > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+  return roundedDays(days).filter(({ day }) => !since || day >= since);
 }
 
 /** Releases, and the sessions known to their time, between two moments. */

@@ -58,9 +58,8 @@ export function register(r, app, ctx) {
     reporting.presence();
     return status();
   }, { summary: 'Let Home Assistant use the timer, log play and set a status or rating, or stop it', body: '{ changes: boolean }', returns: STATUS });
-  r.delete('/api/v1/homeassistant', async () => {
-    await quiet();
-    reporting.remove(TARGET);
+  r.delete('/api/v1/homeassistant', () => {
+    reporting.remove(TARGET, { disconnect: true });
     db.prepare("DELETE FROM api_tokens WHERE scope = 'home'").run();
     saveHome(db, { link: null, changes: false, plays: [] });
     return status();
@@ -72,11 +71,18 @@ export function register(r, app, ctx) {
     summary: 'Everything Home Assistant shows: what is being played, the timer, your figures, accounts and news',
     returns: `{ v, id, version, from, day, changes, playing: [{ title, platform, platform_id, since, cover, game_id, timer, forecast }], playing_seconds, today_minutes, week_minutes, usual_week_minutes, total_minutes, year_minutes, streak_days, longest_streak, streak_kept, last_played, timer, up_next, next_release, finished_this_year, trophies_week, backlog: { games, minutes }, platforms: [{ id, label, week_minutes, total_minutes }], accounts: [{ id, platform, name, ok, last_sync, sign_in_ends }], plays: [${PLAY}], news: [{ id, type, at, title, ... }] }`,
   });
+  const checkDay = (day, field) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day + 'T12:00:00').getDate() !== Number(day.slice(-2))) {
+      throw new HttpError(400, `${field} must be a day like 2026-01-31`);
+    }
+  };
   r.get('/api/v1/homeassistant/days', (c) => {
-    if (c.query.since && !/^\d{4}-\d{2}-\d{2}$/.test(c.query.since)) throw new HttpError(400, 'since must be a day like 2026-01-31');
+    if (c.query.since != null) checkDay(c.query.since, 'since');
     return trackedDays(db, c.query.since || null);
   }, { summary: 'Tracked minutes a day, oldest first (no estimates)', query: { since: 'YYYY-MM-DD' }, returns: '[{ day, minutes }]' });
   r.get('/api/v1/homeassistant/calendar', (c) => {
+    checkDay(c.query.from, 'from');
+    checkDay(c.query.to, 'to');
     const from = dayBound(c.query.from, false); const to = dayBound(c.query.to, true);
     if (!(from <= to) || to - from > 800 * DAY) throw new HttpError(400, 'from and to must be days, at most two years apart');
     return homeCalendar(db, { from, to, sessions: c.query.sessions === 'true' });
@@ -89,6 +95,14 @@ export function register(r, app, ctx) {
     const { url, name, version: theirs } = c.body;
     libraryId(settings); // (a GET stores nothing, so it is made here and when the code is entered)
     await quiet();
+    // A removal or new pairing may have happened while the previous reply
+    // was pending. The numeric key ID alone can be reused by the database.
+    if (c.auth?.scope === 'home') {
+      const current = app.auth.identify(c.req, c.cookies, new URL(c.req.url, 'http://localhost'));
+      if (!current.ok || current.scope !== 'home' || current.token_id !== c.auth.token_id) {
+        throw new HttpError(401, 'The Home Assistant connection ended. Connect again in Settings.');
+      }
+    }
     try { reporting.configure(TARGET, { config: { url }, on: true }); } catch (err) {
       if (err instanceof ReportError) throw new HttpError(err.status, err.message, err.field ? { field: err.field } : undefined);
       throw err;
@@ -97,10 +111,9 @@ export function register(r, app, ctx) {
     reporting.presence();
     return state();
   }, { summary: 'Where to send changes as they happen: the integration gives its own webhook', body: '{ url, name?, version? }', returns: 'the state' });
-  r.delete('/api/v1/homeassistant/link', async (c) => {
-    if (c.auth?.scope === 'home') { await endHomeKey(db, reporting, c.auth.token_id); return { ok: true }; } // (another Home Assistant may have linked since)
-    await quiet();
-    reporting.remove(TARGET);
+  r.delete('/api/v1/homeassistant/link', (c) => {
+    if (c.auth?.scope === 'home') { endHomeKey(db, reporting, c.auth.token_id); return { ok: true }; } // (another Home Assistant may have linked since)
+    reporting.remove(TARGET, { disconnect: true });
     saveHome(db, { link: null });
     return { ok: true };
   }, { summary: 'The integration was removed: stop sending, and its key ends', returns: '{ ok }' });
@@ -183,8 +196,9 @@ export function register(r, app, ctx) {
       change.status = c.body.status;
     }
     if (c.body.rating != null) {
-      const n = Number(c.body.rating);
-      if (!(n >= 0 && n <= 10)) throw new HttpError(400, 'rating must be a number from 0 to 10');
+      const raw = c.body.rating;
+      const n = typeof raw === 'string' && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim()) ? Number(raw) : raw;
+      if (!Number.isFinite(n) || n < 0 || n > 10) throw new HttpError(400, 'rating must be a number from 0 to 10');
       change.rating = n;
     }
     if (!Object.keys(change).length) throw new HttpError(400, 'status or rating is required');
