@@ -203,3 +203,54 @@ for (const balance of [45, 120, 3000]) test('one Steam sign-in after two sensor 
     assert.deepEqual(players(), [[a, 45], [b, 45]], 'a total alone cannot tell which person played on Steam');
   } finally { await h.close(); }
 });
+
+const HADES = (t) => t.plays().map((x) => [x.p, x.m]);
+/** The sensor tells of 45 minutes, then Steam reports the sitting as its counter grows. */
+async function inParts(t, ...reads) {
+  t.sensor([T, T + 45 * MIN]); await t.sync('ha', T + 46 * MIN);
+  let at = T + 48 * MIN;
+  for (const minutes of reads) { t.steam(minutes, T); await t.sync('steam', at); at += 15 * MIN; }
+  await t.sync('ha', at);
+}
+
+for (const reads of [[23, 45], [15, 45], [30, 44], [40, 45], [10, 25, 45], [33, 42, 43]]) test('a sitting Steam reports in parts (' + reads.join(', ') + ') is counted once', async () => {
+  const t = await home();
+  try {
+    await inParts(t, ...reads);
+    assert.ok(HADES(t).every(([p]) => p === 'steam'), JSON.stringify(HADES(t)));
+    assert.ok(Math.abs(t.total() - reads.at(-1)) <= 2, String(t.total()));
+    assert.equal(t.h.db.prepare("SELECT COUNT(*) n FROM entries WHERE json_extract(hist, '$.told_parts') IS NOT NULL").get().n, 0, 'nothing is left waiting');
+  } finally { await t.h.close(); }
+});
+
+test('parts that do not add up leave the sensor\'s session, also with a later evening', async () => {
+  const t = await home();
+  try {
+    await inParts(t, 15, 30);
+    assert.ok(HADES(t).some(([p, m]) => p === 'homeassistant' && m === 45));
+    t.steam(90, T + DAY); await t.sync('steam', T + DAY + 80 * MIN);
+    assert.ok(HADES(t).some(([p, m]) => p === 'homeassistant' && m === 45), 'another evening is no part of it');
+  } finally { await t.h.close(); }
+});
+
+test('Undo after the parts added up keeps the sensor\'s session for good', async () => {
+  const t = await home();
+  try {
+    await inParts(t, 23, 45);
+    const [change] = (await t.h.get('/changes')).items ?? (await t.h.get('/changes'));
+    assert.equal(change.kind, 'duplicate_play');
+    await t.h.post(`/changes/${change.id}/undo`);
+    for (const [i, minutes] of [60, 95, 140].entries()) { t.steam(minutes, T); await t.sync('steam', T + (150 + i * 50) * MIN); }
+    assert.ok(HADES(t).some(([p, m]) => p === 'homeassistant' && m === 45), JSON.stringify(HADES(t)));
+  } finally { await t.h.close(); }
+});
+
+test('a note written while the rest is awaited keeps the sensor\'s session', async () => {
+  const t = await home();
+  try {
+    await inParts(t, 23);
+    await t.h.patch(`/sessions/${t.plays().find((x) => x.p === 'homeassistant').id}`, { note: 'With Sam' });
+    t.steam(45, T); await t.sync('steam', T + 110 * MIN);
+    assert.ok(HADES(t).some(([p]) => p === 'homeassistant'));
+  } finally { await t.h.close(); }
+});
