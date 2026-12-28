@@ -18,6 +18,15 @@
 // "Not now" are not ratings, and are not read as one.
 import { memo } from './stats.js';
 import { baseOf } from './duplicates.js';
+import { reviewsFor } from './steamreviews.js';
+
+// Where IGDB's players gave no score, Steam's reviews stand in, on IGDB's scale: Steam's run from 30 to 97
+// where IGDB's run from 60 to 95. Measured on a real library, on ratings held back: a guess from the stand-in misses by
+// 0.53 stars, from IGDB's own score by 0.43, from neither by 0.57. Beside IGDB's it adds nothing (0.43), so it
+// is no clue of its own; and it is never learned from.
+const steamAs = (r) => ({ score: 47.4 + 0.41 * r.score, votes: Math.min(300, r.total), steam: r.percent });
+/** Fills in the score of games IGDB has none for. reviews: Map(id -> reviews). */
+export const standIn = (games, reviews) => games.map((g) => (g.score > 0 && g.votes > 0) || !reviews.get(g.id) ? g : { ...g, ...steamAs(reviews.get(g.id)) });
 
 export const MIN_RATINGS = 40;
 const NEWEST = 800; // ratings learned from at most, the games played last
@@ -202,8 +211,10 @@ export function forecasts(db, ids) {
   if (!model || !ids.length) return null;
   const list = JSON.stringify(ids);
   const tags = model.needs_tags ? tagsFor(db, 'game_id IN (SELECT value FROM json_each(?))', list) : null;
-  return answer(model, db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list)
-    .map((m) => ({ ...m, tags: tags?.get(m.id) })));
+  const meta = new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list).map((m) => [m.id, m]));
+  const games = ids.map((id) => ({ ...(meta.get(id) || { id }), tags: tags?.get(id) }));
+  const bare = games.filter((g) => !(g.score > 0 && g.votes > 0)).map((g) => g.id);
+  return answer(model, bare.length ? standIn(games, reviewsFor(db, bare)) : games);
 }
 
 /** The same for games that are not in the library: [{ id, score, votes, tags: { genre: [...] } }] as IGDB lists them. */
@@ -216,7 +227,7 @@ function answer(model, games) {
   const of = new Map();
   for (const g of games) {
     const p = model.predict(g);
-    if (p.by.length) of.set(g.id, { value: p.value, score: g.score, by: p.by });
+    if (p.by.length) of.set(g.id, { value: p.value, score: g.score, by: p.by, ...(g.steam ? { steam: g.steam } : {}) });
   }
   return { usual: model.usual, ratings: model.ratings, ranks: model.ranks, clues: model.clues, check: model.check, of };
 }

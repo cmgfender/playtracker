@@ -657,6 +657,7 @@ const reviewTables = (db) => db.exec(`
     appid INTEGER PRIMARY KEY, positive INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, score REAL, label TEXT,
     recent_positive INTEGER, recent_total INTEGER, tries INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER, next_at INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS steam_tags (appid INTEGER PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS steam_pages (igdb_id INTEGER PRIMARY KEY, appids TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);`);
 
 /**

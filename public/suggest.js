@@ -67,7 +67,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       <select class="input sg-sel" data-sg-mode aria-label="Mood">${MODES.map(([v, l]) => `<option value="${v}" ${p.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${platforms.length > 1 ? `<select class="input sg-sel" data-sg-plat aria-label="Platform"><option value="">All platforms</option>${platforms.map((x) => `<option value="${esc(x)}" ${p.platform === x ? 'selected' : ''}>${esc(plat(x).label)}</option>`).join('')}</select>` : ''}
       <button type="button" class="chip${p.chase ? ' on' : ''}" data-sg-chase ${p.mode === 'finish' ? '' : 'hidden'} title="Also beaten games that have achievements left">Include beaten</button>
-      <form class="sg-ask" role="search" data-sg-ask><input class="input" type="search" name="q" maxlength="160" autocomplete="off" enterkeyhint="search" aria-label="Say what you’re after" placeholder="Or say it: “90s RPGs”" value="${esc(p.q)}"><button type="submit" class="btn icon" aria-label="Find">${icon('search')}</button></form>
+      <form class="sg-ask" role="search" data-sg-ask><input class="input" type="search" name="q" maxlength="160" autocomplete="off" enterkeyhint="search" aria-label="Say what you’re after" placeholder="Or say it: “rainy night”" value="${esc(p.q)}"><button type="submit" class="btn icon" aria-label="Find">${icon('search')}</button></form>
     </div>
     <div class="sg-body" data-sg-body aria-busy="true">${skeleton}</div>
     <div class="vh" aria-live="polite" data-sg-live></div>`;
@@ -132,7 +132,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const quoted = (list) => list.map((w) => `“${esc(w)}”`).join(', ');
     return !d.asked ? '' : `<p class="small muted sg-note" data-sg-asked><span>${d.asked.understood.length
       ? `Looking for: <b>${d.asked.understood.map(esc).join(' · ')}</b>.${d.asked.ignored.length ? ` Nothing matched ${quoted(d.asked.ignored)}.` : ''}`
-      : 'Vestigo didn’t catch that. Try a genre, a decade, a length or a game you liked.'}</span> <button class="link linkbtn" data-sg-act="unask">Clear</button></p>`;
+      : 'Vestigo didn’t catch that. Try a mood (“cozy”, “rainy night”), a genre, a decade, a length or a game you liked.'}</span> <button class="link linkbtn" data-sg-act="unask">Clear</button></p>`;
   }
 
   function draw() {
@@ -159,8 +159,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick), else what it is
-    const line = (a) => (a.reasons.find((r) => ['forecast', 'series_next', 'like_liked', 'edition', 'last_sitting'].includes(r.id))?.text || a.about
-      || a.reasons.find((r) => !['fit', 'fit_long', 'series_before', 'status', 'passed', 'taste', 'tonight'].includes(r.id))?.text || a.reasons[0]?.text || '');
+    const line = (a) => (a.reasons.find((r) => ['vibe', 'forecast', 'series_next', 'like_liked', 'edition', 'last_sitting'].includes(r.id))?.text || a.about
+      || a.reasons.find((r) => !['fit', 'fit_long', 'series_before', 'reviews_worse', 'status', 'passed', 'taste', 'tonight'].includes(r.id))?.text || a.reasons[0]?.text || '');
     body.innerHTML = `${asked}${mood}${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
@@ -169,7 +169,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <div class="sg-meta small muted">${metaLine(m)}</div>
           ${m.about ? `<p class="sg-about small">${esc(m.about)}</p>` : ''}
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || r.id === 'series_before' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            const info = r.id === 'fit_long' || r.id === 'series_before' || r.id === 'reviews_worse' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
             return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}${r.id === 'series_before' ? ` <a class="link" href="/game/${r.value}" data-link>See it</a>` : ''}</span></li>`;
           }).join('')}</ul>
         </div>
@@ -216,7 +216,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <h3 class="sg-title">${link(esc(m.title))}</h3>
           <div class="sg-meta small muted"><span>${m.year}</span>${m.played_on.length ? `<span>${m.played_on.map(esc).join(', ')}</span>` : ''}${m.genres.length && shows('genres') ? `<span>${m.genres.map(esc).join(', ')}</span>` : ''}</div>
           ${m.about ? `<p class="sg-about small">${esc(m.about)}</p>` : ''}
-          <ul class="sg-why">${m.reasons.map((r) => `<li data-r="${esc(r.id)}">${icon('check', 'ic-16')}<span>${esc(r.text)}</span></li>`).join('')}</ul>
+          <ul class="sg-why">${m.reasons.map((r) => { const info = r.id === 'reviews_worse' || r.id === 'taste'; return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}</span></li>`; }).join('')}</ul>
         </div>
         <div class="sg-act">
           <div class="sg-act-go"><button type="button" class="btn primary" data-sg-act="wish">${icon('plus')}Add to wishlist</button></div>
@@ -224,6 +224,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
             <button type="button" class="btn" data-sg-act="again">${icon('shuffle')}Pick again</button>
             <button type="button" class="btn ghost" data-sg-act="had" title="Add it to your library">${icon('check')}I’ve played it</button>
             <button type="button" class="btn ghost" data-sg-act="no" title="Never suggest this game">${icon('ban')}Not for me</button>
+            <button type="button" class="btn ghost" data-sg-act="tune" title="Ask for more or less of what this game is">${icon('sliders')}Tune</button>
             ${m.url ? `<a class="btn ghost" href="${esc(m.url)}" target="_blank" rel="noopener">${icon('info')}See on IGDB</a>` : ''}
           </div>
         </div>
@@ -327,7 +328,10 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       return load({ announce: true, again: true });
     }
     if (act === 'snooze' || act === 'never') return feedback(act, m);
-    if (act === 'tell') return tellModal(m, () => host.isConnected && load({ announce: true }));
+    const again = () => host.isConnected && load({ announce: true });
+    const tune = () => tuneModal(m, { ...p, seed: round.data.seed }, again);
+    if (act === 'tune') return tune();
+    if (act === 'tell') return tellModal(m, again, tune);
     if (act === 'log') {
       close?.();
       const minutes = p.minutes === 'long' ? 240 : p.minutes ?? m.typical_session_minutes;
@@ -377,7 +381,7 @@ const mark = (game, status) => api(`/games/${game.game_id}`, { method: 'PATCH', 
 const HOW = [['beaten', 'Finished it', 'Marks it Beaten.'], ['completed', 'Did everything', 'Marks it Completed (100%).'], ['dropped', 'Dropped it', 'Marks it Dropped.'], ['playing', 'Still playing it', 'Marks it Playing.']];
 
 /** What else you can say about a pick: { game_id, title, cover_url, status, rating, minutes, commitment }. */
-function tellModal(game, onChange) {
+function tellModal(game, onChange, onTune) {
   const opt = ([k, label, sub]) => `<button type="button" class="sg-fb-opt" data-fb-say="${k}"><b>${label}</b><span>${sub}</span></button>`;
   const group = (h, list) => `<fieldset><legend class="eyebrow">${h}</legend>${list.map(opt).join('')}</fieldset>`;
   const first = group('Yes', [['want', 'I want to play this', game.status === 'backlog' ? 'Already in your backlog. You can see later what came of it.' : 'Goes in your backlog.']])
@@ -389,7 +393,8 @@ function tellModal(game, onChange) {
       ['mood', 'Not in the mood tonight', 'Leaves it out and leans away from games like it. Back to normal by morning.'],
       ['less', 'Not for me', 'Leaves it out, and games much like it move down a little.'],
       ...(game.commitment ? [['long', 'Too long for now', `${about(game.commitment.minutes)} is a lot to start. Back in ${LONG_DAYS} days.`]] : []),
-    ]);
+    ])
+    + group('Your picks in general', [['tune', 'Tune your picks', 'More or less of what this game is, shorter or longer, newer or older. See what changes before you keep it.']]);
   modal({
     title: 'More about this pick',
     cls: 'sg-fb',
@@ -411,6 +416,7 @@ function tellModal(game, onChange) {
         const b = e.target.closest('[data-fb-say]');
         if (!b || busy) return;
         const k = b.dataset.fbSay;
+        if (k === 'tune') { close(); onTune(); return; }
         if (k === 'played') {
           asked = true;
           el.querySelector('[data-fb-step]').innerHTML = group('How did it go?', HOW);
@@ -520,6 +526,82 @@ const LEANS = [['less', 'Less'], ['same', 'Same'], ['more', 'More']];
 const NEVER = ['genre', 'theme'];
 // what a choice usually comes down to: { name, label, the words for less, same and more }
 const DIALS = [['length', 'Length', 'Shorter', 'Longer'], ['age', 'Age', 'Older', 'Newer'], ['known', 'How well known', 'Hidden gems', 'Well known'], ['praise', 'Reviews', '', 'Well reviewed']];
+/** Less, Same and More (Never too, for a genre or theme) of one thing. sub: a line of facts. */
+const leanRow = (kind, name, on, sub = '') => `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(name)}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div><div class="seg" aria-label="${esc(name)}">${[...(NEVER.includes(kind) ? [['never', 'Never']] : []), ...LEANS].map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+
+/**
+ * Tune the picks from one of them: more or less of what it is, and the dials. The next picks are shown as
+ * they would be, and nothing is kept until you say so. p: the picker's choices.
+ */
+async function tuneModal(game, p, onChange) {
+  const wanted = stillWanted();
+  let d;
+  try { d = await api(`/suggest/taste${game.game_id ? `?game_id=${game.game_id}` : ''}`); } catch (e) { return fail(e); }
+  if (!wanted()) return;
+  const is = game.traits || d.traits;
+  const kinds = shows('genres');
+  const was = (kind, name) => d.tuned[kind][name] || 'same';
+  const part = (label, list) => (list.length ? `<h3 class="sg-sub">${label}</h3>${list.map(([kind, name]) => leanRow(kind, name, was(kind, name))).join('')}` : '');
+  const of = (kind) => is[kind].map((name) => [kind, name]);
+  const dials = DIALS.filter(([name]) => name !== 'length' || shows('lengths'));
+  const dial = ([name, label, less, more]) => `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === was('dial', name) ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  const changes = new Map(); // kind|name -> what would be kept
+  modal({
+    title: 'Tune your picks',
+    cls: 'sg-fb sg-tune',
+    body: `<div class="sg-fb-game">${cover(game, '', 'width:36px')}<b>${esc(game.title)}</b></div>
+      ${part('How it feels', of('vibe'))}${kinds ? part('What it is', [...of('genre'), ...of('theme'), ...of('developer')]) : ''}
+      <h3 class="sg-sub">In general</h3>${dials.map(dial).join('')}`,
+    foot: '<div class="sg-next" data-tune-next aria-live="polite"><p class="small muted">Change something to see what your picks would be.</p></div><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" data-tune-keep disabled>Keep</button>',
+    onMount(el, close) {
+      const next = el.querySelector('[data-tune-next]');
+      const keep = el.querySelector('[data-tune-keep]');
+      let seq = 0; let timer = null;
+      async function look() {
+        const my = ++seq;
+        const body = { changes: [...changes.values()], mode: p.mode, seed: p.seed, chase: p.chase && p.mode === 'finish' };
+        if (p.minutes != null && p.mode !== 'outside') body.minutes = p.minutes;
+        if (p.platform) body.platform = p.platform;
+        if (p.q) body.q = p.q;
+        try {
+          const r = await api('/suggest/taste/preview', { method: 'POST', body });
+          if (my !== seq || !el.isConnected) return;
+          const had = new Map(r.before.map((x, i) => [idOf(x), i]));
+          const note = (x, i) => (!had.has(idOf(x)) ? 'New' : had.get(idOf(x)) > i ? 'Moved up' : had.get(idOf(x)) < i ? 'Moved down' : '');
+          const same = r.after.length === r.before.length && r.after.every((x, i) => had.get(idOf(x)) === i);
+          next.innerHTML = `<h3 class="sg-sub">Your picks would be</h3><ol class="sg-next-list">${r.after.map((x, i) => `<li>${cover(x, '', 'width:32px')}<span class="nm">${esc(x.title)}</span>${note(x, i) ? `<span class="to">${note(x, i)}</span>` : ''}</li>`).join('')}</ol>${
+            !r.after.length ? '<p class="small muted">Nothing would be left to suggest.</p>'
+              : same ? `<p class="small muted">${p.mode === 'keep' ? 'Keep going is about what you are playing, so this does not change it.' : 'The same first three. These are nudges: later picks may still change.'}</p>` : ''}`;
+        } catch (e) { if (my === seq && el.isConnected) next.innerHTML = `<p class="small muted">The picks could not be shown: ${esc(e.message)}.</p>`; }
+      }
+      el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-taste], [data-tune-keep]');
+        if (!b || b.disabled) return;
+        if (b.matches('[data-taste]')) {
+          const { kind, name, taste: lean } = b.dataset;
+          for (const x of b.parentElement.children) x.classList.toggle('on', x === b);
+          if (lean === was(kind, name)) changes.delete(`${kind}|${name}`); else changes.set(`${kind}|${name}`, { kind, name, lean });
+          keep.disabled = !changes.size;
+          clearTimeout(timer);
+          if (changes.size) timer = setTimeout(look, 200);
+          else { seq++; next.innerHTML = '<p class="small muted">Change something to see what your picks would be.</p>'; }
+          return;
+        }
+        b.disabled = true;
+        const list = [...changes.values()];
+        // ("a lot" on a dial comes back with it)
+        const back = list.map(({ kind, name }) => ({ kind, name, lean: was(kind, name), ...(kind === 'dial' && d.tuned.firm[name] ? { firm: true } : {}) }));
+        try {
+          await api('/suggest/taste', { method: 'POST', body: { changes: list } });
+          toast('Your picks are tuned. Change it any time in Your taste', { action: { label: 'Undo', run: async () => { try { await api('/suggest/taste', { method: 'POST', body: { changes: back } }); toast('Undone'); onChange?.(); } catch (err) { fail(err); } } } });
+          close();
+          onChange?.();
+        } catch (err) { b.disabled = false; fail(err); }
+      });
+    },
+  });
+}
+
 /** What the library says you go for, with Less, Same and More on each (services/gametaste.js). */
 async function tasteModal(onChange) {
   const wanted = stillWanted();
@@ -532,7 +614,7 @@ async function tasteModal(onChange) {
   const line = (kind, x) => {
     const on = d.tuned[kind][x.name] || 'same';
     const facts = [x.games && plural(x.games, 'game'), x.minutes >= 1 && about(x.minutes), stars && x.average != null && `${(x.average / 2).toFixed(1)} of 5`].filter(Boolean).join(' · ');
-    return `<div class="sg-taste-row"><div class="grow"><div class="ttl">${esc(x.name)}</div><div class="sub">${facts}</div></div><div class="seg" aria-label="${esc(x.name)}">${[...(NEVER.includes(kind) ? [['never', 'Never']] : []), ...LEANS].map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="${kind}" data-name="${esc(x.name)}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    return leanRow(kind, x.name, on, facts);
   };
   const part = ([kind, label]) => {
     const extra = Object.keys(d.tuned[kind]).filter((n) => !d[kind].some((x) => x.name === n)).map((name) => ({ name, games: 0, minutes: 0, average: null }));
@@ -546,8 +628,13 @@ async function tasteModal(onChange) {
     const on = d.tuned.dial[name] || 'same';
     return `<div class="sg-taste-row sg-dial"><div class="grow"><div class="ttl">${label}</div></div><div class="seg" aria-label="${label}">${[['less', less], ['same', 'Any'], ['more', more]].filter(([, l]) => l).map(([v, l]) => `<button type="button" data-taste="${v}" data-kind="dial" data-name="${name}" class="${v === on ? 'on' : ''}">${l}</button>`).join('')}</div><button type="button" class="chip sm sg-lot${d.tuned.firm[name] ? ' on' : ''}" data-firm="${name}" aria-pressed="${!!d.tuned.firm[name]}" aria-label="A lot: ${label}"${on === 'same' ? ' hidden' : ''}>A lot</button></div>`;
   };
+  // what you set first, then the rest folded away
+  const vibes = [...d.vibe].sort((a, b) => !!d.tuned.vibe[b] - !!d.tuned.vibe[a]);
+  const set = Math.max(FEW, Object.keys(d.tuned.vibe).length);
+  const vibe = (name) => leanRow('vibe', name, d.tuned.vibe[name] || 'same');
+  const feels = `<h3 class="sg-sub">How it feels</h3>${vibes.slice(0, set).map(vibe).join('')}${vibes.length > set ? `<details><summary>${vibes.length - set} more</summary>${vibes.slice(set).map(vibe).join('')}</details>` : ''}`;
   const found = kinds ? TASTE.map(part).join('') : '';
-  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.filter(([name]) => name !== 'length' || shows('lengths')).map(dial).join('')}<p class="tiny muted" style="margin:4px 0 0">“A lot” pulls twice as hard.${kinds ? ' “Never” on a genre or theme leaves its games out, except one you’re playing.' : ''}</p>${found || !kinds ? found : '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
+  const parts = `<h3 class="sg-sub">What you’re after</h3>${DIALS.filter(([name]) => name !== 'length' || shows('lengths')).map(dial).join('')}<p class="tiny muted" style="margin:4px 0 0">“A lot” pulls twice as hard.${kinds ? ' “Never” on a genre or theme leaves its games out, except one you’re playing.' : ''}</p>${feels}${found || !kinds ? found : '<p class="small muted">Play a game for an hour or rate one, and its genres appear here.</p>'}`;
   const notes = () => (stars && kinds ? d.doubts : []).map((x) => `You asked for ${x.lean} ${x.name}, but your ratings say the opposite, so it counts half.`).join(' ');
   modal({
     title: 'Your taste',

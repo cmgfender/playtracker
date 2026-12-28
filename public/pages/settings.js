@@ -717,7 +717,7 @@ Celeste,PC,1:30</pre>
               <li>Open it: copy the <b>Client ID</b>, then <b>New Secret</b> and copy the secret.</li></ol></details>
             <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${ig.credentials ? '<button type="button" class="btn ghost danger" id="ig-off">Remove</button>' : ''}</div></form>`}
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
-          ${sw('steam_reviews', 'Steam reviews', `The share of Steam’s players who recommend each game, for your Steam games${ig.credentials ? ' and others IGDB finds on Steam' : ''}. Only Steam app ids are sent to Valve, without your key or account.`)}
+          ${sw('steam_reviews', 'Steam reviews', `The share of Steam’s players who recommend each game, and what they call it (cozy, dark), for your Steam games${ig.credentials ? ' and others IGDB finds on Steam' : ''}. Only Steam app ids are sent to Valve, without your key or account.`)}
         </div>` : ''}
         <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
           <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>

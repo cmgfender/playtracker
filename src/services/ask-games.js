@@ -1,7 +1,9 @@
 // A few plain words for "What should I play?": "90s RPGs", "short co-op", "something like Hades but not
 // horror". Fixed rules, no language model and nothing sent anywhere: the words only narrow the library.
-// What was understood is said back, and so is any word nothing in the library matches.
+// How a game feels ("cozy", "rainy night") is read by vibes.js. What was understood is said back, and so is any word nothing in the library matches.
 import { HttpError } from '../util.js';
+import { readVibes, vibesOf } from './vibes.js';
+import { libraryTags } from './steamtags.js';
 
 /** What a word asks for: its name, the words for it, and the IGDB tags that fit it (any of them). */
 const TAGS = [
@@ -22,14 +24,14 @@ const TAGS = [
   ['Indie', /\bindies?\b/, ['Indie']],
   ['Adventure', /\badventures?\b/, ['Adventure']],
   ['Action', /\baction\b/, ['Action']],
-  ['Horror', /\b(?:horror|scary|spooky|creepy)\b/, ['Horror']],
+  ['Horror', /\b(?:horror|scary)\b/, ['Horror']],
   ['Survival', /\bsurvival\b/, ['Survival']],
   ['Stealth', /\b(?:stealth|sneaky)\b/, ['Stealth']],
   ['Open world', /\bopen[- ]world\b/, ['Open world']],
   ['Sandbox', /\bsandbox\b/, ['Sandbox']],
   ['Fantasy', /\bfantasy\b/, ['Fantasy']],
   ['Science fiction', /\b(?:sci[- ]?fi|science fiction|space)\b/, ['Science fiction']],
-  ['Comedy', /\b(?:funny|comed(?:y|ies)|hilarious)\b/, ['Comedy']],
+  ['Comedy', /\bcomed(?:y|ies)\b/, ['Comedy']],
   ['Mystery', /\b(?:myster(?:y|ies)|detectives?)\b/, ['Mystery']],
   ['Historical', /\bhistor(?:y|ical)\b/, ['Historical']],
   ['War', /\b(?:war|military)\b/, ['Warfare']],
@@ -38,7 +40,7 @@ const TAGS = [
   ['Co-op', /\bco[- ]?op(?:erative)?\b/, ['Co-operative']],
   ['Split screen', /\b(?:split[- ]?screen|couch)\b/, ['Split screen']],
   ['Single player', /\b(?:single[- ]?player|solo)\b/, ['Single player']],
-  ['Multiplayer', /\b(?:multi[- ]?player|online|with friends)\b/, ['Multiplayer', 'Co-operative', 'Split screen', 'Massively Multiplayer Online (MMO)', 'Battle Royale']],
+  ['Multiplayer', /\b(?:multi[- ]?player|online|with (?:my )?friends)\b/, ['Multiplayer', 'Co-operative', 'Split screen', 'Massively Multiplayer Online (MMO)', 'Battle Royale']],
   ['First person', /\bfirst[- ]person\b/, ['First person']],
   ['Third person', /\bthird[- ]person\b/, ['Third person']],
   ['Isometric', /\b(?:isometric|top[- ]down)\b/, ['Bird view / Isometric']],
@@ -50,11 +52,11 @@ const FILLER = new Set(('a an the and or of in on at to for from with by about t
   + 'more most lot stuff thing things one ones good game games videogame videogames mood feel feeling like there have not but no made what should can could lets just').split(' '));
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-/** -> { from, to (years), min, max (minutes of a typical main story), any: [[tags]], without: [tag], like, terms, chips: [text] } */
+/** -> { vibes, unvibes: [name in vibes.js], whole (all that was typed), from, to (years), min, max (minutes of a typical main story), any: [[tags]], without: [tag], like, terms, chips: [text] } */
 export function parseAsk(raw, year) {
   if (typeof raw !== 'string' || !fold(raw)) throw new HttpError(400, 'Say what you’re after, like “90s RPGs”.');
   if (raw.length > 160) throw new HttpError(400, 'Keep it under 160 characters.');
-  const q = { from: null, to: null, min: null, max: null, any: [], without: [], like: null, terms: [], chips: [] };
+  const q = { from: null, to: null, min: null, max: null, any: [], without: [], like: null, terms: [], chips: [], vibes: [], unvibes: [], whole: fold(raw) };
   let text = ` ${raw.toLowerCase().replace(/’/g, "'").replace(/[–—]/g, '-')} `;
   const take = (re) => {
     const m = re.exec(text);
@@ -63,6 +65,9 @@ export function parseAsk(raw, year) {
   };
   const like = take(/(?:^ *|\b(?:games?|something|anything|stuff|more) )(?:similar to|like) (.+?)(?=,| but | from the | from \d| under | $)/);
   if (like) q.like = fold(like[1]);
+  const felt = readVibes(text);
+  q.vibes = felt.vibes; q.unvibes = felt.without; text = felt.rest;
+  q.chips.push(...q.vibes, ...q.unvibes.map((v) => `Not ${v[0].toLowerCase()}${v.slice(1)}`));
 
   const decade = take(/\b(early |late )?(19|20)?(\d)0'?s\b/);
   let m;
@@ -114,7 +119,7 @@ export function askGames(db, raw, games, now = Date.now()) {
   return fitting(parseAsk(raw, new Date(now).getFullYear()), games, libraryFacts(db));
 }
 
-/** What the library knows of its games: { meta: Map id -> { release_date, ttb_main, summary }, tags: Map id -> as addTag() makes them }. */
+/** What the library knows of its games: { meta: Map id -> { release_date, ttb_main, summary }, tags: Map id -> as addTag() makes them, steam: Map id -> what Steam's players call it }. */
 export function libraryFacts(db) {
   const meta = new Map(db.prepare('SELECT game_id, release_date, ttb_main, summary FROM game_meta').all().map((m) => [m.game_id, m]));
   const tags = new Map();
@@ -122,7 +127,7 @@ export function libraryFacts(db) {
     if (!tags.has(t.game_id)) tags.set(t.game_id, { kinds: new Set(), all: [] });
     addTag(tags.get(t.game_id), t.kind, t.name);
   }
-  return { meta, tags };
+  return { meta, tags, steam: libraryTags(db) };
 }
 
 export function addTag(g, kind, name) {
@@ -133,9 +138,16 @@ export function addTag(g, kind, name) {
 }
 
 /**
- * askGames() with the facts given. from: { games, tags } to find the "like" game in, when it is not one of `games`.
+ * askGames() with the facts given. With a vibe in the words, felt says how well each game fits: Map(id -> { fit, by }).
+ * from: { games, tags } to find the "like" game in, when it is not one of `games`.
  */
-export function fitting(q, games, { meta, tags }, from = { games, tags }) {
+export function fitting(q, games, { meta, tags, steam }, from = { games, tags }) {
+  // "Dark Souls" is a game, not a mood
+  if ((q.vibes.length || q.unvibes.length) && q.whole.includes(' ')) {
+    const titled = games.filter((g) => ` ${fold(g.title)} `.includes(` ${q.whole} `));
+    if (titled.length) return { ids: new Set(titled.map((g) => g.id)), understood: [`“${q.whole}”`], ignored: [], felt: new Map() };
+  }
+  const felt = new Map();
   const NONE = { kinds: new Set(), all: [] };
   const named = q.like ? from.games.filter((g) => fold(g.title) === q.like || fold(g.title).startsWith(`${q.like} `)).sort((a, b) => a.title.length - b.title.length || a.id - b.id)[0] : null;
   const its = named && from.tags.get(named.id)?.like;
@@ -149,6 +161,11 @@ export function fitting(q, games, { meta, tags }, from = { games, tags }) {
     if ((q.min || q.max) && !(m?.ttb_main > 0 && m.ttb_main >= (q.min || 0) && m.ttb_main <= (q.max || Infinity))) return false;
     if (!q.any.every((names) => names.some((n) => t.kinds.has(n)))) return false;
     if (q.without.length && (!t.kinds.size || q.without.some((n) => t.kinds.has(n)))) return false;
+    if (q.vibes.length || q.unvibes.length) {
+      const f = vibesOf(q.vibes, q.unvibes, { steam: steam?.get(g.id), kinds: t.kinds, summary: m?.summary });
+      if (!f) return false;
+      if (q.vibes.length) felt.set(g.id, f);
+    }
     if (q.like) {
       if (!its || g === named || !t.like) return false;
       if ([...its].filter((n) => t.like.has(n)).length < Math.max(1, Math.ceil(its.size / 2))) return false;
@@ -163,5 +180,5 @@ export function fitting(q, games, { meta, tags }, from = { games, tags }) {
   }
   if (q.like && !named) ignored.push(q.like);
   const understood = [...q.chips, ...(named ? [`Like ${named.title}`] : []), ...used];
-  return { ids: new Set(understood.length ? pool.map((g) => g.id) : []), understood, ignored };
+  return { ids: new Set(understood.length ? pool.map((g) => g.id) : []), understood, ignored, felt };
 }
