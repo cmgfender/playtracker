@@ -46,7 +46,7 @@ describe('Vestigo web UI, what to show', { skip: skipReason || false }, () => {
       await page.locator('#show-all').click();
       await waitUntil(async () => (await hidden()) === '', { message: 'everything' });
       await waitUntil(() => captures.isVisible(), { message: 'Captures is back' });
-      assert.equal(await page.locator('#show [data-show]:checked').count(), 14);
+      assert.equal(await page.locator('#show [data-show]:checked').count(), 15);
       assert.equal(await page.locator('[data-show="rarity"]').isDisabled(), false);
       clean(h);
     } finally { await h.close(); }
