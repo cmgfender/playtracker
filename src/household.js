@@ -26,6 +26,8 @@ const fields = 'id,name,color,role,state';
 const visible = m => ({ id:m.id, name:m.name, color:m.color, role:m.role, state:m.state });
 const check = (ok, message, status = 400) => { if (!ok) throw new HttpError(status, message); };
 const active = m => m?.state === 'active';
+const canPair = (issuer, target) => active(issuer) && active(target) && issuer.role !== 'Child' &&
+  (issuer.id === target.id || (issuer.role === 'Owner' && target.role === 'Child'));
 const validName = name => typeof name === 'string' && name.trim().length && name.length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(name);
 const password = pw => {
   check(typeof pw === 'string' && pw.trim().length >= 8 && pw.length <= 256, 'Use a personal password of 8 to 256 characters.');
@@ -293,12 +295,21 @@ export class Household {
     return d;
   }
 
-  session(c, m, shared = false) {
+  sharedScreen(cookies) {
+    return !!cookies[screen] && !!this.one('SELECT 1 FROM devices WHERE screen=? AND shared=1 AND expires>?', digest(cookies[screen]), Date.now());
+  }
+
+  session(c, m, shared = this.sharedScreen(c.cookies)) {
     this.library(m);
     const secret = id(), key = id(), now = Date.now();
     const label = validName(c.body.device) ? c.body.device.trim() : 'Web browser';
     const browser = c.cookies[screen] || id();
-    if (c.cookies[cookie]) this.run('DELETE FROM devices WHERE token=?', digest(c.cookies[cookie]));
+    if (c.cookies[cookie]) {
+      // Opening a different member's invitation can replace an unlocked session.
+      const previous = digest(c.cookies[cookie]);
+      this.run("DELETE FROM invitations WHERE kind='pair' AND issuer IN (SELECT id FROM devices WHERE token=?)", previous);
+      this.run('DELETE FROM devices WHERE token=?', previous);
+    }
     this.run('DELETE FROM devices WHERE expires<=?', now);
     this.run('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)', key, m.id, label, digest(secret), digest(browser), now + days*1000, now, +shared);
     c.setCookie(cookie, secret, shared ? null : days);
@@ -310,7 +321,7 @@ export class Household {
   // on a browser explicitly enrolled as shared by an unlocked member.
   status(cookies) {
     const d = this.device(cookies);
-    const shared = cookies[screen] && this.one('SELECT 1 FROM devices WHERE screen=? AND shared=1 AND expires>?', digest(cookies[screen]), Date.now());
+    const shared = this.sharedScreen(cookies);
     const people = shared ? this.all("SELECT id,name,color FROM members WHERE state='active' ORDER BY rowid") : [];
     const member = d && this.member(d.member);
     let unavailable=false;
@@ -379,10 +390,15 @@ export class Household {
     return { household:this.name, member:visible(m), invitation, token, expires, serverTime, kind, checkedAddress };
   }
 
+  livePair(row, member) {
+    const device = this.one('SELECT member FROM devices WHERE id=? AND token IS NOT NULL AND expires>?', row.issuer, Date.now());
+    return device && canPair(this.member(device.member), member);
+  }
+
   invitation(token) {
     const row = this.one('SELECT * FROM invitations WHERE token=? AND expires>?', digest(token), Date.now());
     const m = row && this.member(row.member);
-    check(row && (row.kind === 'join' ? m?.state === 'pending' : active(m)), 'This invitation is invalid or has expired. Ask for a new invitation.', 410);
+    check(row && (row.kind === 'join' ? m?.state === 'pending' : this.livePair(row, m)), 'This invitation is invalid or has expired. Ask for a new invitation.', 410);
     return { row, m };
   }
 
@@ -425,17 +441,19 @@ export class Household {
     if (action === 'answer-check') return this.access.answer(c.req,b.id);
     if (action === 'approve') {
       const pair = this.one("SELECT * FROM invitations WHERE id=? AND kind='pair' AND expires>?", String(b.invitation), Date.now());
-      check(d && pair?.issuer === d.id && pair.code && pair.code === b.code, 'Verify the code on the original device.', 403);
+      check(d && pair?.issuer === d.id && canPair(this.member(d.member), this.member(pair.member)) && pair.code && pair.code === b.code, 'Verify the code on the original device.', 403);
       this.run('UPDATE invitations SET approved=1 WHERE id=?',pair.id);
       return { ok:true };
     }
     if (action === 'claim') {
       const pair = this.one("SELECT * FROM invitations WHERE proof=? AND kind='pair' AND expires>?",digest(b.proof),Date.now());
-      check(pair && active(this.member(pair.member)), 'Pairing expired or cancelled.', 410);
+      const member = pair && this.member(pair.member);
+      // Approval belongs to this device and its current permissions until claimed.
+      check(pair && this.livePair(pair, member), 'Pairing expired or cancelled. Start again on the original device.', 410);
       if (!pair.approved) return { pending:true };
       this.run('DELETE FROM invitations WHERE id=?',pair.id);
       c.body.device = pair.label;
-      return this.session(c, this.member(pair.member));
+      return this.session(c, member);
     }
     if (action === 'inspect' || action === 'accept') {
       const { row, m } = this.invitation(b.token);
@@ -455,7 +473,7 @@ export class Household {
         this.run("UPDATE members SET password=?,recovery=?,state='active' WHERE id=?", hash, digest(recovery), m.id);
       }
       this.run('DELETE FROM invitations WHERE id=?', row.id);
-      return { ...this.session(c, this.member(m.id), !!this.status(c.cookies).household.shared), recovery };
+      return { ...this.session(c, this.member(m.id)), recovery };
     }
 
     if (action === 'unlock' || action === 'recover') {
@@ -467,7 +485,8 @@ export class Household {
         m = valid.length === 1 && valid[0];
         return !!m;
       });
-      if (m.role === 'Child') check(this.status(c.cookies).household.shared || this.one('SELECT 1 FROM devices WHERE member=? AND screen=? AND expires>?', m.id, digest(c.cookies[screen]), Date.now()), 'Ask an adult to pair this device.', 403);
+      const shared = this.sharedScreen(c.cookies);
+      if (m.role === 'Child') check(shared || this.one('SELECT 1 FROM devices WHERE member=? AND screen=? AND expires>?', m.id, digest(c.cookies[screen]), Date.now()), 'Ask an adult to pair this device.', 403);
       if (action === 'recover') {
         const hash = password(b.password);
         recovery = id();
@@ -475,7 +494,7 @@ export class Household {
         this.run('UPDATE members SET password=?,recovery=? WHERE id=?', hash, digest(recovery), m.id);
         this.event(m, 'recovered');
       }
-      return { ...this.session(c, m, !!this.status(c.cookies).household.shared), recovery };
+      return { ...this.session(c, m, shared), recovery };
     }
 
     check(d, 'Unlock your library.', 401);
@@ -570,15 +589,16 @@ export class Household {
       return { ok:true };
     }
     if (action === 'pair') {
-      check(me.role !== 'Child', 'An adult must approve this device.', 403);
-      const child = owner && target?.role === 'Child' && active(target);
-      return this.invite(c, child ? target : me, 'pair', d.id);
+      const person = b.id == null ? me : target;
+      check(canPair(me, person), 'Choose your own account or ask the owner to pair an active child.', 403);
+      return this.invite(c, person, 'pair', d.id);
     }
     if (['share','unshare','save','decline'].includes(action)) return contributions(this, me, action, b);
     if (action === 'acceptOwner') {
       check(me.role === 'Member' && this.one("SELECT 1 FROM members WHERE role='Owner' AND successor=?", me.id), 'No transfer is pending.', 403);
       confirm();
       tx(this.store, () => {
+        this.run("DELETE FROM invitations WHERE kind='pair' AND member IN (SELECT id FROM members WHERE role='Child')");
         this.run("UPDATE members SET role='Member',successor=NULL WHERE role='Owner'");
         this.run("UPDATE members SET role='Owner' WHERE id=?", me.id);
       });
