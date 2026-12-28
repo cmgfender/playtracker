@@ -183,6 +183,9 @@ export function windowWords(a, b, short = false) {
   // rounded outward (a window from 3:45 reads "3:30", never "4"), and an end on a later day says so
   const from = roughTime(a, Math.floor); const to = roughTime(b, Math.ceil);
   const later = new Date(b).toDateString() !== new Date(a).toDateString();
+  // a whole day, midnight to midnight, is that day: "sometime between 12 AM and 12 AM" says nothing
+  const day = new Date(a); day.setHours(0, 0, 0, 0); const next = new Date(day); next.setDate(next.getDate() + 1);
+  if (!short && a - day < 1800e3 && Math.abs(next - b) <= 1800e3) return 'sometime that day';
   // a window most of a day long (a daily sync) says nothing a person can use as a time: "~3:30 AM–3:30 AM +1"
   if (short && b - a >= 12 * 3600e3) return 'time unknown';
   return short ? `~${from}–${to}${later ? ' +1' : ''}` : `sometime between ${from} and ${to}${later ? ' the next day' : ''}`;
