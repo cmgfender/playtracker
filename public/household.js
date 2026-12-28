@@ -321,7 +321,14 @@ export function startHousehold(st,{token,probe}={}) {
     function picker() {
       const people=memberLabels(family.people);
       if (!people.length) return unlock();
-      page('Who’s here?',`<div class="hh-picker">${people.map(p=>`<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${colors[p.color]}">${avatar(p)}<span>${clean(p.displayName)}</span></button>`).join('')}</div>${button('other','Use another account')}`,'', (key,id)=>unlock(people.find(p=>p.id===id)));
+      const tiles=people.map(p=>{
+        const color=colors[p.color];
+        const label=p.displayName===p.name?'':'<small>'+color+'</small>';
+        return `<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${color}">
+          ${avatar(p)}<span>${clean(p.name)}${label}</span></button>`;
+      });
+      page('Who’s here?',`<div class="hh-picker">${tiles.join('')}</div>${button('other','Use another account')}`,'',
+        (key,id)=>unlock(people.find(p=>p.id===id)));
     }
     function unlock(person, recover=false) {
       const body = (person ? line(person,'') : field('name','Member name')) +
@@ -822,7 +829,14 @@ async function share(model,api,refresh) {
   const box=dialog.querySelector('.hh-sessions');
   const summary=dialog.querySelector('.hh-share-summary');
   const submit=dialog.querySelector('[type=submit]');
-  const sessionText=s=>s.minutes+' min'+(s.started_at?' · '+time(s.started_at):'');
+  const sessionText=(s,short=false)=>{
+    const duration=s.minutes+' min';
+    if (!s.started_at) return duration;
+    const date=new Date(s.started_at);
+    const sameYear=date.getFullYear()===new Date().getFullYear();
+    const when=short && sameYear ? date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : time(s.started_at);
+    return duration+' · '+when;
+  };
   let sessions=[], version=0;
   function preview() {
     const person=choices.find(m=>m.id===form.elements.recipient.value);
@@ -830,7 +844,7 @@ async function share(model,api,refresh) {
     submit.disabled=false;
     if (!person) summary.textContent='All adults in this household can see the title. No playtime is shared.';
     else if (person.role==='Child') summary.textContent='Only '+person.displayName+' can add this title. No playtime is shared.';
-    else if (session) summary.textContent='Only '+person.displayName+' will be asked to confirm this session. '+sessionText(session);
+    else if (session) summary.textContent='Only '+person.displayName+' will receive this invitation.\n'+sessionText(session);
     else {
       submit.disabled=true;
       summary.textContent='No play sessions to share for this game.';
@@ -851,7 +865,7 @@ async function share(model,api,refresh) {
       const rows=await api('/sessions?game_id='+game.id+'&limit=100');
       if (version!==next || !dialog.open) return;
       sessions=rows.items.filter(s=>s.kind==='play' && s.minutes>0);
-      if (sessions.length) box.innerHTML=`<label class="hh-field">Co-op session<select name="session" class="input">${sessions.map(s=>`<option value="${s.id}">${clean(sessionText(s))}</option>`).join('')}</select></label>`;
+      if (sessions.length) box.innerHTML=`<label class="hh-field">Co-op session<select name="session" class="input">${sessions.map(s=>`<option value="${s.id}">${clean(sessionText(s,true))}</option>`).join('')}</select></label>`;
       preview();
     } catch {
       if (version!==next || !dialog.open) return;

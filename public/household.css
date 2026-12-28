@@ -83,9 +83,10 @@ div.hh-guide { container-type:inline-size; }
 }
 .hh-dialog [data-hh="skip"] { background:none; border:0; color:var(--accent-ink); }
 .hh-share-preview { display:grid; gap:6px; overflow-wrap:anywhere; padding:14px; background:var(--bg); border-radius:14px; }
-.hh-share-summary { line-height:1.45; font-size:.875rem; }
+.hh-share-summary { white-space:pre-line; line-height:1.45; font-size:.875rem; }
 .hh-sessions:empty { display:none; }
 .hh-picker { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100px,100%),1fr)); }
+.hh-picker small { display:block; font-size:.8125rem; color:var(--muted); font-weight:500; }
 .hh-picker button { display:flex; flex-direction:column; align-items:center; padding:14px 6px; gap:10px; font-weight:600; overflow-wrap:anywhere; border:1px solid var(--line); }
 @media(max-width:480px) {
   .hh-tabs button { flex-basis:42%; }
