@@ -64,6 +64,18 @@ test('sessions that fit, that a person timed or that nothing saw stay as they ar
   assert.deepEqual(ids.map(h.start), before);
 });
 
+test('a reused session ID on another game or an explicitly moved play is no clock evidence', t => {
+  const h = library(t);
+  const e = h.entry('a');
+  const from = at(2, 9, 47);
+  const other = h.sitting(e, from, at(2, 10, 12), 34, { ext: 'b' });
+  const moved = h.sitting(e, at(3, 9, 47), at(3, 10, 12), 34);
+  h.db.prepare("UPDATE sessions SET basis = 'moved' WHERE id = ?").run(moved);
+  assert.deepEqual(fixRestoredTimes(h.db), { sessions: 0, plays: 0 });
+  assert.equal(h.start(other), from);
+  assert.equal(h.start(moved), at(3, 9, 47));
+});
+
 test('a playthrough says it was first and last played when its hours are charted', (t) => {
   const h = library(t);
   const [from, to, old] = [at(1, 12), at(20, 12), new Date(2020, 0, 1, 12).getTime()];

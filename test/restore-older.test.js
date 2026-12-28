@@ -81,6 +81,40 @@ for(let version=1;version<=SCHEMA_VERSION;version++) {
   });
 }
 
+for (const version of [SCHEMA_VERSION - 1, SCHEMA_VERSION]) {
+  test('Restore repairs a late start from the saved sighting without reviving presence, schema ' + version, async t => {
+    const h = fixture(t, version);
+    const file = join(h.dir, 'vestigo-2026-12-07-140001.db');
+    const live = new DatabaseSync(join(h.dir, '..', 'phone.db'));
+    const saved = new DatabaseSync(file);
+    t.after(() => live.close());
+    const at = Date.UTC(2026, 9, 15, 12);
+    const minute = 60_000;
+    try {
+      const account = "INSERT INTO accounts(id, platform, name, created_at) VALUES (1, 'xbox', 'One', 1)";
+      live.exec(account);
+      saved.exec(account);
+      saved.exec(`UPDATE entries SET account_id=1, platform='xbox', ext_id='a', playtime_min=34 WHERE id=1;
+        INSERT INTO sessions(id, entry_id, source, kind, started_at, ended_at, window_start, window_end, minutes, created_at)
+          VALUES (1, 1, 'sync', 'play', ${at}, ${at + 25 * minute}, ${at}, ${at + 25 * minute}, 34, ${at});
+        INSERT INTO presence(account_id, ext_id, started_at, last_seen_at, ended_at, session_id)
+          VALUES (1, 'a', ${at}, ${at + 25 * minute}, ${at + 25 * minute}, 1);
+        INSERT INTO presence(account_id, ext_id, started_at, last_seen_at, ended_at)
+          VALUES (1, 'b', ${at - 40 * minute}, ${at - 4 * minute}, ${at - 4 * minute})`);
+    } finally { saved.close(); }
+    const original = readFileSync(file);
+    const preview = await h.preview();
+    assert.equal(live.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+    await h.restore(preview.token);
+    assert.equal(live.prepare('SELECT COUNT(*) n FROM presence').get().n, 0);
+    const row = live.prepare('SELECT started_at, minutes FROM sessions WHERE id=1').get();
+    assert.deepEqual({ ...row }, { started_at: at - 4 * minute, minutes: 34 });
+    assert.deepEqual(readFileSync(file), original);
+    assert.equal((await h.preview()).games.modified, 0);
+    assert.ok(!readdirSync(h.dir).some(f => f.includes('.partial')));
+  });
+}
+
 for(const [scenario,version] of [['newer version',SCHEMA_VERSION+1],['unversioned',0],['changed accounts',21],['broken copy',21],['missing table',21]]) {
   test('Refuse an unsafe recovery • '+scenario,async t=>{
     const h=fixture(t,version,scenario);
