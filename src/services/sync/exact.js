@@ -25,7 +25,11 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   const hist = safeJson(entry.hist, {});
   const known = hist.exact_id ?? 0;
   const seen = new Set(hist.exact_seen ? hist.exact_seen.match(/.{7}/g) : []);
-  const fresh = it.sessions.filter((s) => (s.key != null ? !seen.has(markOf(s.key)) : s.id > known)).sort((a, b) => a.start - b.start || a.id - b.id);
+  const sensor = account.platform === 'homeassistant' && !first && !joined && seen.size;
+  const candidates = sensor ? respectSensorEdits(db, entry, it.sessions) : it.sessions;
+  const gains = sensor && !hist.same_play && !hist.manual && !hist.library_adjustment ?
+    delayedSensor(env, entry, candidates, seen) : null;
+  const fresh = candidates.filter((s) => gains?.has(s) || (s.key != null ? !seen.has(markOf(s.key)) : s.id > known)).sort((a, b) => a.start - b.start || a.id - b.id);
   if (!first) {
     const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, null, null];
     touchEntry.run(...fields, entry.id, ...fields);
@@ -81,6 +85,14 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   let left = first ? 0 : Math.min(placed, entry.baseline_min ?? 0); // history a session can still turn up for
   let moved = 0;
   for (const s of fresh) {
+    const gain = gains?.get(s);
+    if (gain != null) {
+      total += gain;
+      if (!initial && s.end > (account.created_at ?? 0)) stats.minutes_added += gain;
+      else stats.history_minutes += gain;
+      written++;
+      continue;
+    }
     platform += s.minutes;
     if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start, s.start)) continue;
     if (reported) {
@@ -111,9 +123,57 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   if (!fresh.length) db.prepare('UPDATE entries SET playtime_min = ? WHERE id = ?').run(total, entry.id);
   else db.prepare('UPDATE entries SET playtime_min = ?, last_played_at = MAX(COALESCE(last_played_at, 0), ?), first_played_at = MIN(COALESCE(first_played_at, ?), ?) WHERE id = ?')
     .run(total, Math.max(...fresh.map((s) => s.end)), fresh[0].start, fresh[0].start, entry.id);
-  if (!first) insSnap.run(entry.id, syncId, now, it.playtimeMin);
+  if (!first) insSnap.run(entry.id, syncId, now, account.platform === 'homeassistant' ? total : it.playtimeMin);
   if ((written || untimed > placed) && !first) stats.games_changed++;
   flushRollups(db);
+}
+
+// Two sensors rarely agree to the millisecond. A moved sitting no longer
+// overlaps on its displayed clock, and one taken out of charts is now
+// baseline. Both retain the source window of the reading the user corrected.
+function respectSensorEdits(db, entry, sessions) {
+  if (!sessions.some(s => s.start < entry.last_played_at)) return sessions;
+  const edited = db.prepare(`SELECT window_start a, window_end z FROM sessions
+    WHERE entry_id = ? AND source = 'sync' AND confidence = 'exact'
+      AND window_start < window_end
+      AND (kind = 'baseline' OR started_at IS NOT window_start OR ended_at IS NOT window_end)`).all(entry.id);
+  if (!edited.length) return sessions;
+  return sessions.filter(s => !edited.some(old => s.start < old.z && s.end > old.a));
+}
+
+// A second Home Assistant sensor may answer a sync later. In a single response
+// sittings() would already have united the readings. Only extend one original,
+// continuous sensor row. A missing, moved or split sitting is not safe to rebuild.
+function delayedSensor(env, entry, sessions, seen) {
+  const db = env.db;
+  if (!sessions.some(s => s.start < entry.last_played_at)) return null;
+  // Another player's account cannot corroborate or block this one's recovery.
+  const others = othersHere(db, env.account);
+  const overlaps = db.prepare(`SELECT s.id, s.entry_id, s.source, s.confidence, s.basis,
+      s.started_at a, s.ended_at z, s.window_start, s.window_end, s.minutes
+    FROM entries e JOIN sessions s ON s.entry_id = e.id
+    WHERE e.game_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
+      AND (e.account_id IS NULL OR e.account_id NOT IN (${others.map(Number).join(', ')})) LIMIT 2`);
+  const extend = db.prepare(`UPDATE sessions SET started_at = ?, window_start = ?,
+    ended_at = ?, window_end = ?, minutes = ? WHERE id = ?`);
+  const gains = new Map();
+  for (const s of sessions) {
+    if (s.start >= entry.last_played_at || s.key !== String(s.start) || s.minutes !== Math.round((s.end - s.start) / MIN)) continue;
+    const [old, another] = overlaps.all(entry.game_id, s.end, s.start);
+    if (!old || another || old.entry_id !== entry.id || old.source !== 'sync' || old.confidence !== 'exact' || old.basis != null) continue;
+    if (old.a !== old.window_start || old.z !== old.window_end || old.minutes !== Math.round((old.z - old.a) / MIN)) continue;
+    if (!seen.has(markOf(String(old.a))) || (s.start !== old.a && seen.has(markOf(s.key)))) continue;
+    const start = Math.min(old.a, s.start);
+    const end = Math.max(old.z, s.end);
+    const minutes = Math.round((end - start) / MIN);
+    // Preserve even a sub-minute extension so a later edge at the other
+    // end rounds the full span once, independent of arrival order.
+    if ((start === old.a && end === old.z) || minutes < old.minutes || minutes > LONGEST) continue;
+    extend.run(start, start, end, end, minutes, old.id);
+    env.touched.add(old.id);
+    gains.set(s, minutes - old.minutes);
+  }
+  return gains;
 }
 
 /** A session's key as seven characters: enough to tell one game's sessions apart. */
