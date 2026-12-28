@@ -424,9 +424,25 @@ export function register(r, app, ctx) {
   r.post('/api/v1/accounts/:id/presence', (c) => {
     const a = sync.account(routeId(c.params.id));
     requireReportAccount(a);
-    const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
-    return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
-  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times. A paused custom tracker returns 409.', body: '{ playing: [{ id, title? }], interval_sec? }' });
+    if (c.body.playing === null) throw new HttpError(400, 'Send an empty playing list to stop.');
+    const items = arr(c.body.playing, 'playing');
+    const playing = [];
+    for (const p of items) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+      const id = p.id ?? p.ext_id ?? p.title;
+      if (id == null) continue;
+      if (!['string', 'number'].includes(typeof id) || !String(id).trim() || (typeof id === 'number' && !Number.isFinite(id))) {
+        throw new HttpError(400, 'Each playing ID must be text or a number.');
+      }
+      playing.push({ extId: String(id), title: textOr(p.title), device: textOr(p.device) });
+    }
+    // A nonempty list with no usable observation is not a stop.
+    if (items.length && !playing.length) throw new HttpError(400, 'Give a game ID or send an empty playing list to stop.');
+    const raw = c.body.interval_sec ?? 120;
+    const interval = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : raw;
+    if (!Number.isInteger(interval) || interval < 1 || interval > 86400) throw new HttpError(400, 'interval_sec must be a whole number of seconds from 1 to 86400.');
+    return sync.pushPresence(a, playing, interval);
+  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times. A paused custom tracker returns 409.', body: '{ playing: [{ id, title?, device? }] (current list for this account, [] to stop), interval_sec? (1 to 86400, default 120) }' });
 
   r.post('/api/v1/accounts/:id/enrich', async (c) => {
     const a = sync.account(routeId(c.params.id));
