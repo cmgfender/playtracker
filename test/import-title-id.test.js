@@ -109,7 +109,8 @@ test('an export made before title ids were in it still joins a single copy by ti
   const to = library(t, { games: phone });
   const rows = from.file('json').filter((r) => r.title !== 'Minecraft').map(({ vestigo_title_id, vestigo_account, ...r }) => (assert.ok(vestigo_title_id && vestigo_account), r));
   to.load(rows, 'json');
-  assert.deepEqual(to.held(), [['a', 500], ['b', 0], ['c', 0], ['d', 630]]);
+  // (Rare Replay has no time on this account yet, so the file's 44 minutes stand)
+  assert.deepEqual(to.held(), [['a', 500], ['b', 0], ['c', 44], ['d', 630]]);
 });
 
 test('the export never shows the player id itself', (t) => {

@@ -344,3 +344,43 @@ for (const edited of ['account', 'file']) {
     });
   }
 }
+
+// An account that lists a game with no time has no figure of its own, so a file's time for it stands,
+// whichever of the two arrived first (found by the play-history rules, seed 20).
+for (const minutes of [12, 40, 300]) {
+  test(`a file's ${minutes} minutes of a game the account lists with no time count, whichever came first`, async () => {
+    const totals = [];
+    for (const order of ['file first', 'account first']) {
+      clock.set(NOW);
+      const h = await startApp();
+      try {
+        const steam = account(h, 'steam');
+        const file = () => h.post('/import', { games: [{ title: 'Celeste', platform: 'PC', playtime_minutes: minutes }] });
+        const report = (m) => h.post(`/accounts/${steam}/report`, { games: [{ id: '504230', title: 'Celeste', playtime_minutes: m }] });
+        if (order === 'file first') { await file(); await report(0); } else { await report(0); await file(); }
+        assert.deepEqual(h.db.prepare('SELECT account_id, playtime_min, excluded FROM entries').all().map((e) => ({ ...e })), [{ account_id: steam, playtime_min: minutes, excluded: 0 }], order);
+        assertInvariants(h, order);
+        // the same file again adds nothing, and the account's own play later counts on from it
+        await file();
+        assert.equal(counted(h), minutes, `${order}: the file again`);
+        clock.advance(DAY);
+        await report(minutes + 90);
+        assert.equal(counted(h), minutes + 90, `${order}: the account played on`);
+        assertInvariants(h, `${order}, played on`);
+        totals.push(counted(h));
+      } finally { h.close(); }
+    }
+    assert.equal(totals[0], totals[1]);
+  });
+}
+
+test('a file within rounding of what the account reports still adds nothing', async () => {
+  clock.set(NOW);
+  const h = await startApp();
+  try {
+    const steam = account(h, 'steam');
+    await h.post(`/accounts/${steam}/report`, { games: [{ id: '504230', title: 'Celeste', playtime_minutes: 5 }] });
+    await h.post('/import', { games: [{ title: 'Celeste', platform: 'PC', playtime_minutes: 12 }] });
+    assert.equal(counted(h), 5);
+  } finally { h.close(); }
+});
