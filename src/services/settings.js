@@ -63,6 +63,7 @@ export const DEFAULT_SETTINGS = {
   cover_titles: 'auto',       // title on covers: 'auto' (only without art) | 'always' | 'never'
   library_view: 'grid',       // 'grid' | 'list'
   library_hide_unplayed: false,
+  library_views: '',          // the Library's saved views, as JSON: [{ name, q (the page's own query) }]
   time_format: 'hm',          // 'hm' (1h 5m) | 'decimal' (1.1h)
   currency: 'USD',            // what prices you type are in (ISO 4217: USD, EUR, GBP, ...)
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
@@ -167,6 +168,8 @@ export class Settings {
   }
 }
 
+/** The most views the Library keeps. */
+const VIEWS_MAX = 30;
 const VALID_MODES = ['off', 'hourly', 'hours', 'daily', 'days', 'weekly', 'monthly'];
 
 export function validateSettings(patch) {
@@ -224,6 +227,13 @@ export function validateSettings(patch) {
     if (names.some((n) => !DASHBOARD_SECTIONS.includes(n)) || new Set(names).size !== names.length) errors.push(`dashboard_layout sections: ${DASHBOARD_SECTIONS.join(', ')}`);
     // sections added in later versions appear (hidden) at the end
     else out.dashboard_layout = [...parts, ...DASHBOARD_SECTIONS.filter((n) => !names.includes(n)).map((n) => `-${n}`)].join(',');
+  }
+  if ('library_views' in out && out.library_views) {
+    let views = null;
+    try { views = JSON.parse(out.library_views); } catch { /* said below */ }
+    const good = Array.isArray(views) && views.length <= VIEWS_MAX && views.every((v) => typeof v?.name === 'string' && v.name.trim() && v.name.length <= 40 && typeof v.q === 'string' && v.q.length <= 2000);
+    if (!good) errors.push(`library_views must be up to ${VIEWS_MAX} views, each with a name of up to 40 letters and its filters`);
+    else out.library_views = views.length ? JSON.stringify(views.map((v) => ({ name: v.name.trim(), q: v.q.replace(/^\?/, '') }))) : '';
   }
   if ('hide_info' in out) {
     const names = out.hide_info.split(',').map((x) => x.trim()).filter(Boolean);

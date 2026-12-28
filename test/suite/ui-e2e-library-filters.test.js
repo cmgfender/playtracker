@@ -81,6 +81,48 @@ describe('Library filters and sorts', UI, () => {
     } finally { await h.close(); }
   });
 
+  for (const viewport of [DESKTOP, PHONE]) {
+    test(`${viewport.width}px: filters saved as a view open again with one tap, are renamed and removed`, async () => {
+      const h = await visit('/library?length=short,huge&sort=title&reverse=true', viewport);
+      const { page } = h;
+      const names = async () => JSON.parse((await S.ok('/settings')).library_views || '[]').map((v) => v.name);
+      try {
+        await until(page, ['Short One', 'Long One']);
+        assert.equal(await page.locator('[data-menu=views]').count(), 0, 'no Views before there is one');
+        await page.locator('[data-save-this]').click();
+        assert.equal(await page.locator('#lv-name').inputValue(), 'Under 5 hours, Over 40 hours');
+        await page.locator('#lv-name').fill('Short & <long>');
+        await page.locator('[data-save-view]').click();
+        await page.locator('[data-menu=views].on').waitFor();
+        assert.equal((await page.locator('[data-menu=views]').innerText()).trim(), 'Short & <long>', 'the open view is named');
+        assert.equal(await page.locator('[data-save-this]').count(), 0, 'nothing to save again');
+        await page.locator('.overlay').waitFor({ state: 'detached' });
+        await page.locator('#lib-pills [data-clear]').click();
+        await page.locator('#lib-sort').selectOption('added');
+        await waitUntil(async () => (await shown(page)).length === 4, { message: 'every game' });
+        assert.equal((await page.locator('[data-menu=views]').innerText()).trim(), 'Views');
+        await page.locator('[data-menu=views]').click();
+        await page.locator('[data-open-view]').click();
+        await until(page, ['Short One', 'Long One']);
+        assert.equal(await page.locator('#lib-sort option:checked').innerText(), 'Z–A');
+        await page.locator('[data-menu=views]').click();
+        await page.locator('[data-edit-views]').click();
+        await page.locator('.lv-row input').fill('Renamed');
+        await page.locator('[data-save-views]').click();
+        await waitUntil(async () => (await names())[0] === 'Renamed', { message: 'the new name' });
+        await page.locator('.overlay').waitFor({ state: 'detached' });
+        assert.equal((await overflow(page))?.length ?? 0, 0);
+        await page.locator('[data-menu=views]').click();
+        await page.locator('[data-edit-views]').click();
+        await page.locator('.lv-row [data-drop]').click();
+        await page.locator('[data-save-views]').click();
+        await page.locator('[data-menu=views]').waitFor({ state: 'detached' });
+        assert.deepEqual(await names(), []);
+        clean(h);
+      } finally { await h.close(); }
+    });
+  }
+
   test('without lengths, years or achievements there is no menu and no sort for them', async () => {
     const h = await visit('/library', DESKTOP, bare);
     try {

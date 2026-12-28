@@ -27,8 +27,9 @@ const SORTS = {
   rating: ['Top rated', 'Lowest rated'], length: ['Shortest', 'Longest'], achievements: ['Most achievements done', 'Fewest achievements done'],
   released: ['Release date', 'Oldest releases'], igdb: ['Highest IGDB rating', 'Lowest IGDB rating'],
 };
-function libState() {
-  const q = new URLSearchParams(location.search);
+/** What the page shows, from its address (or from a saved view's). */
+function libState(search = location.search) {
+  const q = new URLSearchParams(search);
   const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
   return {
     q: q.get('q') || '', platform: list('platform'), status: list('status'),
@@ -620,13 +621,18 @@ export async function library(view, stale) {
     io.observe(el);
     if (!view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
   };
-  const sync = () => {
-    if (stale()) return; // a search typed just before leaving the page
+  /** The page's address: its filters, search and sort. */
+  const pageParams = () => {
     const p = filterParams();
     if (st.played !== null) p.set('played', st.played);
-    showSort();
     if (st.sort !== (state.settings?.default_library_sort || 'recent') || (st.q && st.explicitSort)) p.set('sort', st.sort);
     if (st.reverse) p.set('reverse', 'true');
+    return p;
+  };
+  const sync = () => {
+    if (stale()) return; // a search typed just before leaving the page
+    const p = pageParams();
+    showSort();
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
     shelving = shelves().catch(fail);
@@ -664,13 +670,84 @@ export async function library(view, stale) {
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
       <div class="row wrap st-help" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
+    if (kind === 'views') { const on = currentView(); return `<div class="lv-pick">${views().map((v, i) => `<button type="button" class="opt" data-open-view="${i}" ${v === on ? 'aria-current="true"' : ''}><span class="grow">${esc(v.name)}</span>${v === on ? icon('check', 'ic-16') : ''}</button>`).join('')}</div>${readOnly ? '' : '<button type="button" class="link linkbtn small lv-edit" data-edit-views>Edit views</button>'}`; }
     if (kind === 'length' || kind === 'released') return `<fieldset><legend>${kind === 'length' ? 'Main story' : 'First released'}</legend>${pickList(kind)}</fieldset>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>
       ${has.rated ? `<fieldset><legend>Your rating</legend>${pickList('rated')}</fieldset>` : ''}
       ${has.achievements ? `<fieldset><legend>Achievements</legend>${pickList('achievements')}</fieldset>` : ''}
       <fieldset data-info="have"><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
   };
-  const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', length: 'Length', released: 'Released', more: 'More' };
+  // ---- saved views: the filters, search and sort of the page under a name, kept in the settings
+  const readOnly = !!window.vestigoApp?.readOnly;
+  const viewsOf = (s) => { try { const v = JSON.parse(s?.library_views || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const views = () => viewsOf(state.settings);
+  /** This page as a view keeps it: its sort always said (the default can change), its choices in one order. */
+  const viewQuery = () => {
+    const p = pageParams();
+    if (searchSort() !== 'match') p.set('sort', st.sort);
+    for (const [k, v] of [...p]) if (k === 'tag') p.set(k, [...st.tag].sort().join('|')); else if (k !== 'q') p.set(k, v.split(',').sort().join(','));
+    p.sort();
+    return p.toString();
+  };
+  const currentView = () => { const q = viewQuery(); return views().find((v) => v.q === q); };
+  const openView = (v) => {
+    Object.assign(st, libState(v.q), { view: st.view });
+    $('#lib-q').value = st.q;
+    sync();
+    window.scrollTo({ top: 0 });
+  };
+  const keepViews = async (list) => { await saveSettings({ library_views: list.length ? JSON.stringify(list) : '' }); if (!stale()) drawFilters(); };
+  const saveView = () => {
+    const q = viewQuery();
+    // (a first name for it: what its filters say)
+    const said = [st.q && `“${st.q}”`, ...$$('#lib-pills .pill', view).map((b) => b.textContent.trim())].filter(Boolean).join(', ');
+    modal({ title: 'Save this view', autofocus: true,
+      body: `<div class="field"><label for="lv-name">Name</label><input class="input" id="lv-name" maxlength="40" autocomplete="off" value="${esc(said.length <= 40 ? said : '')}"></div><p class="small muted">Keeps these filters and this sort. Open them again under Views.</p>`,
+      foot: '<button class="btn ghost" data-close>Cancel</button><span class="grow"></span><button class="btn primary" data-save-view>Save</button>',
+      onMount(el, close) {
+        const name = el.querySelector('#lv-name'); const save = el.querySelector('[data-save-view]');
+        const ready = () => { save.disabled = !name.value.trim(); };
+        ready(); name.addEventListener('input', ready);
+        const go = async () => {
+          if (save.disabled) return;
+          save.disabled = true;
+          try {
+            // (another device may have saved one meanwhile; the same name again is the same view, changed)
+            const now = name.value.trim(); const same = (v) => v.name.toLowerCase() === now.toLowerCase();
+            const list = viewsOf(await api('/settings'));
+            if (list.some(same)) Object.assign(list.find(same), { name: now, q }); else list.push({ name: now, q });
+            await keepViews(list);
+            close();
+            toast(`Saved. “${now}” is under Views.`);
+          } catch (e) { fail(e); ready(); }
+        };
+        save.addEventListener('click', go);
+        name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      } });
+  };
+  const editViews = () => modal({ title: 'Edit views',
+    body: `<div class="lv-list">${views().map((v, i) => `<div class="row lv-row" data-i="${i}"><input class="input grow" maxlength="40" autocomplete="off" aria-label="Name of view ${i + 1}" value="${esc(v.name)}"><button type="button" class="btn icon ghost" data-drop aria-label="Remove ${esc(v.name)}">${icon('trash')}</button></div>`).join('')}</div>`,
+    foot: '<button class="btn ghost" data-close>Cancel</button><span class="grow"></span><button class="btn primary" data-save-views>Save</button>',
+    onMount(el, close) {
+      const was = views();
+      el.addEventListener('click', async (e) => {
+        const drop = e.target.closest('[data-drop]');
+        if (drop) {
+          drop.closest('.lv-row').remove();
+          (el.querySelector('[data-drop]') || el.querySelector('[data-save-views]')).focus();
+          if (!el.querySelector('.lv-row')) el.querySelector('.lv-list').innerHTML = '<p class="small muted">No views left. Save to finish.</p>';
+          return;
+        }
+        const save = e.target.closest('[data-save-views]');
+        if (!save) return;
+        save.disabled = true;
+        try {
+          await keepViews($$('.lv-row', el).map((r) => { const v = was[Number(r.dataset.i)]; return { ...v, name: r.querySelector('input').value.trim() || v.name }; }));
+          close();
+        } catch (err) { fail(err); save.disabled = false; }
+      });
+    } });
+  const LABELS = { views: 'Views', platform: 'Platform', status: 'Status', tag: 'Genre', length: 'Length', released: 'Released', more: 'More' };
   const star = $('#lib-favorites');
   star?.addEventListener('click', () => {
     haptic('selection');
@@ -684,10 +761,21 @@ export async function library(view, stale) {
       star.innerHTML = icon(st.favorite ? 'heartFill' : 'heart');
     }
     const c = counts();
+    // Views comes first, once there is one
+    const vb = $('#lib-filters [data-menu="views"]');
+    if (!views().length) vb?.remove();
+    else if (!vb) $('.fbtns', view).insertAdjacentHTML('afterbegin', '<button class="fbtn" data-menu="views" aria-expanded="false" aria-haspopup="true"></button>');
+    const open = views().length ? currentView() : null;
     for (const b of $$('[data-menu]', view)) {
       const k = b.dataset.menu;
       b.classList.toggle('on', !!c[k]);
       b.innerHTML = `${LABELS[k]}${c[k] ? ` <span class="fcount">· ${c[k]}</span>` : ''}${icon('chevD', 'ic-14')}`;
+      if (k === 'views') {
+        b.classList.toggle('on', !!open);
+        b.innerHTML = `<span class="lv-now">${esc(open?.name || 'Views')}</span>${icon('chevD', 'ic-14')}`;
+        b.setAttribute('aria-label', `Saved views${open ? `, ${open.name} open` : ''}`);
+        continue;
+      }
       b.setAttribute('aria-label', `${LABELS[k]} filter${c[k] ? `, ${c[k]} on` : ''}`);
     }
     const pills = [
@@ -700,7 +788,7 @@ export async function library(view, stale) {
       ...PICKS.flatMap((k) => st[k].map((v) => [`${k}:${v}`, esc(pickName(k, v))])),
     ];
     const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
-    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>` : '';
+    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>${open || readOnly ? '' : '<button class="pill-clear" data-save-this>Save view</button>'}` : '';
     $('.fbtns', view).dispatchEvent(new Event('scroll')); // (a count made a button wider: the row's fade is measured again)
   };
   const apply = (name, value, on) => {
@@ -729,7 +817,10 @@ export async function library(view, stale) {
   const bindMenu = (root, kind) => {
     // (heard on the menu itself: a choice made in it draws these two anew)
     root.addEventListener('click', (e) => {
-      if (e.target.closest('[data-status-guide]')) statusGuide();
+      const v = e.target.closest('[data-open-view]');
+      if (v) { closeMenu(true); openView(views()[Number(v.dataset.openView)]); }
+      else if (e.target.closest('[data-edit-views]')) { closeMenu(); editViews(); }
+      else if (e.target.closest('[data-status-guide]')) statusGuide();
       else if (e.target.closest('[data-status-suggest]')) { closeMenu(); suggestStatuses(); }
     });
     root.addEventListener('change', (e) => {
@@ -749,6 +840,7 @@ export async function library(view, stale) {
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
+    if (kind === 'views') { const on = currentView(); return [...views().map((v, i) => ({ id: `view:${i}`, title: v.name, on: v === on })), ...(readOnly ? [] : [{ id: 'edit', title: 'Edit views', symbol: 'pencil', group: 'edit' }])]; }
     if (kind === 'length' || kind === 'released') return pickItems(kind);
     if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(has.rated ? pickItems('rated', 'Your rating') : []), ...(has.achievements ? pickItems('achievements', 'Achievements') : []), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
@@ -763,6 +855,8 @@ export async function library(view, stale) {
   };
   const pickMenu = (kind) => (id) => {
     if (id === 'guide') { statusGuide(); return null; }
+    if (id === 'edit') { editViews(); return null; }
+    if (kind === 'views') { const v = views()[Number(id.slice(5))]; if (v) { haptic('selection'); openView(v); } return null; }
     if (id === 'suggest') { suggestStatuses(); return null; }
     const at = id.indexOf(':'); const name = id.slice(0, at); const value = id.slice(at + 1);
     const was = menuItems(kind).find((x) => x.id === id);
@@ -784,10 +878,10 @@ export async function library(view, stale) {
     btn.setAttribute('aria-expanded', 'true');
     if (matchMedia('(max-width: 600px)').matches) {
       // a phone: the menu is a sheet
-      const m = modal({ title: `${LABELS[kind]} filters`, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: '<button class="btn ghost" data-clear-menu>Clear</button><span class="grow"></span><button class="btn primary" data-close>Done</button>',
+      const m = modal({ title: kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: `${kind === 'views' ? '' : '<button class="btn ghost" data-clear-menu>Clear</button>'}<span class="grow"></span><button class="btn primary" data-close>Done</button>`,
         onMount(el) {
           bindMenu(el, kind);
-          el.querySelector('[data-clear-menu]').addEventListener('click', () => {
+          el.querySelector('[data-clear-menu]')?.addEventListener('click', () => {
             if (kind === 'platform') Object.assign(st, { platform: [], console: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
@@ -806,7 +900,7 @@ export async function library(view, stale) {
     el.className = 'fmenu card';
     el.id = `lib-menu-${kind}`;
     el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', `${LABELS[kind]} filters`);
+    el.setAttribute('aria-label', kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`);
     el.innerHTML = `<div class="fbody">${menuBody(kind)}</div>`;
     btn.setAttribute('aria-controls', el.id);
     btn.after(el);
@@ -816,7 +910,7 @@ export async function library(view, stale) {
     const r = el.getBoundingClientRect();
     if (r.right > innerWidth - 8) el.style.left = `${Math.max(0, btn.offsetLeft - (r.right - (innerWidth - 8)))}px`;
     bindMenu(el, kind);
-    el.querySelector('input')?.focus();
+    el.querySelector('input, .opt')?.focus();
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); } };
     const onDown = (e) => { if (!el.contains(e.target) && e.target !== btn && !btn.contains(e.target)) closeMenu(); };
     // WEB-1: a mouse press on an option's text moves focus to <main tabindex=-1> before the click
@@ -831,6 +925,7 @@ export async function library(view, stale) {
   $('#lib-filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-menu]');
     if (b) return openMenu(b);
+    if (e.target.closest('[data-save-this]')) return saveView();
     const rm = e.target.closest('[data-rm]');
     if (rm) {
       const [name, ...v] = rm.dataset.rm.split(':');
