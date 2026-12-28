@@ -861,9 +861,10 @@ Celeste,PC,1:30</pre>
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
       ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(added.reduce((n, a) => n + a.minutes, 0))} added${i.sessions ? `, ${plural(i.sessions, 'diary session')} on their days` : ''}${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
-      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
+      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy, diary and start dates place earlier hours${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
       ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
+      ${li(r.dates, `${plural(r.dates, 'start or finish date')} filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
       ${li(r.unplayed_added, `${plural(r.unplayed_added, 'game')} you own with no playtime added`)}

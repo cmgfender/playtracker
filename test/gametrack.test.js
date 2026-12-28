@@ -11,6 +11,7 @@ import { parseCsv } from '../src/services/importer.js';
 import { importGameTrack, gameTrackTables } from '../src/services/gametrack.js';
 import { storeAchievements, entrySummaries, ACH_VERSION } from '../src/services/achievements.js';
 import { Settings } from '../src/services/settings.js';
+import { historyContext } from '../src/services/histcontext.js';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -689,4 +690,142 @@ test('GameTrack: with titles kept apart, two games of one name and year are two 
   importGameTrack(db, tables, opts);
   assert.deepEqual(copies(db, 'Twin').map((c) => c[1]).sort((a, b) => a - b), [180, 300, 540]);
   assert.deepEqual(importGameTrack(db, tables, opts).hours_added, []);
+});
+
+const localDay = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const datesIn = (db, title) => { const g = db.prepare('SELECT started_on s, beaten_on b, completed_on c, dropped_on d FROM games WHERE title = ?').get(title); return [g.s, g.b, g.c, g.d]; };
+
+test('GameTrack: importing again fills the dates an import from before dates left out, and moves no hours', () => {
+  const { db, settings } = empty();
+  db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Me', '{}', 1, 0)").run();
+  const acc = parseAccount(db.prepare('SELECT * FROM accounts').get());
+  const last = Date.UTC(2024, 5, 29, 17, 47);
+  tx(db, () => applyItems(db, acc, [{ extId: '1892245301', title: 'ELDEN RING', playtimeMin: 6895, lastPlayedAt: last }], { settings, now: NOW, initial: true }));
+  // what the older import kept: the status and the rating
+  db.prepare("UPDATE games SET status = 'completed', rating = 10").run();
+  const [start, finish] = ['2022-02-25T19:02:54.274Z', '2022-03-31T00:58:11.362Z'];
+  const file = () => ({
+    games: table([GAMES, ['A', '119133', 'Elden Ring', '2022-02-25', 'Series X', '4', '3', 'Completed', '114.91666666666667', '10', start, finish]]),
+    playthroughs: table([['uuid', 'game_uuid', 'date_started', 'date_finished', 'state', 'completion_state', 'play_hours', 'rating'], ['P', 'A', start, finish, '4', '3', '70.0', '10']]),
+    steam_games: table([['game_uuid', 'appid', 'playtime_forever'], ['A', '1245620', '0']]),
+    xbox_games: table([['game_uuid', 'title_id', 'modern_title_id', 'last_time_played'], ['A', '1892245301', '1892245301', new Date(last).toISOString()]]),
+    xbox_achievements: table([['xbox_game_title_id', 'id', 'name', 'progress_state', 'time_unlocked'], ['1892245301', '7', 'Age of the Stars', 'Achieved', '2022-03-31T00:59:32.7800000Z']]),
+  });
+  const r = importGameTrack(db, file(), { settings, now: NOW });
+  assert.equal(r.dates, 2);
+  assert.deepEqual(datesIn(db, 'ELDEN RING'), [localDay(Date.parse(start)), null, localDay(Date.parse(finish)), null]);
+  assert.equal(total(db), 6895);
+  assert.equal(importGameTrack(db, file(), { settings, now: NOW }).dates, 0);
+  // a date of yours is never replaced
+  db.prepare("UPDATE games SET completed_on = '2022-04'").run();
+  importGameTrack(db, file(), { settings, now: NOW });
+  assert.equal(datesIn(db, 'ELDEN RING')[2], '2022-04');
+});
+
+test('GameTrack: a finish before the start on the game keeps its date, with the start that came before it', () => {
+  const { db, settings } = empty();
+  importGameTrack(db, {
+    games: table([GAMES,
+      ['A', '', 'Played Again', '', 'PC', '5', '0', '', '1', '0', iso(ago(40)), iso(ago(400))],
+      ['B', '', 'Older Start Unknown', '', 'PC', '4', '1', '', '1', '0', iso(ago(41)), iso(ago(401))],
+      ['C', '', 'Start In A Playthrough', '', 'PC', '4', '1', '', '1', '0', iso(ago(42)), iso(ago(402))],
+      ['D', '', 'Put Back', '', 'PC', '3', '0', '', '1', '0', iso(ago(90)), iso(ago(80))]]),
+    playthroughs: table([['uuid', 'game_uuid', 'date_started', 'date_finished', 'state'],
+      ['P1', 'C', iso(ago(410)), iso(ago(402)), '4'], ['P2', 'D', iso(ago(90)), iso(ago(80)), '5']]),
+    diary: table([['uuid', 'game_uuid', 'kind', 'date'], ['1', 'A', 'started', iso(ago(500))], ['2', 'A', 'abandoned', iso(ago(400))], ['3', 'A', 'started', iso(ago(40))],
+      ['4', 'D', 'finished', iso(ago(80))]]),
+  }, { settings, now: NOW });
+  const d = (n) => localDay(ago(n));
+  assert.deepEqual(datesIn(db, 'Played Again'), [d(500), null, null, d(400)]);
+  assert.deepEqual(datesIn(db, 'Older Start Unknown'), [null, d(401), null, null]);
+  assert.deepEqual(datesIn(db, 'Start In A Playthrough'), [d(410), d(402), null, null]);
+  assert.deepEqual(datesIn(db, 'Put Back'), [d(90), null, null, d(80)], 'its playthrough was abandoned: not beaten');
+});
+
+test('GameTrack: a diary date without a time is that day, in any time zone', () => {
+  const { db, settings } = empty();
+  importGameTrack(db, {
+    games: table([GAMES, ['A', '', 'Day Only', '', 'Switch', '4', '1', '', '1', '0', '', '']]),
+    diary: table([['uuid', 'game_uuid', 'kind', 'date'], ['1', 'A', 'started', '2020-04-17T00:00:00.000Z'], ['2', 'A', 'finished', '2020-04-20T00:00:00.000Z']]),
+  }, { settings, now: NOW });
+  assert.deepEqual(datesIn(db, 'Day Only').slice(0, 2), ['2020-04-17', '2020-04-20']);
+});
+
+test('GameTrack: a rating or a note only a playthrough or the diary holds comes along', () => {
+  const { db, settings } = empty();
+  importGameTrack(db, {
+    games: table([[...GAMES, 'notes', 'review'],
+      ['A', '', 'Rated In Diary', '', 'PC', '3', '0', '', '1', '0', '', '', '', ''],
+      ['B', '', 'Rated Playthrough', '', 'PC', '3', '0', '', '1', '0', '', '', '', ''],
+      ['C', '', 'Rated Game', '', 'PC', '3', '0', '', '1', '8', '', '', 'Same words', '']]),
+    playthroughs: table([['uuid', 'game_uuid', 'rating'], ['P', 'B', '6'], ['P2', 'C', '3']]),
+    diary: table([['uuid', 'game_uuid', 'kind', 'date', 'rating', 'note'], ['1', 'A', 'rating', iso(ago(9)), '4', ''], ['2', 'A', 'finished', iso(ago(5)), '5', 'Better the second time'],
+      ['3', 'C', 'rating', iso(ago(5)), '2', 'Same words']]),
+  }, { settings, now: NOW });
+  const g = Object.fromEntries(db.prepare('SELECT title, rating, notes FROM games').all().map((x) => [x.title, [x.rating, x.notes || '']]));
+  assert.deepEqual(g, { 'Rated In Diary': [5, 'Better the second time'], 'Rated Playthrough': [6, ''], 'Rated Game': [8, 'Same words'] });
+});
+
+test('GameTrack: a synced game with nothing else to date it starts on the day you started it there', () => {
+  const { db, settings } = empty();
+  db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Me', '{}', 1, 0)").run();
+  const acc = parseAccount(db.prepare('SELECT * FROM accounts').get());
+  const games = [['1', 'Started', 1200, 500], ['2', 'Marked Late', 1200, 500], ['3', 'Has Unlocks', 1200, 500], ['4', 'Yours', 1200, 500], ['5', 'Same Moment', 1200, 500]];
+  tx(db, () => applyItems(db, acc, games.map(([extId, title, playtimeMin, last]) => ({ extId, title, playtimeMin, lastPlayedAt: ago(last) })), { settings, now: NOW, initial: true }));
+  const entry = (title) => db.prepare('SELECT id, hist FROM entries WHERE title = ?').get(title);
+  const setHist = (title, more) => db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(entry(title).hist), ...more }), entry(title).id);
+  setHist('Yours', { manual: { start: ago(530), end: ago(500) } });
+  setHist('Has Unlocks', { anchors: [ago(505)] });
+  const first = (title) => localDay(db.prepare("SELECT MIN(COALESCE(started_at, window_start)) t FROM sessions WHERE entry_id = ?").get(entry(title).id).t);
+  const file = () => ({
+    games: table([GAMES,
+      ['A', '', 'Started', '', 'XONE', '4', '1', '', '20', '0', iso(ago(560)), iso(ago(501))],
+      ['B', '', 'Marked Late', '', 'XONE', '4', '1', '', '20', '0', iso(ago(100)), iso(ago(90))],
+      ['C', '', 'Has Unlocks', '', 'XONE', '4', '1', '', '20', '0', iso(ago(561)), ''],
+      ['D', '', 'Yours', '', 'XONE', '4', '1', '', '20', '0', iso(ago(562)), ''],
+      ['E', '', 'Same Moment', '', 'XONE', '4', '1', '', '20', '0', iso(ago(503)), iso(ago(503))]]),
+    xbox_games: table([['game_uuid', 'title_id'], ['A', '1'], ['B', '2'], ['C', '3'], ['D', '4'], ['E', '5']]),
+  });
+  const r = importGameTrack(db, file(), { settings, now: NOW });
+  const anchors = (title) => (JSON.parse(entry(title).hist).anchors || []).map(localDay);
+  assert.equal(first('Started'), localDay(ago(560)));
+  assert.deepEqual(anchors('Started'), [localDay(ago(560)), localDay(ago(501))]);
+  assert.deepEqual(anchors('Marked Late'), [], 'dates after the last play say when you told GameTrack');
+  assert.deepEqual(anchors('Has Unlocks'), [localDay(ago(505))], 'unlocks are the better evidence');
+  assert.deepEqual(anchors('Same Moment'), []);
+  assert.equal(JSON.parse(entry('Yours').hist).manual.start, ago(530), 'dates you set stand');
+  assert.equal(r.anchored_entries, 2);
+  assert.equal(total(db), 6000);
+  const plays = () => JSON.stringify(db.prepare('SELECT entry_id, minutes, window_start, window_end FROM sessions ORDER BY id').all());
+  const before = plays();
+  const again = importGameTrack(db, file(), { settings, now: NOW });
+  assert.deepEqual([again.anchored_entries, again.dates, plays() === before], [0, 0, true], 'a second import changes nothing');
+  // said as what it is, never as an achievement
+  const c = historyContext(db, entry('Yours').id, { window: [ago(530), ago(500)] });
+  assert.match(c.conflicts.find((x) => x.kind === 'unlocks_before').text, /^Your imported file has it played on /);
+});
+
+test('GameTrack: a game marked Playing here and finished there since takes the finish, the date and the rating; a replay stays as you set it', () => {
+  const { db, settings } = empty();
+  db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Me', '{}', 1, 0)").run();
+  const acc = parseAccount(db.prepare('SELECT * FROM accounts').get());
+  const list = [['1', 'Finished Since', 19], ['2', 'Played After', 2], ['3', 'Finished Before Vestigo', 19], ['4', 'Second Go', 19], ['5', 'Dropped Since', 19], ['6', 'Still Going', 19]];
+  tx(db, () => applyItems(db, acc, list.map(([extId, title, last]) => ({ extId, title, playtimeMin: 5000, lastPlayedAt: ago(last) })), { settings, now: NOW, initial: true }));
+  db.prepare("UPDATE games SET status = 'playing', created_at = ?").run(ago(40));
+  db.prepare("UPDATE games SET status = 'paused' WHERE title = 'Dropped Since'").run();
+  db.prepare("UPDATE games SET beaten_on = '2020' WHERE title = 'Second Go'").run();
+  const row = (id, title, state, finish, rating = '0') => [id, '', title, '', 'Series X', state, state === '4' ? '1' : '0', '', '83.3', rating, '', finish ? iso(ago(finish)) : ''];
+  const file = () => ({
+    games: table([GAMES, row('A', 'Finished Since', '4', 16, '9'), row('B', 'Played After', '4', 16), row('C', 'Finished Before Vestigo', '4', 300),
+      row('D', 'Second Go', '4', 16), row('E', 'Dropped Since', '5', 16), row('F', 'Still Going', '2', 0)]),
+    xbox_games: table([['game_uuid', 'title_id'], ['A', '1'], ['B', '2'], ['C', '3'], ['D', '4'], ['E', '5'], ['F', '6']]),
+  });
+  importGameTrack(db, file(), { settings, now: NOW });
+  const status = () => Object.fromEntries(db.prepare('SELECT title, status FROM games').all().map((x) => [x.title, x.status]));
+  assert.deepEqual(status(), { 'Finished Since': 'beaten', 'Played After': 'playing', 'Finished Before Vestigo': 'playing', 'Second Go': 'playing', 'Dropped Since': 'dropped', 'Still Going': 'playing' });
+  assert.deepEqual({ ...db.prepare("SELECT rating, beaten_on FROM games WHERE title = 'Finished Since'").get() }, { rating: 9, beaten_on: localDay(ago(16)) });
+  // played again since: marked Playing by hand, the same file leaves it
+  db.prepare("UPDATE games SET status = 'playing' WHERE title = 'Finished Since'").run();
+  assert.equal(importGameTrack(db, file(), { settings, now: NOW }).statuses, 0);
+  assert.equal(status()['Finished Since'], 'playing');
 });
