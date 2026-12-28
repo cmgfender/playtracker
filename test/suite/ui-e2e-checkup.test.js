@@ -97,5 +97,31 @@ for (const runtime of ['server', 'ios']) {
         clean(h);
       } finally { await h.close(); }
     });
+
+    test('more suggestions than one page: every one a platform recorded is chosen in one press, over all pages, and one Undo takes them back', async () => {
+      const acc = await S.ok('/accounts', { method: 'POST', body: { platform: 'custom', name: 'Many games', config: {} } });
+      const day = (i) => new Date(2023, 0, 1 + i, 20).getTime();
+      await S.ok(`/accounts/${acc.id}/report`, { method: 'POST', body: { games: Array.from({ length: 30 }, (_, i) => (
+        { id: `many${i}`, title: `Harbour Tale ${String(i + 1).padStart(2, '0')}`, playtime_minutes: 600, first_played_at: day(i), last_played_at: day(i + 60) })) } });
+      const dated = () => S.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'Harbour Tale%' AND started_on IS NOT NULL").get().n;
+      const h = await visit('/librarian/checkup/check/start-dates', PHONE);
+      const { page } = h;
+      try {
+        const every = page.locator('[data-every]');
+        const n = Number((await every.textContent()).match(/\d+/)[0]);
+        assert.ok(n >= 30, await every.textContent());
+        await every.click();
+        assert.match(await page.locator('#tidy-go').textContent(), new RegExp(`Add ${n} start dates`));
+        { const o = await overflow(page); assert.ok(o.doc <= o.client && !o.culprit, JSON.stringify(o)); }
+        await page.locator('#tidy-go').click();
+        await toast(page, `Added ${n} start dates`);
+        assert.equal(dated(), 30);
+        assert.equal(started(id.sdv), null, 'a likely date is not part of it');
+        await page.locator('.toast button', { hasText: 'Undo' }).click();
+        await toast(page, 'Undone');
+        assert.equal(dated(), 0);
+        clean(h);
+      } finally { await h.close(); }
+    });
   });
 }
