@@ -606,6 +606,17 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     return Object.keys(patch).length > 0;
   };
 
+  /** The unlock times stored for a copy as evidence for dating its history. True if any is new. */
+  const unlockTimes = db.prepare('SELECT DISTINCT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at BETWEEN ? AND ? ORDER BY t DESC LIMIT 500');
+  const fillUnlocks = (entryId) => {
+    const times = unlockTimes.all(entryId, DAY, now).map((r) => r.t).reverse();
+    const had = JSON.parse(st.getEntry.get(entryId)?.hist || '{}').anchors || [];
+    const known = new Set(had);
+    if (had.length >= 500 || times.every((t) => known.has(t))) return false;
+    mergeEvidence(db, entryId, { anchors: times });
+    return true;
+  };
+
   // dates as evidence lie after 1970 and never in the future: a date-only "today" is noon, which can
   // still be ahead
   const past = (v, span = 'start') => { const t = toTime(v, { span }); return t > 0 && t <= now + DAY ? Math.min(t, now) : undefined; };
@@ -1348,6 +1359,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
         const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
+        // their times say when the hours before tracking were played, as they did where the file came from
+        if (fillUnlocks(entry.id) && entry.baseline_min + baseline > 0) { changed = true; toInfer.add(entry.id); }
       }
       if (ownExport ? fillUncharted(entry.id, uncharted, Infinity, baseline)
         : !existed && fillUncharted(entry.id, unchartedOf(row))) changed = true;
