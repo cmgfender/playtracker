@@ -445,7 +445,15 @@ test('Household • upgrade clears the old offline session and refuses a late so
   await post('household/accept',{token,password:'member example',device:'Phone'});
   // The previous worker can still control the first page after an upgrade.
   // Seed its saved session without relying on how fast the new worker installs.
-  await phone.goto(origin+'/icon.svg');
+  // Install the three entries in the very same document before delivering
+  // status. Ephemeral WebKit storage can disappear on a full navigation.
+  let release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  await phone.route('**/api/v1/auth/status',async route=>{
+    await pending;
+    await route.continue();
+  },{times:1});
+  await phone.goto(origin+'/library',{waitUntil:'domcontentloaded'});
   const saved=await phone.evaluate(async()=>{
     const cache=await caches.open('vestigo-v2');
     await cache.put('/.vestigo-offline-session',Response.json({label:'previous',authEnabled:true}));
@@ -453,8 +461,8 @@ test('Household • upgrade clears the old offline session and refuses a late so
     await cache.put('/app.css',new Response('kept'));
     return (await cache.keys()).length;
   });
+  release();
   assert.equal(saved,3);
-  await phone.goto(origin+'/library');
   await phone.locator('.shell').waitFor();
   await settle();
   const entries=await phone.evaluate(async()=>(await (await caches.open('vestigo-v2')).keys()).map(r=>new URL(r.url).pathname));
