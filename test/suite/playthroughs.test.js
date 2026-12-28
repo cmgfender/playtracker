@@ -841,3 +841,13 @@ describe('repair: hours typed as played before, kept with the sessions you log b
     } finally { await h.close(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+test('play in 1950 is taken however the year is written, and anything before it is not', async () => {
+  const h = await startApp();
+  try {
+    const { id } = await h.post('/games', { title: 'Bertie the Brain' });
+    const add = (at) => h.call('POST', `/games/${id}/playthroughs?dry_run=true`, { platform: 'PC', first_played_at: at, last_played_at: at, minutes: 60 });
+    for (const at of ['1950', '1950-01', '1950-01-01']) assert.equal((await add(at)).status, 200, at);
+    for (const at of ['1949', '1949-12-30', '0026-01-01']) assert.equal((await add(at)).status, 400, at);
+  } finally { h.close(); }
+});
