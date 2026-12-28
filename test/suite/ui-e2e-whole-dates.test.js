@@ -55,7 +55,7 @@ describe('Dates, times and counts on a phone', { skip: skipReason || false }, ()
   test('stay whole on every page that lists them', async () => {
     const id = S.app.db.prepare("SELECT id FROM games WHERE title = 'Hades'").get().id;
     for (const width of [375, 390]) {
-      for (const [path, within] of [['/milestones', '.tc-cap, .tc-rec'], [`/game/${id}`, '.src-line, .ach-line, .when-c'], ['/sessions', '.ach-line, .when-c'],
+      for (const [path, within] of [['/milestones', '.tc-cap, .tc-rec'], [`/game/${id}`, '.verdict, .ins-lead, .src-line, .ach-line, .when-c'], ['/sessions', '.ach-line, .when-c'],
         ['/librarian/dates', '.hist-row, .dc-item'], ['/librarian/checkup/check/start-dates', '.small.muted'], [`/librarian/checkup/game/${id}`, '.tidy-facts b, .small.muted'], [`/game/${id}`, '#g-story p, #g-patterns li'], [`/wrapped/${new Date().getFullYear()}`, '.wcard.g1'], ['/settings', '.set-val']]) {
         const { page, close } = await phone(path, width);
         try {
