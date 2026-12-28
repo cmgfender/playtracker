@@ -88,6 +88,7 @@ export class FakeSteam {
     this.gameDetailsPrivate = false;
     this.achievements = new Map(); // appid -> [{ apiname, achieved, unlocktime }] | { status, body }
     this.appdetails = new Map(); // appid -> { release_date: { coming_soon, date } } | { status }
+    this.releases = new Map(); // appid -> release object (IStoreBrowseService, include_release)
     this.storeAssets = new Map(); // appid -> assets object (IStoreBrowseService)
     this.calls = [];
     this.queued = {};
@@ -173,6 +174,7 @@ export class FakeSteam {
         rec.appids = (input.ids || []).map((x) => x.appid);
         const store_items = rec.appids.map((appid) => {
           const assets = this.storeAssets.get(appid);
+          if (input.data_request?.include_release) return { item_type: 0, id: appid, success: 1, visible: true, appid, release: this.releases.get(appid) };
           return assets ? { item_type: 0, id: appid, success: 1, visible: true, name: this.games.get(appid)?.name, appid, assets } : { item_type: 0, id: appid, success: 1, appid };
         });
         return json(200, { response: { store_items } });

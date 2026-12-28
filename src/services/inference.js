@@ -14,7 +14,7 @@
 //                                    Xbox achievements                   actually happened)
 //   date added / purchased           CSV date_added, first seen in a     lower bound for the start
 //                                    later sync
-//   release date                     Steam store appdetails              lower bound (can't play earlier)
+//   release date                     Steam store (early access first)    lower bound (can't play earlier)
 //   account created                  Steam GetPlayerSummaries            lower bound
 //   manual override                  user (game page)                    replaces start/end
 //
@@ -643,7 +643,7 @@ export function evidenceFor(entry, account, trackingStart) {
     anchors: h.anchors || [],
     recent: h.recent_min && !h.dated_seen ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
     dateAdded: h.date_added ?? null,
-    releaseAt: h.release_at ?? null,
+    releaseAt: h.early_at ?? h.release_at ?? null, // (playable from early access on)
     accountCreatedAt: account?.state?.account_created_at ?? h.account_created_at ?? null,
     manual: h.manual || null,
     mode: h.mode || 'auto',

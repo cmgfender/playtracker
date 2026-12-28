@@ -29,7 +29,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 
 **Enrichment (runs once per game in the background, after the first import):**
 - `ISteamUserStats/GetPlayerAchievements` returns the unlock time of every achievement. These are real timestamps of when you were playing, and they anchor the history estimate. Calls are spaced 250 ms apart.
-- The store `appdetails` endpoint returns the release date. Calls are spaced 1.6 s apart, which is within the store's limit of about 200 requests per 5 minutes.
+- `IStoreBrowseService/GetItems` returns release dates, 100 games per request, with the day early access began when a game had it. Hours can be dated from that day on; the full release is still shown as the release date. A game missing there is asked of the store's `appdetails`, spaced 1.6 s apart, which is within the store's limit of about 200 requests per 5 minutes.
 - Games with the most pre-tracking hours are processed first, up to 400 games per run. Runs continue until every game is done.
 - The achievements themselves are kept too: `GetPlayerAchievements` is asked with `l=english` (names, descriptions), `GetSchemaForGame` adds icons and the hidden flag (once per app, cached for a day, skipped once stored), and `GetGlobalAchievementPercentagesForApp` the rarity (no key, cached per app for a day). Games without stats answer errors or empty lists and simply have none.
 

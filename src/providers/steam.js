@@ -18,6 +18,25 @@ function parseReleaseDate(s) {
 const DAY = 86_400_000;
 
 /**
+ * When a store item came out: { release_at, early_at }, the first moment of each day here. release_at is
+ * the date the store shows; early_at the day early access began, when that was before it (Steam keeps
+ * showing the full release's date, and years of play can come before that). Null: not said, or not out.
+ */
+export function steamReleases(release) {
+  if (!release || release.is_coming_soon) return null;
+  const at = (seconds) => {
+    const day = steamDate({ steam_release_date: seconds });
+    if (!day) return undefined;
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d).getTime();
+  };
+  const out = at(release.steam_release_date);
+  const early = at(release.original_steam_release_date);
+  if (out === undefined && early === undefined) return null;
+  return { release_at: out ?? early, early_at: early < out ? early : undefined };
+}
+
+/**
  * Achievement rows from the player's list (GetPlayerAchievements with l=english: unlock state and
  * time, names), the game's schema (GetSchemaForGame: full list, icons, hidden flag) and global
  * unlock percentages (GetGlobalAchievementPercentagesForApp). Each part may be missing; a whole
@@ -276,8 +295,30 @@ export const steam = {
   },
 
   /**
+   * Release dates (IStoreBrowseService/GetItems, 100 apps per request): Map of appid (text) to
+   * { release_at, early_at }, with only the apps Steam gave a date for. Throws when Steam does not answer.
+   */
+  async releases(appids, ctx) {
+    const out = new Map();
+    const ids = appids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+    for (let i = 0; i < ids.length; i += 100) {
+      if (ctx.stopped?.()) break;
+      const input = { ids: ids.slice(i, i + 100).map((appid) => ({ appid })), context: { language: 'english', country_code: 'US' }, data_request: { include_release: true } };
+      const r = await ctx.http(`${API}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`, {}, { retries: 1 });
+      if (!Array.isArray(r?.response?.store_items)) throw new ProviderError('Steam returned no release dates');
+      for (const it of r.response.store_items) {
+        const dates = steamReleases(it?.release);
+        if (dates) out.set(String(it.appid ?? it.id), dates);
+      }
+    }
+    return out;
+  },
+
+  /**
    * Date pre-tracking history: achievement unlock times (when play actually happened) and
    * store release dates (lower bound). Largest histories first; spaced to respect limits.
+   * The dates come 100 titles at a time; only a title missing there is asked of the store itself,
+   * which allows one request every 1.6 seconds.
    */
   async enrich(account, entries, ctx) {
     const key = encodeURIComponent(account.config.api_key);
@@ -289,8 +330,14 @@ export const steam = {
     // schema / rarity lookups (at most 2 per title) are capped on their own: the dating calls keep
     // their pace, and every title of a run (at most 400 asked) gets its details
     const details = { calls: 0, max: 800 };
-    for (const e of entries) {
+    let dates = null;
+    for (const [i, e] of entries.entries()) {
       if (ctx.stopped?.()) break;
+      if (i % 100 === 0) {
+        // (no answer: each title is asked of the store instead)
+        dates = await this.releases(entries.slice(i, i + 100).map((x) => x.ext_id), ctx).catch(() => null);
+        if (ctx.stopped?.()) break;
+      }
       const u = { entryId: e.id, anchors: [], release_at: undefined, done: true };
       const meta = JSON.parse(e.meta || '{}');
       if (meta.has_stats === false) u.achievements = null; // no stats, no achievements
@@ -313,7 +360,10 @@ export const steam = {
         }
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
       }
-      if (calls < 400) {
+      u.releases = !!dates; // (read whole: nothing earlier is left to ask for)
+      const known = dates?.get(String(e.ext_id));
+      if (known) Object.assign(u, known);
+      else if (calls < 400) {
         if (ctx.stopped?.()) break;
         await storeGap();
         if (ctx.stopped?.()) break;

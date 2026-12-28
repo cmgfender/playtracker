@@ -32,6 +32,8 @@ export const HOUR = 60 * MIN;
 const MAX_RATE_PAUSE = HOUR + MIN;
 /** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
 export const DEVICE_STEAM_ENRICH = 20;
+/** 1: a title's early access date is read too (hist.early_at); older reads are done again once. */
+const RELEASE_VERSION = 1;
 const CLOCK_AHEAD = 2 * 3_600_000; // a last played time this far ahead of ours is a fast clock: it is now
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
@@ -1199,7 +1201,7 @@ export class SyncService {
           // refreshed tokens (PSN) are kept
           if (state) this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(accountId).state, ...state }), accountId);
           for (const u of updates) {
-            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at });
+            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at, early_at: u.early_at, release_v: u.releases ? RELEASE_VERSION : undefined });
             if (u.anchors?.length) anchored++;
             // a title that keeps failing is given up after 3 attempts (no endless retry loop); one
             // the budget cut short (resume: read on from there) is no failed attempt
@@ -1444,6 +1446,41 @@ export class SyncService {
     // (nothing kept in memory reads it)
     unmemoized(this.db, this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), accountId));
     return got;
+  }
+
+  /**
+   * Titles whose release was read before early access was (RELEASE_VERSION): asked once more, 100 at a
+   * time, and dated again where play could have begun earlier than was thought.
+   */
+  async rereadReleases(accountId) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.releases || this.holdExtras(account)) return null;
+    const live = this.lease(accountId);
+    const todo = this.db.prepare(`SELECT id, ext_id FROM entries WHERE account_id = ? AND enriched_at IS NOT NULL
+      AND COALESCE(json_extract(hist, '$.release_v'), 0) < ? ORDER BY id`).all(accountId, RELEASE_VERSION);
+    let redated = 0;
+    for (let i = 0; i < todo.length; i += 100) {
+      const asked = todo.slice(i, i + 100);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const dates = await provider.releases(asked.map((e) => e.ext_id), ctx);
+      if (!live() || ctx.stopped?.()) return null; // (what was not saved is asked again next time)
+      const found = this.stillThere(accountId, asked, asked.map((e) => ({ entryId: e.id, ...dates.get(String(e.ext_id)) })));
+      const earlier = found.filter((u) => u.early_at !== undefined).map((u) => u.entryId);
+      tx(this.db, () => {
+        for (const u of found) {
+          const had = this.db.prepare("SELECT json_extract(hist, '$.release_at') r FROM entries WHERE id = ?").get(u.entryId).r;
+          mergeEvidence(this.db, u.entryId, { release_at: had == null ? u.release_at : undefined, early_at: u.early_at, release_v: RELEASE_VERSION });
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, earlier, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+      });
+      redated += earlier.length;
+    }
+    if (redated) this.log.info(`Dated ${redated} ${account.platform} titles again from the start of their early access`);
+    return { checked: todo.length, redated };
   }
 
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
@@ -1869,6 +1906,7 @@ export class SyncService {
       }
       for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
         if (this.manualOnly(parseAccount(a))) continue;
+        if (providers[a.platform]?.releases) this.rereadReleases(a.id).catch((e) => this.log.warn(`Release dates: ${e.message}`));
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }

@@ -11,6 +11,7 @@ import {
   local, startOfDay, dayKey, unix, realSleep, MIN, HOUR, DAY, KEY, STEAMID, VANITY,
   violations, impossibleSessions, mulberry32, minutesByDay,
 } from './helpers/steam-sync-harness.js';
+import { reinferEntry } from '../../src/services/inference.js';
 
 const T0 = local(2026, 10, 24, 15, 0); // Saturday, 3 pm EDT: the account gets linked
 const CREATED = local(2012, 5, 1, 12); // Steam account creation (GetPlayerSummaries.timecreated)
@@ -1475,4 +1476,71 @@ describe('many syncs over simulated days keep totals exact', () => {
     t.diagnostic(`${syncs} syncs, ${truth.length} sessions; ${(wrong / 2 / total * 100).toFixed(2)}% of ${total} minutes on the wrong day`);
     assert.ok(wrong / 2 <= 0.02 * total, `${Math.round(wrong / 2)} of ${total} minutes on the wrong day with hourly syncs`);
   }));
+});
+
+// =====================================================================================
+describe('release dates come 100 titles at a time, with the start of early access', () => {
+  const EARLY = 892970; const FULL = 1145360; const SOON = 700001; const GONE = 700002;
+  const day = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  const began = local(2021, 2, 2, 12); const full = local(2026, 9, 9, 12);
+  let h; let fake; let id;
+  before(async () => {
+    clock.freeze(); clock.set(local(2026, 11, 1, 12));
+    fake = new FakeSteam();
+    useExternal(fake);
+    const last = local(2026, 10, 20, 12);
+    for (const [appid, name] of [[EARLY, 'Early Vikings'], [FULL, 'Plain Release'], [SOON, 'Playtest'], [GONE, 'Taken Down']]) fake.game(appid, { name, playtime_forever: 9000, rtime_last_played: unix(last), has_community_visible_stats: false });
+    fake.releases.set(EARLY, { steam_release_date: unix(full), original_steam_release_date: unix(began) });
+    fake.releases.set(FULL, { steam_release_date: unix(local(2020, 9, 17, 12)), original_steam_release_date: 0 });
+    fake.releases.set(SOON, { is_coming_soon: true, steam_release_date: unix(local(2027, 5, 1, 12)) });
+    fake.appdetails.set(GONE, { release_date: { coming_soon: false, date: '3 Mar, 2015' } });
+    h = await startApp({ backgroundEnrichment: true });
+    clock.flow();
+    id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+    await h.sync.running.get(id)?.catch(() => {});
+    await waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 20_000, 'enrichment');
+    await h.settle();
+    clock.freeze();
+  });
+  after(async () => { await h.close(); useExternal(null); });
+  const hist = (appid) => JSON.parse(h.entry(id, appid).hist);
+
+  test('one request for them all; the store itself is asked only for a title missing there', () => {
+    assert.equal(fake.calls.filter((c) => c.ep === 'items' && /include_release/.test(c.params.input_json)).length, 1);
+    assert.deepEqual(fake.calls.filter((c) => c.ep === 'appdetails').map((c) => Number(c.params.appids)).sort(), [SOON, GONE].sort());
+    assert.equal(day(hist(FULL).release_at), '2020-9-17');
+    assert.equal(hist(FULL).early_at, undefined, 'a 0 is no date');
+    assert.equal(day(hist(GONE).release_at), '2015-3-3');
+    assert.equal(hist(SOON).release_at, undefined);
+  });
+
+  test('hours can be dated in early access, and the full release stays the release date', async () => {
+    assert.equal(day(hist(EARLY).release_at), '2026-9-9');
+    assert.equal(day(hist(EARLY).early_at), '2021-2-2');
+    const first = earliestEstimate(h, h.entry(id, EARLY).id);
+    assert.ok(first < local(2026, 9, 1, 0) && first >= local(2021, 2, 2, 0), new Date(first).toISOString());
+    const e = (await gameOf(h, id, EARLY)).entries[0];
+    assert.equal(day(e.history.evidence.release_at), '2026-9-9');
+    assert.equal(day(e.history.marks.find((m) => m.key === 'early_access').at), '2021-2-2');
+    assert.equal(h.entry(id, EARLY).playtime_min, 9000);
+    assert.deepEqual(violations(h.db), []);
+  });
+
+  test('a library read before this is asked again once, and dated again; totals stay', async () => {
+    const e = h.entry(id, EARLY);
+    const old = JSON.parse(e.hist); delete old.early_at; delete old.release_v;
+    h.db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(old), e.id);
+    reinferEntry(h.db, e.id);
+    assert.ok(earliestEstimate(h, e.id) >= local(2026, 9, 9, 0), 'squeezed after the full release');
+    fake.failNext('items', { status: 500 }, { status: 500 });
+    await assert.rejects(h.sync.rereadReleases(id));
+    assert.equal(hist(EARLY).release_v, undefined, 'no answer: asked again next time');
+    assert.deepEqual(await h.sync.rereadReleases(id), { checked: 1, redated: 1 });
+    assert.ok(earliestEstimate(h, e.id) < local(2026, 9, 1, 0));
+    assert.equal(h.entry(id, EARLY).playtime_min, 9000);
+    assert.deepEqual(violations(h.db), []);
+    const n = fake.calls.length;
+    assert.deepEqual(await h.sync.rereadReleases(id), { checked: 0, redated: 0 });
+    assert.equal(fake.calls.length, n);
+  });
 });
