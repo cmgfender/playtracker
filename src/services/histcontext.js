@@ -121,7 +121,7 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
     },
     tracked_sessions: tracked?.n || 0,
     others,
-    // unlock times a file brought (GameTrack): evidence like the achievements' own
+    // unlock times and days of play a file brought (GameTrack): evidence like the achievements' own
     anchor_times: (h.anchors || []).filter((t) => realTime(t) != null && t < ts).sort((a, b) => a - b),
   };
   // checked: a window about to be set, or yours (an automatic one is worked out from this evidence)
@@ -141,10 +141,13 @@ export function conflicts(ctx, h, w) {
   const out = [];
   // (an anchor is often an unlock already listed: each time once)
   const times = ctx.anchor_times?.length ? [...new Set([...ctx.unlocks.times, ...ctx.anchor_times])].sort((a, b) => a - b) : ctx.unlocks.times;
+  // (a file's days of play - a diary, the day you started it - are no achievements)
+  const known = new Set(ctx.unlocks.times);
+  const unlocked = (list) => !ctx.anchor_times?.length || list.some((x) => known.has(x));
   const where = PLATFORM[ctx.platform] || 'The import';
   if (s != null) {
     const before = times.filter((t) => t < s - DAY);
-    if (before.length) out.push({ kind: 'unlocks_before', at: before[0], n: before.length, text: `${plural(before.length, 'achievement')} unlocked before this start, the first on ${fmt(before[0])}` });
+    if (before.length) out.push({ kind: 'unlocks_before', at: before[0], n: before.length, text: unlocked(before) ? `${plural(before.length, 'achievement')} unlocked before this start, the first on ${fmt(before[0])}` : `Your imported file has it played on ${fmt(before[0])}, before this start` });
     const fp = realTime(h.first_played_at);
     if (fp && fp < s - 7 * DAY) out.push({ kind: 'first_played_before', at: fp, text: `${where} says it was first played on ${fmt(fp)}, before this start` });
     // a start before the game existed (unless unlocks say the release date is wrong for this copy).
@@ -157,7 +160,7 @@ export function conflicts(ctx, h, w) {
   }
   if (en != null) {
     const after = times.filter((t) => t > en + DAY && t < ts);
-    if (after.length) out.push({ kind: 'unlocks_after', at: after.at(-1), n: after.length, text: `${plural(after.length, 'achievement')} unlocked after this end, the last on ${fmt(after.at(-1))}` });
+    if (after.length) out.push({ kind: 'unlocks_after', at: after.at(-1), n: after.length, text: unlocked(after) ? `${plural(after.length, 'achievement')} unlocked after this end, the last on ${fmt(after.at(-1))}` : `Your imported file has it played on ${fmt(after.at(-1))}, after this end` });
     const lp = realTime(h.last_played_at);
     if (lp && lp < ts && lp > en + 7 * DAY) out.push({ kind: 'last_played_after', at: lp, text: `${where} says it was last played on ${fmt(lp)}, after this end` });
   }
