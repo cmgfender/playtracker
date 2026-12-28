@@ -8,7 +8,7 @@ const KEY = 'old_times_fixed';
 // evidence while it is available and only copy a current backup if needed.
 const lateSessions = `SELECT DISTINCT s.id, s.entry_id, s.minutes, s.started_at, s.ended_at, e.account_id
       FROM presence p JOIN sessions s ON s.id = p.session_id AND s.started_at = p.started_at JOIN entries e ON e.id = s.entry_id
-      WHERE p.account_id = e.account_id AND p.ext_id = e.ext_id AND s.basis IS NOT 'moved'
+      WHERE p.account_id = e.account_id AND p.ext_id = e.ext_id AND (s.basis IS NULL OR s.basis NOT LIKE 'moved%')
       AND s.kind = 'play' AND s.source = 'sync' AND e.account_id IS NOT NULL AND s.ended_at - s.minutes * ${MIN} < s.started_at - ${MIN}`;
 const playthroughs = `SELECT id, first_played_at, last_played_at, hist FROM entries e
       WHERE account_id IS NULL AND ext_id LIKE 'playthrough:%' AND json_valid(hist) AND json_type(hist, '$.manual') = 'object'
