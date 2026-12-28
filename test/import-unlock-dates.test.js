@@ -86,6 +86,15 @@ function moved(t, platform, items, { edit } = {}) {
   flushRollups(to);
   const days = (db) => db.prepare('SELECT day, ROUND(SUM(minutes)) m FROM play_days GROUP BY day ORDER BY day').all().map((r) => `${r.day}:${r.m}`);
   const hist = (db) => JSON.parse(db.prepare('SELECT hist FROM entries ORDER BY id').get().hist);
+  const last = openDb(':memory:');
+  t.after(() => last.close());
+  const twice = JSON.parse([...exportChunks(to)].join(''));
+  importRows(last, twice.games, { settings: new Settings(last).all(), ownExport: true, now: now + 120_000 });
+  flushRollups(last);
+  for (const field of ['activity', 'play_count', 'recent_minutes', 'recent_days']) {
+    assert.deepEqual(twice.games[0][field], file.games[0][field], field + ' survives exporting an imported game');
+  }
+  assert.deepEqual(days(last), days(to), 'daily totals still match after the second move');
   return { file, from: { days: days(from), hist: hist(from) }, to: { days: days(to), hist: hist(to) } };
 }
 const at = (day, hour = 20) => Date.parse(`${day}T${String(hour).padStart(2, '0')}:00:00.000Z`);
@@ -266,4 +275,36 @@ test('signed in before the import: two sessions of the file that touch or overla
   importRows(to, file, { settings: new Settings(to).all(), ownExport: true, now: now + 120_000 });
   importRows(to, [{ ...file[0], vestigo_title_id: undefined, tracked_from: undefined, sessions: [s('2026-09-12T10:40:00.000Z', '2026-09-12T10:50:00.000Z', 10)] }], { settings: new Settings(to).all(), now: now + 180_000 });
   assert.deepEqual(plays(to), plays(empty));
+});
+
+for (const count of [499, 500, 1000]) test('restore with ' + count + ' later achievements', t => {
+  const h = library(t);
+  const later = Array.from({ length: count }, (_, i) => unlock('later' + i, new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString()));
+  const data = row({ achievements: [...unlocks, ...later] });
+  h.load([data]);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, count + unlocks.length);
+  assert.equal(h.total(), 1800);
+  assert.ok(h.years()['2012'] > 300, JSON.stringify(h.years()));
+  assert.ok(h.years()['2016'] > 0);
+  assert.equal(h.years()['2026'], undefined);
+  const years = h.years();
+  assert.equal(h.load([data]).unchanged, 1);
+  assert.deepEqual(h.years(), years);
+});
+
+for (const count of [499, 500, 1000]) test('restore with ' + count + ' later activity dates', t => {
+  const h = library(t);
+  const activity = Array.from({ length: count }, (_, i) => new Date(Date.UTC(2021, 10, 1) + i * 60000).toISOString());
+  activity.push('2013-08-16T19:00:00.000Z');
+  const data = row({ tracked_from: '2020-01-01T00:00:00.000Z', achievements: unlocks, activity });
+  h.load([data]);
+  const years = h.years();
+  const { anchors } = JSON.parse(h.db.prepare('SELECT hist FROM entries').get().hist);
+  assert.ok(anchors.includes(Date.parse('2013-08-16T19:00:00.000Z')));
+  assert.equal(anchors.length, unlocks.length + 1);
+  assert.ok(years['2012'] > 300, JSON.stringify(years));
+  assert.ok(years['2016'] > 0, JSON.stringify(years));
+  assert.equal(h.total(), 1800);
+  assert.equal(h.load([data]).unchanged, 1);
+  assert.deepEqual(h.years(), years);
 });
