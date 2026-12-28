@@ -1848,7 +1848,7 @@ describe('Vestigo web UI (no password)', UI, () => {
         const r = await d.page.evaluate(() => {
           const out = [];
           // on a phone the filter buttons are one sideways row: what is past the edge is scrolled to, not cut
-          const row = document.querySelector('#lib-filters');
+          const row = document.querySelector('#lib-filters .fbtns');
           const scrolls = getComputedStyle(row).overflowX === 'auto';
           for (const el of document.querySelectorAll('#lib-filters button, .lib-row1 > *')) {
             if (scrolls && row.contains(el)) continue;

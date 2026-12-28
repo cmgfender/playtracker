@@ -1958,7 +1958,7 @@ const toolbarRO = typeof ResizeObserver === 'function'
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
 export function scrollHints(root) {
-  for (const el of root.querySelectorAll('.chips, .seg, .lib-row2')) {
+  for (const el of root.querySelectorAll('.chips, .seg, .fbtns')) {
     const on = el.querySelector('.on');
     if (on && el.scrollWidth > el.clientWidth) {
       const a = el.getBoundingClientRect();
@@ -1968,7 +1968,7 @@ export function scrollHints(root) {
     scrollHint(el);
   }
 }
-document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .lib-row2')) scrollHint(e.target); }, true);
+document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .fbtns')) scrollHint(e.target); }, true);
 window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(scrollHint));
 
 // Sideways rows (Jump back in, library shelves, the trophy case's shelves): with a mouse there is no

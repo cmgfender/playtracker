@@ -475,7 +475,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .chips::-webkit-scrollbar { display: none; }
 @media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) { .chips { flex-wrap: wrap; overflow: visible; } }
 /* a row that scrolls on fades out at the right while there is more of it */
-.chips.more-r, .seg.more-r, .lib-row2.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+.chips.more-r, .seg.more-r, .fbtns.more-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
 .seg .sm { display: none; }
 @media (max-width: 600px) { .seg .sm { display: inline; } .seg .lg { display: none; } }
 /* a tablet's width: the short names keep the whole filter bar on one line */
@@ -1324,7 +1324,15 @@ kbd svg { width: 11px; height: 11px; }
 @media (hover: hover) { .fbtn:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 25%, var(--line)); } }
 .fbtn.on { color: var(--text); border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 .fbtn .fcount { color: var(--accent-ink); }
-.pills { display: contents; }
+.pills, .fbtns { display: contents; }
+/* on a phone the filter buttons are one row that scrolls sideways, and what is on stands under it */
+@media (max-width: 600px) {
+  #lib-filters.lib-row2 { display: block; overflow: visible; }
+  .fbtns { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .fbtns::-webkit-scrollbar { display: none; }
+  .fbtns > * { flex: none; }
+  #lib-pills:not(:empty) { margin-top: 8px; }
+}
 .pill { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .pill svg { color: var(--muted); }
 @media (hover: hover) { .pill:hover svg { color: var(--text); } }
@@ -4343,7 +4351,7 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
 #lib-pills .active-filters { display:contents }
 @media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   #lib-filters:has(#lib-pills:not(:empty)) { flex-wrap:wrap; mask-image:none; overflow:visible }
-  #lib-pills:not(:empty) { display:flex; width:100%; gap:8px; align-items:flex-start }
+  #lib-pills:not(:empty) { display:flex; flex-wrap:wrap; width:100%; gap:8px; align-items:flex-start }
   #lib-pills .active-filters { display:flex; flex:0 1 auto; flex-wrap:wrap; min-width:0; gap:6px; padding:2px; max-height:102px; overflow-y:auto; overscroll-behavior-y:contain }
   #lib-pills .pill-clear { margin-top:2px }
   #lib-pills .pill, #lib-pills .pill-clear { min-height:44px; max-width:100%; overflow-wrap:anywhere; flex:none }
