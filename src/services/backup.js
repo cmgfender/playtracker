@@ -40,6 +40,18 @@ const ICLOUD = named(String.raw`(?:before|from)-icloud-\d{4}-\d{2}-\d{2}-\d{6}(?
 const PARTIAL = named(String.raw`(?:before-v\d+-|before-import-|before-restore-)?\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?(?:\.[a-f0-9-]{36})?\.partial`);
 const STALE_PARTIAL = HOUR; // no copy is still being written this long after its file last grew
 
+const WAIT = 'PRAGMA busy_timeout = 5000'; // another connection may hold the library for a moment
+
+const isFull = (err) => /disk is full|no space left|SQLITE_FULL|ENOSPC/i.test(`${err.code || ''} ${err.message}`);
+/** Why a copy of `dbFile` could not be made in `dir`: "the disk is full (12.0 MB free, a copy needs about 40.0 MB)". */
+function why(err, dir, dbFile) {
+  if (!isFull(err)) return err.message;
+  const room = [];
+  try { const st = fs.statfsSync(dir); room.push(`${mb(st.bavail * st.bsize)} free`); } catch { /* not known here */ }
+  try { room.push(`a copy needs about ${mb(fs.statSync(dbFile).size)}`); } catch { /* in memory */ }
+  return `the disk is full${room.length ? ` (${room.join(', ')})` : ''}`;
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 export const stamp = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
@@ -74,6 +86,7 @@ export function snapshot({ db, dbFile, dest }) {
   const src = dbFile && dbFile !== ':memory:' ? new DatabaseSync(dbFile, { readOnly: true }) : db;
   try {
     try { fs.unlinkSync(part); } catch { /* none left over */ }
+    if (src !== db) src.exec(WAIT);
     src.exec(`VACUUM INTO '${part.replace(/'/g, "''")}'`);
     if (stored) publishBackup(part, dest);
     else fs.renameSync(part, dest);
@@ -274,16 +287,18 @@ export function sweepPartials(dir, now = Date.now()) {
 
 /**
  * Before migrations run: copy a database whose schema is older than `version` (an update is about
- * to change it), so going back to the previous image stays possible. Never throws: a failed copy
- * is logged and the update goes ahead, as it did before backups existed.
+ * to change it), so going back to the previous image stays possible. When the copy can't be made (a full
+ * disk, a folder that can't be written) this throws and the library is left as it was, unless
+ * VESTIGO_UPGRADE_WITHOUT_BACKUP=1. `required: false` only logs it: on the iPhone and Apple TV nobody
+ * could set that, and iCloud keeps the library there.
  */
-export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile)) {
+export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile), { required = true } = {}) {
   if (!dir) return null;
   let current = 0;
   try {
     if (!fs.statSync(dbFile).size) return null;
     const ro = new DatabaseSync(dbFile, { readOnly: true });
-    try { current = Number(ro.prepare('PRAGMA user_version').get().user_version); } finally { ro.close(); }
+    try { ro.exec(WAIT); current = Number(ro.prepare('PRAGMA user_version').get().user_version); } finally { ro.close(); }
   } catch { return null; } // no database yet, or not readable: nothing to keep
   if (!current || current >= version) return null;
   try {
@@ -295,8 +310,11 @@ export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile
     log?.info(`Database schema ${current} → ${version}: saved a copy first (backups/${name}, ${(bytes / 1048576).toFixed(1)} MB)`);
     return name;
   } catch (err) {
-    log?.warn(`Could not copy the database before upgrading it: ${err.message}`);
-    return null;
+    if (!required || /^(1|true|yes)$/i.test(env('UPGRADE_WITHOUT_BACKUP', ''))) {
+      log?.warn(`Could not copy the database before upgrading it: ${err.message}`);
+      return null;
+    }
+    throw new Error(`${BRAND.name} did not start: this version changes the library, and the copy it saves first could not be made in ${dir} (${why(err, dir, dbFile)}). Your library is unchanged. ${isFull(err) ? 'Free some space there' : 'Make sure that folder can be written to'} and start again, or go back to the version you had. To upgrade without a copy, set ${BRAND.envPrefixes[0]}UPGRADE_WITHOUT_BACKUP=1.`, { cause: err });
   }
 }
 
@@ -462,14 +480,11 @@ export class Backups {
 
   failed(err, reason) {
     this.full = null;
-    if (/disk is full|no space left|SQLITE_FULL|ENOSPC/i.test(`${err.code || ''} ${err.message}`)) {
+    if (isFull(err)) {
       // "database or disk is full" names neither the disk nor what to do about it
       const files = listBackups(this.dir);
       const kept = files.filter((b) => b.kind === 'scheduled');
-      const room = [];
-      try { const st = fs.statfsSync(this.dir); room.push(`${mb(st.bavail * st.bsize)} free`); } catch { /* not known here */ }
-      try { room.push(`a copy needs about ${mb(fs.statSync(this.dbFile).size)}`); } catch { /* in memory */ }
-      err = Object.assign(new Error(`the disk is full${room.length ? ` (${room.join(', ')})` : ''}: lower Keep (${kept.length} kept, ${mb(kept.reduce((a, b) => a + b.bytes, 0))}), delete older backups or free space on that disk`), { cause: err });
+      err = Object.assign(new Error(`${why(err, this.dir, this.dbFile)}: lower Keep (${kept.length} kept, ${mb(kept.reduce((a, b) => a + b.bytes, 0))}), delete older backups or free space on that disk`), { cause: err });
       // tried again as soon as there is room to gain (see roomMade)
       this.full = { kept: kept.length, bytes: files.reduce((a, b) => a + b.bytes, 0) };
     }

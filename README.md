@@ -96,7 +96,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - No dependencies at all: Node 22 plus the built-in SQLite.
   - Optional password, a JSON/CSV export and a one-click SQLite backup.
   - **Yamtrack:** import a [Yamtrack](https://github.com/FuzzyGrim/Yamtrack) CSV export (its games join your library with their time, status, score, notes and IGDB entry), download your games as a CSV Yamtrack imports, or let Vestigo **send them to your Yamtrack server after every sync** (Settings → Yamtrack). Yamtrack has no API to write to, so the send signs in with your Yamtrack username and password and uses its own CSV import in merge mode: time only goes up, nothing you set in Yamtrack is replaced, and only games that changed are sent again.
-  - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, compressed to about a third of the size, plus a plain copy before an update changes the database. Settings → Export & backups shows them; to restore, stop the container, unpack the backup if its name ends in `.gz` (`gunzip vestigo-….db.gz`; one downloaded from Settings is already unpacked), delete `vestigo.db-wal` and `vestigo.db-shm` if they are there (left by a stop that wasn't clean, they would put the newer data back into the backup), and put the backup in place of `vestigo.db` (or `playtracker.db`).
+  - Automatic backups: a copy of the database in `/data/backups` every night (or weekly), the last 7 kept, compressed to about a third of the size, plus a plain copy before an update changes the database (when that copy can't be made, e.g. on a full disk, the update does not start and the library stays as it was). Settings → Export & backups shows them; to restore, stop the container, unpack the backup if its name ends in `.gz` (`gunzip vestigo-….db.gz`; one downloaded from Settings is already unpacked), delete `vestigo.db-wal` and `vestigo.db-shm` if they are there (left by a stop that wasn't clean, they would put the newer data back into the backup), and put the backup in place of `vestigo.db` (or `playtracker.db`).
   - Installable as a mobile web app (PWA).
 
 ## Screenshots
@@ -833,6 +833,7 @@ Main endpoints:
 | `VESTIGO_KEEP_ANSWERS` | `true` | Keep the slow answers (milestones, legends, the Apple TV showcase) in `vestigo.db.answers` beside the library, so the first page after a restart or an update is quick on a big library. They are used only while the library is unchanged. Set to `false` to turn it off. |
 | `VESTIGO_MEMORY_MB` | measured | How much memory the server should plan for, in MB, when that is less than the container's limit or the machine has (see [Small machines](#small-machines)). Docker image only |
 | `VESTIGO_UMASK` | `077` | Who else can read the database, its backups and the log, which hold your platform sign-ins: nobody by default. `027` lets the group read them, e.g. to copy backups from a share |
+| `VESTIGO_UPGRADE_WITHOUT_BACKUP` | | Set to `1` to let an update change the library even when the copy it saves first can't be made. Take it out again afterwards |
 
 Every `VESTIGO_` variable (here and in the logging table above) also works under its PlayTracker name, so existing containers need no change:
 

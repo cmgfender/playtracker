@@ -766,3 +766,44 @@ test('members’ backups go to the chosen backup folder, seen by nobody else, an
   await phone.act('unlock', sam);
   assert.equal((await phone.request('games')).items[0].title, 'Only Sam');
 });
+
+test('a blocked upgrade copy closes only that member until the private backup path is repaired', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
+  await alex.setup();
+  const phone = client();
+  const {me} = await alex.add(phone);
+  const game = await phone.request('games', {title:'Guest only'});
+  await phone.request('sessions', {game_id:game.id, minutes:20, note:'Keep private'});
+  const original = await alex.request('games', {title:'Owner only'});
+  await alex.request('sessions', {game_id:original.id, minutes:45});
+  stop();
+  const file = path.join(dir, me.id, 'library.db');
+  const shared = path.join(dir, '..', 'shared');
+  const slot = path.join(shared, 'household', me.id);
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA user_version=' + (SCHEMA_VERSION - 1));
+  db.close();
+  const before = fs.readFileSync(file);
+  fs.mkdirSync(path.dirname(slot), {recursive:true});
+  fs.writeFileSync(slot, 'blocked');
+  await onDisk(shared, async () => {
+    await restart();
+    await phone.request('games', null, 503);
+    assert.equal((await phone.request('auth/status')).household.unavailable, true);
+    assert.equal((await alex.request('games')).total_minutes, 45);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.equal(fs.readdirSync(shared).some(f => f.includes('before-v')), false);
+    stop();
+    fs.unlinkSync(slot);
+    await restart();
+    assert.equal((await phone.request('games')).total_minutes, 20);
+    assert.equal((await alex.request('games')).total_minutes, 45);
+    const copies = fs.readdirSync(slot).filter(f => f.includes('before-v'));
+    assert.equal(copies.length, 1);
+    const copy = new DatabaseSync(path.join(slot, copies[0]), {readOnly:true});
+    try {
+      assert.equal(copy.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION - 1);
+      assert.equal(copy.prepare('SELECT title FROM games').get().title, 'Guest only');
+    } finally { copy.close(); }
+  });
+});
