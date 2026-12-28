@@ -5,6 +5,7 @@ import { dayKey } from './stats.js';
 import { ago } from './secret-days.js';
 import { maps } from './secret-maps.js';
 import { morePlay } from './secret-more.js';
+import { encorePlay } from './secret-encore.js';
 import { consoleLaunch, copyConsoles, pickByDay } from './legends/consoles.js';
 
 const list = text => text.split(' ');
@@ -40,6 +41,16 @@ const suited = [
   ['earthDay', 'Down to earth', 'You saved the planet from the sofa.', 'On April 22, Earth Day, play a game with Earth, Planet, World, Nature or Green in the title.', { words:'earth planet world nature green', day:on('04-22') }],
   ['thirteenth', 'Mask on', 'Bad day for a walk in the woods.', 'On a Friday the 13th, play a game with Friday, Evil, Curse, Cursed, Witch, Blood or Fear in the title.', { words:'friday evil curse cursed witch blood fear', day:(day, weekday) => weekday === 5 && day.endsWith('-13') }],
   ['borrowed', 'Borrowed time', 'You spent a day that does not usually exist on something about clocks.', 'On February 29, play a game with Time, Clock, Chrono, Future or Past in the title.', { words:'time clock chrono future past', day:on('02-29') }],
+  ['teaTime', 'Four o’clock sharp', 'Little fingers out. Somebody has cut the crusts off.', 'Start a timed session at or after 4 pm and before 5 pm in a game with Tea, Coffee, Cafe, Cake, Cookie, Bakery or Biscuit in the title.', { words:'tea coffee cafe café cake cookie cookies bakery biscuit', minute:between(960,1020) }],
+  ['rushHour', 'Rush hour', 'Bumper to bumper, and you never left the house.', 'Start a timed session at or after 7 am and before 9 am in a game with Road, Drive, Driver, Rush, Traffic, Taxi, Bus, Truck or Train in the title.', { words:'road drive driver rush traffic taxi bus truck train', minute:between(420,540) }],
+  ['lateLaugh', 'Boo', 'It was behind the door. It is always behind the door.', 'Start a timed session at or after 10 pm or before 4 am in a game with Fear, Horror, Scream, Haunted, Haunting or Nightmare in the title.', { words:'fear horror scream haunted haunting nightmare nightmares', minute:between(1320,240) }],
+  ['shinobi', 'You saw nothing', 'There is a day for them. Nobody has ever seen it celebrated.', 'On December 5, the Day of the Ninja, play a game with Ninja, Ninjas, Shinobi or Shadow in the title.', { words:'ninja ninjas shinobi shadow', day:on('12-05') }],
+  ['beeDay', 'Busy, busy', 'Black and yellow, and very behind on its paperwork.', 'On May 20, World Bee Day, play a game with Bee, Bees, Honey, Hive or Swarm in the title.', { words:'bee bees honey hive swarm', day:on('05-20') }],
+  ['treesDay', 'If a tree falls', 'You were there to hear it, for once.', 'On March 21, the International Day of Forests, play a game with Forest, Forests, Tree, Trees, Wood or Woods in the title.', { words:'forest forests tree trees wood woods', day:on('03-21') }],
+  ['highTide', 'High tide', 'It came all the way up to the sofa.', 'On June 8, World Oceans Day, play a game with Ocean, Sea, Reef, Wave, Waves, Island or Deep in the title.', { words:'ocean sea reef wave waves island deep', day:on('06-08') }],
+  ['animalDay', 'Two by two', 'Someone let the whole house in, and then sat on the sofa with it.', 'On October 4, World Animal Day, play a game with Animal, Animals, Zoo, Pet, Pets, Beast or Beasts in the title.', { words:'animal animals zoo pet pets beast beasts', day:on('10-04') }],
+  ['remember', 'Remember, remember', 'Bonfires on every hill, and one on your screen.', 'On November 5, play a game with Fire, Rebel, Rebellion, Revolution, Resistance or Mask in the title.', { words:'fire rebel rebellion revolution resistance mask', day:on('11-05') }],
+  ['bookDay', 'Once upon a time', 'You read all of it, including the bit on the back.', 'On April 23, World Book Day, play a game with Book, Story, Stories, Tale, Tales, Chronicles, Page or Library in the title.', { words:'book story stories tale tales chronicles page library', day:on('04-23') }],
 ];
 export const timing = [
   ...suited.map(([id,name,hint,clue]) => [id,name,hint,clue]),
@@ -154,7 +165,7 @@ function releaseDays(db) {
 
 /** Play in order of its start: `visit` once for each game and day, `copy` for every session, `session` for a timed one. */
 export function oddPlay(db, earn, close) {
-  const more = morePlay(earn, close);
+  const more = morePlay(earn, close), extra = encorePlay(earn, close);
   const released = releaseDays(db);
   const places = copyPlaces(db);
   const facts = new Map();
@@ -280,6 +291,7 @@ export function oddPlay(db, earn, close) {
   return {
     visit(day, weekday, id, title, first) {
       more.visit(day, weekday, id, title);
+      extra.visit(day, id, title);
       const { fits, numbers, words } = about(id, title);
       for (const [key,,,, x] of fits) if (x.day?.(day, weekday)) earn(key, day, [id], `The title suited the day: ${new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric' })}.`);
       for (const n of numbers) {
@@ -297,6 +309,7 @@ export function oddPlay(db, earn, close) {
     session(day, minute, row) {
       const { id, title, minutes } = row;
       more.session(day, minute, row);
+      extra.session(day, minute, row);
       const { fits, numbers } = about(id, title);
       for (const [key,,,, x] of fits) if (x.minute?.(minute)) earn(key, day, [id], `The title suited the hour. You started at ${Math.floor(minute / 60) % 12 || 12}:${String(minute % 60).padStart(2,'0')} ${minute < 720 ? 'am' : 'pm'}.`);
       for (const n of numbers) {
