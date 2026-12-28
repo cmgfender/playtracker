@@ -39,7 +39,7 @@ const REFRESH_AFTER = 30 * DAY;     // details of a matched game
 const RETRY_NONE_AFTER = 14 * DAY;  // a game nothing matched
 const MAX_TRIES = 6;                // ... at most this many times
 const SEARCH_BATCH = 50;            // titles searched between progress updates
-const MATCH_VERSION = 8;            // 2: searches one title per request (games nothing matched before are looked up again)
+const MATCH_VERSION = 9;            // 2: searches one title per request (games nothing matched before are looked up again)
                                     // 3: a title match must be a game its platform can hold (stored title matches are checked once)
                                     // 4: a store's own words are left out of the search ("for Xbox Series X|S", "(Game Preview)"): unmatched games are looked up again
                                     // 5: a title the search buries is searched again among main games of its platforms, and an Xbox 360
@@ -50,6 +50,8 @@ const MATCH_VERSION = 8;            // 2: searches one title per request (games 
                                     //    the first Viva Piñata): an Xbox 360 title matched by its name before the colon is looked up again
                                     // 8: an Xbox copy's own machines and when it was last played are read too ("Star Wars Battlefront II" on an
                                     //    Xbox One is the 2017 game, not the 2005 one): title matches they speak against are looked up again
+                                    // 9: a store's "Episode 1" is the game its other episodes are added to, not that episode alone: title
+                                    //    matches to a first episode are looked up again
 const TAGS_VERSION = 2;             // 2: engines and release platforms are kept too (matched games are refreshed to get them)
 const IDS_PER_REQUEST = 200;
 // IGDB platform ids of the platforms tracked here (a candidate on one of them is preferred)
@@ -137,16 +139,43 @@ export function tagsOf(g) {
  * out (null): a main story over 200 hours or well past the game's own "with extras" time, a "with
  * extras" time over 400 hours or over ten times the main story (Grand Theft Auto VI was given 8,165
  * hours, which read as "7.6 years to finish"), and a completion time over ten times the longer of the
- * two (or over 1,000 hours with neither).
- * The same rules as migrations 14 and 22, which clean what was stored before.
+ * two (or over 1,000 hours with neither). And one hour or less for the main story and the very same with
+ * extras is one player's stand-in, not a length (Forza Horizon 5 was given 1 hour and 1 hour), unless a
+ * completion time of the same order says the game is that short. With no main story to hold them to, a
+ * story game's other times are left out when its time with extras is over 100 hours (Sonic the Hedgehog 4:
+ * Episode I was given 150). story: whether it is one (storyOnly).
+ * tidyTimes() puts what was stored before under the same rules (migrations 14 and 22 did for the first).
  */
-export function saneTimes({ main = null, extra = null, complete = null } = {}) {
+export function saneTimes({ main = null, extra = null, complete = null, story = false } = {}) {
   let m = main > 0 ? main : null; let e = extra > 0 ? extra : null; let c = complete > 0 ? complete : null;
+  if (m && m === e && m <= 60 && !(c && c <= m * 10)) m = e = null;
   if (m && (m > 200 * 60 || (e && m > e * 1.5))) m = null;
   if (e && (e > 400 * 60 || (m && e > m * 10))) e = null;
+  if (story && !m && e > 100 * 60) e = c = null;
   const base = Math.max(m || 0, e || 0);
   if (c && (base ? c > base * 10 : c > 1000 * 60)) c = null;
   return { main: m, extra: e, complete: c };
+}
+
+// What can honestly take hundreds of hours, or has no end: IGDB's genres and modes
+const LONG_GENRES = new Set(['Role-playing (RPG)', 'Strategy', 'Real Time Strategy (RTS)', 'Turn-based strategy (TBS)', 'Simulator', 'Sport', 'Music', 'MOBA', 'Card & Board Game']);
+/** Is it a game for one player with a story and no more, by its tags ({ genre: [...], mode: [...] })? Not when they don't say. */
+export function storyOnly({ genre = [], mode = [] } = {}) {
+  return genre.length > 0 && !genre.some((x) => LONG_GENRES.has(x)) && mode.length > 0 && mode.every((x) => x === 'Single player' || x === 'Co-operative' || x === 'Split screen');
+}
+
+/** The times to beat already stored, held to saneTimes(): at every start and after a restore. Returns how many games changed. */
+export function tidyTimes(db) {
+  const named = db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind = ?");
+  const tags = (id) => ({ genre: named.all(id, 'genre').map((t) => t.name), mode: named.all(id, 'mode').map((t) => t.name) });
+  const wrong = db.prepare(`SELECT game_id, ttb_main main, ttb_extra extra, ttb_complete complete FROM game_meta
+    WHERE ttb_main IS NOT NULL OR ttb_extra IS NOT NULL OR ttb_complete IS NOT NULL`).all()
+    .map((had) => ({ had, is: saneTimes({ ...had, story: !had.main && had.extra > 100 * 60 && storyOnly(tags(had.game_id)) }) }))
+    .filter(({ had, is }) => had.main !== is.main || had.extra !== is.extra || had.complete !== is.complete);
+  if (!wrong.length) return 0;
+  const set = db.prepare('UPDATE game_meta SET ttb_main = ?, ttb_extra = ?, ttb_complete = ? WHERE game_id = ?');
+  tx(db, () => { for (const { had, is } of wrong) set.run(is.main, is.extra, is.complete, had.game_id); });
+  return wrong.length;
 }
 
 /** Is an IGDB candidate the main game (not a DLC, bundle, episode, mod...)? Field names changed over time. */
@@ -417,6 +446,8 @@ export function withoutLabels(title) {
   return [...new Set([plainer, ...AROUND.map((re) => plainer.replace(re, '').trim())])]
     .filter((x) => x !== t && x.replace(/[^\p{L}\p{N}]/gu, '').length >= 4);
 }
+// A title that is a game's first episode: the game's own name, then the episode
+const FIRST_EPISODE = /^(.+?)\s*[-–—:(]+\s*Episode (?:1|One|I)\b/i;
 /** The one candidate with exactly this name that the copy can be; none when two games have it. */
 export function onlyNamed(name, candidates, platforms = [], copy = null) {
   const want = normalizeTitle(name);
@@ -616,7 +647,19 @@ export class Igdb {
   async matchSurer(g, found, candidates) {
     if (isMain(found) && normalizeTitle(found.name) === normalizeTitle(g.title) && !offMachine(found, g.copy)) return found;
     const more = await this.searchMain(searchFor(g.title), this.searchedOn(g.platforms));
-    return matchTitle(g.title, [...candidates, ...more], g.platforms, g.copy) || found;
+    const best = matchTitle(g.title, [...candidates, ...more], g.platforms, g.copy) || found;
+    return (!isMain(best) && await this.seasonOf(g, [...candidates, ...more])) || best;
+  }
+
+  /**
+   * The whole game a store lists by its first episode, or null. "Tales from the Borderlands - Episode 1:
+   * Zer0 Sum" is what the other four are added to: its hours and achievements are the season's.
+   */
+  async seasonOf(g, candidates) {
+    const name = String(g.title || '').match(FIRST_EPISODE)?.[1];
+    if (!name) return null;
+    const known = onlyNamed(name, candidates, g.platforms, g.copy);
+    return known || onlyNamed(name, await this.searchMain(searchFor(name), this.searchedOn(g.platforms)), g.platforms, g.copy);
   }
 
   /**
@@ -764,7 +807,7 @@ export class Igdb {
     // merged or deleted while the pass waited on IGDB: nothing to store
     if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(gameId)) return;
     const min = (s) => (Number(s) > 0 ? Math.round(Number(s) / 60) : null);
-    const ttb = saneTimes({ main: min(rec?.ttb?.hastily), extra: min(rec?.ttb?.normally), complete: min(rec?.ttb?.completely) });
+    const ttb = saneTimes({ main: min(rec?.ttb?.hastily), extra: min(rec?.ttb?.normally), complete: min(rec?.ttb?.completely), story: !!rec && storyOnly(tagsOf(rec)) });
     tx(db, () => {
       if (!rec) {
         db.prepare(`INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, NULL, ?, ?, ?, 1)
@@ -894,6 +937,11 @@ export class Igdb {
         for (const r of cut) this.forget(r.id);
       }
       if (matchV < 8) this.forgetDoubtful();
+      if (matchV < 9) {
+        for (const r of this.db.prepare("SELECT g.id, g.title, m.name FROM games g JOIN game_meta m ON m.game_id = g.id WHERE m.igdb_id IS NOT NULL AND m.matched_by = 'title' AND m.locked = 0 AND g.title LIKE '%episode%'").all()) {
+          if (FIRST_EPISODE.test(r.title) && FIRST_EPISODE.test(r.name)) this.forget(r.id);
+        }
+      }
       this.settings.set({ igdb_match_v: MATCH_VERSION });
     }
     // more is kept of each game than before: the matched ones are due a refresh (the passes get to them in turn)

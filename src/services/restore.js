@@ -7,6 +7,7 @@ import { fixRestoredTimes } from './old-times.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
+import { tidyTimes } from './igdb.js';
 import { rememberSeparatePlays, repairPlatforms } from './platforms.js';
 import { backupVersion, isPacked, unpackBackup } from './backup.js';
 import { BRAND } from '../brand.js';
@@ -293,6 +294,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       try { fixRestoredTimes(db); } catch { /* the times it has stay */ }
       app.sync?.libraryRestored?.();
       app.reporting?.libraryRestored?.();
+      try { tidyTimes(db); } catch { /* the lengths it has stay, until the next start */ }
       return result;
     } finally { close(); }
   };
