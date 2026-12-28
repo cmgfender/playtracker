@@ -63,9 +63,9 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await page.locator('[data-sc-rarity=legendary]').click();
   await theme('Calendar').click();
   const seen = new Set();
-  for (let i=0; i<84; i++) {
+  for (let i=0; i<100; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 83) {
+    if (i < 99) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
@@ -74,7 +74,7 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   }
   assert.equal(seen.size,600);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<83; i++) await more.click();
+  for (let i=0; i<99; i++) await more.click();
   assert.equal(await cards.count(),600);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
