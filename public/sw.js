@@ -47,6 +47,7 @@ async function trim(cache) {
 const SESSION = '/.vestigo-offline-session';
 const LABEL = 'X-Vestigo-Library';
 let generation = 0;
+let householdLive = false;
 let libraryRevision = 0;
 let restoring = 0;
 let pending = Promise.resolve();
@@ -164,19 +165,25 @@ async function apiResponse(e, url) {
     if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
   } catch (err) {
     if (req.method !== 'GET') throw err;
-    return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
+    return !householdLive && (status || keep) ? fromCache(req, status, epoch, revision) : unavailable();
   }
   // Household libraries require a live server. A shared browser must never fall back
   // to the last person's API cache, including answers from before setup.
   if (res.headers.get('X-Vestigo-Household') === '1') {
     if (status || url.pathname.startsWith('/api/v1/household/')) {
+      if (status || res.ok) householdLive = true;
       generation++;
-      await updateCache(revoke);
+      // Cache storage can fail independently of a completed setup or sign-in.
+      await updateCache(revoke).catch(() => {});
     }
     return res;
   }
   const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
   if (epoch !== generation) return res;
+  if (householdLive) {
+    if (!status || typeof auth?.authenticated !== 'boolean' || auth.household) return res;
+    householdLive = false;
+  }
   const denied = res.status === 401 && (status || !url.pathname.startsWith('/api/v1/auth/'));
   if (denied || (logout && auth?.ok === true) || (status && auth?.authenticated === false)) {
     generation++;
