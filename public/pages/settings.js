@@ -1,6 +1,6 @@
 import { backupLabels, backupSize } from './backups.js';
 import {
-  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtHours, ago, fmtDate, fmtTime, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
@@ -72,13 +72,16 @@ function channelForm(kind, s) {
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 
+/** A setting's "09:00" as a clock says it here: 9:00 AM, or 09:00. */
+const clock = (t) => fmtTime(new Date(`2000-01-01T${t}`).getTime());
+
 /** The backups kept: the last one, the next, any error, and the files (download / delete). */
 export function backupBox(b) {
   if (!b) return '<p class="small muted">Backups could not be read.</p>';
   if (!b.dir) return '';
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
   const line = b.last ? `Last backup ${ago(b.last.at)} (${backupSize(b.last.bytes)})` : b.files.length ? 'Safety copies available' : 'No backup yet';
-  const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}` : b.enabled ? '' : ' · automatic backups are off';
+  const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`.replace(/\s/g, '\u00a0')}` : b.enabled ? '' : ' · automatic backups are off';
   const labels = backupLabels(b.files);
   const rows = b.files.map((f,i) => `<div class="item bk-row"><div class="grow">${labels[i].html}</div>
     <div class="bk-tools">
@@ -706,7 +709,7 @@ Celeste,PC,1:30</pre>
         ${homePane(home)}
         ${reportingPane(reports)}
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
-          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
+          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That adds genres to Activity and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -1258,7 +1261,7 @@ Celeste,PC,1:30</pre>
     try {
       const wanted = stillWanted();
       const w = await api('/summary/week?weeks_ago=1');
-      if (wanted()) modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
+      if (wanted()) modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(clock(state.settings?.weekly_summary_time || '09:00'))}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
     } catch (e) { fail(e); }
   });
   $('#wk-send').addEventListener('click', async (e) => {

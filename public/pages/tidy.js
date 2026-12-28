@@ -32,13 +32,15 @@ const FINDINGS = {
   'too-long': { title: 'Far longer than the game takes', why: 'Five times a full playthrough or more: left running, or counted twice.' },
   'no-details': { title: 'No game details', why: 'Not matched, so no release date or time to beat.', quiet: true },
 };
+/** "Nov 19, 2025", which stays on one line in a sentence. */
+const wholeDay = (t) => fmtDate(t, { day: 'numeric', month: 'short', year: 'numeric' }).replace(/ /g, '\u00a0');
 /** Where a fill's value comes from, in words. */
 const fromWords = (x) => ({
-  platform: x.sure === false ? `${plat(x.platform).label} says ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, but another copy was played before ${BRAND.name} was watching` : `${plat(x.platform).label} says you first played it then`,
+  platform: x.sure === false ? `${plat(x.platform).label} says ${x.at ? wholeDay(x.at) : 'then'}, but another copy was played before ${BRAND.name} was watching` : `${plat(x.platform).label} says you first played it then`,
   yours: 'From a play you added',
   file: x.value?.length === 4 ? 'Your file gives only the year. No day will be added' : x.value?.length === 7 && x.sure ? 'Your file gives only the month. No day will be added' : 'From the file you imported',
   tracked: `${BRAND.name} saw your very first session`,
-  first_achievement: `Your first achievement came ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}`,
+  first_achievement: `Your first achievement came ${x.at ? wholeDay(x.at) : 'then'}`,
   achievements: 'The day your last achievement unlocked',
   last_play: 'The last day you played it',
 }[x.from] || '');
@@ -69,7 +71,7 @@ export async function tidyPage(view, stale) {
   const quicks = [
     c.statuses.count && quick('statuses', 'library', 'Choose game statuses', 'Review suggestions based on recent play, achievements and games with no play recorded.', c.statuses.count, c.statuses.sample),
     ...c.fills.filter((f) => f.count).map((f) => quick(f.id, FILLS[f.id].ic, FILLS[f.id].title, `${FILLS[f.id].why}${f.sure < f.count ? ` ${f.sure ? `${f.sure.toLocaleString()} recorded, ` : ''}${(f.count - f.sure).toLocaleString()} likely.` : ''}`, f.count, f.sample)),
-    c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Put games on hold, mark them beaten or keep playing.', c.still_playing.count, c.still_playing.sample),
+    c.still_playing.count && quick('still', 'clock', 'Playing, but not touched in 3 months', 'Pause them, mark them beaten or keep playing.', c.still_playing.count, c.still_playing.sample),
   ].filter(Boolean);
   const looks = c.findings.filter((f) => f.count);
   const dupN = m.duplicates.counted_twice + m.duplicates.suggestions + m.duplicates.different_games;
@@ -405,7 +407,7 @@ export async function gameCheckupPage(view, idStr, stale) {
   if (stale()) return;
   const s = k.suggestions;
   const editionDay = t => dateWords(new Date(t).toISOString().slice(0,10));
-  const day = (t) => (t ? fmtDate(t, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+  const day = (t) => (t ? wholeDay(t) : '');
   // what to fix: each a sentence, why, and the fix as the first button
   const todo = [];
   const sug = (sev, t, why, acts) => todo.push(`<div class="item tidy-todo" style="align-items:flex-start"><span class="badge ${sev === 'warn' ? 'warn' : 'accent'}">${sev === 'warn' ? 'Check' : 'Suggestion'}</span>
@@ -435,8 +437,8 @@ export async function gameCheckupPage(view, idStr, stale) {
     ['Last played', k.last_played_on || (k.last_played_at ? day(k.last_played_at) : 'Not known'), ''],
     ['Achievements', ach?.total ? `${ach.unlocked} of ${ach.total}${fp?.first_unlock ? ` · first ${day(fp.first_unlock)}` : ''}` : 'None read', ach?.total ? 'From your platforms' : ''],
     ['Matched edition', k.release ? editionDay(k.release.at) : 'Not known', k.release ? esc(k.details?.name || 'Game details') : (k.details ? 'Not matched' : 'Game details are off')],
-    ['Status', esc({ unset: 'No status', backlog: 'Backlog', playing: 'Playing', paused: 'On hold', completed: 'Completed (100%)', beaten: 'Beaten', dropped: 'Dropped', wishlist: 'Want to play' }[g.status] || g.status), g.status === 'unset' ? '' : 'You set it'],
-    ['Started · Beaten · 100%', `${dateCell('started')} · ${dateCell('beaten')} · ${dateCell('completed')}`, ['started', 'beaten', 'completed'].some((r) => D[r]?.on) ? 'Your dates' : 'No dates yet'],
+    ['Status', esc({ unset: 'No status', backlog: 'Backlog', playing: 'Playing', paused: 'Paused', completed: 'Completed (100%)', beaten: 'Beaten', dropped: 'Dropped', wishlist: 'Wishlist' }[g.status] || g.status), g.status === 'unset' ? '' : 'You set it'],
+    ['Started · Beaten · 100%', ...(['started', 'beaten', 'completed'].some((r) => D[r]?.on) ? [`${dateCell('started')} · ${dateCell('beaten')} · ${dateCell('completed')}`, 'Your dates'] : ['No dates yet', ''])],
     ...(g.franchise?.name ? [['Series', `${esc(g.franchise.name)}${g.franchise.position ? ` · ${g.franchise.position} of ${g.franchise.of}` : ''}`, 'Series guide']] : []),
   ];
   const marks = k.marks.filter((x) => MARK[x.key]);

@@ -551,7 +551,7 @@ export function register(r, app, ctx) {
     const all = memo(db, `status-suggest:${Math.floor(Date.now() / 3_600_000)}`, () => statusSuggestions(db));
     return c.query.summary === 'true' ? { ...all, items: all.items.filter((x) => x.from) } : all;
   }, {
-    summary: `Statuses ${BRAND.name} would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played); and Playing for a Backlog or On hold game played on 3+ days in the last 3 weeks (from: its status now). Nothing is stored`,
+    summary: `Statuses ${BRAND.name} would suggest for games with none: Completed (every achievement), Playing (played in the last 3 weeks), Backlog (owned, never played); and Playing for a Backlog or Paused game played on 3+ days in the last 3 weeks (from: its status now). Nothing is stored`,
     query: { summary: 'true = the counts, and only the items that have a status already (from): what the home page asks' },
     returns: '{ items: [{ game_id, title, cover_url, status, from?, why, last_played_at, minutes }], counts: { completed, playing, backlog }, total }',
   });
@@ -573,7 +573,7 @@ export function register(r, app, ctx) {
     const now = Date.now();
     const now0 = statusSuggestions(db, { now }).items;
     const still = new Map(now0.map((x) => [x.game_id, x.status]));
-    // (what the game says now: no status, or the Backlog / On hold a Playing suggestion moves it from)
+    // (what the game says now: no status, or the Backlog / Paused a Playing suggestion moves it from)
     const from = new Map(now0.map((x) => [x.game_id, x.from || 'unset']));
     const ids = [...want].filter(([id, st]) => still.get(id) === st).map(([id]) => id);
     const skips = [...skip].filter(([id, st]) => still.get(id) === st && !want.has(id)).map(([id, st]) => suggestKey(id, st));
@@ -592,7 +592,7 @@ export function register(r, app, ctx) {
       for (const k of skips) keep.run(k, now);
       return { ok: true, count, skipped: skips.length, stale: want.size - count };
     });
-  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / On hold for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
+  }, { summary: 'Accept suggested statuses (all or some) and turn down others: each game still suggested that status (with no status, or in the Backlog / Paused for Playing) gets it (no date is set: a Completed with every achievement counts on its last unlock); a game in skip is not suggested that status again', body: '{ items: [{ game_id, status }], skip?: [{ game_id, status }] }', query: FIX_Q, returns: `{ ok, count, skipped, stale }.${FIX_RET}` });
 
   // ---------- several games at once (Library › Select) ----------
   const BULK_MAX = 1000;

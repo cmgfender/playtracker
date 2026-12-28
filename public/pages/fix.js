@@ -636,7 +636,7 @@ export function stillPlayingSheet(items, { onDone = rerender } = {}) {
     intro: list,
     choices: [
       { id: 'unset', label: one ? 'Not playing it' : 'Not playing any of them', desc: `Clear the status. Your hours and dates stay as they are.`, cta: 'Clear the status', request: call('unset') },
-      { id: 'paused', label: 'On hold', desc: `Mark ${them} On hold, to come back to.`, cta: 'Put on hold', request: call('paused') },
+      { id: 'paused', label: 'Paused', desc: `Mark ${them} Paused, to come back to.`, cta: 'Mark paused', request: call('paused') },
       { id: 'beaten', label: 'Beaten', desc: `Mark ${them} Beaten: you saw the ending.`, cta: 'Mark beaten', request: call('beaten') },
       { id: 'playing', label: 'Still playing', desc: `Keep Playing. ${BRAND.name} asks again only after 3 more months without play.`, cta: 'Keep playing', request: call('playing') },
     ],
@@ -1129,7 +1129,7 @@ export function gamePickInput(id, { exclude = [], q = '' } = {}) {
 export const REVIEW_PAGE_SIZE = 12;
 const SUGGEST_GROUPS = [
   ['completed', 'Completed (100%)', 'Every achievement unlocked. Counted as finished on the day the last one unlocked.'],
-  ['playing', 'Playing', 'Played in the last 3 weeks (or, from your Backlog or On hold, on several days of them).'],
+  ['playing', 'Playing', 'Played in the last 3 weeks (or, from Backlog or Paused, on several days of them).'],
   ['backlog', 'Backlog', 'No play recorded. Choose the games you want to play later.'],
 ];
 export function statusSuggestSheet(data, { onDone = rerender, selected = false } = {}) {
