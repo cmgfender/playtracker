@@ -4,6 +4,7 @@ import { statementRows } from '../util.js';
 import { dayKey } from './stats.js';
 import { ago } from './secret-days.js';
 import { sagaUnlocks } from './secret-sagas.js';
+import { encoreUnlocks } from './secret-encore.js';
 
 export const unlocks = [
   ['uFirst', 'First thing', 'The year was hours old and already had something to show for it.', 'Unlock an achievement on January 1.'],
@@ -58,7 +59,7 @@ const DAY_NOTES = { '01-01':['uFirst','January 1'], '12-25':['uGift','December 2
 const years = (day, n) => String(Number(day.slice(0,4)) + n) + day.slice(4);
 
 export function unlockStories(db, now, earn, close) {
-  const saga = sagaUnlocks(earn, close);
+  const saga = sagaUnlocks(earn, close), extra = encoreUnlocks(earn, close);
   const library = new Map(db.prepare('SELECT id, title FROM games WHERE hidden=0').all().map(g => [plain(g.title), g.id]));
   const rows = db.prepare(`SELECT a.entry_id entry, e.platform, e.game_id id, g.title, a.name, a.description, a.unlocked_at time, a.rarity, a.points, a.grade
     FROM achievements a JOIN entries e ON e.id=a.entry_id JOIN games g ON g.id=e.game_id
@@ -73,6 +74,7 @@ export function unlockStories(db, now, earn, close) {
     const title = name?.trim() || 'An achievement';
     const said = `“${title}”`;
     saga(row);
+    extra(row);
     if (today?.day !== day) {
       streak = today?.day === ago(day,1) ? [...streak.slice(-13), { day, id }] : [{ day, id }];
       today = { day, ids:new Set(), n:0, points:0, shouts:[], grades:new Map(), platforms:new Map(), done:[] };

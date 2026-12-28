@@ -89,6 +89,58 @@ describe('trophies about how you play', () => {
     assert.ok(!m.reached.some((x) => x.game_id === game && ['comeback', 'game_years'].includes(x.kind)));
   });
 
+  test('the busiest weeks and months, and the games you keep going back to', async () => {
+    // (January 2026: five games of 110 minutes on the 3rd, then five of 30 and one of 20)
+    assert.deepEqual(of('month_games'), [['2026-01-03', '5 different games in January 2026'], ['2026-01-16', '10 different games in January 2026']]);
+    assert.deepEqual(of('regulars'), [], 'two games of the five the first step asks for');
+    assert.equal(next('regulars').current, 2);
+    assert.deepEqual([of('week_hours'), of('month_hours')], [[], []]);
+    // a holiday: 26 hours in the week of March 9, then two more on the Monday after it
+    for (let d = 9; d <= 13; d++) await logSession(h, id[7], local(2026, 3, d, 12), d === 13 ? 120 : 360);
+    assert.deepEqual(of('week_hours'), [['2026-03-10', '10 hours in one week'], ['2026-03-12', '20 hours in one week']]);
+    assert.deepEqual(of('month_hours'), [['2026-03-13', '25 hours in March 2026']]);
+    assert.deepEqual([next('month_hours').target, next('month_hours').text], [50, '50 hours in March 2026']);
+    assert.equal(next('week_hours'), undefined, 'this week is far behind the best one: nothing ahead');
+  });
+
+  test('fifty hours in a game, on its day, and with no day from history that has none', async () => {
+    assert.equal(next('deep'), undefined);
+    for (let d = 1; d <= 5; d++) await logSession(h, id[8], local(2024, 7, d, 12), 600);
+    assert.deepEqual(of('deep'), [['2024-07-05', '50 hours in one game: Game I']]);
+    const m = all().reached.find((x) => x.kind === 'deep');
+    assert.equal(m.game_id, id[8]);
+    const old = Number(h.db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Old', 'old', 0, 0)").run().lastInsertRowid);
+    h.db.prepare("INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, baseline_min, first_seen_at) VALUES (NULL, ?, 'steam', 'o', 'Old', 3000, 3000, ?)").run(old, NOW);
+    await h.patch(`/games/${id[6]}`, { status: 'backlog' });
+    assert.deepEqual([next('deep').current, next('deep').target], [2, 5]);
+  });
+
+  test('dates of the calendar count once whatever the year, and mornings need a start from 5 to 8', async () => {
+    const days = h.db.prepare('SELECT COUNT(DISTINCT substr(day, 6)) n FROM play_days WHERE basis < 4 AND minutes > 0').get().n;
+    flushRollups(h.db);
+    assert.equal(next('dates').current, days);
+    assert.deepEqual(of('mornings'), []);
+    await logSession(h, id[2], local(2024, 9, 2, 4, 40), 200); // began at 4:40 am: a night that went on
+    await logSession(h, id[2], local(2024, 9, 3, 8), 60); // began at 8 sharp
+    assert.deepEqual(of('mornings'), []);
+    await logSession(h, id[2], local(2024, 9, 4, 7), 60);
+    await logSession(h, id[3], local(2024, 9, 4, 7, 55), 65); // the same morning
+    assert.deepEqual(of('mornings'), [['2024-09-04', 'Up early: playing before 8 am']]);
+    assert.equal(next('mornings').current, 1);
+  });
+
+  test('games beaten in one year and in one month, by the dates you gave', async () => {
+    await h.patch(`/games/${id[4]}`, { beaten_on: null, status: 'playing' });
+    for (const [i, on] of [[0, '2016'], [1, '2016-05'], [2, '2016-05-20'], [3, '2016-05-21'], [4, '2016-11-02']]) await h.patch(`/games/${id[i]}`, { beaten_on: on });
+    assert.deepEqual(of('month_beaten'), [['2016-05-20', '2 games beaten in May 2016'], ['2016-05-21', '3 games beaten in May 2016']]);
+    assert.deepEqual(of('year_beaten'), [['2016-11-02', '5 games beaten in 2016']]);
+    assert.equal(next('year_beaten'), undefined, 'none this year');
+  });
+
+  test('days with an achievement', () => {
+    assert.deepEqual([of('ach_days'), next('ach_days').current, next('ach_days').target], [[], 3, 10]);
+  });
+
   test('every step of every kind comes with the whole list, and only there', async () => {
     const m = await h.get('/stats/milestones?all=true');
     assert.deepEqual(Object.keys(m.ladders), Object.keys(MARKS));

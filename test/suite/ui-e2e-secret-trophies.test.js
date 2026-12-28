@@ -72,10 +72,10 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,500);
+  assert.equal(seen.size,600);
   const more = page.locator('[data-sc-more]');
   for (let i=0; i<83; i++) await more.click();
-  assert.equal(await cards.count(),500);
+  assert.equal(await cards.count(),600);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();

@@ -83,6 +83,17 @@ export const MARKS = {
   big_day: [5, 8, 10, 12],                                           // hours in one day
   day_games: [3, 5, 8, 12],                                          // different games in one day
   full_years: [1, 2, 3, 5, 10],                                      // calendar years with play in every month
+  // the shape of your play (milestones-more.js too)
+  week_hours: [10, 20, 30, 40, 60],                                  // hours in one week, Monday to Sunday
+  month_hours: [25, 50, 100, 150, 200],                              // hours in one calendar month
+  month_games: [5, 10, 15, 20, 30],                                  // different games in one calendar month
+  year_beaten: [5, 12, 25, 50, 100],                                 // games beaten in one calendar year
+  month_beaten: [2, 3, 5, 10],                                       // games beaten in one calendar month
+  regulars: [5, 10, 25, 50, 100, 250],                               // games played on ten days or more
+  deep: [1, 5, 10, 25, 50, 100],                                     // games played for 50 hours
+  ach_days: [10, 50, 100, 250, 500, 1000, 2000],                     // days with an unlock
+  dates: [50, 100, 200, 300, 366],                                   // dates of the calendar (January 1 to December 31) with play, any years
+  mornings: [1, 10, 50, 100, 250],                                   // days with a session begun from 5 to 8 in the morning
 };
 
 // The metal of each milestone, as on a trophy shelf: bronze below `silver`, then silver, gold and platinum.
@@ -99,6 +110,8 @@ export const GRADES = {
   days: [365, 1000, 3650], streak: [30, 100, 365], sessions: [500, 2500, 10000], long_session: [5, 8, 12], night: [50, 100, 250],
   beaten: [25, 100, 500], year_games: [25, 50, 100], year_completions: [5, 10, 25], ach_streak: [7, 14, 30],
   game_years: [5, 10, 15], comeback: [5, 10, 15], weeks: [26, 52, 208], big_day: [8, 10, 12], day_games: [5, 8, 12], full_years: [2, 5, 10],
+  week_hours: [20, 40, 60], month_hours: [50, 100, 200], month_games: [10, 20, 30], year_beaten: [12, 25, 100], month_beaten: [3, 5, 10],
+  regulars: [25, 100, 250], deep: [5, 25, 100], ach_days: [100, 500, 2000], dates: [200, 300, 366], mornings: [50, 100, 250],
 };
 export const GRADE_NAMES = ['bronze', 'silver', 'gold', 'platinum'];
 
@@ -171,10 +184,12 @@ export const CATEGORY = {
   days: 'habits', streak: 'habits', sessions: 'habits', long_session: 'habits', night: 'habits',
   beaten: 'library', year_games: 'library', year_completions: 'achievements', ach_streak: 'achievements', game_years: 'career', comeback: 'career',
   weeks: 'habits', big_day: 'habits', day_games: 'habits', full_years: 'habits',
+  week_hours: 'habits', month_hours: 'habits', month_games: 'library', year_beaten: 'library', month_beaten: 'library', regulars: 'library', deep: 'playtime',
+  ach_days: 'achievements', dates: 'habits', mornings: 'habits',
 };
 export const CATEGORIES = ['playtime', 'library', 'genres', 'series', 'achievements', 'career', 'habits'];
 // kinds counted per year, platform, game, genre or series
-const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years', 'year_games', 'year_completions', 'game_years']);
+const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years', 'year_games', 'year_completions', 'year_beaten', 'game_years']);
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const platformName = (p) => PLATFORM[p] || PLAYED_ON[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
@@ -239,6 +254,16 @@ export const TEXT = {
   big_day: (v) => `${n(v)} hours in one day`,
   day_games: (v) => `${n(v)} different games in one day`,
   full_years: (v, s) => (v === 1 ? `Play in every month of ${s || 'a year'}` : `${n(v)} years with play in every month`),
+  week_hours: (v) => `${n(v)} hours in one week`,
+  month_hours: (v, s) => `${n(v)} hours in ${s || 'one month'}`,
+  month_games: (v, s) => `${n(v)} different games in ${s || 'one month'}`,
+  year_beaten: (v, s) => `${n(v)} games beaten in ${s}`,
+  month_beaten: (v, s) => `${n(v)} games beaten in ${s || 'one month'}`,
+  regulars: (v) => `${n(v)} games played on 10 days or more`,
+  deep: (v, s) => (v === 1 ? `50 hours in one game${s ? `: ${s}` : ''}` : `${n(v)} games with 50 hours each`),
+  ach_days: (v) => `${n(v)} days with an achievement`,
+  dates: (v) => (v === 366 ? 'Play on every date of the calendar' : `Play on ${n(v)} dates of the calendar`),
+  mornings: (v) => (v === 1 ? 'Up early: playing before 8 am' : `${n(v)} mornings playing before 8 am`),
 };
 
 /** How a day of play is known: play_days.basis (0 tracked, 1 imported, 2 an estimate an unlock is in, 3 one you confirmed, 4 another estimate). */
@@ -339,7 +364,7 @@ function countUnlocks(db, now) {
   return unlockMemo(db, `unlock-marks:${end}`, () => {
     const marks = []; const games = new Set();
     let unlocked = 0; let rare = 0; let ultra = 0; let score = 0; let perDay = 0; let day = null; let bestDay = 0;
-    let run = 0; let bestRun = 0;
+    let run = 0; let bestRun = 0; let unlockDays = 0;
     let block = -1; let next = MARKS.gamerscore[0] - 1e-6;
     for (let k = 0; k < end; k++) {
       const t = list.t[k];
@@ -348,6 +373,7 @@ function countUnlocks(db, now) {
       // (by quarter hour, as every zone's midnight falls on one)
       const b = Math.floor(t / 900_000);
       if (b !== block) { block = b; const d = dayKey(t); if (d !== day) {
+        if (MARKS.ach_days.includes(++unlockDays)) reach('ach_days', unlockDays);
         run = day && Math.round((parseDay(d) - parseDay(day)) / DAY) === 1 ? run + 1 : 1; day = d; perDay = 0;
         if (run > bestRun) { bestRun = run; if (MARKS.ach_streak.includes(run)) reach('ach_streak', run); }
       } }
@@ -366,7 +392,7 @@ function countUnlocks(db, now) {
     }
     const ahead = [];
     for (let k = end; k < list.length; k++) ahead.push({ game_id: list.game[k], rarity: Number.isNaN(list.rarity[k]) ? null : list.rarity[k], points: list.points[k] });
-    return { unlocked, rare, ultra, score, games, marks, ahead };
+    return { unlocked, rare, ultra, score, games, days: unlockDays, marks, ahead };
   });
 }
 
@@ -574,7 +600,7 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
     }
 
     // ---- achievements, in the order they were unlocked
-    const { unlocked, rare, ultra, score, games: achGames, marks: unlockMarks, ahead: unlocksToCome } = countUnlocks(db, now);
+    const { unlocked, rare, ultra, score, games: achGames, days: unlockDays, marks: unlockMarks, ahead: unlocksToCome } = countUnlocks(db, now);
     const nameOf = (id) => db.prepare('SELECT name FROM achievements WHERE id = ?').get(id).name; // (three of them are named)
     for (const u of unlockMarks) {
       const w = at(u.day, 'day', 'unlock');
@@ -593,6 +619,7 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
     ahead('achievements', unlocked + undOf('n'));
     if (unlocked + undOf('n')) ahead('ach_games', achGames.size + undGames.size);
     if (rare) ahead('rare', rare + undOf('rare'));
+    if (unlockDays) ahead('ach_days', unlockDays);
     if (ultra) ahead('ultra_rare', ultra + undOf('ultra'));
     if (score) ahead('gamerscore', score + undOf('points'));
     // completions (every achievement, or the platinum) and platinums, once per game, by their day
@@ -649,6 +676,8 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
           long: MARKS.long_session.map((h) => (longest >= h * 60 ? first.get(h * 60) : undefined)),
           late: db.prepare(`SELECT s.started_at, s.ended_at ${some} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
             AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
+          early: db.prepare(`SELECT s.started_at t ${some} AND s.confidence = 'exact' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+            AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (5, 6, 7)) ${inOrder}`).all().map((s) => s.t),
         };
       });
       return {
@@ -656,6 +685,7 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
         marks: parts.flatMap((p) => p.marks),
         long: MARKS.long_session.map((_, i) => parts.map((p) => p.long[i]).find(Boolean)).filter(Boolean),
         late: parts.flatMap((p) => p.late),
+        early: parts.flatMap((p) => p.early),
       };
     });
     const sessionCount = sittings.count;
@@ -672,11 +702,20 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
       const d = new Date(s.ended_at); d.setHours(3, 0, 0, 0); const three = d.getTime();
       if (s.started_at && s.started_at < three && s.ended_at > three) { nights++; if (MARKS.night.includes(nights)) hit('night', nights, at(dk(s.ended_at), 'day', 'tracked')); }
     }
+    // up early: the days with a session begun from 5 to 8 (later in those hours is a night that went on)
+    const mornings = new Set();
+    for (const t of sittings.early) {
+      const h = new Date(t).getHours();
+      if (h < 5 || h > 7 || mornings.has(dk(t))) continue;
+      mornings.add(dk(t));
+      if (MARKS.mornings.includes(mornings.size)) hit('mornings', mornings.size, at(dk(t), 'day', 'tracked'));
+    }
+    if (mornings.size) ahead('mornings', mornings.size);
     ahead('sessions', sessionCount);
 
     // ---- how you play: finished games, busy years and days, old friends and comebacks (milestones-more.js)
     const minutesOn = streakDays(db);
-    moreMilestones(db, { rows, tracked: tracked.map(({ day }) => [day, minutesOn.get(day)]), done, finished, today },
+    moreMilestones(db, { rows, tracked: tracked.map(({ day }) => [day, minutesOn.get(day)]), done, finished, lifeGame, today },
       { MARKS, titles, gameRef, at, when, hit, ahead, topMark });
 
     // ---- coming up for the games, platforms, series and genres still played: the nearest of each kind

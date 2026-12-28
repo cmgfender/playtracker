@@ -32,7 +32,7 @@ test('empty deck has anonymous clues and the local occasion comes first', t => {
   const {read} = setup(t);
   const empty = read(at('2024-02-29'));
   assert.equal(empty.found.length,0);
-  assert.equal(empty.hints.length,500);
+  assert.equal(empty.hints.length,600);
   assert.equal(empty.hints[0].today,true);
   assert.match(empty.hints[0].clue,/February 29/);
   for (const card of empty.hints) {
@@ -53,7 +53,7 @@ test('use the earliest qualifying day regardless of input order, once per discov
   assert.equal(found('lucky').day,'2022-05-13');
   assert.equal(found('halloween').games[0].title,'Aurora');
   assert.equal(read().found.length,new Set(read().found.map(x=>x.id)).size);
-  assert.equal(read().found.length+read().hints.length,500);
+  assert.equal(read().found.length+read().hints.length,600);
 });
 
 test('a sync window can establish a day but cannot earn a clock award', t => {
@@ -441,9 +441,51 @@ const examples = {
   vHalfYear:monthly(2009,6), vTwoYears:monthly(2009,24), vForty:run('2010-01-04',40,7), vTwoLoves:[...run('2009-07-01',7),...run('2009-07-05',7,1,{id:2})],
   vPair:run('2009-08-01',10,2).flatMap(x => [x,{...x,id:2}]), vTrio:run('2009-09-01',5,2).flatMap(x => [x,{...x,id:2},{...x,id:3}]), vOnOff:days('2005-05-04','2007-06-04','2008-07-04','2009-08-04'),
   vAnniversary:days('2005-05-14','2007-05-14','2008-05-14','2009-05-14'), vRegulars:[1,2,3,4,5].flatMap(id => run(`2009-0${id+3}-02`,10,2,{id})),
+  gamers:days('2024-07-08'), leftovers:days('2024-12-26'), forth:days('2024-03-04'), southpaw:days('2024-08-13'),
+  kFives:[session(3,'17:55')], kAdvert:[session(3,'22:10')], kOff:[session(3,'17:00')],
+  kMph:[session(3,'12:10',88)], kSpots:[session(3,'12:10',101)], kDarts:[session(3,'12:10',180)], kYear:[session(3,'12:10',365)],
+  meridian:titles('East','West'), shoes:titles('Left','Right'), siblings:titles('Brother','Sister'), firstLast:titles('First','Last'), lostFound:titles('Lost','Found'),
+  bigLittle:titles('Big','Little'), heartSoul:titles('Heart','Soul'), shoulders:titles('Angel','Demon'), spacetime:titles('Time','Space'), predator:titles('Hunter','Prey'),
+  cTriple:[1,2,3].map(id => finish('2022-03-05',null,null,id)), cRun:[5,6,7].map((d,i) => finish('2022-03-0'+d,null,null,i+1)), cThousand:[finish('2022-09-27','2020-01-01')],
+  pWeek:[1,4,7].map((d,i) => perfect('2022-03-0'+d,i+1)), pSprint:[finish(null,'2022-03-01','2022-03-07')],
+
+  gVaults:['Borderlands','Borderlands 2','Borderlands 3'].map((n,i) => unlock(i+1,n,'Bang '+i,'Shoot.')), gTombs:['Tomb Raider','Shadow of the Tomb Raider','Lara Croft GO'].map((n,i) => unlock(i+1,n,'Dig '+i,'Climb.')),
+  gBarcode:['HITMAN™','HITMAN™ 2','Hitman: Absolution'].map((n,i) => unlock(i+1,n,'Tie '+i,'Wait.')), gBricks:['LEGO Batman','LEGO City Undercover','LEGO Jurassic World','LEGO Star Wars'].map((n,i) => unlock(i+1,n,'Brick '+i,'Build.')),
+  gMadness:['Far Cry 3','Far Cry 4','Far Cry Primal'].map((n,i) => unlock(i+1,n,'Tower '+i,'Climb.')), gMascots:[unlock(1,'Spyro Reignited Trilogy','Glide','Fly.'), unlock(2,'Crash Bandicoot 4: It’s About Time','Spin','Turn.')],
+  gWhole:[unlock(1,'Dead Space','Cut','Walk.'), unlock(2,'Dead Space™ 2','Cut','Walk.')],
+  gHerbs:beaten('Resident Evil 2','Resident Evil 4','Resident Evil Village'), gCastle:beaten('Super Mario Bros.','Super Mario 64','Paper Mario'), gBadges:beaten('Pokémon Red','Pokémon Gold','Pokémon Legends: Arceus'),
+  gKaraoke:beaten('Yakuza 0','Yakuza Kiwami','Like a Dragon: Ishin!'), gMasks:beaten('Persona 4 Golden','Persona 5 Royal'), gBoy:beaten('God of War','God of War Ragnarök'),
+  gEndure:beaten('The Last of Us Remastered','The Last of Us Part II'),
+
+  uFive:[1,2,3,4,5].map(id => pop('2022-05-04','12:00',{id})), uDownpour:many(50),
+  uThirty:Array.from({length:30},(_,i) => pop('2022-0'+(i < 15 ? 4 : 5)+'-'+String(i < 15 ? i+16 : i-14).padStart(2,'0'))),
+  uTenYears:Array.from({length:10},(_,i) => pop(2012+i+'-05-'+(10+i))), uMirror:[pop('2022-05-04','12:00',{name:'Taco cat!'})],
+
+  teaTime:suits('Coffee Talk',4,'16:59'), rushHour:suits('Crazy Taxi',4,'07:00'), lateLaugh:suits('Little Nightmares',4,'22:00'), shinobi:suits('Mark of the Ninja','2022-12-05'), beeDay:suits('Bee Simulator','2022-05-20'),
+  treesDay:suits('The Forest','2022-03-21'), highTide:suits('Dave the Diver: Deep Sea','2022-06-08'), animalDay:suits('Animal Crossing','2022-10-04'), remember:suits('Fire Emblem','2022-11-05'), bookDay:suits('A Plague Tale','2022-04-23'),
+
+  xExplode:[1,2,3,4,5].map(i => unlock(i,'Quarry '+i,'Boom','Cause an explosion.')), xCasino:[unlock(1,'Saloon','a','Win a hand of poker.'),unlock(2,'Strip','b','Leave the casino.')],
+  xCamera:[unlock(1,'Reef','a','Take a photo.'),unlock(2,'Alps','Selfie','Smile.'),unlock(3,'Dunes','c','Find a camera.')], xSheep:[unlock(1,'Hill','a','Shear a sheep.'),unlock(2,'Cliff','b','Ride a goat.')],
+  xDragons:[1,2,3].map(i => unlock(i,'Cave '+i,'Scales','Slay a dragon.')), xTreasure:[1,2,3].map(i => unlock(i,'Cove '+i,'Shiny','Dig up treasure.')),
+  xMusic:[unlock(1,'Stage','a','Play the guitar.'),unlock(2,'Choir','b','Sing.'),unlock(3,'Hall','c','Hear every song.')], xHats:[1,2].map(i => unlock(i,'Shop '+i,'Fancy','Wear a hat.')),
+  xWedding:[unlock(1,'Chapel','a','Get married.'),unlock(2,'Garden','First Kiss','Lean in.')], xMoney:[1,2,3,4,5].map(i => unlock(i,'Bank '+i,'Rich','Earn 500 coins.')),
+  xMulti:[unlock(1,'Arena','a','Get a double kill.'),unlock(2,'Ring','Multikill','Be quick.'),unlock(3,'Dome','c','Score a triple-kill.')], xMaxed:[unlock(1,'Realm','a','Reach level 50.'),unlock(2,'Keep','b','Reach the maximum level.')],
+  xRobots:[1,2,3].map(i => unlock(i,'Factory '+i,'Clank','Build a robot.')), xAliens:[1,2,3].map(i => unlock(i,'Crater '+i,'Visitors','Meet the aliens.')),
+
+  mMagic:hunt('Magic','Potion','Cards'), mToybox:hunt('LEGO','Puppet','Robots'), mSpeed:hunt('Speed','Turbo','Racing'), mCold:hunt('Snow','Frozen','Arctic'), mMaterials:hunt('Paper','Stone','Glass'),
+  mSenses:hunt('Echo','Touch','Eyes'), mTruth:hunt('Lies','Secret'), mRoads:hunt('Road','Journey','Bridge','Trail'), mFarm:hunt('Farm','Horse','Harvest'), mRuins:hunt('Tomb','Temple','Relics'),
+
+  sdExtra:days('2008-12-31'), sdKeyboard:days('2010-01-20'), sdThirteen:days('2010-01-09'), sdLastFriday:days('2010-01-29'), sdHobbit:suits('The Lord of the Rings Online','2010-09-22'), sdLara:suits('Rise of the Tomb Raider','2010-02-14'),
+  sdRing:suits('Halo 3','2010-11-15'), sdPuffball:suits('Kirby’s Dream Land','2010-04-27'), sdBounty:suits('Super Metroid','2010-08-06'), sdShotgun:suits('DOOM Eternal','2010-12-10'),
+
+  dYear:[session('2010-03-10','20:10')], dStamp:[session('2010-03-14','15:14')], dTwin:[session('2010-03-11','14:14')], dWrong:[session('2010-03-12','12:10',1)],
+  vJob:run('2009-01-01',200), vFiveHundred:run('2009-01-01',50,3,{minutes:600,time:'10:00'}), vInner:[1,2,3].flatMap(id => run('2008-0'+id+'-01',50,2,{id})),
+  eLetters:['Mario','Nioh','Okami','Portal','Quake'].map((title,i) => ({...session('2010-05-0'+(i+1),'12:00',10,i+1),title})),
+  eCountdown:[['10:00',50],['11:00',40],['12:00',30],['13:00',20],['14:00',10]].map(([t,n]) => session('2007-11-10',t,n)),
+  eRibbons:Array.from({length:6},(_,i) => perfect(i < 2 ? `2021-1${i+1}-0${i+3}` : `2022-0${i-1}-0${i+3}`,i+1)),
 };
 // These count the other cards, so they have tests of their own.
-const aboutTheDeck = ['keyring','rabbits','quarter','halfway','threeQuarters','gems','commons','constellation','sagaTeller','almanac','hatTrick','longMemory','skeleton'];
+const aboutTheDeck = ['keyring','rabbits','quarter','halfway','threeQuarters','fiftyLeft','gems','commons','constellation','sagaTeller','almanac','hatTrick','longMemory','skeleton'];
 
 function record(h, action) {
   if (!h.db.prepare('SELECT 1 FROM games WHERE id=?').get(action.id)) h.add(action.id,'Quest');
@@ -472,7 +514,7 @@ for (const [key, steps] of Object.entries(examples)) {
     assert.ok(award?.name && award.note && award.theme && RARITIES.includes(award.rarity));
     assert.ok(award.games.some(g => g.id === last.id));
     assert.equal(new Set(award.games.map(g=>g.id)).size,award.games.length);
-    assert.equal(h.read().found.length + h.read().hints.length,500);
+    assert.equal(h.read().found.length + h.read().hints.length,600);
     h.db.prepare('UPDATE entries SET excluded=1 WHERE game_id=?').run(last.id);
     assert.equal(h.found(key),undefined);
     h.db.prepare('UPDATE entries SET excluded=0 WHERE game_id=?').run(last.id);
@@ -485,10 +527,10 @@ for (const [key, steps] of Object.entries(examples)) {
 test('a fresh deck has twenty-one themes and every clue has an independent example', t => {
   const {read} = setup(t);
   const {hints} = read();
-  assert.equal(Object.keys(examples).length + aboutTheDeck.length,500);
+  assert.equal(Object.keys(examples).length + aboutTheDeck.length,600);
   assert.equal(new Set(hints.map(x => x.theme)).size,21);
-  assert.equal(new Set(hints.map(x => x.hint)).size,500);
-  assert.equal(new Set(hints.map(x => x.clue)).size,500);
+  assert.equal(new Set(hints.map(x => x.hint)).size,600);
+  assert.equal(new Set(hints.map(x => x.clue)).size,600);
 });
 
 test('every card has one rarity, and harder ones are fewer from rare up', () => {
@@ -587,7 +629,7 @@ test('the same pair must share an earlier day, even after many separate visits',
   assert.equal(h.found('reunion').since,'2023-04-01');
 });
 
-test('all 500 in one library, complete removal, restore and one corrected session', t => {
+test('all 600 in one library, complete removal, restore and one corrected session', t => {
   const h = setup(t);
   const {db} = h;
   let id = 5;
@@ -612,11 +654,11 @@ test('all 500 in one library, complete removal, restore and one corrected sessio
   h.play(1,'2003-05-25');
   const first = h.read();
   assert.deepEqual(first.hints,[]);
-  assert.equal(new Set(first.found.map(x=>x.name)).size,500);
+  assert.equal(new Set(first.found.map(x=>x.name)).size,600);
   assert.deepEqual(first.found.map(x=>x.id).sort(),[...Object.keys(examples),...aboutTheDeck].sort());
   db.exec('UPDATE games SET hidden=1');
   assert.deepEqual(h.read().found,[]);
-  assert.equal(h.read().hints.length,500);
+  assert.equal(h.read().hints.length,600);
   db.exec('UPDATE games SET hidden=0');
   assert.deepEqual(h.read(),first);
   db.prepare('DELETE FROM sessions WHERE started_at=?').run(at('2023-12-31','23:55'));
@@ -847,7 +889,7 @@ test('cards about themes, rarities and discovery days follow what was found', t 
   h.play(1,'2022-05-06','12:00',13);
   assert.equal(h.found('hatTrick').since,'2022-05-04');
   assert.equal(h.found('constellation'),undefined);
-  [5,7,13,24,59,90,99,100,111,123,194,222,256,720].forEach((n,i) => h.play(2,'2022-07-'+String(i*2+1).padStart(2,'0'),'10:00',n));
+  [5,7,13,24,59,90,99,100,111,123,194,222,256,720,88,101,180,365].forEach((n,i) => h.play(2,'2022-07-'+String(i+1).padStart(2,'0'),'10:00',n));
   ['metronome','fade','twice','bells'].forEach((k,i) => examples[k].forEach(a => record(h,{...a,id:i+1,day:a.day.replace('2024-01','2024-0'+(i+1))})));
   assert.match(h.found('constellation').note,/Stopwatch/);
 });
@@ -868,6 +910,10 @@ test('dares ask for the exact minute, and an evening in the wrong week is no dar
     ['dScaries','2024-03-03','22:00',180,false], ['dScaries','2024-03-03','22:00',181,true], ['dScaries','2024-03-04','22:00',240,false],
     ['dDesk','2024-03-05','12:00',60,true], ['dDesk','2024-03-05','12:01',60,false], ['dDesk','2024-03-09','12:00',60,false], ['dDesk','2024-03-05','12:00',19,false],
     ['dBeast','2024-03-05','06:06',66,true], ['dBeast','2024-03-05','06:06',65,false], ['dDate','2024-03-09','12:00',9,false], ['dDate','2024-03-10','12:00',10,true],
+    ['dYear','2024-03-05','20:24',10,true], ['dYear','2024-03-05','20:25',10,false], ['dYear','2024-03-05','08:24',10,false],
+    ['dStamp','2024-03-14','03:14',10,true], ['dStamp','2024-12-10','00:10',10,true], ['dStamp','2024-03-14','14:03',10,false],
+    ['dTwin','2024-03-05','00:00',10,false], ['dTwin','2024-03-05','23:23',10,true], ['dTwin','2024-03-05','23:11',10,false], ['dWrong','2024-03-05','12:00',2,false],
+    ['kOff','2024-03-09','17:00',10,false], ['kOff','2024-03-08','17:00',10,true], ['kFives','2024-03-05','05:55',10,true], ['kAdvert','2024-03-05','10:11',10,false],
   ]) check(...args);
 });
 
@@ -921,4 +967,39 @@ test('new crossovers stay with whole words, and one of two is not both', t => {
     ['xTheEnd',false,['A','Not The End','x']],
     ['xValve',false,['Half-Life','a','x'],['Half-Life 2','b','x'],['Portal','c','x']],
   ]) assert.equal(achieved(t,key,...list),earned,key);
+});
+
+test('five letters need five days in a row, and the countdown its own order', t => {
+  const h = setup(t);
+  const letters = [['Mario',1],['Nioh',2],['Okami',4],['Portal',5],['Quake',6]];
+  for (const [i,[title,d]] of letters.entries()) record(h,{ ...session('2010-05-0'+d,'12:00',10,i+1), title });
+  assert.equal(h.found('eLetters'),undefined,'a day was skipped');
+  record(h,{ ...session('2010-05-03','12:00',10,6), title:'Zelda' });
+  assert.equal(h.found('eLetters'),undefined,'and Z does not come after N');
+  // the day before each of the last three brings a letter that carries the row on
+  for (const [i,[title,d]] of [['Limbo',2],['Myst',3],['Nioh 2',4],['Okami HD',5],['Portal 2',6]].entries()) record(h,{ ...session('2010-05-0'+d,'14:00',10,i+10), title });
+  assert.deepEqual(h.found('eLetters').games.map(g => g.title),['Limbo','Myst','Nioh 2','Okami HD','Portal 2']);
+  [40,50,30,20,10].forEach((n,i) => h.play(1,'2010-06-01',(10+i)+':00',n));
+  assert.equal(h.found('eCountdown'),undefined);
+});
+
+test('achievement cards: a month of days has no gap, and a mirror needs letters', t => {
+  const h = setup(t);
+  const name = (n, d) => record(h, pop('2022-05-'+String(d).padStart(2,'0'),'12:00',{ name:n }));
+  for (const [i,n] of ['1221','Oo','Racecars',null].entries()) name(n,i+1);
+  assert.equal(h.found('uMirror'),undefined);
+  for (let d=1; d<=31; d++) if (d !== 16) name('Step '+d,d);
+  assert.equal(h.found('uThirty'),undefined,'thirty days, one of them missing in the middle');
+  name('Step',16);
+  assert.equal(h.found('uThirty').day,'2022-05-30');
+});
+
+test('stories that must come in order, and editions that are the same game', t => {
+  const h = setup(t);
+  for (const a of beaten('God of War Ragnarök','God of War')) record(h,a);
+  assert.equal(h.found('gBoy'),undefined);
+  for (const a of beaten('Persona 5','Persona 5 Royal')) record(h,{ ...a, id:a.id+10 });
+  assert.equal(h.found('gMasks'),undefined);
+  for (const [i,n] of ['Hearts of Iron','The Last of Us','The Last of Us Part I'].entries()) record(h,{ ...finish('2022-04-0'+(i+1),null,null,i+20), title:n });
+  assert.equal(h.found('gEndure'),undefined);
 });
