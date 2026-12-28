@@ -70,7 +70,7 @@ export function register(r, app, ctx) {
   const PLAY = '{ id, name, console, start, end, minutes, games: [{ game_id, title }] }';
   r.get('/api/v1/homeassistant/state', state, {
     summary: 'Everything Home Assistant shows: what is being played, the timer, your figures, accounts and news',
-    returns: `{ v, id, version, from, day, changes, playing: [{ title, platform, platform_id, since, cover, game_id, timer, forecast }], playing_seconds, today_minutes, week_minutes, usual_week_minutes, total_minutes, year_minutes, streak_days, longest_streak, streak_kept, last_played, timer, up_next, next_release, finished_this_year, trophies_week, backlog: { games, minutes }, platforms: [{ id, label, week_minutes, total_minutes }], accounts: [{ id, platform, name, ok, last_sync, sign_in_ends }], plays: [${PLAY}], news: [{ id, type, at, title, ... }] }`,
+    returns: `{ v, id, version, from, day, changes, playing: [{ title, platform, platform_id, since, cover, game_id, timer, forecast, account_id?, session_key? }], playing_seconds, today_minutes, week_minutes, usual_week_minutes, total_minutes, year_minutes, streak_days, longest_streak, streak_kept, last_played, timer, up_next, next_release, finished_this_year, trophies_week, backlog: { games, minutes }, platforms: [{ id, label, week_minutes, total_minutes }], accounts: [{ id, platform, name, ok, last_sync, sign_in_ends }], plays: [${PLAY}], news: [{ id, type, at, title, ... }] }`,
   });
   r.get('/api/v1/homeassistant/days', (c) => {
     if (c.query.since && !/^\d{4}-\d{2}-\d{2}$/.test(c.query.since)) throw new HttpError(400, 'since must be a day like 2026-01-31');
@@ -147,6 +147,19 @@ export function register(r, app, ctx) {
     reporting.presence();
     return { ok: true };
   }, { summary: 'It was no play: forget it', returns: '{ ok }' });
+
+  // An older server ignores IDs on DELETE /homeassistant/timer. Use a
+  // distinct action so clients talking to one cannot discard a newer timer.
+  r.post('/api/v1/homeassistant/timer/discard', (c) => {
+    may(c);
+    const id = c.body?.id;
+    if (typeof id !== 'string' || !id.trim()) throw new HttpError(400, 'Choose a timer to discard.');
+    const timer = timerState(db);
+    if (timer.running && (!timer.game || !db.prepare('SELECT 1 FROM games WHERE id=? AND hidden=0').get(timer.game.id))) {
+      throw new HttpError(409, 'Review the current timer in Vestigo first.', { code: 'timer_unavailable' });
+    }
+    return pass(c, 'DELETE', '/api/v1/timer', { id });
+  }, { summary: 'Discard only the timer shown in Home Assistant', body: '{ id }', returns: '{ ok }' });
 
   // ---------- what Home Assistant may do ----------
   r.post('/api/v1/homeassistant/sync', (c) => pass(c, 'POST', '/api/v1/sync'), { summary: 'Sync all accounts now', returns: '{ ok, started }' });
