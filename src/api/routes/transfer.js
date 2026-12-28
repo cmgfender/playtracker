@@ -243,6 +243,20 @@ export function register(r, app, ctx) {
     return app.yamtrack.status();
   }, { summary: 'Send the games that changed since the last send to Yamtrack now (?all=true: every game). Yamtrack imports them in the background, merging into what it has.', query: { all: 'true = every game' } });
 
+  // your public GameTrack profile: finishes, their dates and ratings, and what you are playing
+  r.get('/api/v1/gametrack/status', () => app.gametrack.status(), {
+    summary: 'Your GameTrack profile: whether one is set (setting gametrack_username), how the last look went and what it last brought',
+    returns: '{ configured, username, profile_url, last: { at, ok, error?, finished, playing, missing (games on it that are not here), missing_titles, news: { at, games, statuses, dates, ratings, titles } | null } | null, busy }',
+  });
+  r.post('/api/v1/gametrack/check', (c) => app.gametrack.check(c.body?.username), {
+    summary: 'Read a public GameTrack profile and say what it would fill in. Nothing is changed or saved.', body: '{ username }',
+    returns: '{ username, finished, playing, games, statuses, dates, ratings, titles, missing, missing_titles }',
+  });
+  r.post('/api/v1/gametrack/read', async () => {
+    await app.gametrack.read();
+    return app.gametrack.status();
+  }, { summary: 'Read your GameTrack profile now. Empty statuses, finish dates and ratings are filled in, and a game you were playing that you finished there since moves to Beaten. No hours and no games are added.' });
+
   r.get('/api/v1/export', async (c) => {
     const csv = c.query.format === 'csv';
     c.stream(200, csv ? 'text/csv; charset=utf-8' : 'application/json', { 'Content-Disposition': `attachment; filename="vestigo-export.${csv ? 'csv' : 'json'}"` });
