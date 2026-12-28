@@ -56,7 +56,7 @@ describe('Vestigo web UI, GameTrack profile', { skip: skipReason || false }, () 
       await waitView(page);
       await pane.getByRole('button', { name: 'Disconnect' }).click();
       await box.getByRole('button', { name: 'Disconnect' }).click();
-      await pane.getByRole('button', { name: 'Connect' }).waitFor();
+      await pane.getByRole('button', { name: 'Connect', exact: true }).waitFor();
       assert.equal(await pane.getByText(/Last filled in/).count(), 0);
       assert.equal(db.prepare('SELECT rating FROM games WHERE id = ?').get(game.id).rating, 9, 'what it filled in stays');
       assert.deepEqual(h.rec.pageErrors, []);
