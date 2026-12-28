@@ -8,7 +8,7 @@ import { createApp } from '../src/server.js';
 import { startApp, guardNetwork, restoreNetwork, clock, local } from './suite/helpers/sessions-stats-harness.js';
 import { tx } from '../src/db.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
-import { appFiles, dateReader, platformKey, romTitle, xmlItems } from '../src/services/launchers.js';
+import { appFiles, appJson, dateReader, platformKey, romTitle, xmlItems } from '../src/services/launchers.js';
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -395,4 +395,17 @@ Unreadable,GOG,PC (Windows),a while,,
     assert.equal((await post('/import/apps', 'junk', 'application/json')).status, 400);
     assert.equal(brief().length, 1);
   });
+});
+
+test('a session too long for any calendar, or a player with no name, is no fault', () => {
+  const vaultime = { format: 'vaultime-sessions', version: 3, games: [{ id: 'a', title: 'Tunic', launcher: 'epic', counts_as: null, earlier_seconds: 0 }],
+    sessions: [{ id: '1', game_id: 'a', game: 'Tunic', launcher: 'epic', started_at: '2024-08-01T20:00:00+02:00', counted_active_seconds: 1e18, counts_as_play: true },
+      { id: '2', game_id: 'a', game: 'Tunic', launcher: 'epic', started_at: '2024-08-02T20:00:00+02:00', counted_active_seconds: 1800, counts_as_play: true }] };
+  const r = appJson(vaultime);
+  assert.deepEqual(r.rows[0].sessions.map((s) => [s.started_at, s.minutes]), [['2024-08-02T18:00:00.000Z', 30]]);
+  const ppsspp = { games: [{ game_id: 'ULUS10041', name: 'Patapon', apitype: 'UMD', category: 1 }], sessions: [{ game_id: 'ULUS10041', duration: Infinity, timestamp: 1725192000 }, { game_id: 'ULUS10041', duration: 600, timestamp: 1725192000 }] };
+  assert.deepEqual(appJson(ppsspp).rows[0].sessions.map((s) => s.minutes), [10]);
+  const nx = appJson({ exportString: 'x', exportTimestamp: 1664014083, exportVersion: '1.4.0', users: [{ id: 'b', name: 'Me', titles: [{ id: '0100', name: 'Hades', events: [], summary: { firstPlayed: 1546352350, lastPlayed: 1577888350, launches: 3, playtime: 36000 } }] },
+    { id: 'a', name: { first: 'Kid' }, titles: [{ id: '0100', name: 'Cat Quest', events: [], summary: { firstPlayed: 1546352350, lastPlayed: 1577888350, launches: 3, playtime: 600 } }] }] });
+  assert.ok(nx && !/object/.test(nx.notes.join(' ')), JSON.stringify(nx?.notes));
 });

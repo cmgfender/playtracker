@@ -1,4 +1,4 @@
-import { ProviderError, noAnswer, spacer } from './http.js';
+import { ProviderError, httpError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 import { otherPlayer } from './serveruser.js';
@@ -29,16 +29,23 @@ function psnArt(images) {
   return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
 }
 
+/** The game's own cover, else its icon. (Pictures that are not a link are left out: they are a fault in the reply, not a reason to stop.) */
+function psnCover(t) {
+  const images = Array.isArray(t.concept?.media?.images) ? t.concept.media.images : [];
+  const master = images.find((i) => i?.type === 'MASTER' && typeof i.url === 'string')?.url;
+  return master || (typeof t.imageUrl === 'string' ? t.imageUrl : null) || null;
+}
+
 function jwtClaims(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; }
 }
 
-async function tokenRequest(ctx, body, prior) {
+async function tokenRequest(ctx, body, prior, retries = 1) {
   const data = await ctx.http(`${AUTH_BASE}/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${BASIC}` },
     body: new URLSearchParams(body).toString(),
-  }, { retries: 1 });
+  }, { retries });
   if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
       !Number.isFinite(Number(data.expires_in)) || Number(data.expires_in) <= 0) {
     throw new ProviderError('PlayStation could not renew the sign-in this time. Try syncing again later.');
@@ -49,19 +56,36 @@ async function tokenRequest(ctx, body, prior) {
   const rotated = typeof data.refresh_token === 'string' && !!data.refresh_token.trim();
   return {
     access_token: data.access_token,
-    access_expires_at: now + (data.expires_in - 60) * 1000,
+    // (Sony gives an hour: a reply saying far longer would keep a token Sony has dropped for good)
+    access_expires_at: now + (Math.min(Number(data.expires_in), 86_400) - 60) * 1000,
     refresh_token: rotated ? data.refresh_token : prior?.refresh_token,
     refresh_expires_at: rotated ? now + ((data.refresh_token_expires_in || 5_184_000) - 60) * 1000 : prior?.refresh_expires_at,
   };
 }
 
-async function exchangeNpsso(ctx, npsso) {
+async function exchangeNpsso(ctx, npsso, again = true) {
   const params = new URLSearchParams({ access_type: 'offline', client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'code', scope: SCOPE });
   const res = await ctx.http(`${AUTH_BASE}/authorize?${params}`, { headers: { Cookie: `npsso=${npsso}` }, redirect: 'manual', raw: true }, { retries: 1 });
+  // Sony busy or down is no verdict on the pasted token: say so, and try again on the next sync
+  if (res.status === 429 || res.status >= 500) {
+    throw new ProviderError(`PlayStation Network did not answer the sign-in this time (${res.status}). It is tried again on the next sync.`, { status: res.status, rateLimited: res.status === 429 });
+  }
+  // a page in place of the redirect (a network's block, an error page) is no verdict on the token either
+  const redirected = res.status >= 300 && res.status < 400;
+  if (res.status === 403) throw httpError(new URL(AUTH_BASE).host, 403, await res.text().catch(() => ''), res.headers.get('content-type') || '');
+  if (!redirected && res.status !== 400 && res.status !== 401) {
+    throw new ProviderError(`PlayStation Network sent an unexpected answer to the sign-in (${res.status}). It is tried again on the next sync.`, { status: res.status });
+  }
   const loc = res.headers.get('location') || '';
   const code = new URL(loc, 'https://x.invalid').searchParams.get('code');
   if (!code) throw new ProviderError('PSN rejected the NPSSO token. Sign in at playstation.com, then copy a fresh "npsso" from https://ca.account.sony.com/api/v1/ssocookie', { auth: true, field: 'npsso' });
-  return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
+  // a sign-in code is good for one exchange: one that went unanswered is not sent again, a new one is asked for
+  try {
+    return await tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' }, undefined, 0);
+  } catch (err) {
+    if (again && noAnswer(err)) return exchangeNpsso(ctx, npsso, false);
+    throw err;
+  }
 }
 
 /** The player a token signs in, or null when it doesn't say. */
@@ -235,15 +259,28 @@ export const psn = {
   },
 
   async fetchLibrary(account, ctx) {
-    const tok = await getToken(account, ctx);
+    let tok = await getToken(account, ctx);
     const state = { ...account.state, ...tok, account_id: account.state.account_id || playerIn(tok.access_token) };
+    // Sony can drop an access token before the time it gave (a new sign-in elsewhere, a password
+    // change): a kept one it refuses is renewed once, rather than failing every sync until it runs out
+    let renewed = tok.access_token !== account.state?.access_token;
+    const list = async (url) => {
+      try {
+        return await ctx.http(url, { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      } catch (err) {
+        if (err.status !== 401 || renewed) throw err;
+        renewed = true;
+        tok = await getToken({ ...account, state: { ...account.state, access_token: null, access_expires_at: 0 } }, ctx);
+        Object.assign(state, tok);
+        return ctx.http(url, { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      }
+    };
     const items = [];
     const seen = new Set();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
     let expected, offset = 0;
     for (let page = 0; page < 1000; page++) {
-      const data = await ctx.http(`${M}/gamelist/v2/users/me/titles?categories=ps4_game,ps5_native_game,pspc_game&limit=200&offset=${offset}`,
-        { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      const data = await list(`${M}/gamelist/v2/users/me/titles?categories=ps4_game,ps5_native_game,pspc_game&limit=200&offset=${offset}`);
       if (!Array.isArray(data?.titles)) throw incomplete();
       if (data.totalItemCount != null) {
         if (!/^[0-9]+$/.test(String(data.totalItemCount))) throw incomplete();
@@ -266,7 +303,7 @@ export const psn = {
           firstPlayedAt: t.firstPlayedDateTime ? Date.parse(t.firstPlayedDateTime) : null,
           playCount: Number.isFinite(t.playCount) ? t.playCount : null,
           iconUrl: t.imageUrl || null,
-          coverUrl: t.concept?.media?.images?.find((i) => i.type === 'MASTER')?.url || t.imageUrl || null,
+          coverUrl: psnCover(t),
           groupKey: t.concept?.id ? `psn-concept:${t.concept.id}` : null,
           meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });

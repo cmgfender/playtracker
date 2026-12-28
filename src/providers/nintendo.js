@@ -152,18 +152,19 @@ const refused = (err) => {
  */
 export function parsePlayHistory(data, now = Date.now()) {
   const key = (t) => String(t?.titleId || '').toUpperCase();
-  const hidden = new Set((data?.hiddenTitleList || []).map((h) => key(typeof h === 'string' ? { titleId: h } : h)).filter(Boolean));
+  const list = (v) => (Array.isArray(v) ? v : []); // (a part that is not a list says nothing: the rest is still read)
+  const hidden = new Set(list(data?.hiddenTitleList).map((h) => key(typeof h === 'string' ? { titleId: h } : h)).filter(Boolean));
   const recent = new Map();
   // the days each title was played on lately: Nintendo dates every day (playedDate, a bare date)
   const days = new Map();
   // and the minutes of each of those days (a gap's lump is placed on them: sync.js step G)
   const perDay = new Map();
   let listedFrom = null;
-  for (const day of data?.recentPlayHistories || []) {
+  for (const day of list(data?.recentPlayHistories)) {
     const on = time(day?.playedDate);
     const bare = /^\d{4}-\d{2}-\d{2}/.test(String(day?.playedDate || '')) ? String(day.playedDate).slice(0, 10) : null;
     if (bare && (!listedFrom || bare < listedFrom)) listedFrom = bare;
-    for (const t of day?.dailyPlayHistories || []) {
+    for (const t of list(day?.dailyPlayHistories)) {
       const id = key(t);
       if (!id) continue;
       const min = Number(t.totalPlayedMinutes) || 0;
@@ -173,7 +174,9 @@ export function parsePlayHistory(data, now = Date.now()) {
     }
   }
   const out = new Map();
-  for (const t of data?.playHistories || []) {
+  // minutes of each title's row per console: one console's row twice is the same play, never more of it
+  const rows = new Map();
+  for (const t of list(data?.playHistories)) {
     const id = key(t);
     if (!id || hidden.has(id)) continue;
     const value = minutesValue(t.totalPlayedMinutes);
@@ -183,6 +186,9 @@ export function parsePlayHistory(data, now = Date.now()) {
     const device = t.platform || t.deviceType || null;
     const days = Number.isFinite(t.totalPlayedDays) ? t.totalPlayedDays : null;
     const it = out.get(id);
+    const row = `${id}|${device ?? ''}`;
+    const before = rows.get(row);
+    rows.set(row, Math.max(before ?? 0, minutes));
     if (!it) {
       out.set(id, { extId: id, title: t.titleName || id, playtimeMin: minutes, ...(!complete ? { incompletePlaytime: true } : {}), recentMin: recent.get(id) || 0, firstPlayedAt: first, lastPlayedAt: last,
         iconUrl: t.imageUrl || null, coverUrl: t.imageUrl || null, meta: { device, played_days: days } });
@@ -191,11 +197,11 @@ export function parsePlayHistory(data, now = Date.now()) {
     // A game may have rows for both Switch generations. A subtotal is
     // useful for the first import but cannot establish a counter reset.
     if (!complete) it.incompletePlaytime = true;
-    it.playtimeMin += minutes;
+    it.playtimeMin += before == null ? minutes : Math.max(0, minutes - before);
     if (first && (!it.firstPlayedAt || first < it.firstPlayedAt)) it.firstPlayedAt = first;
     if (last && (!it.lastPlayedAt || last > it.lastPlayedAt)) it.lastPlayedAt = last;
     if (device && !String(it.meta.device || '').split('+').includes(device)) it.meta.device = it.meta.device ? `${it.meta.device}+${device}` : device;
-    if (days != null) it.meta.played_days = (it.meta.played_days || 0) + days;
+    if (days != null && before == null) it.meta.played_days = (it.meta.played_days || 0) + days;
   }
   // Recent minutes come with their days: the window reaches back to the first of them (not a fixed
   // 7 days before now, which put play from before the last played time after it). A playedDate is a

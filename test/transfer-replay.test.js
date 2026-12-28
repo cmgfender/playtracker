@@ -134,3 +134,13 @@ for (const format of ['json','csv']) for (const field of ['memory_year','kept_pl
     assert.equal(b.load(a.file(format),format).kept_plays,undefined);
   });
 }
+
+test('a playthrough whose file says 0 for a date comes in once, however often the file is read', () => {
+  const db = openDb(':memory:');
+  const row = (history) => ({ title: 'Summer', platform: 'n64', kind: 'playthrough', played_on: 'Nintendo 64', history, tracked_from: null, playtime_minutes: 90 });
+  for (const history of [{ start: 0, end: '2005-08-31T12:00:00.000Z' }, { start: '2003-01-01T12:00:00.000Z', end: 0 }, { start: 0, end: 0 }]) {
+    db.prepare('DELETE FROM entries').run(); db.prepare('DELETE FROM games').run();
+    for (let i = 0; i < 3; i++) importRows(db, [row(history)], { settings: {}, ownExport: true });
+    assert.deepEqual(db.prepare('SELECT playtime_min FROM entries').all().map((e) => e.playtime_min), [90], JSON.stringify(history));
+  }
+});
