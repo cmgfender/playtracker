@@ -101,7 +101,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       const week = await S.ok(`/stats?range=week&compare=true&platform=${encodeURIComponent(first)}`);
       await waitUntil(() => new URL(page.url()).searchParams.get('range') === 'week', { message: 'this week' });
       if (week.total_minutes) await waitUntil(async () => /vs last week, to the same point/.test((await page.locator('#st-body .kpi .delta').first().getAttribute('title', { timeout: 2000 }).catch(() => '')) || ''), { message: 'compared with last week' });
-      else { await h.settle(); assert.equal(await page.locator('#st-body .kpi .delta').count(), 0, 'no play this week yet: no numbers to compare'); }
+      else await waitUntil(async () => await page.locator('#st-body .kpi .delta').count() === 0, { message: 'no play this week yet: no numbers to compare' });
       clean(h);
     } finally { await h.close(); }
   });
