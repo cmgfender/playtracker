@@ -1,6 +1,6 @@
 import { minutesValue } from '../util.js';
 import { noAnswer, ProviderError, spacer } from './http.js';
-import { text, percent, unlockTime } from '../services/achievements.js';
+import { text, percent, unlockTime, amount } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 import { readActivity } from './xbox-activity.js';
 
@@ -189,6 +189,17 @@ export function findUnlockTimes(obj, out = []) {
 }
 
 /**
+ * How far along a locked achievement is: { current, target }, or null when there is nothing to show (not
+ * started, one single step, or a count already full that has not unlocked). Several conditions count as
+ * how many of them are met: their own counts are of different things.
+ */
+function progressOf(requirements) {
+  const list = (Array.isArray(requirements) ? requirements : []).map((r) => ({ current: amount(r?.current) ?? 0, target: amount(r?.target) ?? 0 })).filter((r) => r.target > 0);
+  const p = list.length > 1 ? { current: list.filter((r) => r.current >= r.target).length, target: list.length } : list[0];
+  return p && p.current > 0 && p.current < p.target ? p : null;
+}
+
+/**
  * Achievement rows from an achievements/player reply, in a { content, code } envelope or not:
  * the modern shape (progressState, progression.timeUnlocked, mediaAssets, rarity, Gamerscore
  * rewards) and the Xbox 360 one (unlocked, timeUnlocked, gamerscore, imageId - its icon is the
@@ -216,6 +227,7 @@ export function parseXboxAchievements(payload, titleId = null) {
       unlocked, unlocked_at: unlocked ? when : null,
       rarity: percent(a.rarity?.currentPercentage), points: score != null && score !== '' && Number.isFinite(Number(score)) ? Number(score) : null, grade: null,
       hidden: a.isSecret == null ? null : !!a.isSecret, group: null, sort: i,
+      progress: modern && !unlocked ? progressOf(a.progression?.requirements) : null,
     };
   });
 }

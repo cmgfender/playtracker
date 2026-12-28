@@ -642,6 +642,7 @@ export function openDb(file, { version = null } = {}) {
   titleRules(db);
   platformNames(db);
   impossibleValues(db);
+  db.exec(ACH_PROGRESS_TABLE); // (no numbered step: an older version opens the library as before)
   plannerStats(db);
   reviewTables(db);
   db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
@@ -674,6 +675,17 @@ const reviewTables = (db) => db.exec(`
   );
   CREATE TABLE IF NOT EXISTS steam_tags (appid INTEGER PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE IF NOT EXISTS steam_pages (igdb_id INTEGER PRIMARY KEY, appids TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);`);
+
+/** How far along a locked achievement is, where the platform says (Xbox: 37 of 50). Gone once it unlocks. */
+const ACH_PROGRESS_TABLE = `
+  CREATE TABLE IF NOT EXISTS achievement_progress (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    ach_id TEXT NOT NULL,
+    current INTEGER NOT NULL,
+    target INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, ach_id)
+  );
+`;
 
 /**
  * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:

@@ -1479,6 +1479,9 @@ kbd svg { width: 11px; height: 11px; }
 .ach-sub > span:last-child { flex: 0 1 auto; white-space: normal; } /* beside the game, or under it: never cut at the card's edge */
 .ach-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
 .ach-row .btn.sm { flex: none; }
+.ach-now { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.ach-now .meter { flex: 1 1 auto; max-width: 220px; height: 6px; }
+.ach-now span { flex: none; font-variant-numeric: tabular-nums; }
 .ach-row .blur { filter: blur(5px); user-select: none; }
 .ach-row.revealed .blur { filter: none; }
 /* two cards side by side on a tablet: the game's name and the rest run on as one text */
