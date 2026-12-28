@@ -609,7 +609,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,.lss,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,.lss,.lua,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -645,13 +645,14 @@ Celeste,PC,1:30</pre>
             <p><b>OpenEmu</b> · Close OpenEmu, then choose the <code>Game Library</code> folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Gaming Gaiden, Vaultime, Onion, LiveSplit…</span></summary>
+          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Gaming Gaiden, Vaultime, LiveSplit, World of Warcraft…</span></summary>
             <p>Each session comes in with its date. Close the app before you copy its file.</p>
             <p><b>Gaming Gaiden</b> · Choose <code>GamingGaiden.db</code> from its folder, <code>%ALLUSERSPROFILE%\\GamingGaiden</code>.</p>
             <p><b>Vaultime</b> · Export your sessions as JSON or CSV and choose the file.</p>
             <p><b>Onion on a Miyoo handheld</b> · On the SD card, choose <code>play_activity_db.sqlite</code> in <code>Saves/CurrentProfile/play_activity</code>.</p>
             <p><b>PlayTime on a Steam Deck</b> · Choose the plugin’s <code>storage.db</code>. Steam’s own games stay out, because your Steam account has them.</p>
             <p><b>LiveSplit</b> · Choose your <code>.lss</code> files, or the folder with them. Attempts close together become one session. A game an account already counts stays out.</p>
+            <p><b>World of Warcraft</b> · Needs the add-on Broker Played Time, SavedInstances or Altoholic, because Blizzard doesn’t share your hours. Log in with each character once, close the game, then choose the <code>_retail_</code> or <code>_classic_</code> folder inside your World of Warcraft folder. Only the add-on’s files are read. Your characters are added up as one game, and Classic is kept apart.</p>
             <p><b>GameDiary on a PSP</b> · Make a backup in GameDiary and choose <code>backup.json</code>.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker <span class="muted"><span class="imp-dot">· </span>GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
@@ -1038,7 +1039,7 @@ Celeste,PC,1:30</pre>
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   // a database or an emulator's list is not text: it goes as base64
-  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml|lss)$/i.test(name);
+  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml|lss|lua)$/i.test(name);
   // PPSSPP keeps its sign-ins beside its play times: only the play times are sent
   const textOf = async (file, name) => { const t = readText(await file.arrayBuffer()); return /ppsspp\.ini$/i.test(name) ? /^\[PlayTime\][^[]*/im.exec(t)?.[0] || '' : t; };
   const base64 = (file) => new Promise((resolve, reject) => {
@@ -1078,7 +1079,7 @@ Celeste,PC,1:30</pre>
     // (a phone and a drag offer every kind of file, whatever the button asks for)
     const kind = chosen.length === 1 && otherKind(f.name);
     if (kind) { selection++; showProblem(kind); return; }
-    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata|lss)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata|lss|lua)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let bytes; let { name } = f;
