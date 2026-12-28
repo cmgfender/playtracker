@@ -4,7 +4,7 @@ import { records } from '../../services/insights.js';
 import { libraryLease, tx } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
-import { gameTaste, setGameTaste } from '../../services/gametaste.js';
+import { gameTaste, setGameTaste, retuned, tuned, traitsOf } from '../../services/gametaste.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
 import { suggestOutside, setOutside, outsideDeclined, inLibrary, forecastOf } from '../../services/suggest-outside.js';
 import { manualGame } from '../../services/classics.js';
@@ -110,17 +110,18 @@ export function register(r, app, ctx) {
 
   // ---------- what should I play? ----------
   const PICK_DOC = '{ game_id, title, cover_url, platforms: string[], status, rating (0-10) | null, favorite, forecast (0-10: how you might rate a game new to you, a guess learned from your ratings; never stored) | null, minutes (lifetime), commitment: { minutes (the typical main story from IGDB), weeks (of your own tracked play, from the last 60 days) | null } | null (only for a game you have not started), score (0-100), mode_match (false: no game has what the mode looks for, this is the closest), '
-    + 'about (what it is, one sentence from IGDB, for a game played under an hour) | null, reasons: [{ id (fit|recent|momentum|finish|last_sitting (what is left of a typical main story fits the time)|series_next (follows one you finished in its series; value: that game\'s id)|dusty|fresh|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or passed: often the first pick and never taken up, or series_before: the game before it in its series is in the library, unplayed (value: its id), or tonight: shares genres with one you are not in the mood for, or taste: you asked for more or less of its genre, theme or maker), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed, taste and tonight), '
+    + 'about (what it is, one sentence from IGDB, for a game played under an hour) | null, reasons: [{ id (fit|recent|momentum|finish|last_sitting (what is left of a typical main story fits the time)|series_next (follows one you finished in its series; value: that game\'s id)|dusty|fresh|vibe (what Steam\'s players call it, for a mood in q)|steam_reviews|forecast|edition|length|favorite|rating|status|played (only when nothing else stands out), or fit_long: sessions run longer than the time given, or alike: much like a game marked not for you, or reviews_worse: its Steam reviews of the last three months are well below the rest, or passed: often the first pick and never taken up, or series_before: the game before it in its series is in the library, unplayed (value: its id), or tonight: shares genres with one you are not in the mood for, or taste: you asked for more or less of its genre, theme or maker), text (an English line with the numbers), value (the number the line is built on: minutes, a percent, days, a rating, a status) }] (the strongest first, at most 3 plus fit_long, alike, passed, taste and tonight), '
     + 'typical_session_minutes (median tracked session of the game), typical_session_source (game | overall: the player\'s median, the game has fewer than 2 sessions | default: 60, nothing tracked), '
     + 'last_played_at | null, achievements: { unlocked, total, percent } | null, launch_url (steam://rungameid/... for a synced Steam game) | null }';
   r.get('/api/v1/releases/upcoming', () => upcomingReleases(db), {
     summary: 'Games on your wishlists that are still to come, soonest first, and those out in the last 60 days: your Steam wishlist and the games marked Wishlist here (dates from IGDB)',
     returns: "{ releases: [{ title, on ('2027-03-05', '2027-03' or '2027-Q1': as exact as the store says), precision: day|month|quarter, date_text (null for a day), out, wishlists: [steam|vestigo], steam_appid, igdb_id, game_id, url }], undated (wished games with no date closer than a year), steam: { checked_at, games } | null (not read yet) }",
   });
+  const steam = () => ({ tags: app.steamTags, reviews: app.steamReviews });
   r.get('/api/v1/suggest', (c) => {
     const q = c.query;
     const exclude = String(q.exclude || '').split(',').map((x) => toInt(x)).filter((x) => x != null);
-    if (q.mode === 'outside') return igdbCall(() => suggestOutside(db, app.igdb, { platform: q.platform, count: clamp(q.count, 3, 1, 10), exclude, q: q.q }));
+    if (q.mode === 'outside') return igdbCall(() => suggestOutside(db, app.igdb, { platform: q.platform, count: clamp(q.count, 3, 1, 10), exclude, q: q.q, steam: steam() }));
     return suggest(db, {
       minutes: q.minutes, mode: q.mode || 'auto', platform: q.platform, count: clamp(q.count, 3, 1, 10),
       seed: q.seed, exclude, chase: q.chase === 'true' || q.chase === '1', q: q.q, usual: q.usual === 'true' || q.usual === '1',
@@ -136,7 +137,7 @@ export function register(r, app, ctx) {
       seed: 'integer; the same inputs and seed give the same picks (default: today\'s date as YYYYMMDD). Pick again: seed + 1 with exclude',
       exclude: 'game ids already shown (comma list), left out of this answer (outside: IGDB ids)',
       chase: 'true = also beaten games that have achievements left (chasing completion)',
-      q: 'a few plain words, up to 160 characters: only games that fit them ("90s RPGs", "short co-op", "something like Hades but not horror"). Read by fixed rules on this server',
+      q: 'a few plain words, up to 160 characters: only games that fit them ("90s RPGs", "rainy night", "cozy and short", "something like Hades but not horror"). Read by fixed rules on this server',
     },
     returns: `{ mode, mode_label, minutes (the time used for the fit, null = any), long, usual: { minutes (15 | 30 | 60 | 120 | long), typical (your median sitting), sittings, when } | null (with usual=true, from 8 sittings on), platform, chase, seed, count, typical_session_minutes (the player's median tracked session) | null, picks: [${PICK_DOC}], `
       + 'considered (games scored), excluded_counts: { hidden, excluded (every entry excluded as a double count), wishlist, completed, dropped, beaten (unless chase and achievements are left), not_a_game (a demo, beta, test or dedicated server or soundtrack, unless played in the last 2 weeks), never, not_for_me, snoozed, ruled_out (a genre or theme set to never in POST /suggest/taste; not a game you are playing, keep mode or with q), platform, shown (exclude), just_played (the most played game of the last 3 days; not in keep mode or with q), tonight (not in the mood for it), not_asked (does not fit q) }, '
@@ -147,7 +148,7 @@ export function register(r, app, ctx) {
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
       + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). Under 40 ratings, a game new to you gains up to 8 for being much like one you rated 4 of 5 or more or made a favorite (up to 6 for one you played for 20 hours without rating it; reason id like_liked) and moves by up to 5 with its IGDB score (reason id igdb_score). A game that was the first pick on 4 days or more and never taken up loses 3 to 12 (reason id passed; POST /suggest/seen), except one being played. In new and tried (without q, and only when forecast.orders is true), when a pick would repeat a series, studio or game already in the list, one within 2 of 100 takes its place if it fits the time as well and its forecast is no more than a quarter star lower; the first pick never changes. What is installed is unknown. '
       + 'mode=outside answers { mode, mode_label, platform, count, needs: igdb (not set up) | platform (nothing in the library says what you play on) | null, asked (as above, with q), picks: [{ igdb_id, title, cover_url, url (its IGDB page), year, played_on: string[] (your machines it is out on), genres, about (one sentence from IGDB) | null, '
-      + 'forecast (0-10) | null, commitment: { minutes } | null, reasons: [{ id (forecast | like_liked | igdb_score | length), text, value }] }], considered, excluded_counts: { in_library (any edition, also hidden or wished for), not_for_me, ruled_out, unreleased, shown }, forecast (as above, only where it may order picks) | null, '
+      + 'forecast (0-10) | null, commitment: { minutes } | null, traits: { genre, theme, developer, vibe: [name] }, reasons: [{ id (vibe | forecast | series_next | like_liked | steam_reviews | reviews_worse | taste | igdb_score | length), text, value }] }], considered, excluded_counts: { in_library (any edition, also hidden or wished for), not_for_me, ruled_out, unreleased, shown }, forecast (as above, only where it may order picks) | null, '
       + 'no_forecast: { why: few (under 40 ratings) | no_better (no closer than your usual rating, or it does not put the ones you liked first), rated, needs } | null }: highest forecast first, or in the order of IGDB\'s players where there is no forecast.',
   });
   r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
@@ -216,15 +217,36 @@ export function register(r, app, ctx) {
     returns: '{ ok, tonight: { until, games: [{ id, title }] } | null }',
   });
 
-  r.get('/api/v1/suggest/taste', () => gameTaste(db), {
+  r.get('/api/v1/suggest/taste', (c) => {
+    if (c.query.game_id == null) return gameTaste(db);
+    const id = routeId(c.query.game_id);
+    if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) throw new HttpError(404, 'Game not found');
+    return { ...gameTaste(db), traits: traitsOf(db, id) };
+  }, {
+    query: { game_id: 'a game of the library: traits says what it is, to ask for more or less of' },
     summary: 'Your taste: the genres, themes and makers of the games you played for an hour or rated, and what you asked for more or less of',
     returns: '{ games, rated, usual (your average rating, 0-10) | null, genre, theme, developer: [{ name, games, minutes, rated, average (0-10) | null }] (most played first, up to 40; a maker from two games), '
-      + 'tuned: { genre, theme: { name: more | less | never }, developer: { name: more | less }, dial: { length, age, known, praise: more | less }, firm: { dial: true (a lot) } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
+      + 'vibe: [name] (how a game can feel, to ask for more or less of), traits: { genre, theme, developer, vibe: [name] } (with game_id), '
+      + 'tuned: { genre, theme: { name: more | less | never }, developer, vibe: { name: more | less }, dial: { length, age, known, praise: more | less }, firm: { dial: true (a lot) } }, doubts: [{ kind, name, lean }] (what your own ratings contradict: it counts half) }',
   });
   r.post('/api/v1/suggest/taste', (c) => setGameTaste(db, settings, c.body), {
-    summary: 'Ask What should I play? for more or less of a genre, a theme or a maker, or for shorter or longer (dial length), older or newer (age), lesser or well known (known) or well-reviewed (praise, more only) games. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
-    body: '{ kind: genre | theme | developer | dial, name, lean: less | same | more, or never for a genre or theme: its games leave the picks, except one you are playing; firm (on a dial): true = a lot, twice the pull and up to 12 of 100 } or { clear: true }',
+    summary: 'Ask What should I play? for more or less of a genre, a theme, a maker or a vibe (how it feels, from Steam\'s player tags), or for shorter or longer (dial length), older or newer (age), lesser or well known (known) or well-reviewed (praise, more only) games. It moves a game by at most 8 of 100, half that when your ratings say the opposite, and lasts until taken back',
+    body: '{ kind: genre | theme | developer | vibe | dial, name, lean: less | same | more, or never for a genre or theme: its games leave the picks, except one you are playing; firm (on a dial): true = a lot, twice the pull and up to 12 of 100 }, { changes: [the same, up to 60] } or { clear: true }',
     returns: '{ ok, tuned (as GET /suggest/taste) }',
+  });
+  r.post('/api/v1/suggest/taste/preview', async (c) => {
+    const taste = retuned(db, c.body);
+    const b = c.body;
+    if (b.mode === 'outside') {
+      const look = async (t) => (await suggestOutside(db, app.igdb, { platform: b.platform, count: 3, q: b.q, steam: steam(), taste: t })).picks.map(({ igdb_id, title, cover_url }) => ({ igdb_id, title, cover_url }));
+      return igdbCall(async () => ({ before: await look(tuned(db)), after: await look(taste) }));
+    }
+    const look = (t) => suggest(db, { minutes: b.minutes, mode: b.mode || 'auto', platform: b.platform, seed: b.seed, chase: b.chase === true, q: b.q, count: 3, taste: t }).picks.map(({ game_id, title, cover_url }) => ({ game_id, title, cover_url }));
+    return { before: look(tuned(db)), after: look(taste) };
+  }, {
+    summary: 'What the picks would be with other taste settings, beside what they are now. Nothing is kept',
+    body: '{ changes: [as POST /suggest/taste], and as GET /suggest takes them: minutes, mode, platform, seed, chase, q }',
+    returns: '{ before, after: [{ game_id or igdb_id (outside), title, cover_url }] (the first three each) }',
   });
 
   // ---------- duplicates ----------
