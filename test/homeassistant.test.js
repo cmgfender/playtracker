@@ -193,6 +193,25 @@ test('disconnecting from Settings ends the key', async (t) => {
   assert.equal((await h.call('me', 'GET', '/settings')).body.homeassistant, undefined);
 });
 
+test('a code for a TV stays pending in Home Assistant and the reverse works too', async t => {
+  const h = await home(t, { changes: true });
+  for (const kind of ['tv', 'homeassistant']) {
+    const other = kind === 'tv' ? 'homeassistant' : 'tv';
+    const pairing = (await h.call(null, 'POST', '/pair', { for: kind })).body;
+    const before = h.db.prepare('SELECT COUNT(*) n FROM api_tokens').get().n;
+    const mistaken = await h.call('me', 'POST', '/pair/approve', { code: pairing.code, for: other, changes: false });
+    assert.equal(mistaken.status, 400);
+    assert.match(JSON.stringify(mistaken.body), kind === 'tv' ? /Pair a TV/ : /Settings.*Home Assistant/);
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM api_tokens').get().n, before);
+    assert.equal((await h.call(null, 'GET', '/pair/' + pairing.id)).body.status, 'pending');
+    const paired = await h.call('me', 'POST', '/pair/approve', { code: pairing.code, for: kind });
+    assert.equal(paired.status, 200);
+    assert.equal(paired.body.for, kind);
+    if (kind === 'homeassistant') assert.equal(paired.body.name, 'Home Assistant');
+    assert.equal((await h.ha('GET', '/homeassistant/state')).body.changes, true);
+  }
+});
+
 test('the same trophy earned by two accounts is news twice', () => {
   const db = openDb(':memory:'); const now = Date.now();
   const game = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Hades', 'hades', 1, 1)").run().lastInsertRowid);
