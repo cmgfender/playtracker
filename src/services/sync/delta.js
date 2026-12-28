@@ -187,7 +187,7 @@ export function deltaRecorder(env) {
         // sitting (stretched back to here, an evening moved to the day before ran on for 24 hours).
         const linked = sp.id && sp.session_id ? sessionRow.get(sp.session_id) : null;
         const movedAway = linked?.started_at != null && linked.ended_at != null &&
-          (linked.basis?.startsWith('moved:') || linked.ended_at < sp.started_at - 5 * MIN || linked.started_at > end + 5 * MIN);
+          (linked.basis === 'moved' || linked.basis?.startsWith('moved:') || linked.ended_at < sp.started_at - 5 * MIN || linked.started_at > end + 5 * MIN);
         if (movedAway) {
           const from = Math.max(sp.started_at, end - m * MIN);
           const id = play(entry, title, { minutes: m, windowStart: from, windowEnd: end, started: from, ended: end, confidence: 'exact', device: sp.device || device, note: baseNote });
