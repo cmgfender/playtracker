@@ -20,6 +20,10 @@ const tally = (cards, field) => {
   return out;
 };
 
+// one theme's page on the TV: its newest finds, and the riddle nearest to being found
+const PAGE = 24;
+const riddle = ({ theme, rarity, hint, close }) => ({ theme, rarity, hint, close: !!close });
+
 /** `hide` holds the kinds of information turned off in Settings (show.js). */
 export function secretShowcase(db, { now = Date.now(), hide = new Set() } = {}) {
   const deck = secretTrophies(db, now);
@@ -30,11 +34,21 @@ export function secretShowcase(db, { now = Date.now(), hide = new Set() } = {}) 
   return {
     found: found.length, total: cards.length,
     // the fullest first: those are the ones with a shape to look at
-    themes: [...tally(cards, 'theme').values()].sort((a, b) => b.found - a.found || a.name.localeCompare(b.name)),
+    themes: [...tally(cards, 'theme').values()].sort((a, b) => b.found - a.found || a.name.localeCompare(b.name))
+      .map(theme => {
+        const next = hints.find(card => card.theme === theme.name);
+        return {
+          ...theme,
+          finds: found.filter(card => card.theme === theme.name).slice(0, PAGE).map(({ id, name, rarity, day, note, games }) => ({
+            id, name, rarity, day, note, game_id: games[0]?.id ?? null, title: games[0]?.title ?? null,
+          })),
+          riddle: next ? riddle(next) : null,
+        };
+      }),
     rarities: RARITIES.map(name => rarities.get(name)).filter(Boolean),
     recent: found.slice(0, 12).map(({ id, name, theme, rarity, day, note, games }) => ({
       id, name, theme, rarity, day, note, games: games.slice(0, 6).map(g => ({ game_id: g.id, title: g.title, cover_url: bigCover(g.cover_url) })),
     })),
-    riddles: hints.slice(0, 6).map(({ theme, rarity, hint, close }) => ({ theme, rarity, hint, close: !!close })),
+    riddles: hints.slice(0, 6).map(riddle),
   };
 }
