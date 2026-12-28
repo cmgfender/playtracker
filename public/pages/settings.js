@@ -157,7 +157,7 @@ function segSetting(key, title, opts, s, desc = '') {
 
 /**
  * Inside the iOS app (window.vestigoApp, set by the app before the page loads): where the library
- * lives, and the way to the app's own settings (server, subscription, iCloud).
+ * lives, and the way to the app's own settings (server, library, iCloud).
  */
 function appCard() {
   const a = window.vestigoApp;
@@ -263,7 +263,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
+  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server library icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
