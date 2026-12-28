@@ -7,7 +7,8 @@
 export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy', 'addons', 'have', 'cost'];
 
 /** Vestigo's own trophies that count achievements, and those that count days in a row (services/milestones.js). */
-const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums']);
+const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak']);
+const STREAK_TROPHIES = new Set(['streak', 'weeks', 'ach_streak']);
 
 /** 'notes, streaks' as a Set of the kinds hidden (names of a newer version are ignored). Rarity goes with achievements. */
 export function hiddenKinds(value) {
@@ -18,7 +19,7 @@ export function hiddenKinds(value) {
 
 /** Whether a trophy, reached or coming, may be shown. */
 export const showsTrophy = (hide) => (x) => !(hide.has('achievements') && ACHIEVEMENT_TROPHIES.has(x.kind))
-  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && x.kind === 'streak')
+  && !(hide.has('rarity') && (x.kind === 'rare' || x.kind === 'ultra_rare')) && !(hide.has('streaks') && STREAK_TROPHIES.has(x.kind))
   && !(hide.has('genres') && ['genres', 'genre_games', 'genre_hours'].includes(x.kind));
 /** Whether a fact, of today or of this day in earlier years, may be shown. */
 export const showsFact = (hide) => (x) => !(hide.has('achievements') && x.event === 'unlocked') && !(hide.has('streaks') && x.kind === 'streak');
