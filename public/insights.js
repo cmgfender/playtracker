@@ -443,9 +443,8 @@ export async function insights(view, stale) {
     if (f.yoy !== 'month') p.set('yoy', f.yoy);
     if (f.years.join(',') !== pair.join(',')) p.set('years', f.years.join(','));
     history.replaceState(history.state, '', `/insights${p.toString() ? `?${p}` : ''}`);
-    // sections on or near the screen redraw now; the others when they come into view again (load() skips one the
-    // change is not about: drawn again for nothing, it took the hour being read with the arrow keys away)
-    for (const s of $$('[data-sec]', view)) if (near(s)) load(s.dataset.sec);
+    // sections on or near the screen redraw now; the others when they come into view again
+    for (const s of $$('[data-sec]', view)) { if (near(s)) load(s.dataset.sec); else loaded.delete(s.dataset.sec); }
   };
   const near = (el) => { const r = el.getBoundingClientRect(); return r.top < innerHeight + 600 && r.bottom > -600; };
   $('#in-range').addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (!b) return; f.range = b.dataset.r; $$('#in-range button').forEach((x) => x.classList.toggle('on', x === b)); $('#in-year').value = ''; go(); });
