@@ -183,7 +183,7 @@ function capturesPane(onDevice) {
     <div class="row wrap" data-capture-source data-capture-settings></div>
     <p class="small muted">Included with a subscription. Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
     ${onDevice ? '' : `<h3>Server folder</h3>
-    <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Free with your server. Anyone who can open your library can see these files.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
+    <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Screenshots and clips in a folder on your server. Anyone who can open your library can see them.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
       <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
         <li><b>By name:</b> a file named after its game, as Xbox, PlayStation and most recorders do, is matched for you. So is a Steam screenshot, by its game’s number.</li>
@@ -1431,10 +1431,15 @@ Celeste,PC,1:30</pre>
   }
   view.querySelectorAll('[data-app-settings]').forEach((b) => b.addEventListener('click', () => window.vestigoApp?.openSettings?.()));
   // the server's captures are listed when their section opens, not with every visit to Settings
-  const capBox = window.vestigoApp ? null : $('#cap-st');
+  // (in the app only whether there is a folder: without one there are no matched games to see here)
+  const capBox = $('#cap-st');
   if (capBox) {
     const pane = capBox.closest('.set-pane');
-    const seen = new MutationObserver(() => { if (pane.classList.contains('on')) { seen.disconnect(); capturesStatus(capBox); } });
+    const read = window.vestigoApp?.captureAlbum ? async () => {
+      const r = await api('/captures/folder', { live: true }).catch(() => null);
+      if (r?.configured === false && capBox.isConnected) capBox.innerHTML = `<p class="small">Not set up, and not needed for the album on this ${DEVICE}. It is for screenshots and clips that are already on your server.</p><a class="btn" href="/captures" data-link>About the server folder</a>`;
+    } : () => capturesStatus(capBox);
+    const seen = new MutationObserver(() => { if (pane.classList.contains('on')) { seen.disconnect(); read(); } });
     seen.observe(pane, { attributes: true, attributeFilter: ['class'] });
     capBox.addEventListener('click', (e) => {
       if (!e.target.closest('[data-refresh]')) return;

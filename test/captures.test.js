@@ -107,6 +107,70 @@ test('no folder required for a subscriber matching an iPhone album', async t=>{
   assert.equal((await h.call('/captures/library',null,{'sec-fetch-site':'cross-site'})).status,403);
   assert.equal((await h.call('/captures/media/unknown')).status,404);
 });
+test('a phone is told whether there is a folder without the folder being read, and only when signed in',async t=>{
+  assert.deepEqual(await app(t).ok('/captures/folder'),{configured:false});
+  // (one that can't be read is still a folder somebody set up)
+  assert.deepEqual(await app(t,folder(t)+'/missing').ok('/captures/folder'),{configured:true});
+  assert.equal((await app(t,'',{password:'synthetic-test'}).call('/captures/folder')).status,401);
+  assert.equal((await app(t).call('/captures/folder',null,{'sec-fetch-site':'cross-site'})).status,403);
+});
+test('the catalog is sent again only when something in it changed',async t=>{
+  const h=app(t);
+  const id=await h.add('Halo');
+  await h.ok('/sessions',{game_id:id,started_at:time,minutes:45});
+  const entry=h.db.prepare('SELECT id FROM entries WHERE game_id=?').get(id).id;
+  const run=(sql,...args)=>h.db.prepare(sql).run(...args);
+  const ask=since=>h.ok('/captures/library?since='+since);
+  const first=await ask('');
+  assert.equal(first.games[0].title,'Halo');
+  let seen=first.revision;
+  assert.deepEqual(await ask(seen),{unchanged:true,revision:seen});
+  assert.deepEqual(await ask('another'),first);
+  // what a match goes by, one thing at a time
+  const changes={
+    title:()=>run("UPDATE games SET title='Halo 2' WHERE id=?",id),
+    created:()=>run('UPDATE games SET created_at=created_at+1 WHERE id=?',id),
+    alias:()=>run("UPDATE entries SET title='Halo Two' WHERE id=?",entry),
+    console:()=>run(`UPDATE entries SET meta='{"played_on":"Xbox"}' WHERE id=?`,entry),
+    copy:()=>run("UPDATE entries SET platform='steam',ext_id='620' WHERE id=?",entry),
+    minutes:()=>run('UPDATE sessions SET minutes=50'),
+    times:()=>run('UPDATE sessions SET started_at=started_at-60000'),
+    confidence:()=>run("UPDATE sessions SET confidence='pinned'"),
+    achievement:()=>run("INSERT INTO achievements(entry_id,ach_id,name,unlocked,unlocked_at,first_seen_at,updated_at) VALUES(?,'a','A',1,?,1,1)",entry,time+1000),
+    earned:()=>run('UPDATE achievements SET unlocked_at=unlocked_at+1000'),
+    signs:()=>run('UPDATE entries SET hist=? WHERE id=?',JSON.stringify({anchors:[time+5000]}),entry),
+    ignored:()=>run('UPDATE entries SET excluded=1 WHERE id=?',entry),
+    counted:()=>run('UPDATE entries SET excluded=0 WHERE id=?',entry),
+    hidden:()=>run('UPDATE games SET hidden=1 WHERE id=?',id),
+    shown:()=>run('UPDATE games SET hidden=0 WHERE id=?',id),
+    removed:()=>run('DELETE FROM sessions'),
+  };
+  for (const [name,change] of Object.entries(changes)) {
+    change();
+    const next=await ask(seen);
+    assert.equal(next.unchanged,undefined,name);
+    assert.ok(Array.isArray(next.games),name);
+    seen=next.revision;
+    assert.equal((await ask(seen)).unchanged,true,name);
+  }
+  // a note is no part of it
+  run("UPDATE games SET notes='private' WHERE id=?",id);
+  assert.equal((await ask(seen)).unchanged,true);
+});
+test('the shorter catalog says the same as the full one an earlier app gets',async t=>{
+  const h=app(t);
+  const id=await h.add('Halo');
+  await h.ok('/sessions',{game_id:id,started_at:time,minutes:45});
+  h.db.prepare("INSERT INTO sessions(entry_id,kind,source,minutes,window_start,window_end,created_at) SELECT id,'estimate','sync',30,?,?,1 FROM entries").run(time-9e6,time-5e6);
+  const full=await h.ok('/captures/library'), {revision,...short}=await h.ok('/captures/library?since=');
+  assert.equal('revision' in full,false);
+  const said=c=>({...c,sessions:c.sessions.map(s=>{
+    const exact=s.start!=null && s.end!=null;
+    return [s.game,s.kind,s.source,s.confidence ?? null,s.start ?? null,s.end ?? null,exact ? null : s.from ?? null,exact ? null : s.to ?? null,s.minutes,s.day];
+  })});
+  assert.equal(short.sessions.length,2);
+  assert.deepEqual(said(short),said(full));
+});
 test('server-only folder route stays out of the on-device runtime',async t=>{
   const h=app(t,folder(t),{runtime:'ios'});
   assert.equal((await h.call('/captures')).status,404);
