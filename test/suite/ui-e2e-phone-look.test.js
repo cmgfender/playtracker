@@ -200,8 +200,18 @@ describe('the iPhone app answers as iOS does', UI, () => {
       assert.equal(new URL(h.page.url()).pathname, '/library');
       await h.page.locator('.toast button:has-text("Undo")').click();
       await waitUntil(() => fav() === was, { message: 'undone' });
+      // (Favorite and its Undo each draw the list again: the next swipe is for the rows that stay)
+      await h.page.waitForSelector('.toast:has-text("Undone")');
+      await h.page.evaluate((sel) => new Promise((settled) => {
+        let seen = null; let since = 0;
+        const look = () => {
+          const now = document.querySelector(sel);
+          if (now !== seen) { seen = now; since = performance.now(); }
+          if (seen && !document.querySelector('#view[aria-busy]') && performance.now() - since > 600) settled(); else setTimeout(look, 50);
+        };
+        look();
+      }), `${row}[data-game="${id}"]`);
       // Add play is the game's own sheet
-      await h.page.waitForSelector(`${row}[data-game="${id}"]`);
       await drag(h.page, row, -120, 0);
       await h.page.locator('.sess-acts .sa-play').click();
       await h.page.waitForSelector('.modal');
