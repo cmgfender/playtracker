@@ -74,7 +74,7 @@ function gameCurve(series, mode, g) {
     const short = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
     const long = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     return barChart(cols.map((c, i) => {
-      if (c.kind === 'gap') return { label: spanWords(c.months, { short: true }), name: `${long(c.from)} to ${long(c.to)}`, value: 0, tip: `${long(c.from)} to ${long(c.to)}: no play for ${spanWords(c.months)}`, stack: [] };
+      if (c.kind === 'gap') return { pause: true, label: spanWords(c.months, { short: true }), name: `${long(c.from)} to ${long(c.to)}`, value: 0, tip: `${long(c.from)} to ${long(c.to)}: no play for ${spanWords(c.months)}`, stack: [] };
       const x = c.s;
       const first = i === 0 || cols[i - 1].kind === 'gap' || x.key.endsWith('-01');
       return { label: cols.length > 12 ? (first ? x.key.slice(0, 4) : '') : first ? `${short(x.key)} ’${x.key.slice(2, 4)}` : short(x.key), name: x.name, value: x.minutes, tip: `${x.name}: ${x.minutes ? fmtMin(x.minutes) : 'no play'}${parts(x).length ? ` (${parts(x).map(([, l, m]) => `${fmtMin(m)} ${l.toLowerCase()}`).join(', ')})` : ''}${x.sessions ? ` · ${plural(x.sessions, 'session')}` : ''}${x.unlocked ? ` · ${x.unlocked} unlocked` : ''}`,

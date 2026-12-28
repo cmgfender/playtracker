@@ -237,7 +237,9 @@ export function niceScale(max, { target = 4, unit = 'min' } = {}) {
 
 /** Plot area inside a box: left padding fits the widest y label. */
 export function plotArea({ w, h }, yLabels = [], { top = 8, bottom = 20, right = 2 } = {}) {
-  const left = Math.max(30, Math.ceil(Math.max(0, ...yLabels.map(textWidth))) + 8);
+  // ("30m" is as long as "24h" and wider: an m takes the room of two digits)
+  const wide = (t) => textWidth(t) + (/m/.test(t) ? 4.5 * remScale() : 0);
+  const left = Math.max(30, Math.ceil(Math.max(0, ...yLabels.map(wide))) + 8);
   return { x: left, y: top, w: Math.max(1, w - left - right), h: Math.max(1, h - top - bottom), W: w, H: h };
 }
 
@@ -282,7 +284,7 @@ function periodLabels(a, labels, X) {
   };
   labels.forEach((l, i) => { if (l.year) place(l, i); });
   let from = 0;
-  labels.forEach((l, i) => { if (l.year) from = i; else if ((i - from) % every === 0 && l.label) place(l, i); });
+  labels.forEach((l, i) => { if (l.year) from = i; else if ((l.pause || (i - from) % every === 0) && l.label) place(l, i); });
   return placed.sort((p, q) => p.i - q.i).map((p) => `<text x="${r1(p.cx)}" y="${a.H - 5}" text-anchor="middle">${esc(p.text)}</text>`).join('');
 }
 
@@ -394,7 +396,9 @@ registerChart('bar', (data, opts, box) => {
   });
   // labels at most every 32px (wider labels need more), thinned again if they would touch
   const mid = (i) => a.x + i * slot + slot / 2;
-  const labels = opts.labelEvery ? xLabels(a, data.map((d, i) => ({ x: mid(i), text: i % opts.labelEvery === 0 ? d.label : '' }))) : periodLabels(a, data, mid);
+  // (a pause between months, "4 yrs", is named where the months leave room)
+  const labels = data.some((d) => d.pause) ? periodLabels(a, data.map((d) => ({ label: d.label, pause: d.pause, year: !!d.label && !d.pause })), mid)
+    : opts.labelEvery ? xLabels(a, data.map((d, i) => ({ x: mid(i), text: i % opts.labelEvery === 0 ? d.label : '' }))) : periodLabels(a, data, mid);
   return {
     fine: fine && data.some((d) => d.stack?.some((s) => s.value > 0 && s.key in HISTORY_ORDER)),
     defs: defsFor(marks),
@@ -407,6 +411,7 @@ registerChart('bar', (data, opts, box) => {
  * Bar chart. data: [{ label, name?, value, color?, stack?: [{ key, value, color }], tip?, href? }]
  * A bar with an href opens it on click, and on Enter when the chart has opts.keys; opts.hrefHint
  * ends its tooltip ("… · see sessions").
+ * `pause: true` marks a column that stands for months left out: the other labels go before its own.
  * `label` is the x axis text, `name` the longer form used in tooltips and the summary.
  * opts: { title (aria summary), size: 'page' | 'card' | 'small', color, unit: 'min' | 'count',
  *   labelEvery, formatTick, maxBar (px), summary(data) }
@@ -763,6 +768,7 @@ export const swimlanes = (data, opts = {}) => chart('lanes', data, opts);
  * the line. Under the plot: sessions per month (bars) and unlocks (dots).
  */
 const MONTH_SHORT = (key) => dateText(`${key}-01T12:00`, { month: 'short' });
+const monthYear = (key) => `${MONTH_SHORT(key)} ’${key.slice(2, 4)}`;
 const MONTH_LONG = (key) => dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
 /** What a month's minutes rest on, in words: "6h assumed from achievements", "3h (1h tracked, 2h estimated)". */
 function monthKinds(s) {
@@ -778,7 +784,9 @@ registerChart('curve', ({ series }, opts, box) => {
   const n = cols.length;
   const months = cols.filter((c) => c.kind === 'month');
   const hasS = series.some((s) => s.sessions); const hasU = series.some((s) => s.unlocked);
-  const strips = (hasS ? 22 : 0) + (hasU ? 22 : 0);
+  // (with larger text the first row stands a little further down, clear of the axis' 0)
+  const drop = 6 + Math.round(12 * Math.max(0, remScale() - 1));
+  const strips = (hasS ? 22 : 0) + (hasU ? 22 : 0) + (hasS || hasU ? drop - 6 : 0);
   const tot = (c) => (c.s ? c.s.cumulative_tracked + c.s.cumulative_estimated : 0);
   const totals = cols.map(tot);
   const total = totals.at(-1) || 0;
@@ -790,24 +798,27 @@ registerChart('curve', ({ series }, opts, box) => {
   // ---- where each column sits: breaks and the tail have a fixed width, months share the rest
   const tail = cols.at(-1)?.kind === 'tail' ? cols.at(-1) : null;
   const G = a.w < 420 ? 22 : 30;
+  const gapsW = cols.filter((c) => c.kind === 'gap').length * G;
   let quiet = null; let T = 0;
   if (tail) {
-    const room = a.w * 0.34;
+    // (many breaks leave it less room, or it would be written over the curve)
+    const room = Math.min(a.w * 0.36, a.w * 0.6 - gapsW);
     const say = [`Quiet since ${MONTH_LONG(tail.since.key)}`, `Quiet since ${tail.since.key.slice(0, 4)}`, `Since ${tail.since.key.slice(0, 4)}`].find((t) => textWidth(t) + 16 <= room);
     quiet = say || null;
-    T = say ? textWidth(say) + 16 : Math.max(36, a.w * 0.12);
+    // (nothing said over it: the last month played is named under the plot, clear of "Now")
+    T = say ? textWidth(say) + 16 : Math.max(36, a.w * 0.12, textWidth(monthYear(tail.since.key)) / 2 + textWidth('Now') + 10);
   }
   // each step to the next column: [fixed px, month slots]. Into a break, half its width; out of one,
   // the other half and a month (the climb of the month after a pause is drawn over a month, not 15px)
   const steps = cols.slice(1).map((c, k) => (c.kind === 'tail' ? [T, 0] : c.kind === 'gap' ? [G / 2, 0] : cols[k].kind === 'gap' ? [G / 2, 1] : [0, 1]));
-  let fixed = steps.reduce((s, [f]) => s + f, 0);
   const units = steps.reduce((s, [, k]) => s + k, 0);
-  // breaks never take more than half the width; with no month-to-month steps they share all of it
-  const squeeze = units ? Math.min(1, (a.w * 0.5) / Math.max(1, fixed)) : a.w / Math.max(1, fixed);
-  fixed *= squeeze;
-  const u = units ? (a.w - fixed) / units : 0;
+  // breaks give way so that the months keep room; the tail keeps its width, for what is written at it.
+  // With no month-to-month steps they share all of it
+  const squeeze = units ? Math.min(1, Math.max(a.w * 0.5 - T, a.w * 0.3) / Math.max(1, gapsW)) : (a.w - T) / Math.max(1, gapsW);
+  const wide = steps.map(([f], k) => (cols[k + 1].kind === 'tail' ? f : f * squeeze));
+  const u = units ? (a.w - wide.reduce((s, f) => s + f, 0)) / units : 0;
   const xs = [a.x];
-  steps.forEach(([f, k]) => xs.push(xs.at(-1) + f * squeeze + k * u));
+  steps.forEach(([, k], i) => xs.push(xs.at(-1) + wide[i] + k * u));
   if (n === 1) xs[0] = a.x + a.w / 2;
   const X = (i) => xs[i];
 
@@ -871,7 +882,7 @@ registerChart('curve', ({ series }, opts, box) => {
 
   // ---- sessions and unlocks under the plot, at each month
   let strip = ''; let side = '';
-  let sy = foot + 6;
+  let sy = foot + drop;
   const mi = cols.map((c, i) => (c.kind === 'month' ? i : -1)).filter((i) => i >= 0);
   if (hasS) {
     const mx = Math.max(1, ...series.map((s) => s.sessions));
@@ -923,14 +934,15 @@ registerChart('curve', ({ series }, opts, box) => {
       if (yearsOnly) {
         if (jan || first) want.push({ x: X(i), text: k.slice(0, 4), p: 1 });
         else if (['-04', '-07', '-10'].includes(k.slice(4))) want.push({ x: X(i), text: MONTH_SHORT(k), p: 2 });
-      } else want.push({ x: X(i), text: jan || first ? `${MONTH_SHORT(k)} ’${k.slice(2, 4)}` : MONTH_SHORT(k), p: jan || first ? 1 : 2 });
+      } else want.push({ x: X(i), text: jan || first ? monthYear(k) : MONTH_SHORT(k), p: jan || first ? 1 : 2 });
     }
   });
+  if (tail && !quiet) want.push({ x: X(n - 2), text: yearsOnly ? tail.since.key.slice(0, 4) : monthYear(tail.since.key), p: 0 });
   const placed = [];
   for (const p of [0, 1, 2]) {
     for (const l of want.filter((w) => w.p === p)) {
       const half = textWidth(l.text) / 2;
-      const cx = l.end ? Math.min(a.W - half - 2, l.x) : Math.min(a.W - half - 2, Math.max(a.x - 2 + half, l.x));
+      const cx = l.end ? Math.min(a.W - half - 4, l.x) : Math.min(a.W - half - 2, Math.max(a.x - 2 + half, l.x));
       if (placed.some((q) => q.y === l.y && cx - half < q.r + 6 && cx + half > q.l - 6)) continue;
       placed.push({ ...l, cx, l: cx - half, r: cx + half });
     }
