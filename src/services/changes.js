@@ -133,7 +133,7 @@ function capture(db, scope) {
 // (inference, the saved rows of a confirmed estimate) are never put back as they were. An undo
 // puts back what you set and dates the history again from it, so it can never leave rows that
 // no longer add up (an older fix undone after a newer one, a re-dating since the fix).
-const DERIVED_HIST = new Set(['inference']);
+const DERIVED_HIST = new Set(['inference', 'told_parts']);
 const derived = (t, row) => t.name === 'sessions' && row.source === 'inferred';
 /** hist as you set it: without what dating it wrote. */
 function histInputs(json) {
