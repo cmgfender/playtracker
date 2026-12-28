@@ -579,3 +579,22 @@ test('a truncated reply cannot confirm a write or hide an ordinary rejection',as
     await assert.rejects(refused.api('/sessions',{method}),e=>e.status===409&&e.message==='Library changed');
   }
 });
+
+test('a cancelled household badge read or ended grant cannot start another personal request', async () => {
+  const fn = src.match(/async function refreshDupeBadge\(\) \{[\s\S]*?\n\}/)[0];
+  const refresh = new Function('state', 'api', 'applyBadges', fn + '\nreturn refreshDupeBadge();');
+  const c = client({send:offline});
+  c.state.household = {device:'tablet'};
+  await refresh(c.state, c.api, () => {});
+  assert.deepEqual(c.calls, ['/logs?level=error&limit=1']);
+  // A restricted logs endpoint alone need not prevent a valid library badge.
+  for (const status of [401, 403]) {
+    const calls = [];
+    await refresh({household:{device:'tablet'}}, async path => {
+      calls.push(path);
+      if (calls.length === 1) throw Object.assign(new Error('Unavailable'), {status});
+      return {counts:{suggestions:1,double_counted:0,different_games:0}};
+    }, () => {});
+    assert.equal(calls.length, status === 401 ? 1 : 2);
+  }
+});
