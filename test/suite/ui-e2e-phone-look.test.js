@@ -113,6 +113,69 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a sheet under a finger: the page comes out of the dark, a pull upward gives a little, a throw carries on', async () => {
+    const h = await inApp(`/game/${gameId}`);
+    try {
+      await h.page.locator('#g-more').tap();
+      await h.page.waitForSelector('.modal #g-fixes');
+      await h.page.waitForTimeout(450); // (it has come up)
+      const dim = () => h.page.evaluate(() => Number(getComputedStyle(document.querySelector('.overlay')).backgroundColor.match(/[\d.]+(?=\))/)[0]));
+      assert.equal(await dim(), 0.35);
+      // held halfway down: half as dark, and the sheet is where the finger is
+      const held = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const el = m.querySelector('#g-fixes');
+        const r = el.getBoundingClientRect(); const x = r.left + 40; const y = r.top + 10; const half = Math.round(m.offsetHeight / 2);
+        const fire = (type, to) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: to }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+        fire('touchstart', y);
+        for (let i = 1; i <= 10; i++) { fire('touchmove', y + half * i / 10); await new Promise((f) => setTimeout(f, 30)); }
+        const at = { y: new DOMMatrix(getComputedStyle(m).transform).m42, half, dim: Number(getComputedStyle(m.parentElement).backgroundColor.match(/[\d.]+(?=\))/)[0]) };
+        await new Promise((f) => setTimeout(f, 200)); // the finger rests, then lifts: nothing is thrown, and past a third it closes
+        fire('touchmove', y + 20); await new Promise((f) => setTimeout(f, 200));
+        fire('touchend', y + 20);
+        return at;
+      });
+      assert.equal(held.y, held.half);
+      assert.ok(Math.abs(held.dim - 0.175) < 0.01, `dimmed ${held.dim}`);
+      // (brought back up to 20px and let go at rest: it stays, in its place and as dark as before)
+      await waitUntil(() => h.page.evaluate(() => document.querySelector('.modal').style.transform === ''), { message: 'back in place' });
+      assert.equal(await h.page.locator('.overlay:not(.closing)').count(), 1);
+      await waitUntil(async () => await dim() === 0.35, { message: 'dark again' });
+      // its top bar pulled upward: it gives a little and no more, and comes back
+      const up = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const mh = m.querySelector('.mh');
+        const r = mh.getBoundingClientRect(); const x = r.left + 60; const y = r.top + 20;
+        const fire = (type, to) => mh.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, clientX: x, clientY: to }));
+        mh.setPointerCapture = () => {}; // (no such finger to hold on to here)
+        fire('pointerdown', y); fire('pointermove', y - 100);
+        const a = new DOMMatrix(getComputedStyle(m).transform).m42;
+        fire('pointermove', y - 5000);
+        const b = new DOMMatrix(getComputedStyle(m).transform).m42;
+        const under = getComputedStyle(m).boxShadow;
+        fire('pointerup', y - 5000);
+        return { a, b, under };
+      });
+      assert.equal(up.a, -25);
+      assert.equal(up.b, -40);
+      assert.match(up.under, /0px 60px 0px/, 'the sheet goes on below its edge');
+      await waitUntil(() => h.page.evaluate(() => document.querySelector('.modal').style.transform === ''), { message: 'back in place' });
+      assert.equal(await h.page.locator('.overlay:not(.closing)').count(), 1);
+      // thrown downward from near its top: closes, the rest of the way at that speed
+      const out = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const el = m.querySelector('#g-fixes');
+        const r = el.getBoundingClientRect(); const x = r.left + 40; const y = r.top + 10;
+        const fire = (type, to) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: to }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+        fire('touchstart', y);
+        for (let i = 1; i <= 4; i++) { fire('touchmove', y + 20 * i); await new Promise((f) => setTimeout(f, 16)); }
+        fire('touchend', y + 80);
+        return { ms: parseFloat(m.style.getPropertyValue('--out-ms')), closing: m.parentElement.classList.contains('closing'), run: getComputedStyle(m).animationDuration };
+      });
+      assert.ok(out.closing, 'a short, quick throw closes it');
+      assert.ok(out.ms >= 140 && out.ms <= 300, `${out.ms}ms`);
+      assert.equal(parseFloat(out.run) * 1000, out.ms);
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'gone' });
+    } finally { await h.close(); }
+  });
+
   test('a session swiped to the left opens to edit; a small or upright drag does nothing', async () => {
     const h = await inApp('/sessions');
     try {
