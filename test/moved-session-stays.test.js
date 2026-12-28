@@ -146,3 +146,20 @@ for (const [name, back, joined] of [['to its own time', 0, true], ['a few minute
     assert.equal(t.h.db.prepare('SELECT playtime_min m FROM entries').get().m, 720);
   } finally { await t.h.close(); }
 });
+
+for (const shift of [6, 15, 30, 60]) test('an overlapping move from the older version survives a new reading, ' + shift + ' minutes', async () => {
+  const t = await xbox();
+  try {
+    t.read(T, 600, T - 3 * DAY);
+    t.poll(T + 10 * MIN, T + 70 * MIN); t.read(T + 70 * MIN, 660, T + 70 * MIN);
+    const [s] = t.plays();
+    const to = [s.a - shift * MIN, s.z - shift * MIN];
+    await t.h.patch(`/sessions/${s.id}`, { started_at: to[0], ended_at: to[1], note: 'With Sam' });
+    // Older moves stored the intent without a copy of the original clock.
+    t.h.db.prepare("UPDATE sessions SET basis = 'moved' WHERE id = ?").run(s.id);
+    t.poll(T + 75 * MIN, T + 130 * MIN); t.read(T + 130 * MIN, 720, T + 130 * MIN);
+    assert.deepEqual(t.plays().map(span), [[...to, 60], [T + 70 * MIN, T + 130 * MIN, 60]]);
+    assert.equal(t.h.db.prepare('SELECT note FROM sessions WHERE id = ?').get(s.id).note, 'With Sam');
+    assert.equal(t.h.db.prepare('SELECT playtime_min m FROM entries').get().m, 720);
+  } finally { await t.h.close(); }
+});
