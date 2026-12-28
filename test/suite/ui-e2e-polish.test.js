@@ -108,9 +108,19 @@ describe('Vestigo web UI, polish', UI, () => {
     page.on('request', (r) => { if (r.url().includes('/api/v1/settings') && r.method() === 'GET') fetches.push(r.url()); });
     try {
       // the list, grouped, with each section's value; no section open
-      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['YOUR ACCOUNTS', 'DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS', 'HELP', 'ADVANCED']);
+      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['YOUR ACCOUNTS', 'PEOPLE', 'DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS', 'HELP', 'ADVANCED']);
       assert.equal(await page.locator('.set-pane.on').count(), 0, 'a phone opens on the list');
       assert.match(await page.locator('[data-val="schedule"]').innerText(), /\S/, 'the sync row says the schedule');
+      // The server's optional Household entry opens in place and returns
+      // keyboard focus to the row, just like the existing settings.
+      const household = page.locator('.set-row[data-open="household"]');
+      await household.click();
+      await page.locator('#household.on').waitFor();
+      assert.equal(new URL(page.url()).hash, '#household');
+      assert.equal((await page.locator('#set-h1').innerText()).trim(), 'Household');
+      await page.goBack();
+      await page.locator('#set-list').waitFor({ state:'visible' });
+      assert.ok(await household.evaluate(b=>b===document.activeElement));
       // drill in
       await page.locator('.set-row[data-open="detection"]').click();
       await page.locator('#detection.on').waitFor();
