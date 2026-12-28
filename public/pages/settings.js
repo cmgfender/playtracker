@@ -654,7 +654,7 @@ Celeste,PC,1:30</pre>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
             <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
-            <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
+            <p><b>GOG Galaxy</b> · Exit GOG Galaxy, then choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> (paste that into File Explorer, because Windows hides the folder). Hours and last play come in, also for Epic and other stores you connected to Galaxy. The file goes only to your ${BRAND.name} server, which reads play times and names from it and doesn’t keep it. If several people use Galaxy there, only the one who played most is included. The <code>gameDB.csv</code> of the GOG Galaxy Export Script works too.</p>
             <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. Every session the console logged comes in at its real time. If several people play, only the one who played most comes in.</p>
@@ -1096,7 +1096,7 @@ Celeste,PC,1:30</pre>
     const tables = new Set(gameTrackFiles(all.map((x) => x.name)));
     const files = all.filter((x) => (tables.size ? tables.has(x.name) : needed(x.name)));
     if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from a launcher or emulator” for the folder to choose.'); return; }
-    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
+    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem(files.some((x) => /galaxy-2\.0\.db$/i.test(x.name)) ? 'This GOG Galaxy database is too large to read here. Use the GOG Galaxy Export Script and choose the gameDB.csv it makes.' : 'These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
     try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isText(x.name) ? { name: x.name, text: await textOf(x.f, x.name) } : { name: x.name, base64: await base64(x.f) }))) }); } catch {
