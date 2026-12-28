@@ -119,3 +119,39 @@ test('the scheduler does it once a day, and never while a sync runs', (t) => {
   app.sync.trim(now + 25 * HOUR);
   assert.ok(!ids().includes(3));
 });
+
+test('a run of interrupted starts cannot clear the last real sign-in warning', t => {
+  const { db, app, sync, recent, all } = library(t);
+  sync(1, 1, 400);
+  sync(2, 1, 300, { status: 'error' });
+  recent(100);
+  db.exec(`UPDATE syncs SET details = '{"auth":true}', error = 'Sign in' WHERE id = 2;
+    UPDATE syncs SET status = 'error', error = 'Interrupted by a restart' WHERE id >= 100`);
+  assert.equal(app.sync.signInProblem(1), true);
+  all();
+  assert.equal(app.sync.signInProblem(1), true);
+});
+
+test('several accounts share one limit for old hourly counters', t => {
+  const { db, now } = library(t);
+  const hour = Math.floor(now / HOUR);
+  tx(db, () => {
+    const put = db.prepare("INSERT INTO api_usage(account_id, hour, calls) VALUES (?, ?, 1)");
+    for (let id = 1; id <= 12; id++) {
+      db.prepare("INSERT OR IGNORE INTO accounts(id, platform, name, created_at) VALUES (?, 'steam', 'player', 0)").run(id);
+      for (let i = 0; i < 600; i++) put.run(id, hour - 2000 - i);
+      put.run(id, hour);
+    }
+  });
+  const size = () => db.prepare('SELECT COUNT(*) n FROM api_usage').get().n;
+  let before = size();
+  for (let round = 0; round < 20; round++) {
+    const more = trimSyncs(db, now);
+    const after = size();
+    assert.ok(before - after <= 500, 'deleted ' + (before - after) + ' in one turn');
+    before = after;
+    if (!more) break;
+  }
+  assert.equal(size(), 12);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM api_usage WHERE hour = ?').get(hour).n, 12);
+});
