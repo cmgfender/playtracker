@@ -120,6 +120,42 @@ window.addEventListener('storage',e => {
   }
 });
 
+// A 1.2 browser may still have its old worker when it loads the first
+// Household page. The worker itself can even recreate a solo session on
+// auth/status. Remember only that this origin requires live verification.
+const liveOnly='vestigo-household-live';
+let cleared=false;
+export function householdNeedsLiveStatus() {
+  try { return localStorage.getItem(liveOnly)==='1'; } catch { return false; }
+}
+
+export function allowSoloOffline() {
+  cleared=false;
+  try { localStorage.removeItem(liveOnly); } catch { /* disabled */ }
+}
+
+export async function discardSoloCache() {
+  // A connected phone can receive this status before it navigates. Revoke
+  // its IndexedDB labels now, including for reads already in flight.
+  try {
+    localStorage.removeItem('vestigo-offline-library');
+    localStorage.removeItem('vestigo-offline-revision');
+  } catch { /* disabled */ }
+  try { localStorage.setItem(liveOnly,'1'); } catch { /* disabled */ }
+  try {
+    if (!globalThis.caches || !await caches.has('vestigo-v2')) return;
+    const cache=await caches.open('vestigo-v2');
+    const existed=await cache.delete('/.vestigo-offline-session');
+    if (!existed && cleared) return;
+    const keys=await cache.keys();
+    await Promise.all(keys.filter(r=>{
+      const url=new URL(r.url);
+      return url.origin===location.origin && url.pathname.startsWith('/api/');
+    }).map(r=>cache.delete(r)));
+    cleared=true;
+  } catch { /* An unavailable cache must not lose a live setup or sign-in response. */ }
+}
+
 // A sign-in page can answer an API request, even with HTTP 200. Never
 // follow a redirect with a password, or trust a gateway's JSON as Vestigo.
 export const gatewayLink='<a class="btn" href="/" target="_blank" rel="noopener noreferrer">Open sign-in</a>';
@@ -146,6 +182,7 @@ async function readHousehold(path,options) {
   if (status && (!r.ok || typeof data.authenticated!=='boolean' ||
       typeof data.auth_enabled!=='boolean' || Boolean(data.household)!==marked)) throw unavailable();
   if (!r.ok) throw Object.assign(new Error(data.error || 'Please try again.'),{status:r.status});
+  if ((status && data.household) || path==='household/setup') await discardSoloCache();
   return data;
 }
 
@@ -206,9 +243,13 @@ function sheet(title, body, submit, run, {cancel=true, close}={}) {
   return dialog;
 }
 function finish(data, path='/') {
-  changing = true;
+  if (leaving || changing) return;
   if (!data.recovery) { leaveHousehold(path); return; }
   conceal();
+  // This is already an unlocked session, even before the first library page.
+  // Keep the recovery secret out of the device state and browser storage.
+  family={device:data.device,me:data.me,shared:data.shared};
+  watchSession();
   sheet('Keep your recovery code',details('Save this code somewhere private. You can use it to reset your password without internet access.')+
     `<code class="hh-code">${clean(data.recovery)}</code>`,'I’ve saved it',()=>leaveHousehold(path),{cancel:false});
 }
@@ -344,31 +385,48 @@ export function startHousehold(st,{token,probe}={}) {
     return true;
   }
 
+  watchSession();
+  document.addEventListener('click',e=>{ if(e.target.closest('[data-hh-menu]')) menu(); });
+  if (family.me.role==='Child') {
+    childHome();
+    return true;
+  }
+  return false;
+}
+
+function watchSession() {
   // Avoid showing a previous document from the browser's back-forward cache.
+  let previousTitle;
   function cover() {
+    previousTitle ??= document.title;
+    document.title='Vestigo';
     document.body.style.visibility='hidden';
     document.body.classList.add('hh-covered');
   }
   window.addEventListener('pagehide',cover);
   window.addEventListener('pageshow',e=>{ if(e.persisted) leaveHousehold('/',false); });
-  document.addEventListener('click',e=>{ if(e.target.closest('[data-hh-menu]')) menu(); });
-  let checking=false, hiddenAt=0;
+  // Each trip to the background invalidates any status read already in flight.
+  // A quick return must not wait for or reveal content from an older check.
+  let visit=0, checking=null, hiddenAt=0;
   async function check() {
-    if (leaving || changing || checking || document.hidden) return;
+    if (leaving || changing || checking===visit || document.hidden) return;
     if (family.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
-    checking=true;
+    const started=visit;
+    checking=started;
     try {
       const current = (await householdStatus()).household;
+      if (started!==visit || document.hidden || leaving || changing) return;
       if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
-      if (document.hidden || leaving || changing) return;
       if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
       family=current;
       hiddenAt=0;
       document.querySelector('#hh-retry')?.remove();
+      if (previousTitle!=null) document.title=previousTitle;
+      previousTitle=undefined;
       document.body.classList.remove('hh-covered');
       document.body.style.visibility='';
     } catch (err) {
-      if (leaving || changing || document.hidden || (!hiddenAt && !err.proxySignIn)) return;
+      if (started!==visit || leaving || changing || document.hidden || (!hiddenAt && !err.proxySignIn)) return;
       hiddenAt ||= Date.now();
       cover();
       // A modal sheet may already be open. Keep the retry controls above it.
@@ -392,21 +450,19 @@ export function startHousehold(st,{token,probe}={}) {
         button('retry','Try again',true)+'</div>';
       if (!retry.open) retry.showModal();
     }
-    finally { checking=false; }
+    finally { if (checking===started) checking=null; }
   }
-  document.addEventListener('visibilitychange',()=>{
+  function visibility() {
     if (changing || leaving) return;
     if (document.hidden) {
+      visit++;
       hiddenAt ||= Date.now();
       cover();
     } else check();
-  });
-  setInterval(check,15000);
-  if (family.me.role==='Child') {
-    childHome();
-    return true;
   }
-  return false;
+  document.addEventListener('visibilitychange',visibility);
+  if (document.hidden) visibility();
+  setInterval(check,15000);
 }
 
 function line(person, sub, actions='') {

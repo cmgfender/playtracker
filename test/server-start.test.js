@@ -42,6 +42,8 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     return tx;
   } }) };
   const body = [
+    // Include the same live-status guard for both browser and phone storage.
+    household.match(/const liveOnly=[\s\S]*?export async function discardSoloCache\(\) \{[\s\S]*?\n\}/)[0].replaceAll('export ', ''),
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
     'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
@@ -636,4 +638,28 @@ test('a cancelled household badge read or ended grant cannot start another perso
     }, () => {});
     assert.equal(calls.length, status === 401 ? 1 : 2);
   }
+});
+
+test('a live Household status retires solo phone answers even before a new page opens', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const game = {items:[{title:'Lantern Lake'}]};
+  let send = path => path === '/games' ? {body:game} : ok(path);
+  const phone = client({...stores, send:path => send(path)});
+  await phone.boot();
+  await phone.api('/games');
+  await tick();
+  send = offline;
+  assert.deepEqual(await phone.api('/games'), game);
+
+  // The server was converted from another device. The status request finishes
+  // before navigation, and then this phone loses its connection.
+  send = () => ({headers:{'X-Vestigo-Household':'1'},
+    body:{runtime:'server', auth_enabled:true, authenticated:false, household:{}}});
+  await phone.api('/auth/status');
+  send = offline;
+  await assert.rejects(phone.api('/games'), e => e.offline === true);
+  const cold = client({...stores, send:offline});
+  await cold.boot();
+  assert.match(cold.main.innerHTML, /Try again/);
+  assert.deepEqual(cold.calls, ['/auth/status']);
 });

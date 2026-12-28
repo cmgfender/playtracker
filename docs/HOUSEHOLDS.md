@@ -12,6 +12,12 @@ A Household is a server you run for friends and family. Everyone you invite gets
 
 The new member chooses a personal password and gets an empty library. Have each person add their own platform accounts and import files from their own profile. Names are display labels. Two people can use the same name. Choose different colors and use distinct personal passwords.
 
+### Upgrading an existing Unraid server
+
+1. Let any offline edits sync. Stop the Vestigo container and back up its complete appdata folder. Keep the same data mapping and server address when you update the container.
+2. Start Vestigo and check a familiar game, its playtime and a private note before setting up the Household. If the library looks empty, stop and check the mapping before continuing.
+3. After setup, check the same game as the owner. Use **Lock** before handing over a shared screen. Reopen Vestigo on every previously signed-in browser while it can reach the server. Verify that the old sessions ask for an unlock. A disconnected device can still hold its saved solo library until it reconnects.
+
 ## Invite someone away from home
 
 At home, use **Add member → Invite a device** as usual. Links open at the address you used to reach Vestigo. If that address is only available on your home network, sending the link alone will not connect a friend across town.
@@ -103,3 +109,7 @@ Preserve the original database and its adjacent `.household` directory together.
 A personal export or database backup covers one library. For full-server recovery, stop the server and copy the complete data directory including SQLite side files and the adjacent household directory. Protect the copy as sensitive. Test a restore in a separate location before relying on it. Review access and revoke stale grants after restoring a whole server snapshot. Never start a pre-household build against an active household directory. To roll back, use an isolated copy of the pre-setup database and retain the newer data separately.
 
 The home server must be reachable. A lost internet connection alone does not stop local play logging. Provider imports need connectivity to the provider. Household screens avoid replaying personal data from the browser's offline cache.
+
+### When one library is unavailable
+
+If one person sees **Library unavailable**, ask them to wait while you check the server. Stop the container, check the data mapping and folder permissions, and restore that member’s original folder if it is missing. Keep a copy of the current data before restoring anything. Do not create a replacement profile or substitute another person’s database. Restart Vestigo and have the member choose **Try again** and check their own history.
