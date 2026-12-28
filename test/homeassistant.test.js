@@ -49,6 +49,49 @@ async function home(t, { changes = true, password = 'correct horse' } = {}) {
 }
 const settle = () => new Promise((ok) => setTimeout(ok, 40));
 
+test('a slow Home Assistant push catches up when other accounts and the timer change together', async t => {
+  const h = await home(t);
+  const { sync, reporting } = h.app;
+  const steam = h.account('steam');
+  const xbox = h.account('xbox');
+  const manual = h.game('Local Game');
+  const observed = [];
+  const first = Promise.withResolvers(); const resume = Promise.withResolvers();
+  reporting.fetch = async (url, opts) => {
+    assert.equal(String(url), WEBHOOK);
+    const snapshot = JSON.parse(opts.body);
+    observed.push(snapshot.playing.map(p => p.title).sort());
+    if (observed.length === 1) { first.resolve(); await resume.promise; }
+    return Response.json({ vestigo: true });
+  };
+  const tell = (id, title) => sync.applyPresence(sync.account(id), title ? [{ extId: String(id), title }] : []);
+  tell(steam, 'Steam Game');
+  reporting.configure('homeassistant', { on: true, config: { url: WEBHOOK } });
+  const sending = reporting.send('homeassistant');
+  await first.promise;
+  try {
+    tell(xbox, 'Xbox Game');
+    assert.equal((await h.ha('POST', '/homeassistant/timer/start', { game_id: manual })).status, 200);
+    const all = await h.ha('GET', '/homeassistant/state');
+    assert.deepEqual(all.body.playing.map(p => p.title).sort(), ['Local Game', 'Steam Game', 'Xbox Game']);
+    tell(steam, null);
+  } finally { resume.resolve(); }
+  await sending;
+  const flush = async () => {
+    await reporting.tick(Date.now(), { live: true });
+    await reporting.sending.get('homeassistant');
+  };
+  await flush();
+  assert.deepEqual(observed, [['Steam Game'], ['Local Game', 'Xbox Game']]);
+  assert.equal((await h.ha('POST', '/homeassistant/timer/pause')).status, 200);
+  await flush();
+  assert.deepEqual(observed.at(-1), ['Xbox Game']);
+  tell(xbox, null);
+  await flush();
+  assert.deepEqual(observed.at(-1), []);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+});
+
 test('its key opens its own part of the API and nothing else', async (t) => {
   const h = await home(t, { changes: false }); const id = h.game('Example Quest');
   const first = await h.ha('GET', '/homeassistant/state');
@@ -182,6 +225,93 @@ test('looking now: once at a time, not too often, never at a paused account', as
   sync.looks.clear();
   db.prepare("UPDATE accounts SET config = '{\"presence\":\"off\"}' WHERE id = ?").run(id);
   assert.equal(sync.lookNow(id), false);
+});
+
+for (const late of ['offline', 'start', 'error', 'unverified']) {
+  test('a later Home Assistant push survives a slow platform poll • ' + late, async t => {
+    const h = await home(t);
+    const { sync } = h.app;
+    const a = h.account('steam');
+    const other = h.account('custom');
+    const push = (id, playing) => h.call('me', 'POST', '/accounts/' + id + '/presence', { playing });
+    const pending = Promise.withResolvers();
+    t.mock.method(providers.steam, 'presence', () => pending.promise);
+    const old = { extId: '7', title: 'Earlier' };
+    const now = [{ id: '8', title: 'Current' }];
+    sync.setPresencePaused(false);
+    const poll = sync.pollPresence(sync.account(a));
+    assert.equal((await push(other, [{ id: '8', title: 'Independent' }])).status, 200);
+    assert.equal((await push(a, late === 'start' ? [] : now)).status, 200);
+    if (late === 'error') pending.reject(new Error('old reply'));
+    else pending.resolve(late === 'unverified' ? { unverified: true } : { playing: late === 'start' ? [old] : [] });
+    await poll;
+    const titles = async () => (await h.ha('GET', '/homeassistant/state')).body.playing.map(p => p.title).sort();
+    assert.deepEqual(await titles(), late === 'start' ? ['Independent'] : ['Current', 'Independent']);
+    await sync.pollPresence(sync.account(a));
+    assert.deepEqual(await titles(), late === 'start' ? ['Earlier', 'Independent'] : ['Independent'], 'the next poll is still authoritative');
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+  });
+}
+
+test('a malformed push cannot stop the current game or start a phantom title', async t => {
+  const h = await home(t);
+  const id = h.account('custom');
+  const push = body => h.call('me', 'POST', '/accounts/' + id + '/presence', body);
+  assert.equal((await push({ playing: [{ id: 0, title: 'Current' }], interval_sec: '60' })).status, 200);
+  const rows = () => h.db.prepare('SELECT * FROM presence').all();
+  const before = rows();
+  for (const body of [
+    { playing: null }, { playing: [null, 99, {}] }, { playing: [{ id: {} }] },
+    { playing: [{ id: [] }] }, { playing: [{ id: false }] }, { playing: [{ title: '   ' }] },
+    ...[-600, 0, '120sec', 1.25, true, [1], 86401, '9007199254740993'].map(interval_sec => ({ playing: [], interval_sec })),
+  ]) {
+    assert.equal((await push(body)).status, 400, JSON.stringify(body));
+    assert.deepEqual(rows(), before);
+  }
+  assert.deepEqual((await push({ playing: [] })).body, { open: 0, closed: 1 });
+});
+
+test('a bad automation update leaves a pending platform answer usable', async t => {
+  const h = await home(t);
+  const { sync } = h.app;
+  const a = h.account('steam');
+  const pending = Promise.withResolvers();
+  t.mock.method(providers.steam, 'presence', () => pending.promise);
+  const poll = sync.pollPresence(sync.account(a));
+  assert.equal((await h.call('me', 'POST', '/accounts/' + a + '/presence', { playing: [{ id: {} }] })).status, 400);
+  pending.resolve({ playing: [{ extId: '9', title: 'Verified' }] });
+  await poll;
+  assert.deepEqual(sync.nowPlaying().map(p => p.title), ['Verified']);
+});
+
+test('two custom tracker automations can stop separately and pin their own totals', async t => {
+  const h = await home(t);
+  const a = h.account('custom'); const b = h.account('custom');
+  const push = async (id, path, body) => {
+    const result = await h.call('me', 'POST', '/accounts/' + id + '/' + path, body);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body;
+  };
+  const play = (id, on) => push(id, 'presence', { playing: on ? [{ id: 'shared' }] : [], interval_sec: 120 });
+  const report = (id, mins) => push(id, 'report', { games: [{ id: 'shared', title: id === a ? 'Local A' : 'Local B', playtime_minutes: mins }] });
+  const start = Date.now() + HOUR;
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  await report(a, 0); await report(b, 0);
+  t.mock.timers.tick(10 * MIN);
+  await Promise.all([play(a, true), play(b, true)]);
+  t.mock.timers.tick(29 * MIN);
+  await play(a, true); await play(b, true);
+  t.mock.timers.tick(MIN);
+  await play(a, false);
+  assert.deepEqual(h.app.sync.nowPlaying().map(p => p.title), ['Local B']);
+  t.mock.timers.tick(14 * MIN);
+  await play(b, true);
+  t.mock.timers.tick(MIN);
+  await play(b, false);
+  for (let i = 0; i < 2; i++) { await report(b, 45); await report(a, 30); }
+  const rows = h.db.prepare(`SELECT e.account_id, e.playtime_min, s.minutes, s.confidence
+    FROM sessions s JOIN entries e ON e.id=s.entry_id WHERE s.kind='play' ORDER BY e.account_id`).all();
+  assert.deepEqual(rows.map(r => [r.account_id, r.playtime_min, r.minutes, r.confidence]), [[a, 30, 30, 'exact'], [b, 45, 45, 'exact']]);
 });
 
 test('disconnecting from Settings ends the key', async (t) => {
