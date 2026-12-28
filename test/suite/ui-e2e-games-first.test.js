@@ -79,13 +79,19 @@ describe('what you came for comes first', UI, () => {
     const { page, close } = await visit('/milestones', PHONE, '.ms-badge');
     try {
       const seen = () => page.locator('.ms-badge:visible').count();
-      const [first, ...older] = await page.locator('.ms-year').evaluateAll((ys) => ys.map((y) => ({ open: y.open, n: y.querySelectorAll('.ms-badge').length })));
-      assert.ok(first.open && first.n > 14 && older.length && older.every((y) => !y.open));
-      assert.equal(await seen(), 12);
-      await page.locator('.ms-all').first().click();
-      assert.equal(await seen(), first.n);
-      await page.locator('.ms-year > summary').nth(1).click();
-      assert.equal(await seen(), first.n + Math.min(older[0].n, older[0].n > 14 ? 12 : Infinity));
+      const years = await page.locator('.ms-year').evaluateAll((ys) => ys.map((y) => ({ open: y.open, n: y.querySelectorAll('.ms-badge').length })));
+      const at = (y) => (y.n > 14 ? 12 : y.n); // what a year shows when it opens
+      assert.ok(years.length > 1 && years.every((y, i) => y.open === (i === 0)), JSON.stringify(years));
+      let shown = at(years[0]);
+      assert.equal(await seen(), shown);
+      // (in January the newest year has few yet: the long one is the year before)
+      const long = years.findIndex((y) => y.n > 14);
+      assert.ok(long === 0 || long === 1, JSON.stringify(years));
+      if (long) { await page.locator('.ms-year > summary').nth(1).click(); shown += 12; assert.equal(await seen(), shown); }
+      await page.locator('.ms-year').nth(long).locator('.ms-all').click();
+      shown += years[long].n - 12;
+      assert.equal(await seen(), shown);
+      if (!long) { await page.locator('.ms-year > summary').nth(1).click(); assert.equal(await seen(), shown + at(years[1])); }
     } finally { await close(); }
   });
 });
