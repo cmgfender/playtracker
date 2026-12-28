@@ -1577,7 +1577,8 @@ describe('a private "Game details" is not "these games have no achievements"', (
 
   test('nothing is stored as read, the rest of the library is not asked, release dates still arrive, and the account says why', async () => {
     assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v > 0').get().n, 0);
-    assert.ok(fake.calls.filter((c) => c.ep === 'achievements').every((c) => Number(c.params.appid) !== 106 && Number(c.params.appid) !== 107));
+    // (the first five, the two others to be sure, and the same again by the read that follows)
+    assert.ok(fake.count('achievements') <= 14);
     assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE json_extract(hist, '$.release_at') IS NOT NULL").get().n, IDS.length);
     assert.equal((await h.account(id)).achievements_private, true);
   });
@@ -1613,5 +1614,42 @@ describe('a private "Game details" is not "these games have no achievements"', (
     const n = fake.count('achievements');
     await run();
     assert.equal(fake.count('achievements'), n, 'once');
+  });
+});
+
+describe('five games marked private on a public Steam profile', () => {
+  const T = local(2026, 11, 1, 12);
+  const list = [{ apiname: 'A', achieved: 1, unlocktime: unix(T - 300 * DAY) }];
+  const HIDDEN = [201, 202, 203, 204, 205]; const OPEN = [206, 207, 208, 209, 210, 211];
+  test('are the only ones without achievements, in the first read and in later ones', async () => {
+    clock.freeze(); clock.set(T);
+    const fake = new FakeSteam();
+    useExternal(fake);
+    // the private ones have the most hours and were played last: asked first
+    for (const appid of HIDDEN) { fake.game(appid, { name: `Game ${appid}`, playtime_forever: 9000, rtime_last_played: unix(T - 2 * DAY) }); fake.achievements.set(appid, { status: 403 }); }
+    for (const appid of OPEN) { fake.game(appid, { name: `Game ${appid}`, playtime_forever: 600, rtime_last_played: unix(T - 90 * DAY) }); fake.achievements.set(appid, list); }
+    fake.on.appdetails = (u) => json({ [u.searchParams.get('appids')]: { success: true, data: { release_date: { coming_soon: false, date: '3 Mar, 2015' } } } });
+    const h = await startApp({ backgroundEnrichment: true });
+    try {
+      clock.flow();
+      const id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+      await h.sync.running.get(id)?.catch(() => {});
+      await waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 40_000, 'enrichment');
+      await h.settle();
+      const have = () => h.db.prepare('SELECT DISTINCT e.ext_id x FROM achievements a JOIN entries e ON e.id = a.entry_id ORDER BY x').all().map((r) => Number(r.x));
+      const quiet = async () => { assert.deepEqual(have(), OPEN); assert.equal((await h.account(id)).achievements_private, undefined); };
+      await quiet();
+      // only the private ones are due: nothing else in the run answers
+      h.db.prepare("UPDATE entries SET ach_v = 0 WHERE ext_id IN ('201', '202', '203', '204', '205')").run();
+      await h.sync.enrich(id);
+      await quiet();
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v = 0').get().n, 0, 'they are read: they show none');
+      // Steam does not answer the check: nothing is decided
+      h.db.prepare("UPDATE entries SET ach_v = 0 WHERE ext_id IN ('201', '202', '203', '204', '205')").run();
+      fake.on.achievements = (u) => (OPEN.includes(Number(u.searchParams.get('appid'))) ? new Response('{}', { status: 500 }) : null);
+      await h.sync.enrich(id);
+      await quiet();
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v = 0').get().n, 5);
+    } finally { await h.close(); useExternal(null); }
   });
 });

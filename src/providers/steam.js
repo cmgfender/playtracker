@@ -70,7 +70,10 @@ export function parseSteamAchievements(player, schema = null, percentages = null
 
 /** Steam keeps this player's achievements to itself ("Game details" is not Public): it says so for every game alike. */
 const notPublic = (err) => err.status === 403 && /not public/i.test(err.message);
-/** This many games said so and none was read: it is the profile, not a game or two marked as private. */
+/**
+ * This many games said so and none was read: then as many others are asked (showsAny), because the games
+ * asked first can be a few marked as private on a public profile.
+ */
 export const PRIVATE_AFTER = 5;
 
 /** Is this Steam's answer for a game? (Now and then it sends an empty one, which says nothing about its achievements.) */
@@ -368,8 +371,13 @@ export const steam = {
           if (!(err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
           if (notPublic(err)) refused.push(u);
           if (!answers && refused.length >= PRIVATE_AFTER) {
-            hidden = true;
-            for (const x of refused) { delete x.achievements; x.away = 'private'; }
+            const shows = await this.showsAny(account, entries.slice(0, i + 1).map((x) => x.id), ctx, apiGap);
+            if (shows) answers++; // a public profile: these games alone are private
+            else {
+              for (const x of refused) { delete x.achievements; x.away = 'private'; x.done = shows === false; }
+              if (shows === null) { updates.push(u); break; } // not known: the same titles again next time
+              hidden = true;
+            }
           }
         }
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
@@ -423,6 +431,26 @@ export const steam = {
   },
 
   /**
+   * Does Steam show this player's achievements for any other game than those that were refused? True or
+   * false; null when Steam did not say (no answer, turned away).
+   */
+  async showsAny(account, refused, ctx, gap) {
+    for (const appid of ctx.otherTitles?.(refused, PRIVATE_AFTER) || []) {
+      await gap();
+      if (ctx.stopped?.()) return null;
+      try {
+        const r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${encodeURIComponent(account.config.api_key)}&steamid=${account.state.steamid64}&appid=${encodeURIComponent(appid)}&l=english`, {}, { retries: 1 });
+        if (!answered(r)) return null;
+        return true;
+      } catch (err) {
+        // (400: a game without stats says nothing either way)
+        if (!notPublic(err) && err.status !== 400) return null;
+      }
+    }
+    return false;
+  },
+
+  /**
    * Read titles' achievements again (played since they were read, or never read): one
    * GetPlayerAchievements call per title plus the cached schema / rarity lookups, spaced like
    * enrichment, at most `maxCalls` requests.
@@ -455,8 +483,10 @@ export const steam = {
           updates.push(u);
           if (notPublic(err)) refused.push(u);
           if (!answers && refused.length >= PRIVATE_AFTER) {
+            const shows = await this.showsAny(account, updates.map((x) => x.entryId), ctx, gap);
+            if (shows) { answers++; continue; } // a public profile: these games alone are private
             for (const x of refused) { delete x.achievements; x.done = false; x.away = 'private'; }
-            return { updates, ...(was ? {} : { state: { ach_private: Date.now() } }) };
+            return { updates, ...(was || shows === null ? {} : { state: { ach_private: Date.now() } }) };
           }
           continue;
         }

@@ -944,6 +944,11 @@ export class SyncService {
       },
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => live() ? knownAchievements(this.db, entryId) : [],
+      // ids of other played titles with stats, those whose achievements were read before first (steam.js showsAny)
+      otherTitles: (entryIds, n) => live() ? this.db.prepare(`SELECT ext_id FROM entries WHERE account_id = ? AND ${PLAYED_SQL}
+        AND id NOT IN (SELECT value FROM json_each(?)) AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1
+        ORDER BY EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = entries.id) DESC, RANDOM() LIMIT ?`)
+        .all(account.id, JSON.stringify(entryIds), n).map((r) => r.ext_id) : [],
       cache: this.platformCache,
       // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
       signIns: { get: () => live() ? this.settings.get('nintendo_sign_ins') || {} : {}, set: (v) => { if (live()) this.settings.set({ nintendo_sign_ins: v }); } },
