@@ -97,11 +97,11 @@ test('the plays SQLite writes out for Captures read as the objects do', (t) => {
   const same = (options) => assert.equal(JSON.stringify(JSON.parse(JSON.stringify(captureCatalogText(db, options)))), JSON.stringify(captureCatalog(db, options)));
   for (const options of [{}, { manualLabels: true }, { identitiesOnly: true }]) same(options);
   assert.ok(captureCatalogText(db) instanceof JsonText);
-  // a part of a minute is written by JavaScript, digit for digit
-  db.prepare('UPDATE sessions SET minutes=? WHERE id=(SELECT MIN(id) FROM sessions WHERE kind=?)').run(100 / 3, 'play');
+  // a time with a part of a millisecond is written by JavaScript, digit for digit
+  db.prepare('UPDATE sessions SET started_at=started_at+? WHERE id=(SELECT MIN(id) FROM sessions WHERE kind=?)').run(1 / 3, 'play');
   same({});
   assert.equal(captureCatalogText(db) instanceof JsonText, false);
-  db.prepare('UPDATE sessions SET minutes=33 WHERE minutes<>round(minutes)').run();
+  db.prepare('UPDATE sessions SET started_at=CAST(started_at AS INTEGER)').run();
   // more plays than are sent: the same ones, and told so
   db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50001)
     INSERT INTO sessions(entry_id,kind,source,minutes,window_start,window_end,started_at,ended_at,confidence,created_at)
