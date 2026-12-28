@@ -45,7 +45,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     // Include the same live-status guard for both browser and phone storage.
     household.match(/const liveOnly=[\s\S]*?export async function discardSoloCache\(\) \{[\s\S]*?\n\}/)[0].replaceAll('export ', ''),
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
-    "const setOffline = t => { state.offline = t; }, setTitle = () => {}, takeHouseholdLink = () => undefined, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
+    "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
     'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
     "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
     'const tapWaits = () => () => {};',
