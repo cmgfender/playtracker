@@ -116,6 +116,10 @@ export function storeTitle(title) {
 /** What is searched for a title: without the store's own words, "Borderlands4" as "Borderlands 4" and "NieR:Automata" as "NieR: Automata" (the search reads each as one word). */
 export const searchFor = (title) => searchText(storeTitle(title).title).replace(/([a-z]{4})(\d)/gi, '$1 $2').replace(/(\p{L}{4}):(?=\p{L}{3})/gu, '$1: ');
 const quote = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+/** What is read of a game that is not in the library. */
+const OUTSIDE_FIELDS = 'fields name,url,summary,first_release_date,total_rating,total_rating_count,game_type,game_status.status,parent_game,bundles,remasters,ports,expanded_games,'
+  + 'alternative_names.name,release_dates.platform,release_dates.date,platforms.name,platforms.abbreviation,cover.image_id,genres.name,themes.name,game_modes.name,player_perspectives.name,franchises.name,'
+  + 'involved_companies.developer,involved_companies.publisher,involved_companies.company.name';
 const chunks = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 const names = (list) => [...new Set((list || []).map((x) => (typeof x === 'object' ? x?.name : null)).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()))];
 
@@ -718,13 +722,27 @@ export class Igdb {
    * platform ids are sent, nothing about the library.
    */
   async wellKnown(platforms) {
-    const ask = (sort, offset) => this.query('games', 'fields name,url,summary,first_release_date,total_rating,total_rating_count,game_type,game_status.status,parent_game,bundles,remasters,ports,expanded_games,'
-      + 'alternative_names.name,release_dates.platform,release_dates.date,platforms.name,platforms.abbreviation,cover.image_id,genres.name,themes.name,game_modes.name,player_perspectives.name,franchises.name,'
-      + `involved_companies.developer,involved_companies.publisher,involved_companies.company.name; where platforms = (${platforms.join(',')}) & game_type = (0,4,8,9,10,11) & version_parent = null`
+    const ask = (sort, offset) => this.query('games', `${OUTSIDE_FIELDS}; where platforms = (${platforms.join(',')}) & game_type = (0,4,8,9,10,11) & version_parent = null`
       + ` & total_rating != null & total_rating_count >= 20 & first_release_date != null; sort ${sort} desc; limit 500; offset ${offset};`);
     const lists = await Promise.all([ask('total_rating', 0), ask('total_rating', 500), ask('total_rating_count', 0)]);
     if (!lists.every(Array.isArray)) throw new ProviderError('IGDB did not return a list of games');
     return [...new Map(lists.flat().filter((g) => Number.isSafeInteger(g?.id) && typeof g.name === 'string' && g.name.trim()).map((g) => [g.id, g])).values()];
+  }
+
+  /**
+   * Games of all IGDB knows on these platforms that fit some words, the most rated first, 500 at most and
+   * from 5 ratings. groups: [[genre, theme, mode or perspective]] (one of each), from, to: years, terms: words
+   * in the name or summary.
+   */
+  async matching(platforms, { groups = [], from = null, to = null, terms = [] }) {
+    const any = (names) => { const list = `(${names.map(quote).join(',')})`; return `(${['genres', 'themes', 'game_modes', 'player_perspectives'].map((f) => `${f}.name = ${list}`).join(' | ')})`; };
+    const first = (year) => Math.floor(Date.UTC(year, 0, 1) / 1000);
+    const where = [`platforms = (${platforms.join(',')})`, 'game_type = (0,4,8,9,10,11)', 'version_parent = null', 'total_rating != null', 'total_rating_count >= 5', 'first_release_date != null',
+      ...(from ? [`first_release_date >= ${first(from)}`] : []), ...(to ? [`first_release_date < ${first(to + 1)}`] : []),
+      ...groups.map(any), ...terms.map((t) => `(name ~ *${quote(t)}* | summary ~ *${quote(t)}*)`)];
+    const list = await this.query('games', `${OUTSIDE_FIELDS}; where ${where.join(' & ')}; sort total_rating_count desc; limit 500;`);
+    if (!Array.isArray(list)) throw new ProviderError('IGDB did not return a list of games');
+    return list.filter((g) => Number.isSafeInteger(g?.id) && typeof g.name === 'string' && g.name.trim());
   }
 
   /** IGDB's typical times for these games, in minutes: Map(id -> main story), or null when it did not answer. */

@@ -203,6 +203,25 @@ describe('What should I play?', UI, () => {
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
   });
 
+  test('Who’s playing: narrows the picks, says why there are none, and is not remembered', async () => {
+    S.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) VALUES (?, 'mode', 'Split screen')").run(D.ids.ori);
+    const h = await home({ viewport: PHONE_SMALL }, { mode: 'new' });
+    const { page } = h;
+    try {
+      const who = card(page).getByLabel('Who’s playing');
+      await who.selectOption('couch');
+      await waitUntil(async () => (await card(page).locator('.sg-alt').count()) === 0 && (await mainTitle(page)) === 'Ori and the Will of the Wisps', { message: 'only the one for a couch' });
+      await who.selectOption('online');
+      await card(page).locator('.sg-empty', { hasText: 'not known to be for playing online' }).waitFor();
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      await page.reload();
+      await card(page).locator('.sg-main .sg-title').waitFor();
+      assert.equal(await card(page).getByLabel('Who’s playing').inputValue(), '');
+      clean(h);
+    } finally { S.db.prepare("DELETE FROM game_tags WHERE name = 'Split screen' AND game_id = ?").run(D.ids.ori); await h.close(); }
+  });
+
   test('More, Tune your picks: shows what the picks would be, keeps nothing until told to, and can be undone', async () => {
     const h = await home({ viewport: PHONE }, { mode: 'new' });
     const { page } = h;

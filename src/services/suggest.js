@@ -43,11 +43,11 @@ import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
-import { leanToward, ruledOut } from './gametaste.js';
+import { leanToward, ruledOut, tuned } from './gametaste.js';
 import { vibeText } from './vibes.js';
 import { reviewsFor } from './steamreviews.js';
-import { askGames } from './ask-games.js';
-import { seriesSteps, afterText, isLiked } from './suggest-order.js';
+import { askGames, libraryFacts, playsWith, WHO } from './ask-games.js';
+import { seriesSteps, afterText, isLiked, beforeSequel } from './suggest-order.js';
 import { usualNow } from './suggest-usual.js';
 import { BRAND } from '../brand.js';
 
@@ -83,6 +83,13 @@ const SCORE_CAP = 0.05;
 // the next in a series after one you finished: more when you rated that one 4 of 5 or higher
 const NEXT = 0.03;
 const NEXT_LIKED = 0.06;
+// the next in its series is one you wish for and comes out within half a year
+const BEFORE_SEQUEL = 0.08;
+// with this many stories in progress, a short one to start is worth more and a long one less
+const MANY = 3;
+const BUSY = 0.05;
+const inProgress = (g) => !g.hidden && !g.all_excluded && !g.finished_on && !['beaten', 'completed', 'dropped', 'wishlist'].includes(g.status)
+  && g.m60 >= 60 && g.ttb_main > 0 && g.minutes < g.ttb_main * 1.2; // (a game with no ending is never in the way)
 // what is left of a typical main story fits the time you have: from halfway in, as early on it says little
 const LAST_SITTING = 0.9;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
@@ -510,6 +517,7 @@ export function forecastWhy(f, all) {
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
  *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"),
  *         usual (start from the time you usually have at this hour; minutes is for when that is not known), now,
+ *         who (solo | couch | online: only games for that),
  *         taste (another tuning than the one kept, as retuned() gives it: nothing is written then) }
  */
 export function suggest(db, opts = {}) {
@@ -529,6 +537,8 @@ export function suggest(db, opts = {}) {
   const platforms = new Set(String(opts.platform || '').split(',').map((x) => x.trim()).filter(Boolean));
   const skip = new Set((opts.exclude || []).map(Number));
   const chase = !!opts.chase;
+  const who = opts.who || null;
+  if (who && !Object.hasOwn(WHO, who)) throw new HttpError(400, `who must be one of ${Object.keys(WHO).join(', ')}`);
 
   const { rows, lengths, overall, known, weekly } = libraryRows(db, now);
   const fb = feedbackMap(db, now);
@@ -539,7 +549,8 @@ export function suggest(db, opts = {}) {
   let justPlayed = null;
   if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0, not_who: 0 };
+  const facts = who ? libraryFacts(db) : null;
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
@@ -552,7 +563,7 @@ export function suggest(db, opts = {}) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
         : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)] ? LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)]
-          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : who && !playsWith(who, { kinds: facts.tags.get(g.id)?.kinds, steam: facts.steam.get(g.id) }) ? 'not_who' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);
@@ -592,6 +603,9 @@ export function suggest(db, opts = {}) {
   const reviews = db.prepare("SELECT 1 FROM settings WHERE key = 'steam_reviews' AND value = 'false'").get() ? new Map() : reviewsFor(db, scored.filter((c) => c.x.s.fresh > 0).map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   const steps = fresh.length ? seriesSteps(db, now).of : new Map();
+  const sequels = mode === 'keep' ? new Map() : beforeSequel(db, now);
+  // your own word on length goes first
+  const open = fresh.length && !(opts.taste ?? tuned(db)).dial.length ? rows.filter(inProgress).length : 0;
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -626,6 +640,18 @@ export function suggest(db, opts = {}) {
       c.score = clamp01(c.score + (isLiked(step.after) ? NEXT_LIKED : NEXT));
       c.x.why.next = { text: afterText(step.after), value: step.after.id, id: 'series_next', first: 2.5 };
     } else if (step?.before) c.x.why.before = { text: `${step.before.title} came before it, and you have that one too`, value: step.before.id, negative: true };
+    const sequel = sequels.get(c.g.id);
+    if (sequel) {
+      c.score = clamp01(c.score + BEFORE_SEQUEL);
+      c.x.why.sequel = { text: `${c.g.minutes >= 60 ? 'Finish' : 'Play'} it before ${sequel.title} comes out ${sequel.date}`, value: sequel.on, id: 'before_sequel', first: 12 };
+    }
+    if (open >= MANY && c.x.s.fresh > 0 && c.g.ttb_main > 0) {
+      const size = Math.max(-1, Math.min(1, Math.log2(c.g.ttb_main / 720) / 1.5)); // 12 hours is neither short nor long
+      c.score = clamp01(c.score - BUSY * size);
+      const hours = `about ${fmt(c.g.ttb_main >= 300 ? Math.round(c.g.ttb_main / 60) * 60 : roughly(c.g.ttb_main))}`;
+      if (size <= -0.3) { c.x.why.busy = { text: `Short, ${hours} to finish, and you have ${open} games in progress`, value: open, id: 'busy', first: 1.5 }; delete c.x.why.length; }
+      else if (size >= 0.3) c.x.why.busy = { text: `Long, ${hours} to finish, and you have ${open} games in progress`, value: open, negative: true };
+    }
     const like = alike.get(c.g.id);
     if (like) {
       c.score = clamp01(c.score - ALIKE * like.share);
@@ -685,6 +711,7 @@ export function suggest(db, opts = {}) {
     long,
     usual, // the time was set from this
     platform: platforms.size ? [...platforms].join(',') : null,
+    who,
     chase,
     seed,
     count,
@@ -710,6 +737,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.before) reasons.push({ id: 'series_before', text: x.why.before.text, value: x.why.before.value });
   if (x.why.reviews?.negative) reasons.push({ id: x.why.reviews.id, text: x.why.reviews.text, value: x.why.reviews.value });
+  if (x.why.busy?.negative) reasons.push({ id: 'busy_long', text: x.why.busy.text, value: x.why.busy.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
   if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });
