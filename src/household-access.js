@@ -1,6 +1,6 @@
 // A phone checks a route the owner already runs. The server never fetches a
 // supplied URL. The test contains no membership grant, household name or cookie.
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { env } from './env.js';
 import { HttpError } from './util.js';
 
@@ -41,7 +41,7 @@ export class HouseholdAccess {
     if (req.headers.origin!==p.origin || req.headers.host!==new URL(p.origin).host) {
       throw new HttpError(400,'This is a different address. Check the address and have your proxy preserve the original Host.');
     }
-    p.code ??= String(randomInt(100000,1000000));
+    p.code ??= String(100000 + randomBytes(4).readUInt32BE() % 900000);
     return { code:p.code };
   }
 
