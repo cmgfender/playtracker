@@ -460,6 +460,11 @@ export function register(r, app, ctx) {
       // note alone should never make a platform estimate appear exact.
       // Nor is a day you gave without a time, once you say when.
       if ((s.source === 'sync' || dayAlone) && st && en) sets.push("confidence = 'exact'");
+      // Moving both ends together can leave the old and new clocks overlapping.
+      // Remember that choice separately from a one-sided trim or polling drift.
+      if (s.source === 'sync' && s.kind === 'play' && s.basis == null && s.started_at != null && s.ended_at != null &&
+          ((st < s.started_at - 5 * MIN && en < s.ended_at - 5 * MIN) ||
+           (st > s.started_at + 5 * MIN && en > s.ended_at + 5 * MIN))) sets.push("basis = 'moved'");
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (s.source === 'inferred') keepRowEdit(db, s, { ...(note !== s.note ? { note: note ?? '' } : {}), ...(times ? { started_at: st, ended_at: en } : {}) });

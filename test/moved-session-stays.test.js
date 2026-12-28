@@ -94,3 +94,39 @@ test('a session you only corrected by a few minutes goes on as one', async () =>
     assert.deepEqual([all[0].a, all[0].m], [s.a - 10 * MIN, 120]);
   } finally { await t.h.close(); }
 });
+
+for (const shift of [5, 6, 30, 60]) test('move both ends earlier by ' + shift + ' minutes before the next poll', async () => {
+  const t = await xbox();
+  try {
+    t.read(T, 600, T - 3 * DAY);
+    t.poll(T + 10 * MIN, T + 70 * MIN); t.read(T + 70 * MIN, 660, T + 70 * MIN);
+    const [s] = t.plays();
+    const to = [s.a - shift * MIN, s.z - shift * MIN];
+    await t.h.patch(`/sessions/${s.id}`, { started_at: to[0], ended_at: to[1], note: 'With Sam' });
+    t.poll(T + 75 * MIN, T + 130 * MIN); t.read(T + 130 * MIN, 720, T + 130 * MIN);
+    t.poll(T + 135 * MIN, T + 145 * MIN); t.read(T + 145 * MIN, 735, T + 145 * MIN);
+    const all = t.plays();
+    assert.equal(t.h.db.prepare('SELECT note FROM sessions WHERE id = ?').get(s.id).note, 'With Sam');
+    if (shift <= 5) {
+      assert.equal(all.length, 1);
+      assert.equal(all[0].m, 135);
+    } else {
+      assert.deepEqual(all.map(span), [[...to, 60], [T + 70 * MIN, T + 145 * MIN, 75]]);
+    }
+    assert.equal(t.h.db.prepare('SELECT playtime_min m FROM entries').get().m, 735);
+  } finally { await t.h.close(); }
+});
+
+test('undo a move before the next read and the sitting continues', async () => {
+  const t = await xbox();
+  try {
+    t.read(T, 600, T - 3 * DAY);
+    t.poll(T + 10 * MIN, T + 70 * MIN); t.read(T + 70 * MIN, 660, T + 70 * MIN);
+    const [s] = t.plays();
+    await t.h.patch(`/sessions/${s.id}`, { started_at: s.a - 30 * MIN, ended_at: s.z - 30 * MIN });
+    const { items: [change] } = await t.h.get('/changes');
+    await t.h.post(`/changes/${change.id}/undo`);
+    t.poll(T + 75 * MIN, T + 130 * MIN); t.read(T + 130 * MIN, 720, T + 130 * MIN);
+    assert.deepEqual(t.plays().map(span), [[s.a, T + 130 * MIN, 120]]);
+  } finally { await t.h.close(); }
+});
