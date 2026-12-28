@@ -1,6 +1,7 @@
 // James Bond. The format is described in ../franchises.js.
 export default {
   id: 'james-bond', name: 'James Bond', aliases: ['James Bond', 'James Bond 007', '007'], prefix: ['james bond', '007', 'goldeneye'],
+  plain_titles: true,
   eras: [
     ['James Bond 007 (1984)', 'The first games', 'Side-on action on Atari consoles, then on the Mega Drive'],
     ['GoldenEye 007', 'GoldenEye and after', "Rare's shooter on Nintendo 64, and the film games that followed it"],
