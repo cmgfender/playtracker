@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { providers } from '../src/providers/index.js';
 import { createApp } from '../src/server.js';
@@ -457,6 +458,77 @@ test('the same player resolved from two different sign-ins is rejected before im
   await s.request('accounts/'+b.id+'/sync',{wait:true},409);
   assert.equal((await s.request('games')).total,0);
   assert.equal((await alex.request('games')).total_minutes,45);
+});
+
+test('an invitation cut short while its library was being made can be accepted again', async t => {
+  const {alex, client, restart, dir} = await fixture(t);
+  await alex.setup();
+  const pending = () => {
+    const members = new DatabaseSync(path.join(dir, 'members.db'), { readOnly:true });
+    try { return members.prepare("SELECT id FROM members WHERE state='pending'").get().id; } finally { members.close(); }
+  };
+  // the folder alone
+  const first = await alex.act('add', { name:'Sam', color:1, role:'Member' });
+  fs.mkdirSync(path.join(dir, pending()));
+  await client().act('accept', { token:first.token, password:sam.password, device:sam.device });
+  // the library made and marked as theirs, and the power gone before the directory said so
+  const second = await alex.act('add', { name:'Robin', color:2, role:'Member' });
+  const id = pending();
+  const members = new DatabaseSync(path.join(dir, 'members.db'));
+  members.exec(`CREATE TRIGGER cut BEFORE UPDATE OF state ON members WHEN NEW.id='${id}' BEGIN SELECT RAISE(ABORT,'cut'); END`);
+  await client().act('accept', { token:second.token, password:'Robin plays here', device:'Phone' }, 500);
+  assert.ok(fs.statSync(path.join(dir, id, 'library.db')).size > 0);
+  members.exec('DROP TRIGGER cut');
+  members.close();
+  await restart();
+  const robin = client();
+  await robin.act('accept', { token:second.token, password:'Robin plays here', device:'Phone' });
+  assert.equal((await robin.request('games')).total, 0);
+  await restart();
+  assert.equal((await robin.request('auth/status')).household.me.name, 'Robin');
+});
+
+test('the member directory carries a version, and one from a newer Vestigo is left alone', async t => {
+  const {alex, restart, stop, dir} = await fixture(t);
+  await alex.setup();
+  const file = path.join(dir, 'members.db');
+  const version = set => {
+    const members = new DatabaseSync(file);
+    try {
+      if (set !== undefined) members.exec('PRAGMA user_version=' + set);
+      return members.prepare('PRAGMA user_version').get().user_version;
+    } finally { members.close(); }
+  };
+  assert.equal(version(), 1);
+  stop();
+  version(0); // one made before it had a version
+  await restart();
+  assert.equal(version(), 1);
+  stop();
+  version(2);
+  await assert.rejects(restart(), /newer Vestigo/);
+  assert.equal(version(), 2);
+  version(1);
+  await restart();
+});
+
+test('a change waits for the recovery command instead of failing', async t => {
+  const {alex, dir} = await fixture(t);
+  await alex.setup();
+  const started = new Int32Array(new SharedArrayBuffer(4));
+  const other = new Worker(`
+    const { workerData: { file, started } } = require('node:worker_threads');
+    const { DatabaseSync } = require('node:sqlite');
+    const members = new DatabaseSync(file);
+    members.exec('BEGIN IMMEDIATE');
+    Atomics.store(started, 0, 1); Atomics.notify(started, 0);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    members.exec('COMMIT');
+    members.close();`, { eval:true, workerData:{ file:path.join(dir, 'members.db'), started } });
+  const done = new Promise(resolve => other.once('exit', resolve));
+  Atomics.wait(started, 0, 0, 5000);
+  await alex.act('add', { name:'Sam', color:1, role:'Member' });
+  await done;
 });
 
 test('an invitation is scoped to one installation even with the same household and member names', async t=>{

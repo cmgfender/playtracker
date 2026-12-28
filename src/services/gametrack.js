@@ -20,7 +20,7 @@
 //    note that only a playthrough or the diary still holds counts too
 //  - the achievements / trophies themselves join the platforms' lists (see gameTrackAchievements)
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
-import { importedStatus } from './status.js';
+import { importedStatus, lastPlayOf } from './status.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
 import { parseCsv, importRows } from './importer.js';
@@ -409,10 +409,19 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     syncedByTitle.get(k).push(e);
   }
   const gameByTitle = new Map(db.prepare('SELECT id, norm_title FROM games').all().map((g) => [g.norm_title, g.id]));
-  const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
+  const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, g.created_at, g.beaten_on, g.completed_on, g.dropped_on, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
       EXISTS (SELECT 1 FROM entries WHERE game_id = g.id AND account_id IS NOT NULL) held
     FROM games g WHERE g.id = ?`);
   const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist') AND status <> ?");
+  // A game you were playing here and have finished in GameTrack since moves on with it. Only when the
+  // finish came while the game was in this library, with no finish date here (one means the status is
+  // about a later go) and no play here after that day: else what you set in Vestigo stands
+  const moveStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('playing', 'paused', 'backlog')");
+  const finishedSince = (cur, on) => {
+    if (!on || cur.beaten_on || cur.completed_on || cur.dropped_on || on < dayOf(cur.created_at)) return false;
+    const last = lastPlayOf(db, cur.id, { counted: true });
+    return !last || dayOf(last - 24 * HOUR) <= on;
+  };
   const setRating = db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ? AND rating IS NULL');
   const setNotes = db.prepare("UPDATE games SET notes = ?, updated_at = ? WHERE id = ? AND COALESCE(notes, '') = ''");
   const setCover = db.prepare('UPDATE games SET cover_url = ? WHERE id = ? AND cover_url IS NULL');
@@ -763,6 +772,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         // ("Now playing" in an older export's text can be years old: taken only with play in the last 60 days)
         const st = game.current ? game.status : importedStatus(db, id, game.status, { now, lastPlayed: lastPlayed || null });
         if (st && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id, st).changes) res.statuses++;
+        else if (game.current && STATUS_DATE[st] && game.rows.some((g) => finishedSince(cur, datesOf(game, g, st)[STATUS_DATE[st]])) && moveStatus.run(st, now, id).changes) res.statuses++;
         for (const g of game.rows) {
           const rating = ratingOf(g);
           if (rating && setRating.run(Math.min(10, rating), now, id).changes) res.ratings++;

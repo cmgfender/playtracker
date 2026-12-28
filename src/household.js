@@ -43,6 +43,23 @@ const schema = `
   CREATE TABLE events(member TEXT, action TEXT, at INTEGER);
 `;
 
+// The directory's own version, apart from a library's: a later Vestigo tells by it what to add.
+const VERSION = 1;
+/** The directory of members. (The recovery command writes to it too: one waits for the other.) */
+function openDirectory(file) {
+  const store = new DatabaseSync(file);
+  try {
+    store.exec('PRAGMA busy_timeout = 5000');
+    const version = store.prepare('PRAGMA user_version').get().user_version;
+    if (version > VERSION) throw new Error('This household was changed by a newer Vestigo. Update Vestigo, or restore the household directory and library saved before that update.');
+    if (version < VERSION) store.exec('PRAGMA user_version = ' + VERSION);
+    return store;
+  } catch (err) {
+    store.close();
+    throw err;
+  }
+}
+
 // A restored folder can contain a perfectly valid database for the wrong
 // person. Check the identity before opening a library or scheduling its jobs.
 function bindLibrary(db, key) {
@@ -66,7 +83,7 @@ export class Household {
     this.store = null;
     const marked = app.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vestigo_household'").get();
     if (this.file && fs.existsSync(this.file)) {
-      this.store = new DatabaseSync(this.file);
+      this.store = openDirectory(this.file);
       try {
         const original = this.one('SELECT * FROM members WHERE original=1');
         if (!original || !marked || !matchesLibrary(app.db,original.id) || !this.one("SELECT id FROM members WHERE role='Owner' AND state='active'")) {
@@ -139,7 +156,9 @@ export class Household {
     }
     const folder = this.dir && path.join(this.dir, m.id);
     const file = folder ? path.join(folder, 'library.db') : ':memory:';
-    if (create && folder) fs.mkdirSync(folder, { mode:0o700 });
+    // (an invitation accepted once already and cut short, by a full disk or a power cut, left its folder:
+    // nobody has used that library yet, so accepting again finishes it)
+    if (create && folder) fs.mkdirSync(folder, { mode:0o700, recursive:true });
     if (folder && !create) {
       check(fs.statSync(file, { throwIfNoEntry:false })?.size > 0, 'Library unavailable. Restore the member’s data folder.', 503);
     }
@@ -153,7 +172,11 @@ export class Household {
           finally { stored.close(); }
         }
         child = this.open(file);
-        if (create) tx(child.app.db, () => bindLibrary(child.app.db,m.id));
+        const { db } = child.app;
+        if (create) tx(db, () => {
+          if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vestigo_household'").get()) bindLibrary(db,m.id);
+          check(matchesLibrary(db,m.id), 'Library unavailable.', 503);
+        });
         child.app.consoleReport = body => consoleReport(this, m.id, body);
         this.guardSources(child.app);
         this.libraries.set(m.id, child);
@@ -188,7 +211,7 @@ export class Household {
       try {
         if (copy.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('Verification failed');
       } finally { copy.close(); }
-      registry = new DatabaseSync(path.join(stage, 'members.db'));
+      registry = openDirectory(path.join(stage, 'members.db'));
       registry.exec(schema);
       prepareConsoles(registry);
       registry.prepare('INSERT INTO household VALUES(?)').run(b.household.trim());
@@ -207,7 +230,7 @@ export class Household {
       fs.rmSync(stage, { recursive:true, force:true });
       throw new HttpError(409, 'Could not verify a recovery copy. Check storage and retry. Your library is unchanged.');
     }
-    this.store = new DatabaseSync(this.file);
+    this.store = openDirectory(this.file);
     this.root.consoleReport = body => consoleReport(this, key, body);
     this.name = b.household.trim();
     this.root.pairings.clear();

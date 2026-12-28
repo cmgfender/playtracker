@@ -136,3 +136,32 @@ test('a file reviewed before a restore cannot write to a different one-game libr
   await h.call('/import?if_preview=' + fresh.preview_id, file);
   assert.deepEqual((await h.call('/games')).items.map(g => g.title).sort(), ['From file', 'Older']);
 });
+
+test('Restore brings back when games were rated and the forecasts they had', async t=>{
+  const h=fixture(t,SCHEMA_VERSION);
+  const file=join(h.dir,'vestigo-2026-12-07-140001.db');
+  const saved=new DatabaseSync(file);
+  saved.exec('UPDATE games SET rating=9; INSERT INTO rating_dates VALUES(1,1700000000000); INSERT INTO game_forecasts VALUES(1,8.5,7,1690000000000)');
+  saved.close();
+  await h.call('/games',{title:'Current'});
+  const forecasts=async()=> (await h.call('/suggest/feedback')).forecasts;
+  assert.equal((await forecasts()).graded,0);
+  const preview=await h.preview();
+  assert.ok(!('rating_dates' in preview.games.recordsChanged) && !('game_forecasts' in preview.games.recordsChanged));
+  await h.restore(preview.token);
+  assert.deepEqual(await forecasts(),{saved:1,graded:1,error:0.5,usual_error:2});
+  // the copy just restored is what the library holds: another look finds nothing to change
+  const again=await h.preview();
+  assert.deepEqual([again.games.added,again.games.removed,again.games.modified],[0,0,0]);
+});
+
+test('A copy from before consoles had one name takes the names of this version', async t=>{
+  const h=fixture(t,25);
+  const saved=new DatabaseSync(join(h.dir,'vestigo-2026-12-07-140001.db'));
+  saved.exec("INSERT INTO entries(game_id,platform,ext_id,title,first_seen_at) VALUES(1,'super-nintendo-entertainment-sys','import:older','Older',1)");
+  saved.close();
+  const {token}=await h.preview();
+  await h.restore(token);
+  const {entries}=await h.call('/games/1');
+  assert.deepEqual(entries.map(e=>e.platform).sort(),['manual','snes']);
+});

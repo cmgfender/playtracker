@@ -637,6 +637,7 @@ export function openDb(file, { version = null } = {}) {
   // system's own cache still holds the pages, and gives way when something needs the room)
   db.exec(`PRAGMA cache_size = ${SMALL ? -3072 : -8192}; PRAGMA journal_size_limit = 33554432;`);
   migrate(db);
+  readingsBySync(db);
   rememberSeparatePlays(db);
   titleRules(db);
   platformNames(db);
@@ -783,6 +784,16 @@ export function titleRules(db) {
   }
 }
 
+/**
+ * The readings of each sync, found by the sync. Unlinking an account deletes its syncs, and SQLite then looks
+ * for the readings of every one: without this it read them all each time (17,500 syncs and 40,000 readings:
+ * 14 seconds with nothing else answered). An index alone changes no answer and no older version minds it, so
+ * it is no schema version of its own, which would keep a library from being opened by the version before.
+ */
+function readingsBySync(db) {
+  try { db.exec('CREATE INDEX IF NOT EXISTS snapshots_sync ON snapshots(sync_id)'); } catch { /* a read-only copy, or a full disk: slower, never wrong */ }
+}
+
 /** Copies stored under another name of a console take its own (services/platforms.js), once per change of the names. */
 function platformNames(db) {
   try { return tx(db, () => repairPlatforms(db)); } catch { return 0; } // (a read-only copy: the device that writes it does)
@@ -884,21 +895,26 @@ export class NewerDatabaseError extends Error {
 }
 
 export function migrate(db) {
-  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const at = () => db.prepare('PRAGMA user_version').get().user_version;
+  const version = at();
   const allow = /^(1|true|yes)$/i.test(env('ALLOW_NEWER_DB', ''));
   if (version > MIGRATIONS.length && !allow) {
     db.close();
     throw new NewerDatabaseError(version, MIGRATIONS.length);
   }
   for (let v = version; v < MIGRATIONS.length; v++) {
-    db.exec('BEGIN');
+    // (another Vestigo opening the same file, as when a container is replaced: this one waits its turn,
+    // and a step the other has made meanwhile is not made again)
+    db.exec('BEGIN IMMEDIATE');
     try {
+      if (at() > v) { db.exec('COMMIT'); continue; }
       const step = MIGRATIONS[v];
       if (typeof step === 'function') step(db); else db.exec(step);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (err) {
-      db.exec('ROLLBACK');
+      // (a full disk can end the transaction by itself: "cannot rollback" would hide what went wrong)
+      try { db.exec('ROLLBACK'); } catch { /* gone already */ }
       throw err;
     }
   }

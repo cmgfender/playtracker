@@ -7,11 +7,14 @@ import { spreadOldMemories } from './memory-spread.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
-import { rememberSeparatePlays } from './platforms.js';
+import { rememberSeparatePlays, repairPlatforms } from './platforms.js';
 import { backupVersion, isPacked, unpackBackup } from './backup.js';
 import { BRAND } from '../brand.js';
 
 const tables = ['games','entries','sessions','snapshots','achievements','game_meta','game_tags','suggest_feedback','dismissed_duplicates'];
+// Kept with the game they are of and put back with it, but no change of yours to list in the preview:
+// when you rated it, and the forecast first shown for it.
+const quiet = ['rating_dates','game_forecasts'];
 const accounts = db => JSON.stringify(db.prepare('SELECT id,created_at,platform FROM accounts ORDER BY id').all());
 const summary = db => db.prepare(`SELECT (SELECT COUNT(*) FROM games) games,
   (SELECT COUNT(*) FROM sessions WHERE kind='play') sessions,
@@ -40,7 +43,7 @@ function* pages(db, table) {
   let sql;
   if (table === 'dismissed_duplicates') sql = 'SELECT key id,created_at FROM dismissed_duplicates WHERE key>? ORDER BY key';
   else if (table === 'entries' || table === 'games') sql = 'SELECT * FROM ' + table + ' WHERE id>? ORDER BY id';
-  else if (table === 'game_meta' || table === 'suggest_feedback') sql = 'SELECT game_id id,* FROM ' + table + ' WHERE game_id>? ORDER BY game_id';
+  else if (table === 'game_meta' || table === 'suggest_feedback' || quiet.includes(table)) sql = 'SELECT game_id id,* FROM ' + table + ' WHERE game_id>? ORDER BY game_id';
   else if (table === 'game_tags') sql = 'SELECT game_id id,game_id,json_group_array(json_array(kind,name)) tags FROM (SELECT * FROM game_tags WHERE game_id>? ORDER BY game_id,kind,name) GROUP BY game_id ORDER BY game_id';
   else sql = 'SELECT r.*,e.game_id FROM ' + table + ' r JOIN entries e ON e.id=r.entry_id WHERE r.id>? ORDER BY r.id';
   const read = db.prepare(sql + ' LIMIT 500');
@@ -75,7 +78,7 @@ function savedContent() {
 
 function checkContent(source, expected) {
   const hash = savedContent();
-  for (const table of tables) {
+  for (const table of [...tables, ...quiet]) {
     for (const rows of pages(source, table)) hash.update(table, rows);
   }
   if (hash.digest() !== expected) stale();
@@ -109,6 +112,7 @@ function compareGames(db, source, fingerprint) {
   const changes = new Map();
   for (const rows of pages(source, 'games')) fingerprint.update('games', rows);
   const recordsChanged = Object.fromEntries(tables.filter(t => t !== 'games').map(t => [t, compareRecords(db,source,t,changes,fingerprint)]));
+  for (const table of quiet) for (const rows of pages(source, table)) fingerprint.update(table, rows);
   const result = { removed:0, added:0, modified:0, examples:[], recordsChanged };
   const change = (kind, before, after) => {
     result[kind]++;
@@ -135,7 +139,7 @@ function replace(db, source) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
     WHERE CAST(settings.value AS INTEGER) < CAST(excluded.value AS INTEGER)`);
   db.exec('DELETE FROM changes; DELETE FROM presence; DELETE FROM entries; DELETE FROM games; DELETE FROM dismissed_duplicates;');
-  for (const table of tables) {
+  for (const table of [...tables, ...quiet]) {
     const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);
     const names = columns.map(c => '"' + c + '"').join(',');
     const values = columns.map(c => c === 'sync_id' ? '(SELECT id FROM syncs WHERE id=?)' : '?').join(',');
@@ -208,6 +212,7 @@ async function openSource(file, current, log) {
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=MEMORY');
       migrate(db);
       titleRules(db);
+      tx(db, () => repairPlatforms(db)); // (the library restored into has had its own repaired, and is not looked at again)
       impossibleValues(db);
     }
     db.exec('PRAGMA query_only=ON; BEGIN');
