@@ -53,21 +53,21 @@ function earned(x) {
 function card(b, data, step) {
   const n = Number(b.dataset.card) + 1;
   const near = data.today ? 'Today could be the day' : data.close ? 'You came close' : '';
-  const when = data.close && step ? 'Close on ' + dateText(data.close) : near;
+  const when = data.close && step ? `Close on ${dateText(data.close)}` : near;
   const action = ['Turn over','Another clue','Hide clue'][step];
   const text = step === 1 ? data.hint : step === 2 ? data.clue : '';
   b.dataset.step = step;
   b.setAttribute('aria-label', [`Secret card ${n}`,data.theme,when,text,action].filter(Boolean).join('. '));
   b.innerHTML = `<span class="sc-number">№ ${String(n).padStart(2,'0')}${data.theme ? ' · ' + esc(data.theme) : ''}</span>
     ${text ? `<span class="sc-clue">${esc(text)}</span>` : seal}
-    ${when ? `<span class="sc-near">${esc(when)}</span>` : ''}
+    ${when ? `<span class="sc-near">${data.close && step ? `Close on <span class="whole">${esc(dateText(data.close))}</span>` : esc(when)}</span>` : ''}
     <span class="sc-action">${action}</span>`;
 }
 
-export async function secretsPage(view, stale, query) {
-  const q = new URLSearchParams(query);
+export async function secretsPage(view, stale) {
+  const q = new URLSearchParams(location.search);
   q.delete('view');
-  const back = `<a class="link sc-back" href="/milestones${q.size ? '?' + esc(q.toString()) : ''}" data-link>‹ Trophy case</a>`;
+  const back = `<a class="btn ghost sm page-back sc-back" style="margin:-4px 0 10px -6px" href="/milestones${q.size ? '?' + esc(q.toString()) : ''}" data-link>${icon('back')}Trophy case</a>`;
   let data;
   try {
     data = await api('/stats/secret-trophies');
@@ -75,10 +75,10 @@ export async function secretsPage(view, stale, query) {
   } catch (e) {
     if (stale()) return;
     const message = e.status === 404 ? 'Update your Vestigo server to see secret trophies.' : 'Couldn’t load your secret trophies. Check your connection and try again.';
-    view.innerHTML = `${back}<h1>Secret trophies</h1><p role="alert">${message}</p><button class="btn" data-sc-retry>Try again</button>`;
+    view.innerHTML = `${back}<div class="page-h"><h1>Secret trophies</h1></div><p role="alert">${message}</p><button class="btn" data-sc-retry>Try again</button>`;
     view.querySelector('[data-sc-retry]').onclick = e => {
       e.currentTarget.disabled = true;
-      secretsPage(view, stale, query);
+      secretsPage(view, stale);
     };
     return;
   }
@@ -88,7 +88,7 @@ export async function secretsPage(view, stale, query) {
     <select class="input" data-sc-theme><option value="">All themes</option>
     ${themes.map(theme => `<option value="${esc(theme)}">${esc(theme)}</option>`).join('')}</select></label>` : '';
   view.innerHTML = `<div class="sc-page">${back}
-    <header class="sc-head"><div><h1>Secret trophies</h1>
+    <header class="page-h sc-head"><div><h1>Secret trophies</h1>
       <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
       ${themeMenu}</header><div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
