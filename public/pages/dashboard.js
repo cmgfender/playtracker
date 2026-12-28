@@ -408,7 +408,7 @@ export async function dashboard(view, stale) {
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
       ${!shows('streaks') ? '' : streak ? kpi('Streak', `${streak.toLocaleString()}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
         : kpi('Best streak', `${mo.streaks.longest.toLocaleString()}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
-      ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
+      ${kpi('Lifetime', hoursVal(d.lifetime.total_minutes), `${d.lifetime.games_played.toLocaleString()} of ${plural(d.lifetime.games, 'game')} played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     // (a game on the play timer has the timer's own bar, on every page)
     live: () => (playingNow.length ? `<div class="card live-card"><div class="row wrap">${playingNow.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(p.account_label || plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
@@ -738,7 +738,8 @@ function briefHead(b, greeting, d, wk) {
   const streak = shows('streaks') ? d.month.streaks.current : 0;
   const t = d.today;
   // (the brief names no hidden game: played most today, it is not named here either)
-  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] && t.top_games[0].game_id === b?.today?.game_id ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
+  const top = t.top_games[0]?.game_id === b?.today?.game_id ? t.top_games[0] : null;
+  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${top ? `, ${top.minutes < t.total_minutes ? 'mostly' : 'all'} ${esc(top.title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
   if (!b?.text && !d.lifetime.sessions && d.lifetime.games) {
     return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${d.lifetime.total_minutes ? `${fmtMin(d.lifetime.total_minutes, { precise:true })} total` : 'No hours yet'} · Weekly totals start with your first tracked session${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;

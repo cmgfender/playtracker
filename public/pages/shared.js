@@ -166,7 +166,8 @@ export function kpi(label, value, sub = '', extra = '', cls = '') {
   return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${typeof value === 'string' && !value.includes('<') ? bigTime(value) : value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;
 }
 
-export const hoursVal = (m) => `${fmtHours(m)}<small>h</small>`;
+/** Hours as a big figure; under an hour the minutes ("45m", as everywhere else, not "0.8h"). */
+export const hoursVal = (m) => (m > 0 && Math.round(m) < 60 ? bigTime(fmtMin(m)) : `${fmtHours(m)}<small>h</small>`);
 
 /** A part of the day: 'morning' 5–12, 'afternoon' 12–17, 'evening' 17–22, 'night' 22–5. */
 const partOfDay = (t) => { const h = new Date(t).getHours(); return h >= 5 && h < 12 ? 'morning' : h < 17 && h >= 12 ? 'afternoon' : h >= 17 && h < 22 ? 'evening' : 'night'; };

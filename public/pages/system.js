@@ -1,4 +1,4 @@
-import { $, $$, esc, ago, fmtDate, fmtTime, platDot, icon, api, toast, fail, confirmBox, rerender, state, CONTACT } from '../app.js';
+import { $, $$, esc, ago, fmtDate, fmtTime, platDot, icon, api, toast, fail, confirmBox, rerender, state, plural, CONTACT } from '../app.js';
 
 /** A message as text: an error that quoted a server's HTML page ("<HTML><HEAD>… &#58;&#47;…") without its tags and entities. */
 function plainText(m) {
@@ -161,9 +161,9 @@ export async function system(view, stale) {
     <div class="kpis">
       ${kpi('Errors (24h)', sys.errors_24h, `${sys.warnings_24h} warning${sys.warnings_24h === 1 ? '' : 's'}`)}
       ${kpi('Requests', sys.http?.requests?.toLocaleString() || 0, `${sys.http?.errors || 0} failed · ${sys.http?.slow || 0} slow`)}
-      ${kpi('Database', mb(sys.db_bytes), `${sys.counts.sessions_tracked.toLocaleString()} sessions`)}
+      ${kpi('Database', mb(sys.db_bytes), plural(sys.counts.sessions_tracked, 'session'))}
       ${onPhone ? '' : kpi('Memory', `${sys.memory_mb}<small>MB</small>`, `heap ${sys.heap_mb} MB`)}
-      ${kpi('Library', sys.counts.games.toLocaleString(), `${sys.counts.entries.toLocaleString()} entries`)}
+      ${kpi('Library', sys.counts.games.toLocaleString(), plural(sys.counts.entries, 'entry', 'entries'))}
     </div>
     <div class="card" style="margin-top:16px"><div class="card-h"><h2>Accounts &amp; API usage</h2><a href="/accounts" data-link>Manage${arrow()}</a></div>
       <div class="scroll-x"><table class="tbl stack"><thead><tr><th>Account</th><th>Last sync</th><th>Next</th><th>API calls (1h / 24h)</th><th>Rate limited</th><th>Reporting model</th><th>Presence</th><th>History dating</th></tr></thead><tbody>
@@ -177,7 +177,7 @@ export async function system(view, stale) {
         <td>${a.api_usage_24h.rate_limited ? `<span class="badge warn">${a.api_usage_24h.rate_limited}</span>` : '—'}</td>
         <td class="small" style="min-width:180px">${a.history_model ? `${esc(a.history_model.update)}<div class="tiny dim">last played = ${esc(a.history_model.last_played)}</div>` : '—'}</td>
         <td class="nowrap small">${a.presence ? (a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">${esc(a.presence.error)}</span>` : a.presence.last_poll ? `ok · ${ago(a.presence.last_poll)}` : 'waiting') : 'off') : '—'}</td>
-        <td class="small">${!a.can_enrich ? '<span class="muted">from platform dates</span>' : a.enrichment_pending ? `${a.enrichment_pending} titles queued` : 'up to date'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No accounts.</td></tr>'}
+        <td class="small">${!a.can_enrich ? '<span class="muted">from platform dates</span>' : a.enrichment_pending ? `${plural(a.enrichment_pending, 'title')} queued` : 'up to date'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No accounts.</td></tr>'}
       </tbody></table></div>
       <div class="row wrap" style="margin-top:12px"><button class="btn sm" id="sys-reinfer">Re-date all history</button><a class="btn sm ghost" href="/librarian/dates" data-link>Date old games${arrow()}</a>${sys.accounts.filter((a) => a.enrichment_pending && a.can_enrich).map((a) => `<button class="btn sm ghost" data-enrich="${a.id}" style="white-space:normal;text-align:left">Fetch history dates for ${esc(a.name)}</button>`).join('')}</div>
     </div>
@@ -222,7 +222,7 @@ export async function system(view, stale) {
   let t;
   $('#log-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); reload(); }, 250); });
   $('#log-clear').addEventListener('click', async () => { if (await confirmBox('Every stored log entry will be deleted. This cannot be undone.', { ok: 'Clear', danger: true, title: 'Clear the log?' })) { try { await api('/logs', { method: 'DELETE' }); rerender(); } catch (e) { fail(e); } } });
-  $('#sys-reinfer').addEventListener('click', async () => { try { const r = await api('/history/reinfer', { method: 'POST' }); toast(`Re-dated history for ${r.entries} titles`); } catch (e) { fail(e); } });
+  $('#sys-reinfer').addEventListener('click', async () => { try { const r = await api('/history/reinfer', { method: 'POST' }); toast(`Re-dated history for ${plural(r.entries, 'title')}`); } catch (e) { fail(e); } });
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-enrich]');
     if (!b) return;

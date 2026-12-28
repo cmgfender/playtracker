@@ -102,11 +102,13 @@ function comingTile(x) {
   return `<div class="ms-next" style="--mc:var(--m-${g.key})">
     <div class="row" style="gap:10px;align-items:flex-start"><span class="tc-ghost" title="${g.label}">${cup(g.key, 'ghost')}</span><span class="ms-t grow">${words(x)}<span class="tc-metal">${g.label}</span></span></div>
     <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>
-    <div class="tiny muted">${shownSoFar(x.current, x.target).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div>${etaLine(x)}</div>`;
+    <div class="tiny muted">${unit && x.current > 0 && x.current < 1 ? 'Under 1h' : `${shownSoFar(x.current, x.target).toLocaleString()}${unit}`} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div>${etaLine(x)}</div>`;
 }
 
 const num = (x) => Number(x || 0).toLocaleString();
 const hoursOf = (min) => Math.round((min || 0) / 60);
+/** The figure of a record in whole hours, or its minutes when it is under one. */
+const wholeHours = (min) => (min < 60 ? bigTime(fmtMin(min)) : `${num(hoursOf(min))}<small>h</small>`);
 const monthName = (k) => new Date(`${k}-15T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const dayName = (d) => fmtDate(new Date(`${d}T12:00`).getTime(), { year: 'numeric', month: 'short', day: 'numeric' });
 /** "Steam, PlayStation and Xbox" */
@@ -157,7 +159,7 @@ function trophyCase(life, m) {
   const sets = shows('achievements') ? life?.shelf || [] : [];
   const rares = shows('rarity') ? life?.rarest_list || [] : [];
   const plats = (life?.platforms || []).map((x) => x.name);
-  const line = [life?.minutes ? `${num(hoursOf(life.minutes))} hours` : '', life?.games ? plural(life.games, 'game') : '', plats.length ? `on ${andList(plats)}` : ''].filter(Boolean).join(', ');
+  const line = [life?.minutes ? (life.minutes < 60 ? plural(life.minutes, 'minute') : plural(hoursOf(life.minutes), 'hour')) : '', life?.games ? plural(life.games, 'game') : '', plats.length ? `on ${andList(plats)}` : ''].filter(Boolean).join(', ');
   return `<section class="tc-case" aria-label="Your trophy case">
     <div class="tc-case-h">
       <div class="grow"><div class="tc-eyebrow">${icon('trophy', 'ic-16')}Every platform, all time</div>
@@ -178,7 +180,7 @@ function recordsGrid(life, r) {
   const cards = [];
   if (life.top_game) {
     const g = life.top_game;
-    cards.push(`<div class="tc-rec tc-rec-hero">${cover(g, 'tc-cover')}<div class="tc-rec-b"><div class="tc-lbl">Most played</div><div class="tc-fig">${num(hoursOf(g.minutes))}<small>h</small></div>
+    cards.push(`<div class="tc-rec tc-rec-hero">${cover(g, 'tc-cover')}<div class="tc-rec-b"><div class="tc-lbl">Most played</div><div class="tc-fig">${wholeHours(g.minutes)}</div>
       <div class="tc-what">${game(g.game_id, g.title)}</div><div class="tiny muted">${Math.round(g.share * 100)}% of all your play</div></div></div>`);
   }
   if (r?.longest_session) {
@@ -196,7 +198,7 @@ function recordsGrid(life, r) {
       <div class="tc-what">${dayName(r.biggest_day.day)}</div></div>`);
   }
   if (r?.best_month) {
-    cards.push(`<div class="tc-rec"><div class="tc-lbl">Best month</div><div class="tc-fig">${num(hoursOf(r.best_month.minutes))}<small>h</small></div>
+    cards.push(`<div class="tc-rec"><div class="tc-lbl">Best month</div><div class="tc-fig">${wholeHours(r.best_month.minutes)}</div>
       <div class="tc-what">${esc(monthName(r.best_month.key))}</div></div>`);
   }
   if (!cards.length) return '';
