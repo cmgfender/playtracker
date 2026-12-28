@@ -158,6 +158,7 @@ export const homeassistant = {
       if (!games.has(k)) games.set(k, { title: p.title, spells: [] });
       games.get(k).spells.push(p);
     }
+    const pending = ctx.pendingSensorPlays?.() || [];
     const items = []; let left = 0;
     for (const [extId, g] of games) {
       const list = sittings(g.spells);
@@ -166,7 +167,19 @@ export const homeassistant = {
       if (open) for (const p of g.spells) if (p.start >= open.start) read[p.entity] = Math.min(read[p.entity], p.start);
       if (ctx.elsewhere?.(g.title)) { left++; continue; }
       const existing = ctx.getEntry(extId);
-      const sessions = list.map((s) => exactSession({ key: s.start, ...s })).filter(Boolean);
+      const sessions = [];
+      for (const sitting of list) {
+        // A platform may have just one observation, at the very start.
+        if (pending.some(p => p.key === extId && p.start < sitting.end && (p.end > sitting.start || p.start === sitting.start))) {
+          // Re-read just the sensors that contributed. On the next pass
+          // the platform can own it, a saved timer can match it, or we
+          // can still import it after a discarded timer or missing game.
+          for (const p of g.spells) if (p.start >= sitting.start && p.start < sitting.end) read[p.entity] = Math.min(read[p.entity], p.start);
+          continue;
+        }
+        const session = exactSession({ key: sitting.start, ...sitting });
+        if (session) sessions.push(session);
+      }
       if (!sessions.length) continue;
       items.push({
         extId, title: text(g.title, 300), iconUrl: null, coverUrl: null, sessions,

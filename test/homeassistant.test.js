@@ -48,6 +48,49 @@ async function home(t, { changes = true, password = 'correct horse' } = {}) {
 }
 const settle = () => new Promise((ok) => setTimeout(ok, 40));
 
+test('a slow Home Assistant push catches up when other accounts and the timer change together', async t => {
+  const h = await home(t);
+  const { sync, reporting } = h.app;
+  const steam = h.account('steam');
+  const xbox = h.account('xbox');
+  const manual = h.game('Local Game');
+  const observed = [];
+  const first = Promise.withResolvers(); const resume = Promise.withResolvers();
+  reporting.fetch = async (url, opts) => {
+    assert.equal(String(url), WEBHOOK);
+    const snapshot = JSON.parse(opts.body);
+    observed.push(snapshot.playing.map(p => p.title).sort());
+    if (observed.length === 1) { first.resolve(); await resume.promise; }
+    return Response.json({ vestigo: true });
+  };
+  const tell = (id, title) => sync.applyPresence(sync.account(id), title ? [{ extId: String(id), title }] : []);
+  tell(steam, 'Steam Game');
+  reporting.configure('homeassistant', { on: true, config: { url: WEBHOOK } });
+  const sending = reporting.send('homeassistant');
+  await first.promise;
+  try {
+    tell(xbox, 'Xbox Game');
+    assert.equal((await h.ha('POST', '/homeassistant/timer/start', { game_id: manual })).status, 200);
+    const all = await h.ha('GET', '/homeassistant/state');
+    assert.deepEqual(all.body.playing.map(p => p.title).sort(), ['Local Game', 'Steam Game', 'Xbox Game']);
+    tell(steam, null);
+  } finally { resume.resolve(); }
+  await sending;
+  const flush = async () => {
+    await reporting.tick(Date.now(), { live: true });
+    await reporting.sending.get('homeassistant');
+  };
+  await flush();
+  assert.deepEqual(observed, [['Steam Game'], ['Local Game', 'Xbox Game']]);
+  assert.equal((await h.ha('POST', '/homeassistant/timer/pause')).status, 200);
+  await flush();
+  assert.deepEqual(observed.at(-1), ['Xbox Game']);
+  tell(xbox, null);
+  await flush();
+  assert.deepEqual(observed.at(-1), []);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, 0);
+});
+
 test('its key opens its own part of the API and nothing else', async (t) => {
   const h = await home(t, { changes: false }); const id = h.game('Example Quest');
   const first = await h.ha('GET', '/homeassistant/state');
