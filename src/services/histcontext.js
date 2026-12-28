@@ -28,7 +28,7 @@ const storeRelease = (e, h) => (isAssumed(e) ? null : realTime(h.release_at));
 export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
   const store = storeRelease(entry, h);
-  if (store) return { at: store, source: 'store', from: store };
+  if (store) return { at: store, source: 'store', from: realTime(h.early_at) ?? store };
   const game = db.prepare(`SELECT release_date,name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(entry.game_id) || {};
   const raw = copyRelease(entry,game,{...h,release_at:store});
   if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
@@ -89,10 +89,12 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
     });
 
   const release = originalPlay(JSON.parse(e.meta || '{}')) ? null : storeRelease(e, h);
+  const early = release ? realTime(h.early_at) : null;
   const applicable = copyRelease(e,meta || {},{...h,release_at:null});
   const igdbRelease = applicable === meta?.release_date ? igdbDay(applicable) : applicable;
   const marks = [
     release && { key: 'release', label: 'Released', at: release, source: e.platform === 'steam' ? 'Steam store' : 'store', use: 'start' },
+    early && { key: 'early_access', label: 'Early access began', at: early, source: 'Steam store', use: 'start' },
     // IGDB's date is the first release of what it matched: an early-access game's 1.0, another edition's date
     igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: applicable !== meta?.release_date ? 'System release' : `IGDB${meta?.name ? `: ${meta.name}` : ''}`, use: 'start' },
     realTime(acc.account_created_at) && ['steam', 'retroachievements'].includes(e.platform) && { key: 'account', label: `${PLATFORM[e.platform]} account created`, at: acc.account_created_at, use: 'start' },

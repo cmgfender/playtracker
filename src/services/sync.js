@@ -4,6 +4,7 @@ import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
+import { PRIVATE_AFTER } from '../providers/steam.js';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { countedBy, connectedTwice } from './accountmerge.js';
 import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
@@ -32,6 +33,8 @@ export const HOUR = 60 * MIN;
 const MAX_RATE_PAUSE = HOUR + MIN;
 /** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
 export const DEVICE_STEAM_ENRICH = 20;
+/** 1: a title's early access date is read too (hist.early_at); older reads are done again once. */
+const RELEASE_VERSION = 1;
 const CLOCK_AHEAD = 2 * 3_600_000; // a last played time this far ahead of ours is a fast clock: it is now
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
@@ -947,6 +950,11 @@ export class SyncService {
       },
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => live() ? knownAchievements(this.db, entryId) : [],
+      // ids of other played titles with stats, those whose achievements were read before first (steam.js showsAny)
+      otherTitles: (entryIds, n) => live() ? this.db.prepare(`SELECT ext_id FROM entries WHERE account_id = ? AND ${PLAYED_SQL}
+        AND id NOT IN (SELECT value FROM json_each(?)) AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1
+        ORDER BY EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = entries.id) DESC, RANDOM() LIMIT ?`)
+        .all(account.id, JSON.stringify(entryIds), n).map((r) => r.ext_id) : [],
       cache: this.platformCache,
       // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
       signIns: { get: () => live() ? this.settings.get('nintendo_sign_ins') || {} : {}, set: (v) => { if (live()) this.settings.set({ nintendo_sign_ins: v }); } },
@@ -1100,6 +1108,8 @@ export class SyncService {
       if (this.holdExtras(account)) return result;
       if (provider.enrich) this.enrich(account.id).catch((e) => this.log.error(`Enrichment failed for ${label}`, e));
       if (provider.wishlist) this.readWishlist(account.id).catch((e) => this.log.warn(`Wishlist not read for ${label}: ${e.message}`));
+      if (provider.firstPlays) this.readFirstPlays(account.id).catch((e) => this.log.warn(`First played dates for ${label}: ${e.message}`));
+      if (provider.monthlyHours) this.readMonths(account.id).catch((e) => this.log.warn(`Hours by month for ${label}: ${e.message}`));
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
@@ -1213,7 +1223,7 @@ export class SyncService {
           // refreshed tokens (PSN) are kept
           if (state) this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(accountId).state, ...state }), accountId);
           for (const u of updates) {
-            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at });
+            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at, early_at: u.early_at, release_v: u.releases ? RELEASE_VERSION : undefined });
             if (u.anchors?.length) anchored++;
             // a title that keeps failing is given up after 3 attempts (no endless retry loop); one
             // the budget cut short (resume: read on from there) is no failed attempt
@@ -1287,6 +1297,8 @@ export class SyncService {
    * 'all': it turns every request away.
    */
   countsAsTry(accountId, updates) {
+    // (hidden by the player's own privacy setting: never held against a title, and cheap to ask, steam.js)
+    if (updates.some((u) => u.away === 'private')) return false;
     const all = updates.length >= 3 && updates.every((u) => u.away);
     if (!all && !updates.some((u) => u.away === 'all')) return true;
     const last = this.awayAt.get(accountId); const now = Date.now();
@@ -1348,6 +1360,7 @@ export class SyncService {
     const db = this.db;
     const pace = ACH_PACE[account.platform] || ACH_PACE.steam;
     if (account.platform === 'xbox' && !(account.state?.ach_fix >= XBOX_ACH_FIX)) this.rereadShortXbox(account);
+    if (account.platform === 'steam' && account.state?.ach_private === undefined) this.rereadHiddenSteam(account);
     const t0 = Date.now();
     const hour = Math.floor(t0 / HOUR);
     const todo = db.prepare(`SELECT COALESCE(SUM(ach_v < ?), 0) pending, COALESCE(SUM(${PLAYED_SINCE_SQL}), 0) due FROM entries
@@ -1391,6 +1404,11 @@ export class SyncService {
       const isBack = new Set(back.map((e) => e.id));
       const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
+      if (account.state?.ach_private && state?.ach_private === 0) {
+        // Steam shows them again: every title's history is dated with them, which reads them too
+        db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ? AND baseline_min > 0').run(account.id);
+        this.log.info(`${account.platform}/${account.name} shows its achievements again: reading them`);
+      }
       const updates = this.stillThere(account.id, [...played, ...back], replies);
       const counts = this.countsAsTry(account.id, updates);
       tx(db, () => {
@@ -1420,6 +1438,25 @@ export class SyncService {
       } else if (progressed) retryIn = pace.every;
     }
     return { read, backfilled, pending: left.pending, played_since: left.due, api_calls: counters.calls, retry_in: retryIn };
+  }
+
+  /**
+   * Once per Steam account (state.ach_private, not set yet): a private "Game details" used to be stored as
+   * "no achievements" for every title. A library where no title has any is asked again: if Steam still
+   * refuses, that is remembered; if it answers, its history is dated with them.
+   */
+  rereadHiddenSteam(account) {
+    const db = this.db;
+    const n = db.prepare(`SELECT COUNT(*) n FROM entries WHERE account_id = ? AND ach_v > 0 AND ${PLAYED_SQL}
+      AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1`).get(account.id).n;
+    const some = db.prepare('SELECT 1 FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.account_id = ? LIMIT 1').get(account.id);
+    if (!n && !some) return; // nothing was read yet
+    const hidden = !some && n >= PRIVATE_AFTER ? Date.now() : 0;
+    account.state = { ...account.state, ach_private: hidden };
+    tx(db, () => {
+      db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ach_private: hidden }), account.id);
+      if (hidden) db.prepare("UPDATE entries SET ach_v = 0 WHERE account_id = ? AND ach_v > 0 AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1").run(account.id);
+    });
   }
 
   /**
@@ -1471,6 +1508,154 @@ export class SyncService {
     // (nothing kept in memory reads it)
     unmemoized(this.db, this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(state), accountId));
     return got;
+  }
+
+  /**
+   * Titles whose release was read before early access was (RELEASE_VERSION): asked once more, 100 at a
+   * time, and dated again where play could have begun earlier than was thought.
+   */
+  async rereadReleases(accountId) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.releases || this.holdExtras(account)) return null;
+    const live = this.lease(accountId);
+    const todo = this.db.prepare(`SELECT id, ext_id FROM entries WHERE account_id = ? AND enriched_at IS NOT NULL
+      AND COALESCE(json_extract(hist, '$.release_v'), 0) < ? ORDER BY id`).all(accountId, RELEASE_VERSION);
+    let redated = 0;
+    for (let i = 0; i < todo.length; i += 100) {
+      const asked = todo.slice(i, i + 100);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const dates = await provider.releases(asked.map((e) => e.ext_id), ctx);
+      if (!live() || ctx.stopped?.()) return null; // (what was not saved is asked again next time)
+      const found = this.stillThere(accountId, asked, asked.map((e) => ({ entryId: e.id, ...dates.get(String(e.ext_id)) })));
+      const earlier = found.filter((u) => u.early_at !== undefined).map((u) => u.entryId);
+      tx(this.db, () => {
+        for (const u of found) {
+          const had = this.db.prepare("SELECT json_extract(hist, '$.release_at') r FROM entries WHERE id = ?").get(u.entryId).r;
+          mergeEvidence(this.db, u.entryId, { release_at: had == null ? u.release_at : undefined, early_at: u.early_at, release_v: RELEASE_VERSION });
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, earlier, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+      });
+      redated += earlier.length;
+    }
+    if (redated) this.log.info(`Dated ${redated} ${account.platform} titles again from the start of their early access`);
+    return { checked: todo.length, redated };
+  }
+
+  /**
+   * When each title was first played, from a platform that says so only on the side (Steam's is
+   * undocumented, so nothing depends on it). Kept only when the list is this account's own: most of the
+   * games in both must have been last played at the very same second. Asked once a week while that
+   * holds, and once a month otherwise. Hours from before tracking are then dated from that day on.
+   */
+  async readFirstPlays(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.firstPlays || this.onDevice || this.holdExtras(account)) return null;
+    const had = account.state.first_plays;
+    if (had && now >= had.at && now - had.at < (had.ok ? 7 : 30) * DAY) return null;
+    const live = this.lease(accountId);
+    const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+    let said = null;
+    try { said = await provider.firstPlays(account, ctx); } catch (e) { this.log.info(`${provider.label} did not say when games were first played: ${e.message}`); }
+    if (!live() || ctx.stopped?.()) return null;
+    const mine = this.db.prepare('SELECT id, ext_id, last_played_at, first_played_at, baseline_min, hist FROM entries WHERE account_id = ? AND last_played_at IS NOT NULL').all(accountId)
+      .filter((e) => said?.get(e.ext_id)?.last);
+    const same = mine.filter((e) => said.get(e.ext_id).last === e.last_played_at);
+    const ok = same.length > 0 && same.length * 2 > mine.length;
+    const redate = [];
+    tx(this.db, () => {
+      const put = this.db.prepare('UPDATE entries SET first_played_at = ? WHERE id = ?');
+      for (const e of ok ? mine : []) {
+        const { first, last } = said.get(e.ext_id);
+        if (!first || first < EARLIEST || first > Math.min(last, now)) continue;
+        const h = JSON.parse(e.hist || '{}');
+        // (an unlock before it is play too: the list can start later than the play did)
+        const at = Math.min(first, h.first_played_at ?? Infinity, ...(h.anchors || []).slice(0, 1));
+        if (!(e.first_played_at <= at) || e.first_played_at == null) put.run(at, e.id);
+        if (e.baseline_min > 0 && h.first_played_at !== at && !(h.tracking_start && at > h.tracking_start)) { mergeEvidence(this.db, e.id, { first_played_at: at }); redate.push(e.id); }
+      }
+      flushRollups(this.db);
+      reinferMany(this.db, redate, { account, settings: this.settings.all() });
+      flushRollups(this.db);
+      unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ first_plays: { at: now, ok } }), accountId));
+    });
+    if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles from the day they were first played`);
+    return { ok, redated: redate.length };
+  }
+
+  /**
+   * How long each title was played in each month, from a platform that keeps it for whole years (Steam's
+   * Year in Review, which is undocumented, so nothing depends on it). History from before tracking is
+   * placed in those months instead of being estimated over years; totals stay as they are. A finished
+   * year is read once, or once a month while there is none. The current one comes out in December and is
+   * read weekly from then on.
+   */
+  async readMonths(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.monthlyHours || this.onDevice || this.holdExtras(account)) return null;
+    const read = { ...account.state.months_read }; // { year: { at, ok } }
+    const today = new Date(now); const latest = today.getFullYear();
+    const due = [];
+    for (let y = provider.monthsSince; y <= latest; y++) {
+      const had = read[y]; const over = new Date(y + 1, 0, 2).getTime();
+      if (y === latest && today.getMonth() < 11) continue;
+      if (had?.ok && had.at >= over) continue;
+      if (!had || now < had.at || now - had.at >= (had.ok ? 7 : 30) * DAY || (had.ok && now >= over)) due.push(y);
+    }
+    if (!due.length || this.readingMonths?.has(accountId)) return null;
+    (this.readingMonths ||= new Set()).add(accountId);
+    try {
+      const live = this.lease(accountId);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const found = new Map();
+      for (const y of due) {
+        let said = null;
+        try { said = await provider.monthlyHours(account, ctx, y); } catch (e) {
+          this.log.info(`${provider.label} did not say how long games were played each month of ${y}: ${e.message}`);
+          if (e.rateLimited || e.outOfTime) break;
+        }
+        if (!live() || ctx.stopped?.()) return null;
+        // (a year read before and not answered for now keeps what it said)
+        read[y] = said?.size ? { at: now, ok: true } : { at: now, ok: false, ...(read[y]?.ok ? { ok: true } : {}) };
+        if (said?.size) found.set(y, said);
+      }
+      const years = Object.keys(read).filter((y) => read[y].ok).map(Number).sort((a, b) => a - b);
+      // (a year it has nothing for may hold play: the record begins after the last of those)
+      const first = years.findLast((y) => !years.includes(y - 1));
+      const from = years.length ? new Date(first, 0, 1).getTime() : null;
+      // where the record ends: a year read before it was over lacks its last weeks
+      const end = years.at(-1);
+      const to = years.length ? (read[end].at >= new Date(end + 1, 0, 2).getTime() ? new Date(end + 1, 0, 1).getTime() : new Date(end, 11, 1).getTime()) : null;
+      const redate = [];
+      tx(this.db, () => {
+        if (from != null) for (const e of this.db.prepare('SELECT id, ext_id, baseline_min, hist FROM entries WHERE account_id = ?').all(accountId)) {
+          const h = JSON.parse(e.hist || '{}');
+          const months = { ...h.months };
+          for (const [y, said] of found) {
+            for (const k of Object.keys(months)) if (k.startsWith(`${y}-`)) delete months[k];
+            Object.assign(months, said.get(e.ext_id));
+          }
+          const sorted = Object.fromEntries(Object.entries(months).sort(([a], [b]) => (a < b ? -1 : 1)));
+          if (!Object.keys(sorted).length && !h.months) continue;
+          if (JSON.stringify(sorted) === JSON.stringify(h.months) && h.months_from === from && h.months_to === to) continue;
+          mergeEvidence(this.db, e.id, { months: sorted, months_from: from, months_to: to });
+          if (e.baseline_min > 0) redate.push(e.id);
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, redate, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+        unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ months_read: read }), accountId));
+      });
+      if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles by the months they were played in`);
+      return { years: [...found.keys()], redated: redate.length };
+    } finally { this.readingMonths.delete(accountId); }
   }
 
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
@@ -1896,6 +2081,9 @@ export class SyncService {
       }
       for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
         if (this.manualOnly(parseAccount(a))) continue;
+        if (providers[a.platform]?.releases) this.rereadReleases(a.id).catch((e) => this.log.warn(`Release dates: ${e.message}`));
+        if (providers[a.platform]?.firstPlays) this.readFirstPlays(a.id).catch((e) => this.log.warn(`First played dates: ${e.message}`));
+        if (providers[a.platform]?.monthlyHours) this.readMonths(a.id).catch((e) => this.log.warn(`Hours by month: ${e.message}`));
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
