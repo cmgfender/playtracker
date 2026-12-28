@@ -99,7 +99,8 @@ export function register(r, app, ctx) {
     const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
     if (mine.length >= 3) pairings.delete(mine[0][0]);
     if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
-    const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
+    const fallback = c.body.for === 'homeassistant' ? 'Home Assistant' : 'Apple TV';
+    const name = String(c.body.name || fallback).replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
@@ -129,6 +130,12 @@ export function register(r, app, ctx) {
     const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);
     if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
+    // Leave a code pending if it was typed on the other device's screen.
+    // Existing clients that send only the code can still pair.
+    const kind = p.home ? 'homeassistant' : 'tv';
+    if (c.body.for != null && c.body.for !== kind) {
+      throw new HttpError(400, p.home ? 'Enter this code in Settings › Home Assistant.' : 'This code belongs to a TV. Choose Pair a TV in Settings.');
+    }
     const t = p.home ? auth.createHomeToken(p.name) : auth.createToken(p.name, 'read');
     if (p.home) libraryId(settings); // what Home Assistant tells one library from another by
     if (p.home && typeof c.body.changes === 'boolean') saveHome(db, { changes: c.body.changes });
