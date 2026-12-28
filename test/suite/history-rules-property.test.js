@@ -89,7 +89,8 @@ async function live(seed) {
   const considerFile = key => {
     const file = importedMax.get(key) || 0;
     const account = reportedMax.get(key);
-    if (account !== undefined && file - account > Math.max(60, 0.05 * Math.max(file, account))) {
+    // (an account that gives the game no time at all has no figure to round to: any time a file has stands)
+    if (account !== undefined && (account === 0 ? file > 0 : file - account > Math.max(60, 0.05 * Math.max(file, account)))) {
       accepted.set(key, file);
     }
   };
