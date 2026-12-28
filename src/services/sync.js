@@ -25,7 +25,7 @@ import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
-import { placeExact } from './sync/exact.js';
+import { placeExact, SITTING_GAP } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
 
 export const MIN = 60_000;
@@ -672,8 +672,12 @@ const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 
 function pendingSensorPlays(db, now) {
   // An automation can report totals one game at a time. A report for
   // another title does not settle this one, even on the same account.
+  // A single sighting can precede the sensor, even when the stop has
+  // arrived: presence caps the estimated end at half a poll interval.
+  // Only defer within one sitting. This never credits extra minutes.
   const rows = db.prepare(`SELECT COALESCE(NULLIF(p.title,''), e.title) title, p.started_at start,
-      COALESCE(p.ended_at, p.last_seen_at) end
+      CASE WHEN p.started_at = p.last_seen_at THEN MAX(COALESCE(p.ended_at, p.last_seen_at), p.started_at + ?)
+        ELSE COALESCE(p.ended_at, p.last_seen_at) END AS end
     FROM accounts a JOIN presence p ON p.account_id = a.id
     LEFT JOIN entries e ON e.account_id = a.id AND e.ext_id = p.ext_id
     WHERE a.enabled = 1 AND p.last_seen_at > ? AND p.session_id IS NULL
@@ -681,7 +685,7 @@ function pendingSensorPlays(db, now) {
           AND (p.ended_at IS NULL OR e.last_synced_at IS NULL OR e.last_synced_at < p.ended_at))
         OR (a.platform IN (SELECT value FROM json_each(?)) AND e.id IS NULL
           AND (p.ended_at IS NULL OR a.last_sync_at IS NULL OR a.last_sync_at < p.ended_at OR a.last_status != 'ok')))`)
-    .all(now - DAY, JSON.stringify(AT_THE_SOURCE));
+    .all(SITTING_GAP, now - DAY, JSON.stringify(AT_THE_SOURCE));
   const timer = timerState(db, now);
   if (timer.running && timer.game && !timer.forgotten) {
     const play = timedPlay(db, { now });

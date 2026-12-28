@@ -20,3 +20,11 @@ A custom tracker and the recorder reported one 45-minute sitting. The sensor use
 Twenty-one of the 27 new cases failed on c8733d5. All 1,020 local checks passed on Node 26.15.1. A combined run with #608, #611, #612 and #615 passed 3,232 checks. Another 317 passed with the overlapping changes from #598 and #627, including the parallel poll test. Counts overlap. Local HTTP tests ran over in-memory streams.
 
 The server re-reads the contributing sensors while a title is unresolved. A first sighting or paused timer can hold a match for up to a day after the last observation or pause. Recovery depends on Home Assistant retaining those state changes. No past sessions are rewritten.
+
+## A single event followed by a late total
+
+A sensor starting a few seconds after the automation could turn 45 minutes into 90. A stop can close the observed interval at half the polling period. When the total follows, some of the credit can be placed just before the observation and the rest assigned to the sync window. Waiting for the total alone did not prevent the duplicate.
+
+Use the existing five-minute sitting gap for a single observation. Check the same game, the linked custom event and the credit in that one report before accepting it as a match. A short report, a sequel, a later sitting and a report without a matching live event all kept the sensor play. No minutes are assigned merely because the observation is pending.
+
+Seven of the 18 new checks failed on c59bc7c. Tested all three arrival orders at four offsets, plus six separation checks. All 464 checks across 18 files passed with no skips, using Node 26.15.1 and disposable libraries. The combined sensor file with the other pending changes also passed 48 checks.

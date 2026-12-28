@@ -303,6 +303,82 @@ for (const order of ['report first', 'sensor first', 'only presence', 'unrelated
   });
 }
 
+for (const order of ['sensor first', 'stop first', 'total first']) {
+  for (const delay of [-5000, 0, 5000, 2 * MIN]) {
+    test('a single live event and a sensor offset by ' + delay + ' ms • ' + order, async t => {
+      t.mock.timers.enable({ apis: ['Date'], now: NOW });
+      const s = house(); const { db, svc, id, plays } = service('sensor.pc');
+      t.after(() => db.close());
+      const acc = source(db, 'custom');
+      const item = { extId: 'source1', title: 'Control' };
+      const report = playtimeMin => svc.report(acc, [{ ...item, playtimeMin }]);
+      await report(0);
+      t.mock.timers.tick(HOUR);
+      svc.applyPresence(svc.account(acc), [item]);
+      s.play('sensor.pc', Date.now() + delay, 45, 'Control');
+      t.mock.timers.tick(48 * MIN);
+      if (order === 'stop first') svc.applyPresence(svc.account(acc), []);
+      if (order === 'total first') await report(45);
+      t.mock.timers.tick(17 * MIN);
+      await on(s, async () => {
+        await svc.sync(id);
+        if (order !== 'total first') await report(45);
+        if (order !== 'stop first') svc.applyPresence(svc.account(acc), []);
+        t.mock.timers.tick(2 * DAY);
+        await svc.sync(id);
+        assert.equal(db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 45, JSON.stringify(plays()));
+        assert.equal(db.prepare("SELECT playtime_min m FROM entries WHERE platform = 'custom'").get().m, 45);
+      });
+    });
+  }
+}
+
+for (const ended of [true, false]) {
+  test('a ' + (ended ? 'stopped' : 'lapsed') + ' automation does not hold a later sensor session', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house(); const { db, svc, id, plays } = service('sensor.pc');
+    t.after(() => db.close());
+    const acc = source(db, 'custom');
+    const item = { extId: 'source1', title: 'Control' };
+    await svc.report(acc, [{ ...item, playtimeMin: 0 }]);
+    svc.applyPresence(svc.account(acc), [item]);
+    if (ended) {
+      t.mock.timers.tick(5 * MIN);
+      svc.applyPresence(svc.account(acc), []);
+    } else t.mock.timers.tick(3 * HOUR);
+    s.play('sensor.pc', Date.now() + MIN, 45, 'Control');
+    t.mock.timers.tick(65 * MIN);
+    await on(s, async () => {
+      await svc.sync(id);
+      assert.deepEqual(plays().map(p => p.m), [45]);
+    });
+  });
+}
+
+for (const why of ['short total', 'different title', 'later game', 'no live event']) {
+  test('a wide automation report does not hide a sensor session • ' + why, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house(); const { db, svc, id } = service('sensor.pc');
+    t.after(() => db.close());
+    const acc = source(db, 'custom');
+    const item = { extId: 'source1', title: why === 'different title' ? 'Control 2' : 'Control' };
+    await svc.report(acc, [{ ...item, playtimeMin: 0 }]);
+    t.mock.timers.tick(HOUR);
+    if (why !== 'no live event') svc.applyPresence(svc.account(acc), [item]);
+    s.play('sensor.pc', Date.now() + (why === 'later game' ? 15 * MIN : MIN), 45, 'Control');
+    t.mock.timers.tick(90 * MIN);
+    const amount = why === 'short total' ? 10 : 45;
+    await svc.report(acc, [{ ...item, playtimeMin: amount }]);
+    await on(s, async () => {
+      await svc.sync(id);
+      t.mock.timers.tick(2 * DAY);
+      await svc.sync(id);
+      assert.equal(db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, amount + 45);
+      assert.equal(db.prepare("SELECT playtime_min m FROM entries WHERE platform = 'homeassistant'").get()?.m, 45);
+    });
+  });
+}
+
 test('a sensor that sticks for days never comes back as a shorter play', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const s = house(); const { svc, id, plays } = service('sensor.pc'); s.says('sensor.pc', NOW - HOUR, 'Control');
