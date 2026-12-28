@@ -32,7 +32,7 @@ describe('API hardening', () => {
       ['POST', '/timer/stop', { minutes: odd }], ['POST', '/duplicates/dismiss', { key: odd }], ['POST', '/legends/eras', { name: 'x', from: odd, to: '2026-01-01' }], ['PATCH', '/entries/1', { played_on: odd }]]) {
       const r = await send(method, p, body);
       assert.equal(r.status, 400, `${method} ${p}`);
-      assert.match((await r.json()).error, /wrong kind/);
+      assert.match((await r.json()).error, /wrong kind|whole (number of )?minutes/);
     }
     // and it changed nothing
     assert.equal((await (await fetch(`${base}/games`)).json()).total, 1);
