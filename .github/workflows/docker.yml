@@ -22,7 +22,7 @@ jobs:
       - name: Check the test runtime matches the image
         run: |
           node --version
-          node -e "const tag = /^FROM node:(\d+)-alpine$/m.exec(require('node:fs').readFileSync('Dockerfile','utf8')); if (tag?.[1] !== process.versions.node.split('.')[0]) process.exit(1)"
+          node -e "const tag = /^FROM node:(\d+)-alpine(?:@sha256:[0-9a-f]{64})?$/m.exec(require('node:fs').readFileSync('Dockerfile','utf8')); if (tag?.[1] !== process.versions.node.split('.')[0]) process.exit(1)"
       # The browser UI tests (test/suite/ui-e2e*.test.js) skip without Playwright, so it is installed
       # for the run only: the app itself has no dependencies, and nothing is added to package.json.
       # the browser is kept between runs (keyed by the Playwright version below)
