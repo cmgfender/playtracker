@@ -37,29 +37,33 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   assert.notEqual(await card.locator('.sc-clue').innerText(),riddle);
   await page.keyboard.press('Enter');
   assert.equal(await card.locator('.sc-clue').count(),0);
-  const select = page.locator('[data-sc-theme]');
-  assert.equal(await select.locator('option').count(),9);
-  for (const [name,n] of [['Clock',12],['Rituals',14],['Credits',14],['100%',12],['Variety',12],['Wordplay',12],['Title pairs',12],['Calendar',12]]) {
-    await select.selectOption(name);
+  const theme = name => page.locator(`[data-sc-theme="${name}"]`);
+  assert.equal(await page.locator('[data-sc-theme]').count(),10);
+  for (const [name,n] of [['Clock',20],['Stopwatch',10],['Rituals',22],['Credits',22],['100%',19],['Variety',19],['Wordplay',20],['Title pairs',20],['Calendar',23],['Expert',25]]) {
+    await theme(name).click();
+    assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),1);
+    assert.equal(await theme(name).locator('circle').count(),n);
     assert.match(await page.locator('.sc-score').innerText(),new RegExp('0 of '+n+' found'));
     assert.equal(await cards.count(),6);
     assert.match(await card.getAttribute('aria-label'),new RegExp(name));
   }
-  await select.selectOption('');
+  // pressed again, the whole deck is back
+  await theme('Expert').click();
+  assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),0);
   const seen = new Set();
-  for (let i=0; i<17; i++) {
+  for (let i=0; i<34; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 16) {
+    if (i < 33) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,100);
+  assert.equal(seen.size,200);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<16; i++) await more.click();
-  assert.equal(await cards.count(),100);
+  for (let i=0; i<33; i++) await more.click();
+  assert.equal(await cards.count(),200);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();
@@ -122,7 +126,7 @@ test('a full collection can be browsed by theme and expanded with the keyboard',
   for (let i=1;i<16;i++) await more.click();
   assert.equal(await cards.count(),100);
   assert.equal(await more.isVisible(),false);
-  await page.locator('[data-sc-theme]').selectOption('Calendar');
+  await page.locator('[data-sc-theme="Calendar"]').click();
   assert.match(await page.locator('.sc-score').innerText(),/33 of 33/);
   assert.equal(await cards.count(),6);
   assert.equal(await cards.first().locator('a').getAttribute('href'),'/game/2');
@@ -146,5 +150,23 @@ test('the page goes by its own name, and the app shows one Back, to the Trophy c
   await page.locator('.sc-door').waitFor();
   assert.equal(await page.locator('.top-title').textContent(),'Trophy case');
   assert.equal(await page.locator('.top-back').isVisible(),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('a hunt that ends with a shelf of games stays the size of a card, and Expert cards stand out', ui, async t => {
+  const {page,visit,errors} = await open(t,{viewport:PHONE});
+  await page.route('**/stats/secret-trophies', r => r.fulfill({json:{ hints:[], found:[{
+    theme:'Expert', id:'abcShelf', name:'The whole alphabet', day:'2024-04-03', since:'2020-01-01', note:'Z was the last letter.',
+    games:Array.from({length:26},(_,i) => ({id:1+i,title:'Game '+i}))
+  }] }}));
+  await visit('/milestones?view=secrets');
+  const links = page.locator('.sc-award a');
+  assert.equal(await links.count(),26);
+  assert.equal(await links.nth(2).isVisible(),true);
+  assert.equal(await links.nth(3).isVisible(),false);
+  await page.locator('.sc-rest summary').click();
+  assert.equal(await links.nth(25).isVisible(),true);
+  assert.equal(await page.locator('.sc-award[data-expert]').count(),1);
+  assert.equal(await page.locator('.sc-tile .on').count(),1);
   assert.deepEqual(errors,[]);
 });

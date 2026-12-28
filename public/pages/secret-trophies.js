@@ -3,6 +3,7 @@ import { api, cover, esc, fmtDate, icon } from '../app.js';
 
 const dateText = day => fmtDate(new Date(day + 'T12:00:00').getTime(), { year: 'numeric', month: 'short', day: 'numeric' });
 const hand = 6;
+const motion = matchMedia('(prefers-reduced-motion: no-preference)');
 
 // A control pad set into a compass, also used on the back of each card.
 const emblem = mark => `<svg class="sc-seal" viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="currentColor">
@@ -27,6 +28,7 @@ export function secretDoor(query) {
 const emblems = new Map([
   ['Calendar', '<rect x="35" y="37" width="30" height="27" rx="4"/><path d="M35 45H65M43 34V40M57 34V40M42 52H47M53 52H58M42 58H47"/>'],
   ['Clock', '<circle cx="50" cy="50" r="15"/><path d="M50 40V50L58 55"/>'],
+  ['Stopwatch', '<circle cx="50" cy="53" r="14"/><path d="M45 33H55M50 33V39M61 41l3-3M50 53l5-6"/>'],
   ['Variety', '<path d="m32 43 18-9 18 9-18 9ZM33 51l17 9 17-9M33 59l17 9 17-9"/>'],
   ['Credits', '<path d="M37 66V34M38 36H63L57 45 63 54H38"/>'],
   ['Rituals', '<path d="M64 45a15 15 0 1 0 0 11M64 36v10H54M43 50l5 5 9-10"/>'],
@@ -35,18 +37,53 @@ const emblems = new Map([
   ['100%', '<path d="M50 32l6 12 13 1-10 10 3 13-12-7-12 7 3-13-10-10 13-1Z"/>'],
 ]);
 
+emblems.set('Expert', '<path d="M34 62h32M35 57l-3-19 10 8 8-13 8 13 10-8-3 19Z"/>');
+
+// One foil for each theme, on its stars, its cards and its medals.
+// The second colour is the same light deep inside the card.
+const foils = { Calendar:['#ffda88','#7a5310'], Clock:['#8fdcff','#0f5a80'], Stopwatch:['#ffb59b','#8a3a22'], Rituals:['#e1c4ff','#5b338f'], Variety:['#9bf4e6','#0c6660'],
+  Wordplay:['#ffb3d9','#862c69'], 'Title pairs':['#b9c8ff','#3347a6'], Credits:['#ffc68a','#8a4a10'], '100%':['#c3f29b','#3f6b1c'], Expert:['#ffd45e','#8a651d'] };
+const colours = theme => foils[theme] || foils.Calendar;
+const foil = theme => `style="--foil:${colours(theme)[0]};--deep:${colours(theme)[1]}"${theme === 'Expert' ? ' data-expert' : ''}`;
+
+// Each theme is a constellation with a star for every card. Stars light up
+// from the left as cards are found, so the sky never says which ones they were.
+function constellation(seed, total, lit) {
+  let n = [...seed].reduce((sum,c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7);
+  const random = () => (n = (n * 421 + 1663) % 7875) / 7875;
+  const stars = Array.from({length:total}, (_,i) => [6 + 148 * (total > 1 ? i / (total-1) : .5) + 5 * random() - 2.5, 8 + 40 * random()].map(v => v.toFixed(1)));
+  return `<svg class="sc-stars" viewBox="0 0 160 56" aria-hidden="true"><polyline points="${stars.slice(0,lit).map(s => s.join()).join(' ')}"/>
+    ${stars.map(([x,y],i) => `<circle cx="${x}" cy="${y}" r="${i < lit ? 2.6 : 1.3}"${i < lit ? ' class="on"' : ''}/>`).join('')}</svg>`;
+}
+
+function sky(themes, data) {
+  return `<div class="sc-sky" role="group" aria-label="Themes">${themes.map(theme => {
+    const found = data.found.filter(x => x.theme === theme).length;
+    const total = found + data.hints.filter(x => x.theme === theme).length;
+    return `<button type="button" class="sc-tile" data-sc-theme="${esc(theme)}" aria-pressed="false" ${foil(theme)} aria-label="${esc(theme)}, ${found} of ${total} found">
+      ${constellation(theme,total,found)}<b>${esc(theme)}</b><small>${found} of ${total}</small></button>`;
+  }).join('')}</div>`;
+}
+
 function medal(theme) {
   const mark = emblems.get(theme);
   return mark ? emblem(`<g stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${mark}</g>`) : seal;
 }
 
+const gameLink = g => `<a data-link aria-label="${esc(g.title)}" href="/game/${g.id}">${cover(g,'sc-cover')}<span>${esc(g.title)}</span>${icon('chevR','ic-inline')}</a>`;
+// A long hunt can end with a shelf of games. Keep its card the size of the others.
+function gameLinks(games) {
+  if (games.length < 5) return games.map(gameLink).join('');
+  return `${games.slice(0,3).map(gameLink).join('')}<details class="sc-rest"><summary>${games.length - 3} more games</summary>${games.slice(3).map(gameLink).join('')}</details>`;
+}
+
 function earned(x) {
   const when = x.since && x.since !== x.day
     ? `${dateText(x.since)} · ${dateText(x.day)}` : dateText(x.day);
-  return `<li class="sc-award">
+  return `<li class="sc-award" ${foil(x.theme)}>
     <div class="sc-award-h">${medal(x.theme)}<div><h3>${esc(x.name)}</h3><span>${esc(when)}</span></div></div>
     <p>${esc(x.note)}</p>
-    <div class="sc-links">${x.games.map(g => `<a data-link aria-label="${esc(g.title)}" href="/game/${g.id}">${cover(g,'sc-cover')}<span>${esc(g.title)}</span>${icon('chevR','ic-inline')}</a>`).join('')}</div>
+    <div class="sc-links">${gameLinks(x.games)}</div>
   </li>`;
 }
 
@@ -83,28 +120,32 @@ export async function secretsPage(view, stale) {
     return;
   }
   if (stale()) return;
-  const themes = [...new Set([...data.found,...data.hints].map(x => x.theme).filter(Boolean))].sort();
-  const themeMenu = themes.length ? `<label class="sc-theme">Theme
-    <select class="input" data-sc-theme><option value="">All themes</option>
-    ${themes.map(theme => `<option value="${esc(theme)}">${esc(theme)}</option>`).join('')}</select></label>` : '';
+  const themes = [...new Set([...data.found,...data.hints].map(x => x.theme).filter(Boolean))]
+    .sort((a,b) => Number(b === 'Expert') - Number(a === 'Expert') || a.localeCompare(b));
   view.innerHTML = `<div class="sc-page">${back}
     <header class="page-h sc-head"><div><h1>Secret trophies</h1>
       <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
-      ${themeMenu}</header><div data-sc-results></div>
+      </header>${themes.length ? sky(themes,data) : ''}<div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
       <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
       <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
       <p>For title pairs, look for the two words in different games you played that day. A single game or two copies of it can’t make a pair.</p>
+      <p>Expert cards ask for long hunts and exact sequences, and a few count the other cards.</p>
     </details>
     </div>`;
-  const selector = view.querySelector('[data-sc-theme]');
+  const tiles = [...view.querySelectorAll('[data-sc-theme]')];
+  let theme = '';
   const results = view.querySelector('[data-sc-results]');
   const render = () => {
-    const theme = selector?.value;
     const matches = x => !theme || x.theme === theme;
     showTheme(results, data.found.filter(matches), data.hints.filter(matches), theme);
   };
-  if (selector) selector.onchange = render;
+  // Press a theme for its cards, and again for the whole deck.
+  for (const tile of tiles) tile.onclick = () => {
+    theme = theme === tile.dataset.scTheme ? '' : tile.dataset.scTheme;
+    for (const t of tiles) t.setAttribute('aria-pressed', String(t.dataset.scTheme === theme));
+    render();
+  };
   render();
 }
 
@@ -157,6 +198,10 @@ function showTheme(view, found, hints, theme) {
       b.type = 'button';
       b.className = 'sc-card';
       b.dataset.card = i;
+      const [light, deep] = colours(hints[i].theme);
+      b.style.setProperty('--foil', light);
+      b.style.setProperty('--deep', deep);
+      b.toggleAttribute('data-expert', hints[i].theme === 'Expert');
       card(b,hints[i],0);
       const item = document.createElement('li');
       item.append(b);
@@ -174,7 +219,23 @@ function showTheme(view, found, hints, theme) {
     const b = event.target.closest('[data-card]');
     if (!b) return;
     card(b,hints[b.dataset.card],(Number(b.dataset.step)+1)%3);
+    if (motion.matches) b.animate?.([{transform:'perspective(900px) rotateY(-95deg) scale(.94)'},{transform:'perspective(900px) rotateY(9deg)',offset:.7},{transform:'none'}],
+      {duration:380,easing:'cubic-bezier(.2,.7,.3,1)'});
     status.textContent = b.getAttribute('aria-label');
+  };
+  // Tilt towards the pointer, with the light on the foil following it.
+  list.onpointermove = event => {
+    const b = event.pointerType === 'mouse' && event.target.closest('[data-card]');
+    if (!b) return;
+    const r = b.getBoundingClientRect();
+    const x = (event.clientX - r.left) / r.width, y = (event.clientY - r.top) / r.height;
+    b.style.setProperty('--x', `${Math.round(x * 100)}%`);
+    b.style.setProperty('--y', `${Math.round(y * 100)}%`);
+    if (motion.matches) b.style.transform = `perspective(900px) rotateX(${((.5 - y) * 9).toFixed(1)}deg) rotateY(${((x - .5) * 11).toFixed(1)}deg)`;
+  };
+  list.onpointerout = event => {
+    const b = event.target.closest('[data-card]');
+    if (b && !b.contains(event.relatedTarget)) b.style.transform = '';
   };
   if (more) more.onclick = () => deal().focus();
   const shuffle = view.querySelector('[data-sc-deal]');
