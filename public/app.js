@@ -552,6 +552,14 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
+    // A Household can be enabled on another device between status checks.
+    // Retire solo phone reads before an error can fall back to IndexedDB.
+    if (generation === sessionGeneration && !state.household && !path.startsWith('/household/') &&
+        res.headers.get('X-Vestigo-Household') === '1' && (offlineLibrary || !householdNeedsLiveStatus())) {
+      generation = ++sessionGeneration;
+      offlineLibrary = null;
+      await discardSoloCache();
+    }
     if (globalThis.vestigoServerAway(res)) throw new Error(`HTTP ${res.status}`);
   } catch (err) {
     if (restore) throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
@@ -560,7 +568,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
       throw Object.assign(new Error('The server took too long to answer. The change may still go through, so check before trying again.'), { offline: true, cause: err });
     }
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
-    const copy = keep && !live && await offlineCopy(path);
+    const copy = keep && !live && !householdNeedsLiveStatus() && await offlineCopy(path);
     if (generation !== sessionGeneration) throw new Error('Session changed');
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
@@ -629,7 +637,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
     showSignIn();
   }
   if (statusCheck && data?.household) {
-    await discardSoloCache();
+    if (!householdNeedsLiveStatus()) await discardSoloCache();
     if (generation !== sessionGeneration) throw new Error('Session changed');
     if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
     return data;
