@@ -4,9 +4,10 @@ import {
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
-import { scheduleFields, bindScheduleFields, readSchedule, FOR } from './accounts.js';
+import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
+import { FOR } from './accounts.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
 import { correction, fixSheet } from './fix.js';
 import { setup } from './captures.js';
@@ -320,6 +321,15 @@ const NO_SETTING = [[/^(lang|locale|translat)/i, `${BRAND.name} is in English. D
   [/^(reset|erase|start over|delete (everything|all|my)|wipe)/i, `${BRAND.name} has no button that erases everything. To take a service’s games out, disconnect it in Accounts. To go back to how your library was, open Restore points.`]];
 const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' };
 
+/** A number or time that can't be saved is said in plain words, and the box shows what is saved again (never an emptied number as 0). */
+const usable = (el) => {
+  if (!el.matches('input[type=number], input[type=time]')) return true;
+  if (el.value && el.checkValidity()) { el.dataset.was = el.value; return true; }
+  el.value = el.dataset.was ?? el.defaultValue;
+  toast(el.type === 'time' ? 'Choose a time.' : `Type a whole number from ${el.min} to ${el.max}.`, { bad: true });
+  return false;
+};
+
 /**
  * Settings as a list of sections that open one at a time: beside the list on a wide screen, in its
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
@@ -550,6 +560,11 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
       if (h?.el) setTimeout(() => flash(h.el), 60);
     },
     refresh(st) {
+      // (what needs something set first shows once it is)
+      const send = $('#wk-send');
+      if (send) send.hidden = !st.webhook_ready;
+      const time = $('#bk-time');
+      if (time) time.hidden = st.backup_mode === 'off';
       const v = values(st);
       for (const el of list.querySelectorAll('[data-val]')) if (el.dataset.val in v) el.innerHTML = v[el.dataset.val];
     },
@@ -803,16 +818,7 @@ Celeste,PC,1:30</pre>
   });
   // a change is confirmed by a "Saved" tick beside its control (and the #set-st live line), not a toast
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); $('#wk-send').hidden = !r.webhook_ready; const bkTime = $('#bk-time'); if (bkTime) bkTime.hidden = r.backup_mode === 'off'; savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { fail(e); }
-  };
-  // a number or time that can't be saved is said in plain words, and the box shows what is saved again
-  // (an emptied number used to be saved as 0)
-  const usable = (el) => {
-    if (!el.matches('input[type=number], input[type=time]')) return true;
-    if (el.value && el.checkValidity()) { el.dataset.was = el.value; return true; }
-    el.value = el.dataset.was ?? el.defaultValue;
-    toast(el.type === 'time' ? 'Choose a time.' : `Type a whole number from ${el.min} to ${el.max}.`, { bad: true });
-    return false;
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
