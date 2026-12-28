@@ -6,6 +6,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, guardNetwork, restoreNetwork, local, startApp, MIN, HOUR, DAY } from './suite/helpers/sessions-stats-harness.js';
 
+import { applyItems, parseAccount } from '../src/services/sync.js';
+
 const T = local(2026, 2, 19, 18, 0);
 before(() => { guardNetwork(); clock.install(T); });
 after(() => { clock.uninstall(); restoreNetwork(); });
@@ -31,7 +33,7 @@ async function tracker(base) {
     want.forEach((w, i) => { for (const [k, slack] of [[0, 2 * MIN], [1, 2 * MIN], [2, 1]]) assert.ok(Math.abs(got[i][k] - w[k]) <= slack, `${msg}: ${JSON.stringify([got, want])}`); });
   };
   const before_ = () => rows().filter((x) => x.kind !== 'play').reduce((n, x) => n + x.m, 0);
-  return { h, account, watch, report, holds, before: before_, total: () => h.db.prepare("SELECT playtime_min m FROM entries WHERE ext_id = 'g'").get().m };
+  return { h, account, watch, report, holds, says, before: before_, total: () => h.db.prepare("SELECT playtime_min m FROM entries WHERE ext_id = 'g'").get().m };
 }
 
 const near = (got, want, msg) => assert.ok(Math.abs(got - want) <= 3, `${msg}: ${got}, not ${want}`);
@@ -82,3 +84,59 @@ test('a first total of a game nothing watched is history, as before', async () =
     assert.equal(t.before(), 500);
   } finally { await t.h.close(); }
 });
+
+for (const base of [0, 600]) for (const first of [30, 60]) {
+  test(`first total after ${first} minutes while a game is still running, with ${base} minutes from before`, async () => {
+    const t = await tracker(base);
+    try {
+      for (let i = 0; i <= 90; i += 2) {
+        clock.set(T + i * MIN); await t.says(i < 90);
+        if (i === first) {
+          await t.report({ playtime_minutes: base + i });
+          t.holds([[T, T + i * MIN, i]], 'already played');
+          assert.equal(t.before(), base);
+          await t.report({ playtime_minutes: base + i });
+        }
+      }
+      await t.report({ playtime_minutes: base + 90 });
+      assert.equal(t.total(), base + 90);
+      assert.equal(t.before(), base);
+      t.holds([[T, T + 90 * MIN, 90]], 'one sitting across reports');
+    } finally { await t.h.close(); }
+  });
+}
+
+for (const [why, extra] of [['backfill', { backfill: true }], ['an older last play', { last_played_at: T - DAY }]]) {
+  test('a first report marked as ' + why + ' cannot claim a running game', async () => {
+    const t = await tracker(600);
+    try {
+      for (let i = 0; i <= 30; i += 2) { clock.set(T + i * MIN); await t.says(true); }
+      await t.report(extra);
+      assert.equal(t.before(), 600);
+      t.holds([], 'old play only');
+    } finally { await t.h.close(); }
+  });
+}
+
+for (const [platform, counted] of [['steam', 0], ['psn', 0], ['xbox', 50]]) {
+  test(`an open session at first sync respects ${platform} reporting time`, async () => {
+    clock.set(T);
+    const h = await startApp({});
+    try {
+      const id = Number(h.db.prepare('INSERT INTO accounts(platform, name, created_at) VALUES (?, ?, ?)').run(platform, 'One', T - HOUR).lastInsertRowid);
+      const account = parseAccount(h.db.prepare('SELECT * FROM accounts WHERE id = ?').get(id));
+      for (let i = 0; i <= 60; i += 5) {
+        clock.set(T + i * MIN);
+        h.inst.app.sync.applyPresence(account, [{ extId: '7', title: 'Control' }], { now: clock.now, intervalSec: 300 });
+      }
+      applyItems(h.db, account, [{ extId: '7', title: 'Control', playtimeMin: 600 + counted, lastPlayedAt: clock.now }],
+        { settings: h.inst.app.settings.all(), now: clock.now, initial: true });
+      const plays = h.db.prepare("SELECT started_at a, ended_at z, minutes m FROM sessions WHERE kind = 'play'").all();
+      assert.deepEqual(plays.map(r => [r.a, r.z, r.m]), counted ? [[T, T + counted * MIN, counted]] : []);
+      assert.equal(h.db.prepare("SELECT SUM(minutes) m FROM sessions WHERE kind != 'play'").get().m, 600);
+      const presence = h.db.prepare('SELECT ended_at, session_id FROM presence').get();
+      assert.equal(presence.ended_at, null);
+      assert.equal(!!presence.session_id, counted > 0);
+    } finally { await h.close(); }
+  });
+}

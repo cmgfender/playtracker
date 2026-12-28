@@ -291,17 +291,26 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // account's first report, or a tracker's first word of a game. Left in the history, a sitting
       // presence watched stayed open, and the next one's minutes were credited to it.
       if (!it.backfill && !allNew && (isImport || !(model.recent && recent))) {
-        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => listedLate || sp.ended_at <= we);
+        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => {
+          if (sp.ended_at != null) return listedLate || sp.ended_at <= we;
+          // A counter that includes live play can report its first total
+          // mid-session. Only count time already seen by that report.
+          return !listedLate && model.countsInProgress() && model.spanReported(sp, ws, we) &&
+            (!lastPlayedAt || lastPlayedAt >= sp.started_at - 2 * MIN) &&
+            sp.last_seen_at <= now && Math.min(we, sp.last_seen_at) - sp.started_at >= MIN;
+        });
         if (watched.length) {
           current.ext = extId;
-          const lens = watched.map((sp) => Math.max(1, (sp.ended_at - sp.started_at) / MIN));
+          const until = (sp) => sp.ended_at ?? Math.min(we, sp.last_seen_at);
+          const lens = watched.map((sp) => Math.max(1, (until(sp) - sp.started_at) / MIN));
           const saw = lens.reduce((a, x) => a + x, 0);
           // (beyond a poll's worth of slack for each sitting, the rest of such a total is older play)
-          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
+          const finished = watched.every((sp) => sp.ended_at != null);
+          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : finished && playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
           intSplit(covered, lens).forEach((m, i) => {
             const sp = watched[i];
             if (m <= 0) return;
-            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: sp.ended_at, started: sp.started_at, ended: sp.ended_at, confidence: 'exact', device: sp.device || null });
+            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: until(sp), started: sp.started_at, ended: until(sp), confidence: 'exact', device: sp.device || null });
             if (id) linkSpan.run(id, sp.id);
           });
           stats.games_changed++;
