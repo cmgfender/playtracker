@@ -57,7 +57,7 @@ export function consolesOfYear(year) {
   return [...keys.filter((k) => !HANDHELD.has(k)).slice(0, 4), 'pc', ...keys.filter((k) => HANDHELD.has(k)).slice(0, 1)].map((k) => playedOn(k));
 }
 
-const COMPUTER = new Set(['pc', 'steam', 'gog', 'ea', 'epic', 'ubisoft', 'battlenet', 'gamevault', 'drop', 'guildwars2', 'linux']);
+const COMPUTER = new Set(['pc', 'steam', 'gog', 'ea', 'epic', 'ubisoft', 'battlenet', 'rockstar', 'humble', 'bethesda', 'riot', 'paradox', 'discord', 'oculus', 'gamevault', 'drop', 'guildwars2', 'linux']);
 const PHONE = new Set(['mobile', 'ios', 'android']);
 /** The systems your own copies of a game are on, newest first: what to offer when nothing says when it came out. */
 export function consolesOfCopies(db, gameId) {

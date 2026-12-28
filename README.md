@@ -740,7 +740,8 @@ Other sources, also under **Settings → Import**:
 - **LiveSplit:** choose your `.lss` files. Attempts less than 15 minutes apart become one session, without pauses. A game one of your accounts already counts stays out, so its hours never count twice.
 - **Gamery:** its CSV export, with progress, scores, reviews and dates. Gamery keeps no hours.
 - **HowLongToBeat:** the CSV exported from your profile, with your times, statuses, scores and notes.
-- **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
+- **GOG Galaxy:** exit Galaxy, then choose `galaxy-2.0.db` in `C:\ProgramData\GOG.com\Galaxy\storage`. Each game's hours and last play come in, also for Epic and other stores you connected to Galaxy. The file also holds Galaxy's sign-ins: it goes only to your own server, which reads play times and names from it and does not keep it. Vestigo never contacts GOG. With several people on one computer, only the one who played most is included, and the same one next time. A database over 64 MB is too large: use the export script. A game you rename in Galaxy comes in as another game next time.
+- **Playnite, GOG Galaxy's export script and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English. Games a linked account already tracks keep the account's hours.
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
 - **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
 - **Savepoint:** its JSON export, with your statuses, ratings, hours, dates and what you wrote. Hours Vestigo sent there stay out.
@@ -951,7 +952,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **What about Epic, GOG, emulators and older consoles?**
-Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler, ActivityWatch or a Playnite export. For a real cartridge on a real console, use the play timer or type in the hours you remember.
+Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy (Epic too, once connected there), Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
 Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
