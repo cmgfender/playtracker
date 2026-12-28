@@ -59,11 +59,17 @@ export function scheduleFields(s, prefix = '') {
     </div>`;
 }
 
+/** Only the boxes the chosen kind of schedule needs. */
+export function showScheduleFields(root, prefix = '') {
+  const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
+  root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
+}
+
 export function bindScheduleFields(root, prefix = '') {
   const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
   if (!sel) return;
-  const upd = () => root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
-  sel.addEventListener('change', upd); upd();
+  sel.addEventListener('change', () => showScheduleFields(root, prefix));
+  showScheduleFields(root, prefix);
 }
 
 export function readSchedule(root, prefix = '') {

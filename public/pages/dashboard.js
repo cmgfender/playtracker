@@ -638,6 +638,15 @@ export function layoutEditor(host, layout, onChange) {
   });
   if (window.vestigoApp) dragRows(host, (from, to) => { list.splice(to, 0, ...list.splice(from, 1)); draw(); onChange(layoutString(list)); });
   draw();
+  // (put back to what is saved, with the focus where it was)
+  return (saved) => {
+    const at = host.contains(document.activeElement) ? document.activeElement : null;
+    const i = at?.closest('[data-i]')?.dataset.i;
+    const sel = ['[data-on]', '[data-up]', '[data-down]'].find((x) => at?.matches(x));
+    list.splice(0, list.length, ...saved.map((x) => ({ ...x })));
+    draw();
+    if (sel) refocus(i, sel);
+  };
 }
 
 export function layoutModal() {

@@ -4,7 +4,7 @@ import {
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
-import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
+import { scheduleFields, bindScheduleFields, showScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
@@ -753,8 +753,17 @@ Celeste,PC,1:30</pre>
     if (outcome === 'accepted') { state.installPrompt = null; rerender(); }
   });
   // a change is confirmed by a "Saved" tick beside its control (and the #set-st live line), not a toast
+  // (and one that could not be saved goes back to what is saved: only an address someone typed stays, to try again)
+  const boxes = (at) => [...(at.form?.elements || [at])].filter((el) => el.matches('select, input:not([type=text], [type=url], [type=password])'));
+  const kept = new Map();
+  const note = (el) => kept.set(el, el.type === 'checkbox' ? el.checked : el.value);
+  $$('select, input', view).forEach(note);
+  const putBack = (at) => {
+    for (const el of boxes(at).filter((x) => kept.has(x))) el[el.type === 'checkbox' ? 'checked' : 'value'] = kept.get(el);
+    if (at.form === schedF) showScheduleFields(view);
+  };
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
@@ -784,7 +793,7 @@ Celeste,PC,1:30</pre>
     el.disabled = true;
     const r = await save({ assumed_hours: el.checked }, el, 'Assumed hours');
     el.disabled = false;
-    if (!r) { el.checked = !el.checked; return; }
+    if (!r) return;
     const a = await api('/history/assumed').catch(() => null);
     if (a && $('#as-info')) $('#as-info').innerHTML = assumedInfo(a, ig);
   });
@@ -793,21 +802,31 @@ Celeste,PC,1:30</pre>
   $$('[data-seg]', view).forEach((g) => g.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
-    $$('button', g).forEach((x) => x.classList.toggle('on', x === b));
-    const r = await save({ [g.dataset.seg]: b.dataset.v }, g);
-    if (r) applyTheme(state.settings);
+    const mark = (v) => $$('button', g).forEach((x) => x.classList.toggle('on', x.dataset.v === v));
+    const was = $('button.on', g)?.dataset.v;
+    mark(b.dataset.v);
+    if (!await save({ [g.dataset.seg]: b.dataset.v }, g)) mark(was);
   }));
-  const setAccent = async (c) => {
+  const showAccent = (c) => {
     $$('[data-accent]', view).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.accent === c)));
     $('#accent-custom').value = c;
-    const r = await save({ accent: c }, $('#accent-t'), 'Accent');
-    if (r) applyTheme(state.settings);
+  };
+  const setAccent = async (c) => {
+    showAccent(c);
+    if (await save({ accent: c }, $('#accent-t'), 'Accent')) return;
+    showAccent(accentOf(state.settings));
+    applyTheme(state.settings); // (the page wore the new color already)
   };
   $$('[data-accent]', view).forEach((b) => b.addEventListener('click', () => setAccent(b.dataset.accent)));
   $('#accent-custom').addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
   $('#accent-custom').addEventListener('change', (e) => setAccent(e.target.value));
   let layoutTimer;
-  layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
+  const showLayout = layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(async () => {
+      if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
+    }, 400);
+  });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {
@@ -1175,7 +1194,7 @@ Celeste,PC,1:30</pre>
     el.disabled = true;
     const r = await save({ yamtrack_auto: el.checked }, el, 'Auto-send');
     el.disabled = false;
-    if (!r) { el.checked = !el.checked; return; }
+    if (!r) return;
     ytShow({ ...(await api('/yamtrack/status').catch(() => st)), busy: el.checked && st?.pending > 0 });
   });
   const ytSend = async (all) => {
