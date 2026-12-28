@@ -88,3 +88,27 @@ test('another user of the server is kept apart', async () => {
   assert.deepEqual(entries(), [['1-IGDB-1', 10], ['IGDB-1', 600]]);
   assert.equal(gaseous.checkConfig({ url: 'http://me:pw@gas.test' }).field, 'url');
 });
+
+test('one game the server cannot total keeps its hours, and the others go on', async () => {
+  const { s, db, id, sync, ago, entries, plays, error } = service();
+  s.games = [s.game(1, 'Chrono', { 19: 600 }, Date.now() - 9 * DAY), s.game(2, 'Zelda', { 19: 100 }, Date.now() - 8 * DAY)];
+  await sync(); ago(5 * HOUR);
+  s.games[0].plays = { 19: 630 }; s.games[0].at = Date.now() - 2 * HOUR; s.games[1].plays = { 19: 120 }; s.games[1].at = Date.now() - 2 * HOUR;
+  for (const status of [500, 404]) {
+    s.over = { '/v1.1/Statistics/Games/20': () => Response.json({}, { status }) }; await sync();
+    assert.deepEqual(entries(), [['IGDB-1', 630], ['IGDB-2', 100]]); assert.match(error(), /1 of 2 games/);
+  }
+  s.over = {}; await sync();
+  assert.deepEqual(entries(), [['IGDB-1', 630], ['IGDB-2', 120]]); assert.equal(error(), null);
+  assert.deepEqual(plays().map((p) => p.m).sort(), [20, 30]);
+  assert.deepEqual(JSON.parse(db.prepare('SELECT state FROM accounts WHERE id = ?').get(id).state).unread, {});
+});
+
+test('a game the first sync could not total comes in later as history, not as play of today', async () => {
+  const { s, sync, ago, entries, plays } = service();
+  s.games = [s.game(1, 'Chrono', { 19: 600 }, Date.now() - 9 * DAY), s.game(2, 'Zelda', { 19: 900 }, Date.now() - 1 * HOUR)];
+  s.over = { '/v1.1/Statistics/Games/20': () => Response.json({}, { status: 500 }) }; await sync();
+  assert.deepEqual(entries(), [['IGDB-1', 600]]); ago(5 * HOUR);
+  await sync(); ago(3 * HOUR); s.over = {}; await sync();
+  assert.deepEqual(entries(), [['IGDB-1', 600], ['IGDB-2', 900]]); assert.deepEqual(plays(), []);
+});
