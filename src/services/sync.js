@@ -20,12 +20,13 @@ import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './infe
 import { reconcileAssumed } from './assumed.js';
 import { restampStatusDates } from './statusdates.js';
 import { fulfilWishes } from './status.js';
+import { timerState, timedPlay } from './timer.js';
 import { asLogger } from '../logger.js';
 import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
-import { placeExact } from './sync/exact.js';
+import { placeExact, SITTING_GAP } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
 import { trimSyncs } from './sync/trim.js';
 
@@ -695,6 +696,33 @@ const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 
 /** Trackers that leave every game of those accounts to them (`elsewhere` below, asked with no list of its own). */
 const LEAVE_TO_SOURCE = ['homeassistant', 'activitywatch', 'gamescrobbler', 'questarr', 'rescuetime'];
 
+// A sensor can finish before a timer is saved or a platform imports a
+// first sighting. Wait only for the same title and the overlapping span.
+// A failed platform cannot hold back a sensor indefinitely.
+function pendingSensorPlays(db, now) {
+  // An automation can report totals one game at a time. A report for
+  // another title does not settle this one, even on the same account.
+  // A tracker can start before the sensor, even when the stop has
+  // arrived: presence caps the estimated end at half a poll interval.
+  // Only defer within one sitting. This never credits extra minutes.
+  const rows = db.prepare(`SELECT COALESCE(NULLIF(p.title,''), e.title) title, p.started_at start,
+      MAX(COALESCE(p.ended_at, p.last_seen_at), p.started_at + ?) AS end
+    FROM accounts a JOIN presence p ON p.account_id = a.id
+    LEFT JOIN entries e ON e.account_id = a.id AND e.ext_id = p.ext_id
+    WHERE a.enabled = 1 AND p.last_seen_at > ? AND p.session_id IS NULL
+      AND ((a.platform = 'custom' AND COALESCE(e.excluded, 0) = 0
+          AND (p.ended_at IS NULL OR e.last_synced_at IS NULL OR e.last_synced_at < p.ended_at))
+        OR (a.platform IN (SELECT value FROM json_each(?)) AND e.id IS NULL
+          AND (p.ended_at IS NULL OR a.last_sync_at IS NULL OR a.last_sync_at < p.ended_at OR a.last_status != 'ok')))`)
+    .all(SITTING_GAP, now - DAY, JSON.stringify(AT_THE_SOURCE));
+  const timer = timerState(db, now);
+  if (timer.running && timer.game && !timer.forgotten) {
+    const play = timedPlay(db, { now });
+    if (play.minutes && play.ended_at > now - DAY) rows.push({ title: timer.game.title, start: play.started_at, end: play.ended_at });
+  }
+  return rows.map(r => ({ ...r, key: normalizeTitle(r.title) }));
+}
+
 export class SyncService {
   constructor({ db, settings, log, onDevice = false }) {
     this.onDevice = onDevice;
@@ -844,6 +872,7 @@ export class SyncService {
     this.achTries.clear();
     this.awayAt.clear();
     this.soon.clear();
+    this.cancelLooks();
     this.presencePolls.clear();
     this.presenceState.clear();
     this.confirmedPresence?.clear();
@@ -944,6 +973,7 @@ export class SyncService {
       onDevice: () => this.onDevice,
       // is another account of this platform connected too?
       several: () => live() && !!this.db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(account.platform, account.id),
+      pendingSensorPlays: () => live() ? pendingSensorPlays(this.db, Date.now()) : [],
       // is this game in another of your accounts that reads it from where it was played?
       elsewhere: (title, platforms = AT_THE_SOURCE) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
         WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN (SELECT value FROM json_each(?)) LIMIT 1`).get(normalizeTitle(title), account.id, JSON.stringify(platforms))),
@@ -1730,31 +1760,53 @@ export class SyncService {
     return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account) && !countedBy(this.db, account);
   }
 
+  // An automation may report the current state while this account's
+  // older platform poll is still waiting. Only supersede it on success.
+  pushPresence(account, playing, intervalSec) {
+    const result = this.applyPresence(account, playing, { intervalSec });
+    const pending = this.presencePolls.get(account.id);
+    if (pending) pending.superseded = true;
+    return result;
+  }
+
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
   applyPresence(account, playing, { intervalSec = 120, now = Date.now() } = {}) {
     const db = this.db;
     const prev = this.presenceState.get(account.id) || {};
     const open = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ended_at IS NULL').all(account.id);
-    const ids = new Set(playing.map((p) => String(p.extId)));
+    // The same account can report a title on several devices in one poll.
+    // Track it once. A console sighting is stronger than a possible PC echo.
+    const titles = new Map();
+    for (const p of playing) {
+      const key = String(p.extId);
+      const old = titles.get(key);
+      if (!old || (account.platform === 'xbox' && PC_DEVICE.test(old.device) && p.device && !PC_DEVICE.test(p.device))) titles.set(key, p);
+    }
     const half = (intervalSec * 1000) / 2;
     let closed = 0;
     // a span not seen for hours (a restart, an outage, polls paused for the API budget) ends where
     // it was last seen: what happened in the gap is unknown, so it is not claimed
     const gap = lapseAfter(intervalSec);
-    const lapsed = new Set(open.filter((s) => s.started_at > now || now - s.last_seen_at > gap).map((s) => s.id));
+    // An Xbox game can move between PC and console without an empty
+    // poll in between. The PC span may have been a Steam echo.
+    const switched = (s) => {
+      const device = titles.get(s.ext_id)?.device;
+      return account.platform === 'xbox' && device && s.device && PC_DEVICE.test(s.device) !== PC_DEVICE.test(device);
+    };
+    const lapsed = new Set(open.filter((s) => s.started_at > now || now - s.last_seen_at > gap || switched(s)).map((s) => s.id));
     // how soon after leaving a title can be rejoined (0: never - the platform writes its total when
     // the game closes, so leaving and coming back are two plays there)
     const rejoin = modelFor(providers[account.platform], account).countsInProgress() ? Math.max(REJOIN_MIN, 3 * intervalSec * 1000) : 0;
     tx(db, () => {
       for (const s of open) {
-        if (ids.has(s.ext_id) && !lapsed.has(s.id)) unmemoized(db, db.prepare('UPDATE presence SET last_seen_at = ? WHERE id = ?').run(Math.max(now, s.started_at), s.id));
+        if (titles.has(s.ext_id) && !lapsed.has(s.id)) unmemoized(db, db.prepare('UPDATE presence SET last_seen_at = ? WHERE id = ?').run(Math.max(now, s.started_at), s.id));
         else {
           // (never before it began: a clock set back - a server finding the right time after it started - would end it earlier)
           db.prepare('UPDATE presence SET ended_at = ? WHERE id = ?').run(Math.max(s.started_at, Math.min(now, s.last_seen_at + half)), s.id);
           if (s.session_id !== 0) closed++; // (an echo ending is not play ending)
         }
       }
-      for (const p of playing) {
+      for (const p of titles.values()) {
         if (open.some((s) => s.ext_id === String(p.extId) && !lapsed.has(s.id))) continue;
         // Back within a few polls of leaving (the console's Home screen, a poll that missed it): on a
         // platform whose counter runs while the game does, it was never put down. The span goes on
@@ -1790,7 +1842,7 @@ export class SyncService {
     }
     if (!this.presencePaused) this.confirmedPresence?.add(account.id);
     try { this.onPresence?.(); } catch (e) { this.log.warn(`After-presence hook failed: ${e.message}`); }
-    return { open: ids.size, closed };
+    return { open: titles.size, closed };
   }
 
   /**
@@ -1912,13 +1964,23 @@ export class SyncService {
     });
   }
 
+  cancelLooks() {
+    for (const t of this.looks?.values() || []) clearTimeout(t);
+    this.looks?.clear();
+  }
+
   resetPresence(id) {
+    clearTimeout(this.looks?.get(id));
+    this.looks?.delete(id);
     this.confirmedPresence?.delete(id);
     this.presenceState.delete(id);
     this.presencePolls.delete(id);
   }
 
   async pollPresence(account) {
+    // A scheduled check starting after a console event covers that event.
+    clearTimeout(this.looks?.get(account.id));
+    this.looks?.delete(account.id);
     const provider = providers[account.platform];
     const st = { failures: 0, ...this.presenceState.get(account.id) };
     this.presencePolls.set(account.id, st);
@@ -1927,7 +1989,7 @@ export class SyncService {
     const live = () => this.presencePolls.get(account.id) === st;
     try {
       const res = await provider.presence(account, ctx);
-      if (!live()) return; // paused, locked, disconnected or credentials changed during this request
+      if (!live() || st.superseded) return; // invalidated, or replaced by a newer push
       if (res === null || res.unverified) {
         if (res?.unverified) {
           st.error = res.unavailable;
@@ -1954,17 +2016,21 @@ export class SyncService {
       if (st.failures >= 3) this.plog.info(`${account.platform}/${account.name}: presence recovered`);
       st.failures = 0;
     } catch (err) {
-      if (!live()) return;
+      if (!live() || st.superseded) return;
       this.confirmedPresence?.delete(account.id);
       st.failures++;
       st.error = err.message;
       // log the first failure and then only every 10th to avoid flooding
       if (st.failures === 1 || st.failures % 10 === 0) this.plog.warn(`${account.platform}/${account.name}: presence check failed (${st.failures}x): ${err.message}`, { account_id: account.id });
     } finally {
+      delete st.superseded;
       st.lastPoll = now;
       if (live()) {
+        const again = st.lookAgain;
+        delete st.lookAgain;
         this.presenceState.set(account.id, st);
         this.presencePolls.delete(account.id);
+        if (again) this.lookNow(account.id);
       }
     }
   }
@@ -1977,6 +2043,10 @@ export class SyncService {
   lookNow(id, now = Date.now()) {
     const a = this.account(id);
     if (!a || this.closed || this.stopping || this.presencePaused || !providers[a.platform]?.presence || !this.presenceEnabled(a) || !a.last_sync_at || this.blockedUntil(id) > now) return false;
+    // A poll already in flight may have sampled before the device changed.
+    // Coalesce all later changes into one follow-up at the usual interval.
+    const active = this.presencePolls.get(id);
+    if (active) { active.lookAgain = true; return true; }
     const last = this.presenceState.get(id)?.lastPoll || 0;
     const wait = Math.max(0, Math.min(LOOK_AGAIN, last + LOOK_AGAIN - now));
     this.looks ??= new Map();
@@ -2097,7 +2167,7 @@ export class SyncService {
             background(job, this.log, `Sync of ${a.platform}/${a.name}`);
           }
         }
-        if (!this.presencePaused && provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
+        if (!this.presencePaused && provider?.presence && !this.presencePolls.has(id) && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
           const st = this.presenceState.get(a.id) || {};
           const backoff = Math.min(10, 2 ** Math.max(0, (st.failures || 0) - 1));
           const interval = provider.profile.presence.interval_sec * 1000;
@@ -2179,6 +2249,7 @@ export class SyncService {
     // outstanding requests and live badges across an actual scene change.
     if (!this.confirmedPresence || this.presencePaused !== !!paused) {
       this.confirmedPresence = new Set();
+      this.cancelLooks();
       this.presencePolls.clear();
     }
     this.presencePaused = !!paused;
@@ -2194,7 +2265,7 @@ export class SyncService {
     this.stopping = true;
     this.closed = true;
     this.presencePolls.clear();
-    for (const t of this.looks?.values() || []) clearTimeout(t);
+    this.cancelLooks();
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);
