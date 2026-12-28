@@ -425,12 +425,26 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   await click(page,'Get a link');
   const address='https://games.example.org';
   const way=dialog.getByLabel('Set up with');
+  const target=dialog.getByLabel('Server and port');
+  for (const value of ['tower:0','tower:65536','host:7720/path','user@tower:7720','localhost:7720']) {
+    await target.fill(value);
+    assert.equal(await target.getAttribute('aria-invalid'),'true');
+    assert.equal(await dialog.getByRole('button',{name:'Copy Target port'}).count(),0);
+  }
+  await target.fill('http://192.168.1.70:18772/');
+  assert.equal(await target.getAttribute('aria-invalid'),'false');
   const checked=new Set();
   for (const group of ['Browser only','Private network','My proxy']) {
     await click(dialog,group);
     for (const key of await way.locator('option').evaluateAll(opts=>opts.map(o=>o.value))) {
       await way.selectOption(key);
       checked.add(key);
+      const snippet=await dialog.locator('.hh-snippet code').first().textContent();
+      if (key==='serve') assert.equal(snippet,'tailscale serve --bg 18772');
+      if (key==='cloudflare') assert.equal(snippet,'http://192.168.1.70:18772');
+      if (key==='npm') assert.equal(snippet,'192.168.1.70');
+      if (key==='tailscale' || key==='traefik') assert.match(snippet,/7720$/);
+      if (key==='nginx') assert.match(snippet,/192\.168\.1\.70:18772/);
       assert.equal(await dialog.locator('.hh-recipe li').count(),3);
       assert.ok((await dialog.locator('.hh-recipe a').getAttribute('href')).startsWith('https://'));
       await dialog.getByText('Server and container settings').click();
@@ -443,6 +457,10 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   await way.selectOption('serve');
   await dialog.getByRole('button',{name:'Copy On the server'}).click();
   await dialog.getByRole('status').filter({hasText:/Copied|Selected/}).waitFor();
+  await click(dialog,'I already have an address');
+  assert.equal(await way.isVisible(),false);
+  await click(dialog,'Show setup options');
+  assert.equal(await way.inputValue(),'serve');
   await click(dialog,'I already have an address');
   await dialog.getByLabel('Address to check').fill(address);
   await click(dialog,'Check on phone');
@@ -472,12 +490,13 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   await dialog.getByLabel('Code from phone').fill(code);
   await click(dialog,'Confirm address');
   await page.getByRole('dialog',{name:'Phone connected'}).waitFor();
-  await click(dialog,'Done');
-  await click(page,'Add member');
+  await click(dialog,'Invite someone');
   await dialog.locator('[name=name]').fill('Sam');
-  await dialog.locator('[name=method]').selectOption({label:'Invite a device'});
+  assert.equal(await dialog.locator('[name=method]').inputValue(),'Invite a device');
   await click(dialog,'Continue');
   const link=dialog.getByLabel('Private link');
+  assert.equal(new URL(await link.inputValue()).origin,address);
+  await dialog.getByLabel('Invitation address').selectOption('current');
   const local=await link.inputValue();
   assert.equal(new URL(local).origin,server.origin);
   const qr=await dialog.locator('.hh-qr').innerHTML();
