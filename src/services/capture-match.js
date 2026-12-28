@@ -1,7 +1,8 @@
 import { playedOn } from './playedon.js';
 
 // Captures suggest a game. They never create sessions or change playtime.
-const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day";
+// (whole minutes: a phone reads no other, and one play with a fraction would cost it the whole library)
+const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',CAST(ROUND(s.minutes) AS INTEGER) AS minutes,s.basis AS day";
 const fromSessions = " FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC";
 export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false,hidden=false}={}) {
   const games = new Map();

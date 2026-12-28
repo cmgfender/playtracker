@@ -143,14 +143,17 @@ export async function captures(view, stale) {
     for (const id of picks) if (!data.items.some(f => f.id === id)) picks.delete(id);
     draw();
   }
+  /** How many years ago the day of the year nearest to today was: on December 30, January 1 is two days off, not a year. */
+  const yearsAgo = d => Math.round((new Date().setHours(12, 0, 0, 0) - d) / 31556952000);
   /** The pictures of this day of the year in earlier years, else of the days around it. */
   function memories() {
     const now = new Date(), year = now.getFullYear();
     const near = days => data.items.filter(f => {
       const d = new Date(f.time);
-      if (d.getFullYear() >= year || f.dismissed || f.hidden) return false;
-      const here = new Date(d.getFullYear(), now.getMonth(), now.getDate());
-      return Math.abs(d - here) < (days + 1) * 86400000 && (days || (d.getMonth() === now.getMonth() && d.getDate() === now.getDate()));
+      if (f.dismissed || f.hidden) return false;
+      if (!days) return d.getFullYear() < year && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      const past = yearsAgo(d), here = new Date(year - past, now.getMonth(), now.getDate(), 12);
+      return past > 0 && Math.abs(d - here) <= (days + 0.5) * 86400000;
     });
     const today = near(0);
     return today.length ? {title:'On this day', items:today} : {title:'This week in earlier years', items:near(3)};
@@ -238,7 +241,7 @@ export async function captures(view, stale) {
     count.textContent = `${n(data.items.length)} total · ${n(albums.size)} ${albums.size === 1 ? 'game' : 'games'} · ${n(review.length)} to review`;
     const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
     const memory = filter === 'all' ? memories() : {items:[]};
-    const years = f => { const n = new Date().getFullYear() - new Date(f.time).getFullYear(); return n === 1 ? 'A year ago' : n + ' years ago'; };
+    const years = f => { const n = yearsAgo(new Date(f.time)); return n === 1 ? 'A year ago' : n + ' years ago'; };
     let body;
     if (filter === 'games') {
       // (a box and an order once the games no longer fit a screen or two)
