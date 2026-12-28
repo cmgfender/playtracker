@@ -80,6 +80,62 @@ test('changes wait for the switch', async (t) => {
   assert.equal((await h.ha('POST', '/homeassistant/timer/start', { game_id: id })).status, 200);
 });
 
+test('a late Home Assistant command cannot change the next timer', async (t) => {
+  const h = await home(t);
+  const one = h.game('First');
+  const two = h.game('Second');
+  const first = (await h.ha('POST', '/homeassistant/timer/start', { game_id: one })).body;
+  const discard = (timer) => h.ha('DELETE', '/homeassistant/timer?id=' + encodeURIComponent(timer.id));
+  assert.equal((await discard(first)).status, 200);
+  const next = (await h.ha('POST', '/homeassistant/timer/start', { game_id: two })).body;
+  assert.ok(next.id && first.id !== next.id);
+  assert.equal((await discard(first)).status, 409);
+  for (const action of ['pause', 'resume', 'stop']) {
+    const path = '/homeassistant/timer/' + action;
+    for (const result of [await h.ha('POST', path, { id: first.id }), await h.ha('POST', path + '?id=' + first.id)]) {
+      assert.equal(result.status, 409, action);
+      assert.equal(result.body.code, 'timer_changed');
+    }
+  }
+  assert.equal((await h.ha('POST', '/homeassistant/timer/stop?id=' + first.id, { id: next.id })).status, 400);
+  const current = (await h.call('me', 'GET', '/timer')).body;
+  assert.equal(current.id, next.id);
+  assert.equal(current.paused, false);
+  assert.equal((await h.ha('POST', '/homeassistant/timer/pause?id=' + next.id)).body.paused, true);
+  assert.equal((await discard(next)).status, 200);
+  assert.equal((await discard(next)).status, 409);
+  assert.equal((await h.ha('DELETE', '/homeassistant/timer')).status, 200, 'untargeted cleanup remains idempotent');
+});
+
+for (const change of ['hidden', 'removed']) {
+  test('a timer whose game was ' + change + ' stays for its owner to review', async (t) => {
+    const h = await home(t);
+    const game = h.game('Private game');
+    const other = h.game('Visible game');
+    const timer = (await h.ha('POST', '/homeassistant/timer/start', { game_id: game })).body;
+    assert.ok(timer.id);
+    if (change === 'hidden') h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(game);
+    else assert.equal((await h.call('me', 'DELETE', '/games/' + game)).status, 200);
+    assert.equal((await h.ha('GET', '/homeassistant/state')).body.timer, null);
+    for (const [method, path, body] of [
+      ['POST', '/homeassistant/timer/start', { game_id: other }],
+      ['POST', '/homeassistant/timer/pause', { id: timer.id }],
+      ['POST', '/homeassistant/timer/resume'],
+      ['POST', '/homeassistant/timer/stop', { minutes: 1 }],
+      ['DELETE', '/homeassistant/timer'],
+    ]) {
+      const result = await h.ha(method, path, body);
+      assert.equal(result.status, 409, path);
+      assert.ok(!JSON.stringify(result.body).includes('Private game'));
+      assert.ok(!result.body.timer);
+    }
+    const current = (await h.call('me', 'GET', '/timer')).body;
+    assert.equal(current.id, timer.id);
+    assert.equal(current.paused, false);
+    assert.equal(h.db.prepare('SELECT count(*) AS n FROM sessions').get().n, 0);
+  });
+}
+
 test('the timer is shown and pushed as it changes', async (t) => {
   const h = await home(t); h.game('Example Quest'); h.game('Private', { hidden: 1 });
   const st = await h.ha('PUT', '/homeassistant/link', { url: WEBHOOK, name: 'Home', version: '1.0.0' });
@@ -156,6 +212,83 @@ test('an old console leaves a question, and counts nothing until it is answered'
   assert.equal((await h.ha('POST', `/homeassistant/plays/${play.id}`, { game_id: id })).status, 404, 'answered once');
   // the same hours seen again: already logged
   await device('on', now - 2 * HOUR + MIN); assert.equal((await device('off', now - HOUR)).body.dropped, 'logged');
+});
+
+test('a delayed off event leaves the newer console play intact', async (t) => {
+  const h = await home(t);
+  const at = Date.now() - 2 * HOUR;
+  const send = (state, minutes) => h.ha('POST', '/homeassistant/device', { device: 'n64', state, at: at + minutes * MIN });
+  await send('on', 0);
+  await send('off', -2);
+  assert.equal((await send('off', 60)).body.play?.minutes, 60);
+});
+
+test('a missing power-off yesterday cannot swallow the next console session', async (t) => {
+  const h = await home(t);
+  const now = Date.now();
+  const send = (state, at) => h.ha('POST', '/homeassistant/device', { device: 'n64', state, at });
+  await send('on', now - 24 * HOUR);
+  await send('on', now - HOUR);
+  const end = await send('off', now);
+  assert.equal(end.body.play?.minutes, 60);
+});
+
+test('replaying a console notification leaves just one unanswered play', async (t) => {
+  const h = await home(t);
+  const at = Date.now() - 2 * HOUR;
+  for (let i = 0; i < 2; i++) {
+    await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'on', at });
+    await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'off', at: at + HOUR });
+  }
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.plays.length, 1);
+});
+
+test('a fast device clock cannot turn a short power check into a play', async (t) => {
+  const h = await home(t);
+  const now = Date.now();
+  await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'on', at: now - MIN });
+  const off = await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'off', at: now + 5 * MIN });
+  assert.equal(off.body.dropped, 'short');
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.plays.length, 0);
+});
+
+test('overlapping logs and long pauses do not hide the rest of a console play', async (t) => {
+  const h = await home(t);
+  const game_id = h.game('Example Kart');
+  const at = Date.now() - 6 * HOUR;
+  const log = async (start, end, minutes) => {
+    const r = await h.call('me', 'POST', '/sessions', { game_id, started_at: start, ended_at: end, minutes });
+    assert.equal(r.status, 200);
+  };
+  const consolePlay = async (start) => {
+    await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'on', at: start });
+    return (await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'off', at: start + HOUR })).body;
+  };
+  await log(at, at + 20 * MIN, 20);
+  await log(at + 5 * MIN, at + 25 * MIN, 20);
+  assert.equal((await consolePlay(at)).play?.minutes, 60, 'only 25 distinct minutes');
+  await log(at + 2 * HOUR, at + 3 * HOUR, 10);
+  assert.equal((await consolePlay(at + 2 * HOUR)).play?.minutes, 60, '50 minutes paused');
+  await log(at + 4 * HOUR, at + 4 * HOUR + 15 * MIN, 15);
+  await log(at + 4 * HOUR + 30 * MIN, at + 4 * HOUR + 45 * MIN, 15);
+  assert.equal((await consolePlay(at + 4 * HOUR)).dropped, 'logged', 'half covered by separate sessions');
+});
+
+test('play recorded while a console question is open needs confirmation before counting it again', async (t) => {
+  const h = await home(t);
+  const game_id = h.game('Example Kart');
+  const at = Date.now() - 2 * HOUR;
+  await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'on', at });
+  const { play } = (await h.ha('POST', '/homeassistant/device', { device: 'n64', state: 'off', at: at + HOUR })).body;
+  const saved = await h.call('me', 'POST', '/sessions', { game_id, minutes: 60, started_at: at });
+  assert.equal(saved.status, 200);
+  const path = '/homeassistant/plays/' + play.id;
+  const answer = await h.ha('POST', path, { game_id });
+  assert.equal(answer.status, 409);
+  assert.equal(answer.body.details.code, 'already_counted');
+  assert.equal(h.db.prepare('SELECT sum(minutes) AS total FROM sessions').get().total, 60);
+  assert.equal((await h.ha('POST', path, { game_id, anyway: true })).status, 200);
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.plays.length, 0);
 });
 
 test('a console an account counts is only a reason to look', async (t) => {
