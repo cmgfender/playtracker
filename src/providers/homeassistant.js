@@ -1,6 +1,6 @@
 import { ProviderError } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
-import { exactSession, sittings } from '../services/sync/exact.js';
+import { exactSession, sittings, SITTING_GAP } from '../services/sync/exact.js';
 import { normalizeTitle } from '../services/titles.js';
 import { text } from '../services/achievements.js';
 
@@ -161,10 +161,10 @@ export const homeassistant = {
     const pending = ctx.pendingSensorPlays?.() || [];
     const items = []; let left = 0;
     for (const [extId, g] of games) {
-      const list = sittings(g.spells);
+      const list = sittings(g.spells, SITTING_GAP, { keepSpells: true });
       // (one that may still be going on waits, whole, for a later sync)
       const open = list.length && list[list.length - 1].end > upto - SETTLED ? list.pop() : null;
-      if (open) for (const p of g.spells) if (p.start >= open.start) read[p.entity] = Math.min(read[p.entity], p.start);
+      if (open) for (const p of open.spells) read[p.entity] = Math.min(read[p.entity], p.start);
       if (ctx.elsewhere?.(g.title)) { left++; continue; }
       const existing = ctx.getEntry(extId);
       const sessions = [];
@@ -174,11 +174,20 @@ export const homeassistant = {
           // Re-read just the sensors that contributed. On the next pass
           // the platform can own it, a saved timer can match it, or we
           // can still import it after a discarded timer or missing game.
-          for (const p of g.spells) if (p.start >= sitting.start && p.start < sitting.end) read[p.entity] = Math.min(read[p.entity], p.start);
+          for (const p of sitting.spells) read[p.entity] = Math.min(read[p.entity], p.start);
           continue;
         }
         const session = exactSession({ key: sitting.start, ...sitting });
-        if (session) sessions.push(session);
+        if (!session) continue;
+        // Near-simultaneous sensors can disagree at both edges. A linked tracker
+        // must cover at least the longest whole reading. Keep the union intact
+        // when no tracker matches, and never shorten separate or paused plays.
+        const parts = sitting.spells;
+        if (parts.length > 1 && parts.some(p => p.entity !== parts[0].entity)
+          && parts.every(p => p.end > parts.at(-1).start && p.start - sitting.start < SITTING_GAP && sitting.end - p.end < SITTING_GAP)) {
+          session.sensorSpan = parts.reduce((n, p) => Math.max(n, p.end - p.start), 0);
+        }
+        sessions.push(session);
       }
       if (!sessions.length) continue;
       items.push({

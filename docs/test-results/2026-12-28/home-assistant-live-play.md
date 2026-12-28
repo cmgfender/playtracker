@@ -28,3 +28,17 @@ A sensor starting a few seconds after the automation could turn 45 minutes into 
 Use the existing five-minute sitting gap for a single observation. Check the same game, the linked custom event and the credit in that one report before accepting it as a match. A short report, a sequel, a later sitting and a report without a matching live event all kept the sensor play. No minutes are assigned merely because the observation is pending.
 
 Seven of the 18 new checks failed on c59bc7c. Tested all three arrival orders at four offsets, plus six separation checks. All 464 checks across 18 files passed with no skips, using Node 26.15.1 and disposable libraries. The combined sensor file with the other pending changes also passed 48 checks.
+
+## Staggered sensors and immediate reports
+
+With two sensors and a tracker, eight of 216 synthetic schedules produced a duplicate when a report arrived immediately or the stop never came. With a second sensor shifted one minute later, another 28 of 216 schedules failed before the separate sensor readings were checked. The checks now compare overlapping play against the linked report, measured from its own start. Closely overlapping sensors must be covered for at least the longest whole reading. A shorter report alone cannot erase the sensor session. With no matching tracker the full union is preserved. A separate three-minute play starting just as the tracker finished still counted.
+
+Run the extended test with Node 26 from the project root.
+
+```sh
+VESTIGO_SENSOR_SWEEP=1 node --test --test-isolation=none test/homeassistant-play.test.js
+```
+
+All 55 tests passed on the updated branch with no skips, including 2,844 combinations in the sweep. Durations ranged from 3 to 180 minutes. The sensors started up to four minutes early or just under five minutes late. Cases include only one observation, repeated observations, a last observation, immediate and late totals, a missing stop, and repeated imports after two days. Only overlapping sessions were included in the sweep. Separate controls check non-overlap.
+
+A separate combined run passed 996 checks across 58 files with no skips, including ActivityWatch, Chess.com, Online Go, RescueTime, mixed accounts, retries and incomplete history. This used in-memory HTTP for route tests and synthetic data. This is forward protection, not a repair of earlier totals.

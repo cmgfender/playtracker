@@ -51,13 +51,14 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   // A custom automation may send one "playing" event, then its total much later.
   // Part of that credit can be placed just before the event, the rest in its
   // sync window. Require a matching start, a linked observation, and enough
-  // credit from that one report. A wide time window alone is not evidence.
+  // credit from that one report. The sensor may lag at both ends, so require
+  // overlap and the full duration measured from the actual event.
   const reported = account.platform === 'homeassistant' ? db.prepare(`SELECT 1
     FROM entries e JOIN presence p ON p.account_id = e.account_id AND p.ext_id = e.ext_id
     JOIN sessions s ON s.id = p.session_id AND s.entry_id = e.id
     WHERE e.game_id = ? AND e.platform = 'custom' AND e.excluded = 0 AND s.kind = 'play'
-      AND p.started_at = p.last_seen_at AND p.started_at > ? AND p.started_at <= ?
-      AND s.window_start <= ? AND s.window_end >= ?
+      AND p.started_at > ? AND p.started_at <= ?
+      AND s.window_start <= ? AND s.window_end > ? AND s.window_end >= p.started_at + ?
       AND s.minutes + COALESCE((SELECT SUM(m.minutes) FROM sessions m
         WHERE m.entry_id = s.entry_id AND m.sync_id = s.sync_id AND m.kind = 'play'
           AND m.started_at IS NULL AND m.confidence = 'window'), 0) >= ? LIMIT 1`) : null;
@@ -82,7 +83,11 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   for (const s of fresh) {
     platform += s.minutes;
     if (twin.get(entry.game_id, account.id, entry.id, entry.id, s.start, entry.id, s.end, s.start) || told?.get(entry.game_id, s.end, s.start, s.start)) continue;
-    if (reported?.get(entry.game_id, s.start - SITTING_GAP, s.start, s.start, s.end, s.minutes)) continue;
+    if (reported) {
+      const span = s.sensorSpan ?? s.end - s.start;
+      const credit = s.sensorSpan == null ? s.minutes : Math.max(1, Math.round(span / MIN));
+      if (reported.get(entry.game_id, s.start - SITTING_GAP, s.start, s.start, s.start, span, credit)) continue;
+    }
     // while "Same play?" waits, the total only grows once the platform's own is past the file's
     const covered = joined ? s.minutes : waiting ? Math.max(0, Math.min(s.minutes, total - (hist.library_adjustment || 0) - (platform - s.minutes))) : 0;
     let inside = Math.min(room, covered);
@@ -131,7 +136,7 @@ export function exactSession({ id, key = null, start, end, ms = null, device = n
  * Spells of play ({ start, end }) one after another as sittings: { start, end, ms }, `ms` the time in
  * the spells alone. A gap of up to `pause` does not end a sitting.
  */
-export function sittings(spells, pause = SITTING_GAP) {
+export function sittings(spells, pause = SITTING_GAP, { keepSpells = false } = {}) {
   const out = [];
   for (const g of [...spells].sort((a, b) => a.start - b.start)) {
     const last = out[out.length - 1];
@@ -139,6 +144,7 @@ export function sittings(spells, pause = SITTING_GAP) {
       last.ms += Math.max(0, g.end - Math.max(g.start, last.end));
       last.end = Math.max(last.end, g.end);
     } else out.push({ start: g.start, end: g.end, ms: g.end - g.start });
+    if (keepSpells) (out.at(-1).spells ??= []).push(g);
   }
   return out;
 }

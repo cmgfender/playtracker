@@ -672,12 +672,11 @@ const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 
 function pendingSensorPlays(db, now) {
   // An automation can report totals one game at a time. A report for
   // another title does not settle this one, even on the same account.
-  // A single sighting can precede the sensor, even when the stop has
+  // A tracker can start before the sensor, even when the stop has
   // arrived: presence caps the estimated end at half a poll interval.
   // Only defer within one sitting. This never credits extra minutes.
   const rows = db.prepare(`SELECT COALESCE(NULLIF(p.title,''), e.title) title, p.started_at start,
-      CASE WHEN p.started_at = p.last_seen_at THEN MAX(COALESCE(p.ended_at, p.last_seen_at), p.started_at + ?)
-        ELSE COALESCE(p.ended_at, p.last_seen_at) END AS end
+      MAX(COALESCE(p.ended_at, p.last_seen_at), p.started_at + ?) AS end
     FROM accounts a JOIN presence p ON p.account_id = a.id
     LEFT JOIN entries e ON e.account_id = a.id AND e.ext_id = p.ext_id
     WHERE a.enabled = 1 AND p.last_seen_at > ? AND p.session_id IS NULL
