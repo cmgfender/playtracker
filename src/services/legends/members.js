@@ -1,7 +1,7 @@
 // Who belongs to which legend: every game of the library with its series, makers, generation, trends
 // and platforms, and how much of it was played in which year. Worked out once until the next write.
 
-import { libraryMemo, unmarkedMemo, SMALL, dayKey } from '../stats.js';
+import { libraryMemo, unmarkedMemo, playParts, SMALL, dayKey } from '../stats.js';
 import { playMonths, gameYears, gameDays } from '../play-months.js';
 import { achievementTotals } from '../ach-totals.js';
 import { franchiseIndex } from '../franchises.js';
@@ -9,14 +9,13 @@ import { libraryGames } from '../franchises/library.js';
 import { slug } from '../franchises/catalog.js';
 import { GENS } from './catalog.js';
 import { copyConsoles, gameConsoles, playConsole, pickByDay, keyGeneration, consoleLaunch, consoleSuccessorDay, consoleLine, CONSOLE_KEYS } from './consoles.js';
-import { makersOf, trendsOf, genresOf, isMakers, MAKER_LIST, MAKER_BY_ID } from './catalog.js';
+import { makersOf, trendsOf, genresOf, makersNamed } from './catalog.js';
 
 // Houses that sell other makers' games under their own name in one region: in Japan (not Sega or Bandai
 // Namco: Atlus's and FromSoftware's publishers abroad are part of those games' story), and Deep Silver
 // and 505 Games in Europe and on disc (Persona 5, Control)
 const JAPAN_PUBLISHERS = ['square-enix', 'capcom', 'konami', 'koei-tecmo', 'spike-chunsoft', 'deep-silver', '505-games'];
 // (makers.js: studio) counted by what they developed only
-const STUDIOS = MAKER_LIST.filter((m) => m.studio);
 
 /** A studio IGDB names as developer gets a legend of its own from this many games of yours. */
 const STUDIO_MIN_GAMES = 3;
@@ -51,13 +50,13 @@ export function membership(db, { now = Date.now() } = {}) {
       // (IGDB's companies of what it matched a series' app to are not the app's: the series decides)
       // a game its own maker publishes, with a Japanese house among IGDB's publishers: that one sold it
       // in Japan (Square Enix for Overwatch and Call of Duty) and made no part of it
-      const own = MAKER_LIST.filter((m) => t.developer.some((c) => isMakers(m, c)) && t.publisher.some((c) => isMakers(m, c)));
-      const publishers = (own.length ? t.publisher.filter((c) => !JAPAN_PUBLISHERS.some((id) => MAKER_BY_ID.has(id) && !own.some((m) => m.id === id) && isMakers(MAKER_BY_ID.get(id), c))) : t.publisher)
-        .filter((c) => !STUDIOS.some((m) => isMakers(m, c)));
+      const own = new Set(t.developer.flatMap(makersNamed)); const by = new Set(t.publisher.flatMap(makersNamed));
+      for (const x of own) if (!by.has(x)) own.delete(x);
+      const publishers = t.publisher.filter((c) => !makersNamed(c).some((x) => x.studio || (own.size && !own.has(x) && JAPAN_PUBLISHERS.includes(x.id))));
       const makers = makersOf(g.series, g.hubYear ? [] : [...t.developer, ...publishers], g.hubYear ?? g.entry?.year ?? g.release_year);
       for (const m of makers) put('maker', m.id, g.id);
       for (const d of t.developer) {
-        if (MAKER_LIST.some((m) => isMakers(m, d))) continue;
+        if (makersNamed(d).length) continue;
         if (!studioGames.has(d)) studioGames.set(d, []);
         studioGames.get(d).push(g.id);
       }
@@ -136,8 +135,12 @@ export function careerGames(db, { now = Date.now() } = {}) {
     if (unitEntries.length) {
       const list = JSON.stringify(unitEntries);
       const byEntry = (sql) => { const m = new Map(); for (const r of db.prepare(sql).all(list)) { if (!m.has(r.entry_id)) m.set(r.entry_id, []); m.get(r.entry_id).push(r); } return m; };
-      const days = byEntry(`SELECT entry_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-        FROM play_days WHERE excluded = 0 AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id, y ORDER BY y`);
+      // (the play of before the last few months is not added up again for a day of play; the year both have days of is in both)
+      const days = new Map();
+      for (const part of playParts(db, `unit-years:${list}`, (where) => db.prepare(`SELECT entry_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
+        FROM play_days WHERE excluded = 0 AND ${where('play_days')} AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id, y ORDER BY y`).all(list), 'pastcounted')) {
+        for (const r of part) { if (!days.has(r.entry_id)) days.set(r.entry_id, []); days.get(r.entry_id).push(r); }
+      }
       const ents = byEntry('SELECT id entry_id, platform, playtime_min m FROM entries WHERE excluded = 0 AND id IN (SELECT value FROM json_each(?))');
       const unl = byEntry('SELECT entry_id, SUM(unlocked) u FROM achievements WHERE entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id');
       for (const [gid, ps] of partsOf) {

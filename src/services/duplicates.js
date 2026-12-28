@@ -90,7 +90,7 @@ import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError, safeJson } from '../util.js';
 import { playerOf } from './accountmerge.js';
-import { memo, keptUnmarkedMemo } from './stats.js';
+import { memo, keptMemo, copyTitleMemo } from './stats.js';
 import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
@@ -284,7 +284,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     }
   }
   // (which titles are alike is most of the work, and stands while no title or copy changes)
-  const alike = keptUnmarkedMemo(db, `alike:${threshold}`, () => {
+  const alike = keptMemo(db, `alike:${threshold}`, () => copyTitleMemo(db, `alike:${threshold}`, () => {
     const out = [];
     const consider = (a, b) => {
       if (a.id !== b.id && (a.base === b.base || matches(a.norm_title, b.norm_title, threshold))) out.push([a.id, b.id]);
@@ -297,7 +297,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     const rev = (t) => [...t].reverse().join('');
     sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
     return out;
-  });
+  }));
   const gameOf = new Map(games.map((g) => [g.id, g]));
   for (const pair of alike) {
     const [a, b] = pair.map((id) => gameOf.get(id));

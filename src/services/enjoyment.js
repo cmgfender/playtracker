@@ -84,17 +84,22 @@ function fit(rows, clues, coded = encoder(clues)) {
     }
   });
   const learned = [...known.values()].filter((f) => f.at.length > 1); // seen once: nothing to learn from
+  // (the innermost loops of all: written plainly, since the iPhone runs them without a compiler)
+  const n = left.length;
   let shift = 0;
   for (let pass = 0; pass < 12; pass++) {
-    const d = mean(left);
+    let d = 0;
+    for (let i = 0; i < n; i++) d += left[i];
+    d /= n;
     shift += d;
-    for (let i = 0; i < left.length; i++) left[i] -= d;
+    for (let i = 0; i < n; i++) left[i] -= d;
     for (const f of learned) {
+      const at = f.at; const xs = f.xs; const count = at.length;
       let sum = -f.penalty * f.beta;
-      for (let j = 0; j < f.at.length; j++) sum += f.xs[j] * left[f.at[j]];
+      for (let j = 0; j < count; j++) sum += xs[j] * left[at[j]];
       const step = sum / (f.norm + f.penalty);
       f.beta += step;
-      for (let j = 0; j < f.at.length; j++) left[f.at[j]] -= f.xs[j] * step;
+      for (let j = 0; j < count; j++) left[at[j]] -= xs[j] * step;
     }
   }
   return (g, code = null) => {

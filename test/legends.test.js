@@ -8,7 +8,7 @@ import { GENERATIONS } from '../src/data/legends/generations.js';
 import { MAKERS } from '../src/data/legends/makers.js';
 import { TRENDS } from '../src/data/legends/trends.js';
 import { GENRES } from '../src/data/legends/genres.js';
-import { generationOf, makersOf, trendsOf, genresOf } from '../src/services/legends/catalog.js';
+import { generationOf, makersNamed, makersOf, trendsOf, genresOf } from '../src/services/legends/catalog.js';
 import { hrs } from '../src/services/legends/story.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 
@@ -67,6 +67,16 @@ describe('the curated side of Legends', () => {
     assert.deepEqual(genresOf(['Role-playing (RPG)', 'Adventure', 'Indie'], ['Fantasy', 'Action']).map((g) => g.id), ['rpg', 'fantasy']);
     assert.deepEqual(genresOf(['shooter'], ['science fiction', 'Horror']).map((g) => g.id), ['shooters', 'horror', 'sci-fi']);
     assert.deepEqual(genresOf(['Adventure', 'Indie'], ['Action']), [], 'nearly every game is an adventure: no legend in that');
+    // looked up by name: each name finds every legend that lists it, in the order of the list
+    for (const kind of ['genres', 'themes']) for (const name of new Set(GENRES.flatMap((g) => g[kind] || []))) {
+      const want = GENRES.filter((g) => (g[kind] || []).some((x) => x.toLowerCase() === name.toLowerCase())).map((g) => g.id);
+      assert.deepEqual((kind === 'genres' ? genresOf([name], []) : genresOf([], [name])).map((g) => g.id), want, name);
+    }
+    for (const name of new Set(MAKERS.flatMap((m) => m.igdb.map((x) => x.trim())))) {
+      const want = MAKERS.filter((m) => m.igdb.some((x) => name.toLowerCase() === x.trim().toLowerCase() || name.toLowerCase().startsWith(x.toLowerCase()))).map((m) => m.id);
+      assert.deepEqual(makersNamed(name).map((m) => m.id), want, name);
+      assert.equal(makersNamed(name), makersNamed(name), 'looked up once');
+    }
     assert.deepEqual(genresOf(), []);
   });
 
