@@ -58,7 +58,8 @@ export function moreMilestones(db, { rows, tracked, done, finished, today }, { M
       if (MARKS.game_years.includes(++years[g])) { const id = rows.games[g]; hit('game_years', years[g], when(i), titles.get(id), gameRef(id)); }
     }
     if (rows.basis[i] > EXACT) continue;
-    if (before >= 0 && before !== on) {
+    // (nearly every time the game was played this year or last: too soon for any mark, so no dates to work out)
+    if (before >= 0 && before !== on && year - Number(rows.days[before].slice(0, 4)) >= MARKS.comeback[0]) {
       noon ||= parseDay(rows.days[on]);
       const gap = topMark('comeback', away, (noon - parseDay(rows.days[before])) / YEAR);
       if (gap) { const id = rows.games[g]; hit('comeback', gap, when(i), titles.get(id), gameRef(id)); away = gap; }
