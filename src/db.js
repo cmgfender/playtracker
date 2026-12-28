@@ -702,6 +702,8 @@ function trackPlay(db) {
     INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
     ${dayTriggers(since)}
     CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF ${times} ON main.sessions ${renew(['play', 'counted'], ['past', 'pastcounted'], sat)};
+    -- A morning trophy needs an exact start, even if the times themselves did not move.
+    CREATE TEMP TRIGGER play_state_precision AFTER UPDATE OF confidence ON main.sessions ${differs(['confidence'])} ${renew(['counted'], ['pastcounted'], sat)};
     CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};

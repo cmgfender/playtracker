@@ -102,3 +102,22 @@ test('exporting and reimporting a gap cannot unlock a secret calendar trophy', (
   assert.equal(copy.prepare("SELECT SUM(minutes) m FROM sessions WHERE basis = 'spread'").get().m, 60);
   assert.deepEqual(secretTrophies(copy, now).found.map((x) => x.id), []);
 });
+
+for (const age of ['recent', 'older']) {
+  test(`refresh the morning trophy both ways when only start precision changes (${age} play)`, (t) => {
+    const { db } = setup(t);
+    const cutoff = db.prepare('SELECT since FROM temp.play_state').get().since;
+    const day = new Date(cutoff + 'T07:00:00');
+    day.setDate(day.getDate() + (age === 'recent' ? 10 : -10));
+    const start = day.getTime();
+    db.prepare("INSERT INTO sessions(entry_id,kind,source,minutes,started_at,ended_at,confidence,created_at) VALUES(1,'play','manual',30,?,?,'exact',?)")
+      .run(start, start + 30 * 60000, start);
+    flushRollups(db);
+    const morning = () => milestones(db, { now: start + 3600000, all: true }).reached.some((x) => x.kind === 'mornings');
+    assert.equal(morning(), true);
+    db.exec("UPDATE sessions SET confidence = 'pinned'");
+    assert.equal(morning(), false);
+    db.exec("UPDATE sessions SET confidence = 'exact'");
+    assert.equal(morning(), true);
+  });
+}
