@@ -247,6 +247,18 @@ export class Reporting {
     for (const t of this.targets) if (t.fromNow && this.saved(t.id)?.on) tx(this.db, () => this.#begin(t, this.saved(t.id).config));
   }
 
-  start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
+  start() {
+    // A private Home Assistant link cannot poll us. On a quiet server its 25-minute
+    // expiry still applies. Check live destinations between normal rounds so their
+    // own refresh window and retry backoff work even without a single platform poll.
+    const live = this.runtime === 'server' && this.targets.some((t) => t.live);
+    const interval = live ? 5 : 30;
+    let elapsed = 0;
+    this.timer = setInterval(() => {
+      elapsed = (elapsed + interval) % 30;
+      this.tick(Date.now(), { live: elapsed !== 0 });
+    }, interval * MIN);
+    this.timer.unref?.();
+  }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); clearTimeout(this.againTimer); }
 }
