@@ -525,6 +525,22 @@ export class Household {
         consoles:consoleView(this,me),
         sharedGames:contributions(this, me, 'list', {}) };
     }
+    if (action === 'password' || action === 'code') {
+      const hash = action === 'password' && password(b.password);
+      try { confirm(); } catch (e) { throw e.status === 403 ? new HttpError(403, 'That isn’t your current personal password.') : e; }
+      this.event(me, action);
+      if (action === 'code') {
+        const recovery = id();
+        this.run('UPDATE members SET recovery=? WHERE id=?', digest(recovery), me.id);
+        return { ok:true, recovery };
+      }
+      // This device stays signed in. As with the server's own password, the others and full-access keys end.
+      this.run("DELETE FROM invitations WHERE kind='pair' AND member=?", me.id);
+      this.run('DELETE FROM devices WHERE member=? AND screen!=?', me.id, d.screen);
+      this.run('UPDATE members SET password=? WHERE id=?', hash, me.id);
+      const revoked = this.library(me).db.prepare("DELETE FROM api_tokens WHERE scope='full'").run().changes;
+      return { ok:true, tokens_revoked:Number(revoked) };
+    }
     if (action === 'logout') { this.logout(c); c.setCookie(screen,'',0); return {ok:true}; }
     if (action === 'lock' || action === 'switch') {
       this.run("DELETE FROM invitations WHERE issuer=? AND kind='pair'",d.id);
