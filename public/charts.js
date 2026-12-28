@@ -87,6 +87,7 @@ function draw(c, size) {
   el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${cssColor(graphic)}</svg>`);
   c.w = w; c.h = size ? h : el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
+  c.restoreTip?.();
   return true;
 }
 
@@ -125,7 +126,7 @@ export function mountCharts(root = document) {
     c.el = el;
     draw(c, sizes[i]);
     ro?.observe(el);
-    bindTip(el);
+    bindTip(el, c);
   });
   for (const [el, c] of fresh) if (c.w) c.h = el.clientHeight;
 }
@@ -133,11 +134,12 @@ export const bindTips = mountCharts;
 /** How many charts are kept alive (drawn or waiting to be): for leak tests. */
 export const liveCharts = () => { sweep(); return charts.size; };
 
-function bindTip(ch) {
+function bindTip(ch, c) {
   const tip = ch.querySelector(':scope > .tip');
   if (!tip) return;
-  const show = (e) => {
-    const t = e.target.closest?.('[data-tip]');
+  let at = -1;
+  const live = ch.querySelector(':scope > .chart-live');
+  const show = (t) => {
     ch.querySelector('.kf')?.classList.remove('kf');
     if (!t) { tip.classList.remove('on'); return; }
     const r = ch.getBoundingClientRect();
@@ -150,10 +152,20 @@ function bindTip(ch) {
     tip.style.top = `${Math.max(16, t.dataset.top ? Number(t.dataset.top) : tr.top - r.top)}px`;
     tip.classList.add('on');
   };
-  ch.addEventListener('pointermove', show);
-  ch.addEventListener('pointerdown', show);
+  const clearSelection = () => {
+    at = -1;
+    if (live) live.textContent = '';
+  };
+  const point = (e) => {
+    // Bringing the chart into view can move a mark under a stationary mouse.
+    if (at >= 0 && e.type === 'pointermove' && !e.movementX && !e.movementY) return;
+    if (at >= 0) clearSelection();
+    show(e.target.closest?.('[data-tip]'));
+  };
+  ch.addEventListener('pointermove', point);
+  ch.addEventListener('pointerdown', point);
   // a finger lifting off "leaves" at once: on touch the tip stays until a tap elsewhere
-  ch.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && document.activeElement !== ch) tip.classList.remove('on'); });
+  ch.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && at < 0) tip.classList.remove('on'); });
   // marks with an href open it on click; on a touch screen the first tap shows the tip, a second opens
   let touch = false; let armed = null;
   const away = (e) => {
@@ -174,9 +186,23 @@ function bindTip(ch) {
   });
   if (!ch.hasAttribute('data-keys')) return;
   // keyboard: Left / Right step through the marks in drawing order, Up / Down by opts.keyRow (a grid's row), Home / End
-  let at = -1;
-  const live = ch.querySelector(':scope > .chart-live');
-  const off = () => { tip.classList.remove('on'); ch.querySelector('.kf')?.classList.remove('kf'); };
+  const off = () => {
+    armed = null;
+    clearSelection();
+    show(null);
+  };
+  const select = (mark) => {
+    armed = null;
+    show(mark);
+    mark.classList.add('kf');
+    if (live) live.textContent = mark.dataset.tip;
+  };
+  // Resize replaces the SVG, including its highlight and tooltip anchors.
+  c.restoreTip = () => {
+    if (at < 0) return;
+    const mark = ch.querySelectorAll(':scope > svg [data-tip]')[at];
+    if (mark) select(mark); else off();
+  };
   ch.addEventListener('keydown', (e) => {
     const marks = [...ch.querySelectorAll(':scope > svg [data-tip]')];
     if (!marks.length) return;
@@ -189,10 +215,7 @@ function bindTip(ch) {
     else if (e.key === 'Escape' && tip.classList.contains('on')) { e.preventDefault(); off(); return; } else if (e.key === 'Enter' && marks[at]?.dataset.href) { e.preventDefault(); navigate(marks[at].dataset.href); return; } else return;
     e.preventDefault();
     at = next;
-    const t = marks[at];
-    show({ target: t });
-    t.classList.add('kf');
-    if (live) live.textContent = t.dataset.tip;
+    select(marks[at]);
   });
   ch.addEventListener('blur', off);
 }
