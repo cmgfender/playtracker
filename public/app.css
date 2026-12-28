@@ -622,6 +622,8 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .game-cols > .stack > * + * { margin-top: 10px; }
 }
 .sess .when-c { display: none; }
+.when-c .rng { display: inline-block; }
+html.big-type .when-c .rng { display: inline; } /* (its first time stays beside the dot) */
 /* a session's note: the dot before it hangs in the gap, and is cut away when the note starts a line of its own */
 .sess .sub { column-gap: 10px; overflow-x: clip; }
 .sess .sub > .dot { margin-right: -4px; }
@@ -2868,8 +2870,10 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
   .sess > a:has(> .cover) { display: none; }
   .sess .sub, .list.dated > .sess .sub { flex-wrap: wrap; white-space: normal; row-gap: 4px; }
   .sess .sub > *, .list.dated > .sess .sub > * { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-  /* the time stays beside its platform dot and wraps in its own space; badges go under it */
-  .sess .sub .when-c, .list.dated > .sess .sub .when-c { flex: 1 1 0; min-width: auto; overflow-wrap: break-word; }
+  /* the time stays beside its platform dot, or goes under an account's name whole; badges go under it */
+  .sess .sub .when-c, .list.dated > .sess .sub .when-c { flex: 0 1 auto; min-width: auto; max-width: calc(100% - 14px); overflow-wrap: break-word; }
+  .sess .sub .who + .when-c { max-width: 100%; }
+  .list.dated > .sess .sub .when-c { flex: 1 1 0; max-width: none; } /* (a day and a time: two lines beside the name) */
   .sess .sub .badge { flex: none; max-width: 100%; text-overflow: ellipsis; }
 }
 @container (max-width: 15em) {

@@ -235,6 +235,13 @@ function sessionWhenShort(s) {
   return fmtDate(s.window_end || s.created_at);
 }
 
+/** sessionWhenShort() as HTML: it moves to the next line in one piece, and where it is wider than that breaks after its dash, never before "PM". */
+const whenShortHtml = (s) => {
+  const [, about, time] = /^(≈ )?(.*)$/.exec(whole(sessionWhenShort(s)));
+  const [from, to] = time.split('–');
+  return `<span class="rng">${about || ''}${to ? `<span class="nowrap">${from}–</span><wbr><span class="nowrap">${to}</span>` : time}</span>`;
+};
+
 /**
  * A device as people call it: Xbox reports its consoles by codename ("Scarlett" is a Series X|S),
  * Steam by platform ("deck", "windows").
@@ -308,7 +315,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${badge ? ' has-b' : ''}">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whole(sessionWhenShort(s))}</span>${badge}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note" data-info="notes" title="${esc(s.note)}"><span class="ellipsis">${esc(s.note)}</span></span>` : ''}</div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${badge ? ' has-b' : ''}">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whenShortHtml(s)}</span>${badge}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note" data-info="notes" title="${esc(s.note)}"><span class="ellipsis">${esc(s.note)}</span></span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
@@ -359,7 +366,7 @@ function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whole(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whenShortHtml(s)}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
     </div>
     <div class="amt">${fmtMin(total)}</div>
     <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} ${sitting ? 'parts' : 'launches'}`)}">${icon('chevD')}</button>
