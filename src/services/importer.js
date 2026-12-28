@@ -11,7 +11,7 @@ import { playerOf } from './accountmerge.js';
 import { fileOwner } from './fileowner.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
-import { mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
+import { evidenceFor, mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
 import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -609,8 +609,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   /** The unlock times stored for a copy as evidence for dating its history. True if any is new. */
   const unlockTimes = db.prepare('SELECT DISTINCT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at BETWEEN ? AND ? ORDER BY t DESC LIMIT 500');
   const fillUnlocks = (entryId) => {
-    const times = unlockTimes.all(entryId, DAY, now).map((r) => r.t).reverse();
-    const had = JSON.parse(st.getEntry.get(entryId)?.hist || '{}').anchors || [];
+    // Only earlier unlocks can date pre-tracking hours. Apply that boundary
+    // before the 500-row limit so recent activity cannot crowd them out.
+    const { trackingStart, anchors: had } = evidenceFor(st.getEntry.get(entryId));
+    const times = unlockTimes.all(entryId, DAY, Math.min(now, trackingStart || now)).map((r) => r.t).reverse();
     const known = new Set(had);
     if (had.length >= 500 || times.every((t) => known.has(t))) return false;
     mergeEvidence(db, entryId, { anchors: times });

@@ -64,3 +64,18 @@ test('two titles of one account are not one play counted twice, two files are', 
   files.load([{ title: 'Harbor Lights', platform: 'xbox', account: 'Spreadsheet', playtime_minutes: 700 }], false);
   assert.equal(findDuplicates(files.db).counts.double_counted, files.db.prepare('SELECT COUNT(*) n FROM entries').get().n === 2 ? 1 : 0);
 });
+
+for (const count of [499, 500, 1000]) test('restore with ' + count + ' later achievements', t => {
+  const h = library(t);
+  const later = Array.from({ length: count }, (_, i) => unlock('later' + i, new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString()));
+  const data = row({ achievements: [...unlocks, ...later] });
+  h.load([data]);
+  assert.equal(h.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, count + unlocks.length);
+  assert.equal(h.total(), 1800);
+  assert.ok(h.years()['2012'] > 300, JSON.stringify(h.years()));
+  assert.ok(h.years()['2016'] > 0);
+  assert.equal(h.years()['2026'], undefined);
+  const years = h.years();
+  assert.equal(h.load([data]).unchanged, 1);
+  assert.deepEqual(h.years(), years);
+});
