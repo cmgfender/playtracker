@@ -29,6 +29,9 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await page.locator('#login-password').fill('home server');
   await page.locator('#login-form button').click();
   await page.locator('#household').waitFor();
+  // Household startup imports the access guide, even with no internet.
+  await page.waitForFunction(async () => !('serviceWorker' in navigator) ||
+    !!await caches.match('/household-access.js'));
   await page.evaluate(async title=>{
     const r=await fetch('/api/v1/games',{method:'POST',body:JSON.stringify({title}),headers:{'Content-Type':'application/json'}});
     if (!r.ok) throw new Error('Could not add solo game.');
@@ -444,6 +447,8 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   await dialog.getByLabel('Address to check').fill(address);
   await click(dialog,'Check on phone');
   const probe=await dialog.getByLabel('Test link').inputValue();
+  await click(dialog,'Copy test link');
+  await dialog.getByRole('status').filter({hasText:/copied|selected/i}).waitFor();
   assert.equal(new URL(probe).origin,address);
   assert.match(new URL(probe).hash,/^#check-household=[\w-]{24}$/);
   // Emulate an existing HTTPS proxy entirely on loopback. Only the phone
