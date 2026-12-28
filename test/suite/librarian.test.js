@@ -159,6 +159,57 @@ describe('Findings', () => {
     } finally { await h.close(); }
   });
 
+  const matched = (h, id, { name, released = null, main = null, extra = null, tags = [] }) => {
+    h.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, name, release_date, ttb_main, ttb_extra, fetched_at) VALUES (?, ?, 'title', ?, ?, ?, ?, ?)").run(id, id + 1000, name, released, main, extra, NOW);
+    for (const [kind, tag] of tags) h.db.prepare('INSERT INTO game_tags(game_id, kind, name) VALUES (?, ?, ?)').run(id, kind, tag);
+  };
+
+  test('play in the days before the release (early access) is no finding; longer before it still is', async () => {
+    const h = await fresh();
+    try {
+      const day = (d) => local(2021, 11, d, 20);
+      const { ids } = await store(h, [
+        { title: 'Five Days Early', minutes: 600, first: day(4), last: NOW - 50 * DAY },
+        { title: 'Eleven Days Early', minutes: 600, first: local(2021, 10, 29, 20), last: NOW - 50 * DAY },
+        { title: 'Three Weeks Early', minutes: 600, first: local(2021, 10, 19, 20), last: NOW - 50 * DAY },
+      ]);
+      for (const [name, id] of Object.entries(ids)) matched(h, id, { name, released: Date.UTC(2021, 10, 9) });
+      const typed = async (title, first_played_at) => {
+        const { id } = await h.post('/games', { title, merge: false, played_on: 'PC', history: { minutes: 600, first_played_at, last_played_at: local(2021, 12, 20) } });
+        matched(h, id, { name: title, released: Date.UTC(2021, 10, 9) });
+        return id;
+      };
+      const near = await typed('Typed Five Days Early', day(4));
+      const far = await typed('Typed Eleven Days Early', local(2021, 10, 29, 20));
+      const f = await h.get('/librarian/checks/before-release');
+      assert.deepEqual(f.items.map((x) => x.game_id).sort((a, b) => a - b), [ids['Three Weeks Early'], far].sort((a, b) => a - b));
+      const own = async (id) => (await h.get(`/games/${id}/checkup`)).suggestions.findings.map((x) => x.id);
+      assert.deepEqual(await own(ids['Five Days Early']), []);
+      assert.deepEqual(await own(near), []);
+    } finally { await h.close(); }
+  });
+
+  test('far longer than the game takes: only for a game with an end to reach', async () => {
+    const h = await fresh();
+    try {
+      const games = [
+        ['A Story', [['genre', 'Adventure'], ['mode', 'Single player']]],
+        ['A Co-op Story', [['genre', 'Shooter'], ['mode', 'Single player'], ['mode', 'Co-operative']]],
+        ['No Tags', []],
+        ['A Racer', [['genre', 'Racing'], ['mode', 'Single player']]],
+        ['A Sports Game', [['genre', 'Sport']]],
+        ['An Online Shooter', [['genre', 'Shooter'], ['mode', 'Multiplayer']]],
+        ['An MMO', [['genre', 'Role-playing (RPG)'], ['mode', 'Massively Multiplayer Online (MMO)']]],
+        ['A Sandbox', [['genre', 'Adventure'], ['theme', 'Sandbox']]],
+      ];
+      const { ids } = await store(h, games.map(([title]) => ({ title, minutes: 6000, last: NOW - 50 * DAY })));
+      for (const [title, tags] of games) matched(h, ids[title], { name: title, main: 600, tags });
+      const f = await h.get('/librarian/checks/too-long');
+      assert.deepEqual(f.items.map((x) => x.title).sort(), ['A Co-op Story', 'A Story', 'No Tags']);
+      assert.deepEqual(item(f, ids['A Story']).why, { minutes: 6000, typical: 600, times: 10 });
+    } finally { await h.close(); }
+  });
+
   test('the Checkup answer counts every check, and one game\'s checkup lists its own', async () => {
     const h = await fresh();
     try {

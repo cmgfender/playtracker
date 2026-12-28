@@ -12,7 +12,7 @@ import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
 import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
-import { Igdb } from './services/igdb.js';
+import { Igdb, tidyTimes } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
@@ -364,6 +364,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
+  // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
+  try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
   const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });

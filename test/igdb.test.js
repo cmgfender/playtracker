@@ -462,6 +462,40 @@ describe('times to beat that cannot be right', () => {
     assert.deepEqual(saneTimes(), { main: null, extra: null, complete: null });
   });
 
+  test('the same hour or less for the story and with extras is a stand-in, unless a completion time backs it', async () => {
+    const { saneTimes } = await import('../src/services/igdb.js');
+    // Forza Horizon 5
+    assert.deepEqual(saneTimes({ main: 60, extra: 60 }), { main: null, extra: null, complete: null });
+    // the completion time is not thrown away for being far from the stand-in
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 6000 }), { main: null, extra: null, complete: 6000 });
+    // games that are that short
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 60 }), { main: 60, extra: 60, complete: 60 });
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 90 }), { main: 60, extra: 60, complete: 90 });
+    assert.deepEqual(saneTimes({ main: 60 }), { main: 60, extra: null, complete: null });
+    assert.deepEqual(saneTimes({ extra: 60 }), { main: null, extra: 60, complete: null });
+    assert.deepEqual(saneTimes({ main: 45, extra: 60 }), { main: 45, extra: 60, complete: null });
+    // a longer game whose two times agree
+    assert.deepEqual(saneTimes({ main: 240, extra: 240 }), { main: 240, extra: 240, complete: null });
+  });
+
+  test('times stored before are held to the rules once, and right ones are left alone', async () => {
+    const { openDb } = await import('../src/db.js');
+    const { saneTimes, tidyTimes } = await import('../src/services/igdb.js');
+    const db = openDb(':memory:');
+    try {
+      const g = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)');
+      const m = db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, 1, 'title', ?, ?, ?, 7)");
+      // the third: a completion time measured against an extras time migration 22 then dropped
+      const rows = [[60, 60, null], [1200, 1800, 3000], [6000, null, 304500], [null, null, null]];
+      rows.forEach((r, i) => m.run(Number(g.run(`G${i}`, `g${i}`).lastInsertRowid), ...r));
+      assert.equal(tidyTimes(db), 2);
+      const got = db.prepare('SELECT ttb_main main, ttb_extra extra, ttb_complete complete FROM game_meta ORDER BY game_id').all().map((r) => ({ ...r }));
+      assert.deepEqual(got, rows.map(([main, extra, complete]) => saneTimes({ main, extra, complete })));
+      assert.deepEqual(got[2], { main: 6000, extra: null, complete: null });
+      assert.equal(tidyTimes(db), 0, 'nothing left to change');
+    } finally { db.close(); }
+  });
+
   test('migration 14 cleans what was stored by the same rules', async () => {
     const { openDb, SCHEMA_VERSION } = await import('../src/db.js');
     const { saneTimes } = await import('../src/services/igdb.js');
