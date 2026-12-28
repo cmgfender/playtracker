@@ -86,6 +86,7 @@ export function readSqlite(buf, wal = null) {
   /** Every cell of a table's tree as [rowid, record], each page visited once. */
   function* cells(root) {
     const seen = new Set();
+    let room = most; // what all the chains together can hold: no more than the file
     const stack = [root];
     while (stack.length) {
       const n = stack.pop();
@@ -127,6 +128,7 @@ export function readSqlite(buf, wal = null) {
         for (let left = length - here; left > 0;) {
           const more = pageAt(next);
           const take = Math.min(left, usable - 4);
+          if ((room -= take) < 0) throw damaged();
           chain.push(more.subarray(4, 4 + take)); left -= take;
           next = more.readUInt32BE(0);
         }
