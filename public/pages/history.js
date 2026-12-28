@@ -1,7 +1,7 @@
 import { yearQuestion, yearAnswer, yearSummary } from '../memories.js';
 import { navigate, plural, $, esc, fmtMin, fmtDate, plat, platDot, cover, icon, api, toast, fail, fieldProblem, rerender } from '../app.js';
 import { uncertainSave, verifyFixes, changeToast, changesToast, effectHtml, playedOnList } from './fix.js';
-import { periodPicker, periodChange, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
+import { periodPicker, periodChange, periodStart, readPeriod, evidenceLine, whenDialog, conflictList, sureWord } from './when.js';
 import { BRAND } from '../brand.js';
 import { cssColor } from '../older.js';
 
@@ -220,7 +220,7 @@ export async function historyPage(view, stale) {
     const chip = e.target.closest('[data-year]');
     if (el && chip) {
       const y = Number(chip.dataset.year);
-      const start = new Date(y, 0, 1, 12).getTime(); const end = Math.min(Date.now(), new Date(y, 11, 31, 20).getTime());
+      const start = periodStart(y); const end = Math.min(Date.now(), new Date(y, 11, 31, 20).getTime());
       try {
         const r = await patch(el, { first_played_at: new Date(start).toISOString(), last_played_at: new Date(end).toISOString(), coarse: true, mode: 'auto' });
         done(el, `Dated to ${y}`, r);
