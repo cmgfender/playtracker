@@ -31,6 +31,7 @@ function progress(st) {
   else if (st.snapshot) did = `Last sent ${ago(l.at)}.`;
   else did = l.sent ? `Sent ${plural(l.sent, st.unit)} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
   if (!st.busy && l?.ok && l.passed) did += ` ${plural(l.passed, st.unit)} had no match in ${esc(st.label)}.`;
+  if (!st.busy && l?.ok && l.refused) did += ` <span style="color:var(--bad-ink)">${plural(l.refused, st.unit)} did not go: ${esc(l.why)}.</span>`;
   const waits = !st.busy && st.pending && !st.snapshot ? ` ${plural(st.pending, st.unit)} waiting.` : '';
   const left = st.unmatched ? `<p class="tiny muted" style="margin:6px 0 0">${plural(st.unmatched, 'game')} left out: no IGDB match yet. <a class="link" href="#metadata">Game details</a> finds more.</p>` : '';
   return `<p style="margin:0"${st.busy ? ' class="pulse"' : ''}>${did}${waits}</p>${left}
@@ -88,7 +89,7 @@ function cards(list) {
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
     <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you already use. All of this is optional, and nothing is sent until you set one up and turn it on.</p>
-    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This couldn’t be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */

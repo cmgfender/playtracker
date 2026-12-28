@@ -67,7 +67,7 @@ describe('Vestigo web UI: milestones', UI, () => {
       try {
         const want = await S.ok('/stats/milestones?limit=8');
         // 60 hours: 10 and 50 in all; the first game; ten days, seven in a row, a 7-hour session (the 5-hour rung)
-        assert.deepEqual(want.counts, { hours: 2, games: 1, days: 1, streak: 1, long_session: 1 });
+        assert.deepEqual(want.counts, { hours: 2, games: 1, days: 1, streak: 1, long_session: 1, big_day: 1 });
         assert.equal(want.reached.find((x) => x.kind === 'games').text, 'Your first game: Big <One>');
         // a title is text (never markup), and a link to its game
         const first = h.page.locator('.ms-badge', { hasText: 'Your first game' });
@@ -91,6 +91,68 @@ describe('Vestigo web UI: milestones', UI, () => {
       } finally { await h.close(); }
     });
   }
+
+  test('a trophy opens its own sheet: every step of its kind, won and to come', async () => {
+    const h = await page(S, PHONE_SMALL);
+    try {
+      const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
+      await card.click();
+      const sheet = h.page.locator('.modal.ms-sheet');
+      await sheet.waitFor();
+      assert.equal((await sheet.locator('h2').innerText()).trim(), 'Bronze trophy');
+      const steps = (await sheet.locator('.ms-steps li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+      assert.equal(steps.length, (await S.ok('/stats/milestones?all=true')).ladders.hours.length);
+      assert.match(steps[0], /^10h Bronze \w{3} \d/);
+      assert.match(await sheet.locator('.ms-steps .this').innerText(), /50\s*h/);
+      assert.equal(steps[2], '100h Bronze 60% there');
+      assert.equal(steps[3], '250h Bronze Not yet');
+      const o = await overflow(h.page, PHONE_SMALL.width);
+      assert.ok(o.doc <= o.client, `fits: ${JSON.stringify(o)}`);
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      // the ones to come open too; and a session of seven hours has passed the three-hour step
+      await h.page.locator('#ms-next .ms-next', { hasText: '100 hours of play' }).click();
+      assert.equal((await sheet.locator('h2').innerText()).trim(), 'Next: a bronze trophy');
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      await h.page.locator('.ms-badge', { hasText: '5-hour session' }).click();
+      assert.match((await sheet.locator('.ms-steps li').first().innerText()).replace(/\s+/g, ' '), /3h Bronze Passed/);
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      // the game named on a card is still a link to it
+      await h.page.locator('.ms-badge', { hasText: 'Your first game' }).locator('a').click();
+      await h.page.waitForURL(`**/game/${big}`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a metal in the tally shows every trophy of that metal, and goes away again', async () => {
+    const h = await page(G, PHONE_SMALL);
+    try {
+      const all = await G.ok('/stats/milestones?all=true&limit=1000');
+      const gold = all.reached.filter((x) => x.grade === 'gold').length;
+      assert.ok(gold && gold < all.total);
+      await h.page.locator('.tc-tally [data-metal="gold"]').click();
+      assert.equal(await h.page.locator('.ms-badge').count(), gold);
+      assert.equal(await h.page.locator('.ms-badge.m-gold').count(), gold);
+      assert.match(await h.page.locator('[data-cat=""]').innerText(), new RegExp(`${gold}$`), 'the numbers are what is shown');
+      await h.page.locator('.ms-metal').click();
+      assert.equal(await h.page.locator('.ms-badge').count(), all.total);
+      assert.equal(await h.page.locator('.ms-metal').count(), 0);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('next on the shelf: one of each kind, a game or its series, and always one to play for', async () => {
+    const h = await page(S, DESKTOP);
+    try {
+      const x = (kind, target, current, grade = 'bronze') => ({ id: `${kind}:${target}`, kind, target, current, grade });
+      const list = [x('game_hours', 100, 90), x('series_hours', 100, 90), x('game_hours', 250, 210), x('games', 25, 20), x('days', 50, 30), x('sessions', 100, 50), x('hours', 2500, 900, 'gold'), x('genres', 5, 0)];
+      const pick = (n) => h.page.evaluate(async ([l, k]) => (await import('/pages/milestones.js')).nextUp(l, k).map((y) => y.id), [list, n]);
+      assert.deepEqual(await pick(3), ['game_hours:100', 'games:25', 'hours:2500']);
+      assert.deepEqual(await pick(6), ['game_hours:100', 'games:25', 'days:50', 'sessions:100', 'hours:2500']);
+    } finally { await h.close(); }
+  });
 
   test('badges live on Milestones only: Insights tells findings and points here', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });

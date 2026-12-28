@@ -17,9 +17,8 @@ import { copyVersion, absenceVersion } from './copy-review.js';
 // A game's own checkup (gameCheckup) is every fill and finding for that one game, plus what
 // Vestigo knows about it and where each fact comes from.
 // =====================================================================
-import { keptMemo, playedGameIds, keptUnmarkedMemo } from './stats.js';
-import { dayOf, compareDates, checkDates, DATE_FIELDS } from './statusdates.js';
-import { entrySummaries, combineSummaries } from './achievements.js';
+import { keptMemo, playedGameIds, keptUnmarkedMemo, sittingParts, unlockMemo } from './stats.js';
+import { dayOf, compareDates, checkDates, completedByAchievements, DATE_FIELDS } from './statusdates.js';
 import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
@@ -57,6 +56,17 @@ function playthroughStart(e) {
   return dayOf(e.first_played_at);
 }
 
+const FIRST_SITTING = `SELECT s.entry_id, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+  WHERE e.excluded = 0 AND s.kind = 'play' AND s.minutes > 0 AND s.source <> 'inferred'`;
+/** Each copy's first sitting, by when it began: Map entry id -> when. Those of before the last few months are not looked through again for a day of play. */
+function firstSittings(db) {
+  const out = new Map();
+  for (const part of sittingParts(db, 'first-sittings', (from, to) => db.prepare(`${from == null ? FIRST_SITTING.replace('sessions s', 'sessions s NOT INDEXED') : FIRST_SITTING}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`} GROUP BY s.entry_id`).all())) {
+    for (const r of part) { const t = out.get(r.entry_id); if (t == null || (r.t != null && r.t < t)) out.set(r.entry_id, r.t); }
+  }
+  return out;
+}
+
 /**
  * When each game was first played, from every counted copy: { game_id -> { sure, likely, first_unlock,
  * firsts: [{ on, t, from, entry_id }] } }. A copy's first play is known when the platform reports it,
@@ -72,10 +82,10 @@ export function firstPlays(db, { gameId = null } = {}) {
     const args = one ? [gameId] : [];
     const entries = db.prepare(`SELECT e.id, e.game_id, e.account_id, e.ext_id, e.platform, e.title, e.playtime_min, e.baseline_min, e.first_played_at, e.last_played_at, e.first_seen_at, e.meta, e.hist
       FROM entries e WHERE e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL OR (e.ext_id LIKE 'playthrough:%' AND json_extract(e.meta,'$.memory.year') IS NOT NULL)) ${w}`).all(...args);
-    const firstSession = new Map(db.prepare(`SELECT s.entry_id, MIN(COALESCE(s.started_at, s.window_start, s.window_end)) t FROM sessions s JOIN entries e ON e.id = s.entry_id
-      WHERE e.excluded = 0 AND s.kind = 'play' AND s.minutes > 0 AND s.source <> 'inferred' ${w} GROUP BY s.entry_id`).all(...args).map((r) => [r.entry_id, r.t]));
-    const firstUnlock = new Map(db.prepare(`SELECT e.game_id, MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id
+    const firstSession = one ? new Map(db.prepare(`${FIRST_SITTING} AND e.game_id = ? GROUP BY s.entry_id`).all(...args).map((r) => [r.entry_id, r.t])) : firstSittings(db);
+    const unlocks = () => new Map(db.prepare(`SELECT e.game_id, MIN(a.unlocked_at) t FROM achievements a JOIN entries e ON e.id = a.entry_id
       WHERE e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at > 0 ${w} GROUP BY e.game_id`).all(...args).map((r) => [r.game_id, r.t]));
+    const firstUnlock = one ? unlocks() : unlockMemo(db, 'lib-first-unlocks', unlocks);
     const by = new Map();
     const blocked = new Set();
     for (const e of entries) {
@@ -165,15 +175,14 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
   } else if (check === 'completed-dates') {
     // Completed with every achievement: the day the last one came (or the Platinum)
     const games = gameRows(db, `g.hidden = 0 AND g.status = 'completed' AND g.completed_on IS NULL${one}`, args);
+    const done = completedByAchievements(db);
     for (const g of games) {
-      const entries = db.prepare('SELECT id, ach_v, ach_at, ach_total, meta FROM entries WHERE game_id = ? AND excluded = 0').all(g.id);
-      const s = entrySummaries(db, entries);
-      const sum = combineSummaries(entries.map((e) => s.get(e.id) ?? null));
-      if (!sum?.completed || !sum.completed_at) continue;
+      const at = done.get(g.id)?.at;
+      if (!at) continue;
       // an unlock with no time could be the last one: then the day is not known
       const undated = db.prepare(`SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at IS NULL`).get(g.id).n;
       if (undated) continue;
-      push(g, dayOf(sum.completed_at), true, 'achievements', sum.completed_at);
+      push(g, dayOf(at), true, 'achievements', at);
     }
   } else if (check === 'dropped-dates') {
     for (const g of gameRows(db, `g.hidden = 0 AND g.status = 'dropped' AND g.dropped_on IS NULL${one}`, args)) {

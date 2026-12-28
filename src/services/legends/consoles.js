@@ -25,7 +25,7 @@ export const keyGeneration = (key) => (key == null ? null : KEY_GEN.get(key) ?? 
 export const isConsole = (key) => KEY_GEN.has(key);
 
 /** Where play is on no console: a computer, a phone (the place is the copy's own platform). */
-const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio', 'rescuetime', 'homeassistant', 'onlinego', 'lishogi', 'tachi']);
+const NO_CONSOLE = new Set(['steam', 'pc', 'mac', 'gog', 'gamevault', 'ea', 'epic', 'ubisoft', 'battlenet', 'rockstar', 'humble', 'bethesda', 'riot', 'paradox', 'discord', 'oculus', 'mobile', 'ios', 'android', 'linux', 'arcade', 'vr', 'lichess', 'guildwars2', 'chesscom', 'activitywatch', 'drop', 'tetrio', 'rescuetime', 'homeassistant', 'onlinego', 'lishogi', 'tachi', 'itch']);
 /** Where the copy says nothing of the console: the game's other copies and IGDB decide. */
 const NO_PLACE = new Set(['manual', 'import', 'custom', 'questarr', 'gamescrobbler', 'other', 'unknown', 'csv', 'json', 'gametrack', 'yamtrack', '']);
 
@@ -101,6 +101,8 @@ export function copyConsoles(platform, meta) {
     const c = String(m.category || '');
     if (/^ps5/.test(c)) return { ...none, keys: ['ps5'] };
     if (/^ps4/.test(c)) return { ...none, keys: ['ps4'] };
+    if (/^ps3/.test(c)) return { ...none, keys: ['ps3'] };
+    if (/^psvita/.test(c)) return { ...none, keys: ['vita'] };
     if (/pspc|pc_game/.test(c)) return { ...none, place: 'pc' };
     return { ...none, keys: ['ps4', 'ps5'] };
   }

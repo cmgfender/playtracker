@@ -14,6 +14,7 @@ import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInpu
 import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
+import { memoryWindow } from '../memories.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
 import { shows, shownStories } from '../show.js';
 
@@ -429,7 +430,7 @@ export async function game(view, id, stale) {
           </div>
           <div class="hero-figs">
           <div class="hero-life">${unknownHours ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${bigTime(addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { precise:true }))}</span><span class="muted">${g.entries.length > 1 ? 'total' : 'lifetime'}</span>`
-    : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
+    : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${plural(ach.summary.total, 'achievement')} · its platform reported no playtime</span>`}</div>
           <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? 'Played in '+recalled : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${!s.total_minutes && excludedTime ? exactPlaytime(excludedTime) + ' excluded from totals' : addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked sessions yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : 'no play recorded'}</div>
           ${g.entries.length > 1 || excludedTime ? `<button type="button" class="link linkbtn hours-link" id="g-copy-totals">${g.entries.length > 1 ? 'Hours by copy' : 'How hours add up'} ${icon('chevR','ic-14')}</button>` : ''}
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
@@ -442,7 +443,7 @@ export async function game(view, id, stale) {
       </div>
       <div class="hero-act">
         <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).filter(([k]) => k !== 'wishlist' || g.status === 'wishlist' || !(g.minutes > 0)).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
-        <div class="stars" id="g-stars" data-info="ratings" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
+        <div class="stars" id="g-stars" data-info="ratings" role="radiogroup" aria-label="${ratingName(rating)}">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}${Math.floor(rating) === i * 2 - 1 ? halfStar() : ''}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" data-info="notes" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
@@ -631,7 +632,16 @@ export async function game(view, id, stale) {
   };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
   const stars = $$('#g-stars button');
-  const showRating = (r) => stars.forEach((x) => { x.classList.toggle('on', !!r && Number(x.dataset.r) <= r); x.setAttribute('aria-checked', String(Number(x.dataset.r) === r)); });
+  const showRating = (r) => {
+    $('#g-stars').setAttribute('aria-label', ratingName(r));
+    stars.forEach((x) => {
+      const n = Number(x.dataset.r);
+      x.classList.toggle('on', !!r && n <= r);
+      x.setAttribute('aria-checked', String(n === r));
+      x.querySelector('.half-star')?.remove();
+      if (r && Math.floor(r) === n - 1) x.insertAdjacentHTML('beforeend', halfStar());
+    });
+  };
   $('#g-stars').addEventListener('click', (e) => {
     const b = e.target.closest('[data-r]'); if (!b) return;
     const r = Number(b.dataset.r) === (g.rating || 0) ? null : Number(b.dataset.r);
@@ -874,6 +884,9 @@ export async function game(view, id, stale) {
 // of the game, the release it is, and what its hours rest on (tracked, history from before
 // tracking, hours assumed). "Fix this game" below the columns holds every correction, and nothing else.
 // ---------------------------------------------------------------------
+/** Ratings go up to 10, the stars to 5: an odd one (from an import or another app) ends in half a star, and no star's own button is the one chosen. */
+const halfStar = () => icon('star', 'half-star');
+const ratingName = (r) => (r % 2 ? `Rating, ${r / 2} of 5` : 'Rating');
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
 /** Hours assumed for a copy its platform reports no time for (services/assumed.js). */
@@ -974,11 +987,12 @@ function evidenceChips(h) {
 
 // A remembered year is not an exact launch or a session timestamp.
 function playYears(e) {
-  if (e.year_options?.year) return String(e.year_options.year);
+  // (the years its hours are on come first: a play given as 2001 that runs on, or until 2004, says both)
   const manual = e.history?.manual;
   const a = manual?.start ? new Date(manual.start).getFullYear() : null;
   const b = manual?.end ? new Date(manual.end).getFullYear() : a;
   if (a || b) return a && b && b!==a ? a+' – '+b : String(a || b);
+  if (e.year_options?.year) return String(e.year_options.year);
   const year = e.meta?.memory?.year;
   return Number.isInteger(year) ? String(year) : '';
 }
@@ -1119,9 +1133,12 @@ function editPlayYear(g, e) {
   const preview=year=>{
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
-    if (year===launch && o.release.length===4) return 'Played in '+year+'. We don’t know the release day, so the hours stay off your calendar.';
-    const start=year===launch ? new Date(o.release+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Jan 1, '+year;
-    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+start+' through '+(year===o.max && e.first_seen_at ? fmtDate(e.first_seen_at,DAYF) : 'Dec 31, '+year)+'.';
+    // (many hours of a game out late in the year run on into the next: memoryWindow)
+    // (the part of the year and the last year it already has stay, and a dated finish holds it: setMemoryYear)
+    const was=e.meta?.memory || {};
+    const done=e.meta?.kept_playing ? [] : ['beaten','completed','dropped'].map(k=>Number(String(g.dates?.[k]?.on || '').slice(0,4))).filter(Boolean);
+    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()),was.until >= year ? was.until : null,was.part,done.length ? Math.max(...done) : null);
+    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({
     title:'What year did you play?', onRefresh:rerender, refreshLabel:'Review current play',
@@ -1207,7 +1224,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
       choices.push({ id: 'move', label: 'It belongs to another game', desc: 'Move it, with its hours, into a game you pick.', cta: 'Move it', waiting: 'Pick the game it belongs to.', ...pick,
         request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el), expected_game: expectedGame(g), expected_copy: en.copy_version, expected_target: pick.expected() } })(dry) });
     }
-    const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
+    const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${plural(en.achievements.total, 'achievement')}` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
       onRefresh: rerender,
       title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : en.kind==='playthrough' ? 'Move or count this play' : 'What is this copy?',
@@ -1330,7 +1347,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   else if (fc?.available && fc.state === 'playing') {
     // (the forecast's own words start "About ...": said once)
     const span = fc.text.match(/^(?:about )?(.*?) to finish/i)?.[1];
-    out.push(`About <b>${esc(span)}</b> to finish at your pace, around ${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`);
+    out.push(`About <b>${esc(span)}</b> to finish at your pace, around <span class="whole">${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}</span>.`);
   } else if (fc?.available && fc.state === 'idle' && !long) {
     // how far from the end, and how long it has been quiet ("about": the hours played are mostly assumed)
     const about = fc.assumed_minutes * 2 >= fc.played_minutes && fc.played_minutes > 0;
@@ -1347,7 +1364,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
 /** GET /games/:id/forecast as a card: how long until the game is finished, and what that rests on. */
 function forecastCard(f) {
   const span = f.text.match(/^(.*?) to finish/)?.[1];
-  const lead = f.state === 'playing' ? `<b>${esc(span)}</b> to finish at this pace, around ${fmtDate(new Date(`${f.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`
+  const lead = f.state === 'playing' ? `<b>${esc(span)}</b> to finish at this pace, around <span class="whole">${fmtDate(new Date(`${f.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}</span>.`
     : f.state === 'idle' ? `<b>${f.assumed_minutes * 2 >= f.played_minutes ? 'About ' : ''}${fmtMin(f.remaining_minutes)}</b> left. ${esc(f.quiet || 'Not played in the last four weeks.')}`
       : `<b>Past</b> the ${f.personal_pace ? 'length expected at your pace' : 'typical length'}.`;
   const length = f.personal_pace ? `${fmtMin(f.expected_minutes)} at your pace (${f.pace_ratio}× the typical ${fmtMin(f.typical_minutes)})` : `the typical ${fmtMin(f.typical_minutes)}`;
@@ -1451,7 +1468,7 @@ function metaModal(g) {
           const r = await api(`/igdb/search?q=${encodeURIComponent(el.querySelector('#mm-q').value)}`);
           if (my !== seq || !el.isConnected) return;
           out.innerHTML = r.length ? r.map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.main ? '' : ' · DLC, bundle or other edition'}${x.id === g.meta?.igdb_id ? ' · matched now' : ''}</div></div><button class="btn sm" data-pick="${x.id}">Use this</button></div>`).join('') : '<p class="small muted">Nothing found: try another spelling.</p>';
-        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>`; }
+        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>${e.status === 422 ? '<p class="small"><a class="link" href="/settings#metadata" data-link data-close>Open Game details in Settings</a></p>' : ''}`; }
       };
       const path = `/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`;
       let saving = false;

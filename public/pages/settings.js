@@ -1,10 +1,11 @@
+import { mountHousehold, family } from '../household.js';
 import { backupLabels, backupSize } from './backups.js';
 import {
-  $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
+  $, $$, esc, fmtHours, ago, fmtDate, fmtTime, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
   accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
-import { scheduleFields, bindScheduleFields, readSchedule } from './accounts.js';
+import { scheduleFields, bindScheduleFields, showScheduleFields, readSchedule } from './accounts.js';
 import { clockWords } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
@@ -45,11 +46,14 @@ const CHANNEL = {
   apprise: { name: 'Apprise', url: ['Address with your key', 'http://apprise.local:8000/notify/your-key', 'Save your services in Apprise under a key first. Vestigo sends to all of them.'], token: ['Login', 'Only if your Apprise asks for one. Type it as name:password.'], optional: true, chat: ['Tag (optional)', '', 'Only the services with this tag get the message.'] },
 };
 /** What is wrong with the details typed for a channel, and at which box: null when they can be tried. */
-export function channelProblem(kind, { url = '', token = '', chat = '' }) {
+export function channelProblem(kind, { url = '', token = '', chat = '', saved = '' }) {
+  // (the saved address comes without its private part: left as it is, it stays the saved one)
+  const kept = url.includes('••') && url === saved;
+  if (url.includes('••') && !kept) return { at: kind === 'webhook' ? '#nt-hook' : '#nt-url', text: 'Paste the whole address again. Its private part is hidden here.' };
   if (kind === 'webhook') return !url || /^https?:\/\/[^/]/.test(url) ? null : { at: '#nt-hook', text: 'Paste the whole webhook URL. It starts with https://' };
-  if (kind === 'ntfy' && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
+  if (kind === 'ntfy' && !kept && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
   if (kind === 'gotify' && !/^https?:\/\/[^/]/.test(url)) return { at: '#nt-url', text: 'Type the address you open Gotify at, starting with http:// or https://' };
-  if (kind === 'apprise') return !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(url) ? { at: '#nt-url', text: 'Type the address with /notify/ and your key, such as http://apprise.local:8000/notify/my-key' }
+  if (kind === 'apprise') return !kept && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(url) ? { at: '#nt-url', text: 'Type the address with /notify/ and your key, such as http://apprise.local:8000/notify/my-key' }
     : token && token !== true && !/^[^:]+:./.test(token) ? { at: '#nt-token', text: 'Type the login as name:password.' }
     : chat && !/^[\w\-, ]{1,100}$/.test(chat) ? { at: '#nt-chat', text: 'A tag has only letters, numbers and dashes, such as phone.' } : null;
   if (!token && kind !== 'ntfy') return { at: '#nt-token', text: kind === 'telegram' ? 'Paste the token @BotFather gave you.' : 'Paste the app token from Gotify.' };
@@ -58,11 +62,12 @@ export function channelProblem(kind, { url = '', token = '', chat = '' }) {
 }
 function channelForm(kind, s) {
   const c = CHANNEL[kind];
-  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
+  const hidden = s.webhook_kind === kind && s.webhook_url?.includes('••') ? 'Saved, with its private part hidden. To change it, paste a whole address. ' : '';
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">${hidden}A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
   const saved = s.webhook_kind === kind;
   const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `<form class="stack" autocomplete="off">
-    ${c.url ? field('nt-url', c.url, saved ? s.webhook_url : '') : ''}
+    ${c.url ? field('nt-url', [c.url[0], c.url[1], hidden + c.url[2]], saved ? s.webhook_url : '') : ''}
     <div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>
     ${c.chat ? field('nt-chat', c.chat, saved ? s.webhook_chat : '') : ''}
     <div class="row wrap"><button class="btn primary" id="nt-save">${icon('check')}Save &amp; send a test</button>${saved && s.webhook_ready ? '<button type="button" class="btn ghost danger" id="nt-off">Turn off</button>' : ''}</div>
@@ -72,13 +77,16 @@ function channelForm(kind, s) {
 const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 
+/** A setting's "09:00" as a clock says it here: 9:00 AM, or 09:00. */
+const clock = (t) => fmtTime(new Date(`2000-01-01T${t}`).getTime());
+
 /** The backups kept: the last one, the next, any error, and the files (download / delete). */
 export function backupBox(b) {
-  if (!b) return '<p class="small muted">Backups could not be read.</p>';
+  if (!b) return '<p class="small muted">Backups couldn’t be read.</p>';
   if (!b.dir) return '';
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
   const line = b.last ? `Last backup ${ago(b.last.at)} (${backupSize(b.last.bytes)})` : b.files.length ? 'Safety copies available' : 'No backup yet';
-  const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`}` : b.enabled ? '' : ' · automatic backups are off';
+  const next = b.enabled && b.next_at ? ` · next ${b.next_at - Date.now() < 60_000 ? 'in a minute' : `${fmtDate(b.next_at)} ${new Date(b.next_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`.replace(/\s/g, '\u00a0')}` : b.enabled ? '' : ' · automatic backups are off';
   const labels = backupLabels(b.files);
   const rows = b.files.map((f,i) => `<div class="item bk-row"><div class="grow">${labels[i].html}</div>
     <div class="bk-tools">
@@ -94,7 +102,7 @@ export function backupBox(b) {
 function igdbBadge(st) {
   if (!st.configured) return '<span class="badge">Off</span>';
   if (st.running) return '<span class="badge accent">Matching…</span>';
-  return st.last_error ? '<span class="badge bad">Error</span>' : `<span class="badge good">${st.coverage.matched.toLocaleString()} games</span>`;
+  return st.last_error ? '<span class="badge bad">Error</span>' : `<span class="badge good">${plural(st.coverage.matched, 'game')}</span>`;
 }
 
 /** What IGDB has done: matched so far, the pass running now, the last error. */
@@ -183,7 +191,7 @@ function capturesPane(onDevice) {
     <div class="row wrap" data-capture-source data-capture-settings></div>
     <p class="small muted">Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
     ${onDevice ? '' : `<h3>Server folder</h3>
-    <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Free with your server. Anyone who can open your library can see these files.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
+    <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Screenshots and clips in a folder on your server. Anyone who can open your library can see them.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
       <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
         <li><b>By name:</b> a file named after its game, as Xbox, PlayStation and most recorders do, is matched for you. So is a Steam screenshot, by its game’s number.</li>
@@ -264,6 +272,9 @@ function savedTick(at, what) {
  */
 export const SETTINGS_INDEX = [
   ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server library icloud device']]],
+  ['People', [
+    ['household', 'Household', 'home', '#7656ff', 'members invitations devices privacy profiles switch family child pair account'],
+  ]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -331,11 +342,12 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
-    metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
+    metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : plural(ig.coverage.matched, 'game'),
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
     homeassistant: homeValue(home),
     reporting: reportValue(reports?.filter((t) => t.id !== 'homeassistant')),
     notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
+    household: family?.me ? esc(family.me.name) : '',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
     tokens: tokens.length ? plural(tokens.length, 'token') : '', // (its name leaves no room for "None")
     help: version ? `Version ${esc(version)}` : '',
@@ -539,7 +551,7 @@ export async function settings(view, stale) {
   const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
-  const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
+  const securityCard = onDevice || family ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label for="pw-current">Current password</label><input class="input" id="pw-current" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set: anyone on your network can open ${BRAND.name}. Set one before you make it reachable from the internet.</p>`}
             <div class="field"><label for="pw-new">${auth.auth_enabled ? 'New password' : 'Password'}</label><input class="input" id="pw-new" type="password" name="password" autocomplete="new-password"><div class="help">At least 6 characters.</div></div>
@@ -556,6 +568,7 @@ export async function settings(view, stale) {
         <div id="set-list" class="set-list"></div>
       </nav>
       <div class="set-panes">
+        ${onDevice ? '' : '<div class="card set-pane" id="household"></div>'}
         ${window.vestigoApp ? appCard() : ''}
         <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
@@ -609,7 +622,7 @@ export async function settings(view, stale) {
         <div class="card set-pane" id="import"><div class="card-h"><h2>Import</h2></div>
           <p class="small muted imp-intro">Preview a file or paste your games. You’ll see how your library would change before you save anything.</p>
           <div class="imp-upload">
-            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,.lss,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
+            <label class="btn primary">${icon('upload')}Choose a file<input type="file" id="imp-file" class="vh" multiple accept=".csv,.tsv,.json,.txt,.zip,.xml,.lrtl,.cfg,.db,.sqlite,.dat,.cache,.ini,.yml,.sfo,.storedata,.lss,.lua,text/csv,text/tab-separated-values,application/json,application/zip,text/xml"></label>
             ${window.vestigoApp ? '' : `<label class="btn desk-only">${icon('library')}Choose a folder<input type="file" id="imp-folder" class="vh" webkitdirectory></label>`}
             <div class="small muted">A spreadsheet, or the file or folder another app keeps its play time in</div>
           </div>
@@ -633,7 +646,7 @@ Celeste,PC,1:30</pre>
             <p><b>Batocera, ES-DE and EmulationStation</b> · Choose your <code>roms</code> or <code>gamelists</code> folder. Only its game lists are read, never the games.</p>
             <p><b>LaunchBox</b> · Choose the <code>Data/Platforms</code> folder.</p>
             <p><b>Playnite</b> · Add Library Exporter Advanced, tick Sources, Platforms, Time Played, Last Played and Completion Status, then export with Playnite in English.</p>
-            <p><b>GOG Galaxy</b> · Run the GOG Galaxy Export Script with <code>-a</code> and choose its <code>gameDB.csv</code>.</p>
+            <p><b>GOG Galaxy</b> · Exit GOG Galaxy, then choose <code>galaxy-2.0.db</code> in <code>C:\\ProgramData\\GOG.com\\Galaxy\\storage</code> (paste that into File Explorer, because Windows hides the folder). Hours and last play come in, also for Epic and other stores you connected to Galaxy. The file goes only to your ${BRAND.name} server, which reads play times and names from it and doesn’t keep it. If several people use Galaxy there, only the one who played most is included. The <code>gameDB.csv</code> of the GOG Galaxy Export Script works too.</p>
             <p><b>Heroic</b> · Choose its <code>heroic</code> folder, in <code>~/.config</code> on Linux. For Flatpak it is in <code>~/.var/app/com.heroicgameslauncher.hgl/config</code>. Only play times and game names are read.</p>
             <p><b>Lutris</b> · In a terminal, run <code>lutris -lj &gt; lutris.json</code> and choose the file.</p>
             <p><b>Nintendo Switch</b> · With the NX Activity Log homebrew app, export your data and choose the JSON file. Every session the console logged comes in at its real time. If several people play, only the one who played most comes in.</p>
@@ -645,13 +658,14 @@ Celeste,PC,1:30</pre>
             <p><b>OpenEmu</b> · Close OpenEmu, then choose the <code>Game Library</code> folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Gaming Gaiden, Vaultime, Onion, LiveSplit…</span></summary>
+          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Gaming Gaiden, Vaultime, LiveSplit, World of Warcraft…</span></summary>
             <p>Each session comes in with its date. Close the app before you copy its file.</p>
             <p><b>Gaming Gaiden</b> · Choose <code>GamingGaiden.db</code> from its folder, <code>%ALLUSERSPROFILE%\\GamingGaiden</code>.</p>
             <p><b>Vaultime</b> · Export your sessions as JSON or CSV and choose the file.</p>
             <p><b>Onion on a Miyoo handheld</b> · On the SD card, choose <code>play_activity_db.sqlite</code> in <code>Saves/CurrentProfile/play_activity</code>.</p>
             <p><b>PlayTime on a Steam Deck</b> · Choose the plugin’s <code>storage.db</code>. Steam’s own games stay out, because your Steam account has them.</p>
             <p><b>LiveSplit</b> · Choose your <code>.lss</code> files, or the folder with them. Attempts close together become one session. A game an account already counts stays out.</p>
+            <p><b>World of Warcraft</b> · Needs the add-on Broker Played Time, SavedInstances or Altoholic, because Blizzard doesn’t share your hours. Log in with each character once, close the game, then choose the <code>_retail_</code> or <code>_classic_</code> folder inside your World of Warcraft folder. Only the add-on’s files are read. Your characters are added up as one game, and Classic is kept apart.</p>
             <p><b>GameDiary on a PSP</b> · Make a backup in GameDiary and choose <code>backup.json</code>.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker <span class="muted"><span class="imp-dot">· </span>GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
@@ -675,7 +689,7 @@ Celeste,PC,1:30</pre>
             : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
           ${bk && !bk.dir ? '' : segSetting('library_check', 'Check for damage', [['always', 'Every time'], ['weekly', 'Weekly']], s, `${BRAND.name} checks your library when it ${onDevice ? 'opens' : 'starts'}. Weekly makes a large library open sooner, but damage could go unnoticed for up to a week. It still checks after an update, or if ${BRAND.name} stopped in the middle of a change.`)}
           <h2 style="margin:16px 0 2px" id="backups">Automatic backups</h2>
-          ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
+          ${!bk ? '<p class="small muted">Backup status couldn’t be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
             : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? `Copies of your library kept on this ${DEVICE}` : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>
@@ -706,7 +720,7 @@ Celeste,PC,1:30</pre>
         ${homePane(home)}
         ${reportingPane(reports)}
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
-          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That unlocks genre stats on Stats and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
+          <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That adds genres to Activity and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
             <div class="field"><label for="ig-id">Twitch client ID</label><input class="input" id="ig-id" value="${esc(s.igdb_client_id || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -744,6 +758,7 @@ Celeste,PC,1:30</pre>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
+  mountHousehold(view.querySelector('#household'), auth, api);
   const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version, accs });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
@@ -753,8 +768,17 @@ Celeste,PC,1:30</pre>
     if (outcome === 'accepted') { state.installPrompt = null; rerender(); }
   });
   // a change is confirmed by a "Saved" tick beside its control (and the #set-st live line), not a toast
+  // (and one that could not be saved goes back to what is saved: only an address someone typed stays, to try again)
+  const boxes = (at) => [...(at.form?.elements || [at])].filter((el) => el.matches('select, input:not([type=text], [type=url], [type=password])'));
+  const kept = new Map();
+  const note = (el) => kept.set(el, el.type === 'checkbox' ? el.checked : el.value);
+  $$('select, input', view).forEach(note);
+  const putBack = (at) => {
+    for (const el of boxes(at).filter((x) => kept.has(x))) el[el.type === 'checkbox' ? 'checked' : 'value'] = kept.get(el);
+    if (at.form === schedF) showScheduleFields(view);
+  };
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
@@ -784,7 +808,7 @@ Celeste,PC,1:30</pre>
     el.disabled = true;
     const r = await save({ assumed_hours: el.checked }, el, 'Assumed hours');
     el.disabled = false;
-    if (!r) { el.checked = !el.checked; return; }
+    if (!r) return;
     const a = await api('/history/assumed').catch(() => null);
     if (a && $('#as-info')) $('#as-info').innerHTML = assumedInfo(a, ig);
   });
@@ -793,21 +817,31 @@ Celeste,PC,1:30</pre>
   $$('[data-seg]', view).forEach((g) => g.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-v]');
     if (!b) return;
-    $$('button', g).forEach((x) => x.classList.toggle('on', x === b));
-    const r = await save({ [g.dataset.seg]: b.dataset.v }, g);
-    if (r) applyTheme(state.settings);
+    const mark = (v) => $$('button', g).forEach((x) => x.classList.toggle('on', x.dataset.v === v));
+    const was = $('button.on', g)?.dataset.v;
+    mark(b.dataset.v);
+    if (!await save({ [g.dataset.seg]: b.dataset.v }, g)) mark(was);
   }));
-  const setAccent = async (c) => {
+  const showAccent = (c) => {
     $$('[data-accent]', view).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.accent === c)));
     $('#accent-custom').value = c;
-    const r = await save({ accent: c }, $('#accent-t'), 'Accent');
-    if (r) applyTheme(state.settings);
+  };
+  const setAccent = async (c) => {
+    showAccent(c);
+    if (await save({ accent: c }, $('#accent-t'), 'Accent')) return;
+    showAccent(accentOf(state.settings));
+    applyTheme(state.settings); // (the page wore the new color already)
   };
   $$('[data-accent]', view).forEach((b) => b.addEventListener('click', () => setAccent(b.dataset.accent)));
   $('#accent-custom').addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
   $('#accent-custom').addEventListener('change', (e) => setAccent(e.target.value));
   let layoutTimer;
-  layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => { clearTimeout(layoutTimer); layoutTimer = setTimeout(() => save({ dashboard_layout: v }, $('#lay-h'), 'Today page'), 400); });
+  const showLayout = layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(async () => {
+      if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
+    }, 400);
+  });
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {
@@ -854,9 +888,10 @@ Celeste,PC,1:30</pre>
       ${li(r.skipped_synced, `${r.skipped_synced} game${r.skipped_synced === 1 ? '' : 's'} your accounts here already count: ${r.skipped_synced === 1 ? 'its hours are' : 'their hours are'} not added again`)}
       ${li(r.imported_titles, `${r.imported_titles} game${r.imported_titles === 1 ? '' : 's'} with playtime no account here tracks: ${exactPlaytime(added.reduce((n, a) => n + a.minutes, 0))} added${i.sessions ? `, ${plural(i.sessions, 'diary session')} on their days` : ''}${named}`)}
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
-      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy and diary times date history${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
+      ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy, diary and start dates place earlier hours${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
-      ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
+      ${li(r.statuses || r.ratings || r.covers, `${plural(r.statuses, 'status', 'statuses')}, ${plural(r.ratings, 'rating')}, ${plural(r.covers, 'cover')} filled in where empty`)}
+      ${li(r.dates, `${plural(r.dates, 'start or finish date')} filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
       ${li(r.unplayed_added, `${plural(r.unplayed_added, 'game')} you own with no playtime added`)}
@@ -1002,7 +1037,7 @@ Celeste,PC,1:30</pre>
       ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${exactPlaytime(r.history_minutes)} in all, as history: dated from your unlocks, never as play this week)`)}
       ${li(r.joined_imported, `${plural(r.joined_imported, 'game')} an earlier import brought in gain ${r.joined_imported === 1 ? 'its' : 'their'} achievement list`)}
       ${li(r.created, `${plural(r.created, 'game')} Xbox no longer lists added as Xbox games`)}
-      ${li(r.achievements_imported || r.achievements_updated, `${r.achievements_imported} achievements added, ${r.achievements_updated} given an unlock or detail`)}
+      ${li(r.achievements_imported || r.achievements_updated, `${plural(r.achievements_imported, 'achievement')} added, ${r.achievements_updated} given an unlock or detail`)}
       ${li(r.skipped, `<span class="muted">${plural(r.skipped, 'game')} you own but never played left out</span>`)}
       ${li(r.skipped_apps, `<span class="muted">${plural(r.skipped_apps, 'app')} (Netflix and the like) left out</span>`)}
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'Xbox One / Series game')} not found under ${r.left_out === 1 ? 'its' : 'their'} TrueAchievements name left out, so no hours are counted twice: your Xbox account lists ${r.left_out === 1 ? 'it' : 'them'} under another name</span>`)}
@@ -1038,7 +1073,7 @@ Celeste,PC,1:30</pre>
     send: (dry, id) => api(`/import/apps${query(dry, id)}`, { method: 'POST', body, headers: { 'Content-Type': type } }),
   });
   // a database or an emulator's list is not text: it goes as base64
-  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml|lss)$/i.test(name);
+  const isText = (name) => /\.(csv|tsv|txt|json|xml|lrtl|cfg|ini|yml|lss|lua)$/i.test(name);
   // PPSSPP keeps its sign-ins beside its play times: only the play times are sent
   const textOf = async (file, name) => { const t = readText(await file.arrayBuffer()); return /ppsspp\.ini$/i.test(name) ? /^\[PlayTime\][^[]*/im.exec(t)?.[0] || '' : t; };
   const base64 = (file) => new Promise((resolve, reject) => {
@@ -1055,7 +1090,7 @@ Celeste,PC,1:30</pre>
     const tables = new Set(gameTrackFiles(all.map((x) => x.name)));
     const files = all.filter((x) => (tables.size ? tables.has(x.name) : needed(x.name)));
     if (!files.length) { showProblem('No play time from an app Vestigo reads was found in this folder. See “Moving from a launcher or emulator” for the folder to choose.'); return; }
-    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem('These files are too large to import at once.'); return; }
+    if (files.reduce((a, x) => a + x.f.size, 0) > 64 * 1024 * 1024) { showProblem(files.some((x) => /galaxy-2\.0\.db$/i.test(x.name)) ? 'This GOG Galaxy database is too large to read here. Use the GOG Galaxy Export Script and choose the gameDB.csv it makes.' : 'These files are too large to import at once.'); return; }
     out.innerHTML = `<span class="pulse muted">Reading ${plural(files.length, 'file')}…</span>`;
     let body;
     try { body = JSON.stringify({ files: await Promise.all(files.map(async (x) => (isText(x.name) ? { name: x.name, text: await textOf(x.f, x.name) } : { name: x.name, base64: await base64(x.f) }))) }); } catch {
@@ -1078,7 +1113,7 @@ Celeste,PC,1:30</pre>
     // (a phone and a drag offer every kind of file, whatever the button asks for)
     const kind = chosen.length === 1 && otherKind(f.name);
     if (kind) { selection++; showProblem(kind); return; }
-    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata|lss)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
+    if (chosen.length > 1 || /\.(xml|lrtl|cfg|db|sqlite|dat|cache|ini|yml|sfo|storedata|lss|lua)$/i.test(f.name)) return readFiles(chosen, chosen.length > 1 ? plural(chosen.length, 'file') : f.name, () => true);
     const id = ++selection;
     out.innerHTML = `<span class="pulse muted">Reading ${esc(f.name)}…</span>`;
     let bytes; let { name } = f;
@@ -1175,7 +1210,7 @@ Celeste,PC,1:30</pre>
     el.disabled = true;
     const r = await save({ yamtrack_auto: el.checked }, el, 'Auto-send');
     el.disabled = false;
-    if (!r) { el.checked = !el.checked; return; }
+    if (!r) return;
     ytShow({ ...(await api('/yamtrack/status').catch(() => st)), busy: el.checked && st?.pending > 0 });
   });
   const ytSend = async (all) => {
@@ -1233,14 +1268,14 @@ Celeste,PC,1:30</pre>
   const wrongIn = (p) => { fieldProblem(channelBox, p && $(p.at), p?.text); return !!p; };
   $('#nt-kind').addEventListener('change', (e) => { channelBox.innerHTML = channelForm(e.target.value, channel); });
   channelBox.addEventListener('input', () => fieldProblem(channelBox));
-  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim() }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
+  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim(), saved: channel.webhook_kind === 'webhook' ? channel.webhook_url : '' }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
   channelBox.addEventListener('submit', async (e) => {
     e.preventDefault();
     const kind = $('#nt-kind').value;
     const b = $('#nt-save');
     const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
     if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
-    if (wrongIn(channelProblem(kind, { url: body.webhook_url, chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
+    if (wrongIn(channelProblem(kind, { url: body.webhook_url, saved: channel.webhook_kind === kind ? channel.webhook_url : '', chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
     b.disabled = true;
     try {
       // sent first, saved only once it went through
@@ -1258,7 +1293,7 @@ Celeste,PC,1:30</pre>
     try {
       const wanted = stillWanted();
       const w = await api('/summary/week?weeks_ago=1');
-      if (wanted()) modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(state.settings?.weekly_summary_time || '09:00')}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
+      if (wanted()) modal({ title: 'Weekly summary', body: `<p class="small muted" style="margin-top:0">What is sent on ${WEEKDAY[state.settings?.week_starts_on ?? 1]} at ${esc(clock(state.settings?.weekly_summary_time || '09:00'))}${state.settings?.webhook_ready ? '' : ' (once you choose where to send it)'}:</p><pre class="code" style="white-space:pre-wrap">${esc(w.text)}</pre>`, foot: '<button class="btn" data-close>Close</button>' });
     } catch (e) { fail(e); }
   });
   $('#wk-send').addEventListener('click', async (e) => {
@@ -1405,7 +1440,7 @@ Celeste,PC,1:30</pre>
     onMount(el) {
       const go = async () => {
         try {
-          const r = await api('/pair/approve', { method: 'POST', body: { code: el.querySelector('#pair-code').value } });
+          const r = await api('/pair/approve', { method: 'POST', body: { code: el.querySelector('#pair-code').value, for: 'tv' } });
           toast(`${r.name} is paired`);
           el.querySelector('[data-close]').click();
           rerender();
@@ -1422,7 +1457,12 @@ Celeste,PC,1:30</pre>
   if (pairCode && location.hash === '#homeassistant') {
     history.replaceState({}, '', '/settings#homeassistant');
     const code = $('#ha-code');
-    if (code) { code.value = pairCode.replace(/[^A-Za-z]/g, '').slice(0, 6).toUpperCase(); $('#homeassistant button.primary')?.focus(); }
+    if (code) {
+      const more = code.closest('details');
+      if (more) more.open = true;
+      code.value = pairCode.replace(/[\s-]/g, '').toUpperCase();
+      code.form.querySelector('button.primary')?.focus();
+    }
   } else if (pairCode && $('#tok-pair')) {
     history.replaceState({}, '', '/settings');
     $('#tok-pair').click();
@@ -1431,10 +1471,15 @@ Celeste,PC,1:30</pre>
   }
   view.querySelectorAll('[data-app-settings]').forEach((b) => b.addEventListener('click', () => window.vestigoApp?.openSettings?.()));
   // the server's captures are listed when their section opens, not with every visit to Settings
-  const capBox = window.vestigoApp ? null : $('#cap-st');
+  // (in the app only whether there is a folder: without one there are no matched games to see here)
+  const capBox = $('#cap-st');
   if (capBox) {
     const pane = capBox.closest('.set-pane');
-    const seen = new MutationObserver(() => { if (pane.classList.contains('on')) { seen.disconnect(); capturesStatus(capBox); } });
+    const read = window.vestigoApp?.captureAlbum ? async () => {
+      const r = await api('/captures/folder', { live: true }).catch(() => null);
+      if (r?.configured === false && capBox.isConnected) capBox.innerHTML = `<p class="small">Not set up, and not needed for the album on this ${DEVICE}. It is for screenshots and clips that are already on your server.</p><a class="btn" href="/captures" data-link>About the server folder</a>`;
+    } : () => capturesStatus(capBox);
+    const seen = new MutationObserver(() => { if (pane.classList.contains('on')) { seen.disconnect(); read(); } });
     seen.observe(pane, { attributes: true, attributeFilter: ['class'] });
     capBox.addEventListener('click', (e) => {
       if (!e.target.closest('[data-refresh]')) return;

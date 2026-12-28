@@ -24,7 +24,10 @@ const leftOut = kinds => {
   return `<p role="status">${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} listed: a browser can’t show ${esc(kinds.slice(0,6).map(k => `${k.ext} (${k.count})`).join(', '))}. MP4, WebM, MOV, PNG, JPEG, WebP, AVIF and GIF are shown.</p>`;
 };
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
+// (for a browser: whoever has them in Photos has nothing to set up on the server)
+const inPhotos = '<p><b>Are they in Photos on your iPhone or iPad?</b> Then you don’t need a folder. Open Captures in the Vestigo app on that device and choose an album. The pictures and their games stay on it.</p>';
 export const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
+  ${inPhotos}
   <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
   <h3>Connect the folder</h3>
   <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
@@ -81,8 +84,19 @@ export async function captures(view, stale) {
     stills?.();
     busy = false;
     count.textContent = '';
-    folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your iPhone album.</p>
+    folder.innerHTML = `<p>Screenshots and clips in a folder on your server. Anyone who can open your library can see them. This is separate from your ${DEVICE} album.</p>
       <button class="btn ghost" data-folder-open>Open server folder</button>`;
+  }
+  /** On a phone whose server has no folder: its own album needs none, so nothing here reads as missing. */
+  function noFolder() {
+    count.textContent = 'Optional';
+    folder.innerHTML = `<p>You don’t need this for the album on this ${DEVICE}. It is for screenshots and clips that are already on your server, to see them in any browser.</p>
+      <details><summary>Set up a server folder</summary>${setup.replace(inPhotos,'')}</details>`;
+  }
+  async function askFolder() {
+    const ticket = revision;
+    const known = await api('/captures/folder', {live:true}).catch(() => null);
+    if (known?.configured === false && ticket === revision && !stale() && activeSession()) noFolder();
   }
   async function load(refresh) {
     const ticket = ++revision;
@@ -95,8 +109,7 @@ export async function captures(view, stale) {
       const response = await api('/captures' + (refresh ? '?refresh=1' : ''), {live:true,opening:true});
       if (ticket !== revision || stale() || !activeSession()) return;
       if (response?.configured === false) {
-        folder.innerHTML = phone ? closeButton + `<p>No server folder is connected. For a private phone album, choose <b>Open iPhone captures</b> above.</p>
-          <details><summary>Set up a shared server folder</summary>${setup}</details>` : setup;
+        if (phone) noFolder(); else folder.innerHTML = setup;
         return;
       }
       if (!response?.configured || !Array.isArray(response.games) || !Array.isArray(response.items)) {
@@ -130,14 +143,17 @@ export async function captures(view, stale) {
     for (const id of picks) if (!data.items.some(f => f.id === id)) picks.delete(id);
     draw();
   }
+  /** How many years ago the day of the year nearest to today was: on December 30, January 1 is two days off, not a year. */
+  const yearsAgo = d => Math.round((new Date().setHours(12, 0, 0, 0) - d) / 31556952000);
   /** The pictures of this day of the year in earlier years, else of the days around it. */
   function memories() {
     const now = new Date(), year = now.getFullYear();
     const near = days => data.items.filter(f => {
       const d = new Date(f.time);
-      if (d.getFullYear() >= year || f.dismissed || f.hidden) return false;
-      const here = new Date(d.getFullYear(), now.getMonth(), now.getDate());
-      return Math.abs(d - here) < (days + 1) * 86400000 && (days || (d.getMonth() === now.getMonth() && d.getDate() === now.getDate()));
+      if (f.dismissed || f.hidden) return false;
+      if (!days) return d.getFullYear() < year && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      const past = yearsAgo(d), here = new Date(year - past, now.getMonth(), now.getDate(), 12);
+      return past > 0 && Math.abs(d - here) <= (days + 0.5) * 86400000;
     });
     const today = near(0);
     return today.length ? {title:'On this day', items:today} : {title:'This week in earlier years', items:near(3)};
@@ -225,7 +241,7 @@ export async function captures(view, stale) {
     count.textContent = `${n(data.items.length)} total · ${n(albums.size)} ${albums.size === 1 ? 'game' : 'games'} · ${n(review.length)} to review`;
     const tab = (key,text) => `<button class="btn ${key === filter ? 'primary':'ghost'}" aria-pressed="${key === filter}" data-filter="${key}">${esc(text)}</button>`;
     const memory = filter === 'all' ? memories() : {items:[]};
-    const years = f => { const n = new Date().getFullYear() - new Date(f.time).getFullYear(); return n === 1 ? 'A year ago' : n + ' years ago'; };
+    const years = f => { const n = yearsAgo(new Date(f.time)); return n === 1 ? 'A year ago' : n + ' years ago'; };
     let body;
     if (filter === 'games') {
       // (a box and an order once the games no longer fit a screen or two)
@@ -252,7 +268,7 @@ export async function captures(view, stale) {
       ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>
         <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}
           <strong>${esc(years(f))}</strong><small>${esc(games.get(f.assigned)?.title || day(f.time))}</small></button>`).join('')}</div></section>` : ''}
-      <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+n(albums.size)+')')}${tab('review','Review ('+n(review.length)+')')}
+      <div class="capture-bar">${tab('all','All')}${tab('games','Games · '+n(albums.size))}${tab('review','Review · '+n(review.length))}
       ${games.has(album) ? tab('game',[games.get(album).title,played(games.get(album))].filter(Boolean).join(' · ')):''}
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>
@@ -370,7 +386,7 @@ export async function captures(view, stale) {
     const currentReview = () => ticket === revision && !stale() && activeSession();
     const one = items.length === 1 ? items[0] : null;
     const current = games.get(one?.assigned);
-    const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
+    const choice = (game, detail, why = '') => `<button class="item capture-choice${why}" data-game="${game.id}">
       <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
     const shared = !one && games.get(items[0].likely) && items.every(f => unsorted(f) && f.likely === items[0].likely) ? games.get(items[0].likely) : null;
     // (a mixed selection can hold captures that have a game: then nothing is offered for all of them)
@@ -380,7 +396,8 @@ export async function captures(view, stale) {
     }, new Map())].sort((a,b) => b[1] - a[1]).slice(0,5);
     const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
     // a moment is one time, a session two
-    const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + when(s.start) + (s.end > s.start ? ' – ' + when(s.end) : '');
+    const at = t => when(t).replaceAll(' ', '\u00a0'); // (a date stays on one line)
+    const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + at(s.start) + (s.end > s.start ? ' – ' + at(s.end) : '');
     modal({title:one ? 'Which game is this?' : 'Which game are these '+items.length+' captures from?',wide:true,
       body:`<div class="capture-detail">${one ? `${one.video ?
         `<video controls playsinline preload="metadata" src="${media(one)}"></video>` :
@@ -389,11 +406,11 @@ export async function captures(view, stale) {
         <p>${one.timeSource === 'filename' ? 'Time from the file’s name' : 'Time the file was last saved, which may not be when it was taken'} · ${esc(when(one.time))}</p>
         ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
         ${hints.length ? '<h3>Is this the game?</h3>' : ''}
-        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s))).join('')}` :
+        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s), ' why')).join('')}` :
           `<div class="capture-strip">${items.slice(0,60).map(f => `<span title="${esc(f.name)}">${shot(f)}<small>${esc(when(f.time))}</small></span>`).join('')}</div>
           ${items.length > 60 ? `<p>The first 60 of ${items.length} are shown.</p>` : ''}
           ${shared ? `<h3>Are these all from this game?</h3>${choice(shared,'Yes, all '+items.length)}` : ''}
-          ${common.length ? `<h3>Is it one of these?</h3>${common.map(([id,fits]) => choice(games.get(id), `Fits ${fits === items.length ? 'all' : `${fits} of ${items.length}`} · choose for all`)).join('')}` : ''}
+          ${common.length ? `<h3>Is it one of these?</h3>${common.map(([id,fits]) => choice(games.get(id), `Fits ${fits === items.length ? 'all' : `${fits} of ${items.length}`} · choose for all`, ' why')).join('')}` : ''}
           ${items.every(unsorted) ? '' : '<p>This changes the game for every selected item, including previous matches.</p>'}`}
         <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
@@ -529,7 +546,7 @@ export async function captures(view, stale) {
   });
   if (phone) {
     // (a game page already showed these captures: its link opens the folder; the tab alone does not)
-    if (queryGame || wanted || asked) await load(false); else hideFolder();
+    if (queryGame || wanted || asked) await load(false); else { hideFolder(); askFolder(); }
     view.querySelector('[data-capture-source]').addEventListener('click',e=>{
       if (e.target.closest('[data-open-album]')) hideFolder();
     });

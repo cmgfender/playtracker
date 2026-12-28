@@ -215,7 +215,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/stats/secret-trophies', () => secretTrophies(db), {
     summary: 'Personal discoveries from dated play and exact game dates. Hidden games and excluded copies are left out.',
     tag: 'stats',
-    returns: '{ found: [{ id, theme, name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ theme, hint, clue, today, close }] }',
+    returns: '{ found: [{ id, theme, rarity (common | uncommon | rare | epic | legendary: how hard it is to earn, judged by hand), name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ theme, rarity, hint, clue, today, close }] }',
   });
 
   r.get('/api/v1/stats/milestones', async (c) => {
@@ -225,7 +225,7 @@ export function register(r, app, ctx) {
     return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '
-      + 'Playtime (in all, by year, by platform, 100+ hours in a game), library (games played, platforms, decades of releases, old games, launch days), genres, series, achievements, the career (its years and decades) and habits (tracked play)',
+      + 'Playtime (in all, by year, by platform, 100+ hours in a game), library (games played, platforms, decades of releases, old games, launch days), genres, series, achievements, the career (its years and decades, coming back to a game) and habits (tracked play)',
     tag: 'stats',
     query: {
       limit: 'milestones listed, newest first (default 60, max 1000)', all: 'true = every milestone reached; otherwise the notable ones: of each kind, the three highest rungs you have reached, and every career first',
@@ -233,8 +233,8 @@ export function register(r, app, ctx) {
     },
     returns: '{ day, first_day (your first known play), first_precision, total, notable_total, counts: { kind: n }, categories: { category: n }, years: [{ year, n }] (newest first), '
       + `reached: [{ id, kind (${Object.keys(MARKS).join('|')}), category, text, value, tier (the rung on its ladder), notable, day | null (date unknown: only undated history reaches it), `
-      + 'precision: day|month|year|null (estimated history: "around March 2015" or "in 2015"), basis: tracked|estimated|unlock|platform|undated, subject?, game_id?, title?, detail? }] newest first, undated last, '
-      + 'coming: [{ id, kind, category, text, target, current (in the unit of target), percent, subject?, game_id?, title? }] nearest first }',
+      + 'precision: day|month|year|null (estimated history: "around March 2015" or "in 2015"), basis: tracked|estimated|unlock|platform|marked (a date you gave)|undated, subject?, game_id?, title?, detail? }] newest first, undated last, '
+      + 'coming: [{ id, kind, category, text, target, current (in the unit of target), percent, subject?, game_id?, title? }] nearest first, ladders (with all=true): { kind: [[mark, metal]] }, every step of every kind }',
   });
   r.get('/api/v1/franchises', (c) => franchiseList(db, { q: String(c.query.q || ''), limit: clamp(c.query.limit, 500, 1, 2000) }), {
     summary: 'Franchises with games of yours, most played first: the big ones curated (every main entry in release order, the ones you do not own too, in eras, with remakes, remasters and re-releases linked to the games they are versions of), the rest from IGDB and the titles',

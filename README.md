@@ -22,7 +22,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **Consoles and stores:** Steam, Xbox, PlayStation and Nintendo Switch.
   - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo (MiSTer and handhelds) and muOS handhelds.
   - **Single games:** Lichess, Lishogi, Chess.com, Online-Go, TETR.IO, Guild Wars 2, and rhythm games through Tachi.
-  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
+  - **PC games from other stores:** itch.io, GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
   - **Anything else:** a **custom account** you push totals to over the API.
   - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two people own is one page with the sum.
 - **Add a game by hand:** Vestigo looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
@@ -80,7 +80,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
   - **Slaanesh:** your own [Slaanesh](https://github.com/h-quer/Slaanesh) list gets your games with their status. Hours, rating and date go along once you finish or drop a game, because Slaanesh keeps them with a finished playthrough. What you logged there is left alone. Slaanesh has no sign-in, so keep it off the internet.
   - **A shelf of what you own:** [VideoGameTrackarr](https://github.com/wwwescape/VideoGameTrackarr) gets the games you have on one platform, without hours (from a server only).
-  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here.
+  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here. Floppy can also read from Vestigo by itself: see [Works with Floppy](#works-with-floppy).
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
   - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
@@ -569,6 +569,7 @@ Don't forward port 7720 straight from your router. The connection would not be e
 | **RetroAchievements** | Your username and the Web API Key from your [settings page](https://retroachievements.org/settings) | For retro games played in an emulator that is signed in to RetroAchievements. Reads time played, last played, the console and your achievements. A large first import takes a few syncs, two minutes apart. |
 | **RomM** | Your server's address and a client API token (RomM's menu → Client API Tokens) with `me.read`, `roms.read`, `roms.user.read` and `devices.read` | For retro games played through your own [RomM](https://github.com/rommapp/romm) server. Reads every play session with its real start and end, the console, covers and what you are playing now. |
 | **GameVault** | Your server's address and your username and password there | For DRM-free PC games started from the [GameVault](https://gamevau.lt) app. Reads time played, last played and covers. Vestigo signs out after each check. |
+| **itch.io** | An API key from your [itch.io settings](https://itch.io/user/settings/api-keys) | Games started from the [itch app](https://itch.io/app): time played and last played. Play in the browser or outside the app is not timed. A free game is found when it is in one of your collections. From a server only, not the iPhone app. |
 | **Lichess** | Your username | All your chess on [lichess.org](https://lichess.org) as one game: total time playing, your last game and whether you are in one now. No key or password: it is on your public profile. |
 | **Chess.com** | Your username | Every live game on [Chess.com](https://www.chess.com), with its real start and end, as one game. No key or password. Daily games are left out. Vestigo is not affiliated with Chess.com. |
 | **Online-Go** | Your username | Every live game of Go on [Online-Go.com](https://online-go.com), with its real start and end, as one game. No key or password. Correspondence games are left out. |
@@ -684,7 +685,8 @@ and set a library password before enabling it on a shared network.
 * The iPhone app can also use an album on **This iPhone** in either library
   mode. The app reads the game catalog when you use an album. No capture folder is needed.
   Photos, filenames, timestamps and match choices stay on the phone. Vestigo keeps references
-  to Photos items and never copies the media. Previews require a locally available item.
+  to Photos items and never copies the media. An item that is only in iCloud is downloaded by Photos when you
+  open it and ask for it, never by itself.
   The iPhone checks the current server game list and platforms before assigning a match.
   No selection is sent. If a title or platform changed, check the updated entry and choose again. **Open server folder** is a separate choice.
   Use **Close server folder** to clear the selection and return to **Open iPhone captures**.
@@ -737,10 +739,12 @@ Other sources, also under **Settings → Import**:
 - **Nintendo Switch:** the JSON file the NX Activity Log homebrew app exports, with every session the console logged. If several people play on the console, only the one who played most is included.
 - **PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu:** choose the emulator's data folder. Each keeps one total per game. All but OpenEmu keep it by the number on the disc, so the name comes from the emulator's own game list or from your saves, and a game with no name in either is left out and listed.
 - **Gaming Gaiden, Vaultime, Onion, GameDiary and the Steam Deck's PlayTime plugin:** choose `GamingGaiden.db`, Vaultime's JSON or CSV export, Onion's `play_activity_db.sqlite`, GameDiary's `backup.json` or PlayTime's `storage.db`. Each session comes in with its date. Steam's own games in PlayTime stay out, because Steam already has their hours.
+- **World of Warcraft:** Blizzard does not share how long you played, but the add-ons Broker Played Time, SavedInstances and Altoholic (DataStore) save it. Log in with each character once, close the game and choose the `_retail_`, `_classic_`, `_classic_era_` or `_anniversary_` folder in your World of Warcraft folder. Your characters are added up as one game, Classic apart from the current game, and nothing else in the folder is read. A character you renamed or moved to another realm counts under both names while the add-on still lists the old one.
 - **LiveSplit:** choose your `.lss` files. Attempts less than 15 minutes apart become one session, without pauses. A game one of your accounts already counts stays out, so its hours never count twice.
 - **Gamery:** its CSV export, with progress, scores, reviews and dates. Gamery keeps no hours.
 - **HowLongToBeat:** the CSV exported from your profile, with your times, statuses, scores and notes.
-- **Playnite, GOG Galaxy and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English; for GOG Galaxy use the GOG Galaxy Export Script. Games a linked account already tracks keep the account's hours.
+- **GOG Galaxy:** exit Galaxy, then choose `galaxy-2.0.db` in `C:\ProgramData\GOG.com\Galaxy\storage`. Each game's hours and last play come in, also for Epic and other stores you connected to Galaxy. The file also holds Galaxy's sign-ins: it goes only to your own server, which reads play times and names from it and does not keep it. Vestigo never contacts GOG. With several people on one computer, only the one who played most is included, and the same one next time. A database over 64 MB is too large: use the export script. A game you rename in Galaxy comes in as another game next time.
+- **Playnite, GOG Galaxy's export script and Grouvee:** choose the CSV. For Playnite use the Library Exporter Advanced add-on with Playnite in English. Games a linked account already tracks keep the account's hours.
 - **GameTrack** (iOS/macOS): upload its export ZIP. Its hours mostly mirror Steam, Xbox and PlayStation, so they are used as evidence (unlock times, diary sessions) and never counted twice; games no account here tracks are imported as history, and its statuses, ratings and wish list fill in where Vestigo has none.
 - **TrueAchievements:** Xbox lists only your 1000 most recently played titles, so old Xbox 360 games drop off. The TrueAchievements tool on the import page copies your collection from trueachievements.com, and `POST /api/v1/import/trueachievements` adds the missing games and unlock times without changing the hours Xbox reports.
 - **Savepoint:** its JSON export, with your statuses, ratings, hours, dates and what you wrote. Hours Vestigo sent there stay out.
@@ -748,6 +752,20 @@ Other sources, also under **Settings → Import**:
 - **Yamtrack** and **Floppy:** their CSV export (see *Ops* above).
 
 Importing a newer copy of any of these files adds only the new time.
+
+## Works with Floppy
+
+[Floppy](https://github.com/dannyvfilms/Floppy) is a self-hosted tracker for movies, shows, books, music and games. It has Vestigo built in, so your games can sit beside everything else you track. It reads each game's status, time played, rating, notes and dates, and never changes anything in Vestigo. Hours Vestigo only assumes stay out.
+
+You need the `ghcr.io/dannyvfilms/floppy:latest` image, from December 28, 2026 or later.
+
+1. In Vestigo, go to **Settings › API tokens, TV & calendar** and choose **New token**. Turn on **Read only**, create it and copy it.
+2. In Floppy, go to **Settings › Providers › Vestigo** and open **Connection**.
+3. Enter your server's address, such as `http://192.168.1.20:7720`, paste the token, and choose how often to sync (every 5 to 60 minutes).
+
+What you change in Floppy, such as a rating or a note, stays. A game Vestigo has no IGDB match for is looked up with Floppy's own IGDB keys.
+
+Vestigo can also send your games to Floppy, under **Settings › Report to other apps**. You need only one of the two. Floppy reads from a Vestigo server, so if you use Vestigo only on your iPhone, send from there instead.
 
 ## API
 
@@ -906,7 +924,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi and Tachi clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi, Tachi and itch.io clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
@@ -919,7 +937,7 @@ Why it helps:
 
 - **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
 - **Testing takes real time.** Each release has to pass more than 6,000 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
-- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
+- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier, in the server or the apps.
 
 Not able to give? A GitHub star, a bug report or telling a friend helps too.
 
@@ -951,7 +969,7 @@ Yes. Any machine with Docker works: see [Docker](#docker). It is a single contai
 Yes, through a Nintendo Account sign-in, using the play history the Nintendo Store app shows.
 
 **What about Epic, GOG, emulators and older consoles?**
-Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler, ActivityWatch or a Playnite export. For a real cartridge on a real console, use the play timer or type in the hours you remember.
+Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy (Epic too, once connected there), Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
 Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
@@ -960,7 +978,7 @@ Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassi
 Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is free on iPhone, iPad and Apple TV, with your server or without one. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
 
 **Is it free?**
-Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
+Yes, all of it. The server is MIT-licensed, and the iPhone, iPad and Apple TV apps have nothing to buy in them. There are no ads, no sign-up and no tracking, and your data stays with you.
 
 **What happened to PlayTracker?**
 It was renamed Vestigo. Existing installs keep updating with nothing to change: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).

@@ -10,8 +10,33 @@ for (const [key,,, left, right] of opposites) {
   partners.set(b, [key, a, left, right]);
 }
 
+const COLOURS = new Set(['red','orange','yellow','green','blue','purple','pink','black','white']);
+const ARTICLES = new Set(['the','a','an']);
+const ROMAN = /^(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})$/;
+
+// What one title says on its own. Nothing here depends on the day, so it is
+// enough to look the first time a game is played.
+export function titleFacts(title, id, day, earn) {
+  const text = title.trim().toLowerCase().normalize('NFC');
+  const words = text.split(/\s+/u).filter(w => /[\p{L}\p{N}]/u.test(w));
+  const letters = text.replace(/[^\p{L}\p{N}]/gu, '');
+  if (words.length >= 8) earn('breath', day, [id], `This title is ${words.length} words long.`);
+  if (letters && [...letters].length <= 3) earn('brief', day, [id], 'Three letters or fewer were enough for this title.');
+  const last = words.at(-1)?.replace(/[^\p{L}\p{N}]/gu, '') || '';
+  if (words.length > 1 && last !== 'i' && ROMAN.test(last)) earn('roman', day, [id], `This title ends in the Roman numeral ${last.toUpperCase()}.`);
+  const year = text.match(/[\p{L}\p{N}]+/gu)?.find(w => /^(?:19|20)\d\d$/.test(w));
+  if (year) earn('vintage', day, [id], `The year ${year} is part of this title.`);
+  const starts = words.map(w => w.match(/[\p{L}\p{N}]/u)[0]).filter(c => /\p{L}/u.test(c));
+  if (starts.length > 1 && starts.every(c => c === starts[0])) earn('twister', day, [id], `Every word in this title starts with ${starts[0].toUpperCase()}.`);
+  // Accents do not hide a vowel, and another script is not a title without any.
+  const plain = letters.normalize('NFD').replace(/[\p{M}\p{N}]/gu, '');
+  if (/^[b-df-hj-np-tv-z]{2,}$/.test(plain)) earn('missing', day, [id], 'This title does without A, E, I, O and U.');
+}
+
+const pairKeys = new Set(pairs.map(([key]) => key));
+
 export function titlePatterns(group, title, id, earn, close) {
-  const { day, initials, tokens, titles, subtitles, sequels, numbers, vowels } = group;
+  const { day, initials, tokens, titles, subtitles, sequels, numbers, vowels, colours, openers, closers } = group;
   const initial = title.trim().match(/^\p{L}/u)?.[0].toUpperCase();
   if (initial) {
     if (!initials.has(initial)) initials.set(initial, []);
@@ -43,7 +68,26 @@ export function titlePatterns(group, title, id, earn, close) {
     const [key, other, left, right] = pair;
     const match = tokens.get(other);
     if (match != null && match !== id) earn(key, day, [match, id], `You paired “${left}” with “${right}” in two different games.`);
+    if (match != null && match !== id && pairKeys.has(key) && !group.matches.has(key)) {
+      group.matches.set(key, [match, id]);
+      if (group.matches.size === 2) close('matchmaker', day);
+      if (group.matches.size === 3) earn('matchmaker', day, [...new Set([...group.matches.values()].flat())], 'You completed three title pairs in a single day.');
+    }
     if (!tokens.has(w)) tokens.set(w, id);
+  }
+  if (words.some(w => COLOURS.has(w))) {
+    colours.push(id);
+    if (colours.length === 2) close('palette', day);
+    if (colours.length === 3) earn('palette', day, colours.slice(), 'Three games with a colour in the title in a single day.');
+  }
+  const spoken = words.filter(w => /[\p{L}\p{N}]/u.test(w));
+  if (spoken.length > 1) {
+    const first = spoken[0], final = spoken.at(-1);
+    const link = (from, to, word) => earn('dominoes', day, [from, to], `“${word[0].toUpperCase() + word.slice(1)}” ends one title and starts the other.`);
+    if (closers.has(first)) link(closers.get(first), id, first);
+    if (openers.has(final)) link(id, openers.get(final), final);
+    if (/\p{L}/u.test(first) && !ARTICLES.has(first) && !openers.has(first)) openers.set(first, id);
+    if (/\p{L}/u.test(final) && !ARTICLES.has(final) && !closers.has(final)) closers.set(final, id);
   }
   const numeric = text.match(/(?:^|\s)(\d+)$/);
   if (numeric && Number.isSafeInteger(Number(numeric[1]))) {

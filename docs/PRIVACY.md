@@ -26,7 +26,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 
 - **GitHub**, only when you choose **Check for updates** in System. Your server requests the public release notes. GitHub sees the server’s IP address. Vestigo sends no library data, account details or installed version.
 - **Your Vestigo server**, at the address you give it or the one it finds on your home network.
-- **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Lishogi, Chess.com, GameScrobbler, TETR.IO, Online-Go.com, Tachi (Kamaitachi or Bokutachi) and ArenaNet (Guild Wars 2), and RescueTime, which is asked only for the programs you name. Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo or muOS device or server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name, and Home Assistant, which is asked only for the sensors you name.
+- **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Lishogi, Chess.com, GameScrobbler, TETR.IO, Online-Go.com, Tachi (Kamaitachi or Bokutachi), itch.io and ArenaNet (Guild Wars 2), and RescueTime, which is asked only for the programs you name. Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo or muOS device or server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name, and Home Assistant, which is asked only for the sensors you name.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Wikidata** (by the Wikimedia Foundation), only if you turn it on, to look for games IGDB has no match for: their titles and Steam app ids.
 - **Apple**, for iCloud (your library copy).
@@ -63,7 +63,8 @@ If something goes wrong you can send diagnostics from the iPhone app (App settin
 
 - the app's version and build, the iOS version and device model, your time zone, and whether your library is on a server or on the iPhone;
 - iCloud status;
-- on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed.
+- on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed;
+- when iOS woke the app in the background to sync, and how each time ended. The app keeps this list on the iPhone.
 
 Before you see it, the app removes keys, tokens, passwords, cookies, web and server addresses, IP addresses, email addresses, account ids and file paths. Error messages may still name a game; you can see that in the preview and remove it. We use a report only to answer you and fix the problem, and delete it when the conversation is over.
 

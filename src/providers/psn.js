@@ -1,4 +1,4 @@
-import { ProviderError, noAnswer, spacer } from './http.js';
+import { ProviderError, httpError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 import { otherPlayer } from './serveruser.js';
@@ -29,16 +29,23 @@ function psnArt(images) {
   return { ...(hero ? { hero } : {}), ...(logo ? { logo } : {}) };
 }
 
+/** The game's own cover, else its icon. (Pictures that are not a link are left out: they are a fault in the reply, not a reason to stop.) */
+function psnCover(t) {
+  const images = Array.isArray(t.concept?.media?.images) ? t.concept.media.images : [];
+  const master = images.find((i) => i?.type === 'MASTER' && typeof i.url === 'string')?.url;
+  return master || (typeof t.imageUrl === 'string' ? t.imageUrl : null) || null;
+}
+
 function jwtClaims(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; }
 }
 
-async function tokenRequest(ctx, body, prior) {
+async function tokenRequest(ctx, body, prior, retries = 1) {
   const data = await ctx.http(`${AUTH_BASE}/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${BASIC}` },
     body: new URLSearchParams(body).toString(),
-  }, { retries: 1 });
+  }, { retries });
   if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
       !Number.isFinite(Number(data.expires_in)) || Number(data.expires_in) <= 0) {
     throw new ProviderError('PlayStation could not renew the sign-in this time. Try syncing again later.');
@@ -49,19 +56,36 @@ async function tokenRequest(ctx, body, prior) {
   const rotated = typeof data.refresh_token === 'string' && !!data.refresh_token.trim();
   return {
     access_token: data.access_token,
-    access_expires_at: now + (data.expires_in - 60) * 1000,
+    // (Sony gives an hour: a reply saying far longer would keep a token Sony has dropped for good)
+    access_expires_at: now + (Math.min(Number(data.expires_in), 86_400) - 60) * 1000,
     refresh_token: rotated ? data.refresh_token : prior?.refresh_token,
     refresh_expires_at: rotated ? now + ((data.refresh_token_expires_in || 5_184_000) - 60) * 1000 : prior?.refresh_expires_at,
   };
 }
 
-async function exchangeNpsso(ctx, npsso) {
+async function exchangeNpsso(ctx, npsso, again = true) {
   const params = new URLSearchParams({ access_type: 'offline', client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'code', scope: SCOPE });
   const res = await ctx.http(`${AUTH_BASE}/authorize?${params}`, { headers: { Cookie: `npsso=${npsso}` }, redirect: 'manual', raw: true }, { retries: 1 });
+  // Sony busy or down is no verdict on the pasted token: say so, and try again on the next sync
+  if (res.status === 429 || res.status >= 500) {
+    throw new ProviderError(`PlayStation Network did not answer the sign-in this time (${res.status}). It is tried again on the next sync.`, { status: res.status, rateLimited: res.status === 429 });
+  }
+  // a page in place of the redirect (a network's block, an error page) is no verdict on the token either
+  const redirected = res.status >= 300 && res.status < 400;
+  if (res.status === 403) throw httpError(new URL(AUTH_BASE).host, 403, await res.text().catch(() => ''), res.headers.get('content-type') || '');
+  if (!redirected && res.status !== 400 && res.status !== 401) {
+    throw new ProviderError(`PlayStation Network sent an unexpected answer to the sign-in (${res.status}). It is tried again on the next sync.`, { status: res.status });
+  }
   const loc = res.headers.get('location') || '';
   const code = new URL(loc, 'https://x.invalid').searchParams.get('code');
   if (!code) throw new ProviderError('PSN rejected the NPSSO token. Sign in at playstation.com, then copy a fresh "npsso" from https://ca.account.sony.com/api/v1/ssocookie', { auth: true, field: 'npsso' });
-  return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
+  // a sign-in code is good for one exchange: one that went unanswered is not sent again, a new one is asked for
+  try {
+    return await tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' }, undefined, 0);
+  } catch (err) {
+    if (again && noAnswer(err)) return exchangeNpsso(ctx, npsso, false);
+    throw err;
+  }
 }
 
 /** The player a token signs in, or null when it doesn't say. */
@@ -140,7 +164,7 @@ export function earnedTimes(payload) {
   for (const t of payload?.trophies || []) {
     if (!t.earned || !t.earnedDateTime) continue;
     const ms = Date.parse(t.earnedDateTime);
-    if (Number.isFinite(ms) && ms > Date.UTC(2013, 0, 1)) out.push(ms);
+    if (Number.isFinite(ms) && ms > Date.UTC(2008, 6, 1)) out.push(ms);
   }
   return out;
 }
@@ -172,6 +196,16 @@ export function parsePsnTrophies(earned, list, setId, order = 0) {
 
 // An explicit empty array means no sets. A missing or malformed answer
 // must stay retryable, even when other titles in the batch were answered.
+/** A trophy set's own id. A PS3 or Vita game is kept under it: Sony lists no title id for those. */
+const SET_ID = /^NPWR\d+_\d+$/;
+/** The console a trophy set is for, when it is one Sony keeps no play time for, or null. */
+function olderConsole(platforms) {
+  const on = String(platforms ?? '').toUpperCase().split(',').map((p) => p.trim());
+  // (a set shared with the PS4 or PS5 can be a game that is in the list of those)
+  if (on.some((p) => !['PS3', 'PSVITA', 'VITA', 'PSTV'].includes(p))) return null;
+  return on.includes('PS3') ? 'ps3_game' : 'psvita_game';
+}
+
 function trophySets(value) {
   if (!Array.isArray(value)) return null;
   const distinct = new Map();
@@ -200,7 +234,7 @@ export const psn = {
   ],
   need: 'A sign-in token, copied from playstation.com',
   minutes: 1,
-  about: 'Your PS4 and PS5 games with when you first and last played them, what you are playing right now, and your trophies.',
+  about: 'Your PS4 and PS5 games with when you first and last played them, what you are playing right now, and your trophies, those from the PS3 and PS Vita included.',
   notes: 'The richest data of any platform: total play duration, first AND last played time and launch count per PS4/PS5 title - pre-tracking history is dated with high confidence. Live presence pins sessions to exact times. Your trophies (grade, rarity, earned times) are kept too.',
   profile: {
     history: {
@@ -227,7 +261,7 @@ export const psn = {
     achievements: 'Earned trophies (the enrichment request: earned time, grade, % of players) + the title\'s trophy list (names, details, icons; 1 request per trophy set, only while not stored yet)',
     rate_limit: 'Undocumented; roughly 300 requests per 15 minutes. A sync costs ~1 request per 200 titles.',
     limitations: [
-      'Only PS4 / PS5 (and PC titles using PSN) - no PS3, Vita or PSP.',
+      'PS3 and PS Vita games come from your trophies: which ones, and when each trophy was earned. Sony keeps no play time for them, so their hours can only be estimated (Settings › Games with no hours). PSP games had no trophies and are not listed.',
       'Uses the PlayStation App\'s private API; the NPSSO must be refreshed roughly every 2 months.',
       'playDuration can lag the end of a session by several minutes; streaming (PS Plus cloud) may not be counted.',
       'Titles you only own but never launched do not appear.',
@@ -235,15 +269,28 @@ export const psn = {
   },
 
   async fetchLibrary(account, ctx) {
-    const tok = await getToken(account, ctx);
+    let tok = await getToken(account, ctx);
     const state = { ...account.state, ...tok, account_id: account.state.account_id || playerIn(tok.access_token) };
+    // Sony can drop an access token before the time it gave (a new sign-in elsewhere, a password
+    // change): a kept one it refuses is renewed once, rather than failing every sync until it runs out
+    let renewed = tok.access_token !== account.state?.access_token;
+    const list = async (url) => {
+      try {
+        return await ctx.http(url, { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      } catch (err) {
+        if (err.status !== 401 || renewed) throw err;
+        renewed = true;
+        tok = await getToken({ ...account, state: { ...account.state, access_token: null, access_expires_at: 0 } }, ctx);
+        Object.assign(state, tok);
+        return ctx.http(url, { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      }
+    };
     const items = [];
     const seen = new Set();
     const incomplete = () => new ProviderError('PlayStation returned an incomplete game list. Your saved games are unchanged. Try syncing again later.');
     let expected, offset = 0;
     for (let page = 0; page < 1000; page++) {
-      const data = await ctx.http(`${M}/gamelist/v2/users/me/titles?categories=ps4_game,ps5_native_game,pspc_game&limit=200&offset=${offset}`,
-        { headers: { Authorization: `Bearer ${tok.access_token}`, 'Accept-Language': 'en-US' } });
+      const data = await list(`${M}/gamelist/v2/users/me/titles?categories=ps4_game,ps5_native_game,pspc_game&limit=200&offset=${offset}`);
       if (!Array.isArray(data?.titles)) throw incomplete();
       if (data.totalItemCount != null) {
         if (!/^[0-9]+$/.test(String(data.totalItemCount))) throw incomplete();
@@ -266,7 +313,7 @@ export const psn = {
           firstPlayedAt: t.firstPlayedDateTime ? Date.parse(t.firstPlayedDateTime) : null,
           playCount: Number.isFinite(t.playCount) ? t.playCount : null,
           iconUrl: t.imageUrl || null,
-          coverUrl: t.concept?.media?.images?.find((i) => i.type === 'MASTER')?.url || t.imageUrl || null,
+          coverUrl: psnCover(t),
           groupKey: t.concept?.id ? `psn-concept:${t.concept.id}` : null,
           meta: { category: t.category, conceptId: t.concept?.id, ...psnArt(t.concept?.media?.images) },
         });
@@ -275,6 +322,7 @@ export const psn = {
       if (data.nextOffset == null) {
         if (expected != null && expected !== items.length) throw incomplete();
         await nameOf(state, ctx);
+        items.push(...await this.olderGames(account, ctx, state));
         return { items, state };
       }
       const next = Number(data.nextOffset);
@@ -282,6 +330,57 @@ export const psn = {
       offset = next;
     }
     throw incomplete();
+  },
+
+  /**
+   * PS3 and PS Vita games with a trophy earned: { items }, without play time, which Sony does not keep
+   * for them. They are only in the list of trophy sets, read once a day. The games already here stay as
+   * they were on the days between and when Sony does not answer.
+   */
+  async olderGames(account, ctx, state) {
+    const kept = () => (state.older || []).map((id) => [id, ctx.getEntry?.(id)]).filter(([, e]) => e).map(([id, e]) => ({
+      extId: id, title: e.title, cachedPlaytime: true, playtimeMin: e.playtime_min, lastPlayedAt: e.last_played_at, iconUrl: e.icon_url, coverUrl: e.cover_url, meta: JSON.parse(e.meta || '{}'),
+    }));
+    if (Date.now() - state.older_at < DAY || ctx.onDevice?.()) return kept();
+    const found = new Map(); let expected = null;
+    try {
+      for (let offset = 0, seen = 0; ;) {
+        if (ctx.stopped?.()) return kept();
+        const r = await ctx.http(`${M}/trophy/v1/users/me/trophyTitles?limit=800&offset=${offset}`, { headers: { Authorization: `Bearer ${state.access_token}`, 'Accept-Language': 'en-US' } }, { retries: 1 });
+        if (!Array.isArray(r?.trophyTitles)) throw new ProviderError('PlayStation returned no list of trophy sets');
+        expected ??= r.totalItemCount;
+        seen += r.trophyTitles.length;
+        for (const t of r.trophyTitles) {
+          const category = olderConsole(t?.trophyTitlePlatform);
+          const title = text(t?.trophyTitleName, 300)?.replace(/\s+/g, ' ').trim();
+          const earned = Object.values(t?.earnedTrophies || {}).reduce((n, x) => n + (Number(x) || 0), 0);
+          if (!category || !title || !earned || !SET_ID.test(t.npCommunicationId)) continue;
+          const last = Date.parse(t.lastUpdatedDateTime);
+          found.set(t.npCommunicationId, {
+            extId: t.npCommunicationId, title, lastPlayedAt: Number.isFinite(last) ? last : null,
+            iconUrl: text(t.trophyTitleIconUrl), coverUrl: null, meta: { category, no_time: true },
+          });
+        }
+        const next = Number(r.nextOffset);
+        if (r.nextOffset == null || !(next > offset) || !r.trophyTitles.length) {
+          if (Number.isFinite(expected) && seen < expected) throw new ProviderError('PlayStation returned an incomplete list of trophy sets');
+          break;
+        }
+        offset = next;
+      }
+    } catch (err) {
+      // (an account whose trophies Sony won't give has nothing to put right: asked again tomorrow)
+      if (err.status === 403 || err.status === 404) state.older_at = Date.now();
+      else ctx.warn?.(`PS3 and PS Vita games: ${err.message}`);
+      return kept();
+    }
+    // (one that is gone from the list, hidden on PlayStation, stays here)
+    const items = [...[...found.values()].map((it) => {
+      const e = ctx.getEntry?.(it.extId);
+      return { ...it, cachedPlaytime: true, playtimeMin: e?.playtime_min ?? 0, lastPlayedAt: Math.max(it.lastPlayedAt || 0, e?.last_played_at || 0) || null };
+    }), ...kept().filter((it) => !found.has(it.extId))];
+    Object.assign(state, { older: items.map((it) => it.extId), older_at: Date.now() });
+    return items;
   },
 
   /**
@@ -308,14 +407,16 @@ export const psn = {
       const batch = entries.slice(i, i + 5);
       let titles;
       // reading achievements again (knownSets): trophy sets mapped within the last day are reused
-      const mapped = knownSets ? batch.map((e) => ctx.cache?.get(setsKey(e))) : [];
-      if (knownSets && mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
+      // (a PS3 or Vita game is a trophy set itself, so nothing has to be looked up)
+      const mapped = batch.map((e) => (SET_ID.test(e.ext_id) ? { value: [{ npCommunicationId: e.ext_id, npServiceName: 'trophy' }] } : knownSets ? ctx.cache?.get(setsKey(e)) : null));
+      if (mapped.every(Boolean)) titles = new Map(batch.map((e, k) => [e.ext_id, mapped[k].value]));
       else {
         await gap();
         if (ctx.stopped?.()) break;
         calls++;
         try {
-          const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${batch.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
+          const ask = batch.filter((e) => !SET_ID.test(e.ext_id));
+          const r = await ctx.http(`${M}/trophy/v1/users/me/titles/trophyTitles?npTitleIds=${ask.map((e) => encodeURIComponent(e.ext_id)).join(',')}`, { headers }, { retries: 1 });
           if (!Array.isArray(r?.titles)) throw new ProviderError('PlayStation returned no trophy sets');
           titles = new Map();
           for (const row of r.titles) {
@@ -324,7 +425,8 @@ export const psn = {
             // Conflicting rows for a single title are not a complete reply.
             titles.set(id, titles.has(id) ? null : trophySets(row.trophyTitles));
           }
-          for (const e of batch) {
+          for (const [k, e] of batch.entries()) if (SET_ID.test(e.ext_id)) titles.set(e.ext_id, mapped[k].value);
+          for (const e of ask) {
             const sets = titles.get(e.ext_id);
             if (sets) ctx.cache?.set(setsKey(e), sets, DAY);
           }

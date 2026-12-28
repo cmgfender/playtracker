@@ -88,6 +88,8 @@ export function deltaRecorder(env) {
       UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
       WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
       LIMIT 1`).get(env.account.id, sp.id, until, from, env.account.id, sp.session_id ?? -1, until, from);
+  // (the part of a sitting a session you moved held is not this span's any more: it begins after it)
+  const splitSpan = env.db.prepare('UPDATE presence SET session_id = ?, started_at = ? WHERE id = ?');
   const recordDelta = (entry, it, delta, ws, we, prevMeta) => {
     current.ext = String(it.extId);
     const title = it.title || entry.title;
@@ -180,7 +182,17 @@ export function deltaRecorder(env) {
             if (!occupied(sp, end, until)) end = until;
           }
         }
-        if (sp.session_id) {
+        // You moved this sitting's session to another time while it was still running, or before its
+        // last minutes came. It stays where you put it, and what comes now is the rest of the
+        // sitting (stretched back to here, an evening moved to the day before ran on for 24 hours).
+        const linked = sp.id && sp.session_id ? sessionRow.get(sp.session_id) : null;
+        const movedAway = linked?.started_at != null && linked.ended_at != null &&
+          (linked.ended_at < sp.started_at - 5 * MIN || linked.started_at > end + 5 * MIN);
+        if (movedAway) {
+          const from = Math.max(sp.started_at, end - m * MIN);
+          const id = play(entry, title, { minutes: m, windowStart: from, windowEnd: end, started: from, ended: end, confidence: 'exact', device: sp.device || device, note: baseNote });
+          if (id) { splitSpan.run(id, from, sp.id); sp.session_id = id; sp.started_at = from; }
+        } else if (sp.session_id) {
           extendSession.run(m, end, end, sp.session_id);
           stats.minutes_added += m;
         } else {

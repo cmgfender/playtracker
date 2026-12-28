@@ -114,7 +114,7 @@ export async function stats(view, stale) {
       <select class="input" id="st-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div id="st-body">${loadingShape('stats')}</div>
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Activity</h2><div class="seg" id="hm-year" aria-label="Activity year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div></div><div id="hm"></div></div>`;
+    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Day by day</h2><div class="seg" id="hm-year" aria-label="Year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div></div><div id="hm"></div></div>`;
   const body = $('#st-body');
   // the latest choice wins: an answer for an earlier range that arrives late is dropped
   let loadSeq = 0; let heatSeq = 0;
@@ -129,7 +129,7 @@ export async function stats(view, stale) {
       [s, tags] = await Promise.all([api(`/stats?${p}&compare=true&highlights=true`), api(`/stats/tags?${p}&kind=genre&limit=8`).catch(() => null)]);
     } catch (e) {
       if (my !== loadSeq || stale()) return;
-      body.innerHTML = `<div class="card">${emptyState('stats', 'Stats did not load', esc(e.message), '<button class="btn" data-st-retry>Try again</button>')}</div>`;
+      body.innerHTML = `<div class="card">${emptyState('stats', 'Activity did not load', esc(e.message), '<button class="btn" data-st-retry>Try again</button>')}</div>`;
       body.querySelector('[data-st-retry]').addEventListener('click', () => load());
       return;
     } finally { if (my === loadSeq) outdated(false, body); }
@@ -167,7 +167,7 @@ export async function stats(view, stale) {
       <div class="grid grid-3 st-trio" style="margin-top:16px">
         <div class="card"><div class="card-h"><h2>Top games</h2></div>${s.top_games.length ? topList(s.top_games, { coverFn: (g) => cover(g), limit: genreCard(tags) ? 10 : 7 }) : '<p class="muted">No play in this range.</p>'}</div>
         <div class="stack"><div class="card"><div class="card-h"><h2>Platforms</h2></div>
-          ${s.platforms.length ? `<div class="donut-wrap">${donut(s.platforms.map((p) => ({ label: plat(p.platform).label, value: p.minutes, color: plat(p.platform).color })), { label: `${fmtHours(s.total_minutes)}h`, sub: 'played', title: 'Playtime by platform' })}
+          ${s.platforms.length ? `<div class="donut-wrap">${donut(s.platforms.map((p) => ({ label: plat(p.platform).label, value: p.minutes, color: plat(p.platform).color })), { label: s.total_minutes < 60 ? fmtMin(s.total_minutes) : `${fmtHours(s.total_minutes)}h`, sub: 'played', title: 'Playtime by platform' })}
           <div class="col" style="gap:4px;min-width:0">${s.platforms.map((p) => `<button type="button" class="row small st-plat${platform === p.platform ? ' on' : ''}" data-st-plat="${platform === p.platform ? '' : esc(p.platform)}" aria-pressed="${platform === p.platform}" title="${platform === p.platform ? 'Show all platforms' : `Only ${esc(plat(p.platform).label)}`}"><span class="dot" style="background:${plat(p.platform).color}"></span><span class="grow">${esc(plat(p.platform).label)}</span><span class="muted">${fmtHours(p.minutes)}h</span><b>${Math.round((p.minutes / Math.max(1, s.total_minutes)) * 100)}%</b></button>`).join('')}</div></div>` : '<p class="muted">—</p>'}
           ${s.longest_session ? `<div style="margin-top:18px" class="small muted">Longest session</div><a href="/game/${s.longest_session.game_id}" data-link><b>${fmtMin(s.longest_session.minutes)}</b> · ${esc(s.longest_session.title)}</a>` : ''}
         </div>${genreCard(tags)}</div>

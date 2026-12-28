@@ -61,7 +61,8 @@ export async function sessions(view, stale) {
   // cursor, and a deletion can let another game reuse its id. Never replace
   // a version the user selected with one from a later page.
   const displayed = new Map();
-  const range = () => periodRange(f.period, f);
+  // (the later day typed under From is no empty range: the days between the two, whichever is which)
+  const range = () => periodRange(f.period, f.period === 'custom' && f.from && f.to && f.from > f.to ? { from: f.to, to: f.from } : f);
   const fetchPage = (reset, limit = PAGE) => {
     const p = new URLSearchParams({ limit: String(limit), kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
@@ -219,7 +220,7 @@ export async function sessions(view, stale) {
         if (displayed.has(row.id)) {
           // Includes restoring multiple pages on Back. Retry from one fresh
           // page only, even if the server keeps returning duplicate rows.
-          if (reset && !initial) throw new Error('Could not load a consistent list of sessions.');
+          if (reset && !initial) throw new Error('Couldn’t load a consistent list of sessions.');
           fail(sel.size ? 'Sessions changed while you were scrolling. Select your plays again.' : 'Sessions changed. Reloading the list.');
           return load();
         }
@@ -233,7 +234,7 @@ export async function sessions(view, stale) {
         all = []; total = 0; totalMin = 0;
         list.inert = false;
         list.replaceChildren();
-        $('#s-count').textContent = 'Could not load these sessions.';
+        $('#s-count').textContent = 'Couldn’t load these sessions.';
       }
       showRetry();
       fail(err);

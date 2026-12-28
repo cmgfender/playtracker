@@ -1,21 +1,42 @@
 // Named cards stay on the server until earned. Theme labels can be shown
 // for every card, so a large collection is still easy to explore.
+// A calendar card can end with the note shown when it is found. Without one
+// the note names the date.
+import { crossovers, sagas } from './secret-sagas.js';
+import { unlocks } from './secret-unlocks.js';
+import { hardware, hunts, releases, timing, treasure } from './secret-odd.js';
+import { dares, devotion, strangeDates } from './secret-more.js';
+
 const on = suffix => day => day.endsWith('-' + suffix);
 const programmersDay = day => day.slice(5) === (new Date(Number(day.slice(0,4)), 1, 29).getMonth() === 1 ? '09-12' : '09-13');
 
 export const calendar = [
   ['leap', 'Bonus level', 'An extra square on the calendar.', 'Play on February 29.', on('02-29')],
-  ['lucky', 'Lucky thirteen', 'Some people would stay home today.', 'Play on a Friday the 13th.', d => d.endsWith('-13') && new Date(d + 'T12:00:00').getDay() === 5],
+  ['lucky', 'Lucky thirteen', 'Some people would stay home today.', 'Play on a Friday the 13th.', d => d.endsWith('-13') && new Date(d + 'T12:00:00').getDay() === 5,
+    'You played on Friday the 13th.'],
   ['halloween', 'Trick or cheat', 'A night for masks and extra lives.', 'Play on October 31.', on('10-31')],
   ['pie', 'Just one slice', 'A circle hides the date in its first three digits.', 'Play on March 14, Pi Day.', on('03-14')],
   ['jester', 'Trust no tutorial', 'Check the patch notes twice today.', 'Play on April 1.', on('04-01')],
   ['fourth', 'A good feeling about this', 'The fourth is with you.', 'Play on May 4.', on('05-04')],
   ['slot', 'Lucky sevens', 'The month and the day hit the jackpot.', 'Play on July 7.', on('07-07')],
-  ['byte', 'Byte club', 'Eight bits can hold this many different values.', 'Play on day 256 of the year, September 12 in a leap year or 13 otherwise.', programmersDay],
+  ['byte', 'Byte club', 'Eight bits can hold this many different values.', 'Play on day 256 of the year, September 12 in a leap year or 13 otherwise.', programmersDay,
+    'You played on the 256th day of the year.'],
   ['sticks', 'Four player co-op', 'Four identical digits stand in a row.', 'Play on November 11.', on('11-11')],
   ['gift', 'Batteries included', 'Something under the tree needs a controller.', 'Play on December 25.', on('12-25')],
   ['reset', 'New game plus', 'The calendar just hit reset.', 'Start a session on January 1.', on('01-01')],
   ['half', 'Intermission', 'Roll the credits on the first half of the year.', 'Play on June 30.', on('06-30')],
+  ['groundhog', 'Reload last save', 'The same day, over and over and over.', 'Play on February 2, Groundhog Day.', on('02-02')],
+  ['valentine', 'Player two', 'Hearts everywhere, and none of them refill your health.', 'Play on February 14.', on('02-14')],
+  ['plumber', 'Jump day', 'A plumber’s name hides in the date.', 'Play on March 10. Written MAR10, it spells Mario.', on('03-10')],
+  ['towel', 'Don’t panic', 'Bring a towel.', 'Play on May 25, Towel Day.', on('05-25')],
+  ['solstice', 'Where the sun turns', 'The sun stands still twice a year.', 'Play on June 21 or December 21.', d => /-(?:06|12)-21$/.test(d)],
+  ['tau', 'Two slices', 'Twice as much pie.', 'Play on June 28. Pi doubled is 6.28.', on('06-28')],
+  ['infinity', 'Endless mode', 'Tip both digits over and they never end.', 'Play on August 8.', on('08-08')],
+  ['pirate', 'Buried treasure', 'X marks the spot, matey.', 'Play on September 19, Talk Like a Pirate Day.', on('09-19')],
+  ['ten', 'Perfect ten', 'Two judges hold up the same top score.', 'Play on October 10.', on('10-10')],
+  ['eve', 'Night before', 'Not a creature was stirring, except your thumbs.', 'Play on December 24.', on('12-24')],
+  ['slate', 'Clean slate', 'A new month and a new week open together.', 'Play on a Monday that is also the first day of a month.',
+    d => d.endsWith('-01') && new Date(d + 'T12:00:00').getDay() === 1, 'You played on a Monday the 1st.'],
 ];
 
 const clock = [
@@ -31,6 +52,37 @@ const clock = [
   ['hour', 'One lap', 'The minute hand came right back to you.', 'Play a timed session lasting exactly 60 recorded minutes.'],
   ['answer', 'Life, the universe and play', 'A famous answer, measured in minutes.', 'Play a timed session lasting 42 recorded minutes.'],
   ['curfew', 'Beat the bell', 'Save with one minute left in the day.', 'Finish a timed session at 11:59 pm.'],
+  ['dot', 'On the dot', 'The minute hand stood straight up, twice.', 'Start a timed session exactly on the hour and finish it exactly on a later hour.'],
+  ['leet', 'Elite hours', 'Read a twenty-four hour clock like a hacker.', 'Start a timed session at 1:37 pm, which is 13:37.'],
+  ['launch', 'Lift-off', 'The clock is counting down.', 'Start a timed session at 3:21, am or pm.'],
+  ['witching', 'Witching hour', 'Everyone else is asleep. Probably.', 'Start a timed session at or after 3 am and before 4 am.'],
+  ['zero', 'Zero hour', 'The day was not even a minute old.', 'Start a timed session at 12:00 am, right on midnight.'],
+  ['nines', 'Dressed to the nines', 'Two nines on the clock, morning or night.', 'Start a timed session at 9:09, am or pm.'],
+  ['mondays', 'Case of the Mondays', 'The week could wait a little longer.', 'Start a timed session on a Monday at or after 5 am and before 9 am.'],
+  ['sunrise', 'Sunrise service', 'The night ended before the game did.', 'Start a timed session after midnight and before 5 am, and play past 6 am.'],
+];
+
+const stopwatch = [
+  ['quick', 'Quick save', 'In, saved and out again.', 'Play a timed session lasting exactly 5 recorded minutes.'],
+  ['almost', 'One minute short', 'So close to a full lap of the clock.', 'Play a timed session lasting exactly 59 recorded minutes.'],
+  ['century', 'Triple digits', 'The minute counter needed one more column.', 'Play a timed session lasting exactly 100 recorded minutes.'],
+  ['steps', 'Easy as 1, 2, 3', 'The number of minutes counts itself.', 'Play a timed session lasting exactly 123 recorded minutes.'],
+  ['slice', 'A long slice', 'Pi, served in hours and minutes.', 'Play a timed session lasting exactly 3 hours and 14 minutes.'],
+  ['long', 'Director’s cut', 'Longer than a film and its sequel.', 'Play a timed session of 4 hours or more.'],
+  ['metronome', 'Metronome', 'Two days ticked by at the same tempo.', 'Play one game for the same timed length, at least 15 minutes, on two consecutive days.'],
+  ['fade', 'Fade out', 'Each encore was a little shorter.', 'Play three consecutive timed sessions of decreasing length in one game on one day, without overlap.'],
+  ['twice', 'Double or nothing', 'The next round took exactly two of the last one.', 'Play a timed session of at least 10 minutes, then the same game for exactly twice as long in your next one that day.'],
+  ['sevenMinutes', 'Seven-minute abs', 'Six would have been silly.', 'Play a timed session lasting exactly 7 recorded minutes.'],
+  ['bakers', 'Baker’s dozen', 'You asked for twelve. The baker likes you.', 'Play a timed session lasting exactly 13 recorded minutes.'],
+  ['twentyFour', 'Real time', 'A day of hours, shrunk down to minutes.', 'Play a timed session lasting exactly 24 recorded minutes.'],
+  ['fullTime', 'Full time', 'Two halves, no stoppages, no penalties.', 'Play a timed session lasting exactly 90 recorded minutes, the length of a football match.'],
+  ['balloons', 'Ninety-nine balloons', 'They floated by, one a minute.', 'Play a timed session lasting exactly 99 recorded minutes.'],
+  ['fence', 'Picket fence', 'Three straight lines, side by side.', 'Play a timed session lasting exactly 111 recorded minutes.'],
+  ['ducks', 'Three little ducks', 'They all swam past in a row, facing the same way.', 'Play a timed session lasting exactly 222 recorded minutes.'],
+  ['kilobyte', 'Out of memory', 'One more minute would not have fitted in a byte.', 'Play a timed session lasting exactly 256 recorded minutes.'],
+  ['shift', 'A day’s work', 'You clocked in. Much later, you clocked out.', 'Play a timed session of 8 hours or more.'],
+  ['odyssey', 'Send a search party', 'Someone should have checked on you.', 'Play a timed session of 12 hours or more.'],
+  ['bells', 'Quarter bells', 'A clock chimes three times on its way around.', 'Play one game in timed sessions of exactly 15, 30 and 45 minutes. Any days count.'],
 ];
 
 const habits = [
@@ -48,6 +100,14 @@ const habits = [
   ['turn', 'Out with the old', 'Last night’s save was last year’s save.', 'Start sessions in one game on December 31 and the next January 1.'],
   ['appointment', 'Same time next week', 'The weekly reminder went off right on cue.', 'Start one game at the same hour and minute exactly seven days apart.'],
   ['rescue', 'Time capsule', 'You found an old save after a long silence.', 'Leave a full year between consecutive play days for one game.'],
+  ['unbroken', 'Unbroken', 'Seven sunrises, one save.', 'Play one game on seven days in a row.'],
+  ['fortnight', 'Every other week', 'Your save gets a visitor every fourteen days.', 'Play one game on three dates, each exactly 14 days after the one before.'],
+  ['fridayNight', 'Friday night plans', 'The weekend opens with the same title screen.', 'Start one game at or after 6 pm on three Fridays in a row.'],
+  ['boomerang', 'Boomerang', 'It came back. Then it came back again.', 'Return to one game after at least 30 days away, two separate times.'],
+  ['flame', 'Old flame', 'Five birthdays passed without a word.', 'Leave five full years between consecutive play days for one game.'],
+  ['paper', 'Paper anniversary', 'A year to the day since you first met.', 'Play a game exactly one year after its first recorded play day.'],
+  ['magnet', 'Can’t stay away', 'You said goodbye twice that day. It didn’t last.', 'Play one game in three separate timed sessions on one day.'],
+  ['twelve', 'Twelve pages', 'Every page of the calendar has the same game on it.', 'Play one game in all twelve months of a single year.'],
 ];
 
 const variety = [
@@ -63,6 +123,13 @@ const variety = [
   ['rotation', 'Rotating cast', 'Three lead roles before the credits.', 'Play three different games in three consecutive timed sessions on one day, without overlap.'],
   ['dawn', 'Day shift, night shift', 'Change worlds between sunrise and sunset.', 'Start different games before 9 am and at or after 8 pm on the same day.'],
   ['reunion', 'Class reunion', 'The same two games share an anniversary.', 'Play a pair of different games together on the same calendar date in two different years.'],
+  ['mixtape', 'Mixtape', 'Seven tracks, one week.', 'Play seven different games within seven days.'],
+  ['crowd', 'Full house', 'One calendar page ran out of room.', 'Play ten different games in one calendar month.'],
+  ['oldNew', 'Old friends, new friends', 'You met a stranger and someone you’ve known for years.', 'On one day, play a game for the first time on record and another first played at least five years earlier.'],
+  ['arrivals', 'New arrivals', 'Two first impressions in a single day.', 'Play two different games for the first time on record on the same day.'],
+  ['rally', 'Rally', 'Back and forth over the net.', 'Start four consecutive timed sessions in order A, B, A, B on one day, without overlap.'],
+  ['chairs', 'Musical chairs', 'The music stopped four times, never on the same seat.', 'Play four different games in four consecutive timed sessions on one day, without overlap.'],
+  ['devoted', 'A month of one', 'Nobody else got a turn.', 'Play only one game for a whole calendar month, on at least ten days of it.'],
 ];
 
 const words = [
@@ -78,6 +145,14 @@ const words = [
   ['palindrome', 'Reverse gear', 'Read the title from either end.', 'Play a title with at least three letters that reads the same backwards, ignoring spaces and punctuation.'],
   ['initials', 'Alphabet soup', 'Five vowels hiding in a single box.', 'Play a game whose title contains all five letters A, E, I, O and U.'],
   ['repeat', 'Say it twice', 'The title has an echo of its own.', 'Play a game whose title repeats the same word twice in a row.'],
+  ['breath', 'Deep breath', 'Try to read the title aloud without stopping.', 'Play a game whose title has eight words or more.'],
+  ['brief', 'Short and sweet', 'Blink and you’ve read the title.', 'Play a game whose title has three letters or fewer, like Ico. Digits count as letters.'],
+  ['roman', 'When in Rome', 'A Roman would know which chapter this is.', 'Play a game whose title ends in a Roman numeral, II or higher.'],
+  ['vintage', 'That was the year', 'The title comes with its own date stamp.', 'Play a game whose title contains a year from 1900 to 2099.'],
+  ['twister', 'Tongue twister', 'Every word wants the same first letter.', 'Play a game whose title has at least two words, all starting with the same letter. Numbers are ignored.'],
+  ['missing', 'Mssng lttrs', 'Five letters never showed up.', 'Play a game whose title has none of the letters A, E, I, O and U, like Myst.'],
+  ['palette', 'Paint box', 'Three splashes of colour on one shelf.', 'On one day, play three different games with red, orange, yellow, green, blue, purple, pink, black or white in the title.'],
+  ['dominoes', 'Dominoes', 'One title ends where another begins.', 'On one day, play a title that ends with the word another one starts with, like Dead Space and Space Invaders.'],
 ];
 
 // Each word must occur on its own. A title containing both halves can
@@ -95,6 +170,14 @@ export const pairs = [
   ['balance', 'Balanced build', 'One hand attacks. The other defends.', 'Sword', 'Shield'],
   ['void', 'A light in the dark', 'Flip the switch between two worlds.', 'Light', 'Dark'],
   ['frontier', 'Beyond orbit', 'Leave the ground and look up.', 'Earth', 'Space'],
+  ['novel', 'Required reading', 'A very long Russian novel, split in two.', 'War', 'Peace'],
+  ['karma', 'Moral choice', 'Pick the halo or the horns.', 'Good', 'Evil'],
+  ['wanted', 'Wanted', 'The poster accepts either condition.', 'Dead', 'Alive'],
+  ['continue', 'Continue?', 'The two ends of a health bar.', 'Life', 'Death'],
+  ['trade', 'Trade-in', 'One for the attic, one still in its wrapper.', 'Old', 'New'],
+  ['season', 'Change of season', 'Pack a swimsuit and a scarf.', 'Summer', 'Winter'],
+  ['pets', 'House pets', 'One purrs. The other fetches.', 'Cat', 'Dog'],
+  ['afterlife', 'Up or down', 'Two places to go after the final save.', 'Heaven', 'Hell'],
 ];
 
 const credits = [
@@ -112,6 +195,14 @@ const credits = [
   ['cliff', 'To be continued', 'Two endings, one sleep apart.', 'Beat different games on consecutive days.'],
   ['finale', 'Last page', 'The credits rolled just as you turned the calendar page.', 'Beat a game on the last day of a month.'],
   ['parallel', 'Parallel journeys', 'Two adventures began together and ended on different days.', 'Start two games on one date and beat them on different dates.'],
+  ['newToy', 'New toy', 'Unwrapped and finished while the tree was still up.', 'Start a game on December 25 and beat it by December 31.'],
+  ['firstCredits', 'First credits', 'The year already had an ending.', 'Beat a game on January 1.'],
+  ['survivor', 'Last one standing', 'You made it out of the scariest night of the year.', 'Beat a game on October 31.'],
+  ['thirty', 'Thirty days', 'One month’s notice, counted in days.', 'Beat a game exactly 30 days after its start date.'],
+  ['overtake', 'Cutting in line', 'The newcomer reached the credits first.', 'Beat a game, then on a later day beat another one that you had started earlier.'],
+  ['annual', 'Annual event', 'Same date, another year, another ending.', 'Beat two different games on the same calendar date in two different years.'],
+  ['anyDay', 'Any day will do', 'Every weekday has seen the credits.', 'Beat games on all seven days of the week. Any weeks count.'],
+  ['dozen', 'Game of the month club', 'Enough endings to fill a calendar.', 'Beat twelve different games in one calendar year.'],
 ];
 
 const completion = [
@@ -127,11 +218,21 @@ const completion = [
   ['catch', 'Passing the baton', 'One game still had secrets when the next one ended.', 'Reach 100% in one game and beat a different game on the same day.'],
   ['book', 'Full circle', 'One month holds the whole adventure.', 'Start on the first day of a month and reach 100% on its last day.'],
   ['collector', 'On a roll', 'Three calendar pages, three full progress bars.', 'Reach 100% in different games in three consecutive months.'],
+  ['podium', 'Podium finish', 'Gold, silver and bronze, all from one year.', 'Reach 100% in three different games in one calendar year.'],
+  ['wonder', 'One-day wonder', 'From nothing to everything before bedtime.', 'Start a game and reach 100% on the same day.'],
+  ['wire', 'Under the wire', 'The year’s last day still had a secret in it.', 'Reach 100% on December 31.'],
+  ['steady', 'Slow and steady', 'A full trip around the sun, a full progress bar.', 'Reach 100% on the first anniversary of starting a game.'],
+  ['chores', 'Weekend chores', 'Both days off ended spotless.', 'Reach 100% in one game on a Saturday and in another the very next day.'],
+  ['patience', 'No rush', 'The last secret waited half a decade.', 'Reach 100% at least five years after starting a game.'],
+  ['perfectYear', 'Perfect year', 'Four quarters, four full progress bars.', 'Reach 100% in a different game in each calendar quarter of one year.'],
 ];
 
+// The themes with rules of their own keep their cards next to them.
 export const collections = {
-  Calendar: calendar, Clock: clock, Rituals: habits, Variety: variety, Wordplay: words,
+  Calendar: calendar, Clock: clock, Stopwatch: stopwatch, Rituals: habits, Variety: variety, Wordplay: words,
   'Title pairs': pairs.map(([key, name, hint, a, b]) =>
     [key, name, hint, `Play different titles containing the words ${a} and ${b} on the same day.`]),
   Credits: credits, '100%': completion,
+  Sagas: sagas, Unlocks: unlocks, 'Perfect timing': timing, 'Scavenger hunts': hunts, 'Release dates': releases, Hardware: hardware,
+  Crossovers: crossovers, 'Treasure maps': treasure, 'Strange dates': strangeDates, Dares: dares, Devotion: devotion,
 };

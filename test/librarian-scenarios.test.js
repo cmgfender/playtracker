@@ -5,11 +5,15 @@ import { exportChunks } from '../src/services/importer.js';
 import { dateTypedPlay, systems } from '../src/services/classics.js';
 import { playedOn, PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
+import { memoryFinish, memorySpan, memoryWindow } from '../public/memories.js';
+import { respreadMemories, spreadOldMemories } from '../src/services/memory-spread.js';
+import { localDay } from '../src/services/release-evidence.js';
 
 const post = body => ({ method:'POST', body });
 const bulk = '/playthroughs/bulk';
 const save = (...rows) => post({ remember:true, rows });
 const smash = { title:'Super Smash Bros. Melee', platform:'gamecube', year:2001, status:'beaten', minutes:600 };
+const melee = { year:2001, release_on:'2001-12-03' };
 const bond = { title:'GoldenEye 007', platform:'n64', year:1997, minutes:120 };
 const checks = '/librarian/checks/before-release';
 const iso = n => new Date(n).toLocaleDateString('sv-SE');
@@ -39,6 +43,188 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(s.db),[]);
     await s.ok('/changes/'+result.change.id+'/undo',post({}));
     for (const url of [bulk+'?dry_run=true',bulk]) assert.equal((await s.api(url,bad)).status,400);
+  });
+  test(runtime+' • many hours of a late launch run on into the next year instead of piling up', async t => {
+    const s = await setup(t,runtime);
+    const span = () => s.db.prepare('SELECT min(day) first, max(day) last, sum(minutes) minutes, max(minutes) most FROM play_days').get();
+    // 80 hours of a game out on December 3: two days for each hour, from launch day
+    const big = await s.ok(bulk,save({...smash,minutes:80*60,status_year:2002}));
+    const e = s.db.prepare('SELECT * FROM entries').get();
+    assert.equal(iso(e.first_played_at),'2001-12-03');
+    assert.equal(iso(e.last_played_at),'2002-05-11');
+    assert.equal(memoryWindow({year:2001,release_on:'2001-12-03'},2001,80*60).end.getTime(),e.last_played_at);
+    const days = span();
+    assert.equal(days.minutes,80*60);
+    assert.ok(days.first >= '2001-12-03' && days.last > '2002-04-01' && days.last <= '2002-05-11',JSON.stringify(days));
+    assert.ok(days.most <= 60,JSON.stringify(days));
+    // the year you gave still names the play, and the finish is dated where the play ends
+    assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2002');
+    assert.deepEqual(memoryFinish({game:melee,status:'beaten',year:'2001',hours:'80'}),{years:[2002],choose:false,value:2002});
+    assert.equal(JSON.parse(e.meta).memory.year,2001);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    await s.ok('/changes/'+big.change.id+'/undo',post({}));
+    // what I say holds the play: "no later than 2001", or a finish in 2001 with no play after it
+    for (const said of [{until:2001},{status_year:2001},{until:2001,status_year:2001}]) {
+      const r = await s.ok(bulk,save({...smash,minutes:80*60,...said}));
+      const row = s.db.prepare('SELECT e.first_played_at a, e.last_played_at b, g.beaten_on FROM entries e JOIN games g ON g.id=e.game_id').get();
+      assert.deepEqual([iso(row.a),iso(row.b),row.beaten_on],['2001-12-03','2001-12-31','2001'],JSON.stringify(said));
+      assert.equal(span().last <= '2001-12-31',true);
+      await s.ok('/changes/'+r.change.id+'/undo',post({}));
+    }
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-12-03'},2001,80*60,new Date(),2001),2001),'in Dec 2001');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-03-05'},2001,900*60,new Date(),2001),2001),'from Mar 2001 to the end of 2001');
+    // beat it and kept playing: the play runs on, and which year the ending came in is mine to say
+    assert.deepEqual(memoryFinish({game:melee,status:'beaten',kept:true,year:'2001',hours:'80'}),{years:[2001,2002],choose:true,value:null});
+    assert.deepEqual(memoryFinish({game:melee,status:'beaten',kept:true,year:'2001',hours:'80',finish:'2001'}).value,2001);
+    assert.deepEqual(memoryFinish({game:melee,status:'beaten',year:'2001',until:'2004',hours:'80'}),{years:[2001,2002,2003,2004],choose:true,value:2004});
+    assert.equal(memoryFinish({game:melee,status:'beaten',year:'2001',hours:'10',finish:''}).value,null);
+    assert.equal(memoryFinish({game:melee,status:'playing',year:'2001',hours:'10'}),null);
+    const kept = await s.ok(bulk,save({...smash,minutes:80*60,status_year:2001,kept_playing:true}));
+    assert.equal(iso(s.db.prepare('SELECT last_played_at d FROM entries').get().d),'2002-05-11');
+    assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2001');
+    await s.ok('/changes/'+kept.change.id+'/undo',post({}));
+    // a few hours fit in what is left of the year, and another year is spread over that year alone
+    await s.ok(bulk,save({...smash,minutes:10*60}));
+    assert.equal(iso(s.db.prepare('SELECT last_played_at d FROM entries').get().d),'2001-12-31');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-12-03'},2003,80*60),2003),'across 2003');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-12-03'},2001,80*60),2001),'from Dec 2001 to May 2002');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:null},2001,80*60),2001),'across 2001');
+    // the game page's own "add a play" follows the same rule, and its finish is dated where the play ends
+    const g = await s.ok('/games',post({title:smash.title,merge:false}));
+    await s.ok('/games/'+g.id+'/playthroughs',post({platform:'GameCube',year:2001,minutes:80*60,status:'beaten'}));
+    const halo = s.db.prepare('SELECT e.first_played_at a, e.last_played_at b, g.beaten_on FROM entries e JOIN games g ON g.id=e.game_id WHERE g.id=? AND e.playtime_min=4800').get(g.id);
+    assert.equal(iso(halo.a),'2001-12-03');
+    assert.equal(iso(halo.b),'2002-05-11');
+    assert.equal(halo.beaten_on,'2002');
+  });
+  test(runtime+' • a part of the year, and playing on for years, put the hours where I said', async t => {
+    const s = await setup(t,runtime);
+    const wave = {title:'Wave Race 64',platform:'n64',year:1996,minutes:600};
+    const span = () => ({...s.db.prepare('SELECT min(day) first, max(day) last, sum(minutes) minutes FROM play_days').get()});
+    const tryIt = async (row,check) => {
+      const r = await s.ok(bulk,save(row));
+      const e = s.db.prepare('SELECT * FROM entries').get();
+      check(span(),JSON.parse(e.meta).memory,e);
+      assert.deepEqual(invariantViolations(s.db),[]);
+      await s.ok('/changes/'+r.change.id+'/undo',post({}));
+    };
+    // the whole year unless I say a part; the page says the same dates
+    await tryIt(wave,(d,m,e) => {
+      assert.ok(d.first>='1996-01-01' && d.last<='1996-12-31' && d.minutes===600,JSON.stringify(d));
+      assert.equal(m.part,undefined);
+      assert.equal(memoryWindow({year:1996,release_on:null},1996,600).end.getTime(),e.last_played_at);
+    });
+    await tryIt({...wave,part:'late'},(d,m,e) => {
+      assert.ok(d.first>='1996-09-01' && d.last<='1996-12-31' && d.minutes===600,JSON.stringify(d));
+      assert.equal(m.part,'late');
+      const w = memoryWindow({year:1996,release_on:null},1996,600,new Date(),null,'late');
+      assert.deepEqual([w.start.getTime(),w.end.getTime()],[e.first_played_at,e.last_played_at]);
+      assert.equal(memorySpan(w,1996),'from Sep 1996 to Dec 1996');
+    });
+    await tryIt({...wave,part:'early'},d => assert.ok(d.first>='1996-01-01' && d.last<='1996-04-30',JSON.stringify(d)));
+    // a part I chose keeps all its hours, however many: only a launch day lets them run on
+    await tryIt({...wave,part:'late',minutes:200*60},(d,m,e) => {
+      assert.ok(d.first>='1996-09-01' && d.last<='1996-12-31' && d.minutes===200*60,JSON.stringify(d));
+      assert.equal(iso(e.last_played_at),'1996-12-31');
+      assert.equal(memoryWindow({year:1996,release_on:null},1996,200*60,new Date(),null,'late').end.getTime(),e.last_played_at);
+    });
+    // played until 1998 and beat it in 1996: both are mine to say
+    await tryIt({...wave,until:1998,status:'beaten',status_year:1996},(d,m,e) => {
+      assert.equal(iso(e.last_played_at),'1998-12-31');
+      assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
+    });
+    // played for years: from launch day (known for Melee) to the end of the last year
+    await tryIt({...smash,minutes:300*60,until:2004,status_year:2004},(d,m,e) => {
+      assert.ok(d.first>='2001-12-03' && d.last>'2004-06-01' && d.last<='2004-12-31' && d.minutes===300*60,JSON.stringify(d));
+      assert.deepEqual([m.year,m.until],[2001,2004]);
+      assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2004');
+      const w = memoryWindow({year:2001,release_on:'2001-12-03'},2001,300*60,new Date(),2004);
+      assert.equal(w.end.getTime(),e.last_played_at);
+      assert.equal(memorySpan(w,2001),'from Dec 2001 to 2004');
+    });
+    await tryIt({...wave,until:1998},(d,m) => {
+      assert.ok(d.first>='1996-01-01' && d.last>'1998-01-01' && d.last<='1998-12-31',JSON.stringify(d));
+      assert.equal(memorySpan(memoryWindow({year:1996,release_on:null},1996,600,new Date(),1998),1996),'from 1996 to 1998');
+    });
+    // an export and import (the move between this iPhone and a server) keeps the part, the last year and the dates
+    for (const format of ['json','csv']) {
+      const made = await s.ok(bulk,save({...wave,part:'late',until:1998},{...smash,minutes:80*60,status_year:2002},{title:'Pilotwings 64',platform:'n64',year:1996,minutes:300,until:1996}));
+      const was = s.db.prepare("SELECT title, first_played_at a, last_played_at b, json_extract(meta,'$.memory.part') part, json_extract(meta,'$.memory.until') until FROM entries ORDER BY title").all();
+      const file = [...exportChunks(s.db,format)].join('');
+      await s.ok('/changes/'+made.change.id+'/undo',post({}));
+      assert.equal(s.db.prepare('SELECT count(*) n FROM entries').get().n,0);
+      await s.ok('/import',post(format==='csv' ? {csv:file} : JSON.parse(file)));
+      const now = s.db.prepare("SELECT title, first_played_at a, last_played_at b, json_extract(meta,'$.memory.part') part, json_extract(meta,'$.memory.until') until FROM entries ORDER BY title").all();
+      assert.deepEqual(now.map(x=>({...x})),was.map(x=>({...x})),format);
+      assert.deepEqual(now.map(x=>[x.part,x.until,iso(x.b)]),[[null,null,'1996-12-31'],[null,null,'2002-05-11'],['late',1998,'1998-12-31']],format);
+      s.db.exec('DELETE FROM sessions; DELETE FROM entries; DELETE FROM games; DELETE FROM play_days');
+    }
+    // what cannot be meant is refused, and nothing is saved
+    for (const bad of [{until:1995},{until:2999},{part:'spring'},{until:1998,status:'beaten',status_year:1999},{status:'beaten',status_year:1995},{status:'beaten',status_year:1997}]) {
+      assert.equal((await s.api(bulk,save({...wave,...bad}))).status,400,JSON.stringify(bad));
+    }
+    assert.equal((await s.api(bulk,post({rows:[{...wave,platform:'Nintendo 64',part:'late'}]}))).status,400);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
+  });
+  test(runtime+' • plays saved under the old rules are spread again once, and only those', async t => {
+    const s = await setup(t,runtime);
+    const day = d => localDay(d);
+    await s.ok(bulk,save({...smash,minutes:80*60},{title:'Wave Race 64',platform:'n64',year:1996,minutes:600},
+      {title:'GoldenEye 007',platform:'n64',year:1999,minutes:50*60},{title:'Pilotwings 64',platform:'n64',year:1996,minutes:300,part:'late'}));
+    const entry = title => s.db.prepare('SELECT * FROM entries WHERE title LIKE ?').get(title+'%');
+    const put = (title,manual,mode) => {
+      const e = entry(title), h = JSON.parse(e.hist);
+      if (manual) h.manual = manual; else delete h.manual;
+      h.mode = mode;
+      s.db.prepare('UPDATE entries SET hist=?, first_played_at=?, last_played_at=? WHERE id=?').run(JSON.stringify(h),manual?.start ?? null,manual?.end ?? null,e.id);
+    };
+    // as the old rules left them: launch day to December 31, and no dates where the day is unknown
+    put('Super Smash',{start:day('2001-12-03'),end:day('2002-01-01')-1,coarse:true,year_only:true},'auto');
+    put('Wave Race',null,'undated');
+    const before = name => { const e = entry(name); return [e.first_played_at,e.last_played_at,e.hist]; };
+    const kept = [before('GoldenEye'),before('Pilotwings')];
+    s.db.prepare("DELETE FROM settings WHERE key='memories_spread'").run();
+    assert.equal(spreadOldMemories(s.db),2);
+    assert.equal(respreadMemories(s.db),0);
+    assert.deepEqual([iso(entry('Super Smash').first_played_at),iso(entry('Super Smash').last_played_at)],['2001-12-03','2002-05-11']);
+    assert.deepEqual([iso(entry('Wave Race').first_played_at),iso(entry('Wave Race').last_played_at)],['1996-01-01','1996-12-31']);
+    assert.deepEqual([before('GoldenEye'),before('Pilotwings')],kept);
+    const days = id => ({...s.db.prepare('SELECT min(day) first, max(day) last, sum(minutes) n FROM play_days WHERE game_id=?').get(id)});
+    const melee = days(entry('Super Smash').game_id), wave = days(entry('Wave Race').game_id);
+    assert.ok(melee.n===80*60 && melee.last>'2002-04-01',JSON.stringify(melee));
+    assert.ok(wave.n===600 && wave.first>='1996-01-01' && wave.last<='1996-12-31',JSON.stringify(wave));
+    assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,80*60+600+50*60+300);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    // a game I said I finished in its launch year stays in that year: its play does not run past its finish
+    put('Super Smash',{start:day('2001-12-03'),end:day('2002-01-01')-1,coarse:true,year_only:true},'auto');
+    s.db.prepare("UPDATE games SET beaten_on='2001' WHERE id=?").run(entry('Super Smash').game_id);
+    s.db.prepare("DELETE FROM settings WHERE key='memories_spread'").run();
+    assert.equal(respreadMemories(s.db),0);
+    assert.equal(iso(entry('Super Smash').last_played_at),'2001-12-31');
+  });
+  test(runtime+' • changing the year of a play keeps what I said about it, and never runs past its finish', async t => {
+    const s = await setup(t,runtime);
+    const patch = body => ({method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const game = async id => s.ok('/games/'+id);
+    const change = async (id,year) => {
+      const g = await game(id), e = g.entries[0];
+      await s.ok('/entries/'+e.id+'/history',patch({memory_year:year,expected_copy:e.copy_version,expected_year:e.year_options.year,expected_game:g.id,expected_entry:e.ext_id,expected_minutes:e.playtime_min,expected_platform:e.year_options.platform}));
+      const now = (await game(id)).entries[0];
+      return [iso(now.first_played_at),iso(now.last_played_at),now.meta.memory.part ?? null,now.meta.memory.until ?? null];
+    };
+    // "late 1996, until 1998" moved to 1997 is still late, and still until 1998; moved past 1998 it ends that year
+    const wave = await s.ok(bulk,save({title:'Wave Race 64',platform:'n64',year:1996,minutes:600,part:'late',until:1998}));
+    assert.deepEqual(await change(wave.game_ids[0],1997),['1997-09-01','1998-12-31','late',1998]);
+    assert.deepEqual(await change(wave.game_ids[0],1999),['1999-09-01','1999-12-31','late',null]);
+    // beaten in 2001 and not played on: moved to the launch year, 80 hours stay in 2001
+    const done = await s.ok(bulk,save({...smash,year:2003,minutes:80*60,status_year:2003}));
+    s.db.prepare("UPDATE games SET beaten_on='2001' WHERE id=?").run(done.game_ids[0]);
+    assert.deepEqual((await change(done.game_ids[0],2001)).slice(0,2),['2001-12-03','2001-12-31']);
+    // with no finish dated, the same change runs on
+    s.db.prepare('UPDATE games SET beaten_on=NULL WHERE id=?').run(done.game_ids[0]);
+    await change(done.game_ids[0],2003);
+    assert.deepEqual((await change(done.game_ids[0],2001)).slice(0,2),['2001-12-03','2002-05-11']);
+    assert.deepEqual(invariantViolations(s.db),[]);
   });
   test(runtime+' • an Xbox import does not hide GoldenEye on N64, or inherit its history', async t => {
     const s = await setup(t,runtime);
@@ -122,15 +308,14 @@ for (const runtime of ['server','ios']) {
     assert.ok(s.db.prepare('SELECT min(day) onset FROM play_days').get().onset>='2004-10-15');
     assert.deepEqual(invariantViolations(s.db),[]);
   });
-  test(runtime+' • incomplete release precision keeps hours off invented days and preserves the year', async t=>{
+  test(runtime+' • a launch year with no known launch day is spread over that year and keeps the year', async t=>{
     const s=await setup(t,runtime);
     const row={title:'Wave Race 64',platform:'n64',year:1996,status:'beaten',minutes:144};
     const saved=await s.ok(bulk,save(row));
     const k=await s.ok('/games/'+saved.game_ids[0]+'/checkup');
     assert.equal(k.first_play.sure.on,'1996');
-    assert.equal(k.first_play.sure.t,null);
     assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,144);
-    assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+    assert.deepEqual({...s.db.prepare("SELECT sum(minutes) n, min(day)>='1996-01-01' a, max(day)<='1996-12-31' b FROM play_days").get()},{n:144,a:1,b:1});
     assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'1996');
     assert.equal((await s.ok('/librarian/checks/finished-no-play')).total,0);
     assert.deepEqual(invariantViolations(s.db),[]);
@@ -171,7 +356,7 @@ for (const runtime of ['server','ios']) {
     const valid=await resolve({...row,first_played_at:'2001-12-03'});
     assert.equal(iso(s.db.prepare('SELECT first_played_at d FROM entries').get().d),'2001-12-03');
     await revert(valid);
-    assert.equal((await s.api(bulk,save({...smash,minutes:700*60}))).status,400);
+    assert.equal((await s.api(bulk,save({...smash,minutes:20000*60}))).status,400);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
   test(runtime+' • the real original-play route keeps PS3 history off the remaster warning', async t=>{
@@ -210,7 +395,7 @@ for (const runtime of ['server','ios']) {
     const days=s.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) minutes FROM play_days WHERE game_id=?');
     for (const [i,g] of rows.entries()) {
       const d=days.get(saved.game_ids[i]);
-      if (!g.release_on) assert.equal(d.first,null,g.title);
+      if (!g.release_on) assert.ok(d.first>=g.year+'-01-01' && d.last<=g.year+'-12-31',g.title);
       else {
         assert.ok(d.first>=g.release_on && d.last<=g.year+'-12-31',g.title);
         assert.equal(d.minutes,g.minutes);
@@ -255,7 +440,7 @@ for (const runtime of ['server','ios']) {
     const s = await setup(t,runtime);
     const typed = {...smash,title:'Super Smash Brothers Melee',platform:'GameCube'};
     const body = row=>post({rows:[{title:'Elsewhere',platform:'ps1',year:2000,minutes:12},row]});
-    for (const attempt of [{...smash,year:2000},{...smash,year:null,first_played_at:'2001-12-02'},{...smash,minutes:700*60},{...typed,year:1999}]) {
+    for (const attempt of [{...smash,year:2000},{...smash,year:null,first_played_at:'2001-12-02'},{...smash,minutes:20000*60},{...typed,year:1999}]) {
       for (const url of [bulk+'?dry_run=true',bulk]) {
         const r=await s.api(url,body(attempt));
         assert.equal(r.status,400,JSON.stringify(attempt));
@@ -264,22 +449,22 @@ for (const runtime of ['server','ios']) {
     }
     const g=await s.ok('/games',post({title:smash.title,merge:false}));
     const path='/games/'+g.id+'/playthroughs';
-    for (const payload of [{year:1999},{year:2001,minutes:700*60},{first_played_at:'2001-12-02'}]) {
+    for (const payload of [{year:1999},{year:2001,minutes:20000*60},{first_played_at:'2001-12-02'}]) {
       assert.equal((await s.api(path,post({platform:'GameCube',...payload}))).status,400);
     }
     await s.ok(path,post({platform:'GameCube',year:2001,minutes:144}));
     assert.ok(s.db.prepare('SELECT min(day) d FROM play_days').get().d>='2001-12-03');
     assert.deepEqual(invariantViolations(s.db),[]);
   });
-  test(runtime+' • partial release knowledge survives hand entry without claiming January play',async t=>{
+  test(runtime+' • a launch year typed by hand with no known launch day is spread over that year',async t=>{
     const s=await setup(t,runtime);
     const metroid={title:'Metroid Prime',platform:'GameCube',year:2002,minutes:330,status:'beaten'};
     await s.ok(bulk,post({rows:[metroid]}));
     const row=s.db.prepare('SELECT beaten_on,playtime_min,first_played_at FROM games JOIN entries ON games.id=entries.game_id').get();
-    assert.equal(row.first_played_at,null);
+    assert.equal(iso(row.first_played_at),'2002-01-01');
     assert.equal(row.beaten_on,'2002');
     assert.equal(row.playtime_min,330);
-    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM play_days').get().n,0);
+    assert.deepEqual({...s.db.prepare("SELECT sum(minutes) n, min(day)>='2002-01-01' a, max(day)<='2002-12-31' b FROM play_days").get()},{n:330,a:1,b:1});
     assert.deepEqual(invariantViolations(s.db),[]);
   });
   test(runtime+' • someone else added the second game after review, the first stays unsaved',async t=>{

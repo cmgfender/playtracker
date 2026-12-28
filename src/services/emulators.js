@@ -171,12 +171,12 @@ export function emulatorsIn(files) {
 export function emulatorRows({ app, games, need }, clean) {
   const played = games.filter((g) => g.seconds > 0 && g.seconds < 1e10);
   const unnamed = played.filter((g) => !g.title);
-  if (played.length && unnamed.length === played.length) throw new HttpError(400, `${app} keeps play time by the number on the disc, and no names were found with it. Choose ${need}.`);
+  if (played.length && unnamed.length === played.length) throw new HttpError(400, `${app} keeps playtime by the number on the disc, and no names were found with it. Choose ${need}.`);
   const list = unnamed.sort((a, b) => b.seconds - a.seconds).slice(0, 5).map((g) => `${g.id} (${(g.seconds / 3600).toFixed(1)} h)`).join(', ');
   return {
     app,
     rows: played.filter((g) => g.title).map((g) => ({ title: clean(g.title), platform: g.platform, playtime_minutes: Math.round(g.seconds / 60), last_played: g.last, play_count: g.plays || undefined, favorite: g.favorite || undefined })),
     left_out: games.length - played.length + unnamed.length,
-    notes: unnamed.length ? [`${app} has no name for ${unnamed.length} ${unnamed.length === 1 ? 'game' : 'games'} with play time, so ${unnamed.length === 1 ? 'it is' : 'they are'} left out: ${list}${unnamed.length > 5 ? ' and more' : ''}.`] : [],
+    notes: unnamed.length ? [`${app} has no name for ${unnamed.length} ${unnamed.length === 1 ? 'game' : 'games'} with playtime, so ${unnamed.length === 1 ? 'it is' : 'they are'} left out: ${list}${unnamed.length > 5 ? ' and more' : ''}.`] : [],
   };
 }

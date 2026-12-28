@@ -104,7 +104,8 @@ const scopeOf = (id) => /^[^:]+:/.exec(id)?.[0] ?? null;
  * A row an import brought in under an id of its own (it knew no platform id) becomes the
  * platform's row of the same name, its unlock kept. complete = the reply listed every
  * achievement of the title: imported rows it knows by neither id nor name are dropped, so
- * nothing is listed twice (for PlayStation only in the trophy sets the reply covers).
+ * nothing is listed twice, and so are locked ones the platform listed before and no longer does
+ * (for PlayStation only in the trophy sets the reply covers).
  */
 export function storeAchievements(db, entryId, items, { now = Date.now(), complete = false } = {}) {
   const rows = [];
@@ -140,6 +141,16 @@ export function storeAchievements(db, entryId, items, { now = Date.now(), comple
       const scopes = rows.every((r) => scopeOf(r.id)) ? new Set(rows.map((r) => scopeOf(r.id))) : null;
       const drop = db.prepare('DELETE FROM achievements WHERE id = ?');
       for (const g of imported) if (!taken.has(g.id) && (!scopes || scopes.has(scopeOf(g.ach_id)))) drop.run(g.id);
+    }
+  }
+  // one the platform listed before and has taken off the title since (a removed mode, a revised set):
+  // while locked it would count in the total for good, with nothing left to unlock. An unlock is kept.
+  if (complete) {
+    const gone = db.prepare('SELECT id, ach_id FROM achievements WHERE entry_id = ? AND source IS NULL AND unlocked = 0').all(entryId).filter((g) => !seen.has(g.ach_id));
+    if (gone.length) {
+      const scopes = rows.every((r) => scopeOf(r.id)) ? new Set(rows.map((r) => scopeOf(r.id))) : null;
+      const drop = db.prepare('DELETE FROM achievements WHERE id = ?');
+      for (const g of gone) if (!scopes || scopes.has(scopeOf(g.ach_id))) drop.run(g.id);
     }
   }
   const up = db.prepare(UPSERT);
@@ -251,7 +262,7 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
   };
 }
 
-const summaryRows = (db, where, ...args) => new Map(db.prepare(`${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
+const summaryRows = (db, where, ...args) => new Map(prepared(db, `${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
 /** Every list's aggregate row, added up once until one changes (each time on a very small heap: a row a copy is a lot to hold there): Map entry id -> row. */
 const everySummary = (db) => (SMALL ? summaryRows(db, '') : listMemo(db, 'ach-summaries', () => summaryRows(db, '')));
 

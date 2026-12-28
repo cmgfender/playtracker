@@ -73,6 +73,8 @@ export function publicAccount(a, sync) {
     activity_history: a.state?.activity ? (({ token, ...x }) => ({ ...x, more: !!token }))(a.state.activity) : undefined,
     history_model: p ? modelFor(p, a).describe() : null,
     profile: a.state?.persona ? { name: a.state.persona, avatar: a.state.avatar, account_created_at: a.state.account_created_at || null } : null,
+    // Steam's "Game details" is not public: hours arrive, achievements do not
+    achievements_private: !!a.state?.ach_private || undefined,
     // problem: the platform turned the saved sign-in or key down (the last sync failed on it: sign in
     // again in the account's form); expires_at: when a sign-in Vestigo keeps renewing runs out for
     // good (PlayStation's, about two months after the token was pasted), so it can be renewed before

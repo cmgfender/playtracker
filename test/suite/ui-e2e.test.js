@@ -2259,6 +2259,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(diag.system && Array.isArray(diag.logs) && Array.isArray(diag.syncs), 'bundle has system, logs and syncs');
       assert.ok(diag.logs.some((l) => /simulated sync failure/.test(l.message)));
       assert.ok(diag.syncs.length >= 2, 'both reports of the custom account are in the sync history');
+      assert.ok(!('background_wake_ups' in diag), 'only the iPhone app has any');
+
+      // in the iPhone app the file also says when iOS woke it in the background; without an answer it still downloads
+      for (const [app, want] of [["async () => ['woke']", ['woke']], ["async () => { throw new Error('no'); }", undefined]]) {
+        await page.evaluate((f) => { window.vestigoApp = { wakeUps: eval(f) }; }, app);
+        const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#sys-dl').click()]);
+        await page.evaluate(() => { delete window.vestigoApp; });
+        assert.deepEqual(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).background_wake_ups, want);
+      }
 
       const lt0 = await S.ok('/stats/lifetime');
       await page.locator('#sys-reinfer').click();
@@ -2324,7 +2333,7 @@ describe('Vestigo web UI (no password)', UI, () => {
 
       await card('Playnite PC').locator('[data-edit]').click();
       await page.locator('.modal #acc-del').click();
-      await page.locator('.modal [data-ok]', { hasText: 'Unlink & delete' }).click();
+      await page.locator('.modal [data-ok]', { hasText: 'Disconnect & delete' }).click();
       await toast(page, 'Account removed');
       await waitUntil(async () => (await card('Playnite PC').count()) === 0, { message: 'card gone' });
       assert.ok(!(await S.ok('/accounts')).some((a) => a.id === acc.id));
@@ -2649,6 +2658,24 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).rating === null, { message: 'rating back' });
       assert.equal(await page.locator('#g-stars button.on').count(), 0);
 
+      // a rating of 9 (an import, another app) is four and a half stars, not four
+      await S.ok(`/games/${g0.id}`, { method: 'PATCH', body: { rating: 9 } });
+      await page.reload();
+      await waitView(page);
+      const half = page.locator('#g-stars .half-star');
+      assert.equal(await page.locator('#g-stars button.on').count(), 4);
+      assert.equal(await half.count(), 1);
+      assert.equal(await page.locator('#g-stars').getAttribute('aria-label'), 'Rating, 4.5 of 5');
+      const [whole, drawn] = await page.locator('#g-stars [data-r="10"] svg').evaluateAll((all) => all.map((x) => { const { x: left, y: top, width } = x.getBoundingClientRect(); return { left, top, width }; }));
+      assert.deepEqual(drawn, whole, 'the half star lies on the grey one');
+      await page.locator('#g-stars [data-r="8"]').click();
+      await toast(page, 'Rated 4 of 5');
+      assert.equal(await half.count(), 0);
+      assert.equal(await page.locator('#g-stars').getAttribute('aria-label'), 'Rating');
+      await undo('Rated 4 of 5');
+      await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).rating === 9, { message: 'rating of 9 back' });
+      assert.equal(await half.count(), 1);
+
       await page.locator('#g-more').click();
       await page.locator('#g-hidden').click();
       await toast(page, 'Hidden from library');
@@ -2724,9 +2751,9 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await edit.click();
       await modalReady(page);
       await page.locator('.modal #acc-del').click();
-      await page.locator('.modal', { hasText: 'Unlink account?' }).waitFor();
+      await page.locator('.modal', { hasText: 'Disconnect account?' }).waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('.modal', { hasText: 'Unlink account?' }).waitFor({ state: 'detached' });
+      await page.locator('.modal', { hasText: 'Disconnect account?' }).waitFor({ state: 'detached' });
       assert.equal(await page.locator('.modal').count(), 1, 'the account dialog is still open');
       assert.equal(await focus(), 'acc-del', 'focus back on the delete button inside it');
       await page.keyboard.press('Escape');
@@ -3042,7 +3069,7 @@ describe('Offline: service worker cache and banner', UI, () => {
       await page.locator('#offline-bar').filter({ hasText: 'Offline' }).waitFor({ timeout: 10_000 });
       await waitView(page);
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
-      assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
+      assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Try again$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
       await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
       await page.locator('.subnav a', { hasText: 'Tidy up' }).click();

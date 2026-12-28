@@ -1026,6 +1026,25 @@ describe('hourly budget, deferred titles and hourly back-fill', () => {
     } finally { await h.close(); }
   });
 
+  test('an empty answer for one title\'s stats is no answer: the title is read again, not taken for one without a playtime stat', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      x.title('43', { name: 'Blank', minutes: 640, lastPlayed: T0 - DAY });
+      const acc = await h.link(x);
+      for (const [n, odd] of [{ status: 200, body: '' }, { status: 200, body: {} }, { status: 200, body: [] }, { status: 200, body: { error: 'busy' } }].entries()) {
+        x.failNext('stats', odd);
+        assert.equal((await h.sync(acc.id)).status, 200);
+        if (!n) assert.equal(h.entry(acc.id, '43')?.playtime_min ?? null, null, 'not imported with a made-up total');
+        assert.equal((await h.account(acc.id)).missing_minutes_samples, undefined, `${JSON.stringify(odd.body)} is not "no playtime stat"`);
+        clock.set((await h.account(acc.id)).next_sync_at);
+      }
+      await h.sync(acc.id);
+      assert.equal(h.entry(acc.id, '43').playtime_min, 640);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('play after tracking started stays play even when its lookup had to wait for the next hour', async () => {
     const h = await setup();
     try {
@@ -1903,6 +1922,34 @@ describe('enrichment: achievements, screenshots and clips date history once the 
       await h.post(`/accounts/${acc.id}/enrich?wait=true`);
       assert.equal((await h.get('/system')).accounts.find((a) => a.id === acc.id).enrichment_pending, 0);
       assert.ok(x.remaining() >= 6);
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
+  test('a long back-fill reads the screenshots and clips once a day, not once a run', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      const ids = library(x, 130);
+      x.screenshots.push({ titleId: ids[0], at: T0 - 95 * DAY }); // the last title to be read (the fewest minutes)
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      const pending = async () => (await h.get('/system')).accounts.find((a) => a.id === acc.id).enrichment_pending;
+      let runs = 0;
+      while (runs < 12 && (runs === 0 || (await pending()) > 0)) {
+        clock.advance(HOUR);
+        if (h.svc.account(acc.id).state.deferred_titles?.length) await h.sync(acc.id);
+        else await h.post(`/accounts/${acc.id}/enrich?wait=true`);
+        runs++;
+      }
+      assert.equal(await pending(), 0, `all read (${runs} runs)`);
+      assert.ok(runs >= 2, `over several hours (${runs})`);
+      assert.deepEqual([x.count('screenshots'), x.count('gameclips')], [1, 1]);
+      const hist = JSON.parse(h.db.prepare('SELECT hist FROM entries WHERE ext_id = ?').get(ids[0]).hist);
+      assert.ok(hist.anchors.includes(T0 - 95 * DAY), 'a later run still uses the times read by the first');
+      clock.advance(25 * HOUR);
+      await h.post(`/accounts/${acc.id}/enrich?wait=true`, { reset: true });
+      assert.deepEqual([x.count('screenshots'), x.count('gameclips')], [2, 2], 'read again the next day');
       await invariants(h);
     } finally { await h.close(); }
   });

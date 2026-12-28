@@ -5,7 +5,7 @@ import { copyVersion } from './copy-review.js';
 // the unlocks by month, the other platforms' history of the same game - and where a window
 // (yours, or one you are about to set) disagrees with that evidence.
 import { copyRelease, originalPlay } from './release-evidence.js';
-import { realTime, looksCoarse } from './inference.js';
+import { realTime, looksCoarse, keptStretches } from './inference.js';
 import { isAssumed } from './assumed.js';
 import { BRAND } from '../brand.js';
 
@@ -28,7 +28,7 @@ const storeRelease = (e, h) => (isAssumed(e) ? null : realTime(h.release_at));
 export function releaseOf(db, entry, h = JSON.parse(entry.hist || '{}')) {
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
   const store = storeRelease(entry, h);
-  if (store) return { at: store, source: 'store', from: store };
+  if (store) return { at: store, source: 'store', from: realTime(h.early_at) ?? store };
   const game = db.prepare(`SELECT release_date,name,(SELECT json_group_array(t.name) FROM game_tags t WHERE t.game_id=m.game_id AND t.kind='platform') AS release_platforms FROM game_meta m WHERE game_id = ? AND igdb_id IS NOT NULL`).get(entry.game_id) || {};
   const raw = copyRelease(entry,game,{...h,release_at:store});
   if (raw && raw !== game.release_date) return { at:raw, from:raw, source:'platform' };
@@ -50,7 +50,7 @@ export function periodStart(db, entry, h, start, end) {
   const before = [...(h.anchors || []), h.first_played_at, h.last_played_at].some((t) => realTime(t) != null && t < rel - DAY);
   return before ? start : rel;
 }
-const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
+const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io' };
 const monthKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const fmt = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -89,10 +89,12 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
     });
 
   const release = originalPlay(JSON.parse(e.meta || '{}')) ? null : storeRelease(e, h);
+  const early = release ? realTime(h.early_at) : null;
   const applicable = copyRelease(e,meta || {},{...h,release_at:null});
   const igdbRelease = applicable === meta?.release_date ? igdbDay(applicable) : applicable;
   const marks = [
     release && { key: 'release', label: 'Released', at: release, source: e.platform === 'steam' ? 'Steam store' : 'store', use: 'start' },
+    early && { key: 'early_access', label: 'Early access began', at: early, source: 'Steam store', use: 'start' },
     // IGDB's date is the first release of what it matched: an early-access game's 1.0, another edition's date
     igdbRelease && (!release || Math.abs(igdbRelease - release) > 30 * DAY) && { key: 'release_igdb', label: 'Released', at: igdbRelease, source: applicable !== meta?.release_date ? 'System release' : `IGDB${meta?.name ? `: ${meta.name}` : ''}`, use: 'start' },
     realTime(acc.account_created_at) && ['steam', 'retroachievements'].includes(e.platform) && { key: 'account', label: `${PLATFORM[e.platform]} account created`, at: acc.account_created_at, use: 'start' },
@@ -107,10 +109,11 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
   ].filter(Boolean).sort((a, b) => a.at - b.at);
 
   const manual = h.manual && (h.manual.start || h.manual.end) ? h.manual : null;
+  const stretches = keptStretches(h);
   const ctx = {
     entry_id: e.id, copy_version: copyVersion(e), game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
-    manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
+    manual: manual ? { start: stretches[0]?.[0] || manual.start || null, end: stretches.at(-1)?.[1] || manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: stretches.length ? stretches : null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
     enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn', 'retroachievements'].includes(e.platform) && !e.enriched_at),
     marks,
@@ -121,7 +124,7 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
     },
     tracked_sessions: tracked?.n || 0,
     others,
-    // unlock times a file brought (GameTrack): evidence like the achievements' own
+    // unlock times and days of play a file brought (GameTrack): evidence like the achievements' own
     anchor_times: (h.anchors || []).filter((t) => realTime(t) != null && t < ts).sort((a, b) => a - b),
   };
   // checked: a window about to be set, or yours (an automatic one is worked out from this evidence)
@@ -141,10 +144,13 @@ export function conflicts(ctx, h, w) {
   const out = [];
   // (an anchor is often an unlock already listed: each time once)
   const times = ctx.anchor_times?.length ? [...new Set([...ctx.unlocks.times, ...ctx.anchor_times])].sort((a, b) => a - b) : ctx.unlocks.times;
+  // (a file's days of play - a diary, the day you started it - are no achievements)
+  const known = new Set(ctx.unlocks.times);
+  const unlocked = (list) => !ctx.anchor_times?.length || list.some((x) => known.has(x));
   const where = PLATFORM[ctx.platform] || 'The import';
   if (s != null) {
     const before = times.filter((t) => t < s - DAY);
-    if (before.length) out.push({ kind: 'unlocks_before', at: before[0], n: before.length, text: `${plural(before.length, 'achievement')} unlocked before this start, the first on ${fmt(before[0])}` });
+    if (before.length) out.push({ kind: 'unlocks_before', at: before[0], n: before.length, text: unlocked(before) ? `${plural(before.length, 'achievement')} unlocked before this start, the first on ${fmt(before[0])}` : `Your imported file has it played on ${fmt(before[0])}, before this start` });
     const fp = realTime(h.first_played_at);
     if (fp && fp < s - 7 * DAY) out.push({ kind: 'first_played_before', at: fp, text: `${where} says it was first played on ${fmt(fp)}, before this start` });
     // a start before the game existed (unless unlocks say the release date is wrong for this copy).
@@ -157,7 +163,7 @@ export function conflicts(ctx, h, w) {
   }
   if (en != null) {
     const after = times.filter((t) => t > en + DAY && t < ts);
-    if (after.length) out.push({ kind: 'unlocks_after', at: after.at(-1), n: after.length, text: `${plural(after.length, 'achievement')} unlocked after this end, the last on ${fmt(after.at(-1))}` });
+    if (after.length) out.push({ kind: 'unlocks_after', at: after.at(-1), n: after.length, text: unlocked(after) ? `${plural(after.length, 'achievement')} unlocked after this end, the last on ${fmt(after.at(-1))}` : `Your imported file has it played on ${fmt(after.at(-1))}, after this end` });
     const lp = realTime(h.last_played_at);
     if (lp && lp < ts && lp > en + 7 * DAY) out.push({ kind: 'last_played_after', at: lp, text: `${where} says it was last played on ${fmt(lp)}, after this end` });
   }

@@ -11,12 +11,14 @@ import {
   local, startOfDay, dayKey, unix, realSleep, MIN, HOUR, DAY, KEY, STEAMID, VANITY,
   violations, impossibleSessions, mulberry32, minutesByDay,
 } from './helpers/steam-sync-harness.js';
+import { reinferEntry } from '../../src/services/inference.js';
 
 const T0 = local(2026, 10, 24, 15, 0); // Saturday, 3 pm EDT: the account gets linked
 const CREATED = local(2012, 5, 1, 12); // Steam account creation (GetPlayerSummaries.timecreated)
 const HADES = 1145360; const ELDEN = 1245620; const CELESTE = 504230; const PORTAL2 = 620; const PORTAL = 400;
 const LIBRARY_TOTAL = 6000 + 12000 + 750 + 0 + 300;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 const steamDate = (t) => { const d = new Date(t); return `${d.getDate()} ${MON[d.getMonth()]}, ${d.getFullYear()}`; };
 
 before(() => { clock.install(); installFetch(); });
@@ -1073,26 +1075,26 @@ describe('API usage accounting and failures', () => {
   test('every Steam call is counted per account; a follow-up sync costs one call; the profile is refreshed weekly', () => scenario(async ({ h, api, id, fake }) => {
     await realSleep(20); // the cover lookup that follows the import
     const first = expect200(await api.get(`/syncs?account_id=${id}`))[0];
-    assert.equal(first.details.api.calls, 3, 'vanity + profile + owned games');
-    assert.equal(first.details.api.hosts['api.steampowered.com'], 3);
+    assert.equal(first.details.api.calls, 4, 'vanity + profile + owned games + the family’s');
+    assert.equal(first.details.api.hosts['api.steampowered.com'], 4);
     let a = await h.account(id);
     assert.equal(a.api_usage_hour.calls, fake.calls.length, 'everything sent to Steam this hour is counted');
     assert.equal(a.api_usage_hour.errors, 0);
     const before = fake.calls.length;
-    let res = await syncAt(h, id, T0 + DAY);
+    let res = await syncAt(h, id, T0 + DAY - HOUR);
     assert.equal(res.api_calls, 1, 'a follow-up sync is one GetOwnedGames call');
     await realSleep(20); // (the wishlist is read after a sync, twice a day at most)
     assert.deepEqual(fake.calls.slice(before).map((c) => c.ep), ['owned', 'wishlist']);
     res = await syncAt(h, id, T0 + 8 * DAY);
     await realSleep(20);
-    assert.equal(res.api_calls, 2, 'the profile is refreshed after a week');
-    assert.deepEqual(fake.calls.slice(-3).map((c) => c.ep), ['summaries', 'owned', 'wishlist']);
+    assert.equal(res.api_calls, 3, 'the profile is refreshed after a week, the family’s games after a day');
+    assert.deepEqual(fake.calls.slice(-4).map((c) => c.ep), ['summaries', 'owned', 'family', 'wishlist']);
     a = await h.account(id);
-    assert.equal(a.api_usage_hour.calls, 3);
+    assert.equal(a.api_usage_hour.calls, 4);
     const sys = expect200(await api.get('/system'));
-    assert.equal(sys.accounts[0].api_usage_24h.calls, 3);
+    assert.equal(sys.accounts[0].api_usage_24h.calls, 4);
     const syncs = expect200(await api.get(`/syncs?account_id=${id}`));
-    assert.deepEqual(syncs.map((s) => s.details.api.calls), [2, 1, 3]);
+    assert.deepEqual(syncs.map((s) => s.details.api.calls), [3, 1, 4]);
   }));
 
   test('a 5xx answer is retried (honouring Retry-After) and counted as a failed call; the sync still succeeds and counts the delta once', () => scenario(async ({ h, id, fake }) => {
@@ -1474,5 +1476,344 @@ describe('many syncs over simulated days keep totals exact', () => {
     for (const d of new Set([...want.keys(), ...Object.keys(heat)])) wrong += Math.abs((want.get(d) || 0) - (heat[d] || 0));
     t.diagnostic(`${syncs} syncs, ${truth.length} sessions; ${(wrong / 2 / total * 100).toFixed(2)}% of ${total} minutes on the wrong day`);
     assert.ok(wrong / 2 <= 0.02 * total, `${Math.round(wrong / 2)} of ${total} minutes on the wrong day with hourly syncs`);
+  }));
+});
+
+// =====================================================================================
+describe('release dates come 100 titles at a time, with the start of early access', () => {
+  const EARLY = 892970; const FULL = 1145360; const SOON = 700001; const GONE = 700002;
+  const day = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+  const began = local(2021, 2, 2, 12); const full = local(2026, 9, 9, 12);
+  let h; let fake; let id;
+  before(async () => {
+    clock.freeze(); clock.set(local(2026, 11, 1, 12));
+    fake = new FakeSteam();
+    useExternal(fake);
+    const last = local(2026, 10, 20, 12);
+    for (const [appid, name] of [[EARLY, 'Early Vikings'], [FULL, 'Plain Release'], [SOON, 'Playtest'], [GONE, 'Taken Down']]) fake.game(appid, { name, playtime_forever: 9000, rtime_last_played: unix(last), has_community_visible_stats: false });
+    fake.releases.set(EARLY, { steam_release_date: unix(full), original_steam_release_date: unix(began) });
+    fake.releases.set(FULL, { steam_release_date: unix(local(2020, 9, 17, 12)), original_steam_release_date: 0 });
+    fake.releases.set(SOON, { is_coming_soon: true, steam_release_date: unix(local(2027, 5, 1, 12)) });
+    fake.appdetails.set(GONE, { release_date: { coming_soon: false, date: '3 Mar, 2015' } });
+    h = await startApp({ backgroundEnrichment: true });
+    clock.flow();
+    id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+    await h.sync.running.get(id)?.catch(() => {});
+    await waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 20_000, 'enrichment');
+    await h.settle();
+    clock.freeze();
+  });
+  after(async () => { await h.close(); useExternal(null); });
+  const hist = (appid) => JSON.parse(h.entry(id, appid).hist);
+
+  test('one request for them all; the store itself is asked only for a title missing there', () => {
+    assert.equal(fake.calls.filter((c) => c.ep === 'items' && /include_release/.test(c.params.input_json)).length, 1);
+    assert.deepEqual(fake.calls.filter((c) => c.ep === 'appdetails').map((c) => Number(c.params.appids)).sort(), [SOON, GONE].sort());
+    assert.equal(day(hist(FULL).release_at), '2020-9-17');
+    assert.equal(hist(FULL).early_at, undefined, 'a 0 is no date');
+    assert.equal(day(hist(GONE).release_at), '2015-3-3');
+    assert.equal(hist(SOON).release_at, undefined);
+  });
+
+  test('hours can be dated in early access, and the full release stays the release date', async () => {
+    assert.equal(day(hist(EARLY).release_at), '2026-9-9');
+    assert.equal(day(hist(EARLY).early_at), '2021-2-2');
+    const first = earliestEstimate(h, h.entry(id, EARLY).id);
+    assert.ok(first < local(2026, 9, 1, 0) && first >= local(2021, 2, 2, 0), new Date(first).toISOString());
+    const e = (await gameOf(h, id, EARLY)).entries[0];
+    assert.equal(day(e.history.evidence.release_at), '2026-9-9');
+    assert.equal(day(e.history.marks.find((m) => m.key === 'early_access').at), '2021-2-2');
+    assert.equal(h.entry(id, EARLY).playtime_min, 9000);
+    assert.deepEqual(violations(h.db), []);
+  });
+
+  test('a library read before this is asked again once, and dated again; totals stay', async () => {
+    const e = h.entry(id, EARLY);
+    const old = JSON.parse(e.hist); delete old.early_at; delete old.release_v;
+    h.db.prepare('UPDATE entries SET hist = ? WHERE id = ?').run(JSON.stringify(old), e.id);
+    reinferEntry(h.db, e.id);
+    assert.ok(earliestEstimate(h, e.id) >= local(2026, 9, 9, 0), 'squeezed after the full release');
+    fake.failNext('items', { status: 500 }, { status: 500 });
+    await assert.rejects(h.sync.rereadReleases(id));
+    assert.equal(hist(EARLY).release_v, undefined, 'no answer: asked again next time');
+    assert.deepEqual(await h.sync.rereadReleases(id), { checked: 1, redated: 1 });
+    assert.ok(earliestEstimate(h, e.id) < local(2026, 9, 1, 0));
+    assert.equal(h.entry(id, EARLY).playtime_min, 9000);
+    assert.deepEqual(violations(h.db), []);
+    const n = fake.calls.length;
+    assert.deepEqual(await h.sync.rereadReleases(id), { checked: 0, redated: 0 });
+    assert.equal(fake.calls.length, n);
+  });
+});
+
+// =====================================================================================
+describe('a private "Game details" is not "these games have no achievements"', () => {
+  const IDS = [101, 102, 103, 104, 105, 106, 107];
+  const T = local(2026, 11, 1, 12);
+  const unlock = T - 300 * DAY;
+  const list = [{ apiname: 'A', achieved: 1, unlocktime: unix(unlock) }, { apiname: 'B', achieved: 0, unlocktime: 0 }];
+  let h; let fake; let id;
+  const enriched = () => waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 30_000, 'enrichment');
+  const run = async () => { clock.advance(HOUR); expect200(await h.api.post(`/accounts/${id}/sync?wait=true`)); await h.settle(); };
+  const stored = () => h.db.prepare('SELECT COUNT(DISTINCT entry_id) n FROM achievements').get().n;
+  const state = () => JSON.parse(h.db.prepare('SELECT state FROM accounts WHERE id = ?').get(id).state);
+  before(async () => {
+    clock.freeze(); clock.set(T);
+    fake = new FakeSteam();
+    useExternal(fake);
+    for (const appid of IDS) {
+      fake.game(appid, { name: `Game ${appid}`, playtime_forever: 3000, rtime_last_played: unix(T - 10 * DAY) });
+      fake.achievements.set(appid, { status: 403 });
+      fake.on.appdetails = (u) => json({ [u.searchParams.get('appids')]: { success: true, data: { release_date: { coming_soon: false, date: '3 Mar, 2015' } } } });
+    }
+    h = await startApp({ backgroundEnrichment: true });
+    clock.flow();
+    id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+    await h.sync.running.get(id)?.catch(() => {});
+    await enriched();
+    await h.settle();
+  });
+  after(async () => { await h.close(); useExternal(null); });
+
+  test('nothing is stored as read, the rest of the library is not asked, release dates still arrive, and the account says why', async () => {
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v > 0').get().n, 0);
+    // (the first five, the two others to be sure, and the same again by the read that follows)
+    assert.ok(fake.count('achievements') <= 14);
+    assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE json_extract(hist, '$.release_at') IS NOT NULL").get().n, IDS.length);
+    assert.equal((await h.account(id)).achievements_private, true);
+  });
+
+  test('however long it stays private, no title is given up', async () => {
+    for (let i = 0; i < 5; i++) { clock.advance(8 * HOUR); await run(); }
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v > 0').get().n, 0);
+  });
+
+  test('made public: every title is read and its history dated by its unlocks', async () => {
+    for (const appid of IDS) fake.achievements.set(appid, list);
+    await run();
+    await h.sync.enrich(id);
+    await enriched();
+    await h.settle();
+    assert.equal(stored(), IDS.length);
+    for (const appid of IDS) assert.deepEqual(JSON.parse(h.entry(id, appid).hist).anchors, [unlock]);
+    assert.equal((await h.account(id)).achievements_private, undefined);
+    assert.equal(state().ach_private, 0);
+    assert.deepEqual(violations(h.db), []);
+  });
+
+  test('a library read before this, stored as having none, is asked again once', async () => {
+    const s = state(); delete s.ach_private;
+    h.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(s), id);
+    h.db.exec("DELETE FROM achievements; UPDATE entries SET ach_v = 1, hist = json_remove(hist, '$.anchors')");
+    await run();
+    await h.sync.enrich(id);
+    await enriched();
+    await h.settle();
+    assert.equal(stored(), IDS.length);
+    for (const appid of IDS) assert.deepEqual(JSON.parse(h.entry(id, appid).hist).anchors, [unlock]);
+    const n = fake.count('achievements');
+    await run();
+    assert.equal(fake.count('achievements'), n, 'once');
+  });
+});
+
+describe('five games marked private on a public Steam profile', () => {
+  const T = local(2026, 11, 1, 12);
+  const list = [{ apiname: 'A', achieved: 1, unlocktime: unix(T - 300 * DAY) }];
+  const HIDDEN = [201, 202, 203, 204, 205]; const OPEN = [206, 207, 208, 209, 210, 211];
+  test('are the only ones without achievements, in the first read and in later ones', async () => {
+    clock.freeze(); clock.set(T);
+    const fake = new FakeSteam();
+    useExternal(fake);
+    // the private ones have the most hours and were played last: asked first
+    for (const appid of HIDDEN) { fake.game(appid, { name: `Game ${appid}`, playtime_forever: 9000, rtime_last_played: unix(T - 2 * DAY) }); fake.achievements.set(appid, { status: 403 }); }
+    for (const appid of OPEN) { fake.game(appid, { name: `Game ${appid}`, playtime_forever: 600, rtime_last_played: unix(T - 90 * DAY) }); fake.achievements.set(appid, list); }
+    fake.on.appdetails = (u) => json({ [u.searchParams.get('appids')]: { success: true, data: { release_date: { coming_soon: false, date: '3 Mar, 2015' } } } });
+    const h = await startApp({ backgroundEnrichment: true });
+    try {
+      clock.flow();
+      const id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+      await h.sync.running.get(id)?.catch(() => {});
+      await waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 40_000, 'enrichment');
+      await h.settle();
+      const have = () => h.db.prepare('SELECT DISTINCT e.ext_id x FROM achievements a JOIN entries e ON e.id = a.entry_id ORDER BY x').all().map((r) => Number(r.x));
+      const quiet = async () => { assert.deepEqual(have(), OPEN); assert.equal((await h.account(id)).achievements_private, undefined); };
+      await quiet();
+      // only the private ones are due: nothing else in the run answers
+      h.db.prepare("UPDATE entries SET ach_v = 0 WHERE ext_id IN ('201', '202', '203', '204', '205')").run();
+      await h.sync.enrich(id);
+      await quiet();
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v = 0').get().n, 0, 'they are read: they show none');
+      // Steam does not answer the check: nothing is decided
+      h.db.prepare("UPDATE entries SET ach_v = 0 WHERE ext_id IN ('201', '202', '203', '204', '205')").run();
+      fake.on.achievements = (u) => (OPEN.includes(Number(u.searchParams.get('appid'))) ? new Response('{}', { status: 500 }) : null);
+      await h.sync.enrich(id);
+      await quiet();
+      assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v = 0').get().n, 5);
+    } finally { await h.close(); useExternal(null); }
+  });
+});
+
+describe('games played through Steam Families', () => {
+  const SHARED = 1086940; const FAMILY_ONLY = 570;
+  const borrow = (fake, at) => {
+    fake.shared.set(SHARED, { appid: SHARED, name: 'Baldur’s Gate 3', playtime_forever: 900, rtime_last_played: unix(at - 30 * DAY), playtime_windows_forever: 900, family_shared: true });
+    fake.shared.set(FAMILY_ONLY, { appid: FAMILY_ONLY, name: 'Dota 2', playtime_forever: 0, rtime_last_played: 0, family_shared: true });
+  };
+
+  test('a borrowed game counts once it was played, and later play in it is a session', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    borrow(fake, T0);
+    await syncAt(h, id, T0 + HOUR);
+    assert.equal(h.entry(id, SHARED), undefined, 'asked once a day until there is one');
+    await syncAt(h, id, T0 + 25 * HOUR);
+    const e = h.entry(id, SHARED);
+    assert.equal(e.playtime_min, 900);
+    assert.equal(e.baseline_min, 900, 'play from before is history');
+    assert.equal(h.entry(id, FAMILY_ONLY), undefined, 'a game only the family has is not yours');
+    const g = fake.shared.get(SHARED);
+    g.playtime_forever += 45; g.playtime_2weeks = 45; g.rtime_last_played = unix(T0 + 26 * HOUR);
+    await syncAt(h, id, T0 + 27 * HOUR);
+    assert.equal(plays(h, id, SHARED).reduce((n, s) => n + s.minutes, 0), 45);
+  }));
+
+  test('no answer, or a list cut short, leaves the borrowed games as they were', () => scenario({ library: (f, at) => { standardLibrary(f, at); borrow(f, at); } }, async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    fake.on.family = () => new Response('{}', { status: 500 });
+    await syncAt(h, id, T0 + HOUR);
+    fake.on.family = () => json({ response: { game_count: 1, games: [{ appid: SHARED, name: 'x', playtime_forever: 1 }] } });
+    await syncAt(h, id, T0 + 2 * HOUR);
+    const e = h.entry(id, SHARED);
+    assert.equal(e.playtime_min, 900);
+    assert.equal(e.missing_since, null);
+    assert.equal(plays(h, id, SHARED).length, 0);
+  }));
+});
+
+describe('when Steam says a game was first played', () => {
+  const FIRST = local(2020, 9, 20, 20);
+  const answer = (fake, shift = 0) => { fake.firstPlays = [...fake.games.values()].filter((g) => g.rtime_last_played).map((g) => ({ appid: g.appid, last_playtime: g.rtime_last_played + shift, first_playtime: g.appid === HADES ? unix(FIRST) : 0, playtime_forever: g.playtime_forever })); };
+  const again = async (h, id, at) => { h.db.prepare("UPDATE accounts SET state = json_remove(state, '$.first_plays') WHERE id = ?").run(id); return h.sync.readFirstPlays(id, { now: at }); };
+
+  test('its hours from before tracking start that day', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    answer(fake);
+    assert.deepEqual(await again(h, id, T0), { ok: true, redated: 1 });
+    assert.equal(h.entry(id, HADES).first_played_at, FIRST);
+    assert.ok(earliestEstimate(h, e.id) >= startOfDay(FIRST), 'nothing is dated before it');
+    assert.ok(earliestEstimate(h, e.id) < FIRST + DAY, 'and the first hours are of that day');
+    assert.equal(h.entry(id, HADES).playtime_min, 6000);
+    assert.deepEqual(violations(h.db), []);
+    assert.deepEqual(await again(h, id, T0), { ok: true, redated: 0 }, 'the same answer changes nothing');
+    assert.equal(await h.sync.readFirstPlays(id, { now: T0 + 6 * DAY }), null, 'asked once a week');
+  }));
+
+  test('an unlock from before it moves it back', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.anchors', json(?)) WHERE id = ?").run(JSON.stringify([FIRST - 40 * DAY]), e.id);
+    answer(fake);
+    await again(h, id, T0);
+    assert.equal(h.entry(id, HADES).first_played_at, FIRST - 40 * DAY);
+  }));
+
+  test('another account’s list, an empty one and a refusal change nothing', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const was = h.entry(id, HADES).hist;
+    answer(fake, 77);
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    fake.firstPlays = null;
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    fake.on.lastplayed = () => new Response('no', { status: 403 });
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    assert.equal(h.entry(id, HADES).hist, was);
+    assert.equal(await h.sync.readFirstPlays(id, { now: T0 + 29 * DAY }), null, 'not asked again for a month');
+    assert.equal((await h.account(id)).last_error ?? null, null);
+  }));
+});
+
+describe('when Steam says how long a game was played each month', () => {
+  const utc = (y, m) => Date.UTC(y, m - 1, 1) / 1000;
+  const inGame = (months) => ({ games: Object.entries(months).map(([appid, by]) => ({ appid: Number(appid), months: by.map(([y, m, min]) => ({ rtime_month: utc(y, m), stats: { total_playtime_seconds: min * 60 } })) })) });
+  const again = async (h, id, now = T0) => { h.db.prepare("UPDATE accounts SET state = json_remove(state, '$.months_read') WHERE id = ?").run(id); return h.sync.readMonths(id, { now }); };
+  /** Minutes charted by month: { 'YYYY-MM': minutes }. */
+  const byMonth = (h, entryId) => {
+    const out = {};
+    for (const s of h.db.prepare("SELECT window_start a, window_end b, minutes m FROM sessions WHERE entry_id = ? AND kind = 'estimate'").all(entryId)) {
+      if (s.a >= local(2022, 1, 1)) assert.equal(dayKey(s.a).slice(0, 7), dayKey(s.b).slice(0, 7), 'a stretch stays in its month');
+      const k = dayKey(s.a).slice(0, 7); out[k] = (out[k] || 0) + s.m;
+    }
+    return out;
+  };
+
+  test('its hours from before tracking are in those months, the rest is from before the record, and totals stay', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_remove(json_set(hist, '$.release_at', ?), '$.early_at') WHERE id = ?").run(local(2020, 9, 17), e.id);
+    fake.reviews.set(2022, inGame({ [HADES]: [[2022, 3, 1200]] }));
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 1800]] }));
+    fake.reviews.set(2024, inGame({ [CELESTE]: [[2024, 5, 60]] }));
+    // (the other way round that it has been seen: each month with its games)
+    fake.reviews.set(2025, { months: [{ rtime_month: utc(2025, 12), stats: {}, appid: [{ appid: HADES, stats: { total_playtime_seconds: 600 * 60 } }] }] });
+    const r = await again(h, id);
+    assert.deepEqual(r.years, [2022, 2023, 2024, 2025]);
+    assert.deepEqual(violations(h.db), []);
+    const at = byMonth(h, e.id);
+    assert.equal(at['2022-03'], 1200); assert.equal(at['2023-07'], 1800); assert.equal(at['2025-12'], 600);
+    assert.equal(h.entry(id, HADES).playtime_min, 6000);
+    assert.equal(Object.values(at).reduce((a, m) => a + m, 0), 6000);
+    for (const k of Object.keys(at)) assert.ok(k < '2022-01' || ['2022-03', '2023-07', '2025-12'].includes(k), `nothing in ${k}, where Steam has none`);
+    assert.deepEqual(await again(h, id), { years: [2022, 2023, 2024, 2025], redated: 0 }, 'the same answer changes nothing');
+  }));
+
+  test('a game first played inside the record keeps all of it there', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.first_played_at', ?) WHERE id = ?").run(local(2023, 7, 10, 20), e.id);
+    for (const y of [2022, 2024, 2025]) fake.reviews.set(y, inGame({ [CELESTE]: [[y, 5, 10]] }));
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 2000], [2023, 8, 3900]] }));
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.last_played_at', ?) WHERE id = ?").run(local(2023, 8, 20, 20), e.id);
+    await again(h, id);
+    const at = byMonth(h, e.id);
+    assert.deepEqual(Object.keys(at).sort(), ['2023-07', '2023-08']);
+    assert.equal(at['2023-07'] + at['2023-08'], 6000);
+    assert.ok(earliestEstimate(h, e.id) >= local(2023, 7, 10), 'not before the day it was first played');
+    assert.deepEqual(violations(h.db), []);
+  }));
+
+  test('dates you set stay, and so does play a sync has tracked', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES); const c = h.entry(id, CELESTE);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.manual', json(?)) WHERE id = ?").run(JSON.stringify({ start: local(2021, 1, 1), end: local(2021, 6, 1) }), e.id);
+    reinferEntry(h.db, e.id);
+    fake.play(CELESTE, { start: T0 + HOUR, minutes: 90 });
+    await syncAt(h, id, T0 + 3 * HOUR);
+    // (October of this year: 90 minutes of its 150 are the ones just tracked)
+    fake.reviews.set(2026, inGame({ [HADES]: [[2026, 5, 3000]], [CELESTE]: [[2026, 10, 150]] }));
+    await again(h, id, local(2026, 12, 28));
+    assert.ok(Object.keys(byMonth(h, e.id)).every((k) => k.startsWith('2021-')));
+    assert.equal(byMonth(h, c.id)['2026-10'], 60);
+    assert.equal(h.entry(id, CELESTE).playtime_min, 840);
+    assert.deepEqual(violations(h.db), []);
+  }));
+
+  test('another account’s review, none, and a refusal change nothing, and a finished year is asked for once', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const was = h.entry(id, HADES).hist;
+    fake.on.yearreview = (u, p) => json({ response: { stats: { account_id: 7, year: Number(p.year), playtime_stats: inGame({ [HADES]: [[Number(p.year), 3, 1200]] }) } } });
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    fake.on.yearreview = () => new Response('no', { status: 403 });
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    fake.on.yearreview = null;
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    assert.equal(h.entry(id, HADES).hist, was);
+    assert.equal((await h.account(id)).last_error ?? null, null);
+    assert.equal(await h.sync.readMonths(id, { now: T0 + 29 * DAY }), null, 'not asked again for a month');
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 1800]] }));
+    assert.deepEqual((await h.sync.readMonths(id, { now: T0 + 31 * DAY })).years, [2023]);
+    const n = fake.count('yearreview');
+    await h.sync.readMonths(id, { now: T0 + 65 * DAY });
+    assert.ok(!fake.calls.filter((x) => x.ep === 'yearreview').slice(n).some((x) => x.params.year === '2023'));
   }));
 });

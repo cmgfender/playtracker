@@ -128,6 +128,49 @@ describe('Vestigo web UI: layout', UI, () => {
     await h.close();
   });
 
+  test('phone: a long day and time wrap beside their platform dot, never under it', async () => {
+    const h = await visit('/sessions', PHONE);
+    const row = await h.page.evaluate(() => {
+      const box = document.createElement('div'); box.className = 'list'; box.style.width = '300px';
+      box.innerHTML = '<div class="item sess"><div class="grow"><div class="ttl">Game</div><div class="sub"><span class="dot"></span><span class="when"></span><span class="when-c">Yesterday · ~10:30\u00a0PM–11:30\u00a0PM</span></div></div><div class="amt">1h 24m</div><button class="btn ghost sm icon">x</button></div>';
+      document.querySelector('#view').append(box);
+      const dot = box.querySelector('.dot').getBoundingClientRect(); const when = box.querySelector('.when-c').getBoundingClientRect();
+      return { beside: dot.top >= when.top && dot.bottom <= when.bottom && dot.right <= when.left, height: box.querySelector('.item').getBoundingClientRect().height <= 64 };
+    });
+    assert.deepEqual(row, { beside: true, height: true });
+    await h.close();
+  });
+
+  test('a session note has its dot between it and the time, and none in front of a line of its own', async () => {
+    const h = await visit('/sessions', DESKTOP);
+    const at = (width) => h.page.evaluate((w) => {
+      const box = document.createElement('div'); box.className = 'list'; box.style.width = `${w}px`;
+      box.innerHTML = '<div class="item sess"><div class="grow"><div class="ttl">Game</div><div class="sub"><span class="dot"></span><span class="when">6:15 PM – 7:50 PM</span><span class="note"><span class="ellipsis">First loop, crashed into the sun</span></span></div></div><b>1h 24m</b></div>';
+      document.querySelector('#view').append(box);
+      const sub = box.querySelector('.sub').getBoundingClientRect(); const note = box.querySelector('.note'); const when = box.querySelector('.when').getBoundingClientRect();
+      const left = note.getBoundingClientRect().left; const dot = left + parseFloat(getComputedStyle(note, '::before').left);
+      const out = { sameLine: note.getBoundingClientRect().top < when.bottom, dotShown: dot > sub.left, clipped: getComputedStyle(box.querySelector('.sub')).overflowX, flush: Math.abs(left - sub.left) < 1 };
+      box.remove();
+      return out;
+    }, width);
+    assert.deepEqual(await at(600), { sameLine: true, dotShown: true, clipped: 'clip', flush: false });
+    assert.deepEqual(await at(300), { sameLine: false, dotShown: false, clipped: 'clip', flush: true });
+    await h.close();
+  });
+
+  test('a small cover without art shows its initials, not its title in tiny letters', async () => {
+    const h = await visit('/sessions', DESKTOP);
+    const shown = await h.page.evaluate(() => [36, 72, 150].map((w) => {
+      const box = document.createElement('div');
+      box.innerHTML = `<div class="cover" style="width:${w}px"><div class="ph"><span class="full">Marvel’s Spider-Man 2</span><span class="ini">MS</span></div></div>`;
+      document.querySelector('#view').append(box);
+      return [...box.querySelectorAll('.ph > span')].filter((x) => getComputedStyle(x).display !== 'none').map((x) => x.className).join();
+    }));
+    assert.deepEqual(shown.slice(1), ['ini', 'full']);
+    assert.notEqual(shown[0], 'full');
+    await h.close();
+  });
+
   test('phone: the word Back starts on the page edge', async () => {
     const h = await visit(`/game/${gameId}`, PHONE);
     const { icon, edge } = await h.page.evaluate(() => ({

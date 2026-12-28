@@ -4,7 +4,7 @@ import { samePlayReview } from '../../services/platforms.js';
 import { prepareSession, loggedAlready } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
-import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
+import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear, MEMORY_PARTS } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
@@ -21,7 +21,7 @@ import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
-import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, wholeMinutes, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
@@ -301,10 +301,17 @@ export function register(r, app, ctx) {
         // milestone. Omission preserves legacy dated playthroughs.
         if (b.status_year !== undefined) {
           if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
-              (b.status_year !== null && b.status_year !== Number(b.year))) {
+              (b.status_year !== null && b.status_year !== 'end' && !(Number.isInteger(b.status_year) && b.status_year >= Number(b.year)))) {
             throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
           }
           p.status_year = b.status_year;
+        }
+        // "played it until 2004": the last year of a remembered play that began in `year`
+        if (b.until != null && (c.body.remember !== true || !p.year_only || !Number.isInteger(b.until) || b.until < Number(b.year) || b.until > new Date(now).getFullYear())) {
+          throw new HttpError(400,'Choose a last year from the year you started, up to this year.');
+        }
+        if (b.part != null && (c.body.remember !== true || !p.year_only || !Object.hasOwn(MEMORY_PARTS,b.part))) {
+          throw new HttpError(400,'Choose a part of the year, or the whole year.');
         }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
         return { title, p };
@@ -322,9 +329,16 @@ export function register(r, app, ctx) {
         const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
           : manualGame(db,manualDestination(db,title,p.label),null,now);
         if (matches) {
-          try { dateMemory(p, matches[i].game, rows[i], now); }
+          // (a finish dated in a year holds the play there, unless it was played on after the ending)
+          try { dateMemory(p, matches[i].game, {...rows[i],finish_by:Number.isInteger(p.status_year) && !p.kept_playing ? p.status_year : null}, now); }
           catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
           if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+        }
+        // (a finish is dated inside the play: from the year it began to the year its hours end.
+        // 'end': in the year the play ends, for a page that cannot know that year itself)
+        if (p.status_year === 'end') p.status_year = new Date(p.end).getFullYear();
+        if (p.status_year && p.end && p.status_year > new Date(p.end).getFullYear()) {
+          throw Object.assign(new HttpError(400,`Row ${i + 1} (${title}): Confirm the result for the selected year, or leave its date unknown.`),{details:{pickIndex:i}});
         }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
@@ -333,7 +347,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: "early"|"mid"|"late") | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
@@ -345,7 +359,7 @@ export function register(r, app, ctx) {
     if (!Object.hasOwn(STILL_ANSWERS, answer)) throw new HttpError(400, `answer must be one of ${Object.keys(STILL_ANSWERS).join(', ')}`);
     const found = db.prepare(`SELECT id FROM games WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.id);
     if (found.length !== ids.length) throw new HttpError(404, 'Game not found');
-    const what = { playing: 'Still playing', paused: 'On hold', beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped', unset: 'No status' }[answer];
+    const what = { playing: 'Still playing', paused: 'Paused', beaten: 'Beaten', completed: 'Completed', dropped: 'Dropped', unset: 'No status' }[answer];
     const label = ids.length === 1 ? `${what}: ${gameTitle(ids[0])}` : `${what}: ${ids.length} games`;
     return fix(c, { kind: 'still_playing', label, scope: { games: ids } }, () => answerStillPlaying(db, ids, answer));
   }, { query: FIX_Q, summary: 'Answer "Still playing?" for one game or many: playing (keep it, stop asking for 90 days), or the status it has now (paused, beaten, completed, dropped, unset)', body: '{ game_id | game_ids: [...], answer }', returns: `{ game_ids, answer }.${FIX_RET}` });
@@ -371,14 +385,15 @@ export function register(r, app, ctx) {
     const b = c.body || {};
     if (!('memory_year' in b)) checkSelectedGame(db, e.game_id, b.expected_game);
     checkSelectedCopy(e, b.expected_copy);
+    const minutes = 'minutes' in b ? wholeMinutes(b.minutes) : null;
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
         : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
-        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
-    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
+        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(minutes)}` : `Set the dates of ${of}`;
+    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c, minutes));
   }, HISTORY_DOC);
-  function historyPatch(c) {
+  function historyPatch(c, minutes) {
     const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
@@ -386,15 +401,19 @@ export function register(r, app, ctx) {
     // a game you added by hand: the hours you played before adding it are its history (set, or
     // changed, here); platforms report theirs
     const byHand = e.account_id == null && (e.platform === 'manual' || isPlaythrough(e));
-    let minutes = null;
-    if ('minutes' in b) {
+    if (minutes != null) {
       if (!byHand) throw new HttpError(400, 'Only a game added by hand takes hours played before it was added: platforms report their own');
-      minutes = Number(b.minutes);
-      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
+      if (minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
     }
     if (!e.baseline_min && !(minutes > 0) && !('memory_year' in b)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
-    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b) : null;
+    // (a finish already dated holds the play: its hours do not run on past that year)
+    const finishBy = () => {
+      const d = db.prepare('SELECT beaten_on, completed_on, dropped_on FROM games WHERE id = ?').get(e.game_id) || {};
+      const years = [d.beaten_on,d.completed_on,d.dropped_on].filter(Boolean).map(x => Number(String(x).slice(0,4))).filter(Boolean);
+      return years.length && !JSON.parse(e.meta || '{}').kept_playing ? Math.max(...years) : null;
+    };
+    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b,finishBy()) : null;
     const floor = byHand && knownLaunch(e);
     const checkStart = t => {
       if (floor && t && compareDates(dayOf(t),floor)<0) {
@@ -446,8 +465,7 @@ export function register(r, app, ctx) {
         if (e0 < s0) throw new HttpError(400, `Stretch ${i + 1} ends before it starts`);
         checkStart(s0);
         if (ts && s0 >= ts) throw new HttpError(400, `Stretch ${i + 1} starts after tracking began. Play from then on is already counted`);
-        const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
-        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `Stretch ${i + 1} needs hours of 0 or more (minutes: a whole number)`);
+        const m = x.minutes == null || x.minutes === '' ? null : wholeMinutes(x.minutes, `Stretch ${i + 1} minutes`);
         return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
       }).sort((x, y) => x[0] - y[0]);
       for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'Two stretches overlap. Each has to start after the one before it ends');
@@ -464,6 +482,7 @@ export function register(r, app, ctx) {
     // times one row was given (its note stays with the days it is on)
     if ('mode' in b || 'first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset) {
       delete h.left_out;
+      delete h.removed_rows;
       const notes = (h.row_edits || []).filter((x) => x[2].note != null).map(([from, to, x]) => [from, to, { note: x.note }]);
       if (notes.length) h.row_edits = notes; else delete h.row_edits;
     }

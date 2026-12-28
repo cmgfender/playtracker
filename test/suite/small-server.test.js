@@ -116,3 +116,25 @@ test('a request that waits behind a long answer is answered, not cut off', async
     })();`, { eval: true, workerData: server.address().port });
   assert.deepEqual(await new Promise((r, no) => { asking.once('message', r); asking.once('error', no); }), [200, 200]);
 });
+
+test('with too little memory for every page at once, what they kept makes room for the next, and the answers stay the same', { timeout: 120_000 }, (t) => {
+  const file = join(folder(t), 'library.db');
+  const run = (heap, script) => {
+    const r = spawnSync(process.execPath, [`--max-old-space-size=${heap}`, '--max-semi-space-size=1', '--expose-gc', '--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, TZ: 'UTC', NODE_TEST_CONTEXT: '' } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout.trim().split('\n').at(-1));
+  };
+  // a library whose file is large for the memory there is, though little of it is play
+  const ask = (padding) => `
+    const { openDb } = await import('./src/db.js'); const { memo, playMemo, roomFor } = await import('./src/services/stats.js');
+    const db = openDb(${JSON.stringify(file)});
+    db.exec('CREATE TABLE IF NOT EXISTS padding(x)'); if (${padding} && !db.prepare('SELECT 1 FROM padding').get()) db.exec('INSERT INTO padding VALUES (zeroblob(${padding}))');
+    let made = 0; const look = () => [memo(db, 'a', () => { made++; return Array.from({ length: 250000 }, (_, i) => i + 0.5); }).length, playMemo(db, 'b', () => { made++; return 7; })];
+    const out = [look()]; roomFor(db, '/api/v1/version'); out.push(look()); const before = made; roomFor(db, '/api/v1/legends'); out.push(look());
+    console.log(JSON.stringify({ before, made, out }));`;
+  const answers = [[250000, 7], [250000, 7], [250000, 7]];
+  assert.deepEqual(run(40, ask(0)), { before: 2, made: 2, out: answers }, 'a small library: nothing is made again');
+  assert.deepEqual(run(40, ask(100_000_000)), { before: 2, made: 4, out: answers }, 'a large one: only a page that needs the room takes it');
+  assert.deepEqual(run(2000, ask(100_000_000)), { before: 2, made: 2, out: answers }, 'nor with plenty of memory');
+});

@@ -685,13 +685,15 @@ function trackPlay(db) {
   // (a sitting that may reach back past it, whatever the time zone)
   const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
   const sat = `${early('OLD')} OR ${early('NEW')}`;
+  // (and one that ended before it, or may have: stats.js sittingParts tells them apart by sort_time)
+  const ended = (row) => `WHEN ${row}.sort_time < ${month.getTime() + 2 * 86_400_000}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
   // Import previews also depend on which copy and account a title will
   // join. Changes to covers, achievement counts or poll times do not count.
   const targets = ['id', 'account_id', 'ext_id', 'title', 'first_seen_at', 'playtime_min'];
   const owners = ['id', 'platform', 'name', 'created_at'];
-  const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
+  const times = 'entry_id, source, kind, basis, confidence, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
   const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', 'import_keys', ...others];
   // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
@@ -702,6 +704,8 @@ function trackPlay(db) {
     INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
     ${dayTriggers(since)}
     CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF ${times} ON main.sessions ${renew(['play', 'counted'], ['past', 'pastcounted'], sat)};
+    CREATE TEMP TRIGGER play_state_early_session_new AFTER INSERT ON main.sessions ${ended('NEW')} ${renew(['pastcounted'])};
+    CREATE TEMP TRIGGER play_state_early_session_gone AFTER DELETE ON main.sessions ${ended('OLD')} ${renew(['pastcounted'])};
     CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};

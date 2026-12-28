@@ -6,6 +6,8 @@ services:
     # build: .
     container_name: vestigo
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "7720:7720"
     volumes:

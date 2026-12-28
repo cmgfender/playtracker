@@ -39,3 +39,18 @@ test('a key sent in a header is hidden too, and ordinary words stay', async (t) 
   assert.match(said, /was refused for games/);
   assert.equal(keyHider('https://example.com/?key=a&token=')('a token a day'), 'a token a day', 'a very short value hides nothing');
 });
+
+test('a sign-in reply cut off on the way is told without the token it was bringing', async (t) => {
+  const whole = JSON.stringify({ access_token: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI3NzY2NTU0In0.c2lnbmF0dXJlLXNlY3JldA', token_type: 'bearer', expires_in: 3600, refresh_token: 'rt-0123456789abcdef' });
+  for (const cut of [whole.length - 1, 60, 140]) {
+    const said = await failure(t, () => new Response(whole.slice(0, cut), { status: 200, headers: { 'content-type': 'application/json' } }), 'https://ca.account.sony.com/api/authz/v3/oauth/token', { method: 'POST' });
+    for (const part of ['eyJhbGci', 'rt-0123', 'c2lnbmF0']) assert.ok(!said.includes(part), `${cut}: ${said}`);
+    assert.match(said, /returned invalid JSON/);
+  }
+  const list = await failure(t, () => new Response('{"titles":[{"name":"Monkey Island","minutes":90', { status: 200 }), 'https://example.com/titles');
+  assert.match(list, /Monkey Island/, 'a game list cut off is still quoted');
+  // one long piece of text, a page and not a list, is looked through in no time
+  const t0 = performance.now();
+  await failure(t, () => new Response(`"${'your session key is not a password token '.repeat(12_000)}`, { status: 200 }), 'https://example.com/page');
+  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
+});

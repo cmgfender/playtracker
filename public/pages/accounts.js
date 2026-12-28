@@ -59,11 +59,17 @@ export function scheduleFields(s, prefix = '') {
     </div>`;
 }
 
+/** Only the boxes the chosen kind of schedule needs. */
+export function showScheduleFields(root, prefix = '') {
+  const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
+  root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
+}
+
 export function bindScheduleFields(root, prefix = '') {
   const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
   if (!sel) return;
-  const upd = () => root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
-  sel.addEventListener('change', upd); upd();
+  sel.addEventListener('change', () => showScheduleFields(root, prefix));
+  showScheduleFields(root, prefix);
 }
 
 export function readSchedule(root, prefix = '') {
@@ -104,6 +110,7 @@ const FOR = {
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
   tachi: 'Rhythm games',
+  itch: 'PC games from the itch app',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
@@ -154,7 +161,7 @@ export async function accountModal(platforms, existing = null, label = existing?
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o[0].toUpperCase() + o.slice(1))}</option>`).join('')}</select>`
             : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
             : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false">`}
-          ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
+          ${f.type === 'password' && a.config[f.key] ? `<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it${info.fields.some((x) => x.key === 'url') ? ', or type it again if you change the address' : ''}.</div>` : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : (inApp && f.app_help) || f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>${f.more && f.more !== all[i + 1]?.more ? '</div></details>' : ''}`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
         ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
@@ -167,7 +174,7 @@ export async function accountModal(platforms, existing = null, label = existing?
         </ol></div>`}
         <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${info.about ? `<p class="small muted">${esc(info.notes)}</p>` : ''}${capabilityTable(info)}</details>
       </form>`,
-      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Unlink account" title="Unlink account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : 'Connect & import'}</button>`,
+      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Disconnect account" title="Disconnect account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : 'Connect & import'}</button>`,
       onMount(el, close) {
         bindScheduleFields(el, 'a_');
         bindAddressHints(el, info.label);
@@ -268,7 +275,7 @@ export async function accountModal(platforms, existing = null, label = existing?
             const r = await api('/accounts/test', { method: 'POST', body: { ...body, ...(existing ? { account_id: existing.id } : {}) } });
             if (ticket!==revision || !visible()) return;
             out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${plural(r.games, 'game')}, ${r.played} played, ${fmtHours(r.minutes)}h total.
-              <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
+              <div class="muted">${r.with_dates} of ${plural(r.games, 'title')} have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
           } catch (e) { if (ticket===revision && visible() && !atField(e)) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
         });
@@ -342,10 +349,10 @@ export async function accountModal(platforms, existing = null, label = existing?
           ].filter(Boolean).join(' and ');
           const hidden = a.hidden_games ? ` This account includes ${plural(a.hidden_games,'hidden game')}.` : '';
           const pause = !a.push && a.enabled ? ' To stop automatic checks and keep everything, cancel and choose Pause.' : '';
-          const message = `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
+          const message = `<strong>Disconnect <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
             `This removes ${time ? `<strong>${time}</strong>, plus ` : ''}this account’s sessions, session notes and achievements. Reconnecting may only restore totals.${pause}<br><br>` +
             'Your other accounts and manual plays stay. Games with your own status, dates, rating, game notes, favorite, custom name or chosen IGDB match stay too.';
-          if (!(await confirmBox(message, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(message, { ok: 'Disconnect & delete', danger: true, title: 'Disconnect account?' }))) return;
           ++revision;
           el.inert=true;
           try {
@@ -479,6 +486,7 @@ export async function accounts(view, stale) {
       ${a.push && !a.enabled ? '<p class="small muted">Reports are paused. Choose Resume, then send the latest totals from your tracker. Reports sent while paused aren’t saved.</p>' : ''}
       ${a.enabled && a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.enabled && !a.push && a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
+      ${a.enabled && a.achievements_private ? '<div class="small" style="color:var(--warn)">Steam keeps your achievements private. In Steam, open Edit Profile, then Privacy Settings, and set “Game details” to Public. They are read at the next sync.</div>' : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
       <div class="meta"><div><b>${(a.title_count ?? a.games ?? 0).toLocaleString()}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
       ${a.hidden_games || a.excluded_minutes ? `<p class="small muted">${[a.hidden_games && plural(a.hidden_games,'hidden game'), a.excluded_minutes && `${fmtMin(a.excluded_minutes,{precise:true})} excluded from totals`].filter(Boolean).join(' · ')}</p>` : ''}

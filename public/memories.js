@@ -119,10 +119,78 @@ export function retroClues(input, games, labels = null) {
   return matches;
 }
 
+// The days a remembered play's hours are spread over, or null when they get no dates (dateMemory on
+// the server). A year is spread whole unless a part of it is chosen. Play in the year a game came
+// out starts on its launch day, where that is known. Only from a launch day do many hours run on:
+// two days for each hour, two years at most (launchPlayEnd), and never past a last year that was
+// chosen (until: the launch year itself means "no later than that year") or a finish already dated
+// (finishBy). A year or a part of one that was chosen keeps all its hours.
+export const MEMORY_PARTS = { early:[1,4,'Early, January to April'], mid:[5,8,'Middle, May to August'], late:[9,12,'Late, September to December'] };
+export function memoryWindow(game, year, minutes, now = new Date(), until = null, part = null, finishBy = null) {
+  year = Number(year);
+  if (!year || !(minutes > 0)) return null;
+  const third = MEMORY_PARTS[part] || null;
+  const launch = year === game.year && !!game.release_on;
+  let start = new Date(year,third ? third[0]-1 : 0,1);
+  if (launch && new Date(game.release_on+'T00:00:00') > start) start = new Date(game.release_on+'T00:00:00');
+  until = Number(until) > year || (launch && Number(until) === year) ? Number(until) : null;
+  const last = new Date(until || year,until || !third ? 12 : third[1],1,0,0,0,-1);
+  let end = last;
+  if (launch && !until) {
+    const d = new Date(start);
+    d.setDate(d.getDate() + Math.min(730,Math.ceil(minutes/30)));
+    d.setMilliseconds(-1);
+    if (d > end) end = d;
+    const stop = Number(finishBy) >= year ? new Date(Number(finishBy)+1,0,1,0,0,0,-1) : null;
+    if (stop && end > stop) end = stop > last ? stop : last;
+  }
+  const whole = !launch && !third && !until;
+  // (ran: the hours left the year they began in, with nobody having chosen a last year)
+  return { start, end:end > now ? now : end, whole, until, open:end > now, ran:end > last };
+}
+const month = d => d.toLocaleDateString('en-US',{month:'short',year:'numeric'});
+export const memoryMonth = month;
+/** "from Dec 2001 to May 2002", "across 2003": where the hours go, in words. */
+export function memorySpan(w, year) {
+  if (w.whole) return 'across '+year+(w.open ? ' so far' : '');
+  const from = w.start.getMonth() || w.start.getDate() > 1 ? month(w.start) : year;
+  if (!w.open && from !== year && (w.until || w.end.getFullYear()) === w.start.getFullYear()) {
+    // (inside one year: "in Dec 2001", "from Mar 2001 to the end of 2001", "from Sep 1996 to Dec 1996")
+    if (month(w.start) === month(w.end)) return 'in '+month(w.start);
+    return 'from '+from+' to '+(w.until ? 'the end of '+w.until : month(w.end));
+  }
+  return 'from '+from+' to '+(w.open ? 'today' : w.until || month(w.end));
+}
+
+/** The last year of a play: the year it began, or the later year it ran until. */
+export const lastYear = (year,until) => year && Number(until) > Number(year) ? until : year;
 // The year someone played and the year they finished can be different.
 const milestone = {beaten:'beat it',completed:'got 100%',dropped:'stopped playing'};
 export function yearQuestion(status,year) {
   return year && Object.hasOwn(milestone,status) ? 'I '+milestone[status]+' in '+Number(year) : '';
+}
+/** "When did you beat it?": asked where a play covers more than one year. */
+export const finishQuestion = status => ({beaten:'When did you beat it?',completed:'When did you get 100%?',dropped:'When did you stop playing?'})[status] || '';
+/**
+ * The year a remembered play's result is dated in. It follows the play: the year it was played in,
+ * or the year its hours end in when they run on from a launch day. That year is the answer unless
+ * the player says otherwise (finish: '' is "not sure", a year is their own answer). A play that
+ * covers several years by the player's own word (a last year, or playing on after the ending) lets
+ * them choose among those years, and playing on after the ending leaves it open until they do.
+ * Returns { years, choose, value } (value null: no date), or null where there is nothing to date.
+ */
+export function memoryFinish({ game, status, kept, year, until, part, hours, finish }, now = new Date()) {
+  const first = Number(year);
+  if (!first || !Object.hasOwn(milestone,status)) return null;
+  const minutes = Math.round(Number(hours)*60);
+  const w = memoryWindow(game,first,Number.isFinite(minutes) ? minutes : 0,now,until,part);
+  const said = Number(until) > first;
+  const last = w ? w.end.getFullYear() : said ? Number(until) : first;
+  const choose = last > first && (said || (!!kept && status !== 'dropped'));
+  const years = choose ? Array.from({length:last-first+1},(_,i)=>first+i) : [last];
+  const usual = choose && kept && status !== 'dropped' ? null : last;
+  const own = finish == null || finish === '' ? null : Number(finish);
+  return { years, choose, value:finish === '' ? null : years.includes(own) ? own : usual };
 }
 export function yearAnswer(status,year,confirmed) {
   return yearQuestion(status,year) ? {status_year:confirmed ? Number(year) : null} : {};
@@ -134,13 +202,15 @@ export function yearSummary(row) {
 }
 
 export function memoryRows(picks) {
-  return Array.from(picks.values(), ({ game, status, kept, year, confirmed, hours, invalid, separate }, pickIndex) => {
+  return Array.from(picks.values(), (pick, pickIndex) => {
+    const { game, status, kept, year, until, part, hours, invalid, separate } = pick;
+    const finish = memoryFinish(pick);
     if (game.possible?.length && !separate)
       throw Object.assign(new Error('Check whether '+game.title+' is a different copy.'),{pickIndex,field:'[data-separate]'});
     const minutes = hours === '' ? null : Math.round(Number(hours) * 60);
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
       throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
-    return { title: game.title, ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...yearAnswer(status,year,confirmed), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, minutes };
+    return { title: game.title, ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(year && Object.hasOwn(MEMORY_PARTS,part || '') ? {part} : {}), minutes };
   });
 }

@@ -42,6 +42,42 @@ const width = (page, sel) => page.locator(sel).first().evaluate((e) => e.getBoun
 const noSideways = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing pushes the page sideways');
 
 describe('phone polish', UI, () => {
+  test('a session row beside an account name: a time stays in one piece at 320 px, and never breaks before PM with big text', async () => {
+    const { db } = S.app;
+    const acc = db.prepare("SELECT a.id, a.platform FROM accounts a JOIN entries e ON e.account_id = a.id WHERE e.game_id = ? LIMIT 1").get(gameId);
+    const other = db.prepare("INSERT INTO accounts(platform, name, config, state, created_at) VALUES (?, 'Sam', '{}', '{}', ?)").run(acc.platform, Date.now()).lastInsertRowid;
+    const name = db.prepare('SELECT name FROM accounts WHERE id = ?').get(acc.id).name;
+    db.prepare("UPDATE accounts SET name = 'Charles' WHERE id = ?").run(acc.id);
+    const entry = db.prepare('SELECT id FROM entries WHERE game_id = ? AND account_id = ?').get(gameId, acc.id).id;
+    const day = new Date(); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - 1);
+    const at = (h, m) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
+    const id = db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, created_at, confidence) VALUES (?, 'sync', 'play', 143, ?, ?, ?, ?, ?, 'exact')")
+      .run(entry, at(10, 26), at(12, 49), at(10, 26), at(12, 49), Date.now()).lastInsertRowid;
+    try {
+      for (const root of [0, 28]) {
+        for (const path of [`/sessions?game=${gameId}`, `/game/${gameId}`]) {
+          const h = await inApp(path, { root, viewport: { width: 320, height: 640 } });
+          try {
+            const row = h.page.locator(`.sess[data-sid="${id}"] .when-c`).first();
+            await row.waitFor();
+            const tops = await row.evaluate((e) => {
+              const out = []; const walk = document.createTreeWalker(e.querySelector('.rng') || e, NodeFilter.SHOW_TEXT);
+              for (let n = walk.nextNode(); n; n = walk.nextNode()) { const r = document.createRange(); r.selectNodeContents(n); out.push([n.data, new Set([...r.getClientRects()].filter((x) => x.width > 1).map((x) => Math.round(x.top))).size, r.getBoundingClientRect().top]); }
+              return out;
+            });
+            assert.ok(tops.every(([, lines]) => lines === 1), `${path} at ${root}: ${JSON.stringify(tops)}`);
+            if (!root && path.startsWith('/sessions')) assert.ok(Math.abs(tops[0][2] - tops.at(-1)[2]) < 3, `${path}: both times on one line ${JSON.stringify(tops)}`);
+            await noSideways(h.page);
+          } finally { await h.close(); }
+        }
+      }
+    } finally {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(other);
+      db.prepare('UPDATE accounts SET name = ? WHERE id = ?').run(name, acc.id);
+    }
+  });
+
   test('the app fills in Nintendo\'s link, so its steps say to tap the button; a browser\'s say to copy it', async () => {
     const app = await inApp('/accounts?add=1');
     try {
@@ -315,6 +351,32 @@ describe('phone polish', UI, () => {
         await page.goto(`${empty.origin}/library`);
         await page.locator('#lib-items', { hasText: 'This library is read only' }).waitFor();
         assert.equal(await page.locator('#lib-items :is(.btn, a):visible').count(), 0, 'nothing offered that could only fail');
+      } finally { await close(); }
+    } finally { empty.close(); }
+  });
+
+  test('a filter that is on leaves the four filters on one line', async () => {
+    S.app.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) VALUES (?, 'genre', 'Platform')").run(gameId); // (Genre shows once a game has one)
+    for (const viewport of [SE, PHONE]) {
+      const { page, close } = await inApp('/library?status=playing', { viewport });
+      try {
+        await page.locator('#lib-pills .pill').first().waitFor();
+        const tops = await page.locator('#lib-filters .fbtn').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().top)));
+        assert.equal(tops.length, 4);
+        assert.equal(new Set(tops).size, 1, `${viewport.width} px: ${tops}`);
+        await noSideways(page);
+      } finally { await close(); }
+    }
+  });
+
+  test('an empty library has nothing done yet: no full bars, no praise', async () => {
+    const empty = await startApp();
+    try {
+      const { page, close } = await inApp('/librarian/checkup', { origin: empty.origin });
+      try {
+        await page.locator('.tidy-meter').first().waitFor();
+        assert.deepEqual(await page.locator('.tidy-bar i').evaluateAll((l) => l.map((e) => e.getBoundingClientRect().width)), [0, 0, 0, 0]);
+        assert.deepEqual(await page.locator('.tidy-meter .sub').allTextContents(), ['No games yet', 'No games played yet', 'None from before Vestigo', 'No games yet']);
       } finally { await close(); }
     } finally { empty.close(); }
   });

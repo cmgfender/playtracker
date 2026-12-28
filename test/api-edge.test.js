@@ -43,6 +43,83 @@ describe('API edges: lifetime totals', () => {
   });
 });
 
+test('only complete durations change playtime, including in previews and edits', async (t) => {
+  guardNetwork();
+  t.after(restoreNetwork);
+  const h = await startApp();
+  t.after(() => h.close());
+  const id = await addGame(h, 'Clock');
+  const s = await logSession(h, id, Date.now() - 3 * DAY, 50, { note: 'first try' });
+  const bad = async (method, path, body) => {
+    const r = await h.call(method, path, body);
+    assert.equal(r.status, 400, JSON.stringify({ path, body, response: r.body }));
+  };
+  for (const minutes of ['1:15', '60 min', '2e2', '0x80', 70.5, 1e-7, [120], true, { toString: 2 }]) {
+    await bad('POST', '/sessions?dry_run=true', { game_id: id, minutes });
+    await bad('POST', '/sessions', { game_id: id, minutes, hours: 1 });
+    await bad('PATCH', '/sessions/' + s.id, { minutes, note: 'changed' });
+    await bad('POST', '/entries/' + s.entry_id + '/playtime', { playtime_minutes: minutes });
+    await bad('POST', '/games', { title: 'Invalid play', history: { minutes } });
+  }
+  for (const hours of [true, [2], '1:30', '0x10', { toString: 1 }]) {
+    await bad('POST', '/sessions', { game_id: id, hours });
+  }
+  assert.deepEqual(h.db.prepare('SELECT minutes,note FROM sessions').all().map(x => [x.minutes,x.note]), [[50,'first try']]);
+  assert.equal(h.db.prepare('SELECT count(*) AS n FROM games').get().n, 1);
+  assert.equal((await h.get('/games/' + id)).minutes, 50);
+  await bad('POST', '/games/' + id + '/add-play', { sessions: [{ minutes: 15 }, { minutes: '1:15' }] });
+  assert.equal((await h.get('/games/' + id)).minutes, 50);
+  assert.equal((await h.patch('/sessions/' + s.id, { minutes: '75.0' })).minutes, 75);
+  assert.equal((await h.post('/sessions', { game_id: id, hours: '1.5' })).minutes, 90);
+  assert.equal((await h.post('/entries/' + s.entry_id + '/playtime', { playtime_minutes: '170' })).delta, 5);
+});
+
+test('blank or malformed history cannot erase earlier play, but an explicit zero can', async (t) => {
+  guardNetwork();
+  t.after(restoreNetwork);
+  const h = await startApp();
+  t.after(() => h.close());
+  const game = await h.post('/games', { title: 'Classic', history: { minutes: 600, first_played_at: '2004-05-02' } });
+  const entry = () => h.db.prepare('SELECT id,baseline_min,playtime_min,hist FROM entries WHERE game_id=?').get(game.id);
+  const before = entry();
+  const path = '/entries/' + before.id + '/history';
+  for (const minutes of [null, '', '  ', false, true, [], [5], '0x10', { toString: 2 }]) {
+    for (const suffix of ['', '?dry_run=true']) {
+      const r = await h.call('PATCH', path + suffix, { minutes });
+      assert.equal(r.status, 400, JSON.stringify({ minutes, response: r.body }));
+      assert.deepEqual(entry(), before);
+    }
+  }
+  const stretches = [
+    { first_played_at: '2004-05-02', last_played_at: '2004-05-05', minutes: [100] },
+    { first_played_at: '2004-06-02', last_played_at: '2004-06-05' },
+  ];
+  assert.equal((await h.call('PATCH', path, { stretches })).status, 400);
+  assert.equal((await h.call('POST', '/games/' + game.id + '/playthroughs', { platform: 'PS2', minutes: [5] })).status, 400);
+  assert.deepEqual(entry(), before);
+  const cleared = await h.patch(path, { minutes: 0 });
+  assert.equal(entry().playtime_min, 0);
+  await h.post('/changes/' + cleared.change.id + '/undo');
+  assert.equal(entry().playtime_min, 600);
+});
+
+test('a day without times cannot silently spill into tomorrow when added or edited', async (t) => {
+  guardNetwork();
+  t.after(restoreNetwork);
+  const h = await startApp();
+  t.after(() => h.close());
+  const game_id = await addGame(h, 'One day');
+  const date = '2024-06-12';
+  const s = await h.post('/sessions', { game_id, date, minutes: 60 });
+  assert.equal((await h.call('POST', '/sessions', { game_id, date, minutes: 1441 })).status, 400);
+  assert.equal((await h.call('PATCH', '/sessions/' + s.id, { minutes: 1500 })).status, 400);
+  assert.equal((await h.call('POST', '/sessions', { game_id, date: ' ' + date + ' ', hours: 25 })).status, 400);
+  assert.equal((await h.get('/games/' + game_id)).minutes, 60);
+  assert.equal((await h.patch('/sessions/' + s.id, { minutes: 1440 })).minutes, 1440);
+  const exact = await logSession(h, game_id, Date.now() - 5 * DAY, 1500);
+  assert.equal(exact.minutes, 1500, 'explicit times can still cross midnight');
+});
+
 describe('API edges: text fields', () => {
   let h; let acc; let game; let session;
   before(async () => {

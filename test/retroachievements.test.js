@@ -244,3 +244,21 @@ test('an answer without its time is asked for again, never saved as 0', async ()
     assert.equal(entry(2).playtime_min, 120);
   });
 });
+
+test('achievements that came with the time played are not asked for again', async () => {
+  const now = Date.now();
+  const s = site([{ id: 1, title: 'Super Metroid', console: 'SNES/Super Famicom', last: now - 30 * DAY, sec: 36_000, ach: [{ ID: 5, Title: 'First', NumAwarded: 50, DateEarned: stamp(now - 31 * DAY) }] }]);
+  const { svc, id, entry, db } = service();
+  await withSite(s, async () => {
+    await svc.sync(id);
+    s.asked.length = 0;
+    const ctx = svc.ctxFor(svc.account(id), { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} } });
+    const { updates } = await ra.enrich(svc.account(id), [entry(1)], ctx);
+    assert.deepEqual(s.asked, []);
+    assert.equal(updates[0].achievements[0].name, 'First');
+    assert.deepEqual(updates[0].anchors, [Math.floor((now - 31 * DAY) / 1000) * 1000]);
+    await ra.achievements(svc.account(id), [entry(1)], ctx);
+    assert.deepEqual(s.asked, ['GetGameInfoAndUserProgress:1'], 'asked for again, it is read again');
+  });
+  db.close();
+});

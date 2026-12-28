@@ -60,7 +60,7 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 
 ## Findings and fixes
 
-- A subscriber choosing an iPhone album previously triggered the server folder listing. The new phone client can read its library and check sign-in without listing the folder. Tested with password authentication, a missing mount and an empty library.
+- Choosing an iPhone album previously triggered the server folder listing. The new phone client can read its library and check sign-in without listing the folder. Tested with password authentication, a missing mount and an empty library.
 - Copy numbers could turn originals into sequels. An ambiguous suffix now requires review. Explicit release years and Steam IDs survive parsing.
 - The server now distinguishes intentionally unassigned captures from corrections whose game became unavailable. Intentional choices stay in All and leave Review until reset.
 
@@ -71,4 +71,4 @@ The original checks below used a 1.0.11 server base with synthetic libraries. Th
 
 ## Still to check
 
-Use a dedicated read-only Unraid mount with a synthetic library. Confirm sign-in, scrolling, video seeking, a missing mount and reattaching it. Review a game with several releases. Check a web-only login, a subscribed iPhone using the folder and album independently, and an older server. No live update or publication was performed.
+Use a dedicated read-only Unraid mount with a synthetic library. Confirm sign-in, scrolling, video seeking, a missing mount and reattaching it. Review a game with several releases. Check a web-only login, an iPhone using the folder and album independently, and an older server. No live update or publication was performed.

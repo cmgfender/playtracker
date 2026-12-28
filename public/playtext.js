@@ -775,7 +775,7 @@ function guessOn(p, win, ctx, idx, asks, why, prev) {
   const copy0 = ctx.copyOn ? consoleOf(idx, ctx.copyOn) || { platform: null, label: ctx.copyOn } : null;
   // your copy's console, if it existed then (an Xbox 360 copy of a game you played in 1998 was not that play)
   const copy = copy0 && (!startYear || !LAUNCH[copy0.platform] || LAUNCH[copy0.platform] <= startYear) ? copy0 : null;
-  if (copy && (!then.length || then.some((c) => c.platform === copy.platform))) { why.push(`Console: your copy’s, ${copy.label}`); return { ...copy, by: 'copy' }; }
+  if (copy && (!then.length || then.some((c) => c.platform === copy.platform))) { why.push(`Console: ${copy.label}, as your copy`); return { ...copy, by: 'copy' }; }
   if (then.length === 1) {
     why.push(all.length === 1 ? `Console: the only one it came out on` : `Console: the only one it was out on in ${startYear}`);
     return { ...then[0], by: all.length === 1 ? 'only' : 'launch' };
@@ -793,6 +793,8 @@ export function readPlayText(text, ctx = {}) {
   const src = String(text || '').slice(0, 500);
   const res = { plays: [], asks: [], warn: [], marks: [], unused: [] };
   if (!src.trim()) return res;
+  // "-5 hours of Hades", "remove 2 hours": this only adds play, and read as 5 hours it would do the opposite
+  if (/^\s*(?:[-−]\d|(?:minus|remove|subtract|delete|take (?:away|off))\s+(?:an?\b|\d))/i.test(src)) res.asks.push({ kind: 'minus' });
   // separate plays: "summer 1998 and again in 2008 on Xbox 360", "…; then 2010", "…, then…"
   const cuts = [0];
   for (const m of src.toLowerCase().matchAll(/;|\bthen\b|\band\s+(?=(?:again|later|also|another time|once more)\b)|,\s*(?=(?:again|later)\b)|\band\s+(?=(?:in|on|during)\s+(?:\d{4}|'\d{2})\b)/g)) cuts.push(m.index);
@@ -877,7 +879,10 @@ export function readPlayText(text, ctx = {}) {
     const list = wins.length ? wins : [null];
     list.forEach((x, j) => {
       const m = each == null ? null : j === n - 1 ? minutes - each * (n - 1) : each;
-      if (x && m && m / days(x.from, x.to) > 14 * 60) warn.push(`That is about ${Math.round(m / days(x.from, x.to))} minutes a day (${Math.round(m / 60 / days(x.from, x.to))} hours): more than fits, but you can save it.`.replace(/about (\d+) minutes a day \((\d+) hours\)/, 'about $2 hours a day'));
+      if (x && m && m / days(x.from, x.to) > 14 * 60) {
+        const h = Math.round(m / 60 / days(x.from, x.to));
+        warn.push(`That is about ${h} hours a day${m / days(x.from, x.to) > 24 * 60 ? ', more than a day has' : ''}. Check the hours and the dates. You can still save it.`);
+      }
       if (j === n - 1 && x && (p.status === 'beaten' || p.status === 'completed')) c.beatInSentence = x.to;
       // one day with hours, where sessions can be logged: a session of that day, not a playthrough
       // a console you named that none of your copies is on (N64, with an Xbox copy): a play on that

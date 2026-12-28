@@ -5,7 +5,7 @@ import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
 import { libraryId } from '../../reporting/library.js';
 import { endHomeKey, saveHome } from '../../services/homeassistant.js';
-import { destination, sendTest } from '../../services/webhook.js';
+import { destination, sendTest, withoutShown } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -24,7 +24,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()) };
   }, { summary: 'Get settings' });
   r.put('/api/v1/settings', (c) => {
-    const v = validateSettings(c.body || {});
+    const v = validateSettings(withoutShown(c.body, settings.all()) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
@@ -56,7 +56,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
   r.post('/api/v1/notifications/test', async (c) => {
-    const v = validateSettings(Object.fromEntries(Object.entries(c.body || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    const v = validateSettings(Object.fromEntries(Object.entries(withoutShown(c.body, settings.all()) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const saved = settings.all();
     const s = { ...saved, ...v.values };
@@ -85,7 +85,7 @@ export function register(r, app, ctx) {
   // Pending pairings live in memory only, for ten minutes.
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
-  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const pairings = app.pairings || new Map(); // secret id -> { code, name, created, token }
   const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
   const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
   r.post('/api/v1/pair', (c) => {
@@ -96,7 +96,8 @@ export function register(r, app, ctx) {
     const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
     if (mine.length >= 3) pairings.delete(mine[0][0]);
     if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
-    const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
+    const fallback = c.body.for === 'homeassistant' ? 'Home Assistant' : 'Apple TV';
+    const name = String(c.body.name || fallback).replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
@@ -126,11 +127,22 @@ export function register(r, app, ctx) {
     const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);
     if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
+    // Leave a code pending if it was typed on the other device's screen.
+    // Existing clients that send only the code can still pair.
+    const kind = p.home ? 'homeassistant' : 'tv';
+    if (c.body.for != null && c.body.for !== kind) {
+      throw new HttpError(400, p.home ? 'Enter this code in Settings › Home Assistant.' : 'This code belongs to a TV. Choose Pair a TV in Settings.');
+    }
     const t = p.home ? auth.createHomeToken(p.name) : auth.createToken(p.name, 'read');
     if (p.home) libraryId(settings); // what Home Assistant tells one library from another by
     if (p.home && typeof c.body.changes === 'boolean') saveHome(db, { changes: c.body.changes });
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
   }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code, changes?: boolean (Home Assistant: may it use the timer, log play and set a status or rating) }', returns: '{ ok, name, token_id, for: tv|homeassistant }' });
-  r.delete('/api/v1/tokens/:id', async (c) => { const id = routeId(c.params.id); await endHomeKey(db, app.reporting, id); db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id); return { ok: true }; }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
+  r.delete('/api/v1/tokens/:id', (c) => {
+    const id = routeId(c.params.id);
+    // A replacement pairing may reuse the number as soon as this key is gone.
+    if (!endHomeKey(db, app.reporting, id)) db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
+    return { ok: true };
+  }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
 }

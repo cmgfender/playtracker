@@ -35,6 +35,16 @@ function otherPlayer(obj, xuid) {
   return (player != null && String(player) !== String(xuid)) || (grouped != null && String(grouped) !== String(xuid));
 }
 
+/** Is this a reply with a list of stats (empty or not), and not an empty or error answer in its place? */
+export function statsReply(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return false;
+  for (const [k, v] of Object.entries(obj)) {
+    if (/^(statlistscollection|groups|stats)$/i.test(k) && Array.isArray(v)) return true;
+    if (v && typeof v === 'object' && statsReply(v, depth + 1)) return true;
+  }
+  return false;
+}
+
 /** Find the requested player's minutes, distinguishing a mismatched reply from a missing stat. */
 export function findMinutesPlayed(obj, xuid = null, titleId = null) {
   let mismatch = false;
@@ -80,6 +90,12 @@ export function envelopeCode(reply) {
   const c = reply && typeof reply === 'object' && !Array.isArray(reply) && 'content' in reply ? Number(reply.code) : 0;
   return Number.isFinite(c) ? c : 0;
 }
+
+/**
+ * The same, only when it says to come back later (429, 5xx). For achievement and capture lists, where a
+ * reply without a list is "this title has none": an outage must not be stored as that.
+ */
+const laterCode = (reply) => { const c = envelopeCode(reply); return c === 429 || c >= 500 ? c : 0; };
 
 /** The service's own words for a refusal (Xbox: Description/ErrorType), for diagnostics; never a value of the player's. */
 export function errorText(reply) {
@@ -279,6 +295,8 @@ export function parseAchievementTitles(payload) {
 
 // the achievement title list is read again at most this often (only while titleHistory is at its cap)
 export const ACH_TITLES_EVERY = 24 * 3_600_000;
+// screenshot and game clip times are read again at most this often
+const CAPTURES_EVERY = 24 * 3_600_000;
 // pages of it read at most in one go, and titles kept from it at most
 const ACH_TITLES_PAGES = 10;
 const BEYOND_CAP_MAX = 3000;
@@ -389,7 +407,7 @@ export const xbox = {
     play_count: null,
     per_device: 'devices the title is available on (not per-device minutes)',
     presence: 'presence: current title + placement (Full/Snapped)',
-    history_anchors: 'Achievement unlock times (modern + Xbox 360 titles) and screenshot / game clip capture dates (2 requests per enrichment run)',
+    history_anchors: 'Achievement unlock times (modern + Xbox 360 titles) and screenshot / game clip capture dates (2 requests a day while history is read)',
     achievements: 'achievements/player (the enrichment request): names, icons, gamerscore, rarity, unlock times; read again after new play (1 request per page of a title - most have one - above the 30% reserve; long lists go on from where the budget stopped them)',
     rate_limit: 'OpenXBL: 150 requests/hour on the free plan (configurable for paid plans)',
     limitations: [
@@ -784,6 +802,9 @@ export const xbox = {
         else {
           stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           minutes = findMinutesPlayed(stats, xuidNow, extId);
+          // an empty reply, or one with no list of stats at all, is no answer, not a title without a
+          // playtime stat: read it again
+          if (minutes == null && !statsReply(stats)) throw new ProviderError('Xbox sent an empty answer for this game\'s playtime');
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {
@@ -1030,7 +1051,7 @@ export const xbox = {
   async presence(account, ctx) {
     if (account.state.verify_xuid) return null;
     if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 1) < 3) return null; // leave room for syncs
-    const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0 });
+    const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: laterCode });
     const data = unwrap(raw);
     const people = Array.isArray(data) ? data : data?.people || [data];
     const me = account.state.xuid
@@ -1062,14 +1083,21 @@ export const xbox = {
     const headers = this.headers(account);
     const gap = spacer(1000);
     const updates = [];
-    // screenshots + game clips: two requests for the whole library, moments of real play
+    // screenshots + game clips: two requests for the whole library, moments of real play. A long
+    // back-fill runs every half hour and these date play from before it, so a day's runs share one read
     const captures = new Map();
     const reserve = Math.ceil(this.hourlyLimit(account) * 0.3);
     for (const kind of ['screenshots', 'gameclips']) {
+      const key = `xbox:${kind}:${account.id}:${xuid}`;
+      const known = ctx.cache?.get(key)?.value;
+      if (known) { captureTimes(known, captures); continue; }
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) return { updates };
       try {
         await gap();
-        captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0 }), captures);
+        const times = captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0, bodyStatus: laterCode }));
+        const kept = [...times].flatMap(([titleId, list]) => list.map((ms) => ({ titleId, dateTaken: new Date(ms).toISOString() })));
+        captureTimes(kept, captures);
+        ctx.cache?.set(key, kept, CAPTURES_EVERY);
       } catch (err) {
         if (err.rateLimited) return { updates };
         ctx.warn?.(`Xbox ${kind}: ${err.message}`);
@@ -1123,7 +1151,7 @@ export const xbox = {
       await gap(); budget.calls++;
       let r;
       try {
-        r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0 });
+        r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0, bodyStatus: laterCode });
       } catch (err) {
         if (err.auth || (!from && !replies.length)) throw err;
         // a token from an earlier read that is refused (expired): from the first page again
@@ -1211,7 +1239,7 @@ export const xbox = {
       let cut = false;
       for (;;) {
         await gap(); budget.calls++;
-        const r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0 });
+        const r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0, bodyStatus: laterCode });
         replies.push(r);
         const page = parseXboxAchievements(r, e.ext_id);
         items.push(...page);

@@ -5,6 +5,7 @@ import { freeName, namesake } from '../../services/accountnames.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { identityOf } from '../../providers/serveruser.js';
+import { baseUrl } from '../../providers/address.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
@@ -21,7 +22,7 @@ import { publicAccount, requireReportAccount, requireFields, cleanFields, mask, 
 /** Registers this file's routes on r, in the order they have always had. */
 import { assumedSql, ASSUMED_PREFIX } from '../../services/assumed.js';
 // a game kept when its service is unlinked says the service's name, not its key
-const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi' };
+const SERVICE_NAMES = { __proto__: null, retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io' };
 
 export function register(r, app, ctx) {
   const { clamp, preview, arr, db, settings, sync, offered, signIns, dry, assumeInStep } = ctx;
@@ -111,6 +112,7 @@ export function register(r, app, ctx) {
     // (a fresh token for an account that is here: only its reply says so)
     const [was, now] = [mine, { platform, state: res.state }].map((a) => a && a.platform === platform ? playerOf(a) : null);
     if (was && now && was.split(':')[0] !== now.split(':')[0]) throw new HttpError(409, `This sign-in belongs to another ${p.label} account. Connect it as a new account so the two stay separate.`);
+    app.checkMemberSource?.(platform,config,res.state);
     const [twin] = samePlayer(db, { id: mine?.id, platform, config, state: res.state });
     if (twin && !mine) throw new HttpError(409, connectedTwice(p, twin));
     let presence = null;
@@ -139,6 +141,7 @@ export function register(r, app, ctx) {
 
   /** The same account linked a second time would count every hour again. Steam's own check is above. */
   function checkTwice(platform, config, except) {
+    app.checkMemberSource?.(platform, config);
     if (platform === 'steam') return;
     const mine = new Set(signInKeys(platform, config));
     for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
@@ -185,8 +188,10 @@ export function register(r, app, ctx) {
     const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
     objectField(b, 'schedule');
     const changed = new Set();
+    const given = new Set();
     for (const [k, v] of Object.entries(cleanFields(a.platform, objectField(b, 'config') || {}))) {
       if (typeof v === 'string' && v.startsWith('••••••') && v === mask(a.config[k])) continue;
+      given.add(k);
       if (v !== a.config[k]) changed.add(k);
       config[k] = v;
     }
@@ -199,6 +204,11 @@ export function register(r, app, ctx) {
     }
     if (providers[a.platform]?.fields.some(f => changed.has(f.key) && (f.required || f.type === 'password'))) {
       requireFields(a.platform, config);
+    }
+    // SEC: a saved sign-in goes only to the server it was saved for. (The same address typed another way is no move.)
+    if (changed.has('url') && a.config.url && baseUrl(config.url) !== baseUrl(a.config.url)) {
+      const kept = providers[a.platform]?.fields.find((f) => f.type === 'password' && a.config[f.key] && !given.has(f.key));
+      if (kept) throw new HttpError(400, `Type the ${kept.label} again for the new address`, { field: kept.key });
     }
     if (a.platform==='steam' && config.steam_id!==a.config.steam_id) {
       checkSteam(config,a.id);
@@ -422,9 +432,25 @@ export function register(r, app, ctx) {
   r.post('/api/v1/accounts/:id/presence', (c) => {
     const a = sync.account(routeId(c.params.id));
     requireReportAccount(a);
-    const playing = arr(c.body.playing, 'playing').filter((p) => p && typeof p === 'object' && (p.id ?? p.ext_id ?? p.title) != null).map((p) => ({ extId: String(p.id ?? p.ext_id ?? p.title), title: textOr(p.title), device: textOr(p.device) }));
-    return sync.applyPresence(a, playing, { intervalSec: toInt(c.body.interval_sec, 120) });
-  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times. A paused custom tracker returns 409.', body: '{ playing: [{ id, title? }], interval_sec? }' });
+    if (c.body.playing === null) throw new HttpError(400, 'Send an empty playing list to stop.');
+    const items = arr(c.body.playing, 'playing');
+    const playing = [];
+    for (const p of items) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+      const id = p.id ?? p.ext_id ?? p.title;
+      if (id == null) continue;
+      if (!['string', 'number'].includes(typeof id) || !String(id).trim() || (typeof id === 'number' && !Number.isFinite(id))) {
+        throw new HttpError(400, 'Each playing ID must be text or a number.');
+      }
+      playing.push({ extId: String(id), title: textOr(p.title), device: textOr(p.device) });
+    }
+    // A nonempty list with no usable observation is not a stop.
+    if (items.length && !playing.length) throw new HttpError(400, 'Give a game ID or send an empty playing list to stop.');
+    const raw = c.body.interval_sec ?? 120;
+    const interval = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : raw;
+    if (!Number.isInteger(interval) || interval < 1 || interval > 86400) throw new HttpError(400, 'interval_sec must be a whole number of seconds from 1 to 86400.');
+    return sync.pushPresence(a, playing, interval);
+  }, { summary: 'Push "currently playing" for an account (e.g. from Home Assistant); used to pin sessions to exact times. A paused custom tracker returns 409.', body: '{ playing: [{ id, title?, device? }] (current list for this account, [] to stop), interval_sec? (1 to 86400, default 120) }' });
 
   r.post('/api/v1/accounts/:id/enrich', async (c) => {
     const a = sync.account(routeId(c.params.id));

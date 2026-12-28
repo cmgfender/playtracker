@@ -1,7 +1,7 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml, uncertainSave } from './fix.js';
-import { memoryKey as fold, memorySearch, memoryRows, retroClues, yearQuestion, yearSummary } from '../memories.js';
+import { finishQuestion, lastYear, MEMORY_PARTS, memoryFinish, memoryKey as fold, memoryMonth, memorySearch, memoryRows, memorySpan, memoryWindow, retroClues, yearQuestion, yearSummary } from '../memories.js';
 import { BRAND } from '../brand.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -19,22 +19,21 @@ function outcome(r) {
 }
 function totals(r) {
   if (!r.year && !r.minutes) return 'No dates or hours added.';
+  // (with both, the sentence about where the hours go says the year and the hours)
+  if (r.year && r.minutes) return [r.kept_playing ? 'Includes your time after the ending.' : '',r.status_year===null ? yearSummary(r) : ''].filter(Boolean).join(' ');
   const time = r.minutes ? exactPlaytime(r.minutes) + (r.kept_playing ? ' in all, including time after the ending' : ' in all') : 'No hours added';
   return r.year ? r.year+' · '+time+(r.status_year===null ? '. '+yearSummary(r) : '') : time+'. No dates added.';
 }
-function timing(g,year,hours,kept=false) {
-  if (kept && !hours) return year ? 'We’ll save the year you played. Hours stay unknown.' : 'That’s enough to save. No dates or hours will be added.';
-  if (kept && !year) return 'Include all your time, even after the ending. It counts once in your total, with no dates.';
-  if (!hours) return year ? 'We’ll save the year. No hours will be added.' : 'Leave either field blank if you’re not sure.';
-  if (!year) return 'These hours count in your total. Choose a year to put them on the chart.';
-  const launch = Number(year)===g.year;
-  if (launch && !g.release_on) return 'Saved as '+esc(year)+'. We don’t know the launch day. Your hours count in your total, but stay off the chart until you add dates.';
-  const now = new Date(), current = Number(year)===now.getFullYear();
-  const start = launch ? Number(g.release_on.slice(5,7))-1 : 0;
-  const end = current ? now.getMonth() : 11;
-  const dates = (launch ? releaseLabel(g) : 'Jan 1, '+year)+' – '+(current ? 'today' : 'Dec 31, '+year);
-  const months = Array.from('JFMAMJJASOND',(m,i)=>`<span class="${i>=start && i<=end?'on':''}">${m}</span>`).join('');
-  return `<b>Where your hours will show</b><span>${esc(dates)}</span><span class="mem-months" aria-hidden="true">${months}</span>`;
+// One plain sentence: what will be saved, and where the hours go.
+const minutesOf = hours => { const m = Math.round(Number(hours)*60); return Number.isFinite(m) && m > 0 ? m : 0; };
+function timing(g,year,minutes,until,part) {
+  const last = lastYear(year,until);
+  if (!minutes) return year ? 'Saved under '+esc(year)+(last===year ? '' : ' to '+esc(last))+'. No hours added.' : 'Not sure when or how long? Leave these as they are.';
+  const time = exactPlaytime(minutes);
+  if (!year) return time+' goes in your total, with no dates.';
+  const w = memoryWindow(g,year,minutes,new Date(),until,part);
+  const span = memorySpan(w,year);
+  return time+(span.startsWith('in ') ? ', all ' : ', spread ')+esc(span)+'.';
 }
 const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
 // Decorative media behind the actual cover. If artwork is unavailable,
@@ -118,18 +117,57 @@ export async function rememberGames(view, stale) {
     back.textContent = reviewing ? 'Back' : onlyPicked ? 'Browse' : 'View picks';
     go.textContent = inspectSave ? 'Check recent fixes' : busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
   }
-  function confirmation(pick) {
-    const label = yearQuestion(pick.status,pick.year);
-    return label ? `<label><input type="checkbox" data-confirm-year ${pick.confirmed?'checked':''}>${esc(label)}</label>` : '';
+  const partOf = pick => `<label class="mem-progress">What part of ${esc(pick.year)}?<select class="input" data-part>
+    ${option('','The whole year',!pick.part)}${Object.entries(MEMORY_PARTS).map(([k,v])=>option(k,v[2],k===pick.part)).join('')}</select></label>`;
+  // The usual time to beat it, offered as a start when you beat it and don't remember the hours.
+  function typical(g,pick) {
+    const n = (String(g.hours || '').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    if (!n.length || !finished(pick.status)) return '';
+    const mid = n.reduce((a,x)=>a+x,0)/n.length, h = mid < 5 ? Math.round(mid*2)/2 : Math.round(mid);
+    return `<button type="button" class="link linkbtn mem-typical" data-typical="${h}" ${pick.hours ? 'hidden' : ''}>Not sure? Use about ${h} ${h===1?'hour':'hours'}, the usual time to beat it</button>`;
   }
-  function resetYearConfirmation(row,pick) {
-    pick.confirmed=false;
+  // The year the result is dated in follows the play, already ticked: untick it for "not sure".
+  // A play that covers several years by your own word asks which of them (memoryFinish).
+  function confirmation(pick) {
+    const f = memoryFinish(pick);
+    if (!f) return '';
+    if (!f.choose) return `<div class="mem-finish"><label><input type="checkbox" data-confirm-year value="${f.years[0]}" ${f.value?'checked':''}>${esc(yearQuestion(pick.status,f.years[0]))}</label></div>`;
+    return `<label class="mem-progress">${esc(finishQuestion(pick.status))}<select class="input" data-finish-year>
+      ${f.years.map(y=>option(y,y,y===f.value)).join('')}${option('','Not sure',f.value===null)}</select></label>`;
+  }
+  const said = pick => { const f = memoryFinish(pick); return outcome({status:pick.status,kept_playing:pick.kept,...(f?.value ? {status_year:f.value} : {})}); };
+  // "Played it until": the last year of the play. Where many hours run on from a launch day into
+  // the next year, the question is on the card with our guess chosen, so the year that will show is
+  // one you can see and change. Otherwise it waits under More.
+  function untilField(g,pick) {
+    const year = Number(pick.year);
+    if (!year || year >= current) return {front:'',more:''};
+    const auto = memoryWindow(g,year,minutesOf(pick.hours),new Date(),null,pick.part);
+    const runs = !!auto?.ran && auto.end.getFullYear() > year;
+    const html = `<label class="mem-progress">Played it until<select class="input" data-until>
+      ${option('',runs ? 'About '+memoryMonth(auto.end) : 'The same year',true)}${runs ? option(year,'The end of '+year,Number(pick.until)===year) : ''}
+      ${Array.from({length:current-year},(_,n)=>year+n+1).map(y=>option(y,y,String(y)===String(pick.until))).join('')}</select></label>`;
+    return runs ? {front:html,more:''} : {front:'',more:html};
+  }
+  function describe(row,pick) {
+    row.querySelector('[data-typical]')?.toggleAttribute('hidden',!!pick.hours);
+    // (rewritten only when it changes, and never under the hand that is choosing in it)
+    const u = untilField(pick.game,pick);
+    for (const [sel,html] of [['.mem-until-front',u.front],['.mem-until-more',u.more]]) {
+      const el = row.querySelector(sel);
+      if (el && el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; }
+    }
     row.querySelector('.mem-milestone').innerHTML=confirmation(pick);
+    row.querySelector('.mem-result-note').textContent=said(pick);
+    row.querySelector('.mem-window').innerHTML=timing(pick.game,pick.year,minutesOf(pick.hours),pick.until,pick.part);
   }
   function card(g, i) {
     const pick = picks.get(key(g));
     const years = Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1);
     const year = pick?.year;
+    const until = pick ? untilField(g,pick) : {front:'',more:''};
+    // (no launch day to start from: ask which part of the year, the whole year unless they say)
+    const dayUnknown = !!year && Number(year)===g.year && !g.release_on;
     const clue = clues.get(g.platform + ':' + g.title);
     const meta = [labels[g.platform],releaseLabel(g),g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
@@ -151,24 +189,27 @@ export async function rememberGames(view, stale) {
         <button class="btn sm" data-pick="beaten" aria-pressed="${finished(pick?.status)}">Beat it</button>
         <button class="btn sm ghost" data-skip>${pick ? 'Remove' : 'Skip'}</button></div>
       ${pick ? `<div class="mem-edit">
-        ${finished(pick.status) ? `<div class="mem-finish">
-          <label><input type="checkbox" data-after ${pick.kept?'checked':''}>I kept playing after I beat it</label>
-          <label><input type="checkbox" data-complete ${pick.status==='completed'?'checked':''}>I got 100%</label>
-        </div>` : ''}
-        ${!finished(pick.status) ? `<label class="mem-progress">Where I left off<select class="input" data-progress>
-          ${['','playing','paused','dropped'].map(s=>option(s,s ? progress(s) : 'Just record the play',s===(pick.status||''))).join('')}</select></label>` : ''}
-        <div class="mem-result-note" role="status">${outcome({status:pick.status,kept_playing:pick.kept})}</div>
-        <details class="mem-details" ${pick.open || pick.invalid ? 'open' : ''}>
-          <summary><span>Add a year or hours</span> <small>Optional</small></summary>
-          <div class="mem-inputs">
-            <div class="mem-when"><label>Year played<select class="input" data-when>
-              ${option('','Year unknown',!year)}${option(g.year,String(g.year),year === String(g.year))}
-              ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
-              <button type="button" class="link linkbtn" data-launch aria-pressed="${year === String(g.year)}">Release year · ${g.year}</button></div>
-            <label>Hours (optional)<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Unknown" value="${esc(pick.hours)}"></label>
-            <div class="mem-finish mem-milestone">${confirmation(pick)}</div>
-            <p class="mem-window" role="status">${timing(g,year,pick.hours,pick.kept)}</p>
-          </div>
+        <div class="mem-inputs">
+          <label>When did you play?<select class="input" data-when>
+            ${option('','Not sure',!year)}${option(g.year,'When it came out',year === String(g.year))}
+            ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
+          <label>How many hours?<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Not sure" value="${esc(pick.hours)}"></label>
+        </div>
+        ${dayUnknown ? partOf(pick) : ''}
+        <div class="mem-until-front" data-html="${esc(until.front)}">${until.front}</div>
+        <div class="mem-milestone">${confirmation(pick)}</div>
+        <div class="mem-result-note" role="status">${said(pick)}</div>
+        ${typical(g,pick)}
+        <p class="mem-window" role="status">${timing(g,year,minutesOf(pick.hours),pick.until,pick.part)}</p>
+        <details class="mem-details" ${pick.open ? 'open' : ''}>
+          <summary><span>More</span> <small>Optional</small></summary>
+          ${year && !dayUnknown && !(Number(year)===g.year && g.release_on) ? partOf(pick) : ''}
+          <div class="mem-until-more" data-html="${esc(until.more)}">${until.more}</div>
+          ${finished(pick.status) ? `<div class="mem-finish">
+            <label><input type="checkbox" data-after ${pick.kept?'checked':''}>I kept playing after I beat it</label>
+            <label><input type="checkbox" data-complete ${pick.status==='completed'?'checked':''}>I got 100%</label>
+          </div>` : `<label class="mem-progress">Where I left off<select class="input" data-progress>
+            ${['','playing','paused','dropped'].map(s=>option(s,s ? progress(s) : 'Not sure',s===(pick.status||''))).join('')}</select></label>`}
         </details></div>` : ''}
     </article>`;
   }
@@ -332,31 +373,30 @@ export async function rememberGames(view, stale) {
       actions();
       return;
     }
-    if (e.target.matches('[data-confirm-year]')) pick.confirmed = e.target.checked;
-    if (e.target.matches('[data-after]')) {
-      pick.kept = e.target.checked;
-      row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year,pick.hours,pick.kept);
-    }
+    if (e.target.matches('[data-confirm-year]')) pick.finish = e.target.checked ? e.target.value : '';
+    if (e.target.matches('[data-finish-year]')) pick.finish = e.target.value;
+    if (e.target.matches('[data-after]')) pick.kept = e.target.checked;
     if (e.target.matches('[data-complete]')) pick.status = e.target.checked ? 'completed' : 'beaten';
     if (e.target.matches('[data-progress]')) pick.status = e.target.value || null;
-    if (e.target.matches('[data-complete],[data-progress]')) resetYearConfirmation(row,pick);
-    if (e.target.matches('[data-after],[data-complete],[data-progress]')) {
-      row.querySelector('.mem-result-note').textContent=outcome({status:pick.status,kept_playing:pick.kept});
-    }
-    if (e.target.matches('[data-when]')) {
-      pick.year = e.target.value;
-      resetYearConfirmation(row,pick);
-      row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year,pick.hours,pick.kept);
-      row.querySelector('[data-launch]').setAttribute('aria-pressed',String(pick.year === String(pick.game.year)));
-    }
+    if (e.target.matches('[data-until]')) pick.until = e.target.value;
+    if (e.target.matches('[data-part]')) pick.part = e.target.value;
+    if (e.target.matches('[data-when]')) { pick.year = e.target.value; pick.until = pick.part = ''; }
     if (e.target.matches('[data-hours]')) {
       e.target.removeAttribute('aria-invalid');
       e.target.removeAttribute('aria-describedby');
-      const change = !!pick.hours !== !!e.target.value;
       pick.hours = e.target.value;
-      if (change) row.querySelector('.mem-window').innerHTML = timing(pick.game,pick.year,pick.hours,pick.kept);
       pick.invalid = !e.target.validity.valid;
     }
+    // (the list of later years and the question about the part of the year follow the year)
+    if (e.target.matches('[data-when]')) {
+      const i = Number(row.dataset.i);
+      // (read from the page: the toggle event that records it can still be on its way)
+      pick.open = row.querySelector('.mem-details')?.open ?? pick.open;
+      row.outerHTML = card(pick.game,i);
+      q(`[data-i="${i}"] [data-when]`)?.focus({preventScroll:true});
+      return void (error.textContent = '');
+    }
+    describe(row,pick);
     error.textContent = '';
   });
   browse.addEventListener('click', e => {
@@ -386,12 +426,13 @@ export async function rememberGames(view, stale) {
     const row = b.closest('[data-i]');
     if (!row) return;
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
-    if (b.hasAttribute('data-launch')) {
-      previous.year = previous.year === String(game.year) ? '' : String(game.year);
-      resetYearConfirmation(row,previous);
-      row.querySelector('[data-when]').value = previous.year;
-      row.querySelector('.mem-window').innerHTML = timing(game,previous.year,previous.hours,previous.kept);
-      b.setAttribute('aria-pressed',String(!!previous.year));
+    if (previous) previous.open = row.querySelector('.mem-details')?.open ?? previous.open;
+    if (b.dataset.typical) {
+      previous.hours = b.dataset.typical;
+      previous.invalid = false;
+      row.outerHTML = card(game,i);
+      q(`[data-i="${i}"] [data-hours]`).focus({preventScroll:true});
+      error.textContent = '';
       return;
     }
     if (b.dataset.pick) {
@@ -405,8 +446,8 @@ export async function rememberGames(view, stale) {
       }
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
-      picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,confirmed:same && !!previous?.confirmed,
-        year:previous?.year || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
+      picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,finish:same ? previous?.finish : undefined,
+        year:previous?.year || '',until:previous?.until || '',part:previous?.part || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
       picks.delete(id);
       if (stalePick===id) return rerender();
@@ -462,8 +503,8 @@ export async function rememberGames(view, stale) {
     draw();
     const card = q(`[data-i="${index}"]`);
     const target = card?.querySelector(field || '[aria-pressed="true"]');
+    if (target?.closest('details')) target.closest('details').open=true;
     if (field && target && field==='[data-hours]') {
-      target.closest('details').open=true;
       target.setAttribute('aria-invalid','true');
       target.setAttribute('aria-describedby',error.id);
     }
@@ -494,8 +535,8 @@ export async function rememberGames(view, stale) {
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
-            <div class="mem-sentence"><strong>${outcome(r)}</strong><span>${esc(totals(r))}</span></div>
-            ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.kept_playing)+'</p>':''}</div>`
+            <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}</div>
+            ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>
           <p>You can undo this in Recent fixes.</p>
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;

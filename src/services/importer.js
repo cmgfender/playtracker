@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { matchExportSessions, sessionReplay, sessionOrigin } from './session-revisions.js';
-import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidence.js';
+import { copyPlatform, filePeriod, launchDay, launchPlayEnd, localDay } from './release-evidence.js';
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
@@ -11,7 +11,7 @@ import { playerOf } from './accountmerge.js';
 import { fileOwner } from './fileowner.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
-import { mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
+import { mergeEvidence, reinferMany, keptChunks, keptStretches, KEEP_SPANS } from './inference.js';
 import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -688,23 +688,24 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
 
   /**
-   * What you changed on single rows of the history the file has (taken out of the charts, a note, times of
-   * your own), for an entry with none of its own here, dated as it was there. True if any was applied.
+   * What you changed on single rows of the history the file has (taken out of the charts, deleted, a note,
+   * times of your own), for an entry with none of its own here, dated as it was there. True if any was applied.
    */
   const fillRows = (entryId, row, { typed = false } = {}) => {
-    const out = []; const edits = [];
+    const out = []; const edits = []; const removed = [];
     for (const x of listOf(row.history_rows, KEEP_SPANS)) {
       const from = past(x?.from); const to = past(x?.to);
       if (!from || !(to >= from)) continue;
       if (x.left_out === true) out.push([from, to]);
+      if (Number.isSafeInteger(x.removed) && x.removed > 0) { removed.push([from, to, x.removed]); continue; }
       const start = past(x.started_at); const end = past(x.ended_at);
       const edit = { ...(typeof x.note === 'string' ? { note: x.note.slice(0, 2000) } : {}), ...(start && end > start ? { started_at: start, ended_at: end } : {}) };
       if (Object.keys(edit).length) edits.push([from, to, edit]);
     }
-    if (!out.length && !edits.length) return false;
+    if (!out.length && !edits.length && !removed.length) return false;
     const e = st.getEntry.get(entryId);
     const h = JSON.parse(e?.hist || '{}');
-    if (!e?.baseline_min || h.left_out || h.row_edits) return false;
+    if (!e?.baseline_min || h.left_out || h.row_edits || h.removed_rows) return false;
     // other dates chosen here: the file's rows are not these
     const x = row.history && typeof row.history === 'object' && !Array.isArray(row.history) ? row.history : {};
     const same = (h.mode === 'undated') === (str(x.mode ?? row.history_mode).toLowerCase() === 'undated')
@@ -712,6 +713,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!typed && !same) return false;
     if (out.length) h.left_out = out;
     if (edits.length) h.row_edits = edits;
+    if (removed.length) h.removed_rows = removed;
     st.setHist.run(JSON.stringify(h), entryId);
     toInfer.add(entryId);
     return true;
@@ -898,6 +900,12 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const year=Number.isInteger(yr) && yr>=1950 && yr<=new Date(now).getFullYear() && (!released || yr>=released) ? yr : null;
         if (year || (release && released>=1950 && released<=new Date(now).getFullYear())) {
           p.memory={platform:p.platform,year,release_year:released || null,release_on:release?.length===10 ? release : null};
+          // (the last year and the part of the year that were given with it: dateMemory)
+          const last=Number(row.memory_until);
+          const pinned=year===released && !!p.memory.release_on;
+          const until=year && Number.isInteger(last) && last<=new Date(now).getFullYear() && (last>year || (pinned && last===year)) ? last : null;
+          if (until) p.memory.until=until;
+          if (year && ['early','mid','late'].includes(str(row.memory_part))) p.memory.part=str(row.memory_part);
           if (year && p.coarse && p.start && p.end) {
             // A remembered year is a local calendar period. UTC midnight in
             // the exporting zone can be yesterday or tomorrow on this device.
@@ -905,8 +913,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
             p.year_only=true;
             const launch=year===released;
             const lower=localDay((launch && p.memory.release_on) || year+'-01-01');
-            const upper=Math.min(now,localDay((year+1)+'-01-01')-1);
-            if ((launch && !p.memory.release_on) || p.end<lower || p.start>upper) {
+            // (many hours run on from a launch day, and a play can last until a later year)
+            const lastDay=localDay(((until || year)+1)+'-01-01')-1;
+            const upper=Math.min(now,pinned && !until ? launchPlayEnd(lower,p.minutes,lastDay) : lastDay);
+            if (p.end<lower || p.start>upper) {
               p.start=p.end=null;
               p.undated=true;
             } else {
@@ -914,7 +924,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
               // outside the local window. Keep partial years cut by tracking.
               if (p.start<lower || p.end>upper) {
                 const drift=26*3600000; // UTC-12 to UTC+14
-                const closed=year<new Date(now).getFullYear();
+                const closed=upper<now;
                 p.start=p.start<=lower+drift ? lower : p.start;
                 p.end=p.end>upper || (closed && p.end>=upper-drift) ? upper : p.end;
               }
@@ -930,7 +940,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           norm, p.platform, row.tracked_from, p.minutes, said.first_played_at, said.last_played_at, copy
         ])).digest('hex') : undefined;
         const id = knownPlay(p.platform, playId);
-        const sameWindow = h => (h.manual?.start ?? null) === p.start && (h.manual?.end ?? null) === p.end;
+        // (a playthrough keeps only the dates it has: a 0 in the file is no date, as it was saved)
+        const sameWindow = h => (h.manual?.start || null) === (p.start || null) && (h.manual?.end || null) === (p.end || null);
         let had = id && byPlay.get(id);
         if (!had) {
           const pool = st.playthroughs.all(norm, p.platform).filter(e => {
@@ -1148,13 +1159,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // The same copy of the same player's account: what it once reported is not a second play to
         // ask about, and even a few minutes the platform no longer gives are missing here.
         const certain = !!linked && owner.sure && !overlap && !(hasReading && reading !== reported);
-        const surplus = acceptsFile && (certain ? fileMinutes > counted : beyondRounding(fileMinutes, accountMinutes)) ? fileMinutes - counted : 0;
+        // (an account that gives the copy no time at all has no figure of its own to round to: any time
+        // the file has stands, as it does when the file was there first - sync/run.js adopt)
+        const silent = !counted && !accountMinutes && fileMinutes > 0;
+        const surplus = acceptsFile && (certain ? fileMinutes > counted : silent || beyondRounding(fileMinutes, accountMinutes)) ? fileMinutes - counted : 0;
         if (keepMost && surplus > 0 && !se.excluded && fileMinutes > overlap.imported_min) {
           // Keep the choice and raise the floor for later syncs as well.
           history.same_play = { ...overlap, imported_min: fileMinutes };
           st.setHist.run(JSON.stringify(history), se.id);
         } else if (acceptsFile && !certain && !keepMost && fileMinutes > (overlap?.imported_min || 0)) {
-          markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
+          const asked = markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
+          // too little to ask about: kept as "keep the most" would, so later reads count on from it
+          if (silent && !asked && !overlap && !se.excluded) {
+            st.setHist.run(JSON.stringify({ ...JSON.parse(st.getEntry.get(se.id).hist || '{}'), same_play: { imported_min: fileMinutes, platform_min: 0, from: platform, at: now, answered: 'most', answered_at: now } }), se.id);
+          }
         }
         if (surplus > 0 && !se.excluded) {
           st.raiseTotal.run(surplus, surplus, se.id);
@@ -1403,7 +1421,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'memory_until', 'memory_part', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -1453,9 +1471,10 @@ export function* exportChunks(db, format = 'json') {
   const historyOf = (r) => {
     const h = JSON.parse(r.hist || '{}');
     const m = h.manual;
-    const win = m && (m.start || m.end) ? { start: iso(m.start), end: iso(m.end) } : {};
+    const parts = keptStretches(h);
+    const win = m && (m.start || m.end) ? { start: iso(parts[0]?.[0] ?? m.start), end: iso(parts.at(-1)?.[1] ?? m.end) } : {};
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
-      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
+      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && keptChunks(h).length ? { chunks: keptChunks(h).map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(parts.length ? { stretches: parts.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
@@ -1465,10 +1484,11 @@ export function* exportChunks(db, format = 'json') {
       ...(h.file ? { app_file: h.file } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
-  // what you changed on single rows of that history: taken out of the charts, a note, times of your own
+  // what you changed on single rows of that history: taken out of the charts, deleted, a note, times of your own
   const rowsOf = (r) => {
     const h = JSON.parse(r.hist || '{}');
     const list = [...(h.left_out || []).map(([a, b]) => ({ from: iso(a), to: iso(b), left_out: true })),
+      ...(h.removed_rows || []).map(([a, b, n]) => ({ from: iso(a), to: iso(b), removed: n })),
       ...(h.row_edits || []).map(([a, b, x]) => ({ from: iso(a), to: iso(b), ...(x.note != null ? { note: x.note } : {}), ...(x.started_at && x.ended_at ? { started_at: iso(x.started_at), ended_at: iso(x.ended_at) } : {}) }))];
     return list.length ? { history_rows: list } : {};
   };
@@ -1499,7 +1519,7 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(year && meta.memory?.until ? {memory_until:meta.memory.until} : {}), ...(year && meta.memory?.part ? {memory_part:meta.memory.part} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -1521,7 +1541,7 @@ export function* exportChunks(db, format = 'json') {
       if (hx.history?.stretches) rec.history_stretches = JSON.stringify(hx.history.stretches);
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, memory_until:pt.memory_until, memory_part:pt.memory_part, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

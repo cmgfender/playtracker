@@ -184,6 +184,19 @@ describe('Year in review: finished games by their dates', () => {
     assert.deepEqual(finishedIn(db, '2025-01-01', '2025-12-31').map((x) => [x.title, x.kind, x.on, x.from]), [['Platinum game', 'completed', '2025-04-09', 'achievements']]);
     assert.equal(finishedIn(db, '2026-01-01', '2026-12-31').length, 0, 'never by updated_at');
     assert.equal(undatedFinished(db), 1, 'only the beaten game lacks a date: the platinum one has its last unlock');
+    // kept until something it reads changes: a copy that no longer counts, an unlock taken back, another status
+    const found = () => finishedIn(db, '2025-01-01', '2025-12-31').map((x) => x.title);
+    const e = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(id).id;
+    for (const [change, back] of [
+      ['UPDATE entries SET excluded = 1 WHERE id = ?', 'UPDATE entries SET excluded = 0 WHERE id = ?'],
+      ["UPDATE achievements SET unlocked = 0 WHERE entry_id = ? AND ach_id = 'b'", "UPDATE achievements SET unlocked = 1 WHERE entry_id = ? AND ach_id = 'b'"],
+      ["UPDATE games SET status = 'playing' WHERE id = (SELECT game_id FROM entries WHERE id = ?)", "UPDATE games SET status = 'completed' WHERE id = (SELECT game_id FROM entries WHERE id = ?)"],
+    ]) {
+      db.prepare(change).run(e);
+      assert.deepEqual(found(), [], change);
+      db.prepare(back).run(e);
+      assert.deepEqual(found(), ['Platinum game'], back);
+    }
     // a date you give wins over the achievements
     db.prepare("UPDATE games SET completed_on = '2025-05' WHERE id = ?").run(id);
     assert.deepEqual(finishedIn(db, '2025-01-01', '2025-12-31').map((x) => [x.on, x.from]), [['2025-05', 'set']]);

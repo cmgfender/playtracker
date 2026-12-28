@@ -125,8 +125,20 @@ export function rebuildRollups(db) {
   return n;
 }
 
-/** Day buckets depend on the server timezone; rebuild when it changes. */
+// library -> the clock its days were last checked against
+const clocks = new WeakMap();
+/** What the clock is now, cheap enough to ask on every request (a zone's name takes a formatter). */
+const clockNow = () => { const y = new Date().getFullYear(); return `${new Date(y, 0, 1).getTimezoneOffset()} ${new Date(y, 6, 1).getTimezoneOffset()}`; };
+
+/**
+ * Day buckets depend on the timezone; rebuild when it changes, else flushRollups. Asked at the start
+ * and on every request: a phone changes zones with Vestigo open, and old play stayed on the days of
+ * home until the next start, beside sessions and new play that already followed the new clock.
+ */
 export function ensureRollupTimezone(db, settings, log = console) {
+  const now = clockNow();
+  if (clocks.get(db) === now) return flushRollups(db);
+  clocks.set(db, now);
   const tz = zoneName();
   if (settings.get('rollup_tz') === tz) return flushRollups(db);
   const had = settings.get('rollup_tz');

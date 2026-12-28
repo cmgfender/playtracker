@@ -29,6 +29,9 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
     put('instances/Pack/instance.cfg', 'name=Pack\nlastLaunchTime=1688324474028\ntotalTimePlayed=7200\n');
     put('instances/Pack/.minecraft/options.txt', 'private');
     put('instances/Pack/.minecraft/launcher_accounts.json', '{"accessToken":"private"}');
+    put('_classic_era_/WTF/Account/ME#1/SavedVariables/Broker_PlayedTime.lua', 'BrokerPlayedTimeDB = {\n\t["Azjol-Nerub"] = {\n\t\t["Horde"] = {\n\t\t\t["Thrall"] = {\n\t\t\t\t["timePlayed"] = 36000,\n\t\t\t\t["timeUpdated"] = 1766264400,\n\t\t\t},\n\t\t},\n\t},\n}\n');
+    put('_classic_era_/WTF/Account/ME#1/SavedVariables/Details.lua', 'private = {\n}\n');
+    put('_classic_era_/WTF/Config.wtf', 'SET accountName "private"');
     put('switch.json', JSON.stringify({ exportTimestamp: 1664014083, exportVersion: '1.4.0', users: [{ name: 'Me', titles: [{ name: 'Cat Quest', summary: { playtime: 1860, launches: 2, firstPlayed: 1546352350, lastPlayed: 1546362350 } }] }] }));
   });
   after(async () => { fs.rmSync(dir, { recursive: true, force: true }); S?.close(); await browser?.close(); guard?.restore(); });
@@ -75,6 +78,28 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       await page.locator('#imp-file').setInputFiles(path.join(dir, 'switch.json'));
       await page.getByText('Read as a NX Activity Log library.').waitFor();
       assert.match(await page.locator('#imp-r').innerText(), /Cat Quest/);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
+  test('World of Warcraft: only the add-on’s play time leaves the folder, and the file alone works too', async () => {
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import/apps')) sent.push(JSON.parse(r.postData())); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      await page.locator('#imp-folder').setInputFiles(path.join(dir, '_classic_era_'));
+      await page.getByText('Read as a World of Warcraft library.').waitFor();
+      assert.deepEqual(sent[0].files.map((f) => f.name), ['_classic_era_/WTF/Account/ME#1/SavedVariables/Broker_PlayedTime.lua']);
+      assert.match(await page.locator('#imp-r').innerText(), /World of Warcraft Classic/);
+      await page.locator('#imp-file').setInputFiles(path.join(dir, '_classic_era_/WTF/Account/ME#1/SavedVariables/Broker_PlayedTime.lua'));
+      await page.getByText('Preview: Broker_PlayedTime.lua').waitFor();
+      await page.getByText('If you play Classic, choose the').waitFor();
+      await page.locator('#imp-apply').click();
+      await page.getByText('✓ Imported Broker_PlayedTime.lua').waitFor();
+      assert.deepEqual((await S.ok('/games?q=warcraft')).items.map((g) => [g.title, g.minutes, g.platforms]), [['World of Warcraft', 600, ['battlenet']]]);
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

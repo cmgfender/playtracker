@@ -130,16 +130,32 @@ export const gaseous = {
     Object.assign(state, { gaseous_user: who, persona: text(me.userName, 80) });
     const items = [];
     const games = [...played];
+    // games the server could give no time for, each with the sync its play counts from (null: the first)
+    const waiting = fresh ? {} : account.state?.unread || {};
+    const unread = {}; let answered = 0; let refusal = null;
     for (let i = 0; i < games.length; i += AT_ONCE) {
       const some = games.slice(i, i + AT_ONCE);
-      const totals = await Promise.all(some.map(([, g]) => this.ask(account, ctx, `/v1.1/Statistics/Games/${g.metadataMapId}`, { headers: cookie })));
+      const totals = await Promise.all(some.map(([, g]) => this.ask(account, ctx, `/v1.1/Statistics/Games/${g.metadataMapId}`, { headers: cookie })
+        .catch((err) => { if (!(err.status === 404 || err.status >= 500)) throw err; refusal = err; return err; })));
       some.forEach(([key, g], n) => {
+        const extId = state.epoch ? `${state.epoch}-${key}` : key;
+        const existing = ctx.getEntry(extId);
+        const failed = totals[n] instanceof Error;
+        if (!failed) answered++;
         // (sessionEnd there is the start of the latest sitting plus the whole total: not a time anything ended)
-        const minutes = minutesValue(totals[n]?.sessionLength ?? NaN);
+        const minutes = failed ? null : minutesValue(totals[n]?.sessionLength ?? NaN);
+        const base = { extId, title: text(g.name, 300) ?? 'Untitled game', iconUrl: null, coverUrl: null, meta: {} };
+        // (one known already stays as it was, and its play counts from when it was last read)
+        if (failed && !existing) unread[extId] = extId in waiting ? waiting[extId] : account.last_sync_at ?? null;
         if (!Number.isFinite(minutes) || !minutes) return;
-        items.push({ extId: state.epoch ? `${state.epoch}-${key}` : key, title: text(g.name, 300) ?? 'Untitled game', playtimeMin: minutes, lastPlayedAt: time(totals[n].sessionStart), iconUrl: null, coverUrl: null, meta: {} });
+        const since = existing ? undefined : waiting[extId];
+        items.push({ ...base, playtimeMin: minutes, lastPlayedAt: time(totals[n].sessionStart), backfill: since === null, ...(since != null ? { windowFrom: since } : {}) });
       });
     }
-    return { items, state, complete: true, info: { titles: items.length } };
+    if (refusal && !answered) throw refusal; // (the server has a problem, not one game)
+    state.unread = unread;
+    const missed = games.length - answered;
+    const warning = missed ? `Gaseous could not say how long you played ${missed} of ${games.length} games. The others are up to date, and these are asked again at the next sync.` : null;
+    return { items, state, warning, complete: !missed, info: { titles: items.length } };
   },
 };

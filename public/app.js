@@ -1,6 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
+import { family, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
@@ -8,7 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -134,6 +135,7 @@ export const PLATFORMS = {
   muos: { label: 'muOS', color: 'var(--muos)', short: 'mu' },
   lishogi: { label: 'Lishogi', color: 'var(--lishogi)', short: 'Li' },
   tachi: { label: 'Tachi', color: 'var(--tachi)', short: 'Ta' },
+  itch: { label: 'itch.io', color: 'var(--itch)', short: 'It' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -170,7 +172,7 @@ const BADGE = {
   '3do': '3DO', virtualboy: 'VB', c64: 'C64', msx: 'MSX', cd32: 'CD32', cdi: 'CD-i', arcade: 'ARC', pc: 'PC', mac: 'Mac',
 };
 // stores and front ends an import names (src/services/launchers.js)
-const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', itch: 'itch.io', retroarch: 'RetroArch' };
+const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', retroarch: 'RetroArch' };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
@@ -507,11 +509,24 @@ export function api(path, options = {}) {
   return saving.get(key);
 }
 
+/** What the API says of a field, in the words of the form it came from ("ended_at" is no box on the screen). */
+const FIELD_SAID = {
+  'started_at is not a valid time': 'Check the start time.',
+  'ended_at is not a valid time': 'Check the end time.',
+  'ended_at must be after started_at': 'Choose an end time after the start time.',
+  'first_played_at is not a valid time': 'Check the day you started playing.',
+  'last_played_at is not a valid time': 'Check the day you last played.',
+  'last_played_at must be after first_played_at': 'Choose a last day after the first.',
+  'cover_url must start with http://, https:// or data:image/': 'The cover’s address must start with https://',
+};
+
 async function send(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only.'), { status: 403 });
   let generation = sessionGeneration;
+  if (state.household && path === '/auth/logout') return signOut();
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (state.household?.device) opts.headers['X-Vestigo-Device'] = state.household.device;
   const view = loadingView;
   const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
@@ -566,12 +581,13 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (globalThis.vestigoProxySignIn(res)) throw Object.assign(new Error('Your sign-in has run out. Reload this page to sign in again.'), { proxySignIn: true });
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
-    showSignIn(Boolean(offlineLibrary));
+    if (state.household || res.headers.has('X-Vestigo-Household')) leaveHousehold('/',false);
+    else showSignIn(Boolean(offlineLibrary));
     throw Object.assign(new Error('Login required'), { status: 401 });
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached && live) throw Object.assign(new Error('Couldn’t confirm your sign-in'), { offline: true });
   if (cached) {
     if (view) view.saved = true;
     setOffline(Number(cached) || Date.now());
@@ -590,14 +606,14 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
       throw new Error('Couldn’t confirm the password change. Check Settings before trying again.');
     }
     if (path === '/auth/login' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-in. Check your connection and try again.');
-    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Could not confirm logout');
+    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-out');
     if (stale || !data || typeof data !== 'object') throw new Error('Couldn’t confirm the change. Check your library before trying again.');
   }
   if (game && (method === 'PUT' || method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
     const edit = game.confirm(method, res.status, data);
     if (edit) await reviseSavedGames(edit);
   }
-  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
+  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : FIELD_SAID[data?.error] || data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (restore) {
     if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
@@ -608,13 +624,17 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (path === '/auth/logout' && method === 'POST') {
     showSignIn();
   }
+  if (statusCheck && data?.household) {
+    if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
+    return data;
+  }
   if (path === '/auth/status' && !cached) {
     if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
   // A proxy can return a successful response without a usable status.
   // Do not replace a valid offline answer or create access from such a reply.
-  if (keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
+  if (!state.household && keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -717,7 +737,7 @@ function prepareOfflineRestore() {
 }
 
 function offlineLabel(path) {
-  if (!offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  if (state.household || !offlineLibrary || offlineLibrary !== storedLibrary()) return null;
   if (path === '/auth/status' || path === '/settings') return offlineLibrary;
   if (offlineRevision !== storedLibrary(revisionKey)) return null;
   return offlineRevision ? offlineLibrary + '/' + offlineRevision : offlineLibrary;
@@ -973,6 +993,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const top = () => [...document.querySelectorAll('.overlay:not(.closing)')].pop() === ov;
   const close = () => {
     if (!ov.isConnected || ov.classList.contains('closing')) return;
+    // (its save went through while it asked whether to discard: the question goes with it)
+    if (asking) for (const s of sheets.slice(sheets.indexOf(sheet) + 1).reverse()) s.close();
     document.removeEventListener('keydown', onKey);
     if (sheets.includes(sheet)) sheets.splice(sheets.indexOf(sheet), 1);
     sheet.drop();
@@ -1011,6 +1033,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (unsaved()) {
       asking = true;
       m.style.transform = '';
+      ov.style.removeProperty('--shown');
       const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
       asking = false;
       if (!go) { watchBack(); return; }
@@ -1019,7 +1042,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   };
   // Back on an Android phone closes the sheet, not the page under it (elsewhere: the popstate listener)
   let watcher = null;
-  const sheet = { leave, drop: () => watcher?.destroy() };
+  const sheet = { leave, close, drop: () => watcher?.destroy() };
   const watchBack = () => {
     if (typeof window.CloseWatcher !== 'function' || !matchMedia('(pointer: coarse)').matches || !ov.isConnected || ov.classList.contains('closing')) return;
     sheet.drop();
@@ -1040,7 +1063,10 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0]; const last = f[f.length - 1];
     const a = document.activeElement;
-    if (!m.contains(a)) { if (!a?.closest('#toasts')) { e.preventDefault(); first.focus(); } return; }
+    if (!m.contains(a)) {
+      if (!a?.closest('#toasts')) { e.preventDefault(); (f.includes(held) ? held : first).focus(); }
+      return;
+    }
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
   // (words selected with the mouse and let go beside the sheet are no tap beside it, and on a phone the
@@ -1051,7 +1077,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     typing = e.pointerType !== 'mouse' && unsaved() && !!document.activeElement?.matches(WRITTEN) && m.contains(document.activeElement);
   });
   ov.addEventListener('click', (e) => {
-    const beside = e.target === ov && (!down || down === ov);
+    // (a sheet that is saving is inert: a second tap on its button lands here, and is no tap beside it)
+    const beside = e.target === ov && (!down || down === ov) && !m.inert;
     down = null;
     if (e.target.closest('[data-close]')) close();
     else if (beside && typing) document.activeElement?.blur?.();
@@ -1063,28 +1090,35 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   let drag = null;
   mh.addEventListener('pointerdown', (e) => {
     if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button, a, input, select, textarea')) return;
-    drag = { y: e.clientY, t: performance.now(), dy: 0 };
+    drag = { y: e.clientY, sheet: sheetFollow(m) };
     mh.setPointerCapture?.(e.pointerId);
     m.classList.add('dragging');
   });
-  mh.addEventListener('pointermove', (e) => {
+  mh.addEventListener('pointermove', (e) => { if (drag) drag.sheet.move(e.clientY - drag.y); });
+  const release = (e) => {
     if (!drag) return;
-    drag.dy = Math.max(0, e.clientY - drag.y);
-    m.style.transform = drag.dy ? `translateY(${drag.dy}px)` : '';
-  });
-  const release = () => {
-    if (!drag) return;
-    const { dy, t } = drag;
+    const { sheet } = drag;
     drag = null;
     m.classList.remove('dragging');
-    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
-    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); leave(); } else m.style.transform = '';
+    if (sheet.release(e.type === 'pointercancel')) { haptic('light'); leave(); }
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
   if (window.vestigoApp) dragSheet(m, leave, haptic);
-  // (a field left as the finger comes down puts the keyboard away and moves the sheet: × would slip from under it)
-  if (window.vestigoApp) mh.addEventListener('mousedown', (e) => { if (e.target.closest('[data-close]')) e.preventDefault(); });
+  // a field left as the finger comes down puts the keyboard away and moves the sheet: the button would
+  // slip from under it and the tap be lost. So the field keeps the focus until the click, and is left then.
+  if (window.vestigoApp) {
+    const typingIn = () => { const a = document.activeElement; return a?.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])') && m.contains(a) ? a : null; };
+    const pressed = (e) => (e.target.closest('input, select, textarea') ? null : e.target.closest('button, summary, a[href]'));
+    m.addEventListener('mousedown', (e) => { if (pressed(e) && typingIn()) e.preventDefault(); });
+    m.addEventListener('click', (e) => {
+      const b = e.isTrusted && pressed(e); const field = b && typingIn();
+      if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help')) { field.blur(); b.focus({ preventScroll: true }); }
+    }, true);
+  }
+  // (a button that is off while it works, such as Test, loses the focus: Tab goes on from it, not from the top)
+  let held = null;
+  m.addEventListener('focusin', (e) => { held = e.target; });
   document.addEventListener('keydown', onKey);
   sheets.push(sheet);
   document.body.append(ov);
@@ -1110,7 +1144,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     twin.className = 'btn sm primary mh-go';
     twin.tabIndex = -1;
     twin.setAttribute('aria-hidden', 'true'); // the footer button stays the one assistive tech uses
-    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
+    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; twin.hidden = go.hidden; };
     copy();
     new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
     twin.addEventListener('mousedown', (e) => e.preventDefault()); // it shows only while a field has the focus: keep it there until the click
@@ -1216,7 +1250,7 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
-  // the iPhone app's library after its plan ran out: open to look at, nothing can change (html.read-only in app.css)
+  // a library the app opened read-only: open to look at, nothing can change (html.read-only in app.css)
   if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
@@ -1411,6 +1445,7 @@ function shell() {
         ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>
       <div class="side-foot col">
+        ${profile()}
         ${items.filter((n) => n.foot).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}
         <button class="btn" data-action="sync-all" id="sync-all-btn">${icon('sync')}<span class="lbl">Sync all</span></button>
       </div>
@@ -1418,6 +1453,7 @@ function shell() {
     <header class="topbar">
       <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}<span class="bl" aria-hidden="true"></span></button>
       <div class="top-title grow" hidden></div>
+      ${profile(true)}
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost top-add" data-action="add-play" aria-label="Add play" title="Add play" hidden>${icon('plus')}</button>
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
@@ -1440,7 +1476,7 @@ function shell() {
 function syncShell() {
   const foot = $('#app .side-foot');
   const out = foot?.querySelector('[data-action="logout"]');
-  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Log out</button>`);
+  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Sign out</button>`);
   if (!state.authEnabled) {
     foot?.querySelector('.logout-warning')?.remove();
     out?.remove();
@@ -1449,7 +1485,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', secrets: 'Secret trophies', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   captures: 'Captures', month: 'Month in review', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
@@ -1590,7 +1626,7 @@ const offlineState = () => {
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
       : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>
-  <button class="btn" data-action="retry">Retry</button></div>`;
+  <button class="btn" data-action="retry">Try again</button></div>`;
 };
 /** A sign-in page in front of the server wants to be seen first, and only a full page load shows it. */
 const proxySignInState = () => `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Sign in again</h2>
@@ -1620,7 +1656,7 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
+const PARENT = { secrets: '/milestones', tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1629,7 +1665,7 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
+const PARENT_LABEL = { '/milestones': 'Trophy case', '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -1830,9 +1866,11 @@ export async function route({ focus = false } = {}) {
   const view = beginView();
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
-  for (const [re, name] of ROUTES) {
+  for (const [re, routeName] of ROUTES) {
     const m = re.exec(p);
     if (!m) continue;
+    // Secret trophies share the Trophy case's address, but are a page of their own: named, with Back to the case
+    const name = routeName === 'milestones' && new URLSearchParams(location.search).get('view') === 'secrets' ? 'secrets' : routeName;
     state.view = name;
     setTitle(name === 'wrapped' ? `${m[1]} in review` : PAGE_TITLES[name]);
     // a page that answers within 150ms replaces the old one directly: no skeleton flash
@@ -2148,7 +2186,7 @@ function render() {
       try {
         await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
       } catch (err) {
-        error.textContent = err.message || 'Could not sign in. Try again.';
+        error.textContent = err.message || 'Couldn’t sign in. Try again.';
         submit.disabled = false;
         form.password.setAttribute('aria-invalid', 'true');
         form.password.focus();
@@ -2178,7 +2216,7 @@ function paintOffline() {
   if (!bar) return;
   const t = state.offline;
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
-  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
+  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Try again</button>` : '';
 }
 // The 'online' event fires only when the device's own network returns, never when an unreachable
 // server comes back (asleep, restarting, out of reach away from home). While the offline bar shows,
@@ -2579,7 +2617,12 @@ export function applyBadges() {
 
 async function refreshDupeBadge() {
   state.badges ||= {};
-  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; } catch { /* ignore */ }
+  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; }
+  catch (err) {
+    // WebKit can cancel the first read before a departing page becomes hidden.
+    // Never start another personal read after a disconnect or lost grant.
+    if (state.household && (err.offline || err.status === 401)) return;
+  }
   try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted + (d.counts.different_games || 0); } catch { /* ignore */ }
   applyBadges();
 }
@@ -2652,7 +2695,7 @@ document.addEventListener('click', (e) => {
     api('/auth/logout', { method: 'POST' }).catch(() => {
       if (!current()) return;
       act.disabled = false;
-      const message = 'Could not confirm logout. Check your connection, then choose Log out again.';
+      const message = 'Couldn’t confirm sign-out. Check your connection, then choose Sign out again.';
       if (!act.isConnected || !act.getClientRects().length) {
         fail(new Error(message));
         return;
@@ -2801,12 +2844,13 @@ if (window.vestigoApp) {
 /** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => {
   if (id === 'ios-app') return !!window.vestigoApp;
-  return state.runtime !== 'ios' || !['security','tokens'].includes(id);
+  if (family && id === 'security') return false;
+  return state.runtime !== 'ios' || !['security','tokens','household'].includes(id);
 });
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm itch itch.io indie lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -2854,7 +2898,7 @@ const ACTIONS = () => [
   { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
-  ...(state.authEnabled ? [{ label: 'Log out', kw: 'sign out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Could not confirm logout. Check your connection, then try again.', { bad: true })) }] : []),
+  ...(state.authEnabled ? [{ label: 'Sign out', kw: 'log out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Couldn’t confirm sign-out. Check your connection, then try again.', { bad: true })) }] : []),
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
@@ -2998,7 +3042,7 @@ export function palette(text = '') {
 function shortcutSheet() {
   const rows = [
     [`${kbd(MOD.trim())} ${kbd('K')}`, 'Search games, pages and actions'], [kbd('/'), 'Search this page (or everything)'], [kbd('N'), 'Add play'], [kbd('P'), 'What should I play?'],
-    [`${kbd('G')} ${kbd('H')}`, 'Go to Home'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Stats'],
+    [`${kbd('G')} ${kbd('H')}`, 'Go to Today'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Activity'],
     [`${kbd('G')} ${kbd('I')}`, 'Go to Insights'], [`${kbd('G')} ${kbd('A')}`, 'Go to Accounts'], [kbd('?'), 'This list'],
   ];
   modal({ title: 'Keyboard shortcuts', body: `<table class="tbl keys">${rows.map(([k, d]) => `<tr><td class="nowrap">${k}</td><td>${d}</td></tr>`).join('')}</table><p class="tiny muted" style="margin:10px 0 0">Shortcuts wait while you type in a field or a dialog is open.</p>` });
@@ -3137,8 +3181,9 @@ export function applyTheme(s) {
 let themeWatch = false;
 async function boot({ focus = false, afterLogin = false } = {}) {
   let st;
+  const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin });
+    st = await api('/auth/status', { live: afterLogin || joining });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3147,11 +3192,24 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       st = { auth_enabled: true, authenticated: false };
     } else {
       setTitle('Check connection');
-      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Couldn’t check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
       retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
+      if (joining) {
+        $('#app [role="alert"]').textContent = 'Server unavailable. Reconnect to the server to check this invitation.';
+      }
       return;
     }
+  }
+  if (joining && !st.household) {
+    history.replaceState(null,'','/');
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Invitation unavailable</h1><p>This server cannot accept that invitation. Check the address with the person who invited you.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
+  }
+  state.household = st.household;
+  if (st.household) {
+    endSession(false);
+    if (startHousehold(st)) { state.needLogin = true; return; }
   }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
