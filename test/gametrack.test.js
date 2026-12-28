@@ -804,3 +804,28 @@ test('GameTrack: a synced game with nothing else to date it starts on the day yo
   const c = historyContext(db, entry('Yours').id, { window: [ago(530), ago(500)] });
   assert.match(c.conflicts.find((x) => x.kind === 'unlocks_before').text, /^Your imported file has it played on /);
 });
+
+test('GameTrack: a game marked Playing here and finished there since takes the finish, the date and the rating; a replay stays as you set it', () => {
+  const { db, settings } = empty();
+  db.prepare("INSERT INTO accounts(platform, name, config, enabled, created_at) VALUES ('xbox', 'Me', '{}', 1, 0)").run();
+  const acc = parseAccount(db.prepare('SELECT * FROM accounts').get());
+  const list = [['1', 'Finished Since', 19], ['2', 'Played After', 2], ['3', 'Finished Before Vestigo', 19], ['4', 'Second Go', 19], ['5', 'Dropped Since', 19], ['6', 'Still Going', 19]];
+  tx(db, () => applyItems(db, acc, list.map(([extId, title, last]) => ({ extId, title, playtimeMin: 5000, lastPlayedAt: ago(last) })), { settings, now: NOW, initial: true }));
+  db.prepare("UPDATE games SET status = 'playing', created_at = ?").run(ago(40));
+  db.prepare("UPDATE games SET status = 'paused' WHERE title = 'Dropped Since'").run();
+  db.prepare("UPDATE games SET beaten_on = '2020' WHERE title = 'Second Go'").run();
+  const row = (id, title, state, finish, rating = '0') => [id, '', title, '', 'Series X', state, state === '4' ? '1' : '0', '', '83.3', rating, '', finish ? iso(ago(finish)) : ''];
+  const file = () => ({
+    games: table([GAMES, row('A', 'Finished Since', '4', 16, '9'), row('B', 'Played After', '4', 16), row('C', 'Finished Before Vestigo', '4', 300),
+      row('D', 'Second Go', '4', 16), row('E', 'Dropped Since', '5', 16), row('F', 'Still Going', '2', 0)]),
+    xbox_games: table([['game_uuid', 'title_id'], ['A', '1'], ['B', '2'], ['C', '3'], ['D', '4'], ['E', '5'], ['F', '6']]),
+  });
+  importGameTrack(db, file(), { settings, now: NOW });
+  const status = () => Object.fromEntries(db.prepare('SELECT title, status FROM games').all().map((x) => [x.title, x.status]));
+  assert.deepEqual(status(), { 'Finished Since': 'beaten', 'Played After': 'playing', 'Finished Before Vestigo': 'playing', 'Second Go': 'playing', 'Dropped Since': 'dropped', 'Still Going': 'playing' });
+  assert.deepEqual({ ...db.prepare("SELECT rating, beaten_on FROM games WHERE title = 'Finished Since'").get() }, { rating: 9, beaten_on: localDay(ago(16)) });
+  // played again since: marked Playing by hand, the same file leaves it
+  db.prepare("UPDATE games SET status = 'playing' WHERE title = 'Finished Since'").run();
+  assert.equal(importGameTrack(db, file(), { settings, now: NOW }).statuses, 0);
+  assert.equal(status()['Finished Since'], 'playing');
+});
