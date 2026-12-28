@@ -1451,7 +1451,7 @@ function metaModal(g) {
           const r = await api(`/igdb/search?q=${encodeURIComponent(el.querySelector('#mm-q').value)}`);
           if (my !== seq || !el.isConnected) return;
           out.innerHTML = r.length ? r.map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.main ? '' : ' · DLC, bundle or other edition'}${x.id === g.meta?.igdb_id ? ' · matched now' : ''}</div></div><button class="btn sm" data-pick="${x.id}">Use this</button></div>`).join('') : '<p class="small muted">Nothing found: try another spelling.</p>';
-        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>`; }
+        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>${e.status === 422 ? '<p class="small"><a class="link" href="/settings#metadata" data-link data-close>Open Game details in Settings</a></p>' : ''}`; }
       };
       const path = `/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`;
       let saving = false;
