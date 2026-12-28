@@ -135,6 +135,12 @@ export function allowSoloOffline() {
 }
 
 export async function discardSoloCache() {
+  // A connected phone can receive this status before it navigates. Revoke
+  // its IndexedDB labels now, including for reads already in flight.
+  try {
+    localStorage.removeItem('vestigo-offline-library');
+    localStorage.removeItem('vestigo-offline-revision');
+  } catch { /* disabled */ }
   try { localStorage.setItem(liveOnly,'1'); } catch { /* disabled */ }
   try {
     if (!globalThis.caches || !await caches.has('vestigo-v2')) return;
