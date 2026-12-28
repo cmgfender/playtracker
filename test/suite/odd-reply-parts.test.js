@@ -99,3 +99,15 @@ test('a sign-in code whose exchange went unanswered is not sent twice: a new one
   const codes = psn.of('token').map((c) => c.form.code);
   assert.equal(new Set(codes).size, codes.length, `every code sent once: ${codes}`);
 });
+
+test('Nintendo: one console\'s row for a game sent twice is the same play, not twice the hours', () => {
+  const row = { titleId: '01007EF00011E000', titleName: 'Breath of the Wild', platform: 'HAC', totalPlayedMinutes: 300, totalPlayedDays: 9, lastPlayedAt: '2026-02-20T10:00:00Z', firstPlayedAt: '2025-12-01T10:00:00Z' };
+  const read = (...rows) => parsePlayHistory({ playHistories: rows })[0];
+  assert.equal(read(row, row).playtimeMin, 300);
+  assert.equal(read(row, { ...row, totalPlayedMinutes: 600 }).playtimeMin, 600, 'the larger of the two');
+  assert.equal(read({ ...row, totalPlayedMinutes: 600 }, row).playtimeMin, 600);
+  assert.equal(read(...Array(50).fill(row)).playtimeMin, 300);
+  assert.equal(read(row, row).meta.played_days, 9);
+  // (a row for each Switch is still added up)
+  assert.equal(read(row, { ...row, platform: 'BEE', totalPlayedMinutes: 100 }).playtimeMin, 400);
+});

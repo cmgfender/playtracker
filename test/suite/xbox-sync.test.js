@@ -1031,12 +1031,14 @@ describe('hourly budget, deferred titles and hourly back-fill', () => {
     try {
       const x = new FakeXbl();
       x.title('43', { name: 'Blank', minutes: 640, lastPlayed: T0 - DAY });
-      x.failNext('stats', { status: 200, body: '' });
       const acc = await h.link(x);
-      assert.equal((await h.sync(acc.id)).status, 200);
-      assert.equal(h.entry(acc.id, '43')?.playtime_min ?? null, null, 'not imported with a made-up total');
-      assert.equal((await h.account(acc.id)).missing_minutes_samples, undefined, 'an empty reply is not "no playtime stat"');
-      clock.set((await h.account(acc.id)).next_sync_at);
+      for (const [n, odd] of [{ status: 200, body: '' }, { status: 200, body: {} }, { status: 200, body: [] }, { status: 200, body: { error: 'busy' } }].entries()) {
+        x.failNext('stats', odd);
+        assert.equal((await h.sync(acc.id)).status, 200);
+        if (!n) assert.equal(h.entry(acc.id, '43')?.playtime_min ?? null, null, 'not imported with a made-up total');
+        assert.equal((await h.account(acc.id)).missing_minutes_samples, undefined, `${JSON.stringify(odd.body)} is not "no playtime stat"`);
+        clock.set((await h.account(acc.id)).next_sync_at);
+      }
       await h.sync(acc.id);
       assert.equal(h.entry(acc.id, '43').playtime_min, 640);
       await invariants(h);
