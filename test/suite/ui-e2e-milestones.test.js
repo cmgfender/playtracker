@@ -115,6 +115,31 @@ describe('Vestigo web UI: milestones', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a month in a trophy’s words stays on one line', async () => {
+    const app = await startApp();
+    let h;
+    try {
+      const then = new Date(new Date().getFullYear() - 1, 9, 15, 12).getTime(); // ("games in October" just fits a card, so the year went under it)
+      for (let i = 0; i < 15; i++) {
+        const { id } = await app.ok('/games', { method: 'POST', body: { title: `Game ${i + 1}`, status: 'playing' } });
+        await app.ok('/sessions', { method: 'POST', body: { game_id: id, minutes: 30, ended_at: then } });
+      }
+      h = await page(app, PHONE_SMALL);
+      const lines = await h.page.evaluate(() => {
+        const w = document.createTreeWalker(document.querySelector('.tc-case'), NodeFilter.SHOW_TEXT); const out = [];
+        while (w.nextNode()) {
+          const n = w.currentNode; const m = /October\s\d{4}/.exec(n.data);
+          if (!m || !n.parentElement.closest('.tc-capt')) continue;
+          const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+          out.push(new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size);
+        }
+        return out;
+      });
+      assert.ok(lines.length, 'a trophy names its month');
+      assert.ok(lines.every((n) => n === 1), `lines: ${lines}`);
+    } finally { await h?.close(); app.close(); }
+  });
+
   test('finding a trophy looks through every one, and a bar goes to its year', async () => {
     const app = await startApp();
     let h;
