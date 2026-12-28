@@ -15,6 +15,15 @@ export const localDay = day => {
   const [y,m,d] = day.split('-').map(Number);
   return new Date(y,m-1,d).getTime();
 };
+// Play in a game's launch year starts on its launch day. A game out in November leaves the year too
+// few days for the hours, so the play runs on into the next: two days for each hour, two years
+// at most. (public/memories.js says the same to the page.)
+export function launchPlayEnd(start, minutes, yearEnd) {
+  if (!(minutes > 0)) return yearEnd;
+  const d = new Date(start);
+  d.setDate(d.getDate() + Math.min(730, Math.ceil(minutes / 30)));
+  return Math.max(yearEnd, d.getTime() - 1);
+}
 /**
  * When a copy's release_at says it came out. Hours worked out from achievements carry IGDB's date, a
  * calendar day at midnight UTC: read as a local time it is the evening before in the Americas, and a

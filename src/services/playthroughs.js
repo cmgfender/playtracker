@@ -6,7 +6,7 @@
 // offer to date those hours instead, unless you say it was another play (separate).
 import { randomUUID } from 'node:crypto';
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
-import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
+import { launchDay, localDay, copyRelease, calendarDay, launchPlayEnd } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { HttpError, wholeMinutes, fmtMinutes as fmtMins } from '../util.js';
 import { reinferMany } from './inference.js';
@@ -94,7 +94,8 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     const rel = raw && raw===game.release_date ? localDay(calendarDay(raw)) : raw;
     if (!rel) throw new HttpError(400, `${BRAND.name} does not know when this game came out: give the dates instead`);
     const d = new Date(rel); d.setMonth(d.getMonth() + 3);
-    start = rel; end = Math.min(now, d.getTime());
+    // (three months, or longer when the hours need it: 300 hours are not played in one season)
+    start = rel; end = Math.min(now, launchPlayEnd(rel, Number(b.minutes) || 0, d.getTime()));
   }
   // ("26" typed for the year is the year 26: kept, the play stood there as "26")
   // (a bare "1950" or "1950-01" is midnight UTC, which in the Americas is still 1949)
@@ -112,7 +113,9 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   if (yearOnly && b.release !== 'original' && !b.at_release) {
     const title = gameId ? db.prepare('SELECT title FROM games WHERE id=?').get(gameId)?.title : b.title;
     const release = title && launchDay(on.platform,title);
-    if (release && release.startsWith(b.year+'-')) start = localDay(release);
+    // (many hours run on from a launch day, unless the play was finished that year and not played on)
+    const held = b.status_year === b.year && !b.kept_playing;
+    if (release && release.startsWith(b.year+'-')) { start = localDay(release); if (!held) end = Math.min(now, launchPlayEnd(start, minutes, end)); }
   }
   // what you typed, when the play came from your own words ("at release during the summer for 100 hours")
   const said = typeof b.said === 'string' && b.said.trim() ? b.said.trim().slice(0, 300) : null;
@@ -125,7 +128,8 @@ export function playEndDate(p) {
   const end = new Date(p.end || p.start);
   const start = p.start ? new Date(p.start) : null;
   const wholeYear = start && p.coarse && start.getFullYear() === end.getFullYear() && start.getMonth() === 0 && start.getDate() === 1 && (end.getMonth() === 11 && end.getDate() === 31);
-  if (p.year_only || wholeYear) return String(end.getFullYear());
+  // (a year's play that began on a late launch day runs on into the next year: the year is the one given)
+  if (p.year_only || wholeYear) return String((p.year_only && start ? start : end).getFullYear());
   const day = dayOf(end.getTime());
   return p.coarse ? day.slice(0, 7) : day;
 }
@@ -151,7 +155,8 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   // the finish. The player can set the actual finish separately.
   const inferred = p.status_year === undefined && !p.kept_playing && (p.end || p.start || p.memory?.year);
   if (p.status && Object.hasOwn(STATUS_DATE,p.status) && (p.status_year || inferred)) {
-    const year = p.status_year || p.memory?.year;
+    // (a remembered play that ran on past its year, or until a later one, ends in its last year)
+    const year = p.status_year || (p.memory?.year ? (p.end ? new Date(p.end).getFullYear() : p.memory.year) : null);
     fillDates(db, gameId, { [STATUS_DATE[p.status]]: year ? String(year) : playEndDate(p) }, { now });
   }
   // hours you give replace the hours assumed from achievements (planAssumed skips a game with
