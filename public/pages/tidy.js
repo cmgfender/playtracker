@@ -23,6 +23,9 @@ const FILLS = {
   'dropped-dates': { ic: 'clock', title: 'Add dropped dates', what: 'dropped date', cta: (n) => `Add ${plural(n, 'dropped date')}`,
     why: 'Dropped games with no date: the last day you played them is likely when you stopped.',
     lead: 'The last day you played each of these is likely when you stopped. Tick the ones that are right.' },
+  'beaten-dates': { ic: 'trophy', title: 'Add finish dates', what: 'finish date', cta: (n) => `Add ${plural(n, 'finish date')}`,
+    why: 'Beaten games with no date: when you last played them is likely when you finished. With a date they count in that year’s review.',
+    lead: 'You last played each of these then, which is likely when you beat it. Tick the ones that are right, and leave out games you went back to.' },
 };
 const FINDINGS = {
   'before-release': { title: 'Check release dates', why: 'Compare the play with its edition. Early access and imported copies can have different dates.' },
@@ -40,7 +43,7 @@ const fromWords = (x) => ({
   tracked: `${BRAND.name} saw your very first session`,
   first_achievement: `Your first achievement came ${x.at ? fmtDate(x.at, { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}`,
   achievements: 'The day your last achievement unlocked',
-  last_play: 'The last day you played it',
+  last_play: x.value?.length === 10 ? 'The last day you played it' : 'When you last played it',
 }[x.from] || '');
 const covers = (list) => `<span class="tidy-covers" aria-hidden="true">${(list || []).map((g) => `<span>${cover({ title: g.title, cover_url: g.cover_url, id: g.game_id })}</span>`).join('')}</span>`;
 const pill = (n, cls = '') => `<span class="badge ${cls}">${Number(n).toLocaleString()}</span>`;
@@ -178,6 +181,10 @@ export async function checkPage(view, id, stale) {
   const hasDates = years.length>0;
   const choices = new Set();
   let offset = saved.offset || 0, shown = [], filtered = [], busy = false;
+  // fills are picked a page at a time, unless every recorded one was picked in one go
+  let wide = false;
+  // what one tap can pick: every suggested status, every recorded date (a likely date is a guess, looked at page by page)
+  const every = () => (statuses ? filtered : fill ? filtered.filter(x=>x.sure) : []);
   const fold = text => String(text || '').normalize('NFKD').toLowerCase().replace(/[\p{M}\s\p{P}]/gu,'');
   view.innerHTML = heading + `<div class="check-desk">
     <div class="card check-controls" ${single?'hidden':''}>
@@ -194,10 +201,10 @@ export async function checkPage(view, id, stale) {
       </div>
       <div class="check-active" hidden><span></span><button type="button" class="btn ghost sm" data-reset>Clear filters</button></div>
     </div>
-    <div class="check-summary" ${single && finding?'hidden':''}><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button></div>
+    <div class="check-summary" ${single && finding?'hidden':''}><span role="status" aria-live="polite"></span><button type="button" class="btn ghost sm" data-page-all>Select page</button><button type="button" class="btn ghost sm" data-every hidden></button></div>
     <div class="check-rows"></div>
     <div class="check-pages"></div>
-    <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span>${statuses ? '<button class="btn ghost sm" type="button" data-clear-picks aria-label="Clear all selections">Clear</button>' : ''}<button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
+    <section class="card tidy-apply"><div class="check-summary"><span id="tidy-say" aria-live="polite"></span>${finding ? '' : '<button class="btn ghost sm" type="button" data-clear-picks aria-label="Clear all selections">Clear</button>'}<button type="button" class="btn primary" id="tidy-go"><span></span></button></div></section>
   </div>`;
   const q = s => view.querySelector(s);
   const fields = [...view.querySelectorAll('[data-for]')];
@@ -220,7 +227,7 @@ export async function checkPage(view, id, stale) {
         <div class="small muted">${why}</div>${controls}</div>
       </div>`;
   }
-  const selected = () => statuses ? [...choices] : shown.filter(x=>choices.has(x));
+  const selected = () => statuses || wide ? [...choices] : shown.filter(x=>choices.has(x));
   const pageSelected = () => shown.every(x=>choices.has(x));
   function say() {
     const picks = selected();
@@ -228,10 +235,14 @@ export async function checkPage(view, id, stale) {
     const all = q('[data-page-all]');
     all.hidden = shown.length < 2;
     all.textContent = pageSelected() ? 'Clear page' : 'Select page';
+    const list = every(), many = q('[data-every]');
+    many.hidden = filtered.length <= size || list.length <= 1 || list.every(x=>choices.has(x));
+    many.textContent = 'Select all '+list.length.toLocaleString()+(fill && list.length < filtered.length ? ' recorded' : '');
+    if (q('[data-clear-picks]')) q('[data-clear-picks]').hidden = !statuses && !wide;
     const go = q('#tidy-go');
     q('.tidy-apply').hidden = !n;
     go.disabled = !n || busy;
-    q('#tidy-say').textContent = n===1 ? (id==='gone' ? picks[0].why.account_name || picks[0].title : picks[0].title) : n+(statuses ? ' selected' : ' selected on this page');
+    q('#tidy-say').textContent = n===1 ? (id==='gone' ? picks[0].why.account_name || picks[0].title : picks[0].title) : n.toLocaleString()+(statuses || wide ? ' selected' : ' selected on this page');
     go.querySelector('span').textContent = !n ? 'Select games' : fill ? F.cta(n) : (id==='gone'?'Keep hours':finding?'Mark reviewed':'Review')+' ('+n+')';
   }
   function draw() {
@@ -248,7 +259,7 @@ export async function checkPage(view, id, stale) {
     offset = Math.min(offset,Math.max(0,Math.floor((filtered.length-1)/size)*size));
     history.replaceState({...history.state,checkup:{id,offset,facet,query:search.value,...params}},'');
     shown = filtered.slice(offset,offset+size);
-    if (!statuses) choices.clear();
+    if (!statuses && !wide) choices.clear();
     for (const b of view.querySelectorAll('[data-facet]')) b.setAttribute('aria-pressed',String(b.dataset.facet===facet));
     const range = filtered.length>size ? (offset+1)+'–'+(offset+shown.length)+' of ' : '';
     q('.check-summary [role=status]').textContent = range+(filtered.length===items.length ? (id==='gone' ? plural(items.length,'copy','copies') : plural(items.length,'game')) : plural(filtered.length,'match','matches')+' · '+items.length+' total');
@@ -296,9 +307,15 @@ export async function checkPage(view, id, stale) {
       return;
     }
     if (b.hasAttribute('data-clear-picks')) {
-      choices.clear();
+      choices.clear();wide=false;
       for (const box of desk.querySelectorAll('input[type=checkbox]')) box.checked=false;
       say();search.focus();return;
+    }
+    if (b.hasAttribute('data-every')) {
+      wide = true;
+      for (const x of every()) choices.add(x);
+      for (const box of desk.querySelectorAll('input[type=checkbox]')) box.checked=choices.has(shown[Number(box.closest('[data-idx]').dataset.idx)]);
+      say();q('#tidy-go').focus({preventScroll:true});return;
     }
     if (b.hasAttribute('data-page-all')) {
       const on=!pageSelected();

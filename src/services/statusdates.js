@@ -130,7 +130,8 @@ function playPrecision(entries,day) {
   }
   return yearOnly ? day.slice(0,4) : null;
 }
-function lastDate(db,gameId,last) {
+/** The day of a game's last play, or only its year when no more is known; null when play went on after the ending. */
+export function lastPlayDate(db,gameId,last) {
   const rows = db.prepare('SELECT ext_id,meta,hist FROM entries WHERE game_id=? AND excluded=0 AND last_played_at=?').all(gameId,last);
   // If play continued after the ending, the last day does not tell us
   // when the story ended. Keep it available for the chart and last play.
@@ -150,7 +151,7 @@ export function stampStatusDate(db, gameId, status, { now = Date.now() } = {}) {
   if (!g || g[col]) return null;
   const last = lastPlayOf(db, gameId, { counted: true });
   if (!last || last > now + DAY || now - last > STAMP_DAYS * DAY) return null;
-  if (lastDate(db,gameId,last)?.length !== 10) return null;
+  if (lastPlayDate(db,gameId,last)?.length !== 10) return null;
   const day = dayOf(Math.min(last, now));
   // (never against the game's other dates: a start you set after that play leaves it to you)
   try { checkDates(g, { [col]: day }, { now }); } catch { return null; }
@@ -193,7 +194,7 @@ export function restampStatusDates(db, { now = Date.now(), gameIds = null } = {}
     if (!g || g[col] !== day || STATUS_DATE[g.status] !== col || now - at > RESTAMP_DAYS * DAY) { drop.run(key); continue; }
     const last = lastPlayOf(db, gameId, { counted: true, before: at });
     if (!last) continue;
-    const to = lastDate(db,gameId,last);
+    const to = lastPlayDate(db,gameId,last);
     if (to?.length !== 10) continue;
     if (to <= day) continue;
     try { checkDates(g, { [col]: to }, { now }); } catch { continue; }
@@ -265,7 +266,7 @@ export function gameDates(db, gameId, { summary = undefined } = {}) {
       WHERE d.game_id=? AND d.excluded=0 AND d.minutes>0 AND d.day=?`).all(gameId,first);
     first = playPrecision(entries,first);
   }
-  const on = last ? lastDate(db,gameId,last) : null;
+  const on = last ? lastPlayDate(db,gameId,last) : null;
   const end = on ? {on,from:'last_play'} : null;
   const clue = {
     started_on: first ? { on:first, from:firstPlay.t === firstPlay.d ? 'first_play' : 'first_play_estimated' } : null,

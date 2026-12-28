@@ -18,7 +18,7 @@ import { copyVersion, absenceVersion } from './copy-review.js';
 // Vestigo knows about it and where each fact comes from.
 // =====================================================================
 import { keptMemo, playedGameIds, keptUnmarkedMemo, sittingParts, unlockMemo } from './stats.js';
-import { dayOf, compareDates, checkDates, completedByAchievements, DATE_FIELDS } from './statusdates.js';
+import { dayOf, compareDates, checkDates, completedByAchievements, lastPlayDate, DATE_FIELDS } from './statusdates.js';
 import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
@@ -33,6 +33,7 @@ export const FILLS = {
   'start-dates': { col: 'started_on' },
   'completed-dates': { col: 'completed_on' },
   'dropped-dates': { col: 'dropped_on' },
+  'beaten-dates': { col: 'beaten_on' },
 };
 export const FINDINGS = ['before-release', 'finished-no-play', 'start-after-play', 'gone', 'too-long', 'no-details'];
 /** How far before its release a first play may fall before it is worth a look (time zones, a launch at midnight). */
@@ -188,6 +189,12 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
     for (const g of gameRows(db, `g.hidden = 0 AND g.status = 'dropped' AND g.dropped_on IS NULL${one}`, args)) {
       const last = lastPlayOf(db, g.id, { counted: true });
       if (last && last <= now + DAY) push(g, dayOf(Math.min(last, now)), false, 'last_play', last);
+    }
+  } else if (check === 'beaten-dates') {
+    // Beaten with no finish date: likely the month of the last play (its year, when only that is known)
+    for (const g of gameRows(db, `g.hidden = 0 AND g.status = 'beaten' AND g.beaten_on IS NULL AND g.completed_on IS NULL${one}`, args)) {
+      const last = lastPlayOf(db, g.id, { counted: true });
+      if (last && last <= now + DAY) push(g, lastPlayDate(db, g.id, last)?.slice(0, 7), false, 'last_play', last);
     }
   }
   return items.sort((a, b) => (b.sure - a.sure) || (a.at ?? 0) - (b.at ?? 0) || a.title.localeCompare(b.title));
