@@ -409,6 +409,7 @@ async function platforms(url, opts = {}) {
   if (u.host === 'm.np.playstation.com') {
     const s = fake.psn;
     if (p.endsWith('/gamelist/v2/users/me/titles')) return jsonRes({ titles: s.titles, totalItemCount: s.titles.length });
+    if (p.endsWith('/users/me/trophyTitles')) return jsonRes({ trophyTitles: [], totalItemCount: 0 }); // (no PS3 or Vita games)
     if (p.endsWith('/trophyTitles')) return jsonRes({ titles: q.npTitleIds.split(',').map((id) => ({ npTitleId: id, trophyTitles: s.sets.get(id) || [] })) });
     let m = /^\/api\/trophy\/v1\/users\/me\/npCommunicationIds\/([^/]+)\/trophyGroups\/all\/trophies$/.exec(p);
     if (m) return s.earned.has(m[1]) ? jsonRes({ trophies: s.earned.get(m[1]) }) : jsonRes({ error: 'not found' }, 404);
@@ -1573,7 +1574,7 @@ const listTrophy = (id, type, group = 'default') => ({ trophyId: id, trophyHidde
 
 describe('PlayStation: earned trophies + the trophy list; grades and the platinum', () => {
   let t; let acc; let game;
-  const counts = () => ({ titles: sent(/\/trophyTitles$/), earned: sent(/\/users\/me\/npCommunicationIds\//), list: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups\/all\/trophies$/), groups: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups$/) });
+  const counts = () => ({ titles: sent(/\/titles\/trophyTitles$/), earned: sent(/\/users\/me\/npCommunicationIds\//), list: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups\/all\/trophies$/), groups: sent(/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups$/) });
   before(async () => {
     clock.t = T0;
     psnWorld();
