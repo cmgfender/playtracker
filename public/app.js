@@ -1260,7 +1260,7 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
-  // the iPhone app's library after its plan ran out: open to look at, nothing can change (html.read-only in app.css)
+  // a library the app opened read-only: open to look at, nothing can change (html.read-only in app.css)
   if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');

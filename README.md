@@ -82,7 +82,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
   - **Slaanesh:** your own [Slaanesh](https://github.com/h-quer/Slaanesh) list gets your games with their status. Hours, rating and date go along once you finish or drop a game, because Slaanesh keeps them with a finished playthrough. What you logged there is left alone. Slaanesh has no sign-in, so keep it off the internet.
   - **A shelf of what you own:** [VideoGameTrackarr](https://github.com/wwwescape/VideoGameTrackarr) gets the games you have on one platform, without hours (from a server only).
-  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here.
+  - **Your own Floppy:** [Floppy](https://github.com/dannyvfilms/Floppy) gets your games with their status, hours, rating and dates. A game you already track there keeps its own entry, and a CSV exported there can be imported here. Floppy can also read from Vestigo by itself: see [Works with Floppy](#works-with-floppy).
   - **Your play sessions:** [RomM](https://github.com/rommapp/romm) gets the ones it didn't see itself, for games in its library, and [Questarr](https://github.com/Doezer/Questarr) gets them with their real start and end (both from a server only).
   - **A journal:** [Memos](https://usememos.com) gets a private note for each day you played, with the games, the time and what you finished. What you add to a note is left alone.
   - **A goal:** [Beeminder](https://www.beeminder.com) gets the hours you played each day.
@@ -769,6 +769,20 @@ Other sources, also under **Settings → Import**:
 
 Importing a newer copy of any of these files adds only the new time.
 
+## Works with Floppy
+
+[Floppy](https://github.com/dannyvfilms/Floppy) is a self-hosted tracker for movies, shows, books, music and games. It has Vestigo built in, so your games can sit beside everything else you track. It reads each game's status, time played, rating, notes and dates, and never changes anything in Vestigo. Hours Vestigo only assumes stay out.
+
+You need the `ghcr.io/dannyvfilms/floppy:latest` image, from December 28, 2026 or later.
+
+1. In Vestigo, go to **Settings › API tokens, TV & calendar** and choose **New token**. Turn on **Read only**, create it and copy it.
+2. In Floppy, go to **Settings › Providers › Vestigo** and open **Connection**.
+3. Enter your server's address, such as `http://192.168.1.20:7720`, paste the token, and choose how often to sync (every 5 to 60 minutes).
+
+What you change in Floppy, such as a rating or a note, stays. A game Vestigo has no IGDB match for is looked up with Floppy's own IGDB keys.
+
+Vestigo can also send your games to Floppy, under **Settings › Report to other apps**. You need only one of the two. Floppy reads from a Vestigo server, so if you use Vestigo only on your iPhone, send from there instead.
+
 ## API
 
 Create a token under **Settings → API tokens**. Browse the docs in the app at `/api`, or read the raw OpenAPI spec at `/api/openapi.json`.
@@ -941,7 +955,7 @@ Why it helps:
 
 - **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
 - **Testing takes real time.** Each release has to pass more than 6,000 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
-- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
+- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier, in the server or the apps.
 
 Not able to give? A GitHub star, a bug report or telling a friend helps too.
 
@@ -982,7 +996,7 @@ Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassi
 Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is free on iPhone, iPad and Apple TV, with your server or without one. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
 
 **Is it free?**
-Yes. The server is MIT-licensed, with no ads, sign-up or tracking, and your data stays on your own machine.
+Yes, all of it. The server is MIT-licensed, and the iPhone, iPad and Apple TV apps have nothing to buy in them. There are no ads, no sign-up and no tracking, and your data stays with you.
 
 **What happened to PlayTracker?**
 It was renamed Vestigo. Existing installs keep updating with nothing to change: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).
