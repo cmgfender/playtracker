@@ -23,7 +23,7 @@ The new member chooses a personal password and gets an empty library. Have each 
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |
 
-On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
+Lock, Switch member and Sign out hide your library immediately in this browser. If the server cannot confirm the change, keep the device with you, reconnect and choose **Try again**. Wait for the picker or unlock screen before handing it over. Other devices retain their own sessions. On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
 
 ## Permissions and sharing
 
@@ -32,6 +32,12 @@ On a shared screen, returning after a minute in the background requires another 
 - **Child** can accept an approved game and log play. An owner pairs additional devices and chooses games to offer. A child cannot browse adult suggestions, publish titles, import accounts or manage the server.
 
 **Share with household** shares the title of a game you choose. Saving it makes an independent copy. Unsharing leaves that copy alone. For co-op, choose another adult and a session. That person sees the title, duration and available session time. **Confirm play** records play in their library. **Decline** changes no play history. Check whether a platform already logged the session before confirming.
+
+### Help a child export their library
+
+On the child’s device, open **Household → Privacy → Request export**. On the owner’s own device, open **Household → Privacy**, check the child and device names, then choose **Approve export** and confirm with the owner’s personal password. The owner can also decline or revoke approval here.
+
+The child chooses **Check approval → Download my library** to save a JSON file of their own games and play history. Only the requesting session gets one download. The request expires ten minutes after it was made. Locking, signing out or restarting the server ends it sooner. If the download is interrupted, request a new approval. Keep the file on a trusted device because anyone with the file can read it.
 
 ## Shared consoles
 
