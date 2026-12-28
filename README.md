@@ -89,8 +89,8 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **A post when you finish a game:** on [Mastodon](https://joinmastodon.org), [Bluesky](https://bsky.app), [Discord](https://discord.com), [Slack](https://slack.com) or [Matrix](https://matrix.org), or on your own blog through [Micropub](https://micropub.net) (WordPress has [a plugin](https://wordpress.org/plugins/micropub/)), never for anything from before you turned it on.
 - **API-first:**
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
-  - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → API tokens, TV & calendar**). A second link shows when the games on your Steam and Vestigo wishlists come out.
-  - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date (**Settings → API tokens, TV & calendar**).
+  - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → TV, calendar & API tokens**). A second link shows when the games on your Steam and Vestigo wishlists come out.
+  - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date (**Settings → TV, calendar & API tokens**).
   - API tokens, ready-made [Homarr and Homepage widgets](docs/DASHBOARDS.md), a `/api/v1/widget` endpoint for Home Assistant and other dashboards, and Prometheus `/metrics`.
 - **Ops:**
   - No dependencies at all: Node 22 plus the built-in SQLite.
@@ -159,7 +159,7 @@ You need tvOS 18 or later, and an iPhone or iPad to accept the invite.
 1. Install **TestFlight** on your iPhone or iPad and on your Apple TV, signed in to the same Apple Account on both.
 2. Open the [beta link](https://testflight.apple.com/join/KudQVe3r) on your iPhone or iPad and tap **Accept**.
 3. Open TestFlight on the Apple TV and install **Vestigo Play Tracker**.
-4. Choose **Try the demo** to look around. To see your own games, choose your server and pair it under **Settings → API tokens, TV & calendar → Pair a TV**. If you use Vestigo on your iPhone without a server, choose your iCloud library instead.
+4. Choose **Try the demo** to look around. To see your own games, choose your server and pair it under **Settings → TV, calendar & API tokens → Pair a TV**. If you use Vestigo on your iPhone without a server, choose your iCloud library instead.
 
 ### What helps most
 
@@ -506,7 +506,7 @@ These pages read the dates of your old hours, so do [tutorial 3](#3-set-dates-fo
 
 **Apple TV ([in beta](#help-test-ios-and-apple-tv))**
 1. Open Vestigo on the TV and choose your server. If your server has a password, the TV shows six letters.
-2. On your computer or phone, go to **Settings › API tokens, TV & calendar › Pair a TV** and type them.
+2. On your computer or phone, go to **Settings › TV, calendar & API tokens › Pair a TV** and type them.
 
 **Any other phone.** Open your server in the browser and choose **Add to Home Screen**. A full install outside iPhone needs HTTPS.
 
@@ -526,7 +526,7 @@ If you turn on only one, make it **Sign-ins about to end**. It warns you a week 
 2. Under **Settings › Devices & services**, add Vestigo. It usually finds your server and shows six letters.
 3. In Vestigo, open **Settings › Home Assistant**, type the letters and choose **Connect**. Allow changes if you want to start the timer or log play from there.
 
-**Homarr or Homepage:** make a **Read only** token in **Settings › API tokens, TV & calendar**, then follow [docs/DASHBOARDS.md](docs/DASHBOARDS.md).
+**Homarr or Homepage:** make a **Read only** token in **Settings › TV, calendar & API tokens**, then follow [docs/DASHBOARDS.md](docs/DASHBOARDS.md).
 
 **A calendar or a spreadsheet:** the same settings page makes a private link for Apple Calendar, Google Calendar, Outlook, Google Sheets or Excel. Anyone with the link can read it, and you can turn it off there.
 

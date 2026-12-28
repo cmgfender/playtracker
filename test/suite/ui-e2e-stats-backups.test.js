@@ -168,8 +168,11 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       assert.match(name, /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db\.gz$/);
       assert.ok(fs.existsSync(path.join(dir, 'backups', name)));
       // the schedule control saves
+      await page.locator('[data-seg=backup_mode] [data-v=off]').click();
+      await page.locator('#bk-time').waitFor({ state: 'hidden' }); // no schedule, no time to set
       await page.locator('[data-seg=backup_mode] [data-v=weekly]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'weekly', { message: 'saved' });
+      await page.locator('#bk-time').waitFor();
       await page.locator('[data-seg=backup_mode] [data-v=daily]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'daily', { message: 'saved back' });
       // how often the file is checked for damage: every time until you choose Weekly

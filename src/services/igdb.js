@@ -534,6 +534,13 @@ export class Igdb {
     const kept = this.settings.get('igdb_token');
     // renewed a day before it expires, or a tenth of its life for short-lived ones (a 401 renews it anyway)
     if (!force && kept?.access_token && kept.client_id === id && kept.expires_at - Date.now() > Math.min(DAY, Math.max(60_000, (kept.expires_at - (kept.issued_at || kept.expires_at - DAY)) / 10))) return kept.access_token;
+    const r = await this.askToken(id, secret);
+    this.settings.set({ igdb_token: { access_token: r.access_token, client_id: id, issued_at: Date.now(), expires_at: Date.now() + (Number(r.expires_in) || 3600) * 1000 } });
+    return r.access_token;
+  }
+
+  /** A token from Twitch for these details. Nothing is saved. */
+  async askToken(id, secret) {
     const u = new URL(this.tokenUrl);
     u.searchParams.set('client_id', id); u.searchParams.set('client_secret', secret); u.searchParams.set('grant_type', 'client_credentials');
     let r;
@@ -542,8 +549,17 @@ export class Igdb {
       throw err;
     }
     if (!r?.access_token) throw new ProviderError('Twitch returned no access token for IGDB', { auth: true });
-    this.settings.set({ igdb_token: { access_token: r.access_token, client_id: id, issued_at: Date.now(), expires_at: Date.now() + (Number(r.expires_in) || 3600) * 1000 } });
-    return r.access_token;
+    return r;
+  }
+
+  /** Try a client id and secret before they are saved (the saved secret for the saved id when none is given). */
+  async tryDetails(id, secret) {
+    const saved = this.creds();
+    const key = secret || (id === saved.id ? saved.secret : '');
+    if (!id || !key) throw new ProviderError('Add a Twitch client id and secret', { auth: true });
+    const { access_token: token } = await this.askToken(id, key);
+    await this.gap();
+    await httpJson(`${this.api}/games`, { method: 'POST', headers: { 'Client-ID': id, Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'text/plain' }, body: 'fields name; limit 1;' }, { retries: 2, maxRetryWaitS: 10 });
   }
 
   /** POST an Apicalypse query to an IGDB endpoint; a rejected token is renewed once. */

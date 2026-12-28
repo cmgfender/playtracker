@@ -191,6 +191,13 @@ describe('IGDB metadata', () => {
   });
 
   test('a wrong secret is reported plainly; the settings never send the secret back', async () => {
+    // details sent with the test are tried as they are: neither a wrong nor a right one is saved by it
+    const tried = async (body) => (await api('/igdb/test', { method: 'POST', body })).status;
+    assert.equal(await tried({ igdb_client_id: 'cid', igdb_client_secret: 'wrong' }), 422);
+    assert.equal(await tried({ igdb_client_id: 'cid' }), 422, 'no secret to try');
+    assert.equal(await tried({ igdb_client_id: 'cid', igdb_client_secret: 'shh' }), 200);
+    assert.equal(igdb.configured(), false);
+    assert.equal(app.settings.get('igdb_token') ?? null, null);
     let r = await api('/settings', { method: 'PUT', body: { igdb_client_id: 'cid', igdb_client_secret: 'wrong' } });
     assert.equal(r.status, 200);
     assert.equal(r.body.igdb_client_secret, undefined);
@@ -200,6 +207,8 @@ describe('IGDB metadata', () => {
     assert.match(r.body.error, /Twitch refused the IGDB client id \/ secret/);
     await api('/settings', { method: 'PUT', body: { igdb_client_secret: 'shh' } });
     assert.equal((await api('/igdb/test', { method: 'POST' })).status, 200);
+    assert.equal(await tried({ igdb_client_id: 'cid' }), 200, 'the saved secret, for the saved id');
+    assert.equal(await tried({ igdb_client_id: 'other' }), 422, 'and never for another');
     assert.equal(app.settings.public().igdb_token, undefined);
   });
 

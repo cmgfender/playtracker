@@ -96,7 +96,7 @@ function whatHappens(info) {
 
 // The stores most people play on come first. The rest say what they are for: their names alone may
 // mean nothing to someone new.
-const FOR = {
+export const FOR = {
   retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
   gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
@@ -126,7 +126,8 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
-export async function accountModal(platforms, existing = null, label = existing?.name, linked = []) {
+/** `only`: the one service to connect, asked for by name (/accounts?add=steam), so there is no list to choose from. */
+export async function accountModal(platforms, existing = null, label = existing?.name, linked = [], only = null) {
   // the app's sample library has no services to sign in to: say where to do it, not an empty list
   if (window.vestigoApp?.demo) {
     modal({
@@ -365,6 +366,7 @@ export async function accountModal(platforms, existing = null, label = existing?
     });
   };
   if (existing) return pick(existing.platform);
+  if (platforms.some((p) => p.id === only)) return pick(only);
   modal({
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like, also two or more of the same service.</p>
@@ -510,7 +512,8 @@ export async function accounts(view, stale) {
   });
   $('#acc-add')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
   $('#acc-add2')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
-  if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs); }
+  const add = new URLSearchParams(location.search).get('add');
+  if (add) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs, add); }
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-sync],[data-edit],[data-toggle],[data-join]');
     if (!b) return;

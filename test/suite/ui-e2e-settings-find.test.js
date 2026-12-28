@@ -1,0 +1,118 @@
+// Settings for someone new: a search in everyday words leads somewhere useful, a value that can't be
+// saved is said plainly and put back, and details that don't work are never kept.
+// Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-settings-find.test.js
+import { describe, test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { seedDemo } from '../../src/demo.js';
+import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, toast, fieldError, overflow, DESKTOP, PHONE } from './helpers/ui-e2e-harness.js';
+
+describe('Settings, found and understood', { skip: skipReason || false }, () => {
+  let S; let browser; let guard;
+  before(async () => {
+    guard = installFetchGuard();
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (url, o) => (String(url).startsWith('https://id.twitch.tv/') ? new Response('{"message":"invalid client"}', { status: 403 }) : inner(url, o));
+    browser = await chromium.launch();
+    S = await startApp();
+    seedDemo(S.app.db);
+  });
+  after(async () => { S?.close(); await browser?.close(); guard?.restore(); });
+
+  const at = async (id, viewport, run) => {
+    const h = await openPage(browser, S.origin, { viewport });
+    try {
+      await h.page.goto(`${S.origin}/settings${id ? `#${id}` : ''}`);
+      await waitView(h.page);
+      await run(h.page);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  };
+
+  test('everyday words find the service, the import guide, the page or the reason', () => at('', DESKTOP, async (page) => {
+    const search = async (words) => {
+      await page.locator('#set-q').fill(words);
+      return page.$$eval('.set-hit', (els) => els.map((el) => el.querySelector('.ttl').textContent));
+    };
+    await page.locator('#set-q').fill('nintendo');
+    await page.locator('.set-hit', { hasText: 'Connect Nintendo' }).waitFor();
+    assert.ok((await search('steam')).includes('Steam'), 'one that is connected is not offered as new');
+    assert.ok((await search('epic')).includes('Connect GameScrobbler'));
+    assert.ok((await search('retroarch')).includes('Import from RetroArch'));
+    assert.equal((await search('undo'))[0], 'Recent fixes');
+    assert.equal((await search('restore'))[0], 'Restore points');
+    assert.ok((await search('wrong hours')).includes('Checkup'));
+    assert.equal((await search('what\'s new'))[0], 'Release notes');
+    assert.ok(!(await search('switch')).includes('Twitch client ID'));
+    // a section's own words don't bring every row of it along
+    assert.deepEqual(await search('dark mode'), ['Appearance']);
+    for (const [words, says] of [['text size', /in your browser/], ['24 hour', /Clock times follow/], ['time zone', /server’s time zone/], ['erase', /no button that erases/]]) {
+      await search(words);
+      assert.match(await page.locator('.set-none').textContent(), says);
+    }
+    await search('nintendo');
+    await page.locator('.set-hit', { hasText: 'Connect Nintendo' }).click();
+    await page.locator('.modal h2', { hasText: 'Connect Nintendo' }).waitFor();
+    assert.equal(new URL(page.url()).search, '', 'a reload does not open it again');
+  }));
+
+  test('an import guide opens at the app that was searched for', () => at('', PHONE, async (page) => {
+    await page.locator('#set-q').fill('lutris');
+    await page.locator('.set-hit', { hasText: 'Import from Lutris' }).click();
+    assert.ok(await page.locator('.imp-guide p', { hasText: 'Lutris' }).first().isVisible());
+  }));
+
+  test('a number or time that can’t be saved is said plainly, and the saved one comes back', () => at('detection', PHONE, async (page) => {
+    const box = page.locator('[data-num="min_session_minutes"]');
+    const before = (await S.ok('/settings')).min_session_minutes;
+    for (const bad of ['', '999', '1.5']) {
+      await box.fill(bad);
+      await box.press('Tab');
+      await toast(page, 'Type a whole number from 0 to 120.');
+      assert.equal(await box.inputValue(), String(before));
+      assert.equal((await S.ok('/settings')).min_session_minutes, before, 'an emptied box is not saved as 0');
+    }
+    await box.fill('5');
+    await box.press('Tab');
+    await page.locator('#detection .saved').waitFor();
+    await box.fill('');
+    await box.press('Tab');
+    assert.equal(await box.inputValue(), '5', 'back to the one saved last');
+    await S.ok('/settings', { method: 'PUT', body: { min_session_minutes: before } });
+  }));
+
+  test('IGDB: what is missing is said at its box, and refused details are not kept', () => at('metadata', DESKTOP, async (page) => {
+    const go = page.locator('#ig-f button.primary');
+    await go.click();
+    await fieldError(page, 'ig-id', 'Paste the client ID from Twitch.');
+    await page.locator('#ig-id').fill('abc');
+    await go.click();
+    await fieldError(page, 'ig-secret', 'Paste the client secret from Twitch.');
+    await page.locator('#ig-secret').fill('nope');
+    await go.click();
+    await toast(page, 'Twitch refused');
+    assert.equal(await page.locator('#ig-secret').inputValue(), 'nope', 'what was typed stays, to put right');
+    const s = await S.ok('/settings');
+    assert.equal(s.igdb_client_id || '', '');
+    assert.equal(s.igdb_secret_set, false);
+  }));
+
+  test('Report to other apps: a box finds one of many, and says when there is none', () => at('reporting', PHONE, async (page) => {
+    const shown = () => page.$$eval('#reporting .rep-off', (els) => els.filter((el) => el.offsetParent).map((el) => el.querySelector('h2').textContent));
+    const all = (await shown()).length;
+    assert.ok(all > 8);
+    await page.locator('[data-rep-find]').fill('notion');
+    assert.deepEqual(await shown(), ['Notion']);
+    await page.locator('[data-rep-find]').fill('friendster');
+    assert.deepEqual(await shown(), []);
+    assert.match(await page.locator('[data-rep-none]').textContent(), /can’t send to “friendster” yet/);
+    await page.locator('[data-rep-find]').fill('');
+    assert.equal((await shown()).length, all);
+  }));
+
+  test('each download says what it is, and fits a phone', () => at('export', PHONE, async (page) => {
+    assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/backup']);
+    const o = await overflow(page);
+    assert.equal(o.culprit, null);
+    assert.ok(o.doc <= PHONE.width);
+  }));
+});
