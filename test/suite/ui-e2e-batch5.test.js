@@ -479,12 +479,14 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await page.locator('#in-range [data-r="30d"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('range') === '30d', { message: 'range=30d' });
       await waitUntil(async () => /Last 30 days/.test(await sec('when').locator('.card-h .tiny').first().innerText()), { message: 'the first section reloaded' });
-      // platform: by device
+      // Platform grouping belongs to What you played. A punchcard that
+      // scrolls out of view and back must keep the same focus target.
+      const punch = sec('when').locator('.chart.punch');
+      const chartId = await punch.getAttribute('data-chart');
       await page.locator('#in-by [data-by="device"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('by') === 'device', { message: 'by=device' });
-      await h.settle(); // the sections redraw for it, which would take the tooltip away again
+      await h.settle();
       // keyboard: the punchcard's arrow keys read each hour out
-      const punch = sec('when').locator('.chart.punch');
       await punch.focus();
       assert.equal(await punch.getAttribute('role'), 'group');
       await page.keyboard.press('ArrowRight');
@@ -492,6 +494,43 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       const live = await punch.locator('.chart-live').innerText();
       assert.match(live, /^Tuesday .+: /, `the second row's first hour is read out ("${live}")`);
       assert.equal(await punch.locator('.tip.on').count(), 1, 'its tooltip shows');
+      // Scroll a gap and then another cell under a stationary mouse.
+      await punch.dispatchEvent('pointermove', { pointerType: 'mouse' });
+      const firstCell = punch.locator('[data-tip]').first();
+      await firstCell.dispatchEvent('pointermove', { pointerType: 'mouse' });
+      await h.settle();
+      assert.equal(await punch.getAttribute('data-chart'), chartId);
+      assert.equal(await punch.locator('.kf').getAttribute('data-tip'), live);
+      assert.equal(await punch.locator('.tip.on').innerText(), live);
+      await firstCell.dispatchEvent('pointermove', { pointerType: 'mouse', movementX: 5 });
+      assert.equal(await punch.locator('.kf').count(), 0);
+      assert.equal(await punch.locator('.tip.on').innerText(), await firstCell.getAttribute('data-tip'));
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a dismissed chart selection cannot open a previous week of sessions', async () => {
+    const h = await visit(S, '/stats');
+    const { page } = h;
+    try {
+      const chart = page.locator('.chart.bar[data-keys]').filter({ has: page.locator('[data-href]') }).first();
+      await chart.focus();
+      await page.keyboard.press('Home');
+      assert.equal(await chart.locator('.kf').count(), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await chart.locator('.tip.on').count(), 0);
+      assert.equal(await chart.locator('.chart-live').textContent(), '');
+      await page.keyboard.press('Enter');
+      assert.equal(new URL(page.url()).pathname, '/stats');
+      await page.keyboard.press('End');
+      await chart.blur();
+      await chart.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(new URL(page.url()).pathname, '/stats');
+      await page.keyboard.press('Home');
+      const href = await chart.locator('.kf').getAttribute('data-href');
+      await page.keyboard.press('Enter');
+      await page.waitForURL(new URL(href, S.origin).href);
       clean(h);
     } finally { await h.close(); }
   });
