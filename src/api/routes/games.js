@@ -531,15 +531,23 @@ export function register(r, app, ctx) {
     const said = changed.map((col) => (set[col] ? `${WORDS[col]} ${whenWords(set[col])}` : `no ${WORDS[col].replace(' (100%)', '')} date`));
     // the dates as they are: nothing to do, and no fix on record for it
     if (!changed.length && !dry(c)) return { dates: gameDates(db, id), unchanged: true };
+    // a game with no status that you say you finished or dropped takes that status with the date
+    // (one you gave a status keeps it: a replay is Playing with a finish date)
+    const status = cur.status === 'unset' ? ['completed', 'beaten', 'dropped'].find((x) => changed.includes(STATUS_DATE[x]) && set[STATUS_DATE[x]]) : null;
+    if (status) said.push(`status ${STATUS_GUIDE.find((x) => x.id === status).label}`);
     const label = said.length ? `${cur.title}: ${said.join(', ')}` : `${cur.title}: dates unchanged`;
+    const write = () => {
+      writeDates(db, id, set);
+      if (status) db.prepare('UPDATE games SET status = ? WHERE id = ?').run(status, id);
+    };
     const shape = { before: Object.fromEntries(DATE_FIELDS.map((f) => [f, cur[f] ?? null])), after: dates };
-    if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => writeDates(db, id, set)), dates: shape };
-    return fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => { writeDates(db, id, set); return { dates: gameDates(db, id) }; });
+    if (dry(c)) return { ...fix(c, { kind: 'dates', label, scope: { games: [id] } }, write), dates: shape, ...(status ? { status } : {}) };
+    return fix(c, { kind: 'dates', label, scope: { games: [id] } }, () => { write(); return { dates: gameDates(db, id), ...(status ? { status } : {}) }; });
   }, {
-    summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A fix: previewed with dry_run, undoable',
+    summary: 'Set when you started, beat, completed (100%) or dropped a game: a day, a month or just a year. A game with no status that gets a beaten, completed or dropped date takes that status too. A fix: previewed with dry_run, undoable',
     body: '{ started_on?, beaten_on?, completed_on?, dropped_on? } each YYYY | YYYY-MM | YYYY-MM-DD, or null to clear. Refused (400): a date in the future or before 1950, a day that does not exist, beaten / completed / dropped before started, completed before beaten (compared as far as both are known: 2024 and 2024-03 agree)',
     query: FIX_Q,
-    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. Dates the game already has: { dates, unchanged: true } and no fix. dry_run also answers dates: { before, after } (the four columns).${FIX_RET}`,
+    returns: `{ dates: { started, beaten, completed, dropped: { on, clue: { on, from: first_play | first_play_estimated | last_play | achievements } | null } } }. Dates the game already has: { dates, unchanged: true } and no fix. dry_run also answers dates: { before, after } (the four columns). status: the status it took, when it had none.${FIX_RET}`,
   });
   r.get('/api/v1/statuses', () => ({ statuses: STATUS_GUIDE, notes: GUIDE_NOTES, dates: DATE_COL, stamp_days: STAMP_DAYS }), {
     summary: 'What each status means (Beaten vs Completed (100%) vs every achievement), and the date each one keeps',
