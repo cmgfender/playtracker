@@ -1,4 +1,4 @@
-// Destiny 2's own numbers from Bungie (providers/bungie.js): an account with no games and no hours, whose
+// Destiny's own numbers from Bungie (providers/bungie.js): an account with no games and no hours, whose
 // numbers show on Destiny 2's page wherever it was played. The answers have the shapes Bungie sends.
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,15 +36,15 @@ test('a Bungie name as people type it', () => {
 });
 
 describe('a Bungie account', () => {
-  let app; let db; let base; let asked; let search; let stats; const real = globalThis.fetch;
+  let app; let db; let base; let asked; let search; let stats; let first; let linked; const real = globalThis.fetch;
   beforeEach(async () => {
-    asked = []; search = ok([card(3, '4611686018467284386')]); stats = { '4611686018467284386': ok(history()) };
+    asked = []; first = {}; linked = ok({ profiles: [], profilesWithErrors: [] }); search = ok([card(3, '4611686018467284386')]); stats = { '4611686018467284386': ok(history()) };
     globalThis.fetch = async (url, opts = {}) => {
       const u = new URL(url); if (u.hostname === '127.0.0.1') return real(url, opts);
       assert.equal(u.origin, 'https://www.bungie.net'); assert.equal(opts.headers['X-API-Key'], KEY); assert.ok(u.pathname.endsWith('/')); assert.ok(!url.includes(KEY));
       asked.push(u.pathname.replace('/Platform/Destiny2/', ''));
       let a;
-      if (u.pathname.includes('SearchDestinyPlayerByBungieName')) { assert.deepEqual(JSON.parse(opts.body), { displayName: 'Guardian', displayNameCode: 42 }); a = search; } else a = stats[u.pathname.split('/').at(-3)];
+      if (u.pathname.includes('SearchDestinyPlayerByBungieName')) { assert.deepEqual(JSON.parse(opts.body), { displayName: 'Guardian', displayNameCode: 42 }); a = search; } else if (u.pathname.startsWith('/d1/Platform/')) a = first[u.pathname.split('/').at(-2)] ?? no(1601, 'DestinyAccountNotFound'); else if (u.pathname.includes('LinkedProfiles')) { assert.equal(u.search, '?getAllMemberships=true'); a = linked; } else a = stats[u.pathname.split('/').at(-3)];
       if (a === 'down') throw new TypeError('fetch failed');
       if (typeof a?.body === 'string') return new Response(a.body, { status: a.status, headers: { 'content-type': 'text/html' } });
       return Response.json(a?.status ? a.body : a, { status: a?.status ?? 200 });
@@ -92,14 +92,34 @@ describe('a Bungie account', () => {
     const [a, b, c] = ['4611686018400000001', '4611686018400000002', '4611686018400000003'];
     search = ok([card(1, a, 2), card(2, b, 2), card(3, c, 2)]); stats = { [b]: ok(history()) };
     const id = await connect(); await app.app.sync.sync(id);
-    assert.equal(asked.length, 2); assert.match(asked[1], /^2\/Account\/4611686018400000002\/Stats/);
+    assert.deepEqual(asked.filter((x) => /^\d\/Account/.test(x)), ['2/Account/4611686018400000002/Stats/']);
     search = ok([card(1, a), card(2, b), card(3, c)]);
     stats = { [a]: ok(history({ ...PVE, kills: 5, secondsPlayed: 60 }, null)), [b]: ok(history()), [c]: no(1665, 'DestinyPrivacyRestriction') };
     await app.app.sync.sync(id);
-    const s = app.app.sync.account(id).state; assert.equal(s.bungie_player, `2:${b}`); assert.equal(by(s.stats)['Enemies defeated'], 515407);
+    assert.equal(by(app.app.sync.account(id).state.stats)['Enemies defeated'], 515407);
     // one that could not be asked says nothing about the others
     stats[b] = 'down'; await app.app.sync.sync(id).catch(() => {});
-    assert.equal(app.app.sync.account(id).state.bungie_player, `2:${b}`); assert.equal(app.app.sync.account(id).last_status, 'error');
+    assert.equal(by(app.app.sync.account(id).state.stats)['Enemies defeated'], 515407); assert.equal(app.app.sync.account(id).last_status, 'error');
+  });
+
+  test('the first Destiny too: from the console played most, also one cross save left behind; it never holds up Destiny 2', async () => {
+    const d1 = play('xbox', { extId: '247546985', title: 'Destiny', playtimeMin: 9000, lastPlayedAt: Date.now() - 86_400_000 });
+    const d2 = play('xbox', { extId: '144389848', title: 'Destiny 2', playtimeMin: 900, lastPlayedAt: Date.now() - 86_400_000 });
+    const [xbox, psn, steam] = ['4611686018430000001', '4611686018430000002', '4611686018430000003'];
+    search = ok([card(3, steam, 3)]); stats = { [steam]: ok(history()) };
+    linked = ok({ profiles: [card(3, steam, 3), card(1, xbox, 3)], profilesWithErrors: [{ errorCode: 1601, infoCard: card(2, psn, 3) }, {}, null] });
+    first = { [xbox]: ok(history({ ...PVE, kills: 147688, highestLightLevel: 312, secondsPlayed: 2947859, weaponKillsHandCannon: 0, weaponKillsMachinegun: 900000 }, null)), [psn]: ok(history({ kills: 3, secondsPlayed: 9 }, null)) };
+    const id = await connect(); await app.app.sync.sync(id);
+    const games = async () => Object.fromEntries((await call('GET', `/game-stats?games=${d1},${d2}`)).body.games.map((g) => [g.game_id, by(g.copies[0].stats)]));
+    let g = await games();
+    assert.deepEqual([g[d1]['Enemies defeated'], g[d1]['Highest Light'], g[d1]['Most used weapon'], g[d2]['Enemies defeated'], g[d2]['Highest Power']], [147688, 312, 'Machine gun', 515407, 1955]);
+    for (const bad of ['down', { status: 503, body: '<html>x</html>' }, no(5, 'SystemDisabled', 503), ok(null)]) {
+      first = { [xbox]: bad, [psn]: bad }; await app.app.sync.sync(id);
+      assert.equal(app.app.sync.account(id).last_status, 'ok'); g = await games(); assert.equal(g[d1]['Enemies defeated'], 147688);
+    }
+    // only the first one was ever played
+    stats = {}; stats[steam] = no(1601, 'DestinyAccountNotFound'); first = { [xbox]: ok(history(PVE, null)) };
+    await app.app.sync.sync(id); assert.equal(app.app.sync.account(id).last_status, 'ok');
   });
 
   test('what goes wrong is said in words, at the field, and keeps the numbers', async () => {
@@ -154,10 +174,10 @@ describe('a Bungie account', () => {
     };
     const known = /Bungie|Sync|quota/i;
     for (let i = 0; i < 1500; i++) {
-      search = spoil(ok([card(3, '4611686018467284386'), card(1, '4611686018467284387', 3)])); const s = spoil(ok(history())); stats = new Proxy({}, { get: () => s });
+      search = spoil(ok([card(3, '4611686018467284386'), card(1, '4611686018467284387', 3)])); const s = spoil(ok(history())); stats = new Proxy({}, { get: () => s }); first = stats; linked = spoil(ok({ profiles: [card(1, '4611686018467284389', 3)], profilesWithErrors: [] }));
       const ctx = { http: async (url, opts) => fetch(url, opts), warn() {} };
       let r; try { r = await bungie.fetchLibrary({ config: { username: 'Guardian#0042', api_key: KEY }, state: {} }, ctx); } catch (e) { assert.equal(e.name, 'ProviderError', e.stack); assert.match(e.message, known); continue; }
-      assert.deepEqual(r.items, []); for (const x of r.state.stats || []) assert.ok(x.label && (typeof x.value === 'string' || (x.value > 0 && Number.isFinite(x.value))));
+      assert.deepEqual(r.items, []); for (const x of [...(r.state.stats || []), ...(r.state.first_stats || [])]) assert.ok(x.label && (typeof x.value === 'string' || (x.value > 0 && Number.isFinite(x.value))));
     }
     assert.ok(id);
   });
