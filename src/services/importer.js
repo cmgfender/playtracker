@@ -534,11 +534,14 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const endOf = (s, start, minutes) => { const end = toTime(s.ended_at); return end > start ? end : start + minutes * MIN; };
   // a session's minutes: never more than its own start and end leave room for (5,000 minutes in an
   // hour), and none for a number that is no play time (1e15, Infinity), which became the lifetime total
-  const lengthOf = (s, start) => {
+  // One of our own export keeps the minutes the platform credited when they pass its times by no more than
+  // a sync allows (sync/delta.js: a quarter and 5 minutes, as live presence sees a sitting late). Cut to its
+  // times, tracked minutes came back as an estimate of history.
+  const lengthOf = (s, start, own = ownExport) => {
     const minutes = Math.round(Number(s.minutes) || 0);
     if (!(minutes > 0 && minutes <= MAX_ROW_MINUTES)) return 0;
     const room = Math.ceil((toTime(s.ended_at) - start) / MIN);
-    return room > 0 && minutes > room + 1 ? room : minutes;
+    return room > 0 && minutes > (own ? room * 1.25 + 6 : room + 1) ? room : minutes;
   };
   // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
   // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
@@ -1240,16 +1243,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
       let sessionMinutes = 0;
       let earliestSession = Infinity;
+      const existing = !existed || !(sessions.length || (ownExport && unchartedOf(row).length)) ? []
+        : ownExport ? st.savedSessions.all(entry.id) : st.existing.all(entry.id);
+      const holds = (start, minutes) => existing.some(x => x.started_at === start && x.minutes === minutes);
       // A Vestigo export lists individual sittings, including those kept
       // out of charts. A spreadsheet may instead repeat one line many times.
       const incoming = sessions.map(s => {
         const start = toTime(s.started_at || s.date || s.start);
-        const minutes = lengthOf(s, start);
+        let minutes = lengthOf(s, start);
+        // (a library restored before 1.3.0 holds it cut to its times: that one is this one)
+        const cut = ownExport && existed && minutes > 0 ? lengthOf(s, start, false) : minutes;
+        if (cut !== minutes && holds(start, cut) && !holds(start, minutes)) minutes = cut;
         return { s, started_at: start, minutes, kind: 'play', note: str(s.note), end: endOf(s, start, minutes) };
       });
       if (ownExport) for (const off of unchartedOf(row)) incoming.push(off);
-      const existing = !existed || !incoming.length ? []
-        : ownExport ? st.savedSessions.all(entry.id) : st.existing.all(entry.id);
       if (ownExport) matchExportSessions(existing, incoming);
       const have = ownExport ? null : new Set(existing.map(x => `${x.started_at}:${x.minutes}`));
       const history = JSON.parse(entry.hist || '{}');
