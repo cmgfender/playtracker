@@ -228,32 +228,56 @@ const MOST = 30;
 export function deviceChanged(db, { device, name, console: on, state, at }, now = Date.now()) {
   if (typeof device !== 'string' || !device.trim() || device.length > 255) throw new HttpError(400, 'device is required');
   if (state !== 'on' && state !== 'off') throw new HttpError(400, 'state must be on or off');
-  const t = at == null ? now : typeof at === 'number' ? at : Date.parse(at);
-  if (!Number.isFinite(t) || t > now + 5 * MIN || t < now - 10 * DAY) throw new HttpError(400, 'at must be a time in the last ten days');
+  const stamp = at == null ? now : typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) : NaN;
+  if (!Number.isFinite(stamp) || stamp > now + 5 * MIN || stamp < now - 10 * DAY) throw new HttpError(400, 'at must be a time in the last ten days');
+  const t = Math.min(stamp, now); // apply duration rules to the time we actually keep
   const plays = homeSettings(db).plays.filter((p) => p.started_at > now - KEPT);
   const open = plays.find((p) => p.device === device && p.ended_at == null);
   if (state === 'on') {
-    if (open) return { ok: true, play: null };
-    plays.push({ id: randomBytes(6).toString('hex'), device, name: String(name || 'A console').slice(0, 80), console: consoleKey(on || name), started_at: Math.min(t, now), ended_at: null });
+    // The device may resend both edges before the first question is answered.
+    if (plays.some((p) => p.device === device && p.started_at === t)) return { ok: true, play: null };
+    if (open) {
+      if (t - open.started_at <= LONGEST) return { ok: true, play: null };
+      // The earlier power-off never arrived and that span already exceeds
+      // the limit for a play. Let the new power-on start a fresh one.
+      plays.splice(plays.indexOf(open), 1);
+    }
+    plays.push({ id: randomBytes(6).toString('hex'), device, name: String(name || 'A console').slice(0, 80), console: consoleKey(on || name), started_at: t, ended_at: null });
     saveHome(db, { plays: plays.slice(-MOST) });
     return { ok: true, play: null };
   }
-  if (!open) return { ok: true, play: null };
+  if (!open || t < open.started_at) return { ok: true, play: null };
   const long = t - open.started_at;
   if (long < SHORTEST || long > LONGEST || loggedOver(db, open.started_at, t)) {
     saveHome(db, { plays: plays.filter((p) => p !== open) });
     return { ok: true, play: null, dropped: long < SHORTEST ? 'short' : long > LONGEST ? 'long' : 'logged' };
   }
-  open.ended_at = Math.min(t, now);
+  open.ended_at = t;
   saveHome(db, { plays });
   return { ok: true, play: waitingPlays(db, now).find((p) => p.id === open.id) || null };
 }
 
 /** Play timed or logged by hand over at least half of a stretch. */
-function loggedOver(db, from, to) {
-  const rows = db.prepare(`SELECT s.started_at a, s.ended_at b FROM sessions s JOIN entries e ON e.id = s.entry_id
-    WHERE s.source = 'manual' AND s.kind = 'play' AND e.excluded = 0 AND s.started_at < ? AND s.ended_at > ?`).all(to, from);
-  return rows.reduce((sum, r) => sum + Math.min(to, r.b) - Math.max(from, r.a), 0) >= (to - from) / 2;
+export function loggedOver(db, from, to) {
+  const rows = db.prepare(`SELECT s.started_at a, s.ended_at b, s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE s.source = 'manual' AND s.kind = 'play' AND e.excluded = 0 AND s.started_at < ? AND s.ended_at > ?
+    ORDER BY s.started_at`).all(to, from);
+  // Count overlapping spans once. A paused timer can cover an hour on the
+  // clock but contain only a few minutes of actual play.
+  let total = 0;
+  let start = from; let end = from; let played = 0;
+  for (const r of rows) {
+    const a = Math.max(from, r.a); const b = Math.min(to, r.b);
+    if (b <= a) continue;
+    if (a > end) {
+      total += Math.min(end - start, played);
+      start = a;
+      played = 0;
+    }
+    end = Math.max(end, b);
+    played += Math.min(b - a, r.minutes * MIN);
+  }
+  return total + Math.min(end - start, played) >= (to - from) / 2;
 }
 
 /** The questions still open, each with the games it most likely was: last played on that console by hand. */

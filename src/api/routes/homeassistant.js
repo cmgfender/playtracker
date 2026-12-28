@@ -6,7 +6,7 @@ import { ReportError } from '../../reporting/common.js';
 import { libraryId } from '../../reporting/library.js';
 import { providers } from '../../providers/index.js';
 import { HttpError, fmtMinutes, recordId } from '../../util.js';
-import { endHomeKey, findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
+import { endHomeKey, findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, loggedOver, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
 import { familyOf } from '../../services/platforms.js';
 import { consoleKey, playedOnList } from '../../services/playedon.js';
 import { countedBy, timerState } from '../../services/timer.js';
@@ -133,6 +133,10 @@ export function register(r, app, ctx) {
     const g = c.auth?.scope !== 'home' && c.body.game_id != null ? visibleGame(db, recordId(c.body.game_id), true) : named(c.body);
     const by = c.body.anyway === true ? [] : countedBy(db, g.id);
     if (by.length) throw new HttpError(409, `${[...new Set(by.map((a) => a.label))].join(' and ')} already counts your hours in ${g.title}.`, { code: 'already_counted' });
+    // A timer may have been saved since this question appeared.
+    if (c.body.anyway !== true && loggedOver(db, p.started_at, p.ended_at)) {
+      throw new HttpError(409, 'You already logged play during this time.', { code: 'already_counted' });
+    }
     const minutes = Math.max(1, Math.round((p.ended_at - p.started_at) / 60_000));
     const row = prepareSession(ctx, { game_id: g.id, minutes, started_at: Math.min(p.started_at, p.ended_at - minutes * 60_000), ended_at: p.ended_at });
     const out = fix({ ...c, query: {} }, { kind: 'log_session', label: `Logged ${fmtMinutes(minutes)} of ${gameTitle(g.id)}`, scope: { games: [g.id] } }, () => {
@@ -152,23 +156,38 @@ export function register(r, app, ctx) {
 
   // ---------- what Home Assistant may do ----------
   r.post('/api/v1/homeassistant/sync', (c) => pass(c, 'POST', '/api/v1/sync'), { summary: 'Sync all accounts now', returns: '{ ok, started }' });
-  r.post('/api/v1/homeassistant/timer/start', (c) => {
+  // Match the timer shown in Home Assistant's state. The normal timer
+  // routes can include the current game's details in successes and conflicts.
+  const checkedTimer = (c) => {
     may(c);
+    const timer = timerState(db);
+    if (timer.running && (!timer.game || !db.prepare('SELECT 1 FROM games WHERE id=? AND hidden=0').get(timer.game.id))) {
+      throw new HttpError(409, 'Review the current timer in Vestigo first.', { code: 'timer_unavailable' });
+    }
+    return timer;
+  };
+  const selectedTimer = (c) => {
+    const id = c.body?.id ?? c.query.id;
+    if (c.query.id != null && c.query.id !== id) throw new HttpError(400, 'Choose one timer.');
+    return id;
+  };
+  r.post('/api/v1/homeassistant/timer/start', (c) => {
+    checkedTimer(c);
     const g = named(c.body);
     return pass(c, 'POST', '/api/v1/timer/start', { game_id: g.id, anyway: c.body.anyway === true });
   }, { summary: 'Start the play timer', body: '{ game_id | game (its name), anyway? }', returns: 'as GET /timer' });
   for (const what of ['pause', 'resume', 'stop']) {
     r.post(`/api/v1/homeassistant/timer/${what}`, (c) => {
-      may(c);
-      return pass(c, 'POST', `/api/v1/timer/${what}`, { id: c.body.id, ...(what === 'stop' && c.body.minutes != null ? { minutes: c.body.minutes } : {}) });
+      checkedTimer(c);
+      return pass(c, 'POST', `/api/v1/timer/${what}`, { id: selectedTimer(c), ...(what === 'stop' && c.body.minutes != null ? { minutes: c.body.minutes } : {}) });
     }, { summary: `${what[0].toUpperCase()}${what.slice(1)} the play timer`, body: `{ id?${what === 'stop' ? ', minutes?' : ''} }`, returns: `as POST /timer/${what}` });
   }
   r.delete('/api/v1/homeassistant/timer', (c) => {
-    may(c);
-    const t = timerState(db);
-    if (t.running) pass(c, 'DELETE', '/api/v1/timer', { id: t.id });
+    const timer = checkedTimer(c);
+    const id = selectedTimer(c);
+    if (timer.running || id != null) return pass(c, 'DELETE', '/api/v1/timer', { id: id ?? timer.id });
     return { ok: true };
-  }, { summary: 'Throw the timer away: nothing is saved', returns: '{ ok }' });
+  }, { summary: 'Throw the timer away: nothing is saved', query: { id: 'Optional timer ID from state. A stale ID returns 409.' }, returns: '{ ok }' });
   r.post('/api/v1/homeassistant/sessions', (c) => {
     may(c);
     const g = named(c.body);
