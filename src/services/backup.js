@@ -27,7 +27,7 @@ const RETRY_AFTER = 6 * HOUR; // a failed backup (disk full, folder not writable
 const KEEP_BEFORE_UPGRADE = 3;
 const KEEP_BEFORE_IMPORT = 3;
 // every name starts with the app's stem (brand.js): vestigo-2026-01-31-040000.db
-const STEM = BRAND.backupStem.replace(/[^a-z0-9-]/gi, '');
+export const STEM = BRAND.backupStem.replace(/[^a-z0-9-]/gi, '');
 const named = (rest) => new RegExp(`^${STEM}-${rest}$`);
 const SCHEDULED = named(String.raw`\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db(?:\.gz)?`);
 const BEFORE_UPGRADE = named(String.raw`before-v\d+-\d{4}-\d{2}-\d{2}-\d{6}(?:_\d{6})?\.db`);
@@ -42,7 +42,7 @@ const STALE_PARTIAL = HOUR; // no copy is still being written this long after it
 
 const pad = (n) => String(n).padStart(2, '0');
 const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
-const stamp = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
+export const stamp = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; };
 
 /** Where backups go: VESTIGO_BACKUP_DIR, else a backups folder beside the database. null for an in-memory database. */
 export function backupDir(dbFile) {
@@ -290,7 +290,7 @@ export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile
 
 // When rotation has pruned the original, do not reuse an earlier suffix.
 // Identical file timestamps are ordered by name.
-function recoveryName(dir, stem, packed = false) {
+export function recoveryName(dir, stem, packed = false) {
   let highest = -1;
   for (const file of fs.readdirSync(dir)) {
     if (!file.startsWith(stem)) continue;
@@ -314,6 +314,8 @@ export class Backups {
     this.lastError = null; // { at, message }
     this.full = null; // the last one failed for a full disk: { kept, bytes } of the backups then
     this.running = false;
+    /** @type {null | (() => void)} */
+    this.onSaved = null; // told of each backup saved (household.js)
   }
 
   latest(files, now) {
@@ -441,6 +443,7 @@ export class Backups {
     this.clockOverride = file && Math.abs(file.at - now) > 60_000 ? { ...file, at:now, diskTime:file.at } : null;
     this.lastError = null;
     this.full = null;
+    this.onSaved?.();
     this.log?.info(`Backup saved: ${name} (${(bytes / 1048576).toFixed(1)} MB, ${Date.now() - t0}ms)${removed.length ? `, removed ${removed.length} older` : ''}`, { reason });
     return { name, bytes, removed };
   }
