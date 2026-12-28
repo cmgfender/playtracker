@@ -29,7 +29,9 @@ export function contributions(home, me, action, b) {
       if (!person || person.id === me.id || person.role === 'Child' || person.state !== 'active') throw new HttpError(400, 'Choose another adult.');
       const session = db.prepare(`SELECT s.id,s.created_at,s.minutes,s.started_at FROM sessions s JOIN entries e ON e.id=s.entry_id
         WHERE e.game_id=? AND s.id=? AND s.kind='play' AND s.minutes>0`).get(Number(b.game), Number(b.session));
-      if (!session || session.minutes !== b.minutes) throw new HttpError(409, 'Check the session before sharing.');
+      if (!session || session.minutes !== b.minutes || ('played' in b && session.started_at !== b.played)) {
+        throw new HttpError(409, 'The session changed. Reopen sharing to check the time and duration.');
+      }
       minutes = session.minutes;
       recipient = person.id;
       played = session.started_at;

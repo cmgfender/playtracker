@@ -18,7 +18,7 @@ async function finishGameCopies() {
   } finally { clearTimeout(timer); }
 }
 const VERSION = 'vestigo-v2';
-const SHELL = ['/', '/household.css', '/household.js', '/household-qr.js', '/brand.css', '/app.css', '/brand.js', '/app.js', '/older.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/show.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
+const SHELL = ['/', '/household.css', '/household.js', '/household-qr.js', '/household-access.js', '/brand.css', '/app.css', '/brand.js', '/app.js', '/older.js', '/offline-edits.js', '/find.js', '/charts.js', '/curve-spans.js', '/playtext.js', '/show.js', '/pages.js', '/insights.js', '/suggest.js', '/sharecard.js', '/favicon.svg', '/icon.svg', '/icon-180.png', '/icon-192.png', '/manifest.webmanifest',
   '/pages/shared.js', '/pages/dashboard.js', '/pages/library.js', '/pages/librarian.js', '/pages/librarian-home.js', '/pages/remember.js', '/memories.js', '/pages/game.js', '/pages/sessions.js', '/pages/stats.js', '/pages/wrapped.js', '/pages/duplicates.js', '/pages/accounts.js', '/pages/settings.js', '/pages/homeassistant.js', '/pages/backups.js', '/pages/system.js', '/pages/history.js', '/pages/more.js', '/pages/captures.js', '/pages/capture-thumbs.js', '/pages/milestones.js', '/pages/secret-trophies.js', '/pages/when.js', '/pages/franchises.js', '/pages/legends.js', '/pages/you.js', '/pages/fix.js', '/pages/addplay.js', '/pages/fixes.js', '/pages/tidy.js', '/pages/statusdates.js', '/pages/achievements.js', '/tools/trueachievements.js', '/pages/series.js', '/pages/series-you.js', '/pages/timer.js', '/pages/month.js', '/device.js', '/nativebars.js', '/nativemenu.js', '/touch.js', '/pages/gamemenu.js', '/pages/reporting.js', '/addresshint.js', '/chosenfile.js'];
 // at most this many API answers are kept; only what the offline pages need is cached at all
 const API_MAX = 60;
@@ -47,6 +47,7 @@ async function trim(cache) {
 const SESSION = '/.vestigo-offline-session';
 const LABEL = 'X-Vestigo-Library';
 let generation = 0;
+let householdLive = false;
 let libraryRevision = 0;
 let restoring = 0;
 let pending = Promise.resolve();
@@ -164,19 +165,25 @@ async function apiResponse(e, url) {
     if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
   } catch (err) {
     if (req.method !== 'GET') throw err;
-    return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
+    return !householdLive && (status || keep) ? fromCache(req, status, epoch, revision) : unavailable();
   }
-  // Household libraries are LAN-only. A shared browser must never fall back
+  // Household libraries require a live server. A shared browser must never fall back
   // to the last person's API cache, including answers from before setup.
   if (res.headers.get('X-Vestigo-Household') === '1') {
     if (status || url.pathname.startsWith('/api/v1/household/')) {
+      if (status || res.ok) householdLive = true;
       generation++;
-      await updateCache(revoke);
+      // Cache storage can fail independently of a completed setup or sign-in.
+      await updateCache(revoke).catch(() => {});
     }
     return res;
   }
   const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
   if (epoch !== generation) return res;
+  if (householdLive) {
+    if (!status || typeof auth?.authenticated !== 'boolean' || auth.household) return res;
+    householdLive = false;
+  }
   const denied = res.status === 401 && (status || !url.pathname.startsWith('/api/v1/auth/'));
   if (denied || (logout && auth?.ok === true) || (status && auth?.authenticated === false)) {
     generation++;

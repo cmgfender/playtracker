@@ -141,6 +141,57 @@ test('a misplaced library is never opened as another member or as a solo install
   assert.throws(()=>createApp({dbFile,scheduler:false,log:quiet}),/Household unavailable/);
 });
 
+test('only the household owner can check an address, and a phone check never grants a visit',async t=>{
+  const {alex,client}=await fixture(t);
+  await alex.setup();
+  const member=client(), phone=client();
+  await alex.add(member);
+  const address='https://games.example.org';
+  for (const action of ['start-check','finish-check','forget-address']) {
+    await member.act(action,{address},403);
+    await phone.act(action,{address},401);
+  }
+  assert.equal('access' in await member.act('view'),false);
+  for (const invalid of ['http://games.example.org','https://localhost','https://user@example.org','https://example.org/path','https://example.org?key=x','https://example.org/#join=sample','https://example.org:999999','https://127.0.0.1']) {
+    await alex.act('start-check',{address:invalid},400);
+  }
+  const first=await alex.act('start-check',{address});
+  const second=await alex.act('start-check',{address:address+'/'});
+  assert.deepEqual(Object.keys(second).sort(),['id','origin']);
+  assert.equal(second.origin,address);
+  await phone.act('answer-check',{id:first.id},410);
+  await phone.act('answer-check',{id:second.id},400);
+  await alex.act('finish-check',{id:second.id,code:'123456'},400);
+  await phone.act('inspect',{token:second.id},410);
+  await phone.request('games',undefined,401);
+  assert.equal((await alex.act('view')).access.address,null);
+  await alex.act('forget-address');
+  await phone.act('answer-check',{id:second.id},410);
+});
+
+test('a checked household address is temporary and bound to the initiating owner device',async ()=>{
+  const {HouseholdAccess}=await import('../src/household-access.js');
+  const access=new HouseholdAccess();
+  const origin='https://games.example.org:8443';
+  const req={headers:{origin,host:'games.example.org:8443'}};
+  const owner='first tablet';
+  const {id}=access.start(owner,origin);
+  assert.throws(()=>access.answer({headers:{...req.headers,host:'other.example.org'}},id),/different address/);
+  const {code}=access.answer(req,id);
+  assert.throws(()=>access.finish('second tablet',id,code),/Check ended/);
+  access.finish(owner,id,code);
+  assert.equal(access.checked(owner),origin);
+  assert.equal(access.checked('second tablet'),null);
+  assert.throws(()=>access.finish(owner,id,code),/Check ended/);
+  const replacement=access.start(owner,'https://new.example.org');
+  access.pending.expires=0;
+  assert.throws(()=>access.answer(req,replacement.id),/Check ended/);
+  assert.equal(access.checked(owner),origin);
+  access.saved.until=0;
+  assert.equal(access.checked(owner),null);
+  assert.equal(new HouseholdAccess().checked(owner),null);
+});
+
 test('invite expiry, cancellation, replay, child restrictions and device-specific revocation', async t => {
   const {alex,client,dir} = await fixture(t);
   await alex.setup();
@@ -248,9 +299,18 @@ test('only the requesting child device can use an owner-approved export, once an
   assert.deepEqual((await alex.act('view')).exports,[]);
 });
 
+// Import tests supply their own library. Keep the follow-up metadata work
+// local too, so an offline Unraid run never waits for provider timeouts.
+function localSteamFixture(t) {
+  t.mock.method(providers.steam,'wishlist',async()=>null);
+  t.mock.method(providers.steam,'enrich',async()=>({updates:[]}));
+  t.mock.method(providers.steam,'resolveCovers',async()=>({covers:{},checked:[]}));
+}
+
 test('a provider outage and restart preserve local play without duplicating a replayed import',async t=>{
   const {alex,client,root,restart}=await fixture(t);
   const s=client();
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   let offline=false;
@@ -368,6 +428,8 @@ test('a recommendation copies only a title. Co-op requires consent and can be sa
   assert.ok(!JSON.stringify(copy).includes('Private words'));
   assert.ok(!JSON.stringify(copy).includes('Private rating notes'));
   const coop = {...share, recipient:me.id, session:played.id, minutes:45};
+  await alex.act('share',{...coop,played:1},409);
+  assert.deepEqual((await s.act('view')).sharedGames,[]);
   await s.act('decline',{offer:(await alex.act('share',coop)).id});
   assert.equal((await s.request('games')).total_minutes,0);
   const {id} = await alex.act('share',coop);
@@ -413,6 +475,63 @@ test('console recovery works locally, rotates the recovery code and ends previou
   await next.request('auth/logout',{});
   await next.request('games',null,401);
   await client().act('recover',{...owner,code},403);
+});
+
+test('pairing • a changed member or a new owner ends outstanding approvals',async t=>{
+  const {alex,client}=await fixture(t);
+  const {me}=await alex.setup();
+  const member=client(), child=client(), tablet=client();
+  const {me:adult}=await alex.add(member);
+  const {me:lee}=await alex.add(child,{...sam,name:'Lee'},'Child');
+  const issue=async (who,id)=>{
+    const {token,invitation}=await who.act('pair',{id});
+    const {proof,code}=await tablet.act('accept',{token,device:'Games tablet'});
+    await who.act('approve',{invitation,code});
+    return proof;
+  };
+  const own=await issue(alex,me.id);
+  // Joining a different profile in this browser replaces its signed-in device.
+  await alex.add(alex,{...sam,name:'Jo'});
+  await tablet.act('claim',{proof:own},410);
+  await tablet.request('games',null,401);
+  const original=client();
+  await original.act('unlock',owner);
+  assert.equal((await original.act('view')).invitations.length,0);
+  const childPair=await issue(original,lee.id);
+  await original.act('transfer',{id:adult.id,current:owner.password});
+  await member.act('acceptOwner',{current:sam.password});
+  await tablet.act('claim',{proof:childPair},410);
+  await tablet.request('games',null,401);
+  assert.equal((await member.act('view')).invitations.length,0);
+  await original.act('pair',{id:lee.id},403);
+  await member.act('pause',{id:lee.id});
+  await member.act('pair',{id:lee.id},403);
+  assert.equal((await member.act('view')).invitations.length,0);
+});
+
+test('pairing • a shared tablet stays shared and only a live device can finish pairing',async t=>{
+  const {alex,client,dir}=await fixture(t);
+  await alex.setup();
+  const tablet=client();
+  await alex.add(tablet);
+  await tablet.act('privacy',{shared:true});
+  await tablet.act('lock');
+  const pair=async ()=>{
+    const {token,invitation}=await alex.act('pair');
+    const {proof,code}=await tablet.act('accept',{token,device:'Family tablet'});
+    await alex.act('approve',{invitation,code});
+    return proof;
+  };
+  const paired=await tablet.act('claim',{proof:await pair()});
+  assert.equal(paired.shared,true);
+  assert.equal((await tablet.act('view')).shared,true);
+  await tablet.act('lock');
+  const proof=await pair();
+  const store=new DatabaseSync(path.join(dir,'members.db'));
+  try { store.prepare('UPDATE devices SET expires=0 WHERE id=?').run(alex.id); }
+  finally { store.close(); }
+  await tablet.act('claim',{proof},410);
+  await tablet.request('games',null,401);
 });
 
 test('same display name keeps distinct profiles and passwords. Household actions require a trusted request',async t=>{
@@ -544,6 +663,7 @@ test('pause during a fetch invalidates the old job, even after immediate resume 
   const s=client();
   const joined=await alex.add(s);
   const {id}=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   let release;
@@ -574,6 +694,7 @@ test('the same player resolved from two different sign-ins is rejected before im
   const connect=(who,n)=>who.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:n},sync:false});
   const a=await connect(alex,'76561197960287930');
   const b=await connect(s,'76561197960287931');
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   providers.steam.fetchLibrary=async()=>({items:[{extId:'1',title:'Private import',playtimeMin:45}],state:{steamid64:'76561197960287930'}});

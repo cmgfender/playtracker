@@ -1,7 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
-import { family, startHousehold, profile, leaveHousehold, signOut } from './household.js';
+import { family, allowSoloOffline, discardSoloCache, gatewayLink, householdNeedsLiveStatus, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
@@ -429,6 +429,8 @@ export const tagline = () => `<p class="tagline">${BRAND.tagline}</p>`;
 
 /** Tab / history title: "Vestigo" alone, or "<page> · Vestigo". */
 export function setTitle(page = '') {
+  // A pending game lookup may complete after the household screen is hidden.
+  if (family && (document.hidden || document.body.classList.contains('hh-covered'))) return;
   document.title = page ? `${page} · ${APP}` : APP;
 }
 
@@ -575,7 +577,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached && (live || state.household || householdNeedsLiveStatus())) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
   if (cached) {
     if (view) view.saved = true;
     setOffline(Number(cached) || Date.now());
@@ -613,10 +615,13 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
     showSignIn();
   }
   if (statusCheck && data?.household) {
+    await discardSoloCache();
+    if (generation !== sessionGeneration) throw new Error('Session changed');
     if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
     return data;
   }
   if (path === '/auth/status' && !cached) {
+    if (data?.runtime === 'server' && typeof data.authenticated === 'boolean' && !res.headers.has('X-Vestigo-Household')) allowSoloOffline();
     if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
@@ -3151,11 +3156,10 @@ export function applyTheme(s) {
 }
 
 let themeWatch = false;
-async function boot({ focus = false, afterLogin = false } = {}) {
+async function boot({ focus = false, afterLogin = false, link = takeHouseholdLink() } = {}) {
   let st;
-  const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin || joining });
+    st = link ? await householdStatus() : await api('/auth/status', { live: afterLogin || householdNeedsLiveStatus() });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3166,22 +3170,28 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       setTitle('Check connection');
       $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
-      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
-      if (joining) {
+      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin, link }).catch(fail); };
+      if (link && error.proxySignIn) {
+        $('#app [role="alert"]').textContent = error.message;
+        retry.insertAdjacentHTML('beforebegin', gatewayLink);
+      } else if (link?.token) {
         $('#app [role="alert"]').textContent = 'Server unavailable. Reconnect to the server to check this invitation.';
       }
       return;
     }
   }
-  if (joining && !st.household) {
-    history.replaceState(null,'','/');
+  if (link?.probe && !st.household) {
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Check the address</h1><p>This server has no household. Check the destination on the original device.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
+  }
+  if (link?.token && !st.household) {
     $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Invitation unavailable</h1><p>This server cannot accept that invitation. Check the address with the person who invited you.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
     return;
   }
   state.household = st.household;
   if (st.household) {
     endSession(false);
-    if (startHousehold(st)) { state.needLogin = true; return; }
+    if (startHousehold(st,link)) { state.needLogin = true; return; }
   }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
