@@ -388,7 +388,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
   const d = new Date(start);
   let lastMonth = -1;
   const today = new Date();
-  let total = 0; let played = 0; let best = null; let todayX = null;
+  let total = 0; let played = 0; let best = null; let todayX = null; let lastX = null;
   while (d.getFullYear() === year) {
     const idx = Math.floor((d - start) / 864e5 + 0.5) + offset;
     const col = Math.floor(idx / 7);
@@ -401,7 +401,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     const name = dateText(d, { weekday: 'short', month: 'short', day: 'numeric' });
     const tip = `${name}: ${m ? fmtMin(m) : 'no play'}${est ? ` (${fmtMin(est)} estimated)` : ''}`;
     const x = left + col * pitch; const y = top + row * pitch;
-    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
+    if (m) { total += m; played++; lastX = x; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
     if (d.toDateString() === today.toDateString()) todayX = x;
     rects += `<rect class="hit" x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2.5" fill="${future ? 'transparent' : color(m)}" ${future ? 'stroke="var(--line)" stroke-dasharray="2 2"' : ''} data-tip="${esc(tip)}"/>`;
     // estimated days keep their intensity colour, with a hatch overlay
@@ -415,7 +415,8 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
   }
   const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dayLabels = [1, 3, 5].map((r) => `<text x="0" y="${top + r * pitch + cell - 2}">${wd[(r + weekStartsOn) % 7]}</text>`).join('');
-  opts.todayX = todayX === null ? null : todayX + cell;
+  // (where it opens: the last week with play, so a game played in spring is not a page of empty autumn)
+  opts.openX = (lastX ?? todayX) === null ? null : (lastX ?? todayX) + cell;
   return {
     defs: HATCH,
     w: left + 54 * pitch,
@@ -434,16 +435,16 @@ function heatColor(max) {
   };
 }
 
-/** Every day of a year; scrolls sideways where it does not fit and opens on the latest week. */
+/** Every day of a year; scrolls sideways where it does not fit and opens on the latest week with play. */
 export function heatmap(year, days, { weekStartsOn = 1, estimated = {} } = {}) {
   const max = Math.max(60, ...Object.values(days));
   const color = heatColor(max);
   return chart('heat', { year, days, estimated, weekStartsOn }, {
     scroll: `Activity in ${year}, by day`,
-    // first draw: today's week (or the year's end) at the right edge
+    // first draw: the last week with play (else today's, or the year's end) at the right edge
     onDraw(el, first) {
       if (!first) return;
-      const x = charts.get(el.dataset.chart)?.opts.todayX;
+      const x = charts.get(el.dataset.chart)?.opts.openX;
       el.scrollLeft = x ? Math.max(0, x + 8 - el.clientWidth) : el.scrollWidth;
     },
   }) + `<div class="row small muted heat-legend" aria-hidden="true">${Object.keys(estimated).length ? '<span class="hatch-dot dot"></span> estimated &nbsp;&nbsp;' : ''}Less ${[0, 0.1, 0.3, 0.55, 1].map((f) => `<span style="background:${color(f * max)}"></span>`).join('')} More</div>`;

@@ -3387,7 +3387,7 @@ html.big-type .sp-era .fr-era-h { grid-template-columns: minmax(0, 1fr); }
 /* "Your plays" on a game page: one line per time you played it, and Add a play */
 .play-row { cursor: pointer; }
 .memory-time { display:block; font-size:0.875rem; margin-top:4px; }
-.play-row .memory-year { min-height:44px; padding-block:6px; font-size:0.875rem; }
+.play-row .memory-year { justify-self:start; min-height:44px; padding-block:6px; font-size:0.875rem; }
 html.read-only :is(.memory-time, .memory-year) { display:none; }
 .hero-play { display:contents; }
 /* where the header's buttons take two rows, Captures and Add play move down together, to the right edge */
