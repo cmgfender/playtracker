@@ -156,16 +156,16 @@ export async function secretsPage(view, stale) {
     .sort((a,b) => Number(b === 'Expert') - Number(a === 'Expert') || a.localeCompare(b));
   view.innerHTML = `<div class="sc-page">${back}
     <header class="page-h sc-head"><div><h1>Secret trophies</h1>
-      <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
+      <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every trophy in this collection.'}</p></div>
       </header>${themes.length ? `<div class="sc-panel">${sky(themes,data)}${rankFilter(data)}</div>` : ''}<div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
       <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
-      <p>Sagas and Unlocks read the achievements of your linked accounts, by name, description and the time you unlocked them. One without a known time doesn’t count. A remaster or remake is the same game as the original.</p>
-      <p>Release dates come from IGDB. Hardware counts copies that say which system they are on.</p>
+      ${themes.includes('Unlocks') ? '<p>Sagas and Unlocks read the achievements of your linked accounts, by name, description and the time you unlocked them. One without a known time doesn’t count. A remaster or remake is the same game as the original.</p>' : ''}
+      <p>Release dates come from IGDB.${themes.includes('Hardware') ? ' Hardware counts copies that say which system they are on.' : ''}</p>
       <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
       <p>For title pairs, look for the two words in different games you played that day. A single game or two copies of it can’t make a pair.</p>
       <p>Rarity is our own judgement of how hard a card is to earn, from Common to Legendary. It doesn’t say how many players have it.</p>
-      <p>Expert cards ask for long hunts and exact sequences, and a few count the other cards.</p>
+      <p>Expert cards ask for long hunts and exact sequences. Settings › What to show also applies here. Cards that count the whole collection are hidden when part of it is hidden.</p>
     </details>
     </div>`;
   const picked = { scTheme:'', scRarity:'' };

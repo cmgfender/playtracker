@@ -20,7 +20,35 @@ const clock = t => {
 };
 const clockText = minute => `${Math.floor(minute / 60) % 12 || 12}:${String(minute % 60).padStart(2, '0')} ${minute < 720 ? 'am' : 'pm'}`;
 
-export function secretTrophies(db, now = Date.now()) {
+// The page and TV share the same discoveries. A locked card needs its key to apply
+// Settings, but that key must never appear in the answer or the browser cache.
+const hintIds = new WeakMap();
+const achievementThemes = new Set(['Sagas', 'Unlocks', 'Crossovers']);
+const streaks = new Set([
+  'unbroken', 'moon', 'uWeek', 'uFortnight', 'uThirty', 'vHoneymoon', 'vTwoLoves', 'vFortnight', 'vCenturion',
+  'commuter', 'dLadder', 'dHabit', 'eLetters', 'headliners', 'workweek', 'metronome', 'rematch', 'solo', 'tour',
+  'cliff', 'cRun', 'hat', 'chores', 'nextDay',
+]);
+const percentages = new Set(['uRare', 'uRarest', 'uEveryone', 'uExtremes', 'uHardLast']);
+// Whole-deck awards can themselves name a hidden theme, game or discovery.
+// Filtering changes what is shown, never what the player has earned.
+const wholeDeck = new Set(['keyring', 'rabbits', 'quarter', 'halfway', 'threeQuarters', 'fiftyLeft', 'gems',
+  'commons', 'constellation', 'almanac', 'hatTrick', 'longMemory', 'skeleton']);
+
+function visibleCards(deck, hide) {
+  if (!hide || !['achievements','streaks','rarity','devices'].some(k => hide.has(k))) return deck;
+  const shown = card => {
+    const id = card.id ?? hintIds.get(card);
+    if (hide.has('achievements') && (achievementThemes.has(card.theme) || id === 'sagaTeller')) return false;
+    if (hide.has('devices') && card.theme === 'Hardware') return false;
+    if (hide.has('rarity') && percentages.has(id)) return false;
+    if (hide.has('streaks') && streaks.has(id)) return false;
+    return !wholeDeck.has(id);
+  };
+  return { found: deck.found.filter(shown), hints: deck.hints.filter(shown) };
+}
+
+export function secretTrophies(db, now = Date.now(), hide = null) {
   const today = dayKey(now);
   // A dated session entered just ahead of the clock must become eligible
   // when it ends, even without another write.
@@ -30,7 +58,7 @@ export function secretTrophies(db, now = Date.now()) {
     after = ':' + result.next;
   } while (result.next != null && now >= result.next);
   // (a clock set back: an answer worked out later may know of a session that has not ended yet)
-  return (now < result.at ? collect(db, now, today) : result).deck;
+  return visibleCards((now < result.at ? collect(db, now, today) : result).deck, hide);
 }
 
 const monthNumber = day => Number(day.slice(0,4)) * 12 + Number(day.slice(5,7)) - 1;
@@ -64,7 +92,9 @@ function collect(db, now, today) {
   for (const {id, name, hint, clue, occasion, theme} of deck) {
     const award = won.get(id);
     if (!award) {
-      hints.push({ theme, rarity: rarity.get(id), hint, clue, today: !!occasion?.(today), close: near.get(id) || null });
+      const card = { theme, rarity: rarity.get(id), hint, clue, today: !!occasion?.(today), close: near.get(id) || null };
+      hintIds.set(card, id);
+      hints.push(card);
       continue;
     }
     const { day, ids, since, note } = award;
