@@ -102,7 +102,7 @@ const WHY = {
   after: () => ['Further on', 'It came out after the last one you played.'],
   before: () => ['One you skipped', 'You have played one that came out after it.'],
   start: () => ['Where it starts', 'The first of its main games.'],
-  finish: (p) => ['Not marked finished', `You played it for ${hours(p.minutes)}, and every other main game too.`],
+  finish: (p, it, f) => ['Not marked finished', `You played it for ${hours(p.minutes)}${f.mainline?.total > 1 ? ', and every other main game too' : ''}.`],
 };
 
 /** What to play next, up to three, each saying why. */
@@ -110,7 +110,7 @@ export function picksCard(f) {
   if (!f.picks?.length) return '';
   const by = new Map(f.items.map((it) => [it.key, it]));
   return `<section class="sp-picks n${f.picks.length}" id="sp-next" aria-label="What to play next" style="${lookVars(f)}">${f.picks.map((p) => {
-    const it = by.get(p.key); const [head, why] = WHY[p.why](p, it);
+    const it = by.get(p.key); const [head, why] = WHY[p.why](p, it, f);
     const as = p.play_as ? ` ${p.play_as.title === p.title || p.play_as.title.startsWith(`${p.title} (`) ? `There is a ${p.play_as.year} ${NAMED[p.play_as.kind]}.` : `Newest version: ${esc(shortTitle(p.play_as.title, f.name))} (${p.play_as.year}).`}` : '';
     const name = esc(shortTitle(p.title, f.name));
     return `<div class="card sp-pick">${seriesTile(it, f, { bare: true })}<div class="grow"><div class="eyebrow">${esc(head)}</div>
