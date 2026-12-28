@@ -16,6 +16,40 @@ const scrolledUp = (el, end) => {
   return true;
 };
 
+/**
+ * A sheet under a finger, as iOS moves one: it follows the finger down while the page behind comes back
+ * out of the dark, gives a little when pulled up past its place, and when let go carries on at the
+ * finger's speed. `move(dy)` as the finger moves; `release(cancelled)` answers whether to close it.
+ */
+export function sheetFollow(m) {
+  const ov = m.closest('.overlay');
+  const stretches = document.documentElement.classList.contains('in-app');
+  let dy = 0; let v = 0; let last = null;
+  return {
+    move(to, now = performance.now()) {
+      if (last && now > last.t) v = 0.6 * ((to - last.y) / (now - last.t)) + 0.4 * v; // px a millisecond, evened out
+      last = { y: to, t: now };
+      dy = to;
+      // (pulled up, it gives less the further it goes: 100px of finger is 25px of sheet)
+      const y = to >= 0 ? to : stretches ? -Math.min(40, 2.5 * Math.sqrt(-to)) : 0;
+      m.style.transform = y ? `translateY(${y}px)` : '';
+      ov?.style.setProperty('--shown', String(1 - Math.min(1, Math.max(0, to) / Math.max(1, m.offsetHeight))));
+    },
+    release(cancelled = false) {
+      const stale = !last || performance.now() - last.t > 120; // a finger that stopped before it lifted throws nothing
+      const speed = stale ? 0 : v;
+      const closes = !cancelled && dy > 0 && speed > -0.2 && (dy > m.offsetHeight / 3 || (dy > 24 && speed > 0.5));
+      if (closes && speed > 0.5) {
+        // the rest of the way at the speed it was thrown
+        m.style.setProperty('--out-ms', `${Math.round(Math.min(300, Math.max(140, (m.offsetHeight - dy) / speed)))}ms`);
+        m.style.setProperty('--out-ease', 'cubic-bezier(.25, .6, .5, 1)');
+      }
+      if (!closes) { m.style.transform = ''; ov?.style.removeProperty('--shown'); }
+      return closes;
+    },
+  };
+}
+
 /** A sheet's own content drags it down. `close` shuts it; `haptic` is felt as it goes. */
 export function dragSheet(m, close, haptic) {
   let d = null;
@@ -23,7 +57,7 @@ export function dragSheet(m, close, haptic) {
     d = null;
     if (e.touches.length !== 1 || !matchMedia('(max-width: 600px)').matches || m.classList.contains('palette')) return;
     if (e.target.closest(`.mh, ${FIELD}`) || !scrolledUp(e.target, m)) return;
-    d = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dy: 0, on: false };
+    d = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false };
   }, { passive: true });
   m.addEventListener('touchmove', (e) => {
     if (!d) return;
@@ -32,18 +66,17 @@ export function dragSheet(m, close, haptic) {
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
       if (dy <= 0 || Math.abs(dx) > dy || !e.cancelable) { d = null; return; } // a scroll, or sideways
       d.on = true;
+      d.sheet = sheetFollow(m);
       m.classList.add('dragging');
     }
     e.preventDefault();
-    d.dy = Math.max(0, dy);
-    m.style.transform = `translateY(${d.dy}px)`;
+    d.sheet.move(Math.max(0, dy));
   }, { passive: false });
   const end = (e) => {
     if (!d?.on) { d = null; return; }
-    const { dy, t } = d; d = null;
+    const { sheet } = d; d = null;
     m.classList.remove('dragging');
-    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
-    if (e.type === 'touchend' && (dy > m.offsetHeight / 3 || flick)) { haptic('light'); close(); } else m.style.transform = '';
+    if (sheet.release(e.type !== 'touchend')) { haptic('light'); close(); }
   };
   m.addEventListener('touchend', end);
   m.addEventListener('touchcancel', end);
