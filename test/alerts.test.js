@@ -93,6 +93,40 @@ describe('settings', () => {
     for (const bad of [{ webhook_url: 'http://a.local:8000' }, { webhook_url: `${at}?x=1` }, { webhook_url: at, webhook_chat: '<b>' }]) assert.equal(validateSettings({ webhook_kind: 'apprise', ...bad }).errors.length, 1, JSON.stringify(bad));
   });
 
+  test('an address that is a secret itself is shown without its private part, and stays as saved', async () => {
+    const sent = catchSent();
+    const { scoped: _scoped, ...log } = quiet;
+    const app = createApp({ dbFile: ':memory:', password: '', log, scheduler: false });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const call = async (method, path, body) => { const r = await realFetch(`http://127.0.0.1:${app.server.address().port}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+    try {
+      for (const [kind, url, shown] of [
+        ['webhook', 'https://discord.com/api/webhooks/1/PRIVATE', 'https://discord.com/••••••'],
+        ['ntfy', 'https://ntfy.sh/PRIVATE', 'https://ntfy.sh/••••••'],
+        ['apprise', 'http://apprise.local:8000/notify/PRIVATE', 'http://apprise.local:8000/••••••'],
+      ]) {
+        const saved = await call('PUT', '/settings', { webhook_kind: kind, webhook_url: url, webhook_token: 'a:TOKEN' });
+        assert.equal(saved.status, 200, kind);
+        const got = (await call('GET', '/settings')).body;
+        assert.deepEqual([saved.body.webhook_url, got.webhook_url, got.webhook_ready], [shown, shown, true]);
+        assert.ok(!JSON.stringify([saved.body, got]).includes('PRIVATE'), kind);
+        // everything sent back as it was shown changes nothing, and a test goes to the saved address
+        const before = [app.app.settings.get('webhook_url'), app.app.settings.get('webhook_token')];
+        assert.equal((await call('PUT', '/settings', { webhook_kind: kind, webhook_url: shown, week_starts_on: 1 })).status, 200, kind);
+        assert.deepEqual([app.app.settings.get('webhook_url'), app.app.settings.get('webhook_token')], before, kind);
+        assert.equal((await call('POST', '/notifications/test', { webhook_kind: kind, webhook_url: shown })).status, 200, kind);
+        assert.ok(sent.at(-1).url.startsWith(new URL(url).origin) && !sent.at(-1).url.includes('•'), kind);
+        // a hidden address that is not the saved one is never taken for an address
+        for (const path of ['/settings', '/notifications/test']) {
+          assert.equal((await call(path === '/settings' ? 'PUT' : 'POST', path, { webhook_url: `${shown}x` })).status, 400, kind);
+        }
+        assert.equal((await call('PUT', '/settings', { webhook_kind: kind === 'webhook' ? 'ntfy' : 'webhook', webhook_url: shown })).status, 400, `${kind}: for another service`);
+        assert.equal(app.app.settings.get('webhook_url'), url, kind);
+      }
+      assert.equal((await call('PUT', '/settings', { webhook_url: '' })).body.webhook_ready, false, 'it can still be cleared');
+    } finally { app.close(); }
+  });
+
   test('the token is never sent out, and another address drops it; a test saves nothing', async () => {
     const sent = catchSent();
     const { scoped: _scoped, ...log } = quiet;
