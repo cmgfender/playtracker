@@ -1247,13 +1247,20 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         // The same copy of the same player's account: what it once reported is not a second play to
         // ask about, and even a few minutes the platform no longer gives are missing here.
         const certain = !!linked && owner.sure && !overlap && !(hasReading && reading !== reported);
-        const surplus = acceptsFile && (certain ? fileMinutes > counted : beyondRounding(fileMinutes, accountMinutes)) ? fileMinutes - counted : 0;
+        // (an account that gives the copy no time at all has no figure of its own to round to: any time
+        // the file has stands, as it does when the file was there first - sync/run.js adopt)
+        const silent = !counted && !accountMinutes && fileMinutes > 0;
+        const surplus = acceptsFile && (certain ? fileMinutes > counted : silent || beyondRounding(fileMinutes, accountMinutes)) ? fileMinutes - counted : 0;
         if (keepMost && surplus > 0 && !se.excluded && fileMinutes > overlap.imported_min) {
           // Keep the choice and raise the floor for later syncs as well.
           history.same_play = { ...overlap, imported_min: fileMinutes };
           st.setHist.run(JSON.stringify(history), se.id);
         } else if (acceptsFile && !certain && !keepMost && fileMinutes > (overlap?.imported_min || 0)) {
-          markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
+          const asked = markSame(db, se.id, { importedMin: fileMinutes, platformMin: accountMinutes, from: platform, at: now });
+          // too little to ask about: kept as "keep the most" would, so later reads count on from it
+          if (silent && !asked && !overlap && !se.excluded) {
+            st.setHist.run(JSON.stringify({ ...JSON.parse(st.getEntry.get(se.id).hist || '{}'), same_play: { imported_min: fileMinutes, platform_min: 0, from: platform, at: now, answered: 'most', answered_at: now } }), se.id);
+          }
         }
         if (surplus > 0 && !se.excluded) {
           st.raiseTotal.run(surplus, surplus, se.id);
