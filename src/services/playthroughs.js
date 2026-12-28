@@ -6,7 +6,7 @@
 // offer to date those hours instead, unless you say it was another play (separate).
 import { randomUUID } from 'node:crypto';
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
-import { launchDay, localDay, copyRelease, calendarDay } from './release-evidence.js';
+import { launchDay, localDay, copyRelease, calendarDay, launchPlayEnd } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { HttpError, fmtMinutes as fmtMins } from '../util.js';
 import { reinferMany } from './inference.js';
@@ -94,7 +94,8 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     const rel = raw && raw===game.release_date ? localDay(calendarDay(raw)) : raw;
     if (!rel) throw new HttpError(400, `${BRAND.name} does not know when this game came out: give the dates instead`);
     const d = new Date(rel); d.setMonth(d.getMonth() + 3);
-    start = rel; end = Math.min(now, d.getTime());
+    // (three months, or longer when the hours need it: 300 hours are not played in one season)
+    start = rel; end = Math.min(now, launchPlayEnd(rel, Number(b.minutes) || 0, d.getTime()));
   }
   if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
   if ((start && start > now + DAY) || (end && end > now + DAY)) throw new HttpError(400, 'A playthrough is play you did: its dates cannot be in the future');
@@ -108,7 +109,7 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   if (yearOnly && b.release !== 'original' && !b.at_release) {
     const title = gameId ? db.prepare('SELECT title FROM games WHERE id=?').get(gameId)?.title : b.title;
     const release = title && launchDay(on.platform,title);
-    if (release && release.startsWith(b.year+'-')) start = localDay(release);
+    if (release && release.startsWith(b.year+'-')) { start = localDay(release); end = Math.min(now, launchPlayEnd(start, minutes, end)); }
   }
   // what you typed, when the play came from your own words ("at release during the summer for 100 hours")
   const said = typeof b.said === 'string' && b.said.trim() ? b.said.trim().slice(0, 300) : null;
@@ -121,7 +122,8 @@ export function playEndDate(p) {
   const end = new Date(p.end || p.start);
   const start = p.start ? new Date(p.start) : null;
   const wholeYear = start && p.coarse && start.getFullYear() === end.getFullYear() && start.getMonth() === 0 && start.getDate() === 1 && (end.getMonth() === 11 && end.getDate() === 31);
-  if (p.year_only || wholeYear) return String(end.getFullYear());
+  // (a year's play that began on a late launch day runs on into the next year: the year is the one given)
+  if (p.year_only || wholeYear) return String((p.year_only && start ? start : end).getFullYear());
   const day = dayOf(end.getTime());
   return p.coarse ? day.slice(0, 7) : day;
 }

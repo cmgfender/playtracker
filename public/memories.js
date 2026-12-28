@@ -119,6 +119,31 @@ export function retroClues(input, games, labels = null) {
   return matches;
 }
 
+// The days a remembered play's hours are spread over, or null when they get no dates. Play in the
+// year a game came out starts on its launch day; a late launch runs on into the next year: two days
+// for each hour, two years at most (launchPlayEnd on the server).
+export function memoryWindow(game, year, minutes, now = new Date()) {
+  year = Number(year);
+  if (!year || !(minutes > 0)) return null;
+  const launch = year === game.year;
+  if (launch && !game.release_on) return null;
+  const start = launch ? new Date(game.release_on+'T00:00:00') : new Date(year,0,1);
+  let end = new Date(year+1,0,1,0,0,0,-1);
+  if (launch) {
+    const d = new Date(start);
+    d.setDate(d.getDate() + Math.min(730,Math.ceil(minutes/30)));
+    d.setMilliseconds(-1);
+    if (d > end) end = d;
+  }
+  return { start, end:end > now ? now : end, launch, open:end > now };
+}
+const month = d => d.toLocaleDateString('en-US',{month:'short',year:'numeric'});
+/** "from Dec 2001 to May 2002", "across 2003": where the hours go, in words. */
+export function memorySpan(w, year) {
+  if (!w.launch) return 'across '+year+(w.open ? ' so far' : '');
+  return 'from '+month(w.start)+' to '+(w.open ? 'today' : month(w.end));
+}
+
 // The year someone played and the year they finished can be different.
 const milestone = {beaten:'beat it',completed:'got 100%',dropped:'stopped playing'};
 export function yearQuestion(status,year) {

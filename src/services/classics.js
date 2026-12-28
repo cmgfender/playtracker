@@ -4,7 +4,7 @@ import { normalizeTitle } from './titles.js';
 import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
 import { LAUNCH, END } from './playoptions.js';
 import { dayOf } from './statusdates.js';
-import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel } from './release-evidence.js';
+import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel, launchPlayEnd } from './release-evidence.js';
 import { familyOf } from './platforms.js';
 import { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
 import { MORE_CONSOLES } from '../data/consoles.js';
@@ -300,9 +300,10 @@ export function dateMemory(p, game, row, now) {
     p.start = localDay(game.release_on);
   }
   if (row.year) {
-    p.end = Math.min(now, localDay((row.year+1)+'-01-01')-1);
+    const yearEnd = localDay((row.year+1)+'-01-01')-1;
+    p.end = Math.min(now, row.year === game.year ? launchPlayEnd(p.start,p.minutes,yearEnd) : yearEnd);
     if (p.minutes > Math.floor((p.end-p.start+1)/60000)) {
-      throw new HttpError(400, game.title+' has more hours than fit in '+row.year+'. Check the hours or choose Year unknown for a lifetime total.');
+      throw new HttpError(400, game.title+' has more hours than fit in '+row.year+'. Check the hours, or choose Not sure to count them without dates.');
     }
   }
   if (p.start > now) throw new HttpError(400,'This release is still in the future.');

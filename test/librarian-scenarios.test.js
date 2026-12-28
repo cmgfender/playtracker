@@ -5,6 +5,7 @@ import { exportChunks } from '../src/services/importer.js';
 import { dateTypedPlay, systems } from '../src/services/classics.js';
 import { playedOn, PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
+import { memorySpan, memoryWindow } from '../public/memories.js';
 
 const post = body => ({ method:'POST', body });
 const bulk = '/playthroughs/bulk';
@@ -39,6 +40,38 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(s.db),[]);
     await s.ok('/changes/'+result.change.id+'/undo',post({}));
     for (const url of [bulk+'?dry_run=true',bulk]) assert.equal((await s.api(url,bad)).status,400);
+  });
+  test(runtime+' • many hours of a late launch run on into the next year instead of piling up', async t => {
+    const s = await setup(t,runtime);
+    const span = () => s.db.prepare('SELECT min(day) first, max(day) last, sum(minutes) minutes, max(minutes) most FROM play_days').get();
+    // 80 hours of a game out on December 3: two days for each hour, from launch day
+    const big = await s.ok(bulk,save({...smash,minutes:80*60,status_year:2001}));
+    const e = s.db.prepare('SELECT * FROM entries').get();
+    assert.equal(iso(e.first_played_at),'2001-12-03');
+    assert.equal(iso(e.last_played_at),'2002-05-11');
+    assert.equal(memoryWindow({year:2001,release_on:'2001-12-03'},2001,80*60).end.getTime(),e.last_played_at);
+    const days = span();
+    assert.equal(days.minutes,80*60);
+    assert.ok(days.first >= '2001-12-03' && days.last > '2002-04-01' && days.last <= '2002-05-11',JSON.stringify(days));
+    assert.ok(days.most <= 60,JSON.stringify(days));
+    // the year you gave still names the play and the finish
+    assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2001');
+    assert.equal(JSON.parse(e.meta).memory.year,2001);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    await s.ok('/changes/'+big.change.id+'/undo',post({}));
+    // a few hours fit in what is left of the year, and another year is spread over that year alone
+    await s.ok(bulk,save({...smash,minutes:10*60}));
+    assert.equal(iso(s.db.prepare('SELECT last_played_at d FROM entries').get().d),'2001-12-31');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-12-03'},2003,80*60),2003),'across 2003');
+    assert.equal(memorySpan(memoryWindow({year:2001,release_on:'2001-12-03'},2001,80*60),2001),'from Dec 2001 to May 2002');
+    assert.equal(memoryWindow({year:2001,release_on:null},2001,80*60),null);
+    // the game page's own "add a play" follows the same rule, and a finish there keeps the year given
+    const g = await s.ok('/games',post({title:smash.title,merge:false}));
+    await s.ok('/games/'+g.id+'/playthroughs',post({platform:'GameCube',year:2001,minutes:80*60,status:'beaten'}));
+    const halo = s.db.prepare('SELECT e.first_played_at a, e.last_played_at b, g.beaten_on FROM entries e JOIN games g ON g.id=e.game_id WHERE g.id=? AND e.playtime_min=4800').get(g.id);
+    assert.equal(iso(halo.a),'2001-12-03');
+    assert.equal(iso(halo.b),'2002-05-11');
+    assert.equal(halo.beaten_on,'2001');
   });
   test(runtime+' • an Xbox import does not hide GoldenEye on N64, or inherit its history', async t => {
     const s = await setup(t,runtime);
@@ -171,7 +204,7 @@ for (const runtime of ['server','ios']) {
     const valid=await resolve({...row,first_played_at:'2001-12-03'});
     assert.equal(iso(s.db.prepare('SELECT first_played_at d FROM entries').get().d),'2001-12-03');
     await revert(valid);
-    assert.equal((await s.api(bulk,save({...smash,minutes:700*60}))).status,400);
+    assert.equal((await s.api(bulk,save({...smash,minutes:20000*60}))).status,400);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
   test(runtime+' • the real original-play route keeps PS3 history off the remaster warning', async t=>{
@@ -255,7 +288,7 @@ for (const runtime of ['server','ios']) {
     const s = await setup(t,runtime);
     const typed = {...smash,title:'Super Smash Brothers Melee',platform:'GameCube'};
     const body = row=>post({rows:[{title:'Elsewhere',platform:'ps1',year:2000,minutes:12},row]});
-    for (const attempt of [{...smash,year:2000},{...smash,year:null,first_played_at:'2001-12-02'},{...smash,minutes:700*60},{...typed,year:1999}]) {
+    for (const attempt of [{...smash,year:2000},{...smash,year:null,first_played_at:'2001-12-02'},{...smash,minutes:20000*60},{...typed,year:1999}]) {
       for (const url of [bulk+'?dry_run=true',bulk]) {
         const r=await s.api(url,body(attempt));
         assert.equal(r.status,400,JSON.stringify(attempt));
@@ -264,7 +297,7 @@ for (const runtime of ['server','ios']) {
     }
     const g=await s.ok('/games',post({title:smash.title,merge:false}));
     const path='/games/'+g.id+'/playthroughs';
-    for (const payload of [{year:1999},{year:2001,minutes:700*60},{first_played_at:'2001-12-02'}]) {
+    for (const payload of [{year:1999},{year:2001,minutes:20000*60},{first_played_at:'2001-12-02'}]) {
       assert.equal((await s.api(path,post({platform:'GameCube',...payload}))).status,400);
     }
     await s.ok(path,post({platform:'GameCube',year:2001,minutes:144}));

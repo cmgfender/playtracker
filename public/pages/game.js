@@ -14,6 +14,7 @@ import { expectedGame, editPlayHours, yearsHtml, fixSheet, fixCall, gamePickInpu
 import { nativeMenu } from '../nativemenu.js';
 import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './statusdates.js';
 import { BRAND } from '../brand.js';
+import { memoryWindow } from '../memories.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
 import { shows, shownStories } from '../show.js';
 
@@ -1120,8 +1121,9 @@ function editPlayYear(g, e) {
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
     if (year===launch && o.release.length===4) return 'Played in '+year+'. We don’t know the release day, so the hours stay off your calendar.';
-    const start=year===launch ? new Date(o.release+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'Jan 1, '+year;
-    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+start+' through '+(year===o.max && e.first_seen_at ? fmtDate(e.first_seen_at,DAYF) : 'Dec 31, '+year)+'.';
+    // (many hours of a game out late in the year run on into the next: memoryWindow)
+    const w=memoryWindow({year:launch,release_on:o.release},year,e.baseline_min,new Date(e.first_seen_at || Date.now()));
+    return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({
     title:'What year did you play?', onRefresh:rerender, refreshLabel:'Review current play',

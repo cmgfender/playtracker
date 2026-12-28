@@ -98,7 +98,7 @@ test('First visit with no accounts, no dates and no known playtime', UI, async t
   await page.getByText('No dates or hours added.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Back',exact:true}).last().click();
   await game.locator('.mem-details summary').click();
-  await game.getByRole('button',{name:'Release year · 1996',exact:true}).click();
+  await game.locator('[data-when]').selectOption({label:'When it came out'});
   await game.getByLabel('I beat it in 1996').check();
   await page.getByRole('button',{name:'Review 1 game'}).click();
   await page.locator('.mem-review').getByText('You beat it in 1996.',{exact:true}).waitFor();

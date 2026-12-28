@@ -201,7 +201,7 @@ for(const runtime of ['server','ios']){
     const chart=s.db.prepare('SELECT min(day) first, sum(minutes) n FROM play_days').get();
     assert.equal(chart.n,minutes);
     if (minutes) assert.ok(chart.first>='2001-12-03');
-    const actions=[{type:'hours',entry:playthrough_id,game:game_id,expected:minutes||0,minutes:800*60}];
+    const actions=[{type:'hours',entry:playthrough_id,game:game_id,expected:minutes||0,minutes:20000*60}];
     assert.equal((await s.api('/librarian/apply?dry_run=true',post({actions}))).status,400);
     const remove=await s.ok(url,patch(playYear(g,null)));
     assert.equal(summary(s).first_played_at,null);
