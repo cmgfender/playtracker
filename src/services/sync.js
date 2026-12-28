@@ -695,7 +695,7 @@ function steamLaunches(db) {
 }
 
 /** Accounts that read play from where it happened: a tracker leaves a game one of them has to it. */
-const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous'];
+const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch'];
 
 /** Trackers that leave every game of those accounts to them (`elsewhere` below, asked with no list of its own). */
 const LEAVE_TO_SOURCE = ['homeassistant', 'activitywatch', 'gamescrobbler', 'questarr', 'rescuetime'];
@@ -849,7 +849,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'bungie'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'bungie', 'itch'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -1243,7 +1243,7 @@ export class SyncService {
       return true;
     }
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'itch'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }
