@@ -11,6 +11,7 @@ export default {
     about: "Visual Concepts' basketball game, out every September: first for Sega's Dreamcast, from 2K since 2005. Each year's game replaces the last, and MyTeam starts over with it.",
     start: "Each year's game replaces the last: the newest is where the online modes are.",
   },
+  annual: true,
   entries: [
     [1999, 'NBA 2K'],
     [2000, 'NBA 2K1'],

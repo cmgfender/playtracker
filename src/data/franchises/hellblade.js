@@ -10,6 +10,6 @@ export default {
   entries: [
     [2017, "Hellblade: Senua's Sacrifice"],
     [2018, "Hellblade: Senua's Sacrifice VR Edition", 'rerelease', { of: "Hellblade: Senua's Sacrifice" }],
-    [2024, "Senua's Saga: Hellblade II", 'main', { aka: ['Hellblade II'] }],
+    [2024, "Senua's Saga: Hellblade II", 'main', { aka: ['Hellblade II', "Hellblade II: Senua's Saga"] }],
   ],
 };

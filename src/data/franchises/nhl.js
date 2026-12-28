@@ -9,6 +9,7 @@ export default {
     ['NHL 15', 'Ignite', 'PS4 and Xbox One on the Ignite engine'],
     ['NHL 22', 'Frostbite', 'The Frostbite engine, on PS5 and Xbox Series X|S'],
   ],
+  annual: true,
   entries: [
     [1991, 'NHL Hockey', 'main', { aka: ['EA Hockey'] }],
     [1992, "NHLPA Hockey '93"],

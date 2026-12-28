@@ -27,6 +27,15 @@ for everyone: mass-appeal and niche series alike, never chosen from one person's
 - A collection: `kind: 'collection'` and `includes`. Owning it puts the games it holds in your library.
 - A launcher that holds several games (the Call of Duty app): a `hubs` entry with its store ids.
 
+- An expansion sold on its own (Civilization IV: Warlords): `expansions: ['<title>', …]` on its game,
+  not an entry. It is shown with the game when the game is in the library, and its hours are the game's series'.
+- An edition that holds another entry too (Grand Theft Auto IV: The Complete Edition comes with its
+  episodes): `complete: ['<entry title>', …]` on the game.
+- `annual: true` for a yearly sports series: only the newest is suggested, never an old season.
+  `endless: true` where its games have no end (Minecraft, a city builder): none is suggested to finish.
+- `strict: true` where the series' name also starts titles that are not in it (Alien, Alien Hominid):
+  only its entries, its prefixes and IGDB's word put a game in it.
+
 ## The guide (the big series)
 
 A series people know well gets a `guide`: what its page says about how the series works.

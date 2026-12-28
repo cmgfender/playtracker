@@ -9,6 +9,7 @@ export default {
     about: "Paradox's strategy games about leading a nation through the Second World War.",
     start: 'Hearts of Iron IV, the latest.',
   },
+  endless: true,
   entries: [
     [2002, 'Hearts of Iron'],
     [2005, 'Hearts of Iron II'],

@@ -11,6 +11,7 @@ export default {
     about: 'Flying with real aircraft to real airports. One of the longest-running series there is: Bruce Artwick began it in 1977, and Microsoft has published it since 1982.',
     start: 'The newest one.',
   },
+  endless: true,
   entries: [
     [1982, 'Microsoft Flight Simulator', 'main', { aka: ['Microsoft Flight Simulator 1.0'] }],
     [1984, 'Microsoft Flight Simulator 2.0'],
