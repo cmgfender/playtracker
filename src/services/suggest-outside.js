@@ -20,7 +20,9 @@ import { playedOn, PLAYED_ON } from './playedon.js';
 import { familyOf, MANY_CONSOLES } from './platforms.js';
 import { tuned, NEVER } from './gametaste.js';
 import { forecastsOutside, ratedGames, MIN_RATINGS } from './enjoyment.js';
-import { workOf, twoGames, forecastWhy, forecastSummary, NOT_A_GAME } from './suggest.js';
+import { parseAsk, fitting, libraryFacts, addTag } from './ask-games.js';
+import { seriesSteps, afterText } from './suggest-order.js';
+import { workOf, twoGames, forecastWhy, forecastSummary, firstSentence, NOT_A_GAME } from './suggest.js';
 
 export const OUTSIDE = 'suggest_outside';
 const KEEP = 12 * 3_600_000; // how long a list of games is good for
@@ -79,6 +81,7 @@ function read(g) {
     cover: /^[\w-]+$/.test(g.cover?.image_id || '') ? g.cover.image_id : null,
     // (rounded as a library game's score is stored)
     score: Math.round(g.total_rating * 10) / 10, votes: Number(g.total_rating_count) || 0,
+    about: firstSentence(g.summary),
     tags: Object.fromEntries(CLUES.map((k) => [k, tags[k]])),
     also: [...new Set((g.alternative_names || []).map((a) => normalizeTitle(a?.name)).filter(Boolean))],
     on: (g.platforms || []).filter((p) => Number.isInteger(p?.id)).map((p) => ({ id: p.id, name: machineName(p), from: dates.get(p.id) ?? released })),
@@ -171,11 +174,28 @@ function likeText(loved, g) {
   return null;
 }
 
+/** How long these take, asked for once a game; an IGDB that cannot say is asked again next time. */
+async function mainStories(igdb, games) {
+  const unasked = games.filter((g) => g.main === undefined);
+  const times = unasked.length ? await igdb.mainStories(unasked.map((g) => g.id)) : null;
+  if (times) for (const g of unasked) g.main = times.get(g.id) ?? null;
+}
+
+/** Which of these fit the words, as askGames() says it for the library. "Like Hades" is a game of yours first, else one of these. */
+function asked(db, q, games) {
+  const meta = new Map(games.map((g) => [g.id, { release_date: g.released, ttb_main: g.main ?? null, summary: g.about }]));
+  const tags = new Map(games.map((g) => [g.id, CLUES.reduce((t, kind) => g.tags[kind].reduce((x, name) => addTag(x, kind, name), t), { kinds: new Set(), all: [] })]));
+  if (!q.like) return fitting(q, games, { meta, tags });
+  const mine = db.prepare('SELECT id, title FROM games WHERE hidden = 0').all();
+  const fits = fitting(q, games, { meta, tags }, { games: mine, tags: libraryFacts(db).tags });
+  return fits.ignored.includes(q.like) ? fitting(q, games, { meta, tags }) : fits;
+}
+
 /** With few votes a score says little: pulled to an ordinary 75, as the forecast reads it. */
 const praise = (g) => (g.score - 75) * Math.sqrt(g.votes / (g.votes + 20));
 
 /**
- * Games outside the library, by forecast. opts: { platform (comma list), count, exclude (IGDB ids already shown), now }.
+ * Games outside the library, by forecast. opts: { platform (comma list), count, exclude (IGDB ids already shown), q (a few plain words), now }.
  * needs says what is missing for any pick: 'igdb' (no keys) or 'platform' (nothing says what you play on).
  */
 export async function suggestOutside(db, igdb, opts = {}) {
@@ -183,12 +203,14 @@ export async function suggestOutside(db, igdb, opts = {}) {
   const wanted = new Set(String(opts.platform || '').split(',').map((x) => x.trim()).filter(Boolean));
   const out = {
     mode: 'outside', mode_label: 'Not in my library', platform: wanted.size ? [...wanted].join(',') : null, count: opts.count ?? 3, needs: null, picks: [], considered: 0,
-    excluded_counts: { in_library: 0, not_for_me: 0, ruled_out: 0, unreleased: 0, shown: 0 }, forecast: null, no_forecast: null,
+    excluded_counts: { in_library: 0, not_for_me: 0, ruled_out: 0, unreleased: 0, shown: 0, not_asked: 0 }, asked: null, forecast: null, no_forecast: null,
   };
   if (!igdb?.configured()) return { ...out, needs: 'igdb' };
   const ids = platformIds(db, wanted);
   if (!ids.length) return { ...out, needs: 'platform' };
+  const ask = opts.q != null && opts.q !== '' ? parseAsk(opts.q, new Date(now).getFullYear()) : null;
   const pool = await gamesOn(igdb, ids, now);
+  if (ask?.min || ask?.max) await mainStories(igdb, pool);
 
   // (read after the wait: the library may have changed meanwhile)
   const mine = owned(db);
@@ -199,11 +221,18 @@ export async function suggestOutside(db, igdb, opts = {}) {
   const set = tuned(db);
   const never = (g) => NEVER.some((k) => g.tags[k].some((name) => set[k][name] === 'never'));
   const machines = new Set(ids);
-  const left = [];
+  let left = [];
   for (const g of pool) {
     const reason = isOwned(mine, g) ? 'in_library' : no.has(g.id) || noWorks.get(g.work)?.some((x) => !twoGames(x, g)) ? 'not_for_me' : never(g) ? 'ruled_out'
       : !(g.released <= now) || !g.on.some((p) => machines.has(p.id) && p.from <= now) ? 'unreleased' : null;
     if (reason) out.excluded_counts[reason]++; else left.push(g);
+  }
+
+  if (ask) {
+    const fits = asked(db, ask, left);
+    out.asked = { understood: fits.understood, ignored: fits.ignored };
+    out.excluded_counts.not_asked = left.length - fits.ids.size;
+    left = left.filter((g) => fits.ids.has(g.id));
   }
 
   const ahead = forecastsOutside(db, left);
@@ -221,11 +250,9 @@ export async function suggestOutside(db, igdb, opts = {}) {
   const fresh = ranked.filter((g) => !skip.has(g.id));
   out.excluded_counts.shown = ranked.length - fresh.length;
   const picks = fresh.slice(0, out.count);
-  // (how long each takes, asked for once a game; an IGDB that cannot say is asked again next time)
-  const unasked = picks.filter((g) => g.main === undefined);
-  const times = unasked.length ? await igdb.mainStories(unasked.map((g) => g.id)) : null;
-  if (times) for (const g of unasked) g.main = times.get(g.id) ?? null;
+  await mainStories(igdb, picks);
   const loved = lovedLike(db);
+  const next = new Map(seriesSteps(db, now).missing.map((x) => [`${workOf(x.title)}|${x.year}`, x.after]));
   out.considered = ranked.length;
   out.forecast = orders ? forecastSummary(ahead) : null;
   if (!orders) { const rated = ratedGames(db); out.no_forecast = { why: rated < MIN_RATINGS ? 'few' : 'no_better', rated, needs: MIN_RATINGS }; }
@@ -234,14 +261,16 @@ export async function suggestOutside(db, igdb, opts = {}) {
     const reasons = [];
     const why = f && forecastWhy(f, ahead);
     if (f) reasons.push(why ? { id: 'forecast', text: why.text, value: why.value } : { id: 'forecast', text: `You might give it about ${Math.round(f.value) / 2} of 5, ${f.value < ahead.usual - 0.5 ? 'below' : 'near'} your usual rating`, value: round1(f.value) });
+    const after = next.get(`${g.work}|${new Date(g.released).getUTCFullYear()}`);
     const like = likeText(loved, g);
-    if (like) reasons.push({ id: 'like_liked', text: like, value: null });
+    if (after) reasons.push({ id: 'series_next', text: afterText(after), value: after.id });
+    else if (like) reasons.push({ id: 'like_liked', text: like, value: null });
     if (!why?.text.includes('IGDB has it at')) reasons.push({ id: 'igdb_score', text: `IGDB’s players rate it ${Math.round(g.score)} of 100`, value: Math.round(g.score) });
     const main = g.main;
     if (main) reasons.push({ id: 'length', text: `Around ${fmtMinutes(main >= 300 ? Math.round(main / 60) * 60 : main)} to finish`, value: main });
     return {
       igdb_id: g.id, title: g.title, cover_url: coverUrl(g.cover), url: g.url, year: new Date(g.released).getUTCFullYear(),
-      played_on: [...new Set(g.on.filter((p) => machines.has(p.id) && p.from <= now).map((p) => p.name))], genres: g.tags.genre.slice(0, 3),
+      played_on: [...new Set(g.on.filter((p) => machines.has(p.id) && p.from <= now).map((p) => p.name))], genres: g.tags.genre.slice(0, 3), about: g.about,
       forecast: f ? round1(f.value) : null, commitment: main ? { minutes: main } : null, reasons,
     };
   });

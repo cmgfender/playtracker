@@ -67,7 +67,7 @@ describe('What should I play?', UI, () => {
     const igdb = S.app.igdb;
     const kept = { configured: igdb.configured, query: igdb.query };
     const game = (id, name, score) => ({ id, name, url: `https://www.igdb.com/games/g${id}`, total_rating: score, total_rating_count: 900, first_release_date: 1_500_000_000, game_type: 0,
-      platforms: [6, 48, 49, 130, 167].map((x) => ({ id: x, name: `P${x}` })), genres: [{ name: 'Adventure' }] });
+      platforms: [6, 48, 49, 130, 167].map((x) => ({ id: x, name: `P${x}` })), genres: [{ name: 'Adventure' }], summary: id === 1 ? 'A harbor at night. You row.' : undefined });
     const all = [game(1, 'Quiet Harbor', 95), game(2, 'Lantern Road', 90), game(3, 'Paper Moons', 85), game(4, 'Glass Orchard', 80)];
     let h = await home({ viewport: PHONE_SMALL }, { mode: 'outside', minutes: 60 });
     try {
@@ -84,7 +84,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), 'Quiet Harbor');
       assert.match(await card(page).locator('[data-sg-how]').innerText(), /^Vestigo can’t guess your ratings yet: that takes 40 rated games, and you have \d+\. These are the ones IGDB’s players rate highest\.$/);
       assert.ok(!(await card(page).getByRole('button', { name: '1 hour', exact: true }).isVisible()), 'no session to fit');
-      assert.ok(!(await card(page).getByRole('searchbox').isVisible()));
+      assert.equal(await card(page).locator('.sg-about').innerText(), 'A harbor at night.');
       if (process.env.SHOTS) await card(page).screenshot({ path: `${process.env.SHOTS}/vestigo-outside.png` });
       const size = await overflow(page, PHONE_SMALL.width);
       assert.ok(size.doc <= size.client, JSON.stringify(size));
@@ -104,6 +104,14 @@ describe('What should I play?', UI, () => {
       await modalReady(page);
       await page.getByRole('button', { name: 'Allow again: Quiet Harbor' }).click();
       await page.keyboard.press('Escape');
+      await now('Quiet Harbor');
+
+      const box = card(page).getByRole('searchbox', { name: 'Say what you’re after' });
+      await box.fill('paper');
+      await page.keyboard.press('Enter');
+      await now('Paper Moons');
+      assert.match(await card(page).locator('[data-sg-asked]').innerText(), /^Looking for: “paper”/);
+      await card(page).getByRole('button', { name: 'Clear' }).click();
       await now('Quiet Harbor');
 
       await card(page).getByRole('button', { name: 'Pick again' }).click();
