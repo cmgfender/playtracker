@@ -3162,9 +3162,10 @@ export function applyTheme(s) {
 let themeWatch = false;
 async function boot({ focus = false, afterLogin = false } = {}) {
   let st;
+  const checkingHousehold = /^#check-household=[\w-]{24}$/.test(window.location?.hash || '');
   const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin || joining });
+    st = await api('/auth/status', { live: afterLogin || joining || checkingHousehold });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3181,6 +3182,11 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       }
       return;
     }
+  }
+  if (checkingHousehold && !st.household) {
+    history.replaceState(null,'','/');
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Check the address</h1><p>This server has no household. Check the destination on the original device.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
   }
   if (joining && !st.household) {
     history.replaceState(null,'','/');
