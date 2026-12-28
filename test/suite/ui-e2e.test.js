@@ -2658,6 +2658,24 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).rating === null, { message: 'rating back' });
       assert.equal(await page.locator('#g-stars button.on').count(), 0);
 
+      // a rating of 9 (an import, another app) is four and a half stars, not four
+      await S.ok(`/games/${g0.id}`, { method: 'PATCH', body: { rating: 9 } });
+      await page.reload();
+      await waitView(page);
+      const half = page.locator('#g-stars .half-star');
+      assert.equal(await page.locator('#g-stars button.on').count(), 4);
+      assert.equal(await half.count(), 1);
+      assert.equal(await page.locator('#g-stars').getAttribute('aria-label'), 'Rating, 4.5 of 5');
+      const [whole, drawn] = await page.locator('#g-stars [data-r="10"] svg').evaluateAll((all) => all.map((x) => { const { x: left, y: top, width } = x.getBoundingClientRect(); return { left, top, width }; }));
+      assert.deepEqual(drawn, whole, 'the half star lies on the grey one');
+      await page.locator('#g-stars [data-r="8"]').click();
+      await toast(page, 'Rated 4 of 5');
+      assert.equal(await half.count(), 0);
+      assert.equal(await page.locator('#g-stars').getAttribute('aria-label'), 'Rating');
+      await undo('Rated 4 of 5');
+      await waitUntil(async () => (await S.ok(`/games/${g0.id}`)).rating === 9, { message: 'rating of 9 back' });
+      assert.equal(await half.count(), 1);
+
       await page.locator('#g-more').click();
       await page.locator('#g-hidden').click();
       await toast(page, 'Hidden from library');
