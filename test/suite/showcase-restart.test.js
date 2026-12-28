@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +6,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../../src/server.js';
 import { dayKey, isKept } from '../../src/services/stats.js';
+import { clock, local } from './helpers/sessions-stats-harness.js';
+
+// (the race is this year's: on January 1 it has not begun, so these run on a day in the middle of a year)
+before(() => clock.install(local(2026, 6, 17, 15)));
+after(() => clock.uninstall());
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {}, scoped() { return quiet; }, attachDb() {}, detachDb() {} };
 
@@ -24,13 +29,11 @@ test('after a restart the TV showcase is put together from what was kept', async
   const file = path.join(dir, 'vestigo.db');
   const answers = `${file}.answers`;
   const day = (ago) => dayKey(Date.now() - ago * 86_400_000);
-  // (the race is this year's: in the first days of January they were played since the 1st)
-  const lately = (ago) => (new Date().getMonth() ? ago : Math.min(ago, new Date().getDate() - 1));
   let s;
   try {
     s = await open(file, answers);
     await s.send('POST', '/import', { games: ['Halo 3', 'Halo Infinite', 'Portal 2', 'Hades'].map((title, i) => ({
-      title, platform: i % 2 ? 'switch' : 'pc', playtime_minutes: 900, sessions: [{ date: day(lately(2 + i)), minutes: 90 }, { date: day(500 + i), minutes: 200 }] })) });
+      title, platform: i % 2 ? 'switch' : 'pc', playtime_minutes: 900, sessions: [{ date: day(2 + i), minutes: 90 }, { date: day(500 + i), minutes: 200 }] })) });
     const before = settled(await s.get('/showcase'));
     assert.ok(before.year_race && before.platform_years.length > 1, 'there is something to keep');
     s.app.close();
