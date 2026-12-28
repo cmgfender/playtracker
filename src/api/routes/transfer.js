@@ -139,6 +139,9 @@ export function register(r, app, ctx) {
     const left_out = unplayed + twice;
     const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : placed ? [...placed.notes, ...said] : said;
     const res = importRows(db, rows, { settings: settings.all(), app: counts ? source_app : null });
+    placed?.then?.();
+    // (a game whose hours an account has: nothing of it is a row here, and it was read all the same)
+    if (placed?.counted) { res.games += placed.counted; res.merged_synced += placed.counted; }
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
     return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
   }, all.length > 0);

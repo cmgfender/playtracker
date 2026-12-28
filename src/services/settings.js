@@ -134,6 +134,7 @@ export class Settings {
     delete s.values_checked; // (db.js impossibleValues)
     delete s.last_account_id;
     delete s.retired_change_id;
+    delete s.overwatch_stats;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
     s.webhook_token_set = !!s.webhook_token;

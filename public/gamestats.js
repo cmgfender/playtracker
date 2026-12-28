@@ -26,8 +26,8 @@ async function follow(ids, show, gone) {
 
 /** On a game's page, in `box`. */
 export function gameStats(box, g, gone) {
-  // (Destiny's come from Bungie, wherever it was played)
-  if (!g.entries.some((e) => !e.excluded && ((e.account_id != null && ['xbox', 'steam'].includes(e.platform)) || /^destiny\b/i.test(e.title || '')))) return;
+  // (Destiny's come from Bungie and Overwatch's from Blizzard's file, wherever they were played)
+  if (!g.entries.some((e) => !e.excluded && ((e.account_id != null && ['xbox', 'steam'].includes(e.platform)) || /^(destiny|overwatch)\b/i.test(e.title || g.title || '')))) return;
   follow([g.id], (r) => {
     const copies = r.games[0]?.copies || [];
     const playing = now(r.playing?.[g.id]);
