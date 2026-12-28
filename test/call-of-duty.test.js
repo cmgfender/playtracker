@@ -26,6 +26,12 @@ describe('Activision’s report', () => {
       ['Call of Duty: Warzone', 'psn', 25, ['2023-01-05T20:00 25']],
     ]);
   });
+  test('a letter that is longer in lower case moves nothing after it', () => {
+    for (const n of [1, 3, 60]) {
+      const cities = `<h1>Sign ins</h1><h2>Places</h2>${table(['City'], Array(n).fill(['İstanbul']))}`;
+      assert.deepEqual(short(read(page(cities, BO6, WARZONE)).rows), short(read(page(BO6, WARZONE)).rows), `${n} of them`);
+    }
+  });
   test('each console and PC store is a copy of its own', () => {
     const rows = [['ps4', 'PlayStation Network'], ['xboxsx', 'Xbox Live'], ['pc', 'Battle.net'], ['pc', 'Steam'], ['pc', 'PlayStation Network'], ['', 'Xbox Live'], ['', '']]
       .map(([device, account], i) => match(`2024-01-0${i + 1} 10:00:00`, `2024-01-0${i + 1} 11:00:00`, { device, account }));
