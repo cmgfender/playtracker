@@ -223,7 +223,6 @@ export function looksCoarse(m) {
 }
 
 export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
-  if (e.placed) return e.placed; // (dated from the platform's own months: monthhours.js)
   // placeholders (Steam's 1970 last played) are no evidence at all
   // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
   const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
@@ -233,6 +232,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     releaseAt: realTime(e.releaseAt), accountCreatedAt: realTime(e.accountCreatedAt), anchors: (e.anchors || []).filter((a) => realTime(a) != null),
     manual: man && (man.start != null || man.end != null) ? man : null,
   };
+  if (e.placed) return e.placed; // (dated from the platform's own months: monthhours.js)
   // a period you answered is spread evenly over it: no burst after its first day
   const coarse = !!(e.manual && (e.manual.coarse ?? looksCoarse(e.manual)));
   // learned player style (see learnStyle): blended with the default shape by evidence size
