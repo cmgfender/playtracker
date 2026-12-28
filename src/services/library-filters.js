@@ -3,6 +3,9 @@
 import { memo, unmarkedMemo } from './stats.js';
 import { achievementLists } from './ach-totals.js';
 import { catalogConflicts } from './catalog-conflicts.js';
+import { copyPlatform } from './release-evidence.js';
+import { copyConsoles, isConsole } from './legends/consoles.js';
+import { PLAYED_ON } from './playedon.js';
 import { HttpError } from '../util.js';
 
 /** Lengths of a typical main story, in minutes: at least `from`, less than `to`. */
@@ -57,6 +60,32 @@ export function bestAchievements(db, entries = null) {
   return best;
 }
 
+/**
+ * The consoles a copy says it is on: the one you typed, the one its platform names, or each one Xbox lists
+ * for a title it has on several. A copy that names none (Steam, a PlayStation list with no format) has none:
+ * nothing here is guessed.
+ */
+function copyOn(e) {
+  const meta = JSON.parse(e.meta || '{}') || {};
+  const one = copyPlatform(e, meta);
+  if (isConsole(one)) return [one];
+  return e.platform === 'xbox' && !meta.played_on && one === 'xbox' && meta.devices?.length ? copyConsoles('xbox', meta).keys : [];
+}
+/** The consoles of every game that has one, by game id: a Set of keys. Copies left out of the totals say nothing. */
+export const gameSystems = (db) => unmarkedMemo(db, 'library-consoles', () => {
+  const games = new Map();
+  for (const e of db.prepare('SELECT game_id, platform, title, meta FROM entries WHERE excluded = 0').all()) {
+    for (const key of copyOn(e)) { if (!games.has(e.game_id)) games.set(e.game_id, new Set()); games.get(e.game_id).add(key); }
+  }
+  return games;
+});
+/** console=x360,ps3: the keys asked for, each a console Vestigo knows. */
+export function consolesIn(value) {
+  const keys = String(value || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (keys.some((k) => !isConsole(k))) throw new HttpError(400, 'console must be consoles as GET /games/filters names them, like x360 or ps3');
+  return keys;
+}
+
 /** The game ids whose value (a Map's) `keep` accepts, as the JSON list a query takes. */
 export const idsWhere = (values, keep) => JSON.stringify([...values].filter(([, v]) => keep(v)).map(([id]) => id));
 
@@ -64,7 +93,10 @@ export const idsWhere = (values, keep) => JSON.stringify([...values].filter(([, 
 export const filterChoices = (db) => memo(db, 'library-filter-choices', () => {
   const shown = new Set(db.prepare('SELECT id FROM games WHERE hidden = 0').all().map((g) => g.id));
   const minutes = [...mainStories(db)].filter(([id]) => shown.has(id)).map(([, m]) => m);
+  const systems = new Map();
+  for (const [id, keys] of gameSystems(db)) if (shown.has(id)) for (const k of keys) systems.set(k, (systems.get(k) || 0) + 1);
   return {
+    consoles: [...systems].map(([key, games]) => ({ console: key, name: PLAYED_ON[key] || key, games })).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name)),
     length: Object.fromEntries(Object.entries(LENGTHS).map(([k, [from, to]]) => [k, minutes.filter((m) => m >= from && m < to).length])),
     released: db.prepare(`SELECT CAST(strftime('%Y', m.release_date / 1000, 'unixepoch') AS INTEGER) / 10 * 10 decade, COUNT(*) games
       FROM game_meta m JOIN games g ON g.id = m.game_id WHERE g.hidden = 0 AND m.release_date > 0 GROUP BY decade ORDER BY decade DESC`).all()
