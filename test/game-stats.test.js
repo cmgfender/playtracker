@@ -250,6 +250,8 @@ describe('GET /game-stats', () => {
   test('a copy that does not count, a switched off account and odd ids are left alone', async () => {
     halo(); db.exec('UPDATE accounts SET enabled = 0');
     assert.equal((await get(h5())).body.waiting, 0);
+    account('steam', [{ extId: '620', title: 'Portal 2', playtimeMin: 5 }], { steamid64: '76561190000000000' }); db.exec('UPDATE accounts SET enabled = 0');
+    assert.deepEqual([(await get(`/game-stats?games=${idOf('Portal 2')}&fresh=true`)).body.playing, asked], [{}, []]);
     db.exec('UPDATE accounts SET enabled = 1; UPDATE entries SET excluded = 1');
     assert.equal((await get(h5())).body.waiting, 0);
     for (const bad of ['', '?games=', '?games=a,-1,1.5']) assert.equal((await get(`/game-stats${bad}`)).status, 400);
