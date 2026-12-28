@@ -411,8 +411,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, gameStats, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
-  const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
-  if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
+  const rollupLog = log.scoped('rollup');
+  const rolled = ensureRollupTimezone(db, settings, rollupLog);
+  if (rolled > 1000) rollupLog.info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
   registerCaptures(router, app);
   router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
@@ -543,7 +544,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
     }
 
-    flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
+    ensureRollupTimezone(db, settings, rollupLog); // no-op unless sessions changed outside a request (cheap queue check), or the time zone did
     let sent = false;
     const ctx = {
       req, res, params: m.params, query: Object.fromEntries(url.searchParams), cookies, auth: who, body: {}, rawBody: '', rawType: null,
