@@ -33,8 +33,8 @@ export const expert = [
   ['twins', 'Identical twins', 'Two stories with the same three dates.', 'Start two games on one day, beat both on a later day and reach 100% in both on a day after that.'],
   ['lifer', 'Lifer', 'Ten calendars have come down from the wall. The save is still there.', 'Play one game in ten different calendar years.'],
   ['quarter', 'First hundred', 'The first box of cards is empty.', 'Find 100 secret trophies.'],
-  ['halfway', 'Half the deck', 'As many faces up as down.', 'Find 200 secret trophies.'],
-  ['threeQuarters', 'The home stretch', 'What’s left would fit in one hand. A big hand.', 'Find 300 secret trophies.'],
+  ['halfway', 'Half the deck', 'As many faces up as down.', 'Find 250 secret trophies.'],
+  ['threeQuarters', 'The home stretch', 'What’s left would fit in one hand. A big hand.', 'Find 375 secret trophies.'],
   ['gems', 'Every gem in the box', 'One of each colour, from pebble to crown.', 'Find a secret trophy of every rarity outside Expert.'],
   ['commons', 'Loose change', 'You picked up every coin on the pavement.', 'Find every Common secret trophy.'],
   ['constellation', 'Constellation', 'One corner of the sky has no dark stars left.', 'Find every secret trophy in any one theme except Expert.'],
@@ -215,7 +215,7 @@ export function expertDeck(deck, won, earn, rarity) {
     break;
   }
   collectors(deck, first.filter(x => themes.get(x.id) !== 'Expert'), earn, rarity);
-  for (const [key, n] of [['quarter',100],['halfway',200],['threeQuarters',300]]) {
+  for (const [key, n] of [['quarter',100],['halfway',250],['threeQuarters',375]]) {
     const card = order()[n-1];
     if (card) earn(key, card.day, card.ids, `This day brought your ${n}th secret trophy.`, first[0].day);
   }

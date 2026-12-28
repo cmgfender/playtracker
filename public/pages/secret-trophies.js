@@ -44,6 +44,11 @@ for (const [theme, mark] of [
   ['Scavenger hunts', '<circle cx="46" cy="46" r="12"/><path d="m55 55 11 11M41 46h10M46 41v10"/>'],
   ['Release dates', '<path d="M35 50h30v14H35ZM35 56c5 4 10-4 15 0s10-4 15 0M50 50v-7M50 37v-3"/>'],
   ['Hardware', '<rect x="31" y="41" width="38" height="20" rx="9"/><path d="M40 47v8M36 51h8M56 49h1M62 53h1"/>'],
+  ['Crossovers', '<circle cx="43" cy="50" r="12"/><circle cx="57" cy="50" r="12"/><path d="M50 40.5v19"/>'],
+  ['Treasure maps', '<path d="m33 40 11-5 12 5 11-5v25l-11 5-12-5-11 5ZM44 35v25M56 40v25M48 47l5 5M53 47l-5 5"/>'],
+  ['Strange dates', '<rect x="35" y="37" width="30" height="27" rx="4"/><path d="M35 45H65M43 34v6M57 34v6M46 51a4 4 0 1 1 5 4v2M51 60v.5"/>'],
+  ['Dares', '<path d="M52 32 38 53h10l-2 15 16-22H51Z"/>'],
+  ['Devotion', '<path d="M50 66C38 57 33 51 33 44a8 8 0 0 1 17-3 8 8 0 0 1 17 3c0 7-5 13-17 22Z"/>'],
 ]) emblems.set(theme, mark);
 emblems.set('Expert', '<path d="M34 62h32M35 57l-3-19 10 8 8-13 8 13 10-8-3 19Z"/>');
 
@@ -51,7 +56,8 @@ emblems.set('Expert', '<path d="M34 62h32M35 57l-3-19 10 8 8-13 8 13 10-8-3 19Z"
 // The second colour is the same light deep inside the card.
 const foils = { Calendar:['#ffda88','#7a5310'], Clock:['#8fdcff','#0f5a80'], Stopwatch:['#ffb59b','#8a3a22'], Rituals:['#e1c4ff','#5b338f'], Variety:['#9bf4e6','#0c6660'],
   Wordplay:['#ffb3d9','#862c69'], 'Title pairs':['#b9c8ff','#3347a6'], Credits:['#ffc68a','#8a4a10'], '100%':['#c3f29b','#3f6b1c'], Expert:['#ffd45e','#8a651d'],
-  Sagas:['#ff9f9f','#8a2632'], Unlocks:['#a8f0b8','#1d6b3a'], 'Perfect timing':['#f0b8ff','#6f2a86'], 'Scavenger hunts':['#dbe88a','#5c6614'], 'Release dates':['#ffc2b0','#83402c'], Hardware:['#a9d3f5','#2b5073'] };
+  Sagas:['#ff9f9f','#8a2632'], Unlocks:['#a8f0b8','#1d6b3a'], 'Perfect timing':['#f0b8ff','#6f2a86'], 'Scavenger hunts':['#dbe88a','#5c6614'], 'Release dates':['#ffc2b0','#83402c'], Hardware:['#a9d3f5','#2b5073'],
+  Crossovers:['#ffd0a0','#7d4a1c'], 'Treasure maps':['#e6cf9c','#6b5220'], 'Strange dates':['#a0f0ff','#17616e'], Dares:['#fff08a','#786a0f'], Devotion:['#ffa8bd','#86253f'] };
 const colours = theme => foils[theme] || foils.Calendar;
 const foil = theme => `style="--foil:${colours(theme)[0]};--deep:${colours(theme)[1]}"`;
 

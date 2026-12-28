@@ -2207,6 +2207,9 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   .sc-card, .sc-door .sc-stack { transition: transform .18s ease; }
   .sc-card:active { transform: scale(.98); }
 }
+/* Expert takes four places, so the twenty-one themes fill the panel */
+@media(min-width: 661px) { .sc-tile[data-expert] { grid-area: span 2 / span 2; align-content: space-between; font-size: 1.125rem; } }
+@media(max-width: 380px) { .sc-tile { grid-template-columns: minmax(0,1fr); } }
 @media(max-width: 1040px) { .sc-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width: 660px) {
   .sc-door { padding: 12px 14px; gap: 13px; }
@@ -2215,7 +2218,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
   .sc-panel { padding: 12px; }
   .sc-ranks { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; margin-inline: -12px; padding-inline: 12px; }
   .sc-rank-b { flex: none; padding-inline: 12px; }
-  .sc-tile { scroll-snap-align: start; }
+  .sc-tile { scroll-snap-align: start; font-size: .8125rem; padding-inline: 10px; }
   .sc-grid { gap: 10px; }
   .sc-grid:not([data-sc-deck]) { grid-template-columns: minmax(0,1fr); }
   .sc-card { padding: 16px 12px; min-height: 12rem; }

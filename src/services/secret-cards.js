@@ -2,9 +2,10 @@
 // for every card, so a large collection is still easy to explore.
 // A calendar card can end with the note shown when it is found. Without one
 // the note names the date.
-import { sagas } from './secret-sagas.js';
+import { crossovers, sagas } from './secret-sagas.js';
 import { unlocks } from './secret-unlocks.js';
-import { hardware, hunts, releases, timing } from './secret-odd.js';
+import { hardware, hunts, releases, timing, treasure } from './secret-odd.js';
+import { dares, devotion, strangeDates } from './secret-more.js';
 
 const on = suffix => day => day.endsWith('-' + suffix);
 const programmersDay = day => day.slice(5) === (new Date(Number(day.slice(0,4)), 1, 29).getMonth() === 1 ? '09-12' : '09-13');
@@ -233,4 +234,5 @@ export const collections = {
     [key, name, hint, `Play different titles containing the words ${a} and ${b} on the same day.`]),
   Credits: credits, '100%': completion,
   Sagas: sagas, Unlocks: unlocks, 'Perfect timing': timing, 'Scavenger hunts': hunts, 'Release dates': releases, Hardware: hardware,
+  Crossovers: crossovers, 'Treasure maps': treasure, 'Strange dates': strangeDates, Dares: dares, Devotion: devotion,
 };

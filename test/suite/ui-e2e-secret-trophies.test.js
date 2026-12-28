@@ -38,9 +38,10 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await page.keyboard.press('Enter');
   assert.equal(await card.locator('.sc-clue').count(),0);
   const theme = name => page.locator(`[data-sc-theme="${name}"]`);
-  assert.equal(await page.locator('[data-sc-theme]').count(),16);
+  assert.equal(await page.locator('[data-sc-theme]').count(),21);
   for (const [name,n] of [['Clock',20],['Stopwatch',20],['Rituals',22],['Credits',22],['100%',19],['Variety',19],['Wordplay',20],['Title pairs',20],['Calendar',23],['Expert',34],
-    ['Sagas',46],['Unlocks',45],['Perfect timing',30],['Scavenger hunts',25],['Release dates',20],['Hardware',15]]) {
+    ['Sagas',46],['Unlocks',45],['Perfect timing',30],['Scavenger hunts',25],['Release dates',20],['Hardware',15],
+    ['Crossovers',20],['Treasure maps',20],['Strange dates',20],['Dares',20],['Devotion',20]]) {
     await theme(name).click();
     assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),1);
     assert.equal(await theme(name).locator('circle').count(),n);
@@ -49,7 +50,7 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
     assert.match(await card.getAttribute('aria-label'),new RegExp(name));
   }
   // pressed again, the whole deck is back
-  await theme('Hardware').click();
+  await theme('Devotion').click();
   assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),0);
   // rarity narrows a theme, and an empty pair says so
   await theme('Calendar').click();
@@ -62,19 +63,19 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await page.locator('[data-sc-rarity=legendary]').click();
   await theme('Calendar').click();
   const seen = new Set();
-  for (let i=0; i<67; i++) {
+  for (let i=0; i<84; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 66) {
+    if (i < 83) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,400);
+  assert.equal(seen.size,500);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<66; i++) await more.click();
-  assert.equal(await cards.count(),400);
+  for (let i=0; i<83; i++) await more.click();
+  assert.equal(await cards.count(),500);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();
@@ -142,6 +143,18 @@ test('a full collection can be browsed by theme and expanded with the keyboard',
   assert.equal(await cards.count(),6);
   assert.equal(await cards.first().locator('a').getAttribute('href'),'/game/2');
   assert.deepEqual(errors,[]);
+});
+
+test('a theme keeps its name on one line on the narrowest phone', ui, async t => {
+  const {page,visit} = await open(t,{viewport:PHONE});
+  for (const width of [320,375,393]) {
+    await page.setViewportSize({width,height:700});
+    await visit('/milestones?view=secrets');
+    await page.locator('.sc-tile').first().waitFor();
+    // Two words may take two lines. One word never does.
+    const broken = await page.locator('.sc-tile b').evaluateAll(all => all.filter(b => !b.textContent.includes(' ') && b.getClientRects().length && b.offsetHeight > 1.8 * parseFloat(getComputedStyle(b).fontSize)).map(b => b.textContent));
+    assert.deepEqual(broken,[],width+' px');
+  }
 });
 
 test('the page goes by its own name, and the app shows one Back, to the Trophy case', ui, async t => {

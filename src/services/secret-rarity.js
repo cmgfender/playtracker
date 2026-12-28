@@ -13,7 +13,8 @@ const cards = {
     midnight breakfast lunch split return both bridge alternate magnet weekdays rescue arrivals relay rematch solo dawn echo initials roman twister brief
     bookends double cliff curtain podium
     petrol uGift uMask uTen uEveryone uThree uAsk uPlatforms uNamesake uVolley uOdd uFirst uHundred uRare
-    rightNumber blackFriday snowDay heatwave sunday darkHours nightShift court pronouns timepiece vintage10 nineties twoSystems secondHome launchWeek`,
+    rightNumber blackFriday snowDay heatwave sunday darkHours nightShift court pronouns timepiece vintage10 nineties twoSystems secondHome launchWeek
+    vTen vHoneymoon vHalfYear sdPlus sdFifth sdHundred sdMiddle sdMole sdRabbits sdNatural sdClose dQuarters dDesk mStars mWater mArmy mSizes mGarden xPrologue xJump`,
   uncommon: `lucky slate mirror dot mondays hour witching wonder quick answer almost century
     tradition weekend workweek standing quarters month turn appointment unbroken boomerang paper sampler tour sandwich crescendo equal rotation reunion mixtape crowd
     alphabet abc vowels colour count sequel subtitle repeat palette vintage twilight void sandbox eclipse trade season knight
@@ -24,7 +25,9 @@ const cards = {
     zoo family anatomy metals forecast careers garage property armoury undead sportsDay bandCamp feelings menu
     launchDay dayAfter early cakeDay vintage20 threeDecades oldAndNew eighties sameBirthday
     threeSystems peaceTreaty bigSmall dusty twentyYears wirelessless upgrade newMachine sixSystems
-    sevenMinutes bakers twentyFour fullTime balloons`,
+    sevenMinutes bakers twentyFour fullTime balloons
+    vFifty vWeekend vPair vRegulars sdTimes dFirstFoot dLetters dPrimeTime dCinderella dSchool dScaries dDate dThreeClocks dMeals dStranger
+    mParty mChess mPhoto mCrime mFire mCount mMythic mWrongWay xSecret xFishing xTogether xRanked xBoss xCatsDogs xChef xRound xTheEnd`,
   rare: `leap year staircase lost wish curfew leet launch zero nines sunrise steps long metronome fade twice bells
     fortnight fridayNight flame round oldNew rally chairs punctuation palindrome breath missing dominoes
     thaw check compass potion contrast balance frontier novel karma wanted continue pets afterlife
@@ -36,12 +39,16 @@ const cards = {
     candlelight fireworks clover smallStep shiver catDay dogDay earthDay thirteenth
     elements allPoints seasons planets jewels pantheon
     vintage30 fiveDecades firstWeekFinish lateFinish birthdayFinish tenCandles
-    nineties16 commuter attic cartridge`,
+    nineties16 commuter attic cartridge
+    vHundred vFortnight vDayWeek vSundays vTwoLoves vTrio vOnOff sdPrime sdHedgehog sdPellet sdPocket sdLegend sdWorldOne sdBlocks sdNormandy sdDoubles
+    dPalindrome dLadder dRevolving dSixty dHabit mPoker mGreek mShapes mSchool xDance xUpDown xHoover xValve xStillAlive xPacifist xAgain`,
   epic: `slice twelve dozen patience perfectYear hat keyring
     devoted matchmaker headliners chain mwf fiveActs thereBack golden guard trilogy clockwork epochs thirteen halfway
     insane reclaimer spectre horsemen mileHigh fallen bonfires witcher redeemed uTwoLists borrowed spectrum highStraight quarterCentury birthdayPerfect odyssey
-    constellation commons sagaTeller longMemory`,
+    constellation commons sagaTeller longMemory
+    vHeadFirst vTwoYears vForty vAnniversary sdMirror sdRoot dEcho dBeast dTape mWeek mMonths mTenses xSins xNoTakeBacks`,
   legendary: `everyDate twins lifer moon institution abcShelf endings skeleton
-    seriously hardMode gems threeQuarters`,
+    seriously hardMode gems threeQuarters
+    vYear vCenturion`,
 };
 export const rarity = new Map(RARITIES.flatMap(name => cards[name].trim().split(/\s+/).map(id => [id, name])));

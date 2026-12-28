@@ -1,6 +1,8 @@
 // Sagas: one idea carried through several games. Most look at the names and
 // descriptions of dated achievements, the rest at the days you beat a game.
 // Names differ between stores and editions, so each rule reads both texts.
+import { crossovers as more } from './secret-crossovers.js';
+
 const plain = text => (text || '').toLowerCase().normalize('NFC').replace(/[™®©]/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 
 // A remaster, a remake or another edition is the same chapter of its story.
@@ -117,8 +119,11 @@ const rules = [
   ['redeemed', 'Told in order', 'The second story happened first. You noticed.', 'Beat Red Dead Redemption 2, then beat Red Dead Redemption on a later day.',
     { title:/^red dead redemption/, key:title => /redemption (?:2|ii)\b/.test(title) ? 'before' : 'after', order:['before','after'], need:2, note:'You followed the gang to its end, in the order it happened.' }],
 ];
-export const sagas = rules.map(([id,name,hint,clue]) => [id,name,hint,clue]);
-const unlocks = rules.filter(r => r[4].text), endings = rules.filter(r => !r[4].text);
+const crossing = more(chapter);
+const cards = list => list.map(([id,name,hint,clue]) => [id,name,hint,clue]);
+export const sagas = cards(rules), crossovers = cards(crossing);
+const every = [...rules, ...crossing];
+const unlocks = every.filter(r => r[4].text), endings = every.filter(r => !r[4].text);
 
 // One watcher for each card. A step is a chapter of a series, or a game.
 function follow(list, earn, close) {

@@ -3,6 +3,8 @@
 import { igdbDay } from './histcontext.js';
 import { dayKey } from './stats.js';
 import { ago } from './secret-days.js';
+import { maps } from './secret-maps.js';
+import { morePlay } from './secret-more.js';
 import { consoleLaunch, copyConsoles, pickByDay } from './legends/consoles.js';
 
 const list = text => text.split(' ');
@@ -75,9 +77,12 @@ const sets = [
   ['sportsDay', 'Sports day', 'You did not have to leave the sofa for any of them.', 'three', 'sports', 3, 'golf tennis football|madden soccer|fifa basketball|nba baseball|mlb hockey|nhl bowling skate|skater|skateboarding racing|racer boxing|punch wrestling|wwe|wrestlemania snowboarding|ski|skiing|ssx surf|surfing|surfers volleyball rugby cricket pool|billiards|snooker darts'],
   ['pronouns', 'You, me and them', 'Nobody in this story has a name.', 'three', 'the words I, You, He, She, It, We, They, Me, Us or Them', 3, 'i you he|him she|her it we|us they|them me|my'],
   ['highStraight', 'High straight', 'The top of the ladder, one rung at a time.', 'all four', 'the numbers 7, 8, 9 and 10 (or VII, VIII, IX and X)', 4, '7|vii 8|viii 9|ix 10|x'],
+  ...maps,
 ].map(([id,name,hint,count,what,need,text]) => ({ id, name, hint, need, places:new Map(list(text).flatMap((group,i) => group.split('|').map(w => [w,i]))),
   clue:`Play games with ${count === 'three' || count === 'four' || count === 'five' || count === 'two' ? `${count} different` : count} of these in their titles: ${what}. Each needs its own game. Any days count.` }));
-export const hunts = sets.map(({id,name,hint,clue}) => [id,name,hint,clue]);
+const cards = list => list.map(({id,name,hint,clue}) => [id,name,hint,clue]);
+export const hunts = cards(sets.slice(0,-maps.length));
+export const treasure = cards(sets.slice(-maps.length));
 
 export const releases = [
   ['launchDay', 'Launch day', 'You were at the door when it opened.', 'Play a game on the day it came out.'],
@@ -149,6 +154,7 @@ function releaseDays(db) {
 
 /** Play in order of its start: `visit` once for each game and day, `copy` for every session, `session` for a timed one. */
 export function oddPlay(db, earn, close) {
+  const more = morePlay(earn, close);
   const released = releaseDays(db);
   const places = copyPlaces(db);
   const facts = new Map();
@@ -273,6 +279,7 @@ export function oddPlay(db, earn, close) {
   }
   return {
     visit(day, weekday, id, title, first) {
+      more.visit(day, weekday, id, title);
       const { fits, numbers, words } = about(id, title);
       for (const [key,,,, x] of fits) if (x.day?.(day, weekday)) earn(key, day, [id], `The title suited the day: ${new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric' })}.`);
       for (const n of numbers) {
@@ -287,7 +294,9 @@ export function oddPlay(db, earn, close) {
       age(id, day);
     },
     copy: place,
-    session(day, minute, { id, title, minutes }) {
+    session(day, minute, row) {
+      const { id, title, minutes } = row;
+      more.session(day, minute, row);
       const { fits, numbers } = about(id, title);
       for (const [key,,,, x] of fits) if (x.minute?.(minute)) earn(key, day, [id], `The title suited the hour. You started at ${Math.floor(minute / 60) % 12 || 12}:${String(minute % 60).padStart(2,'0')} ${minute < 720 ? 'am' : 'pm'}.`);
       for (const n of numbers) {

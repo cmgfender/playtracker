@@ -1,8 +1,8 @@
-# Secret trophies: 400 cards and a sky of themes
+# Secret trophies: 500 cards and a sky of themes
 
 December 28, 2026 · Vestigo server
 
-The deck grows from 100 to 400. The first ten themes can be earned with history you record by hand, apart from the few Expert cards that count every other theme or card. Unlocks and most Sagas need the achievements of a linked account, Release dates need IGDB, and Hardware needs copies that name their system.
+The deck grows from 100 to 500. The first ten themes, Strange dates, Dares, Devotion and Treasure maps can be earned with history you record by hand, apart from the few Expert cards that count every other theme or card. Unlocks, Crossovers and most Sagas need the achievements of a linked account, Release dates need IGDB, and Hardware needs copies that name their system.
 
 | Theme | Before | Now | New |
 | --- | ---: | ---: | --- |
@@ -22,6 +22,11 @@ The deck grows from 100 to 400. The first ten themes can be earned with history 
 | Scavenger hunts | | 25 | Sets of words to find in titles |
 | Release dates | | 20 | How old a game is on the day you play or finish it |
 | Hardware | | 15 | The systems you play on |
+| Crossovers | | 20 | One word or idea in the achievements of unrelated games: fishing in three, a cat and a dog, three deadly sins |
+| Treasure maps | | 20 | Twenty more sets of words to find in titles |
+| Strange dates | | 20 | Dates whose digits do something, and the birthdays of famous games |
+| Dares | | 20 | One awkward thing asked of a timed session |
+| Devotion | | 20 | How long and how often you stay with one game |
 
 ## Rules the new cards add
 
@@ -34,11 +39,13 @@ The deck grows from 100 to 400. The first ten themes can be earned with history 
 - “Hardcore or Insane” is not Insane, and one act or a DLC chapter is not the campaign.
 - A release that IGDB knows only by its year has no birthday. Its age is counted from the end of that year.
 - An Xbox or PlayStation copy that doesn’t say which console it is on counts for no Hardware card.
-- One title fills one place in a scavenger hunt.
+- One title fills one place in a scavenger hunt or on a treasure map.
+- Dares go by the clock on the wall where the server runs. A session that ends at midnight belongs to the day it started.
+- A streak, a run of weeks or a run of months starts again after one that was missed.
 
 ## Rarity
 
-Every card is Common (75), Uncommon (150), Rare (122), Epic (41) or Legendary (12). The rarity is set by hand, in `secret-rarity.js`, by how hard a card is to earn: how often a chance comes along, how exact it has to be and how much there is to lose on the way. It never says how many players have a card.
+Every card is Common (95), Uncommon (182), Rare (154), Epic (55) or Legendary (14). The rarity is set by hand, in `secret-rarity.js`, by how hard a card is to earn: how often a chance comes along, how exact it has to be and how much there is to lose on the way. It never says how many players have a card.
 
 ## The page
 
