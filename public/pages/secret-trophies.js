@@ -3,7 +3,7 @@ import { api, cover, esc, fmtDate, icon } from '../app.js';
 
 const dateText = day => fmtDate(new Date(day + 'T12:00:00').getTime(), { year: 'numeric', month: 'short', day: 'numeric' });
 const hand = 6;
-const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+const motion = () => matchMedia('(prefers-reduced-motion: no-preference)').matches;
 
 // A control pad set into a compass, also used on the back of each card.
 const emblem = mark => `<svg class="sc-seal" viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="currentColor">
@@ -37,12 +37,21 @@ const emblems = new Map([
   ['100%', '<path d="M50 32l6 12 13 1-10 10 3 13-12-7-12 7 3-13-10-10 13-1Z"/>'],
 ]);
 
+for (const [theme, mark] of [
+  ['Sagas', '<path d="M50 40c-5-4-11-5-17-4v25c6-1 12 0 17 4 5-4 11-5 17-4V36c-6-1-12 0-17 4ZM50 40v25"/>'],
+  ['Unlocks', '<rect x="36" y="47" width="28" height="19" rx="4"/><path d="M41 47v-6a9 9 0 0 1 17-4M50 54v5"/>'],
+  ['Perfect timing', '<path d="M37 34h26M37 66h26M40 34c0 9 20 14 20 23v9M60 34c0 9-20 14-20 23v9"/>'],
+  ['Scavenger hunts', '<circle cx="46" cy="46" r="12"/><path d="m55 55 11 11M41 46h10M46 41v10"/>'],
+  ['Release dates', '<path d="M35 50h30v14H35ZM35 56c5 4 10-4 15 0s10-4 15 0M50 50v-7M50 37v-3"/>'],
+  ['Hardware', '<rect x="31" y="41" width="38" height="20" rx="9"/><path d="M40 47v8M36 51h8M56 49h1M62 53h1"/>'],
+]) emblems.set(theme, mark);
 emblems.set('Expert', '<path d="M34 62h32M35 57l-3-19 10 8 8-13 8 13 10-8-3 19Z"/>');
 
 // One foil for each theme, on its stars, its cards and its medals.
 // The second colour is the same light deep inside the card.
 const foils = { Calendar:['#ffda88','#7a5310'], Clock:['#8fdcff','#0f5a80'], Stopwatch:['#ffb59b','#8a3a22'], Rituals:['#e1c4ff','#5b338f'], Variety:['#9bf4e6','#0c6660'],
-  Wordplay:['#ffb3d9','#862c69'], 'Title pairs':['#b9c8ff','#3347a6'], Credits:['#ffc68a','#8a4a10'], '100%':['#c3f29b','#3f6b1c'], Expert:['#ffd45e','#8a651d'] };
+  Wordplay:['#ffb3d9','#862c69'], 'Title pairs':['#b9c8ff','#3347a6'], Credits:['#ffc68a','#8a4a10'], '100%':['#c3f29b','#3f6b1c'], Expert:['#ffd45e','#8a651d'],
+  Sagas:['#ff9f9f','#8a2632'], Unlocks:['#a8f0b8','#1d6b3a'], 'Perfect timing':['#f0b8ff','#6f2a86'], 'Scavenger hunts':['#dbe88a','#5c6614'], 'Release dates':['#ffc2b0','#83402c'], Hardware:['#a9d3f5','#2b5073'] };
 const colours = theme => foils[theme] || foils.Calendar;
 const foil = theme => `style="--foil:${colours(theme)[0]};--deep:${colours(theme)[1]}"`;
 
@@ -145,6 +154,8 @@ export async function secretsPage(view, stale) {
       </header>${themes.length ? `<div class="sc-panel">${sky(themes,data)}${rankFilter(data)}</div>` : ''}<div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
       <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
+      <p>Sagas and Unlocks read the achievements of your linked accounts, by name, description and the time you unlocked them. One without a known time doesn’t count. A remaster or remake is the same game as the original.</p>
+      <p>Release dates come from IGDB. Hardware counts copies that say which system they are on.</p>
       <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
       <p>For title pairs, look for the two words in different games you played that day. A single game or two copies of it can’t make a pair.</p>
       <p>Rarity is our own judgement of how hard a card is to earn, from Common to Legendary. It doesn’t say how many players have it.</p>
@@ -244,7 +255,7 @@ function showTheme(view, found, hints, theme) {
     const b = event.target.closest('[data-card]');
     if (!b) return;
     card(b,hints[b.dataset.card],(Number(b.dataset.step)+1)%3);
-    if (motion.matches) b.animate?.([{transform:'perspective(900px) rotateY(-95deg) scale(.94)'},{transform:'perspective(900px) rotateY(9deg)',offset:.7},{transform:'none'}],
+    if (motion()) b.animate?.([{transform:'perspective(900px) rotateY(-95deg) scale(.94)'},{transform:'perspective(900px) rotateY(9deg)',offset:.7},{transform:'none'}],
       {duration:380,easing:'cubic-bezier(.2,.7,.3,1)'});
     status.textContent = b.getAttribute('aria-label');
   };
@@ -256,7 +267,7 @@ function showTheme(view, found, hints, theme) {
     const x = (event.clientX - r.left) / r.width, y = (event.clientY - r.top) / r.height;
     b.style.setProperty('--x', `${Math.round(x * 100)}%`);
     b.style.setProperty('--y', `${Math.round(y * 100)}%`);
-    if (motion.matches) b.style.transform = `perspective(900px) rotateX(${((.5 - y) * 9).toFixed(1)}deg) rotateY(${((x - .5) * 11).toFixed(1)}deg)`;
+    if (motion()) b.style.transform = `perspective(900px) rotateX(${((.5 - y) * 9).toFixed(1)}deg) rotateY(${((x - .5) * 11).toFixed(1)}deg)`;
   };
   list.onpointerout = event => {
     const b = event.target.closest('[data-card]');

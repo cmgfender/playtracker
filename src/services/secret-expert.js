@@ -18,7 +18,7 @@ export const expert = [
   ['matchmaker', 'Matchmaker', 'Three perfect matches before midnight.', 'Complete three different title pairs on one day.'],
   ['headliners', 'Seven headliners', 'A week on tour. Nobody shares the stage, nobody plays twice.', 'Play exactly one game a day for seven days in a row, a different one each day.'],
   ['juggler', 'Juggler', 'One going up, one coming down, one caught.', 'Within seven days, start one game, beat a second and reach 100% in a third.'],
-  ['rabbits', 'Hat full of rabbits', 'One day pulled off far more than one trick.', 'Have seven secret trophies share the same discovery day.'],
+  ['rabbits', 'Hat full of rabbits', 'One day pulled off far more than one trick.', 'Have ten secret trophies share the same discovery day.'],
   ['chain', 'Chain reaction', 'It doubled. Then it doubled again.', 'Play three consecutive timed sessions of one game on one day, each exactly twice as long as the last. The first lasts at least 10 minutes.'],
   ['moon', 'Phases of the moon', 'New moon to new moon, the same save every night.', 'Play one game on thirty days in a row.'],
   ['mwf', 'Monday, Wednesday, Friday', 'Three classes on the timetable, and you graduated.', 'Start a game on Monday, beat it that Wednesday and reach 100% that Friday.'],
@@ -32,7 +32,16 @@ export const expert = [
   ['epochs', 'Three eras', 'A beginning, an ending and a last secret, each from another year.', 'Start, beat and reach 100% in one game in three different calendar years.'],
   ['twins', 'Identical twins', 'Two stories with the same three dates.', 'Start two games on one day, beat both on a later day and reach 100% in both on a day after that.'],
   ['lifer', 'Lifer', 'Ten calendars have come down from the wall. The save is still there.', 'Play one game in ten different calendar years.'],
-  ['halfway', 'Half the deck', 'More of this deck faces up than down.', 'Find 100 secret trophies.'],
+  ['quarter', 'First hundred', 'The first box of cards is empty.', 'Find 100 secret trophies.'],
+  ['halfway', 'Half the deck', 'As many faces up as down.', 'Find 200 secret trophies.'],
+  ['threeQuarters', 'The home stretch', 'What’s left would fit in one hand. A big hand.', 'Find 300 secret trophies.'],
+  ['gems', 'Every gem in the box', 'One of each colour, from pebble to crown.', 'Find a secret trophy of every rarity outside Expert.'],
+  ['commons', 'Loose change', 'You picked up every coin on the pavement.', 'Find every Common secret trophy.'],
+  ['constellation', 'Constellation', 'One corner of the sky has no dark stars left.', 'Find every secret trophy in any one theme except Expert.'],
+  ['sagaTeller', 'Teller of sagas', 'Sit down. This will take a while.', 'Find ten secret trophies in the Sagas theme.'],
+  ['almanac', 'Almanac', 'Every month has kept a secret from you at least once.', 'Have secret trophies with discovery days in all twelve months. Any years count.'],
+  ['hatTrick', 'Three days running', 'Yesterday, today and tomorrow all had something up their sleeve.', 'Have secret trophies with discovery days on three days in a row.'],
+  ['longMemory', 'Long memory', 'The first secret and the latest have never met.', 'Have two secret trophies discovered at least fifteen years apart.'],
   ['skeleton', 'Skeleton key', 'There is nothing left to unlock but this.', 'Find every other secret trophy.'],
 ];
 
@@ -183,7 +192,7 @@ function juggle(events, earn) {
 }
 
 // Trophies about the trophies, once every other card has been settled.
-export function expertDeck(deck, won, earn) {
+export function expertDeck(deck, won, earn, rarity) {
   const themes = new Map(deck.map(card => [card.id, card.theme]));
   const order = () => [...won].map(([id, award]) => ({ ...award, id })).sort((a,b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.id < b.id ? -1 : 1);
   const first = order();
@@ -201,14 +210,51 @@ export function expertDeck(deck, won, earn) {
     if (!days.has(x.day)) days.set(x.day, []);
     days.get(x.day).push(x);
   }
-  for (const [day, list] of days) if (list.length >= 7) {
+  for (const [day, list] of days) if (list.length >= 10) {
     earn('rabbits', day, [...new Set(list.flatMap(x => x.ids))], `${list.length} secret trophies came from this one day.`);
     break;
   }
-  const hundredth = order()[99];
-  if (hundredth) earn('halfway', hundredth.day, hundredth.ids, 'This day brought your hundredth secret trophy.', first[0].day);
+  collectors(deck, first.filter(x => themes.get(x.id) !== 'Expert'), earn, rarity);
+  for (const [key, n] of [['quarter',100],['halfway',200],['threeQuarters',300]]) {
+    const card = order()[n-1];
+    if (card) earn(key, card.day, card.ids, `This day brought your ${n}th secret trophy.`, first[0].day);
+  }
   if (won.size === deck.length - 1) {
     const last = order().at(-1);
     earn('skeleton', last.day, last.ids, 'This day completed every other card in the deck.', first[0].day);
+  }
+}
+
+// `found` holds the cards of every other theme, in order of discovery.
+function collectors(deck, found, earn, rarity) {
+  const cards = deck.filter(card => card.theme !== 'Expert');
+  const themes = new Map(cards.map(card => [card.id, card.theme]));
+  const missing = new Map(), groups = (id, common) => [themes.get(id), ...(common ? ['common'] : [])];
+  for (const { id } of cards) for (const g of groups(id, rarity.get(id) === 'common')) missing.set(g, (missing.get(g) || 0) + 1);
+  const gems = new Map(), months = new Map();
+  let sagas = 0, run = [];
+  for (const x of found) {
+    const { id, day, ids } = x, since = found[0].day;
+    for (const g of groups(id, rarity.get(id) === 'common')) {
+      missing.set(g, missing.get(g) - 1);
+      if (missing.get(g)) continue;
+      if (g === 'common') earn('commons', day, ids, 'This was the last Common card face down.', since);
+      else earn('constellation', day, ids, `You found every card in ${g}.`, since);
+    }
+    if (themes.get(id) === 'Sagas' && ++sagas === 10) earn('sagaTeller', day, ids, 'This was your tenth saga.', since);
+    if (!gems.has(rarity.get(id))) {
+      gems.set(rarity.get(id), x);
+      if (gems.size === 5) earn('gems', day, ids, 'You have one of every rarity.', since);
+    }
+    const month = day.slice(5,7);
+    if (!months.has(month)) {
+      months.set(month, x);
+      if (months.size === 12) earn('almanac', day, ids, 'That was the last month without a discovery.', since);
+    }
+    if (run.at(-1)?.day !== day) {
+      run = run.at(-1)?.day === ago(day,1) ? [...run.slice(-2), x] : [x];
+      if (run.length === 3) earn('hatTrick', day, [...new Set(run.flatMap(y => y.ids))], 'A discovery on each of three days in a row.', run[0].day);
+    }
+    if (Number(day.slice(0,4)) - 15 + day.slice(4) >= since) earn('longMemory', day, [...new Set([...found[0].ids, ...ids])], 'At least fifteen years lie between these two discoveries.', since);
   }
 }

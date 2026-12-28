@@ -5,6 +5,9 @@ import { addDays, dayKey, memo, parseDay } from './stats.js';
 import { calendar, collections } from './secret-cards.js';
 import { titleFacts, titlePatterns } from './secret-titles.js';
 import { ago } from './secret-days.js';
+import { oddPlay } from './secret-odd.js';
+import { sagaFinishes } from './secret-sagas.js';
+import { unlockStories } from './secret-unlocks.js';
 import { expert, expertDeck, expertFinishes, expertPlay } from './secret-expert.js';
 import { rarity } from './secret-rarity.js';
 
@@ -40,9 +43,11 @@ function collect(db, now, today) {
   const close = (key, day) => {
     if (!near.has(key) || near.get(key) < day) near.set(key, day);
   };
-  const next = playStories(db, now, today, earn, close);
-  finishStories(db, today, earn, close);
-  expertDeck(deck, won, earn);
+  const odd = oddPlay(db, earn, close);
+  const next = playStories(db, now, today, earn, close, odd);
+  finishStories(db, today, earn, close, odd);
+  unlockStories(db, now, earn, close);
+  expertDeck(deck, won, earn, rarity);
   const found = [], hints = [];
   const details = db.prepare('SELECT id, title, cover_url FROM games WHERE id=? AND hidden=0');
   const games = new Map();
@@ -64,7 +69,7 @@ function collect(db, now, today) {
   return { at: now, next, deck: { found, hints } };
 }
 
-function playStories(db, now, today, earn, close) {
+function playStories(db, now, today, earn, close, odd) {
   let next = null;
   const perGame = new Map();
   const master = expertPlay(earn, close);
@@ -111,7 +116,7 @@ function playStories(db, now, today, earn, close) {
     solos.shift();
   }
   // Sort by the start of the evidence, never by sync, insert or edit order.
-  const sessions = db.prepare(`SELECT e.game_id id, g.title, g.completed_on done,
+  const sessions = db.prepare(`SELECT e.id entry, e.game_id id, g.title, g.completed_on done,
     CASE WHEN s.confidence = 'exact' AND s.ended_at > s.started_at
       AND abs(s.ended_at - s.started_at - s.minutes * 60000) < 60000 THEN s.started_at END precise,
     s.window_start, s.window_end, s.ended_at, s.minutes
@@ -170,10 +175,13 @@ function playStories(db, now, today, earn, close) {
       introductions(group, history, id, earn);
       rituals(group, history, id, earn, close);
       master.visit(day, id, title, history);
+      odd.visit(day, group.weekday, id, title, firstVisit);
     }
+    odd.copy(row.entry, id, day);
     if (precise != null) {
       timed(group, history, row, last, earn, close);
       master.session(day, group.weekday, clock(precise), row);
+      odd.session(day, clock(precise), row);
     }
   }
   finishDay();
@@ -269,16 +277,27 @@ function rituals(group, history, id, earn, close) {
 
 const exact = new Map([
   [5, ['quick', 'This session lasted five minutes.']],
+  [7, ['sevenMinutes', 'This session lasted seven minutes.']],
+  [13, ['bakers', 'This session lasted 13 minutes.']],
+  [24, ['twentyFour', 'This session lasted 24 minutes.']],
   [59, ['almost', 'This session lasted 59 minutes.']],
+  [90, ['fullTime', 'This session lasted 90 minutes.']],
+  [99, ['balloons', 'This session lasted 99 minutes.']],
   [100, ['century', 'This session lasted 100 minutes.']],
+  [111, ['fence', 'This session lasted 111 minutes.']],
   [123, ['steps', 'This session lasted 123 minutes.']],
   [194, ['slice', 'This session lasted 3 hours and 14 minutes.']],
+  [222, ['ducks', 'This session lasted 222 minutes.']],
+  [256, ['kilobyte', 'This session lasted 256 minutes.']],
 ]);
 
 function lengths(history, day, id, minutes, earn) {
   const award = exact.get(minutes);
   if (award) earn(award[0], day, [id], award[1]);
-  if (minutes >= 240) earn('long', day, [id], `This session lasted ${Math.floor(minutes / 60)} hours${minutes % 60 ? ` and ${minutes % 60} minute${minutes % 60 === 1 ? '' : 's'}` : ''}.`);
+  if (minutes >= 240) {
+    const note = `This session lasted ${Math.floor(minutes / 60)} hours${minutes % 60 ? ` and ${minutes % 60} minute${minutes % 60 === 1 ? '' : 's'}` : ''}.`;
+    for (const [key, least] of [['long',240],['shift',480],['odyssey',720]]) if (minutes >= least) earn(key, day, [id], note);
+  }
   if (minutes >= 15) {
     // The last day with each length is enough: sessions arrive in order.
     const before = history.lengths.get(minutes);
@@ -383,7 +402,7 @@ function timed(group, history, row, last, earn, close) {
 
 // Completion dates can stand on their own. Never fill a missing start or
 // credits date from an import timestamp, a partial date or an achievement.
-function finishStories(db, today, earn, close) {
+function finishStories(db, today, earn, close, odd) {
   const rows = db.prepare(`SELECT id,title,started_on,beaten_on,completed_on FROM games g
     WHERE hidden=0 AND (started_on IS NOT NULL OR beaten_on IS NOT NULL OR completed_on IS NOT NULL)
       AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id=g.id AND e.excluded=0)
@@ -452,6 +471,8 @@ function finishStories(db, today, earn, close) {
     }
   }
   expertFinishes(whole, earn, close);
+  sagaFinishes(whole, earn, close);
+  for (const { id, day, done } of whole) odd.finish(id, day, done);
   // A start or 100% may belong to a game that never had a beaten date.
   for (const [day,ids] of beats) {
     if (!starts.has(day)) continue;

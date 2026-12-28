@@ -2,6 +2,10 @@
 // for every card, so a large collection is still easy to explore.
 // A calendar card can end with the note shown when it is found. Without one
 // the note names the date.
+import { sagas } from './secret-sagas.js';
+import { unlocks } from './secret-unlocks.js';
+import { hardware, hunts, releases, timing } from './secret-odd.js';
+
 const on = suffix => day => day.endsWith('-' + suffix);
 const programmersDay = day => day.slice(5) === (new Date(Number(day.slice(0,4)), 1, 29).getMonth() === 1 ? '09-12' : '09-13');
 
@@ -67,6 +71,16 @@ const stopwatch = [
   ['metronome', 'Metronome', 'Two days ticked by at the same tempo.', 'Play one game for the same timed length, at least 15 minutes, on two consecutive days.'],
   ['fade', 'Fade out', 'Each encore was a little shorter.', 'Play three consecutive timed sessions of decreasing length in one game on one day, without overlap.'],
   ['twice', 'Double or nothing', 'The next round took exactly two of the last one.', 'Play a timed session of at least 10 minutes, then the same game for exactly twice as long in your next one that day.'],
+  ['sevenMinutes', 'Seven-minute abs', 'Six would have been silly.', 'Play a timed session lasting exactly 7 recorded minutes.'],
+  ['bakers', 'Baker’s dozen', 'You asked for twelve. The baker likes you.', 'Play a timed session lasting exactly 13 recorded minutes.'],
+  ['twentyFour', 'Real time', 'A day of hours, shrunk down to minutes.', 'Play a timed session lasting exactly 24 recorded minutes.'],
+  ['fullTime', 'Full time', 'Two halves, no stoppages, no penalties.', 'Play a timed session lasting exactly 90 recorded minutes, the length of a football match.'],
+  ['balloons', 'Ninety-nine balloons', 'They floated by, one a minute.', 'Play a timed session lasting exactly 99 recorded minutes.'],
+  ['fence', 'Picket fence', 'Three straight lines, side by side.', 'Play a timed session lasting exactly 111 recorded minutes.'],
+  ['ducks', 'Three little ducks', 'They all swam past in a row, facing the same way.', 'Play a timed session lasting exactly 222 recorded minutes.'],
+  ['kilobyte', 'Out of memory', 'One more minute would not have fitted in a byte.', 'Play a timed session lasting exactly 256 recorded minutes.'],
+  ['shift', 'A day’s work', 'You clocked in. Much later, you clocked out.', 'Play a timed session of 8 hours or more.'],
+  ['odyssey', 'Send a search party', 'Someone should have checked on you.', 'Play a timed session of 12 hours or more.'],
   ['bells', 'Quarter bells', 'A clock chimes three times on its way around.', 'Play one game in timed sessions of exactly 15, 30 and 45 minutes. Any days count.'],
 ];
 
@@ -212,9 +226,11 @@ const completion = [
   ['perfectYear', 'Perfect year', 'Four quarters, four full progress bars.', 'Reach 100% in a different game in each calendar quarter of one year.'],
 ];
 
+// The themes with rules of their own keep their cards next to them.
 export const collections = {
   Calendar: calendar, Clock: clock, Stopwatch: stopwatch, Rituals: habits, Variety: variety, Wordplay: words,
   'Title pairs': pairs.map(([key, name, hint, a, b]) =>
     [key, name, hint, `Play different titles containing the words ${a} and ${b} on the same day.`]),
   Credits: credits, '100%': completion,
+  Sagas: sagas, Unlocks: unlocks, 'Perfect timing': timing, 'Scavenger hunts': hunts, 'Release dates': releases, Hardware: hardware,
 };

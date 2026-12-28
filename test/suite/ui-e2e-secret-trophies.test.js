@@ -38,8 +38,9 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await page.keyboard.press('Enter');
   assert.equal(await card.locator('.sc-clue').count(),0);
   const theme = name => page.locator(`[data-sc-theme="${name}"]`);
-  assert.equal(await page.locator('[data-sc-theme]').count(),10);
-  for (const [name,n] of [['Clock',20],['Stopwatch',10],['Rituals',22],['Credits',22],['100%',19],['Variety',19],['Wordplay',20],['Title pairs',20],['Calendar',23],['Expert',25]]) {
+  assert.equal(await page.locator('[data-sc-theme]').count(),16);
+  for (const [name,n] of [['Clock',20],['Stopwatch',20],['Rituals',22],['Credits',22],['100%',19],['Variety',19],['Wordplay',20],['Title pairs',20],['Calendar',23],['Expert',34],
+    ['Sagas',46],['Unlocks',45],['Perfect timing',30],['Scavenger hunts',25],['Release dates',20],['Hardware',15]]) {
     await theme(name).click();
     assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),1);
     assert.equal(await theme(name).locator('circle').count(),n);
@@ -48,7 +49,7 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
     assert.match(await card.getAttribute('aria-label'),new RegExp(name));
   }
   // pressed again, the whole deck is back
-  await theme('Expert').click();
+  await theme('Hardware').click();
   assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),0);
   // rarity narrows a theme, and an empty pair says so
   await theme('Calendar').click();
@@ -61,19 +62,19 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await page.locator('[data-sc-rarity=legendary]').click();
   await theme('Calendar').click();
   const seen = new Set();
-  for (let i=0; i<34; i++) {
+  for (let i=0; i<67; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
-    if (i < 33) {
+    if (i < 66) {
       await card.click();
       await page.locator('[data-sc-deal]').click();
       assert.equal(await page.locator('.sc-clue').count(),0);
       assert.equal(await page.locator('[data-card]:focus').count(),1);
     }
   }
-  assert.equal(seen.size,200);
+  assert.equal(seen.size,400);
   const more = page.locator('[data-sc-more]');
-  for (let i=0; i<33; i++) await more.click();
-  assert.equal(await cards.count(),200);
+  for (let i=0; i<66; i++) await more.click();
+  assert.equal(await cards.count(),400);
   assert.equal(await more.isVisible(),false);
   assert.equal(await page.locator('[data-card]:focus').count(),1);
   await page.locator('.sc-back').click();

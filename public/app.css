@@ -2155,7 +2155,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 .sc-none { padding: 26px 0 8px; }
 .sc-award:is([data-rarity="epic"], [data-rarity="legendary"]) { border-color: color-mix(in srgb,var(--rank) 60%,var(--line)); }
 /* the themes as a night sky: a star for every card, lit when found */
-.sc-sky { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; }
+.sc-sky { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
 .sc-panel { padding: 14px; border-radius: var(--radius); border: 1px solid #3b3f66;
   background: radial-gradient(ellipse at 15% 0,#3a2f6b,transparent 60%), radial-gradient(ellipse at 90% 100%,#134a5a,transparent 55%), #0c1124; }
 .sc-tile { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: 2px 8px; padding: 8px 12px 10px; min-width: 0; text-align: start; cursor: pointer;
