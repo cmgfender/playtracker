@@ -84,7 +84,7 @@ const SITTING = { entry: 'int', id: 'int', a: 'num', b: 'num', minutes: 'num', e
 const sittings = (db) => sittingParts(db, 'story-sittings', (from, to) => new Columns(SITTING, scanRows(db, `SELECT * FROM (
     SELECT s.entry_id entry, s.id, s.minutes, ${EXACT} exact, CASE WHEN ${EXACT} THEN s.started_at ELSE s.window_start END a, CASE WHEN ${EXACT} THEN s.ended_at ELSE s.window_end END b
     FROM sessions s ${from == null ? 'NOT INDEXED' : ''} JOIN entries e ON e.id=s.entry_id
-    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') != 'gap' AND e.excluded=0
+    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') NOT IN ('gap', 'spread') AND e.excluded=0
       ${from == null ? '' : `AND s.sort_time >= ${from}`} ${to == null ? '' : `AND s.sort_time < ${to}`})
   WHERE b > a ORDER BY a, id`)));
 const EXACT = `(s.confidence IS 'exact' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND s.ended_at > s.started_at
