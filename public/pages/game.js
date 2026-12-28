@@ -528,7 +528,7 @@ export async function game(view, id, stale) {
           ${story.chapters.length > 3 ? `<button class="btn sm ghost" id="g-story-more" aria-expanded="false">The rest of the story${arrow()}</button>` : ''}</div>` : '';
     const notesCard = `<div class="card" data-either data-info="notes"><div class="card-h"><h2 id="g-notes-h">Notes & review</h2><span class="tiny muted" id="g-notes-st" aria-live="polite"></span></div>
           <textarea class="input" id="g-notes" aria-labelledby="g-notes-h" placeholder="What you thought of it, where you left off…"></textarea><div id="g-notes-help" aria-live="polite"></div></div>`;
-    const about = aboutCard(g) || igdbSetupCard(g, ig);
+    const about = aboutCard(g) + igdbSetupCard(g, ig); // (the second only without the IGDB record)
     // its franchise: where it stands, the entries either side
     const seriesCard = franchiseCard(g.franchise);
     // your plays lead (where to fix or add one), then the story; Activity follows the curve in the wide column (a year of days reads best at that width)
@@ -1389,14 +1389,28 @@ function separateCatalogRelease(g) {
   return years.length>1 || !!(catalogYear && years.length && !years.includes(catalogYear));
 }
 
+/**
+ * Steam's players in one line: Valve's word for it, the share that recommend it and how many said so. The
+ * last months get a line of their own only when they tell another story than all of them do.
+ */
+function steamReviewLine(g) {
+  const r = g.steam_reviews;
+  if (!r) return '';
+  const lately = r.recent && r.recent.total >= 30 && Math.abs(r.recent.percent - r.percent) >= 10
+    ? `<span class="tiny muted steam-lately">Lately ${r.recent.percent > r.percent ? 'better' : 'worse'}: ${r.recent.percent}% of ${r.recent.total.toLocaleString()} in the last ${Math.round(r.recent.days / 30)} months</span>` : '';
+  return `<a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">${r.label ? `${esc(r.label)} · ` : ''}${r.percent}% positive</a> <span class="tiny muted">of ${plural(r.total, 'review')}</span>${lately}`;
+}
+
 /** About: genres and the rest of the IGDB record, the typical time to beat against yours. Nothing without IGDB. */
 function aboutCard(g) {
   const m = g.meta;
-  if (!m) return '';
   const details = shows('genres');
+  const steam = details ? steamReviewLine(g) : '';
+  const steamRow = steam ? `<dl class="kv"><dt>Steam reviews</dt><dd>${steam}</dd></dl>` : '';
+  if (!m) return steam ? `<div class="card" id="g-about"><div class="card-h"><h2>About</h2></div>${steamRow}</div>` : '';
   if (!m.igdb_id) {
     if (!details) return '';
-    return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2></div><p class="small muted" style="margin:0">${m.matched_by === 'manual' ? 'You said IGDB has no entry for this game.' : 'IGDB has no game with this title.'} <button class="link linkbtn" id="g-meta-fix">Find it on IGDB</button></p></div>`;
+    return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2></div>${steamRow}<p class="small muted" style="margin:0">${m.matched_by === 'manual' ? 'You said IGDB has no entry for this game.' : 'IGDB has no game with this title.'} <button class="link linkbtn" id="g-meta-fix">Find it on IGDB</button></p></div>`;
   }
   const separate=separateCatalogRelease(g);
   const people = [
@@ -1406,6 +1420,7 @@ function aboutCard(g) {
     // (IGDB's date is a calendar day at midnight UTC: shown as that day wherever you are)
     m.release_date && [separate ? 'IGDB release' : 'Released', fmtDate(m.release_date, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })],
     m.rating != null && ['IGDB rating', `${Math.round(m.rating)}<span class="tiny muted"> / 100${m.rating_count ? ` · ${m.rating_count.toLocaleString()} ratings` : ''}</span>`],
+    steam && ['Steam reviews', steam],
   ].filter(Boolean);
   const own = g.franchise?.parts?.find((p) => p.main);
   const scopedMatch=own?.year && m.release_date && own.year===new Date(m.release_date).getUTCFullYear();

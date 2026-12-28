@@ -46,7 +46,8 @@ export async function library(view, stale) {
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
-  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
+  const steamReviews = state.settings?.steam_reviews !== false && shows('genres') && (hasTags || platList.includes('steam'));
+  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : []), ...(steamReviews || st.sort === 'reviews' ? [['reviews', 'Best Steam reviews']] : [])];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
       <div class="row wrap h-acts"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
@@ -299,16 +300,18 @@ export async function library(view, stale) {
         (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
     }
   });
+  // in order of Steam's reviews, a game says its own
+  const reviewWords = (g) => (g.steam_reviews ? `<span title="${esc(g.steam_reviews.label || 'Steam reviews')} · ${plural(g.steam_reviews.total, 'review')}">${g.steam_reviews.percent}% positive</span>` : 'No reviews');
   const render = (items, where = 'beforeend', host = box.firstElementChild) => {
     for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${st.sort === 'reviews' ? reviewWords(g) : displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
       : `<a class="li" href="/game/${g.id}" data-game="${g.id}" data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
           <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
-          <div class="amt">${g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
+          <div class="amt">${st.sort === 'reviews' ? reviewWords(g) : g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
     if (selecting) tiles().forEach(mark);
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */

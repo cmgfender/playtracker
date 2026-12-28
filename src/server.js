@@ -13,6 +13,7 @@ import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
+import { SteamReviews } from './services/steamreviews.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
@@ -365,6 +366,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
+  const steamReviews = new SteamReviews({ db, settings, log: log.scoped('steam-reviews'), igdb });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
   const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
   sync.onPresence = () => reporting.presence();
@@ -382,7 +384,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, steamReviews, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
@@ -613,7 +615,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // Node hangs up on a browser that was quiet for 5 seconds. While a slow machine worked on a long answer, a
   // request could already be waiting on such a connection: it was cut off instead of answered.
   server.keepAliveTimeout = 75_000;
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
+  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); steamReviews.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
   let closed = false;
   return {
     server, app,
@@ -628,6 +630,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       weekly.stop();
       alerts.stop();
       igdb.stop();
+      steamReviews.stop();
       yamtrack.stop();
       reporting.stop();
       server.close();
