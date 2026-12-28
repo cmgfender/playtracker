@@ -201,6 +201,81 @@ test('the timer is shown and pushed as it changes', async (t) => {
   assert.equal((await h.call('me', 'GET', '/homeassistant')).body.keys.length, 0);
 });
 
+// Keep a webhook reply in flight across changes in Settings. No real requests.
+async function slowLink(t) {
+  const h = await home(t);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const report = h.app.reporting;
+  report.fetch = async () => {
+    started.resolve();
+    return reply.promise;
+  };
+  const release = (ok = true) => reply.resolve(Response.json({ vestigo: true }, { status: ok ? 200 : 503 }));
+  const r = await h.ha('PUT', '/homeassistant/link', { name: 'First', url: WEBHOOK, version: '1.0.0' });
+  assert.equal(r.status, 200);
+  // Start synchronously so the test does not depend on when the presence timer fires.
+  const sent = report.send('homeassistant').catch(() => {});
+  await started.promise;
+  const id = h.db.prepare("SELECT id FROM api_tokens WHERE scope='home'").get().id;
+  return { ...h, id, report, release, sent };
+}
+
+test('revoking while a push waits never removes a newly paired device with the same number', async (t) => {
+  const h = await slowLink(t);
+  const route = h.app.router.match('DELETE', '/api/v1/tokens/' + h.id);
+  const removal = route.route.handler({ params: route.params });
+  const fresh = h.app.auth.createHomeToken('Replacement');
+  h.release();
+  await h.sent; await removal;
+  assert.equal(fresh.id, h.id, 'the database reused the number');
+  assert.equal((await h.call(fresh.token, 'GET', '/homeassistant/state')).status, 200);
+  assert.equal((await h.ha('GET', '/homeassistant/state')).status, 401);
+  assert.equal((await h.call(fresh.token, 'PUT', '/homeassistant/link', { url: WEBHOOK, name: 'New' })).status, 200);
+  assert.equal((await h.call('me', 'GET', '/homeassistant')).body.link.name, 'New');
+});
+
+for (const ok of [true, false]) {
+  test('disconnect takes effect before a late ' + (ok ? 'success' : 'failure') + ' and stays disconnected', async (t) => {
+    const h = await slowLink(t);
+    const route = h.app.router.match('DELETE', '/api/v1/homeassistant');
+    const disconnect = route.route.handler({});
+    const linked = h.report.saved('homeassistant');
+    const keys = h.db.prepare("SELECT count(*) AS n FROM api_tokens WHERE scope='home'").get().n;
+    h.release(ok);
+    await h.sent; await disconnect;
+    assert.equal(keys, 0);
+    assert.equal(linked, null);
+    assert.equal(h.report.status('homeassistant').last, null);
+    assert.equal(h.report.retry.has('homeassistant'), false);
+    assert.equal(h.db.prepare("SELECT count(*) AS n FROM reports_sent WHERE target LIKE 'homeassistant%'").get().n, 0);
+  });
+}
+
+test('a pending reconnect cannot restore the webhook after disconnect', async (t) => {
+  const h = await slowLink(t);
+  const link = h.app.router.match('PUT', '/api/v1/homeassistant/link');
+  const req = { method: 'PUT', url: '/api/v1/homeassistant/link', headers: { authorization: 'Bearer ' + h.key.token } };
+  const auth = h.app.auth.identify(req, {}, new URL(req.url, 'http://localhost'));
+  const result = Promise.resolve(link.route.handler({ auth, req, cookies: {}, body: { url: WEBHOOK, name: 'Delayed' } }))
+    .then(() => 200, (e) => e.status);
+  const removing = h.app.router.match('DELETE', '/api/v1/homeassistant').route.handler({});
+  h.release();
+  await h.sent; await removing;
+  assert.equal(await result, 401);
+  assert.equal(h.report.saved('homeassistant'), null);
+});
+
+test('removing the final connection clears change permission even before a webhook is set', async (t) => {
+  const h = await home(t);
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.changes, true);
+  assert.equal((await h.ha('DELETE', '/homeassistant/link')).status, 200);
+  const p = (await h.call(null, 'POST', '/pair', { name: 'Replacement', for: 'homeassistant' })).body;
+  await h.call('me', 'POST', '/pair/approve', { code: p.code });
+  const next = (await h.call(null, 'GET', '/pair/' + p.id)).body;
+  assert.equal((await h.call(next.token, 'GET', '/homeassistant/state')).body.changes, false);
+});
+
 test('a key revoked under API tokens ends what is sent, and only for its own Home Assistant', async (t) => {
   const h = await home(t); const id = h.game('Example Quest');
   const link = (as, name) => h.call(as, 'PUT', '/homeassistant/link', { url: WEBHOOK, name, version: '1.0.0' });
@@ -228,6 +303,61 @@ test('a name that fits several games asks, and the exact one wins', async (t) =>
   const news = (await h.ha('GET', '/homeassistant/state')).body.news.filter((n) => n.type === 'finished');
   assert.deepEqual(news.map((n) => n.title), ['Quest Saga II']);
   assert.equal((await h.ha('GET', '/homeassistant/games?q=saga')).body.length, 2);
+});
+
+test('Home Assistant keeps the minutes in a session split across midnight', async (t) => {
+  const h = await home(t);
+  const game_id = h.game('Night game', { minutes: 0 });
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  for (const ago of [1, 3, 5]) {
+    const boundary = new Date(start);
+    boundary.setDate(start.getDate() - ago);
+    const r = await h.ha('POST', '/homeassistant/sessions', {
+      game_id, minutes: 1, ended_at: new Date(boundary.getTime() + 30_000).toISOString(),
+    });
+    assert.equal(r.status, 200);
+  }
+  const state = (await h.ha('GET', '/homeassistant/state')).body;
+  const days = (await h.ha('GET', '/homeassistant/days')).body;
+  const sum = (rows) => rows.reduce((n, r) => n + r.minutes, 0);
+  assert.equal(state.total_minutes, 3);
+  assert.equal(sum(days), 3);
+  assert.ok(days.every(r => Number.isInteger(r.minutes) && r.minutes >= 0));
+  for (const { day } of days) {
+    const after = await h.ha('GET', '/homeassistant/days?since=' + day);
+    assert.deepEqual(after.body, days.filter(r => r.day >= day));
+  }
+  assert.equal(state.week_minutes, 3);
+  assert.equal(state.platforms[0].week_minutes, 3);
+  const brief = (await h.call('me', 'GET', '/summary/brief')).body;
+  assert.equal(sum(brief.days), 3);
+  assert.equal(brief.minutes, 3);
+});
+
+test('Home Assistant calendar and day filters accept only real calendar dates', async (t) => {
+  const h = await home(t);
+  for (const query of ['days?since=2026-02-29', 'calendar', 'calendar?from=2026-02-30&to=2026-03-04',
+    'calendar?from=2026-03-05&to=2026-03-04', 'calendar?from=2026-01-01&to=2026-13-01']) {
+    assert.equal((await h.ha('GET', '/homeassistant/' + query)).status, 400, query);
+  }
+  for (const query of ['days?since=2024-02-29', 'calendar?from=2024-02-29&to=2024-02-29&sessions=true']) {
+    assert.equal((await h.ha('GET', '/homeassistant/' + query)).status, 200, query);
+  }
+});
+
+test('an empty or nonnumeric rating leaves the previous rating and status alone', async (t) => {
+  const h = await home(t);
+  const game_id = h.game('Example Quest');
+  const rate = (rating, status = 'playing') => h.ha('PATCH', '/homeassistant/games', { game_id, rating, status });
+  assert.equal((await rate(8.5)).status, 200);
+  for (const rating of ['', ' ', false, true, [], [9], '0x9', { toString: 1 }]) {
+    assert.equal((await rate(rating, 'beaten')).status, 400, JSON.stringify(rating));
+  }
+  const g = (await h.ha('GET', '/homeassistant/games?q=example')).body[0];
+  assert.equal(g.rating, 8.5);
+  assert.equal(g.status, 'playing');
+  assert.equal((await rate('0')).body.rating, 0);
 });
 
 test('play an account already counts is not logged on top', async (t) => {
@@ -342,6 +472,43 @@ test('a console an account counts is only a reason to look', async (t) => {
   assert.equal(looked.length, 2);
   assert.equal((await h.ha('GET', '/homeassistant/state')).body.plays.length, 0);
   assert.equal((await h.ha('POST', '/homeassistant/device', { device: 'x', name: 'Dock', console: 'switch', state: 'maybe' })).status, 400);
+});
+
+test('Home Assistant follows each account schedule when manual and automatic sync are mixed', async (t) => {
+  const h = await home(t);
+  const now = Date.now();
+  const set = (id, mode) => h.db.prepare('UPDATE accounts SET schedule=? WHERE id=?').run(JSON.stringify({ schedule_mode: mode }), id);
+  const add = (name, mode) => {
+    const id = h.account('steam');
+    set(id, mode);
+    h.db.prepare('INSERT INTO presence(account_id,ext_id,title,started_at,last_seen_at) VALUES (?,?,?,?,?)').run(id, name, name, now - MIN, now);
+    return id;
+  };
+  const paused = add('Manual', 'off');
+  const live = add('Automatic', 'daily');
+  const titles = async () => (await h.ha('GET', '/homeassistant/state')).body.playing.map(p => p.title);
+  assert.deepEqual(await titles(), ['Automatic']);
+  h.app.settings.set({ schedule_mode: 'off' });
+  assert.deepEqual(await titles(), ['Automatic']);
+  set(live, 'off');
+  assert.deepEqual(await titles(), []);
+  set(paused, 'daily');
+  assert.deepEqual(await titles(), ['Manual']);
+  assert.equal('schedule' in h.app.sync.nowPlaying()[0], false);
+});
+
+test('a busy household stays within the integration limit of 20 playing items', async (t) => {
+  const h = await home(t);
+  const now = Date.now();
+  for (let i = 0; i < 21; i++) {
+    const id = h.account('steam');
+    h.db.prepare('INSERT INTO presence(account_id,ext_id,title,started_at,last_seen_at) VALUES (?,?,?,?,?)').run(id, String(i), 'Game ' + i, now - MIN, now);
+  }
+  const state = await h.ha('GET', '/homeassistant/state');
+  assert.equal(state.status, 200);
+  assert.equal(state.body.playing.length, 20);
+  assert.equal(h.app.sync.nowPlaying().length, 21, 'the server still has the full list');
+  assert.equal(state.body.accounts.length, 21);
 });
 
 test('looking now: once at a time, not too often, never at a paused account', async (t) => {
