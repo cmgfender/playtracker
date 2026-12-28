@@ -37,6 +37,7 @@ import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
+import { fixOldTimes } from './services/old-times.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
@@ -368,6 +369,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (!settings.get('accounts_folded')) {
     try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
   }
+  // times saved under older rules (sessions longer than their times, playthroughs re-dated in one place only), once
+  try {
+    const old = fixOldTimes(db);
+    if (old.sessions || old.plays) log.info?.(`Put right the times of ${old.sessions} older sessions and ${old.plays} playthroughs`);
+  } catch (e) { log.warn?.(`Looking through older times failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   if (privateBackups) backups.dir = privateBackups;
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
