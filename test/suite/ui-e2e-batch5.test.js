@@ -479,10 +479,14 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await page.locator('#in-range [data-r="30d"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('range') === '30d', { message: 'range=30d' });
       await waitUntil(async () => /Last 30 days/.test(await sec('when').locator('.card-h .tiny').first().innerText()), { message: 'the first section reloaded' });
-      // platform: by device
+      // platform: by device (far below the first section, which is not about it and stays as it is drawn)
+      let punches = 0;
+      page.on('request', (r) => { if (r.url().includes('/stats/punchcard')) punches++; });
       await page.locator('#in-by [data-by="device"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('by') === 'device', { message: 'by=device' });
-      await h.settle(); // the sections redraw for it, which would take the tooltip away again
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await waitUntil(() => page.evaluate(() => !document.querySelector('#view .ins-body[aria-busy="true"]')), { message: 'the sections redrawn for it' });
+      await h.settle();
       // keyboard: the punchcard's arrow keys read each hour out
       const punch = sec('when').locator('.chart.punch');
       await punch.focus();
@@ -492,6 +496,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       const live = await punch.locator('.chart-live').innerText();
       assert.match(live, /^Tuesday .+: /, `the second row's first hour is read out ("${live}")`);
       assert.equal(await punch.locator('.tip.on').count(), 1, 'its tooltip shows');
+      assert.equal(punches, 0, 'the first section was not drawn again');
       clean(h);
     } finally { await h.close(); }
   });
