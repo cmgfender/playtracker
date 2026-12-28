@@ -41,13 +41,13 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   const twin = db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND (e.account_id = ? OR e.id = ?) AND s.kind = 'play' AND s.started_at IS NOT NULL
       AND ((s.entry_id != ? AND ABS(s.started_at - ?) < 1000) OR (s.entry_id = ? AND s.started_at < ? AND s.ended_at > ?)) LIMIT 1`);
-  // (a tracker that is told of play by other apps: the same sitting under any copy of the game. Two
-  // people, or two devices, on one of these platforms can play it at the same time: between those only
-  // a sitting that starts at the same moment is one told twice)
+  // A tracker can repeat another copy's sitting. Other devices may mirror the exact start.
+  // Separate Home Assistant accounts with disjoint sensor lists belong to different players,
+  // even when the two sensors report the very same clock time.
   const others = RETELLS.has(account.platform) ? othersHere(db, account) : [];
   const told = RETELLS.has(account.platform) ? db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
     WHERE e.game_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ?
-      AND (e.account_id IS NULL OR e.account_id NOT IN (${others.map(Number).join(', ')}) OR ABS(s.started_at - ?) < 1000) LIMIT 1`) : null;
+      AND (e.account_id IS NULL OR e.account_id NOT IN (${others.map(Number).join(', ')}) OR (e.platform != 'homeassistant' AND ABS(s.started_at - ?) < 1000)) LIMIT 1`) : null;
   // A custom automation may send one "playing" event, then its total much later.
   // Part of that credit can be placed just before the event, the rest in its
   // sync window. Require a matching start, a linked observation, and enough
