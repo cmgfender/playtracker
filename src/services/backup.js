@@ -280,8 +280,7 @@ export function sweepPartials(dir, now = Date.now()) {
  * VESTIGO_UPGRADE_WITHOUT_BACKUP=1. `required: false` only logs it: on the iPhone and Apple TV nobody
  * could set that, and iCloud keeps the library there.
  */
-export function backupBeforeUpgrade(dbFile, version, log, { required = true } = {}) {
-  const dir = backupDir(dbFile);
+export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile), { required = true } = {}) {
   if (!dir) return null;
   let current = 0;
   try {

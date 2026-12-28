@@ -342,7 +342,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const log = rawLog ? asLogger(rawLog) : createLogger();
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), { required: runtime === 'server' });
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), undefined, { required: runtime === 'server' });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
