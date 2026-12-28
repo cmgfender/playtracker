@@ -41,7 +41,12 @@ export const SHOWCASE = {
     coming: [{ text: 'str', 'percent?': 'num' }],
   },
   'secret_trophies?': {
-    found: 'int', total: 'int', themes: [{ name: 'str', found: 'int', total: 'int' }], rarities: [{ name: 'str', found: 'int', total: 'int' }],
+    found: 'int', total: 'int', themes: [{
+      name: 'str', found: 'int', total: 'int',
+      'finds?': [{ id: 'str', name: 'str', 'rarity?': 'str', day: 'str', 'note?': 'str', 'game_id?': 'int', 'title?': 'str' }],
+      'riddle?': { theme: 'str', 'rarity?': 'str', hint: 'str', 'close?': 'bool' },
+    }],
+    rarities: [{ name: 'str', found: 'int', total: 'int' }],
     recent: [{ id: 'str', name: 'str', theme: 'str', 'rarity?': 'str', day: 'str', 'note?': 'str', 'games?': [{ game_id: 'int', title: 'str', 'cover_url?': 'str' }] }],
     'riddles?': [{ theme: 'str', 'rarity?': 'str', hint: 'str', 'close?': 'bool' }],
   },

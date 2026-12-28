@@ -31,7 +31,12 @@ test('the counts, newest finds and riddles agree with the deck, and no answer le
   assert.deepEqual(s.rarities.map(x => x.name),['common','uncommon','rare','epic','legendary']);
   assert.deepEqual(s.recent.map(x => x.id),deck.found.slice(0,12).map(x => x.id));
   assert.equal(s.recent[0].games[0].title,'Quiet Orchard');
-  const found = new Set(deck.found.map(x => x.id)), sent = JSON.stringify(s.riddles);
+  const found = new Set(deck.found.map(x => x.id)), sent = JSON.stringify([s.riddles,s.themes.map(x => x.riddle)]);
+  for (const x of s.themes) {
+    assert.equal(x.finds.length,x.found);
+    assert.equal(x.riddle.theme,x.name);
+  }
+  assert.ok(s.themes[0].finds.every(x => x.game_id === g.id && x.title === 'Quiet Orchard'));
   for (const [id,name,,clue] of cards) if (!found.has(id)) {
     assert.ok(!sent.includes(JSON.stringify(clue)),clue);
     assert.ok(!sent.includes(JSON.stringify(name)),name);
