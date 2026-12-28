@@ -688,7 +688,7 @@ Celeste,PC,1:30</pre>
           </details>
         </div>
         <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
-          <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. Both leave out hours estimated from achievements, so your playtime may look lower after import.</p>
+          <p class="small">Moving your library? Choose JSON to keep individual sessions and achievements. CSV is for spreadsheets. JSON also carries whether hours are estimated from achievements. Those hours are worked out again after import, for most games once you sign in to the same accounts, so your playtime may look lower until then.</p>
           <div class="row wrap"><a class="btn" href="/api/v1/export" download>${icon('download')}JSON</a><a class="btn" href="/api/v1/export?format=csv" download>${icon('download')}CSV</a>${bk?.can_download === false ? '' : `<a class="btn" href="/api/v1/backup" download>${icon('download')}SQLite backup</a>`}</div>${bk?.can_download === false ? '<p class="small muted" style="margin:6px 0 0">The SQLite backup and the kept backups download once a password is set (Security): each holds your account keys.</p>' : ''}
           <p class="small muted">${window.vestigoApp?.demo ? 'You’re viewing the sample library. Exports contain sample data only.'
             : onDevice ? `Your library is on this ${DEVICE}. Check iCloud status in App settings before switching devices or removing the app.`

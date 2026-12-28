@@ -131,7 +131,7 @@ export function insertPlaythrough(db, gameId, p, { now = Date.now(), settings, s
   const taken = db.prepare('SELECT 1 FROM entries WHERE platform = ? AND ext_id = ?');
   let ext = `${PLAYTHROUGH}${gameId}:${now}`;
   for (let i = 2; taken.get(p.platform, ext); i++) ext = `${PLAYTHROUGH}${gameId}:${now}:${i}`;
-  const hist = { tracking_start: trackingStart, manual: { ...(p.start ? { start: p.start } : {}), ...(p.end ? { end: p.end } : {}), ...(p.coarse ? { coarse: true } : {}) } };
+  const hist = { tracking_start: trackingStart, manual: { ...(p.start ? { start: p.start } : {}), ...(p.end ? { end: p.end } : {}), ...(p.coarse ? { coarse: true } : {}), ...(p.ack ? { ack: true } : {}) } };
   if (!p.start && !p.end) delete hist.manual;
   if (p.year_only && hist.manual) hist.manual.year_only = true;
   if (undated || p.undated) hist.mode = 'undated';
