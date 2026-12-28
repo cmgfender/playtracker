@@ -24,7 +24,10 @@ const leftOut = kinds => {
   return `<p role="status">${n} ${n === 1 ? 'file isn’t' : 'files aren’t'} listed: a browser can’t show ${esc(kinds.slice(0,6).map(k => `${k.ext} (${k.count})`).join(', '))}. MP4, WebM, MOV, PNG, JPEG, WebP, AVIF and GIF are shown.</p>`;
 };
 const label = g => esc(g.title) + (g.systems.length ? ` <small>${esc(systems(g))}</small>` : '');
+// (for a browser: whoever has them in Photos has nothing to set up on the server)
+const inPhotos = '<p><b>Are they in Photos on your iPhone or iPad?</b> Then you don’t need a folder. Open Captures in the Vestigo app on that device and choose an album. The pictures and their games stay on it.</p>';
 export const setup = `<div class="card capture-setup"><h2>Your screenshots and clips, sorted by game</h2>
+  ${inPhotos}
   <p>Keep them in a folder on your server and they show up here and on each game’s page. Anyone who can open this library can see them, so use a folder with nothing else in it.</p>
   <h3>Connect the folder</h3>
   <ul><li><strong>Unraid</strong> · In Advanced View, set Game captures to your folder. Keep it read-only and set Captures folder to <code>/captures</code>.</li>
@@ -81,8 +84,19 @@ export async function captures(view, stale) {
     stills?.();
     busy = false;
     count.textContent = '';
-    folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your ${DEVICE} album.</p>
+    folder.innerHTML = `<p>Screenshots and clips in a folder on your server. Anyone who can open your library can see them. This is separate from your ${DEVICE} album.</p>
       <button class="btn ghost" data-folder-open>Open server folder</button>`;
+  }
+  /** On a phone whose server has no folder: its own album needs none, so nothing here reads as missing. */
+  function noFolder() {
+    count.textContent = 'Optional';
+    folder.innerHTML = `<p>You don’t need this for the album on this ${DEVICE}. It is for screenshots and clips that are already on your server, to see them in any browser.</p>
+      <details><summary>Set up a server folder</summary>${setup.replace(inPhotos,'')}</details>`;
+  }
+  async function askFolder() {
+    const ticket = revision;
+    const known = await api('/captures/folder', {live:true}).catch(() => null);
+    if (known?.configured === false && ticket === revision && !stale() && activeSession()) noFolder();
   }
   async function load(refresh) {
     const ticket = ++revision;
@@ -95,8 +109,7 @@ export async function captures(view, stale) {
       const response = await api('/captures' + (refresh ? '?refresh=1' : ''), {live:true,opening:true});
       if (ticket !== revision || stale() || !activeSession()) return;
       if (response?.configured === false) {
-        folder.innerHTML = phone ? closeButton + `<p>No server folder is connected. For a private album on this ${DEVICE}, choose <b>Open ${DEVICE} captures</b> above.</p>
-          <details><summary>Set up a shared server folder</summary>${setup}</details>` : setup;
+        if (phone) noFolder(); else folder.innerHTML = setup;
         return;
       }
       if (!response?.configured || !Array.isArray(response.games) || !Array.isArray(response.items)) {
@@ -529,7 +542,7 @@ export async function captures(view, stale) {
   });
   if (phone) {
     // (a game page already showed these captures: its link opens the folder; the tab alone does not)
-    if (queryGame || wanted || asked) await load(false); else hideFolder();
+    if (queryGame || wanted || asked) await load(false); else { hideFolder(); askFolder(); }
     view.querySelector('[data-capture-source]').addEventListener('click',e=>{
       if (e.target.closest('[data-open-album]')) hideFolder();
     });
