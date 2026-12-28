@@ -10,6 +10,7 @@ const file = resolveDbFile() + '.household/members.db';
 if (!fs.existsSync(file)) throw new Error('No household directory was found beside the configured library.');
 const registry = new DatabaseSync(file);
 try {
+  registry.exec('PRAGMA busy_timeout = 5000'); // the server may be writing to it
   const code = crypto.randomBytes(18).toString('base64url');
   const name = tx(registry, () => {
     const owner = registry.prepare("SELECT id,name FROM members WHERE role='Owner' AND state='active'").get();
