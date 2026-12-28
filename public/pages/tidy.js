@@ -63,8 +63,8 @@ export async function tidyPage(view, stale) {
   const hist = rev?.meter ? Object.values(rev.meter).reduce((a, x) => a + x, 0) : 0;
   const good = rev?.meter ? rev.meter.high + rev.meter.manual + rev.meter.medium : 0;
   const meter = (label, have, of, sub, href, unit = '') => `<a class="kpi tidy-meter" href="${href}" data-link>
-      <div class="label">${label}</div><div class="value">${unit ? fmtHours(have, 0) : have.toLocaleString()}<small>of ${unit ? `${fmtHours(of, 0)}h` : of.toLocaleString()}</small></div>
-      <div class="tidy-bar" aria-hidden="true"><i style="width:${of ? Math.round((have / of) * 100) : 100}%"></i></div><div class="sub">${sub}</div></a>`;
+      <div class="label">${label}</div><div class="value">${unit ? fmtHours(have, 0) : have.toLocaleString()} <small>of ${unit ? `${fmtHours(of, 0)}h` : of.toLocaleString()}</small></div>
+      <div class="tidy-bar" aria-hidden="true"><i style="width:${of ? Math.round((have / of) * 100) : 0}%"></i></div><div class="sub">${sub}</div></a>`;
   const quick = (id, ic, title, why, n, sample, cta = `Review ${n.toLocaleString()}`) => `<div class="item tidy-quick" data-quick="${id}">
       <span class="tidy-ic" aria-hidden="true">${icon(ic)}</span>
       <div class="grow"><div class="ttl">${title} ${pill(n, 'accent')}</div><div class="small muted">${why}</div>${covers(sample)}</div>
@@ -87,10 +87,10 @@ export async function tidyPage(view, stale) {
         <input id="tidy-q" type="search" autocomplete="off" placeholder="Check one game" aria-controls="tidy-hits"></label>
         <div class="tidy-hits list" id="tidy-hits" hidden></div></div>
       <div class="kpis k4 tidy-meters">
-        ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : 'Nothing to suggest', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
-        ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} ready to review` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : 'Of the games you played', '/librarian/checkup/check/start-dates')}
-        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'entry', 'entries')} to date` : 'All dated from clues or by you', '/librarian/dates', 'h')}
-        ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : 'Nothing counted twice', '/librarian/duplicates')}
+        ${meter('Games with a status', m.statuses.have, m.statuses.of, m.statuses.can_fill ? `${m.statuses.can_fill.toLocaleString()} more your platforms can tell` : m.statuses.of ? 'Nothing to suggest' : 'No games yet', m.statuses.can_fill ? '/librarian/checkup/check/statuses' : '/library')}
+        ${meter('Start dates known', m.start_dates.have, m.start_dates.of, m.start_dates.can_fill ? `${m.start_dates.can_fill.toLocaleString()} ready to review` : m.start_dates.likely ? `${m.start_dates.likely.toLocaleString()} likely` : m.start_dates.of ? 'Of the games you played' : 'No games played yet', '/librarian/checkup/check/start-dates')}
+        ${meter('Hours on good dates', good, hist, rev?.total ? `${plural(rev.total, 'entry', 'entries')} to date` : hist ? 'All dated from clues or by you' : `None from before ${BRAND.name}`, '/librarian/dates', 'h')}
+        ${meter('Games counted once', Math.max(0, m.statuses.of - m.duplicates.counted_twice), m.statuses.of, dupN ? `${plural(dupN, 'pair')} to look at` : m.statuses.of ? 'Nothing counted twice' : 'No games yet', '/librarian/duplicates')}
       </div>
       <section class="card" aria-labelledby="tidy-quick-h"><div class="card-h"><h2 id="tidy-quick-h">Fix in one go</h2><span class="small muted">You check the list first</span></div>
         <div class="list">${quicks.join('') || `<p class="muted row" style="gap:8px">${icon('check', 'ic-inline')}Nothing to fill in right now.</p>`}</div></section>
