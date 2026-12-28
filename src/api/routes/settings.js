@@ -42,6 +42,8 @@ export function register(r, app, ctx) {
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
     // turned on: the first send starts now (GET /yamtrack/status follows it)
     if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) background(app.yamtrack.send({ reason: 'auto' }), app.log, 'Yamtrack send');
+    // another GameTrack profile: nothing of it was taken yet
+    if ('gametrack_username' in v.values && v.values.gametrack_username.toLowerCase() !== prev.gametrack_username.toLowerCase()) { settings.set({ gametrack_state: null }); app.gametrack?.changed(); }
     // history caps changed -> re-date history with the new limits
     if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
     if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {

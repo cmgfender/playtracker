@@ -133,6 +133,19 @@ export function ytStatus(st) {
     <div class="row wrap" style="margin-top:10px"><button class="btn sm${st.pending ? ' primary' : ''}" id="yt-send" ${st.busy ? 'disabled' : ''}>${icon('sync')}${st.pending ? `Send ${plural(st.pending, 'game')} now` : 'Send now'}</button>${l?.ok && l.sent ? '<button class="btn sm ghost" id="yt-all">Send every game again</button>' : ''}</div>`;
 }
 
+/** What was last read from your GameTrack profile, or why it couldn't be. */
+export function gtStatus(st) {
+  if (!st?.configured) return '';
+  const l = st.last;
+  const parts = (n) => [n.statuses && plural(n.statuses, 'status', 'statuses'), n.dates && plural(n.dates, 'finish date'), n.ratings && plural(n.ratings, 'rating')].filter(Boolean).join(', ');
+  const some = (titles, total) => `${titles.map(esc).join(', ')}${total > titles.length ? ` and ${(total - titles.length).toLocaleString()} more` : ''}`;
+  const n = l?.news;
+  return `<p style="margin:0">${st.busy ? '<span class="pulse">Reading your profile…</span>' : !l ? 'Not read yet.'
+    : l.ok ? `Checked ${ago(l.at)}.` : `<span style="color:var(--bad-ink)">${esc(l.error)}</span>`}${n ? ` Last filled in ${ago(n.at)}: ${parts(n)} for ${some(n.titles, n.games)}.` : l?.ok ? ' Nothing to fill in yet.' : ''}</p>
+    ${l?.missing ? `<p class="muted" style="margin:6px 0 0">${plural(l.missing, 'game')} there ${l.missing === 1 ? 'isn’t' : 'aren’t'} in ${BRAND.name}: ${some(l.missing_titles, l.missing)}. To add ${l.missing === 1 ? 'it' : 'them'} with ${l.missing === 1 ? 'its' : 'their'} hours, <a class="link" href="#import">import your GameTrack file</a>.</p>` : ''}
+    <div class="row wrap" style="margin-top:10px"><button class="btn sm" id="gt-read" ${st.busy ? 'disabled' : ''}>${icon('sync')}Check now</button><a class="btn sm ghost" href="${esc(st.profile_url)}" target="_blank" rel="noopener">Your profile ${icon('external', 'ic-inline')}</a></div>`;
+}
+
 /**
  * What to show: a switch for each kind of information (show.js), and what charts count from before tracking.
  * (The iPhone's own library has captures too, from its Photos album: the app says so.)
@@ -281,6 +294,7 @@ export const SETTINGS_INDEX = [
     ['export', 'Export & backups', 'download', '#16a34a', 'backup backups sqlite database csv json download keep restore copy damage check integrity'],
     ['metadata', 'Game details', 'info', '#a855f7', 'igdb twitch metadata genres developers series release dates time to beat match'],
     ['yamtrack', 'Yamtrack', 'share', '#ec4899', 'send sync auto export tracker'],
+    ['gametrack', 'GameTrack', 'check', '#f97316', 'finished ratings dates username profile sync tracker import'],
     ['homeassistant', 'Home Assistant', 'home', '#18bcf2', 'smart home hacs automation voice assist lights console plug timer webhook'],
     ['reporting', 'Report to other apps', 'share', '#8b5cf6', 'send share romm ryot tracker webhook automatic'],
   ]],
@@ -307,7 +321,7 @@ const THEME_NAME = { dark: 'Dark', black: 'Black', light: 'Light', auto: 'Auto' 
  * place on a phone (a step in history, so Back and the app's swipe-back return to the list). The #hash
  * names the open section, so links, a reload and rerender() land on it. Search finds any one setting.
  */
-function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version, accs = null }) {
+function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, home, secFirst, version, accs = null }) {
   const split = view.querySelector('#set-split');
   const list = view.querySelector('#set-list');
   const hits = view.querySelector('#set-hits');
@@ -333,6 +347,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
     metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
+    gametrack: !gt?.configured ? 'Not set up' : gt.last && !gt.last.ok ? warn('Not read') : esc(gt.username),
     homeassistant: homeValue(home),
     reporting: reportValue(reports?.filter((t) => t.id !== 'homeassistant')),
     notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
@@ -531,7 +546,7 @@ async function copyFrom(at, text) {
 
 export async function settings(view, stale) {
   const onDevice = state.runtime === 'ios';
-  const [s, tokens, auth, bk, ig, yt, health, reports, home] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null), api('/homeassistant').catch(() => null)]);
+  const [s, tokens, auth, bk, ig, yt, health, reports, home, gt] = await Promise.all([api('/settings'), onDevice ? [] : api('/tokens'), api('/auth/status'), api('/backups').catch(() => null), api('/igdb/status').catch(() => null), onDevice ? null : api('/yamtrack/status').catch(() => null), api('/health').catch(() => null), api('/reporting').catch(() => null), api('/homeassistant').catch(() => null), api('/gametrack/status').catch(() => null)]);
   if (stale()) return;
   // (for the row that leads to Accounts: how many are connected)
   const [assumed, accs] = await Promise.all([api('/history/assumed').catch(() => null), api('/accounts').catch(() => null)]);
@@ -703,6 +718,23 @@ Celeste,PC,1:30</pre>
               <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so ${BRAND.name} signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
+        <div class="card set-pane" id="gametrack"><div class="card-h"><h2>GameTrack</h2></div>
+          <p class="small muted" style="margin-top:-6px">${BRAND.name} reads your public <a class="link" href="https://gametrack.app" target="_blank" rel="noopener">GameTrack</a> profile about once an hour. When you finish or rate a game there, the date, the rating and Beaten show up here too. No password needed.</p>
+          <form class="stack" id="gt-f" autocomplete="off">
+            <div class="field"><label for="gt-user">GameTrack username</label><input class="input" id="gt-user" value="${esc(s.gametrack_username || '')}" placeholder="joe" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="gt-user-d"><div class="help" id="gt-user-d">Your account can’t be private: that is under Edit profile in GameTrack.</div></div>
+            <p class="small" id="gt-err" role="alert" style="margin:0;color:var(--bad-ink)" hidden></p>
+            <div class="row wrap"><button class="btn primary">${icon('check')}${gt?.configured ? 'Save' : 'Connect'}</button>${gt?.configured ? '<button type="button" class="btn ghost danger" id="gt-off">Disconnect</button>' : ''}</div>
+          </form>
+          <div id="gt-st" class="small" style="margin-top:12px" aria-live="polite">${gtStatus(gt)}</div>
+          <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary>
+            <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
+              <li><b>Only gaps are filled:</b> a status, date or rating you set here stays. A game marked Playing, Paused or Backlog moves to Beaten when you finish it in GameTrack and haven’t played it since.</li>
+              <li><b>Beaten, not Completed:</b> the profile doesn’t say if you did everything. Choose Completed yourself, or import your GameTrack file, which does.</li>
+              <li><b>No hours:</b> those come from your accounts, so nothing is counted twice.</li>
+              <li><b>Your 50 latest finishes:</b> GameTrack lists no more. For older ones, <a class="link" href="#import">import your GameTrack file</a> once.</li>
+              <li><b>One way:</b> GameTrack has no way for ${BRAND.name} to send anything back.</li>
+            </ul></details>
+        </div>
         ${homePane(home)}
         ${reportingPane(reports)}
         ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
@@ -744,7 +776,7 @@ Celeste,PC,1:30</pre>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
-  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version, accs });
+  const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, home, secFirst, version: health?.version, accs });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;
     if (!p) return;
@@ -1195,6 +1227,43 @@ Celeste,PC,1:30</pre>
   $('#yt-off')?.addEventListener('click', async () => {
     if (!(await confirmBox(`${BRAND.name} stops sending to Yamtrack and forgets the address, username and password. What Yamtrack already has stays there.`, { ok: 'Disconnect', danger: true, title: 'Disconnect Yamtrack?' }))) return;
     try { await api('/settings', { method: 'PUT', body: { yamtrack_url: '', yamtrack_username: '', yamtrack_password: '', yamtrack_auto: false } }); rerender(); } catch (err) { fail(err); }
+  });
+  // GameTrack: say what the profile would fill in, then save its name and read it
+  const gtShow = (st) => { if (!stale() && $('#gt-st')) $('#gt-st').innerHTML = gtStatus(st); };
+  const gtRead = async () => {
+    gtShow({ ...gt, configured: true, busy: true });
+    try { const st = await api('/gametrack/read', { method: 'POST' }); gtShow(st); return st; } catch (err) { fail(err); gtShow(await api('/gametrack/status').catch(() => gt)); return null; }
+  };
+  $('#gt-f')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = $('#gt-f button.primary');
+    const label = b.innerHTML;
+    b.disabled = true;
+    $('#gt-err').hidden = true;
+    b.innerHTML = `${icon('sync')}Looking…`;
+    try {
+      const r = await api('/gametrack/check', { method: 'POST', body: { username: $('#gt-user').value } });
+      const fills = [r.statuses && plural(r.statuses, 'status', 'statuses'), r.dates && plural(r.dates, 'finish date'), r.ratings && plural(r.ratings, 'rating')].filter(Boolean).join(', ');
+      const names = `${r.titles.join(', ')}${r.games > r.titles.length ? ` and ${(r.games - r.titles.length).toLocaleString()} more` : ''}`;
+      if (!r.games || await confirmBox(`This fills in ${fills} for ${names}. No rating or date you set is replaced.`, { ok: 'Connect', title: `Connect ${r.username}?` })) {
+        state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: r.username } }) };
+        const st = await api('/gametrack/read', { method: 'POST' });
+        toast(st.last?.news ? `GameTrack connected. ${plural(st.last.news.games, 'game')} filled in.` : 'GameTrack connected. Nothing to fill in yet.');
+        rerender();
+        return;
+      }
+    } catch (err) {
+      // (said by the box it is about, not over the next question)
+      if (stale()) return;
+      $('#gt-err').textContent = err.message;
+      $('#gt-err').hidden = false;
+    }
+    b.disabled = false; b.innerHTML = label;
+  });
+  $('#gt-st')?.addEventListener('click', (e) => { if (e.target.closest('#gt-read')) gtRead(); });
+  $('#gt-off')?.addEventListener('click', async () => {
+    if (!(await confirmBox(`${BRAND.name} stops reading your GameTrack profile. What it filled in stays.`, { ok: 'Disconnect', danger: true, title: 'Disconnect GameTrack?' }))) return;
+    try { state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: '' } }) }; rerender(); } catch (err) { fail(err); }
   });
   bindReporting(reports?.filter((t) => t.id !== 'homeassistant'), stale);
   bindHome(home, stale);

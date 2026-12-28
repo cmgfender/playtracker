@@ -94,7 +94,7 @@ function dayAlone(at) {
   return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()).getTime();
 }
 /** The day of a start or finish. Midnight UTC is a day with no time (it would be the evening before in the Americas); any other hour is a time. */
-const dayIn = (at) => dayOf(at % (24 * HOUR) === 0 ? dayAlone(at) : at);
+export const dayIn = (at) => dayOf(at % (24 * HOUR) === 0 ? dayAlone(at) : at);
 
 /**
  * The diary's sessions of one platform as sessions of a copy. Most name only a day (midnight, or a
@@ -116,7 +116,8 @@ function diarySessions(diary, now) {
   return [...byStart.values()].sort((a, b) => b.started_at - a.started_at);
 }
 
-const t = (v) => {
+/** A time as GameTrack writes it, in ms, or null when it is none. */
+export const t = (v) => {
   if (!v) return null;
   const ms = Date.parse(String(v).replace(/(\.\d{3})\d+/, '$1')); // Xbox writes 7 fraction digits
   return Number.isFinite(ms) && ms > Date.UTC(1990, 0, 1) && ms < Date.now() + 86_400_000 ? ms : null;
@@ -291,6 +292,24 @@ export function gameTrackTables(files) {
   return tables;
 }
 
+/** What a game on your GameTrack profile is remembered by (gametrackprofile.js). */
+export const profileKey = (igdb, title) => (Number(igdb) > 0 ? String(Number(igdb)) : `t:${normalizeTitle(title)}`);
+
+/** How a status GameTrack has reaches a game: where Vestigo has none, or because you finished it since. */
+export function statusWriters(db) {
+  const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist') AND status <> ?");
+  // A game you were playing here and have finished in GameTrack since moves on with it. Only when the
+  // finish came while the game was in this library, with no finish date here (one means the status is
+  // about a later go) and no play here after that day: else what you set in Vestigo stands
+  const moveStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('playing', 'paused', 'backlog')");
+  const finishedSince = (cur, on) => {
+    if (!on || cur.beaten_on || cur.completed_on || cur.dropped_on || on < dayOf(cur.created_at)) return false;
+    const last = lastPlayOf(db, cur.id, { counted: true });
+    return !last || dayOf(last - 24 * HOUR) <= on;
+  };
+  return { setStatus, moveStatus, finishedSince };
+}
+
 export function importGameTrack(db, tables, { settings = null, now = Date.now() } = {}) {
   const res = {
     gametrack_games: tables.games.length, anchored_entries: 0, anchors: 0, statuses: 0, dates: 0, ratings: 0, covers: 0, notes: 0,
@@ -412,16 +431,10 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, g.created_at, g.beaten_on, g.completed_on, g.dropped_on, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
       EXISTS (SELECT 1 FROM entries WHERE game_id = g.id AND account_id IS NOT NULL) held
     FROM games g WHERE g.id = ?`);
-  const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist') AND status <> ?");
-  // A game you were playing here and have finished in GameTrack since moves on with it. Only when the
-  // finish came while the game was in this library, with no finish date here (one means the status is
-  // about a later go) and no play here after that day: else what you set in Vestigo stands
-  const moveStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('playing', 'paused', 'backlog')");
-  const finishedSince = (cur, on) => {
-    if (!on || cur.beaten_on || cur.completed_on || cur.dropped_on || on < dayOf(cur.created_at)) return false;
-    const last = lastPlayOf(db, cur.id, { counted: true });
-    return !last || dayOf(last - 24 * HOUR) <= on;
-  };
+  const { setStatus, moveStatus, finishedSince } = statusWriters(db);
+  // (your profile can only say finished: a game it made Beaten is Completed when the file says you did everything)
+  const taken = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'gametrack_state'").get()?.value || 'null')?.seen || {};
+  const completeIt = db.prepare("UPDATE games SET status = 'completed', updated_at = ? WHERE id = ? AND status = 'beaten'");
   const setRating = db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ? AND rating IS NULL');
   const setNotes = db.prepare("UPDATE games SET notes = ?, updated_at = ? WHERE id = ? AND COALESCE(notes, '') = ''");
   const setCover = db.prepare('UPDATE games SET cover_url = ? WHERE id = ? AND cover_url IS NULL');
@@ -773,6 +786,7 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         const st = game.current ? game.status : importedStatus(db, id, game.status, { now, lastPlayed: lastPlayed || null });
         if (st && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id, st).changes) res.statuses++;
         else if (game.current && STATUS_DATE[st] && game.rows.some((g) => finishedSince(cur, datesOf(game, g, st)[STATUS_DATE[st]])) && moveStatus.run(st, now, id).changes) res.statuses++;
+        else if (game.current && st === 'completed' && game.rows.some((g) => taken[profileKey(g.igdb_id, g.title)]?.s) && completeIt.run(now, id).changes) res.statuses++;
         for (const g of game.rows) {
           const rating = ratingOf(g);
           if (rating && setRating.run(Math.min(10, rating), now, id).changes) res.ratings++;
