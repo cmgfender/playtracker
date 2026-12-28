@@ -217,6 +217,8 @@ html.has-timer { --under-bars: 100px; }
   html.has-timer .main:has(.fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
 }
 :where(.main :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
+/* (in a sheet: clear of its title and its buttons, which stay in view over it) */
+:where(.modal .mb :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: 76px 96px; }
 
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
@@ -2643,6 +2645,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-field textarea.say-input { resize: vertical; min-height: 64px; font-size: 1rem; line-height: 1.4; }
 .say-read { display: grid; gap: 8px; margin-top: 8px; }
 .say-read p { margin: 0; }
+.say-read:not(:empty) { margin-bottom: 14px; } /* (what was read, then the game's own field) */
 .say-echo { color: var(--muted); line-height: 1.6; }
 .say-echo mark { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); border-radius: 4px; padding: 1px 3px; }
 .say-echo mark.say-on { background: color-mix(in srgb, var(--accent) 28%, transparent); }
@@ -2666,6 +2669,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-help-row { display: grid; gap: 4px; }
 .say-guess { text-decoration: underline dashed; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 .say-ask { display: grid; gap: 6px; }
+.fx-same { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .say-fields > summary { cursor: pointer; color: var(--muted); margin: 4px 0 8px; min-height: 32px; display: flex; align-items: center; }
 .say-fields[open] > summary { margin-bottom: 10px; }
 .say-fields > summary { list-style: none; gap: 6px; }
@@ -4334,6 +4338,10 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
 .capture-choice { border-bottom:1px solid var(--line) }
 .capture-choice strong { min-width:0; overflow-wrap:anywhere }
 .capture-choice > span { flex:none }
+/* a reason is longer than "Choose": under the title on a phone and with big text (beside it, it left the title one letter wide) */
+html.big-type .capture-choice.why { flex-direction:column; align-items:flex-start; gap:2px }
+@media (max-width: 600px) { .capture-choice.why { flex-direction:column; align-items:flex-start; gap:2px } }
+.capture-choice.why > span { flex:0 1 auto; min-width:0 }
 .capture-choice:focus-visible { background:var(--panel2) }
 @media (hover: hover) { .capture-choice:hover { background:var(--panel2) } }
 .capture-detail input { margin-top:6px; min-height:44px }
