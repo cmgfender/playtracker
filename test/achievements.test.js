@@ -503,7 +503,7 @@ describe('Steam: achievements read with history enrichment, and again after play
     assert.equal(list.total, 5);
     assert.deepEqual(list.items.map((i) => i.id), ['B', 'A', 'C', 'D', 'E']);
     const b = list.items[0];
-    assert.deepEqual(Object.keys(b).sort(), ['description', 'entry_id', 'grade', 'group', 'hidden', 'icon_locked_url', 'icon_url', 'id', 'name', 'platform', 'points', 'rarity', 'session', 'session_kind', 'unlocked', 'unlocked_at']);
+    assert.deepEqual(Object.keys(b).sort(), ['description', 'entry_id', 'grade', 'group', 'hidden', 'icon_locked_url', 'icon_url', 'id', 'name', 'platform', 'points', 'progress', 'rarity', 'session', 'session_kind', 'unlocked', 'unlocked_at']);
     assert.deepEqual([b.name, b.description, b.icon_url, b.icon_locked_url, b.rarity, b.platform, b.hidden], ['Beta', 'Second', 'https://cdn/B.jpg', 'https://cdn/B_gray.jpg', 12.25, 'steam', false]);
     assert.equal(list.items.find((i) => i.id === 'D').hidden, true);
     checkOwners(t, list);

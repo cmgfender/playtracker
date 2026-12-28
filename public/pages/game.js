@@ -102,11 +102,21 @@ function achGroupHead(gr) {
   if (gr.kind === 'day') return `<span>Unlocked on ${esc(fmtDate(gr.at, { year: 'numeric', month: 'short', day: 'numeric' }))} <span class="muted">· no session matched</span></span>`;
   return '<span>Unlocked <span class="muted">· time unknown</span></span>';
 }
+const achDone = (x) => (x.progress ? x.progress.current / x.progress.target : 0);
+/** How far along a locked achievement is, where the platform says: "37 of 50" and a bar. */
+function achProgress(x, secret) {
+  if (!x.progress) return '';
+  const { current, target } = x.progress;
+  return `<div class="ach-now${secret ? ' blur' : ''}"${secret ? ' aria-hidden="true"' : ''}><div class="meter" aria-hidden="true"><i style="width:${Math.floor(achDone(x) * 100)}%"></i></div><span class="tiny muted">${current.toLocaleString()} of ${target.toLocaleString()}</span></div>`;
+}
+/** The locked ones, those furthest along first. */
+const lockedOf = (items) => items.filter((x) => !x.unlocked).sort((a, b) => achDone(b) - achDone(a));
+const ACH_CLOSEST = 3;
 function achRow(x, dated = false, who = '') {
   const secret = x.hidden && !x.unlocked;
   return `<div class="item ach-row${secret ? ' secret' : ''}">${achIcon(x, { size: 36, locked: !x.unlocked })}
     <div class="grow"><div class="ttl ellipsis">${secret ? `<span class="blur" aria-hidden="true">${esc(x.name || 'Hidden')}</span><span class="vh">Hidden achievement</span>` : esc(x.name || 'Achievement')}</div>
-      ${x.description ? `<div class="sub">${secret ? `<span class="blur" aria-hidden="true">${esc(x.description)}</span>` : esc(x.description)}</div>` : ''}${who ? `<div class="sub muted">${esc(who)}</div>` : ''}</div>
+      ${x.description ? `<div class="sub">${secret ? `<span class="blur" aria-hidden="true">${esc(x.description)}</span>` : esc(x.description)}</div>` : ''}${who ? `<div class="sub muted">${esc(who)}</div>` : ''}${achProgress(x, secret)}</div>
     <div class="ach-meta">${rarityText(x)}${x.points ? `<span class="tiny muted">${x.points}G</span>` : ''}${x.unlocked && x.unlocked_at ? `<span class="tiny muted">${dated ? `${fmtDate(x.unlocked_at)}, ` : ''}${fmtTime(x.unlocked_at)}</span>` : ''}</div>
     ${secret ? '<button class="btn ghost sm" data-reveal>Reveal</button>' : ''}</div>`;
 }
@@ -153,7 +163,8 @@ function expansionRows(addons, entries) {
 function achBlock(ach) {
   const sm = ach.summary;
   const groups = achGroups(ach.items);
-  const locked = ach.items.filter((x) => !x.unlocked);
+  const locked = lockedOf(ach.items);
+  const closest = locked.filter((x) => x.progress && !x.hidden).slice(0, ACH_CLOSEST);
   const plat = sm.grades?.platinum;
   const grades = sm.grades ? ['platinum', 'gold', 'silver', 'bronze'].filter((k) => sm.grades[k] || k !== 'platinum').map((k) => `<span class="grade g-${k}" title="${k}">${sm.grades[k]}<span class="vh"> ${k}</span></span>`).join('') : '';
   const per = ach.entries.filter((e) => e.achievements?.total);
@@ -170,6 +181,7 @@ function achBlock(ach) {
       ${addons.some((x) => x.minutes > 0) ? '<p class="tiny muted ach-exp-note">The hours are an estimate, from when its trophies unlocked.</p>' : ''}` : ''}
     ${groups.length ? `<h3 class="ach-h">Unlock timeline</h3><div class="ach-tl" id="g-ach-tl">${firstUnlocks(groups, ACH_SHOWN).map(achGroup(achWho(ach.entries))).join('')}</div>
       ${sm.unlocked > ACH_SHOWN ? `<button class="btn sm" data-ach-more>Show all ${plural(sm.unlocked, 'unlock')}</button>` : ''}` : '<p class="small muted">Nothing unlocked yet.</p>'}
+    ${closest.length ? `<h3 class="ach-h">Closest to unlocking</h3><div class="list" id="g-ach-next">${closest.map((x) => achRow(x, false, achWho(ach.entries).get(x.entry_id))).join('')}</div>` : ''}
     ${locked.length ? `<details class="ach-locked"><summary><span>${plural(locked.length, 'locked achievement')}</span>${locked.some((x) => x.hidden) ? `<span class="tiny muted">${locked.filter((x) => x.hidden).length} hidden</span>` : ''}</summary><div class="list" data-locked></div></details>` : ''}
   </div>`;
 }
@@ -197,7 +209,7 @@ function bindAch(root, ach) {
   // the locked list is drawn when it is opened
   card.querySelector('.ach-locked')?.addEventListener('toggle', (e) => {
     const host = e.target.querySelector('[data-locked]');
-    if (e.target.open && !host.childElementCount) host.innerHTML = ach.items.filter((x) => !x.unlocked).map((x) => achRow(x, false, achWho(ach.entries).get(x.entry_id))).join('');
+    if (e.target.open && !host.childElementCount) host.innerHTML = lockedOf(ach.items).map((x) => achRow(x, false, achWho(ach.entries).get(x.entry_id))).join('');
   });
 }
 

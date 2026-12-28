@@ -130,6 +130,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     }
     // achievements the copy brought (GameTrack): the synced entry's, joined with the platform's by its next read
     db.prepare('UPDATE OR IGNORE achievements SET entry_id = ? WHERE entry_id = ?').run(entry.id, old.id);
+    db.prepare('UPDATE OR IGNORE achievement_progress SET entry_id = ? WHERE entry_id = ?').run(entry.id, old.id);
     db.prepare('DELETE FROM entries WHERE id = ?').run(old.id);
     // the same play, counted once: the most the platform or the copy says (until you answer
     // "Same play?"); your recorded play is part of it, the rest is history
