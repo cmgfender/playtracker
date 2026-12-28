@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { inferSeries } from '../src/services/series.js';
 import { distinctGames } from '../src/services/franchises/match.js';
 import { matchTitle } from '../src/services/franchises.js';
+import { releaseOf } from '../src/services/franchises/parts.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 
 const NOW = local(2026, 11, 20, 15);
@@ -30,6 +31,12 @@ test('a beta belongs to the game it came out with', () => {
   assert.equal(matchTitle('Overwatch Beta', { played: 2016 }).entry, 'Overwatch');
   assert.equal(matchTitle('Overwatch Beta', { year: 2022 }).entry, 'Overwatch 2');
   assert.equal(matchTitle('Overwatch Beta', { played: 2016 }).how, 'test');
+});
+
+test('a James Bond game keeps the title it was given; its page still knows the 1997 game from the 2010 one', () => {
+  assert.equal(releaseOf('GoldenEye 007', 1997), null);
+  assert.equal(releaseOf('Doom', 1993), 1993);
+  assert.deepEqual([1997, 2010].map((y) => matchTitle('GoldenEye 007', { year: y }).entry), ['GoldenEye 007', 'GoldenEye 007 (2010)']);
 });
 
 describe('in a library', () => {

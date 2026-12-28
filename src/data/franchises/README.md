@@ -35,6 +35,8 @@ for everyone: mass-appeal and niche series alike, never chosen from one person's
   `endless: true` where its games have no end (Minecraft, a city builder): none is suggested to finish.
 - `strict: true` where the series' name also starts titles that are not in it (Alien, Alien Hominid):
   only its entries, its prefixes and IGDB's word put a game in it.
+- Two entries with one title (Doom of 1993 and 2016) make a new game's title carry its year. With
+  `plain_titles: true` the series page still tells them apart, but the title stays as it was typed.
 
 ## The guide (the big series)
 
