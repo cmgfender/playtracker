@@ -18,11 +18,14 @@ export const isActivisionReport = (text) => /<h[12][^>]*>[^<]*(match data|activi
 /** The elements of these names in their order, as [name, what is inside]. One left open ends the reading. */
 export function* elements(html, names) {
   const open = new RegExp(`<(${names.join('|')})(?=[\\s>])[^>]*>`, 'gi');
-  const lowered = html.toLowerCase();
+  // (searched as it is: lower case can be longer, "İ" is two characters then, and every place after it is off)
+  const closing = new Map(names.map((n) => [n, new RegExp(`</${n}`, 'gi')]));
   for (let m = open.exec(html); m; m = open.exec(html)) {
     const name = m[1].toLowerCase();
-    const end = lowered.indexOf(`</${name}`, open.lastIndex);
-    if (end < 0) return;
+    const shut = closing.get(name);
+    shut.lastIndex = open.lastIndex;
+    const end = shut.exec(html)?.index;
+    if (end == null) return;
     yield [name, html.slice(open.lastIndex, end)];
     open.lastIndex = end;
   }
