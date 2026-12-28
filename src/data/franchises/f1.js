@@ -6,6 +6,7 @@ export default {
     ['F1 2009', 'Codemasters', 'The official games made and published by Codemasters'],
     ['F1 2021', 'EA Sports', 'Published by EA after it bought Codemasters; the Braking Point story mode'],
   ],
+  annual: true,
   entries: [
     [2009, 'F1 2009'],
     [2010, 'F1 2010'],

@@ -9,7 +9,7 @@ import { arrow, emptyState, mainGamesWords } from './shared.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
 const KIND = { spinoff: 'Spin-off', remake: 'Remake', remaster: 'Remaster', rerelease: 'Re-release', collection: 'Collection', hub: 'App', other: 'Also in the series' };
-const ADDON = { test: 'Beta', bonus: 'Bonus content' };
+const ADDON = { test: 'Beta', bonus: 'Bonus content', expansion: 'Expansion' };
 // how a game is played, where it is not one you buy and finish
 const PLAY = { free: 'Free to play', mmo: 'Online world (MMO)', online: 'Online only' };
 /** " (2019)" after a title, unless the title already ends with its year. */

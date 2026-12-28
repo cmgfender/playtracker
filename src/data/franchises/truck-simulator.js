@@ -7,6 +7,7 @@ export default {
     start: 'Choose the roads you would like to see: Europe or America.',
   },
   look: ['#1f3f63', '#f29a38'],
+  endless: true,
   entries: [
     [2008, 'Euro Truck Simulator'],
     [2012, 'Euro Truck Simulator 2'],

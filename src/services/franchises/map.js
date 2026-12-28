@@ -47,8 +47,10 @@ const RECENT_DAYS = 90;
  *  - start / order: nothing played yet, the first; else the next in release order
  *  - after / before: with only one of those, what else you have not reached or skipped, the nearest first
  *  - finish: every main game played: the one with the most hours not marked finished
+ * `annual` (a yearly sports series): only one you play now, one you have from the last two years, and
+ * the newest. `endless` (its games have no end: Minecraft, a city builder): never one to finish.
  */
-export function picksOf(items, { lines = [], next = null, now = Date.now() } = {}) {
+export function picksOf(items, { lines = [], next = null, now = Date.now(), annual = false, endless = false } = {}) {
   const thisYear = new Date(now).getFullYear();
   const byKey = new Map(items.map((it) => [it.key, it]));
   const done = (it) => PLAYED.has(it.state);
@@ -72,7 +74,7 @@ export function picksOf(items, { lines = [], next = null, now = Date.now() } = {
   if (lately) add(lately, 'carry_on', { minutes: lately.game.minutes });
   // the line you have put the most time in: a version's time is its original's
   const minutesOn = (it) => (it.game?.minutes || 0) + items.filter((v) => VERSIONS.has(v.kind) && v.game && v.of?.some((o) => o.key === it.key)).reduce((a, v) => a + v.game.minutes, 0);
-  const best = lines.map((l) => { const its = l.keys.map((k) => byKey.get(k)).filter(Boolean); return { l, its, minutes: its.reduce((a, it) => a + minutesOn(it), 0) }; })
+  const best = annual ? null : lines.map((l) => { const its = l.keys.map((k) => byKey.get(k)).filter(Boolean); return { l, its, minutes: its.reduce((a, it) => a + minutesOn(it), 0) }; })
     .filter((x) => x.minutes > 0 && x.its.some(buy)).sort((a, b) => b.minutes - a.minutes || a.its.length - b.its.length)[0];
   if (best) {
     const last = best.its.reduce((a, it, i) => (done(it) ? i : a), -1);
@@ -83,18 +85,20 @@ export function picksOf(items, { lines = [], next = null, now = Date.now() } = {
     add(pick, 'line', { line: best.l.name, played: best.l.played, total: best.l.total });
   }
   // one you have already
-  add(mains.filter((it) => !done(it) && it.state === 'owned').sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).find((it) => !picks.some((p) => p.key === it.key)), 'yours');
+  add(mains.filter((it) => !done(it) && it.state === 'owned' && (!annual || it.year >= thisYear - 1)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0)).find((it) => !picks.some((p) => p.key === it.key)), 'yours');
   const newest = [...mains].reverse().find(out);
   if (newest && open(newest)) add(newest, newest === mains.at(-1) ? 'newest' : 'recent');
   // next in release order; when that one is not out yet (or is played in another version), the first
   // that is after the last you played, else the closest before it
   const last = mains.reduce((a, it, i) => (done(it) ? i : a), -1);
   const named = next && mains.find((x) => x.title === next.title && x.year === next.year && open(x));
-  add(named || (next && (mains.slice(last + 1).find(buy) || mains.slice(0, Math.max(last, 0)).reverse().find(buy))), items.some(done) ? 'order' : 'start');
+  if (!annual) add(named || (next && (mains.slice(last + 1).find(buy) || mains.slice(0, Math.max(last, 0)).reverse().find(buy))), items.some(done) ? 'order' : 'start');
   // only one so far: more of what you skipped or have not reached, the nearest to the last you played first
-  if (next && picks.length === 1 && items.some(done)) for (const it of [...mains.slice(last + 1), ...mains.slice(0, Math.max(last, 0)).reverse()].filter(buy)) add(it, mains.indexOf(it) > last ? 'after' : 'before');
-  if (!picks.length) {
-    const f = mains.filter((it) => done(it) && it.state !== 'finished' && it.state !== 'dropped' && it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes)[0];
+  if (next && !annual && picks.length === 1 && items.some(done)) for (const it of [...mains.slice(last + 1), ...mains.slice(0, Math.max(last, 0)).reverse()].filter(buy)) add(it, mains.indexOf(it) > last ? 'after' : 'before');
+  if (!picks.length && !endless) {
+    // (finished in another version, or as part of a collection you finished, is finished)
+    const over = (it) => items.some((v) => v.state === 'finished' && v.of?.some((o) => o.key === it.key));
+    const f = mains.filter((it) => done(it) && !over(it) && it.state !== 'finished' && it.state !== 'dropped' && it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes)[0];
     if (f) add(f, 'finish', { minutes: f.game.minutes });
   }
   return picks.map((p) => {

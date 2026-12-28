@@ -7,6 +7,7 @@ export default {
     ['Football Manager 2009', '3D match engine', 'The 3D match engine arrives'],
     ['Football Manager 26', 'Unity', 'Rebuilt on Unity after Football Manager 25 was cancelled'],
   ],
+  annual: true,
   entries: [
     [2004, 'Football Manager 2005'],
     [2005, 'Football Manager 2006'],

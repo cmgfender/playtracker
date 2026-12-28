@@ -6,6 +6,7 @@ export default {
     ['MLB 14: The Show', 'PlayStation 4', 'PS4, with PS3 versions up to MLB The Show 16'],
     ['MLB The Show 21', 'Beyond PlayStation', 'PS5 and Xbox from 21, Nintendo Switch from 22'],
   ],
+  annual: true,
   entries: [
     [2006, 'MLB 06: The Show'],
     [2007, 'MLB 07: The Show'],

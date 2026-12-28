@@ -7,6 +7,7 @@ export default {
     ['NCAA Football 98', 'NCAA Football', 'The NCAA licence, from PlayStation to PS3 and Xbox 360, until NCAA Football 14'],
     ['EA Sports College Football 25', 'College Football', 'Back after a decade, on Frostbite, with real players paid to appear'],
   ],
+  annual: true,
   entries: [
     [1993, 'Bill Walsh College Football'],
     [1994, "Bill Walsh College Football '95"],
