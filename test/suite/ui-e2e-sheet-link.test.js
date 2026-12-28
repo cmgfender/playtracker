@@ -1,4 +1,4 @@
-// Settings › API tokens, TV & calendar: making a spreadsheet link, copying it both ways, and revoking it.
+// Settings › TV, calendar & API tokens: making a spreadsheet link, copying it both ways, and revoking it.
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, waitUntil, toast, overflow, labelViolations, PHONE } from './helpers/ui-e2e-harness.js';

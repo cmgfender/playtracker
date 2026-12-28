@@ -30,7 +30,15 @@ export function register(r, app, ctx) {
     summary: 'IGDB metadata: set up or not, the pass running now, and how many games are matched',
     returns: '{ configured, credentials, from_env, enabled, running, phase, done, total, started_at, last_run_at, last_error, last_counts, coverage: { total, matched, unmatched, pending, by: { steam, title, manual } } }',
   });
-  r.post('/api/v1/igdb/test', () => igdbCall(async () => { await igdb().token(true); await igdb().query('games', 'fields name; limit 1;'); return { ok: true }; }), { summary: 'Check the IGDB (Twitch) client id and secret' });
+  r.post('/api/v1/igdb/test', (c) => igdbCall(async () => {
+    const b = c.body && typeof c.body === 'object' ? c.body : {};
+    if ('igdb_client_id' in b || 'igdb_client_secret' in b) {
+      await igdb().tryDetails(String(b.igdb_client_id ?? igdb().creds().id ?? '').trim(), String(b.igdb_client_secret ?? '').trim());
+      return { ok: true };
+    }
+    await igdb().token(true); await igdb().query('games', 'fields name; limit 1;');
+    return { ok: true };
+  }), { summary: 'Check the saved IGDB (Twitch) client id and secret, or the ones sent (nothing is saved)', body: '{ igdb_client_id?, igdb_client_secret? } (left out: the saved ones)' });
   r.post('/api/v1/igdb/run', () => {
     const i = igdb();
     if (!i.configured()) throw new HttpError(409, 'Set up IGDB first (a Twitch client id and secret)');
