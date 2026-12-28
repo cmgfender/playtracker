@@ -47,11 +47,14 @@ const CHANNEL = {
   apprise: { name: 'Apprise', url: ['Address with your key', 'http://apprise.local:8000/notify/your-key', 'Save your services in Apprise under a key first. Vestigo sends to all of them.'], token: ['Login', 'Only if your Apprise asks for one. Type it as name:password.'], optional: true, chat: ['Tag (optional)', '', 'Only the services with this tag get the message.'] },
 };
 /** What is wrong with the details typed for a channel, and at which box: null when they can be tried. */
-export function channelProblem(kind, { url = '', token = '', chat = '' }) {
+export function channelProblem(kind, { url = '', token = '', chat = '', saved = '' }) {
+  // (the saved address comes without its private part: left as it is, it stays the saved one)
+  const kept = url.includes('••') && url === saved;
+  if (url.includes('••') && !kept) return { at: kind === 'webhook' ? '#nt-hook' : '#nt-url', text: 'Paste the whole address again. Its private part is hidden here.' };
   if (kind === 'webhook') return !url || /^https?:\/\/[^/]/.test(url) ? null : { at: '#nt-hook', text: 'Paste the whole webhook URL. It starts with https://' };
-  if (kind === 'ntfy' && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
+  if (kind === 'ntfy' && !kept && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(url)) return { at: '#nt-url', text: 'Type the server and the topic, such as https://ntfy.sh/your-topic' };
   if (kind === 'gotify' && !/^https?:\/\/[^/]/.test(url)) return { at: '#nt-url', text: 'Type the address you open Gotify at, starting with http:// or https://' };
-  if (kind === 'apprise') return !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(url) ? { at: '#nt-url', text: 'Type the address with /notify/ and your key, such as http://apprise.local:8000/notify/my-key' }
+  if (kind === 'apprise') return !kept && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(url) ? { at: '#nt-url', text: 'Type the address with /notify/ and your key, such as http://apprise.local:8000/notify/my-key' }
     : token && token !== true && !/^[^:]+:./.test(token) ? { at: '#nt-token', text: 'Type the login as name:password.' }
     : chat && !/^[\w\-, ]{1,100}$/.test(chat) ? { at: '#nt-chat', text: 'A tag has only letters, numbers and dashes, such as phone.' } : null;
   if (!token && kind !== 'ntfy') return { at: '#nt-token', text: kind === 'telegram' ? 'Paste the token @BotFather gave you.' : 'Paste the app token from Gotify.' };
@@ -60,11 +63,12 @@ export function channelProblem(kind, { url = '', token = '', chat = '' }) {
 }
 function channelForm(kind, s) {
   const c = CHANNEL[kind];
-  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
+  const hidden = s.webhook_kind === kind && s.webhook_url?.includes('••') ? 'Saved, with its private part hidden. To change it, paste a whole address. ' : '';
+  if (!c) return `<div class="field"><label for="nt-hook">Webhook URL</label><input class="input" id="nt-hook" data-str="webhook_url" value="${esc(s.webhook_kind === 'webhook' ? s.webhook_url : '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" autocapitalize="none" spellcheck="false"><div class="help">${hidden}A private address that posts to one channel. In Discord: Edit channel › Integrations › Webhooks › New webhook › Copy webhook URL. Slack and Home Assistant can make one too.</div></div>`;
   const saved = s.webhook_kind === kind;
   const field = (id, [label, placeholder, help], value) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="none" spellcheck="false">${help ? `<div class="help">${help}</div>` : ''}</div>`;
   return `<form class="stack" autocomplete="off">
-    ${c.url ? field('nt-url', c.url, saved ? s.webhook_url : '') : ''}
+    ${c.url ? field('nt-url', [c.url[0], c.url[1], hidden + c.url[2]], saved ? s.webhook_url : '') : ''}
     <div class="field"><label for="nt-token">${c.token[0]}${c.optional ? ' (optional)' : ''}</label><input class="input" id="nt-token" type="password" autocomplete="new-password" placeholder="${saved && s.webhook_token_set ? 'Saved' : ''}"><div class="help">${c.token[1]}</div></div>
     ${c.chat ? field('nt-chat', c.chat, saved ? s.webhook_chat : '') : ''}
     <div class="row wrap"><button class="btn primary" id="nt-save">${icon('check')}Save &amp; send a test</button>${saved && s.webhook_ready ? '<button type="button" class="btn ghost danger" id="nt-off">Turn off</button>' : ''}</div>
@@ -1414,14 +1418,14 @@ Celeste,PC,1:30</pre>
   const wrongIn = (p) => { fieldProblem(channelBox, p && $(p.at), p?.text); return !!p; };
   $('#nt-kind').addEventListener('change', (e) => { channelBox.innerHTML = channelForm(e.target.value, channel); });
   channelBox.addEventListener('input', () => fieldProblem(channelBox));
-  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim() }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
+  channelBox.addEventListener('change', async (e) => { if (e.target.matches('[data-str]') && !wrongIn(channelProblem('webhook', { url: e.target.value.trim(), saved: channel.webhook_kind === 'webhook' ? channel.webhook_url : '' }))) channel = { ...channel, ...await save({ webhook_kind: 'webhook', [e.target.dataset.str]: e.target.value }, e.target) }; });
   channelBox.addEventListener('submit', async (e) => {
     e.preventDefault();
     const kind = $('#nt-kind').value;
     const b = $('#nt-save');
     const body = { webhook_kind: kind, webhook_url: $('#nt-url')?.value.trim() || '', webhook_chat: $('#nt-chat')?.value.trim() || '' };
     if ($('#nt-token').value.trim()) body.webhook_token = $('#nt-token').value.trim();
-    if (wrongIn(channelProblem(kind, { url: body.webhook_url, chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
+    if (wrongIn(channelProblem(kind, { url: body.webhook_url, saved: channel.webhook_kind === kind ? channel.webhook_url : '', chat: body.webhook_chat, token: body.webhook_token || (channel.webhook_kind === kind && channel.webhook_token_set) }))) return;
     b.disabled = true;
     try {
       // sent first, saved only once it went through
