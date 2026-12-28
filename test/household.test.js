@@ -141,6 +141,57 @@ test('a misplaced library is never opened as another member or as a solo install
   assert.throws(()=>createApp({dbFile,scheduler:false,log:quiet}),/Household unavailable/);
 });
 
+test('only the household owner can check an address, and a phone check never grants a visit',async t=>{
+  const {alex,client}=await fixture(t);
+  await alex.setup();
+  const member=client(), phone=client();
+  await alex.add(member);
+  const address='https://games.example.org';
+  for (const action of ['start-check','finish-check','forget-address']) {
+    await member.act(action,{address},403);
+    await phone.act(action,{address},401);
+  }
+  assert.equal('access' in await member.act('view'),false);
+  for (const invalid of ['http://games.example.org','https://localhost','https://user@example.org','https://example.org/path','https://example.org?key=x','https://example.org/#join=sample','https://example.org:999999','https://127.0.0.1']) {
+    await alex.act('start-check',{address:invalid},400);
+  }
+  const first=await alex.act('start-check',{address});
+  const second=await alex.act('start-check',{address:address+'/'});
+  assert.deepEqual(Object.keys(second).sort(),['id','origin']);
+  assert.equal(second.origin,address);
+  await phone.act('answer-check',{id:first.id},410);
+  await phone.act('answer-check',{id:second.id},400);
+  await alex.act('finish-check',{id:second.id,code:'123456'},400);
+  await phone.act('inspect',{token:second.id},410);
+  await phone.request('games',undefined,401);
+  assert.equal((await alex.act('view')).access.address,null);
+  await alex.act('forget-address');
+  await phone.act('answer-check',{id:second.id},410);
+});
+
+test('a checked household address is temporary and bound to the initiating owner device',async ()=>{
+  const {HouseholdAccess}=await import('../src/household-access.js');
+  const access=new HouseholdAccess();
+  const origin='https://games.example.org:8443';
+  const req={headers:{origin,host:'games.example.org:8443'}};
+  const owner='first tablet';
+  const {id}=access.start(owner,origin);
+  assert.throws(()=>access.answer({headers:{...req.headers,host:'other.example.org'}},id),/different address/);
+  const {code}=access.answer(req,id);
+  assert.throws(()=>access.finish('second tablet',id,code),/Check ended/);
+  access.finish(owner,id,code);
+  assert.equal(access.checked(owner),origin);
+  assert.equal(access.checked('second tablet'),null);
+  assert.throws(()=>access.finish(owner,id,code),/Check ended/);
+  const replacement=access.start(owner,'https://new.example.org');
+  access.pending.expires=0;
+  assert.throws(()=>access.answer(req,replacement.id),/Check ended/);
+  assert.equal(access.checked(owner),origin);
+  access.saved.until=0;
+  assert.equal(access.checked(owner),null);
+  assert.equal(new HouseholdAccess().checked(owner),null);
+});
+
 test('invite expiry, cancellation, replay, child restrictions and device-specific revocation', async t => {
   const {alex,client,dir} = await fixture(t);
   await alex.setup();

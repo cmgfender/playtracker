@@ -1,3 +1,4 @@
+import { mountAccessGuide } from './household-access.js';
 import { qrSvg } from './household-qr.js';
 
 // No personal credentials, invitation secrets or library data in browser storage.
@@ -92,6 +93,13 @@ function closeScreen(action, path='/', follow=false) {
   }
   return finishExit();
 }
+// A second QR opened in the same tab may change only the fragment.
+// Restart the household flow without signing out the other tabs.
+window.addEventListener('hashchange',()=>{
+  if (family && !changing && /^#(?:join|check-household)=[\w-]{24}$/.test(location.hash)) {
+    leaveHousehold('/'+location.hash,false);
+  }
+});
 window.addEventListener('storage',e => {
   if (e.key === boundary) leaveHousehold('/',false);
   if (e.key === pendingExit && e.newValue) {
@@ -195,7 +203,8 @@ export function startHousehold(st) {
   const pending=pendingAction();
   if (pending) { closeScreen(pending); return true; }
   const token = /^#join=([\w-]{24})$/.exec(location.hash)?.[1];
-  if (token || !family.me || family.unavailable) {
+  const probe = /^#check-household=([\w-]{24})$/.exec(location.hash)?.[1];
+  if (probe || token || !family.me || family.unavailable) {
     scrub();
     history.replaceState(null,'','/');
     const host = document.querySelector('#app');
@@ -207,6 +216,21 @@ export function startHousehold(st) {
       bind(card,run);
       card.querySelector('input,button')?.focus();
     };
+    if (probe) {
+      const done=()=>leaveHousehold('/',false);
+      const answer=async ()=>{
+        page('Checking connection…','','',()=>{});
+        try {
+          const {code}=await request('answer-check',{id:probe});
+          page('Connection confirmed',details('Enter this code on the device that started the check.')+
+            '<code class="hh-code">'+clean(code)+'</code>'+details('This checks the route to '+location.host+'. It does not sign you in or join a household.'),'Done',done);
+        } catch (err) {
+          page('Couldn’t confirm this address',details(err.message)+button('back','Back to Vestigo'),'Try again',key=>key==='back'?done():answer());
+        }
+      };
+      answer();
+      return true;
+    }
     if (token) {
       page('Checking invitation…','','',()=>{});
       const inspect = () => request('inspect',{token}).then(({member,kind,household}) => {
@@ -311,28 +335,45 @@ function line(person, sub, actions='') {
 // Display server deadlines in the phone's clock, even if the two disagree.
 // Older servers only supplied absolute deadlines. Enforcement is always server-side.
 const clockOffset = result => Number.isFinite(result.serverTime) ? Date.now()-result.serverTime : 0;
+async function copyLink(dialog) {
+  const input=dialog.querySelector('input[readonly]');
+  const feedback=dialog.querySelector('[role="status"]');
+  const value=input.value;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (value!==input.value) return;
+    feedback.textContent='Link copied';
+  } catch {
+    // Clipboard permission is optional, especially on a local network.
+    if (!input.isConnected) return;
+    input.focus();
+    input.select();
+    input.setSelectionRange(0,input.value.length);
+    feedback.textContent='Link selected. Choose Copy to share it.';
+  }
+}
 function invitation(result, refresh) {
-  const url = location.origin+'/#join='+result.token;
+  const link = origin=>origin+'/#join='+result.token;
+  const alternative = result.checkedAddress && result.checkedAddress!==location.origin;
+  const addresses = alternative ? '<label class="hh-field">Invitation address<select class="input" name="route">'+
+    '<option value="current">This address · '+clean(location.host)+'</option>'+
+    '<option value="checked">Checked · '+clean(new URL(result.checkedAddress).host)+'</option></select></label>':'';
+  const url = link(location.origin);
   const until = result.expires+clockOffset(result);
   const dialog = sheet(result.kind==='join'?'Invite a device':'Pair device',
-    line(result.member,result.member.role+' · '+result.household+' · '+location.host)+details('Open this link on a device that can reach the server. It works once and expires at '+time(until)+'.')+
+    line(result.member,result.member.role+' · '+result.household+(alternative?'':' · '+location.host))+addresses+details('Open this link on a device that can reach the server. It works once and expires at '+time(until)+'.')+
     `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}<p class="hh-feedback" role="status"></p>`,
     'Done',async key=>{
       if (key!=='copy') { dialog.close(); return; }
-      const input=dialog.querySelector('input');
-      const feedback=dialog.querySelector('[role="status"]');
-      try {
-        await navigator.clipboard.writeText(url);
-        feedback.textContent='Link copied';
-      } catch {
-        // Clipboard permission is optional, especially on a local network.
-        if (!input.isConnected) return;
-        input.focus();
-        input.select();
-        input.setSelectionRange(0,input.value.length);
-        feedback.textContent='Link selected. Choose Copy to share it.';
-      }
+      return copyLink(dialog);
     },{cancel:false,close:refresh});
+  const route=dialog.querySelector('[name=route]');
+  if (route) route.onchange=()=>{
+    const target=link(route.value==='checked'?result.checkedAddress:location.origin);
+    dialog.querySelector('input').value=target;
+    dialog.querySelector('.hh-qr').innerHTML=qrSvg(target);
+    dialog.querySelector('[role="status"]').textContent='Link and QR updated for '+new URL(target).host;
+  };
   let busy=false, ended=false;
   function stop() {
     ended=true;
@@ -358,6 +399,14 @@ function invitation(result, refresh) {
     try {
       const view=await request('view');
       if (ended || !dialog.open || !dialog.isConnected) return;
+      if (route?.isConnected && view.access?.address!==result.checkedAddress) {
+        if (route.value==='checked') {
+          route.value='current';
+          route.onchange();
+          dialog.querySelector('[role="status"]').textContent='Checked address removed. The link now uses '+location.host+'.';
+        }
+        route.closest('label')?.remove();
+      }
       const pending=view.invitations.find(i=>i.member===result.member.id && i.kind===result.kind);
       if (pending) {
         // Renewing in another tab replaces this person's link. Never
@@ -381,6 +430,53 @@ function invitation(result, refresh) {
   document.addEventListener('visibilitychange',checkLink);
   dialog.addEventListener('close',stop,{once:true});
 }
+// The owner tests a route before choosing it for a specific invitation.
+// Only the other phone opens the address, never the server.
+function accessGuide(access,refresh,initial='netbird',value='') {
+  const body=(access.address?'<div class="hh-route"><strong>Checked on this device</strong>'+details(access.address)+button('forget','Forget address')+details('Forgetting removes the link option. It leaves your network and any invitations already sent unchanged.')+'</div>':'')+
+    button('skip','I already have an address')+
+    '<div class="hh-guide"></div>'+
+    '<label class="hh-field">Address to check<input class="input" name="address" type="text" inputmode="url" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="270" placeholder="https://games.example.org"></label>'+
+    (location.protocol==='https:'?button('here','Use this address'):'')+
+    details('Use an HTTPS address you control. This check opens no ports and sends no invitation.');
+  const dialog=sheet('Access away from home',body,'Check on phone',async (key,id,data)=>{
+    if (key==='skip') { address.focus(); address.scrollIntoView({block:'center'}); return; }
+    if (key==='here') { address.value=location.origin; return; }
+    if (key==='forget') {
+      await request('forget-address');
+      dialog.close();
+      return refresh();
+    }
+    const result=await request('start-check',{address:data.address.includes('://')?data.address.trim():'https://'+data.address.trim()});
+    if (!dialog.isConnected) return;
+    dialog.close();
+    phoneCheck(result,refresh,()=>accessGuide(access,refresh,way.value,result.origin));
+  });
+  const way=mountAccessGuide(dialog,access,initial,clean);
+  const address=dialog.querySelector('[name=address]');
+  address.value=value || access.address || (location.protocol==='https:'?location.origin:'');
+}
+
+function phoneCheck(result,refresh,back) {
+  const url=result.origin+'/#check-household='+result.id;
+  const dialog=sheet('Check on phone',details('Turn off Wi-Fi. Keep your private network connected if needed. Scan this code or open the test link on your phone within ten minutes.')+
+    '<div class="hh-qr">'+qrSvg(url)+'</div><label class="hh-field">Test link<input class="input" readonly value="'+clean(url)+'"></label>'+
+    button('copy','Copy test link')+'<p class="hh-feedback" role="status"></p>'+
+    details('Vestigo should show six digits. This check never asks for your Vestigo password.')+
+    '<label class="hh-field">Code from phone<input name="code" class="input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off" required></label>'+
+    '<details class="hh-guide"><summary>Phone can’t connect?</summary>'+details('Check the hostname, certificate, private network and route to this server. If a different app opens, correct the destination. A new check replaces this one.')+'</details>'+
+    button('back','Change address'),'Confirm address',async (key,id,data)=>{
+      if (key==='copy') return copyLink(dialog);
+      if (key==='back') { dialog.close(); back(); return; }
+      const saved=await request('finish-check',{id:result.id,code:data.code});
+      if (!dialog.isConnected) return;
+      dialog.close();
+      await refresh();
+      sheet('Phone connected',details(saved.address)+details('This phone reached your server. Choose this address when inviting someone who has the same access. It stays available on this owner device for 24 hours, until you sign out or the server restarts.')+details('Check the recipient’s access separately. The connection check grants no membership.'),'Done',(_key,_id,_data,d)=>d.close(),{cancel:false});
+    });
+  dialog.querySelector('input[readonly]').onclick=e=>e.target.select();
+}
+
 function add(refresh) {
   const body = `<div class="hh-preview">${avatar({name:'?',color:1})}</div>${field('name','Name')}
     <fieldset class="hh-colors"><legend>Avatar color</legend>${colors.map((c,i)=>`<label class="hh-c${i}"><input type="radio" name="color" aria-label="${c}" value="${i}" ${i===1?'checked':''}></label>`).join('')}</fieldset>
@@ -507,6 +603,11 @@ export function mountHousehold(host, auth, api) {
       }).join('') || details('No pending invitations.');
       if(owner) content+=button('add','Add member',true);
     }
+    if (owner && model.access && (tab==='Members' || tab==='Invitations')) {
+      content+='<div class="hh-route"><strong>Access away from home</strong>'+details(model.access.address ?
+        'Use '+location.host+' or your checked address, '+model.access.address+'.' :
+        'Links use '+location.host+'. Someone away from home needs a way to reach this server.')+button('access','Get a link')+'</div>';
+    }
     if (tab==='Devices') {
       content=consolePanel(model,person)+(model.consoles.plays.length || model.consoles.sources.length ? '<h3>Signed-in devices</h3>' : '')+model.devices.map(d=>line({name:d.label},person(d.member).name+' · '+(d.id===model.device?'This device':time(d.seen)),
         button('revoke',d.id===model.device?'Sign out':'Revoke access',false,d.id))).join('')+
@@ -555,6 +656,7 @@ export function mountHousehold(host, auth, api) {
     if (key==='retry') return refresh();
     if (key==='tab') { tab=id; await refresh(); host.querySelector('[aria-pressed="true"]')?.focus(); return; }
     if (key.startsWith('console-')) return consoleDialog(key,id,model,api,refresh);
+    if (key==='access') return accessGuide(model.access,refresh);
     if (key==='add') return add(refresh);
     if (key==='manage') return manage(person(id));
     if (key==='requestExport' || key==='cancelExport') { await request(key,{id}); return refresh(); }

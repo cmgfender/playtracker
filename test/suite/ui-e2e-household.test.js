@@ -396,3 +396,99 @@ test('Household • a replacement invitation retires the old link and a blocked 
   assert.equal(await replacement.locator('.hh-qr, input').count(),0);
   assert.deepEqual(rec.pageErrors,[]);
 });
+
+test('Household • an owner checks a phone route, chooses it for one invite and forgets it', {skip:skipReason || false,timeout:45000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-access-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:360,height:640}});
+  const {page:phone,rec:mobile}=await openPage(browser,server.origin,{viewport:{width:320,height:568}});
+  page.setDefaultTimeout(8500);
+  phone.setDefaultTimeout(8500);
+  const click=(host,name)=>host.getByRole('button',{name,exact:true}).click();
+  const dialog=page.locator('dialog[open]');
+  const url=server.origin+'/settings#household';
+  await page.goto(url);
+  await page.locator('#login-password').fill('home server');
+  await page.locator('#login-form button').click();
+  await click(page,'Set up household');
+  await dialog.getByLabel('Household name').fill('The Back Row');
+  await dialog.locator('[name=name]').fill('Alex');
+  await dialog.locator('[name=current]').fill('home server');
+  await dialog.locator('[name=password]').fill('Example personal');
+  await click(dialog,'Set up household');
+  await click(dialog,'I’ve saved it');
+  await click(page,'Get a link');
+  const address='https://games.example.org';
+  const way=dialog.getByLabel('Set up with');
+  const checked=new Set();
+  for (const group of ['Browser only','Private network','My proxy']) {
+    await click(dialog,group);
+    for (const key of await way.locator('option').evaluateAll(opts=>opts.map(o=>o.value))) {
+      await way.selectOption(key);
+      checked.add(key);
+      assert.equal(await dialog.locator('.hh-recipe li').count(),3);
+      assert.ok((await dialog.locator('.hh-recipe a').getAttribute('href')).startsWith('https://'));
+      await dialog.getByText('Server and container settings').click();
+      await dialog.getByText('VESTIGO_SECURE_COOKIE=true').waitFor();
+      assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),key);
+    }
+  }
+  assert.equal(checked.size,14);
+  await click(dialog,'Private network');
+  await way.selectOption('serve');
+  await dialog.getByRole('button',{name:'Copy On the server'}).click();
+  await dialog.getByRole('status').filter({hasText:/Copied|Selected/}).waitFor();
+  await click(dialog,'I already have an address');
+  await dialog.getByLabel('Address to check').fill(address);
+  await click(dialog,'Check on phone');
+  const probe=await dialog.getByLabel('Test link').inputValue();
+  assert.equal(new URL(probe).origin,address);
+  assert.match(new URL(probe).hash,/^#check-household=[\w-]{24}$/);
+  // Emulate an existing HTTPS proxy entirely on loopback. Only the phone
+  // visits this origin. Preserve Host and Origin in the forwarded request.
+  await phone.route(address+'/**',async route=>{
+    const req=route.request(), target=new URL(req.url());
+    const forwarded=await phone.request.fetch(server.origin+target.pathname+target.search,{
+      headers:{host:target.host,...(req.method()==='POST'?{origin:address,'x-vestigo-household':'1','content-type':'application/json'}:{})},
+      method:req.method(),data:req.postData() || undefined,maxRedirects:0,
+    });
+    await route.fulfill({response:forwarded});
+  });
+  await phone.goto(probe);
+  const code=await phone.locator('.hh-code').innerText();
+  assert.match(code,/^\d{6}$/);
+  assert.equal(new URL(phone.url()).hash,'');
+  assert.doesNotMatch(await phone.locator('body').innerText(),/Alex|The Back Row/);
+  await dialog.getByLabel('Code from phone').fill('000000');
+  await click(dialog,'Confirm address');
+  await dialog.getByRole('alert').filter({hasText:/six digits/}).waitFor();
+  await dialog.getByLabel('Code from phone').fill(code);
+  await click(dialog,'Confirm address');
+  await page.getByRole('dialog',{name:'Phone connected'}).waitFor();
+  await click(dialog,'Done');
+  await click(page,'Add member');
+  await dialog.locator('[name=name]').fill('Sam');
+  await dialog.locator('[name=method]').selectOption({label:'Invite a device'});
+  await click(dialog,'Continue');
+  const link=dialog.getByLabel('Private link');
+  const local=await link.inputValue();
+  assert.equal(new URL(local).origin,server.origin);
+  const qr=await dialog.locator('.hh-qr').innerHTML();
+  await dialog.getByLabel('Invitation address').selectOption('checked');
+  assert.equal(await link.inputValue(),address+'/'+new URL(local).hash);
+  assert.notEqual(await dialog.locator('.hh-qr').innerHTML(),qr);
+  await phone.goto(await link.inputValue());
+  await phone.getByRole('heading',{name:'Join this household'}).waitFor();
+  await phone.getByText('Sam',{exact:true}).waitFor();
+  await click(dialog,'Done');
+  await click(page,'Get a link');
+  await click(dialog,'Forget address');
+  await page.getByText('Links use ',{exact:false}).waitFor();
+  await click(page,'Invitation');
+  await click(dialog,'Create new invitation');
+  assert.equal(new URL(await link.inputValue()).origin,server.origin);
+  assert.equal(await dialog.getByLabel('Invitation address').count(),0);
+  assert.deepEqual([...rec.pageErrors,...mobile.pageErrors,...rec.external,...mobile.external],[]);
+});

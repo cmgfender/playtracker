@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { HouseholdAccess } from './household-access.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { signInKeys, samePlayer, playerOf } from './services/accountmerge.js';
 import { parseAccount } from './services/sync.js';
@@ -54,6 +55,7 @@ function matchesLibrary(db, key) {
 }
 
 export class Household {
+  access = new HouseholdAccess();
   constructor(app, open, schedule) {
     this.root = app;
     this.guardSources(app);
@@ -322,7 +324,8 @@ export class Household {
     const token = id(), invitation = id(), serverTime = Date.now(), expires = serverTime + ttl;
     this.run('DELETE FROM invitations WHERE member=? AND kind=?', m.id, kind);
     this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', invitation, m.id, digest(token), expires, kind, device);
-    return { household:this.name, member:visible(m), invitation, token, expires, serverTime, kind };
+    const checkedAddress = kind==='join' ? this.access.checked(device) : null;
+    return { household:this.name, member:visible(m), invitation, token, expires, serverTime, kind, checkedAddress };
   }
 
   invitation(token) {
@@ -360,6 +363,7 @@ export class Household {
     check(this.store, 'No household is set up.', 404);
     const d = this.device(c.cookies);
     if (d) check(c.req.headers['x-vestigo-device'] === d.id, 'This device has changed. Reload Vestigo.', 401);
+    if (action === 'answer-check') return this.access.answer(c.req,b.id);
     if (action === 'approve') {
       const pair = this.one("SELECT * FROM invitations WHERE id=? AND kind='pair' AND expires>?", String(b.invitation), Date.now());
       check(d && pair?.issuer === d.id && pair.code && pair.code === b.code, 'Verify the code on the original device.', 403);
@@ -421,6 +425,12 @@ export class Household {
     const target = b.id && this.member(b.id);
     const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
     if (action.startsWith('console-')) return consoleAction(this,me,action.slice(8),b);
+    if (['start-check','finish-check','forget-address'].includes(action)) {
+      check(owner,'Only the owner can manage invitation addresses.',403);
+      if (action==='start-check') return this.access.start(d.id,b.address);
+      if (action==='finish-check') return this.access.finish(d.id,b.id,b.code);
+      return this.access.forget();
+    }
     if (action === 'view' || action === 'requestExport' || action === 'approveExport' || action === 'cancelExport') {
       for (const [key,item] of this.childExports) {
         if (item.expires <= Date.now() || !this.one('SELECT 1 FROM devices WHERE id=? AND member=? AND token IS NOT NULL AND expires>?', key,item.member,Date.now())) {
@@ -447,6 +457,7 @@ export class Household {
         return { ok:true };
       }
       return { household:this.name, serverTime:Date.now(), me:visible(me), device:d.id, shared:!!d.shared,
+        ...(owner ? {access:this.access.view(d.id)} : {}),
         exports:owner ? [...this.childExports.values()] : [this.childExports.get(d.id)].filter(Boolean),
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),
