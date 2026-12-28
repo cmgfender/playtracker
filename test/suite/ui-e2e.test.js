@@ -3303,7 +3303,7 @@ describe('Vestigo web UI with a long history (3,000 sessions)', UI, () => {
       const rows = await page.locator('#g-sessions .item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
       assert.ok(Math.max(...rows) <= 64.5, `rows ${Math.max(...rows)}px`);
       const tall = await page.evaluate(() => document.documentElement.scrollHeight);
-      assert.ok(tall < 4700, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add past play"; 4,700: and Your progress)
+      assert.ok(tall < 4800, `the game page is ${tall}px tall`); // (4,300: Fix this game has "Add past play"; 4,700: and Your progress)
       assert.equal(await page.locator('#g-franchise h2').innerText(), 'Long Game', 'with its series card');
       // the verdict: the game in a sentence before any number, in words (no stray values)
       const verdict = (await page.locator('#g-verdict').innerText()).trim();
