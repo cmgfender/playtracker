@@ -97,7 +97,8 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     start = rel; end = Math.min(now, d.getTime());
   }
   // ("26" typed for the year is the year 26: kept, the play stood there as "26")
-  const first = new Date(1950, 0, 1).getTime();
+  // (a bare "1950" or "1950-01" is midnight UTC, which in the Americas is still 1949)
+  const first = Math.min(new Date(1950, 0, 1).getTime(), Date.UTC(1950, 0, 1));
   if ((start != null && start < first) || (end != null && end < first)) throw new HttpError(400, 'Check the year: play is dated 1950 or later.');
   if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
   if ((start && start > now + DAY) || (end && end > now + DAY)) throw new HttpError(400, 'A playthrough is play you did: its dates cannot be in the future');
