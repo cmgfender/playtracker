@@ -278,6 +278,37 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await linked.done();
   });
 
+  test('with no server folder, the iPhone app never reads as if something were missing', async () => {
+    const { page, errors, done } = await open('/captures', 390, { inApp: true });
+    await page.route('**/api/v1/captures/folder', (r) => r.fulfill({ json: { configured: false } }));
+    await page.route(/\/api\/v1\/captures(\?|$)/, (r) => r.fulfill({ json: { configured: false } }));
+    // from the menu, from a game's own button, and from Settings
+    for (const url of ['/captures', `/captures?game=${ids.Celeste}`, '/captures?show=games']) {
+      await page.goto(origin + url);
+      await page.waitForFunction(() => document.querySelector('[data-count]')?.textContent === 'Optional');
+      const text = await page.locator('.capture-server').innerText();
+      assert.match(text, /You don’t need this for the album on this iPhone/);
+      assert.doesNotMatch(text, /No server folder|Open server folder|Close server folder/);
+      assert.equal(await page.locator('.capture-server details').evaluate((d) => d.open), false);
+      assert.equal(await page.locator('[data-capture-source]').count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+    await page.goto(`${origin}/settings#captures`);
+    await page.locator('#cap-st', { hasText: 'Not set up, and not needed for the album on this iPhone' }).waitFor();
+    assert.equal(await page.locator('#cap-st a[href="/captures?show=games"]').count(), 0);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('a browser on a server without a folder points to the album in the app', async () => {
+    const { page, errors, done } = await open('/', 1280);
+    await page.route(/\/api\/v1\/captures(\?|$)/, (r) => r.fulfill({ json: { configured: false } }));
+    await page.goto(origin + '/captures');
+    assert.match(await page.locator('.capture-setup').innerText(), /Are they in Photos on your iPhone or iPad\? Then you don’t need a folder/);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
   test('a hidden game\'s captures say where they are from and are not counted for review', async () => {
     const hide = (hidden) => fetch(`${origin}/api/v1/games/${ids.Celeste}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hidden }) });
     assert.equal((await hide(true)).status, 200);

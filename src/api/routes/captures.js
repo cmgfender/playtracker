@@ -6,6 +6,7 @@ import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
 import { captureCatalog, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
+import { libraryMemo } from '../../services/stats.js';
 
 const types = new Map(Object.entries({
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.gif':'image/gif','.bmp':'image/bmp',
@@ -58,6 +59,16 @@ async function contentKey(file) {
     }
     return hash.digest('hex');
   } finally { await handle.close(); }
+}
+/** The catalog without what a phone does not read: no empty fields, and no window where the exact times are known. */
+function slim(catalog) {
+  return {...catalog,sessions:catalog.sessions.map(s=>{
+    const out={game:s.game,kind:s.kind,source:s.source,minutes:s.minutes,day:s.day};
+    if (s.confidence!=null) out.confidence=s.confidence;
+    const exact=s.start!=null && s.end!=null;
+    for (const k of exact ? ['start','end'] : ['start','end','from','to']) if (s[k]!=null) out[k]=s[k];
+    return out;
+  })};
 }
 async function inBatches(list,work) {
   for (let i=0;i<list.length;i+=16) await Promise.all(list.slice(i,i+16).map(work));
@@ -213,10 +224,22 @@ export function registerCaptures(router,app) {
   }
   // Native iPhone uses this compact projection even when the server has no
   // captures folder. No album, asset ID, timestamp or name is sent to it.
+  // The app asks again at every visit, and a large library is megabytes: `since` names the reply it
+  // already holds, and when nothing in it has changed the answer is only that.
   router.get('/api/v1/captures/library',c=>{
     allowed(c);
-    return captureCatalog(app.db,{identitiesOnly:c.query.scope==='games',manualLabels:true});
-  },{summary:'Visible games and play windows for private capture suggestions'});
+    const identitiesOnly=c.query.scope==='games';
+    if (identitiesOnly || c.query.since==null) return captureCatalog(app.db,{identitiesOnly,manualLabels:true});
+    let fresh=null;
+    const read=()=>fresh ??= slim(captureCatalog(app.db,{manualLabels:true}));
+    const revision=libraryMemo(app.db,'captures-library',()=>createHash('sha256').update(JSON.stringify(read())).digest('base64url').slice(0,22));
+    return c.query.since===revision ? {unchanged:true,revision} : {...read(),revision};
+  },{summary:'Visible games and play windows for private capture suggestions',query:{scope:'games: only which games there are',since:'the revision of an earlier reply; answers { unchanged: true } when it still holds'}});
+  // Whether there is a folder at all, without reading it: a phone with an album of its own needs no more.
+  router.get('/api/v1/captures/folder',c=>{
+    allowed(c);
+    return {configured:!!configured};
+  },{summary:'Whether a captures folder is set up'});
   /** Every file of the folder with the game it is matched to, newest first. */
   async function listing(refresh) {
     const {files,partial,skipped,unsupported}=await current(refresh);

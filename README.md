@@ -684,7 +684,8 @@ and set a library password before enabling it on a shared network.
 * The iPhone app can also use an album on **This iPhone** in either library
   mode. The app reads the game catalog when you use an album. No capture folder is needed.
   Photos, filenames, timestamps and match choices stay on the phone. Vestigo keeps references
-  to Photos items and never copies the media. Previews require a locally available item.
+  to Photos items and never copies the media. An item that is only in iCloud is downloaded by Photos when you
+  open it and ask for it, never by itself.
   The iPhone checks the current server game list and platforms before assigning a match.
   No selection is sent. If a title or platform changed, check the updated entry and choose again. **Open server folder** is a separate choice.
   Use **Close server folder** to clear the selection and return to **Open iPhone captures**.
