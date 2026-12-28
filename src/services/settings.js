@@ -46,6 +46,8 @@ export const DEFAULT_SETTINGS = {
   yamtrack_password: '',     // never sent to the browser (yamtrack_password_set says whether there is one)
   yamtrack_auto: false,
 
+  gametrack_username: '',    // your public GameTrack profile, read for finishes and ratings (services/gametrackprofile.js)
+
   // Automatic backups to <data>/backups (or VESTIGO_BACKUP_DIR)
   backup_mode: 'daily',       // 'daily' | 'weekly' (on week_starts_on) | 'off'
   backup_time: '03:30',
@@ -146,6 +148,7 @@ export class Settings {
     delete s.yamtrack_password;
     delete s.yamtrack_last; // GET /yamtrack/status
     delete s.yamtrack_salt;
+    delete s.gametrack_state; // GET /gametrack/status
     delete s.reporting; // sign-ins of other services: GET /reporting says what may be said
     delete s.reporting_last;
     delete s.homeassistant; // GET /homeassistant
@@ -168,6 +171,12 @@ export class Settings {
 }
 
 const VALID_MODES = ['off', 'hourly', 'hours', 'daily', 'days', 'weekly', 'monthly'];
+
+/** A GameTrack username as typed (or @name, or the profile's address), or null when it can't be one. */
+export function gameTrackName(raw) {
+  const name = String(raw ?? '').trim().replace(/^(https?:\/\/)?(www\.)?gametrack\.app\/users?\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+  return /^[^\s\\%]{1,60}$/.test(name) && !/^\.+$/.test(name) ? name : null;
+}
 
 export function validateSettings(patch) {
   const out = {};
@@ -214,6 +223,10 @@ export function validateSettings(patch) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
     try { const x = new URL(u); out.yamtrack_url = `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { errors.push('yamtrack_url must be an address like http://yamtrack.local:8000'); }
+  }
+  if (out.gametrack_username) {
+    out.gametrack_username = gameTrackName(out.gametrack_username) ?? '';
+    if (!out.gametrack_username) errors.push('gametrack_username must be a GameTrack username, like joe');
   }
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');

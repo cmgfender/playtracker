@@ -18,7 +18,7 @@ import { hasRoom } from './small.js';
 class GiveWay extends Error {}
 
 /** Reads never replayed: streams and files, credentials, the server's own state, lookups elsewhere. */
-const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|reporting|syncs|accounts|settings|now-playing|timer|changes)(\/|$)/;
+const NEVER = /^\/api\/v1\/(export|backup|backups|logs|system|health|auth|platforms|pair|tokens|igdb|yamtrack|gametrack|reporting|syncs|accounts|settings|now-playing|timer|changes)(\/|$)/;
 
 export class Prepare {
   /**

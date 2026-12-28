@@ -1424,7 +1424,7 @@ function aboutCard(g) {
   }
   if (!details) return ttb ? `<div class="card" id="g-about">${ttb.replace('<h3 class="ach-h">Time to beat</h3>', '<div class="card-h"><h2>Time to beat</h2></div>')}</div>` : '';
   const chips = [...m.genres.map((n) => tagLink('genre', n)), ...m.perspectives.map((n) => tagLink('perspective', n)), ...m.modes.map((n) => tagLink('mode', n))];
-  return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2>${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">IGDB ${icon('external', 'ic-inline')}</a>` : ''}</div>
+  return `<div class="card" id="g-about"><div class="card-h"><h2>About</h2><span class="row" style="gap:12px">${state.settings?.gametrack_username ? `<a href="https://gametrack.app/game/${m.igdb_id}" target="_blank" rel="noopener">GameTrack ${icon('external', 'ic-inline')}</a>` : ''}${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">IGDB ${icon('external', 'ic-inline')}</a>` : ''}</span></div>
     ${separate && !scopedMatch && shows('lengths') ? `<p class="small muted edition-hint">These details are for ${esc(m.name || 'the IGDB listing')}. Your play history may cover another release, so we’ve left out the time comparison.</p>` : ''}
     ${chips.length ? `<div class="chips" style="margin-bottom:10px">${chips.join('')}</div>` : ''}
     ${people.length ? `<dl class="kv">${people.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
