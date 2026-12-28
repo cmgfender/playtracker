@@ -3367,6 +3367,12 @@ html.big-type .sl-next { -webkit-line-clamp: none; }
 /* forms with two boxes side by side: under each other, or a date and a month's name are cut ("12/28/2", "Septembe") */
 html.big-type .say-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "on" "from" "to" "hours"; }
 html.big-type .say-session .say-grid { grid-template-areas: "from" "hours"; }
+@media (max-width: 350px) { /* (the smallest phones, too) */
+  .say-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "on" "from" "to" "hours"; }
+  .say-session .say-grid { grid-template-areas: "from" "hours"; }
+  .ag-hist .seg { display: flex; }
+  .ag-hist .seg button { flex: 1 1 auto; padding-inline: 8px; white-space: normal; }
+}
 html.big-type #era-f .grid-2 .row { flex-wrap: wrap; }
 html.big-type #era-f .grid-2 .row > select { width: 100%; }
 html.big-type .add-alt .link { text-align: start; }
