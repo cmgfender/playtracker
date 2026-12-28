@@ -61,7 +61,7 @@ const FIRST_SITTING = `SELECT s.entry_id, MIN(COALESCE(s.started_at, s.window_st
 /** Each copy's first sitting, by when it began: Map entry id -> when. Those of before the last few months are not looked through again for a day of play. */
 function firstSittings(db) {
   const out = new Map();
-  for (const part of sittingParts(db, 'first-sittings', (from, to) => db.prepare(`${FIRST_SITTING}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`} GROUP BY s.entry_id`).all())) {
+  for (const part of sittingParts(db, 'first-sittings', (from, to) => db.prepare(`${from == null ? FIRST_SITTING.replace('sessions s', 'sessions s NOT INDEXED') : FIRST_SITTING}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`} GROUP BY s.entry_id`).all())) {
     for (const r of part) { const t = out.get(r.entry_id); if (t == null || (r.t != null && r.t < t)) out.set(r.entry_id, r.t); }
   }
   return out;

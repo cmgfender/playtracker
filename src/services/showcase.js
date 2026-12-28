@@ -130,7 +130,7 @@ export function raritySpread(db, { now = Date.now() } = {}) {
   let total = 0;
   // a step holds from (inclusive) to (exclusive); 100% belongs to the last
   const step = `CASE ${RARITY_STEPS.slice(0, -1).map(([, to], i) => `WHEN a.rarity < ${to} THEN ${i}`).join(' ')} ELSE ${RARITY_STEPS.length - 1} END`;
-  const count = (until) => db.prepare(`SELECT ${step} i, COUNT(*) n, MAX(a.unlocked_at) last FROM achievements a JOIN entries e ON e.id = a.entry_id
+  const count = (until) => db.prepare(`SELECT ${step} i, COUNT(*) n, MAX(a.unlocked_at) last FROM achievements a NOT INDEXED JOIN entries e ON e.id = a.entry_id
     WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity >= 0 AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?) GROUP BY i`).all(until);
   // (counted once until an unlock changes; anew only while one is dated after now)
   const every = unlockMemo(db, 'rarity-steps', () => count(Number.MAX_SAFE_INTEGER));

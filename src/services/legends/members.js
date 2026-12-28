@@ -138,7 +138,7 @@ export function careerGames(db, { now = Date.now() } = {}) {
       // (the play of before the last few months is not added up again for a day of play; the year both have days of is in both)
       const days = new Map();
       for (const part of playParts(db, `unit-years:${list}`, (where) => db.prepare(`SELECT entry_id, substr(day, 1, 4) y, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-        FROM play_days WHERE excluded = 0 AND ${where('play_days')} AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id, y ORDER BY y`).all(list), 'pastcounted')) {
+        FROM play_days INDEXED BY play_days_entry WHERE excluded = 0 AND ${where('play_days')} AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY entry_id, y ORDER BY y`).all(list), 'pastcounted')) {
         for (const r of part) { if (!days.has(r.entry_id)) days.set(r.entry_id, []); days.get(r.entry_id).push(r); }
       }
       const ents = byEntry('SELECT id entry_id, platform, playtime_min m FROM entries WHERE excluded = 0 AND id IN (SELECT value FROM json_each(?))');

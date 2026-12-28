@@ -1,4 +1,4 @@
-import { SMALL } from './small.js';
+import { SMALL, memory, makeRoom } from './small.js';
 import { roundChartMinutes } from './chart-minutes.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // Stats are computed from 'play' sessions. A session only tells us minutes played inside a
@@ -151,6 +151,30 @@ export function letGo(db, ...prefixes) {
   if (!SMALL) return;
   const { map } = cacheOf(db);
   for (const key of [...map.keys()]) if (prefixes.some((p) => String(key).startsWith(p))) map.delete(key);
+}
+
+const MB = 1048576;
+// The pages worked out from all there is: each needs most of a very small server's memory for itself.
+const LARGE = /^\/api\/v1\/(showcase|legends|franchises|suggest|glance|homeassistant\/state|stats\/(milestones|findings|records|timeline|trophy-case))$/;
+/**
+ * On a server with too little memory for all its pages at once, before one is worked out: when what those before
+ * it kept in memory would not leave it enough, all of that goes. Each of them fits, and together they do not. The
+ * slow answers are also kept on disk (answers.js), so it is mostly what they were worked from that is made again.
+ * That takes time, so a server that can hold them all is left as it is.
+ */
+export function roomFor(db, pathname) {
+  if (!SMALL) return;
+  const c = cacheOf(db);
+  c.size ??= db.prepare('SELECT page_count * page_size n FROM pragma_page_count, pragma_page_size');
+  // (measured with 300 to 5,000 games: the server itself takes 20 MB, all the pages together about half the
+  // library's own size and the largest a third, each with a little more)
+  const size = c.size.get().n;
+  const { limit, free } = memory();
+  if (limit >= 31 * MB + 0.48 * size) return;
+  const need = (6 * MB + 0.3 * size) / (LARGE.test(pathname) ? 1 : 4);
+  if (free >= need || memory(true).free >= need) return;
+  c.map = new Map(); c.parts = {};
+  makeRoom();
 }
 
 /**

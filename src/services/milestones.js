@@ -639,7 +639,8 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
     const sittings = countedSittingMemo(db, 'milestone-sittings', () => {
       const parts = sittingParts(db, 'milestone-sittings', (from, to, past) => {
         const some = `${counted}${from == null ? '' : ` AND s.sort_time >= ${from}`}${to == null ? '' : ` AND s.sort_time < ${to}`}`;
-        const count = db.prepare(`SELECT COUNT(*) n ${some}`).get().n;
+        // (all of the past is read from end to end: by the index of their times, each would be looked up on its own)
+        const count = db.prepare(`SELECT COUNT(*) n ${from == null ? some.replace('sessions s', 'sessions s NOT INDEXED') : some}`).get().n;
         const before = past?.count || 0;
         const due = MARKS.sessions.map((i) => i - before).filter((i) => i > 0 && i <= count);
         // (of the long ones, the first at least as long as each mark: only they can reach one)
