@@ -181,7 +181,7 @@ function capturesPane(onDevice) {
     ${phone ? `<h3>Photos on this ${DEVICE}</h3>
     <p class="small">See every matched game with its pictures, go through the ones that still need a game, or change the album.</p>
     <div class="row wrap" data-capture-source data-capture-settings></div>
-    <p class="small muted">Included with a subscription. Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
+    <p class="small muted">Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
     ${onDevice ? '' : `<h3>Server folder</h3>
     <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Free with your server. Anyone who can open your library can see these files.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
