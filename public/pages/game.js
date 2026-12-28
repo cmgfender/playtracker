@@ -1,5 +1,5 @@
 import {
-  $, $$, esc, fmtMin, bigTime, ago, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
+  $, $$, esc, fmtMin, bigTime, ago, dateText, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
   undoToast, fail, failOnGame, gameChanged, fieldProblem, modal, navigate, rerender, state, sessionGuard, stillWanted, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
 } from '../app.js';
 import { exactPlaytime, dateReason } from '../playtext.js';
@@ -64,13 +64,23 @@ function popover(btn, { title, html, onMount }) {
   el.querySelector('button, input, a[href]')?.focus();
 }
 
+/** "By month" draws this many columns at a time, the latest first; Earlier and Later page through the rest. */
+const MONTHS_SHOWN = 36;
+/** The columns of one page of "By month" (0 is the latest), and how many pages there are. */
+function monthPage(series, page = 0) {
+  const all = monthColumns(series, { limit: Infinity });
+  const end = Math.max(Math.min(all.length, MONTHS_SHOWN), all.length - page * MONTHS_SHOWN);
+  return { cols: all.slice(Math.max(0, end - MONTHS_SHOWN), end), pages: Math.ceil(all.length / MONTHS_SHOWN) };
+}
+/** A game with play in more years than this picks its Activity year from a menu. */
+const SEG_YEARS = 4;
 /** The game's curve: the running total (tracked over hatched history, sessions and unlocks below) or minutes per month. */
-function gameCurve(series, mode, g) {
+function gameCurve(series, mode, g, page = 0) {
   if (mode === 'month') {
     // tracked live solid; imported sessions and each kind of history in its own pattern
     const parts = (x) => (x.by_basis ? BASIS.map(([k, l]) => [k, l, x.by_basis[k] || 0]) : [['estimated', 'Before tracking', x.estimated || 0]]).filter(([, , m]) => m > 0);
     // up to its last play, a long pause as one empty column ("4 yrs"): a game played in 2011 shows 2011
-    const cols = monthColumns(series);
+    const { cols } = monthPage(series, page);
     const short = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
     const long = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     return barChart(cols.map((c, i) => {
@@ -91,6 +101,13 @@ function curveKinds(series) {
   return BASIS.filter(([k]) => last[k] > 0).map(([k, label, why]) => `<span title="${esc(why)}"><i class="dot basis-${k}"></i>${label}</span>`).join('');
 }
 
+/** Time a platform added later with no day to it, under the sessions: a few as rows, more folded under what they come to. */
+function foldUndated(list, row) {
+  const rows = list.map(row).join('');
+  if (list.length <= 3) return rows;
+  return `<details class="ach-locked" id="g-undated"><summary><span>${list.length} additions with no date</span><span class="tiny muted">${fmtMin(list.reduce((t, x) => t + x.minutes, 0))}</span></summary><div class="list">${rows}</div></details>`;
+}
+
 /** When a group of unlocks happened, in words: the session, before tracking, or a day. */
 function achGroupHead(gr) {
   if (gr.kind === 'tracked') {
@@ -99,6 +116,7 @@ function achGroupHead(gr) {
     return `<button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session · ${esc(when)}: open it">Session · ${esc(when)}</button>`;
   }
   if (gr.kind === 'history') return '<span>Before tracking <span class="muted">· during estimated history</span></span>';
+  if (gr.kind === 'month') return `<span>${esc(fmtDate(gr.at, { year: 'numeric', month: 'long' }))}</span>`;
   if (gr.kind === 'day') return `<span>Unlocked on ${esc(fmtDate(gr.at, { year: 'numeric', month: 'short', day: 'numeric' }))} <span class="muted">· no session matched</span></span>`;
   return '<span>Unlocked <span class="muted">· time unknown</span></span>';
 }
@@ -107,15 +125,17 @@ function achRow(x, dated = false, who = '') {
   return `<div class="item ach-row${secret ? ' secret' : ''}">${achIcon(x, { size: 36, locked: !x.unlocked })}
     <div class="grow"><div class="ttl ellipsis">${secret ? `<span class="blur" aria-hidden="true">${esc(x.name || 'Hidden')}</span><span class="vh">Hidden achievement</span>` : esc(x.name || 'Achievement')}</div>
       ${x.description ? `<div class="sub">${secret ? `<span class="blur" aria-hidden="true">${esc(x.description)}</span>` : esc(x.description)}</div>` : ''}${who ? `<div class="sub muted">${esc(who)}</div>` : ''}</div>
-    <div class="ach-meta">${rarityText(x)}${x.points ? `<span class="tiny muted">${x.points}G</span>` : ''}${x.unlocked && x.unlocked_at ? `<span class="tiny muted">${dated ? `${fmtDate(x.unlocked_at)}, ` : ''}${fmtTime(x.unlocked_at)}</span>` : ''}</div>
+    <div class="ach-meta">${rarityText(x)}${x.points ? `<span class="tiny muted">${x.points}G</span>` : ''}${x.unlocked && x.unlocked_at ? `<span class="tiny muted">${dated === 'month' ? `${dateText(new Date(x.unlocked_at), { month: 'short', day: 'numeric' })}, ` : dated ? `${fmtDate(x.unlocked_at)}, ` : ''}${fmtTime(x.unlocked_at)}</span>` : ''}</div>
     ${secret ? '<button class="btn ghost sm" data-reveal>Reveal</button>' : ''}</div>`;
 }
 /** Unlocked achievements in groups: by session (newest first), then those from before tracking, then the rest. */
 function achGroups(items) {
   const out = []; const at = new Map();
+  // (nothing tracked: a heading for each day over one unlock, "no session matched" every time, said little: by month)
+  const day = items.some((i) => i.unlocked && i.session_kind === 'tracked') ? 'day' : 'month';
   for (const x of items.filter((i) => i.unlocked)) {
-    const k = x.session_kind === 'tracked' ? `s${x.session.id}` : x.session_kind === 'history' ? 'history' : x.unlocked_at ? `d${dayKey(x.unlocked_at)}` : 'unknown';
-    if (!at.has(k)) { at.set(k, out.length); out.push({ k, kind: x.session_kind === 'tracked' ? 'tracked' : x.session_kind === 'history' ? 'history' : x.unlocked_at ? 'day' : 'unknown', session: x.session, at: x.unlocked_at, items: [] }); }
+    const k = x.session_kind === 'tracked' ? `s${x.session.id}` : x.session_kind === 'history' ? 'history' : x.unlocked_at ? `d${dayKey(x.unlocked_at).slice(0, day === 'day' ? 10 : 7)}` : 'unknown';
+    if (!at.has(k)) { at.set(k, out.length); out.push({ k, kind: x.session_kind === 'tracked' ? 'tracked' : x.session_kind === 'history' ? 'history' : x.unlocked_at ? day : 'unknown', session: x.session, at: x.unlocked_at, items: [] }); }
     out[at.get(k)].items.push(x);
   }
   // before tracking, then without a time, always last
@@ -178,7 +198,7 @@ function achWho(entries) {
   const several = (e) => entries.some((x) => x.platform === e.platform && x.account_id !== e.account_id && x.account_id != null);
   return new Map(entries.filter((e) => e.account_id != null && several(e)).map((e) => [e.entry_id, e.account_name]));
 }
-const achGroup = (who) => (gr) => `<section class="ach-g"><div class="ach-gh">${achGroupHead(gr)}<span class="tiny muted">${gr.total ?? gr.items.length}</span></div><div class="list">${gr.items.map((x) => achRow(x, gr.kind === 'history', who.get(x.entry_id))).join('')}</div></section>`;
+const achGroup = (who) => (gr) => `<section class="ach-g"><div class="ach-gh">${achGroupHead(gr)}<span class="tiny muted">${gr.total ?? gr.items.length}</span></div><div class="list">${gr.items.map((x) => achRow(x, gr.kind === 'month' ? 'month' : gr.kind === 'history', who.get(x.entry_id))).join('')}</div></section>`;
 function bindAch(root, ach) {
   const card = root.querySelector('#g-ach');
   if (!card) return;
@@ -374,7 +394,7 @@ export async function game(view, id, stale) {
     [s.baseline_minutes, 'undated', 'background:var(--line-strong)']].filter(([m]) => m > 0);
   const relLine = releaseLine(g.franchise, { hasOriginalPlay: g.entries.some((e) => e.meta?.release) });
   const series = (curve?.series || []).map((x) => ({ ...x, unlocked: shows('achievements') ? x.unlocked : 0, label: x.key.endsWith('-01') && curve.series.length > 12 ? x.key.slice(0, 4) : seriesLabel(x.key, 'month'), major: x.key.endsWith('-01') && curve.series.length > 36, name: seriesName(x.key, 'month') }));
-  const years = [...new Set(series.filter((x) => x.minutes > 0).map((x) => Number(x.key.slice(0, 4))))].sort((a, b) => b - a).slice(0, 6);
+  const years = [...new Set(series.filter((x) => x.minutes > 0).map((x) => Number(x.key.slice(0, 4))))].sort((a, b) => b - a);
   const hasAch = !!(ach?.summary && ach.total);
   const story = g.story ? { ...g.story, chapters: shownStories(g.story.chapters) } : null;
   const st = story?.standing || null;
@@ -512,18 +532,21 @@ export async function game(view, id, stale) {
    * end closest together, from the cards' expected heights; balance() then measures what was drawn.
    */
   function columns() {
-    const curveCard = series.length ? `<div class="card"><div class="card-h"><h2>Playtime over time</h2><div class="seg" id="g-curve-mode" aria-label="Show"><button data-cm="total" class="on">Running total</button><button data-cm="month">By month</button></div></div>
+    // (a game with achievements and no time has no playtime to draw: its unlocks are in Achievements)
+    const curveCard = series.some((x) => x.minutes > 0) ? `<div class="card"><div class="card-h"><h2>Playtime over time</h2><div class="seg" id="g-curve-mode" aria-label="Show"><button data-cm="total" class="on">Running total</button><button data-cm="month">By month</button></div></div>
           <div id="g-curve">${gameCurve(series, 'total', g)}</div>
           <div class="legend">${series.some((x) => x.tracked > 0) ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked</span>' : ''}${curveKinds(series)}${series.some((x) => x.sessions) ? '<span><i class="dot" style="background:var(--accent2)"></i>Sessions</span>' : ''}${series.some((x) => x.unlocked) ? '<span><i class="dot" style="background:var(--star)"></i>Unlocks</span>' : ''}</div>
+          <div class="row between" id="g-curve-pages" style="margin:8px 0 0" hidden><button type="button" class="btn sm ghost" data-cp="1">${icon('back')}Earlier</button><span class="tiny muted whole" aria-live="polite"></span><button type="button" class="btn sm ghost" data-cp="-1">Later${icon('chevR')}</button></div>
           ${curve.totals.baseline_minutes ? `<p class="tiny muted" style="margin:8px 0 0">${fmtMin(curve.totals.baseline_minutes)} has no date: it counts toward lifetime, not on the curve.</p>` : ''}</div>` : '';
     // (never moved to the narrow column: a year of days squeezed there is cut to its last months)
-    const heatCard = years.length ? `<div class="card" id="g-activity" data-either><div class="card-h"><h2>Activity</h2>${years.length > 1 ? `<div class="seg" id="g-hm-year" aria-label="Activity year">${years.map((y, i) => `<button data-y="${y}" class="${i ? '' : 'on'}">${y}</button>`).join('')}</div>` : `<span class="tiny muted">${years[0]}</span>`}</div><div id="g-heat"><div class="ins-ph short" aria-hidden="true"></div></div></div>` : '';
+    const heatCard = years.length ? `<div class="card" id="g-activity" data-either><div class="card-h"><h2>Activity</h2>${years.length > SEG_YEARS ? `<select class="input sm" id="g-hm-year" aria-label="Activity year" style="width:auto">${years.map((y) => `<option value="${y}">${y}</option>`).join('')}</select>`
+      : years.length > 1 ? `<div class="seg" id="g-hm-year" aria-label="Activity year">${years.map((y, i) => `<button data-y="${y}" class="${i ? '' : 'on'}">${y}</button>`).join('')}</div>` : `<span class="tiny muted">${years[0]}</span>`}</div><div id="g-heat"><div class="ins-ph short" aria-hidden="true"></div></div></div>` : '';
     const baselines = g.sessions.filter((x) => x.kind === 'baseline' && x.source !== 'inferred');
     // a game added by hand with no hours from before it was added (an N64 game played in 1998)
     const handNoPast = g.entries.find((e) => e.account_id == null && e.platform === 'manual' && !e.history);
     const sessCard = `<div class="card" data-either><div class="card-h"><h2>Recent sessions</h2>${nSessions > recent.length ? `<a href="/sessions?game_id=${g.id}" data-link>All ${nSessions.toLocaleString()} sessions${arrow()}</a>` : ''}</div>
           <div class="list dated" id="g-sessions">${!recent.length && s.total_minutes > 0 && !baselines.length ? `<p class="muted" id="g-no-sessions">None tracked: all ${fmtMin(s.total_minutes, { precise:true })} of it ${isAssumed(g.entries.find((e) => !e.excluded) || {}) ? 'is assumed from its achievements' : `was played before ${BRAND.name} was watching`}. A session appears here the next time a sync sees new playtime, or when you log one.</p>` : recent.length ? groupByDay(recent).map((grp) => `<div class="day-h"><span>${dayLabel(grp.day)}</span><span>${fmtMin(grp.minutes)}</span></div>${sessionRows(grp.items, { showGame: false, platLabel: g.entries.length > 1, dated: true })}`).join('') : `<p class="muted">No sessions yet — they appear after a sync spots new playtime, or log one yourself.${handNoPast ? ` <button class="link linkbtn" data-hist-past="${handNoPast.id}">Played it before? Add those hours</button>` : ''}</p>`}
-          ${baselines.map((x) => `<div class="item"><span class="dot" style="background:var(--line);width:10px;height:10px"></span><div class="grow"><div class="sub"><b style="color:var(--text)">${esc(plat(x.platform).label)}</b> ${esc(x.note || 'History')} · ${fmtDate(x.window_end)}</div></div><div class="amt muted">${fmtMin(x.minutes)}</div><button class="btn ghost sm icon" data-edit-session="${x.id}" aria-label="Edit history">${icon('edit')}</button></div>`).join('')}
+          ${foldUndated(baselines, (x) => `<div class="item"><span class="dot" style="background:var(--line);width:10px;height:10px"></span><div class="grow"><div class="sub"><b style="color:var(--text)">${esc(plat(x.platform).label)}</b> ${esc(x.note || 'History')} · ${fmtDate(x.window_end)}</div></div><div class="amt muted">${fmtMin(x.minutes)}</div><button class="btn ghost sm icon" data-edit-session="${x.id}" aria-label="Edit history">${icon('edit')}</button></div>`)}
           </div>
         </div>`;
     const platCard = sourcesCard(g);
@@ -839,12 +862,33 @@ export async function game(view, id, stale) {
   });
   const deleteGame = () => openFix(g, 'remove', { pick: 'delete' });
   // running total or month by month
+  // (a long career has more months than fit: Earlier and Later page through them, the latest first)
+  let curvePage = 0;
+  const drawCurve = () => {
+    const mode = $('#g-curve-mode .on').dataset.cm;
+    $('#g-curve').innerHTML = gameCurve(series, mode, g, curvePage);
+    mountCharts($('#g-curve'));
+    const nav = $('#g-curve-pages'); const { cols, pages } = monthPage(series, curvePage);
+    nav.hidden = mode !== 'month' || pages < 2;
+    if (nav.hidden) return;
+    const year = (c) => (c.kind === 'gap' ? [c.from, c.to] : [c.s.key, c.s.key]).map((k) => k.slice(0, 4));
+    const [from, to] = [year(cols[0])[0], year(cols.at(-1))[1]];
+    nav.querySelector('span').textContent = from === to ? from : `${from} – ${to}`;
+    nav.querySelector('[data-cp="1"]').disabled = curvePage >= pages - 1;
+    nav.querySelector('[data-cp="-1"]').disabled = curvePage <= 0;
+  };
   $('#g-curve-mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cm]');
     if (!b || b.classList.contains('on')) return;
     $$('#g-curve-mode button').forEach((x) => x.classList.toggle('on', x === b));
-    $('#g-curve').innerHTML = gameCurve(series, b.dataset.cm, g);
-    mountCharts($('#g-curve'));
+    curvePage = 0;
+    drawCurve();
+  });
+  $('#g-curve-pages')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cp]');
+    if (!b || b.disabled) return;
+    curvePage += Number(b.dataset.cp);
+    drawCurve();
   });
   // the year's activity, drawn once the page is up (it sits below the fold)
   const heatHost = $('#g-heat');
@@ -859,7 +903,8 @@ export async function game(view, id, stale) {
   if (heatHost) {
     const io = new IntersectionObserver((es) => { if (es[0].isIntersecting) { io.disconnect(); loadHeat(); } }, { rootMargin: '400px' });
     io.observe(heatHost);
-    $('#g-hm-year')?.addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (!b) return; heatYear = Number(b.dataset.y); $$('#g-hm-year button').forEach((x) => x.classList.toggle('on', x === b)); loadHeat(); });
+    $('select#g-hm-year')?.addEventListener('change', (e) => { heatYear = Number(e.target.value); loadHeat(); });
+    $('div#g-hm-year')?.addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (!b) return; heatYear = Number(b.dataset.y); $$('#g-hm-year button').forEach((x) => x.classList.toggle('on', x === b)); loadHeat(); });
   }
   if (hasAch) bindAch(view, ach);
   view.addEventListener('click', (ev) => {
