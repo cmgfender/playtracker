@@ -5,7 +5,7 @@ import { copyVersion } from './copy-review.js';
 // the unlocks by month, the other platforms' history of the same game - and where a window
 // (yours, or one you are about to set) disagrees with that evidence.
 import { copyRelease, originalPlay } from './release-evidence.js';
-import { realTime, looksCoarse } from './inference.js';
+import { realTime, looksCoarse, keptStretches } from './inference.js';
 import { isAssumed } from './assumed.js';
 import { BRAND } from '../brand.js';
 
@@ -107,10 +107,11 @@ export function historyContext(db, entryId, { window = null, shared = null } = {
   ].filter(Boolean).sort((a, b) => a.at - b.at);
 
   const manual = h.manual && (h.manual.start || h.manual.end) ? h.manual : null;
+  const stretches = keptStretches(h);
   const ctx = {
     entry_id: e.id, copy_version: copyVersion(e), game_id: e.game_id, platform: e.platform, account_name: e.account_name, minutes: e.baseline_min, tracking_start: ts,
     mode: h.mode || 'auto', confidence: h.inference?.confidence || null, window: h.inference?.window || null, reasons: h.inference?.reasons || [],
-    manual: manual ? { start: manual.start || null, end: manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: manual.stretches || null } : null,
+    manual: manual ? { start: stretches[0]?.[0] || manual.start || null, end: stretches.at(-1)?.[1] || manual.end || null, confirmed: !!manual.confirmed, coarse: !!(manual.coarse ?? looksCoarse(manual)), acknowledged: !!manual.ack, stretches: stretches.length ? stretches : null } : null,
     // achievement times are still to be read: an estimate made now may move once they are
     enrich_pending: !!(e.account_id && ['steam', 'xbox', 'psn', 'retroachievements'].includes(e.platform) && !e.enriched_at),
     marks,

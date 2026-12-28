@@ -521,7 +521,7 @@ export function undoChange(db, id, { settings = null } = {}) {
                 throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
               }
               // (what was said of single rows of the dated history goes back row by row: the others stay)
-              if (key === 'left_out' || key === 'row_edits') {
+              if (key === 'left_out' || key === 'row_edits' || key === 'removed_rows') {
                 const at = (list, x) => JSON.stringify((list || []).find((y) => y[0] === x[0] && y[1] === x[1]) ?? null);
                 const differs = (x) => at(W[key], x) !== at(M[key], x);
                 const list = (N[key] || []).filter((x) => !differs(x) || at(M[key], x) !== JSON.stringify(x));

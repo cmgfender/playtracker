@@ -464,6 +464,7 @@ export function register(r, app, ctx) {
     // times one row was given (its note stays with the days it is on)
     if ('mode' in b || 'first_played_at' in b || 'last_played_at' in b || 'stretches' in b || b.reset) {
       delete h.left_out;
+      delete h.removed_rows;
       const notes = (h.row_edits || []).filter((x) => x[2].note != null).map(([from, to, x]) => [from, to, { note: x.note }]);
       if (notes.length) h.row_edits = notes; else delete h.row_edits;
     }
