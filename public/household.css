@@ -1,3 +1,6 @@
+/* A modal or an explicitly visible child can override visibility inherited from the body. */
+body.hh-covered > :not(#hh-retry), body.hh-covered > :not(#hh-retry) * { visibility:hidden !important; }
+
 /* Same surfaces, type and selected accent as the rest of Settings. */
 .hh-stack, .hh-field, .hh-intro { display:grid; gap:14px; min-width:0; grid-template-columns:minmax(0,1fr); }
 .hh-field { font-size:.875rem; font-weight:600; gap:6px; }

@@ -12,7 +12,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   const browser = await chromium.launch({headless:true});
   t.after(()=>browser.close());
   const {page,rec} = await openPage(browser,server.origin, {serviceWorkers:'allow'});
-  const {page:phone,rec:mobile} = await openPage(browser,server.origin, {viewport:{width:360,height:800}});
+  const {page:phone,rec:mobile,settle:phoneSettled} = await openPage(browser,server.origin, {viewport:{width:360,height:800}});
   const click = (host,name) => host.getByRole('button',{name,exact:true}).click();
   const dialog = page.locator('dialog[open]');
   const saved = 'I’ve saved it';
@@ -62,6 +62,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(phone,'Join household');
   await click(phone,saved);
   await phone.locator('.shell').waitFor();
+  await phoneSettled();
   await phone.goto(server.origin+'/settings#household');
   await phone.locator('#household .hh-tabs').waitFor();
   await phone.locator('#household').getByText(/The Back Row · Connected to/).waitFor();
@@ -93,8 +94,16 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await page.goto(server.origin+'/settings#household');
   await click(page,'Devices');
   await click(page,'Revoke access');
+  await phone.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await click(dialog,'Revoke access');
-  await phone.reload();
+  await dialog.waitFor({state:'hidden'});
+  await phone.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await phone.getByRole('heading',{name:'Unlock your library'}).waitFor();
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(mobile.pageErrors,[]);
@@ -523,7 +532,17 @@ test('Household • an owner checks a phone route, chooses it for one invite and
     });
     await route.fulfill({response:forwarded});
   });
-  await phone.goto(probe);
+  // A gateway may answer successfully without ever reaching the household.
+  const replies=[{json:{code:'123456'}},{headers:{'X-Vestigo-Household':'1'},json:{ok:true}}];
+  for (const [index,response] of replies.entries()) {
+    await phone.route(address+'/api/v1/household/answer-check',route=>route.fulfill(response),{times:1});
+    if (index===0) await phone.goto(probe);
+    else await click(phone,'Try again');
+    await phone.locator('h1').filter({hasNotText:/Checking/}).waitFor();
+    assert.equal(await phone.locator('h1').innerText(),'Couldn’t confirm this address');
+    assert.equal(await phone.locator('.hh-code').count(),0);
+  }
+  await click(phone,'Try again');
   const code=await phone.locator('.hh-code').innerText();
   assert.match(code,/^\d{6}$/);
   assert.equal(new URL(phone.url()).hash,'');
@@ -559,4 +578,107 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   assert.equal(new URL(await link.inputValue()).origin,server.origin);
   assert.equal(await dialog.getByLabel('Invitation address').count(),0);
   assert.deepEqual([...rec.pageErrors,...mobile.pageErrors,...rec.external,...mobile.external],[]);
+});
+
+test('Household • a gateway interruption never spends the invitation or sends a password to the sign-in page', {skip:skipReason || false,timeout:45000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-gateway-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page:owner}=await openPage(browser,server.origin);
+  const {page:phone,rec}=await openPage(browser,server.origin,{viewport:{width:320,height:568}});
+  phone.setDefaultTimeout(5000);
+  const headers={'X-Vestigo-Household':'1'};
+  async function post(path,data) {
+    const res=await owner.request.post(server.origin+'/api/v1/'+path,{data,headers});
+    assert.equal(res.status(),200,path);
+    const out=await res.json();
+    if (out.device) headers['X-Vestigo-Device']=out.device;
+    return out;
+  }
+  await post('auth/login',{password:'solo example'});
+  await post('household/setup',{household:'My home',name:'Alex',current:'solo example',password:'my owner pass'});
+  const {token}=await post('household/add',{name:'Sam',role:'Member',color:1});
+  const link=server.origin+'/#join='+token;
+  const click=name=>phone.getByRole('button',{name,exact:true}).click();
+  // Emit a real redirect and count requests at the destination. Browser
+  // network events can report a redirect even when it wasn't followed.
+  const signIn=phone.getByRole('link',{name:'Open sign-in'});
+  const redirected=[];
+  const http=server.inst.server;
+  const [serve]=http.listeners('request');
+  let blocked;
+  function interrupt(path,status) {
+    blocked={url:'/api/v1/'+path,status};
+  }
+  http.off('request',serve).on('request',(req,res)=>{
+    if (req.url==='/gateway-login') {
+      redirected.push(req.method);
+      req.resume();
+      return res.end('Unexpected redirect');
+    }
+    if (req.url!==blocked?.url) return serve(req,res);
+    const {status}=blocked;
+    blocked=null;
+    req.resume();
+    if (status===307) res.setHeader('Location','/gateway-login');
+    const html=status===403;
+    res.writeHead(status,{'Content-Type':html?'text/html':'application/json'});
+    res.end(html?'Sign in':JSON.stringify({error:'gateway refused'}));
+  });
+  interrupt('auth/status',401);
+  await phone.goto(link);
+  await signIn.waitFor();
+  assert.equal(new URL(phone.url()).hash,'');
+  assert.equal(await signIn.getAttribute('href'),'/');
+  assert.equal(await signIn.getAttribute('target'),'_blank');
+  assert.match(await signIn.getAttribute('rel'),/noreferrer/);
+  interrupt('household/inspect',503);
+  await click('Try again');
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  interrupt('household/inspect',403);
+  await click('Try again');
+  await signIn.waitFor();
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.doesNotMatch(await phone.locator('body').innerText(),/Sam|Alex|My home|gateway refused/);
+  await click('Try again');
+  await phone.getByText(/My home/).waitFor();
+  await phone.locator('[name=password]').fill('my member pass');
+  interrupt('household/accept',307);
+  await click('Join household');
+  await signIn.waitFor();
+  assert.deepEqual(redirected,[]);
+  assert.equal(await phone.locator('[name=password]').inputValue(),'my member pass');
+  await click('Join household');
+  await click('I’ve saved it');
+  await phone.locator('.shell').waitFor();
+  // Returning to a phone with a sheet open must leave the retry controls usable.
+  await phone.getByRole('button',{name:'Sam, account menu'}).first().click();
+  const menu=phone.locator('dialog[open]').first();
+  await menu.waitFor();
+  interrupt('auth/status',401);
+  await phone.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await phone.locator('#hh-retry').waitFor();
+  assert.equal(await menu.isVisible(),false);
+  await signIn.waitFor();
+  interrupt('auth/status',503);
+  await click('Try again');
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  assert.equal(await menu.isVisible(),false);
+  await click('Try again');
+  await menu.waitFor();
+  assert.equal(await phone.locator('#hh-retry').count(),0);
+  // A response from Vestigo rejecting the spent invitation is final.
+  const {page:other,rec:attempt}=await openPage(browser,server.origin);
+  await other.goto(link);
+  await other.getByRole('heading',{name:'Invitation unavailable'}).waitFor({timeout:5000});
+  assert.equal(await other.getByRole('button',{name:'Try again'}).count(),0);
+  assert.deepEqual(attempt.pageErrors,[]);
+  assert.deepEqual(redirected,[]);
+  assert.deepEqual(rec.pageErrors,[]);
 });
