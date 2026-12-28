@@ -12,7 +12,7 @@ import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
 import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
-import { Igdb } from './services/igdb.js';
+import { Igdb, tidyTimes } from './services/igdb.js';
 import { SteamReviews } from './services/steamreviews.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
@@ -379,6 +379,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   if (privateBackups) backups.dir = privateBackups;
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
+  // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
+  try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const steamReviews = new SteamReviews({ db, settings, log: log.scoped('steam-reviews'), igdb });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });

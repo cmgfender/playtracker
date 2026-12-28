@@ -1,7 +1,7 @@
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
 import { checkSelectedGame, editionInfo } from './common.js';
-import { launchRepair, checkKey } from '../../services/librarian.js';
+import { launchRepair, checkKey, earlyAccess } from '../../services/librarian.js';
 import { checkupPlatform, copyRelease, originalPlay, regionalAlternative } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
@@ -122,6 +122,7 @@ function review(db, include) {
     const release = copyRelease(e,g,h);
     const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id, { shared })?.conflicts?.[0]?.text : null;
     const info = { entry: e.id, platform: e.platform };
+    const early = earlyAccess(e.account_id != null && !h.manual?.start ? 'platform' : 'yours');
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
     const launch = launchRepair(e);
     const alternative = regionalAlternative(e,g,first,release);
@@ -131,7 +132,7 @@ function review(db, include) {
     } else if (alternative && !reason) {
       if (!accepted.has(checkKey('before-release',g.id))) add(g.id,'Dates','date:'+e.id,
         'The catalog lists an earlier release than the one in North America. Keep your dates if you played the earlier version.',info);
-    } else if (reason || (first && release && first + day < release && !h.manual?.ack)) {
+    } else if (reason || (first && release && first < release - early && !h.manual?.ack)) {
       add(g.id, 'Dates', 'date:' + e.id, reason || 'The first play predates this release. Check the edition and year.', info);
     } else if (e.baseline_min && !h.manual && (!h.mode || h.mode === 'auto') && (!h.inference?.window || h.inference?.confidence !== 'high')) {
       add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.',
