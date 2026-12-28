@@ -454,6 +454,140 @@ test('Household • two phones assign console play, confirm it privately, then l
   assert.deepEqual(other.pageErrors,[]);
 });
 
+async function phoneFixture(t) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-return-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=await browser.newPage();
+  const {page:phone,rec,settle}=await openPage(browser,server.origin,{viewport:{width:360,height:680}});
+  phone.setDefaultTimeout(6000);
+  const devices=new Map();
+  async function post(page,path,data) {
+    const r=await page.request.post(server.origin+'/api/v1/'+path,{
+      data,headers:{'X-Vestigo-Household':'1',...devices.get(page)},
+    });
+    assert.equal(r.status(),200,path);
+    const result=await r.json();
+    if (result.device) devices.set(page,{'X-Vestigo-Device':result.device});
+    return result;
+  }
+  await post(owner,'auth/login',{password:'solo example'});
+  await post(owner,'household/setup',{household:'Home',name:'Alex',current:'solo example',password:'my owner pass'});
+  const {token}=await post(owner,'household/add',{name:'Sam',color:1,role:'Member'});
+  const background=hidden=>phone.evaluate(value=>{
+    if (value) Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    else delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+  const revoke=device=>post(owner,'household/revoke',{device});
+  return {phone,rec,token,origin:server.origin,post:(path,data)=>post(phone,path,data),background,revoke,settle};
+}
+
+test('Household • upgrade clears the old offline session and refuses a late solo cache reply', {skip:skipReason || false,timeout:30000},async t=>{
+  const {phone,origin,token,post,rec,settle}=await phoneFixture(t);
+  await post('household/accept',{token,password:'member example',device:'Phone'});
+  // The previous worker can still control the first page after an upgrade.
+  // Seed its saved session without relying on how fast the new worker installs.
+  // Install the three entries in the very same document before delivering
+  // status. Ephemeral WebKit storage can disappear on a full navigation.
+  let release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  await phone.route('**/api/v1/auth/status',async route=>{
+    await pending;
+    await route.continue();
+  },{times:1});
+  await phone.goto(origin+'/library',{waitUntil:'domcontentloaded'});
+  const saved=await phone.evaluate(async()=>{
+    const cache=await caches.open('vestigo-v2');
+    await cache.put('/.vestigo-offline-session',Response.json({label:'previous',authEnabled:true}));
+    await cache.put('/api/v1/games?offset=0',Response.json({items:[{title:'Only visible to the old owner'}]}));
+    await cache.put('/app.css',new Response('kept'));
+    return (await cache.keys()).length;
+  });
+  release();
+  assert.equal(saved,3);
+  await phone.locator('.shell').waitFor();
+  await settle();
+  const entries=await phone.evaluate(async()=>(await (await caches.open('vestigo-v2')).keys()).map(r=>new URL(r.url).pathname));
+  assert.deepEqual(entries,['/app.css']);
+  // A previous worker could finish saving a stale response after the cleanup.
+  await phone.route('**/api/v1/auth/status',r=>r.fulfill({
+    headers:{'X-Vestigo-Offline':String(Date.now())},json:{authenticated:true,auth_enabled:true},
+  }),{times:1});
+  await phone.reload();
+  await phone.locator('#retry-sign-in').waitFor();
+  assert.equal(await phone.locator('.shell').count(),0);
+  await phone.getByRole('button',{name:'Try again'}).click();
+  await phone.locator('.shell').waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('Household • a recovery code stays hidden on return until this phone is verified', {skip:skipReason || false,timeout:30000},async t=>{
+  const {phone,rec,token,origin,background,revoke}=await phoneFixture(t);
+  await phone.goto(origin+'/#join='+token);
+  await phone.locator('[name=password]').fill('member example');
+  await phone.getByRole('button',{name:'Join household'}).click();
+  const code=phone.locator('.hh-code');
+  await code.waitFor();
+  const status=await (await phone.request.get(origin+'/api/v1/auth/status')).json();
+  await background(true);
+  assert.equal(await code.isVisible(),false);
+  await phone.route('**/api/v1/auth/status',r=>r.abort(),{times:1});
+  await background(false);
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  assert.equal(await code.isVisible(),false);
+  await phone.getByRole('button',{name:'Try again'}).click();
+  await code.waitFor();
+  await background(true);
+  await revoke(status.household.device);
+  await background(false);
+  await phone.getByRole('heading',{name:'Unlock your library'}).waitFor();
+  assert.equal(await code.count(),0);
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('Household • a status reply from an earlier visit cannot uncover a revoked library', {skip:skipReason || false,timeout:30000},async t=>{
+  const {phone,rec,token,origin,post,background,revoke,settle}=await phoneFixture(t);
+  const {device}=await post('household/accept',{token,password:'member example',device:'Phone'});
+  const title='Sam’s private game';
+  const game=await post('games',{title});
+  await phone.goto(origin+'/game/'+game.id);
+  await phone.waitForFunction(name=>document.title.includes(name),title);
+  await settle();
+  // Keep unrelated refreshes offline so only the status response can reveal the screen.
+  await phone.route('**/api/v1/**',route=>route.request().url().endsWith('/auth/status')?route.continue():route.abort());
+  const status='**/api/v1/auth/status';
+  let release;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  let ready;
+  const held=new Promise(resolve=>{ready=resolve;});
+  await phone.route(status,async route=>{
+    const reply=await route.fetch();
+    ready();
+    await waiting;
+    await route.fulfill({response:reply});
+  },{times:1});
+  await background(true);
+  await background(false);
+  await held;
+  // The first check has a real, still valid answer. Leave a second time before delivery.
+  await background(true);
+  const hiddenTitle=await phone.title();
+  await revoke(device);
+  await phone.route(status,route=>route.abort(),{times:1});
+  await background(false);
+  release();
+  await phone.waitForFunction(()=>document.querySelector('#hh-retry') || !document.body.classList.contains('hh-covered'));
+  assert.equal(await phone.locator('.shell').isVisible(),false);
+  assert.equal(await phone.locator('#hh-retry').count(),1);
+  assert.equal(hiddenTitle,'Vestigo');
+  await phone.getByRole('button',{name:'Try again'}).click();
+  await phone.getByRole('heading',{name:'Unlock your library'}).waitFor();
+  assert.doesNotMatch(await phone.locator('body').innerText(),/Sam’s private game/);
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
 test('Household • a stalled lock hides both tabs, survives reload and finishes only for the outgoing device', {skip:skipReason || false, timeout:45000}, async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-stalled-switch-'));
   const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
