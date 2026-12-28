@@ -7,6 +7,7 @@ import { manualEntry, mergeCandidate, mergeGames, cleanTitle } from '../../servi
 import { normalizeTitle, closeTitles, givenTitle } from '../../services/titles.js';
 import { gameAchievements } from '../../services/achievements.js';
 import { cents, money, setSubscription, subscriptions, subKey } from '../../services/cost.js';
+import { reviewsFor } from '../../services/steamreviews.js';
 import { gameExpansions } from '../../services/expansions.js';
 import { TAG_KIND_NAMES } from '../../services/insights.js';
 import { undoChange, transferRepairs, listChanges, CHANGE_DOC } from '../../services/changes.js';
@@ -160,10 +161,12 @@ export function register(r, app, ctx) {
       // which games are on the page, in order, then what each of them shows
       const ids = db.prepare(`${gameOrderSQL(source, `${conditions} ${order}`)} ${conditions} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, ...rank, limit, offset).map((g) => g.id);
       const page = gamesOf(db, ids, source, source ? values : []);
+      // in order of its reviews, a game says what they are
+      if (q.sort === 'reviews') { const said = reviewsFor(db, ids); for (const g of page) g.steam_reviews = said.get(g.id) ?? null; }
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|reviews (Steam’s players, best first; each game then has steam_reviews)|match (exact title first when searching)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 

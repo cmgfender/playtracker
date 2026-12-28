@@ -1726,6 +1726,9 @@ html.big-type .card .kpis.k4.strip .kpi .value { white-space: normal; } /* (at t
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 0.8125rem; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ins-sub { margin: 14px 0 2px; font-size: 0.8125rem; color: var(--muted); font-weight: 600; }
+.card-h + .ins-sub { margin-top: 0; }
+.steam-lately { display: block; margin-top: 2px; }
 #g-about .chips a.chip { text-decoration: none; }
 .ttb .mrow { margin: 6px 0; }
 a.mrow.mlink { color: inherit; text-decoration: none; border-radius: 6px; }
