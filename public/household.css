@@ -63,3 +63,17 @@
 .hh-feedback:empty { display:none; }
 .hh-feedback { color:var(--good-ink); font-size:.875rem; }
 .hh-stack [role=alert]:not(:empty) { overflow-wrap:anywhere; }
+/* In the iPhone app a household's dialog is a sheet like every other: up from the bottom edge, over a
+   page that dims and stays sharp, with its buttons side by side across it. */
+html.in-app .hh-dialog::backdrop { background: rgb(0 0 0 / .35); backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (max-width: 600px) {
+  html.in-app .hh-dialog { margin: auto 0 0; width: 100%; max-width: 100%; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px); border: 0; border-radius: 34px 34px 0 0; padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px)); box-shadow: none; animation: sheet-in .4s cubic-bezier(.32, .72, 0, 1); }
+  html.in-app .hh-dialog h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; text-align: center; }
+  html.in-app .hh-dialog .hh-actions { flex-wrap: nowrap; }
+  html.in-app .hh-dialog .hh-actions .btn { flex: 1 1 0; min-height: 50px; }
+}
+@media (prefers-reduced-motion: reduce) { html.in-app .hh-dialog { animation: none; } }
+/* its sections are a segmented control, as the app's others are */
+html.in-app .hh-tabs { padding: 2px; gap: 0; background: color-mix(in srgb, var(--text) 9%, transparent); }
+html.in-app .hh-tabs button { color: var(--text); font-weight: 500; border-radius: 14px; }
+html.in-app .hh-tabs [aria-pressed=true] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
