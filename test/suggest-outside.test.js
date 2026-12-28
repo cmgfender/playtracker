@@ -107,6 +107,33 @@ describe('not in my library', () => {
     assert.deepEqual([titles(more), more.excluded_counts.shown], [['Fine', 'Middling'], 2]);
   });
 
+  test('a few plain words narrow the games, read here and never sent', async () => {
+    const RPG = [{ id: 12, name: 'Role-playing (RPG)' }]; const co = [{ id: 3, name: 'Co-operative' }];
+    known('Old Quest', 90, { genres: RPG, first_release_date: secs(1997) });
+    const short = known('New Quest', 85, { genres: RPG, game_modes: co, summary: 'A small quest about owls. And more.' });
+    const long = known('Endless Quest', 88, { genres: RPG });
+    known('Racer', 95, { genres: [{ id: 10, name: 'Racing' }] });
+    fake.times = { [short.id]: 8, [long.id]: 90 };
+    add('My Quest', { tags: { genre: ['Role-playing (RPG)'] } });
+    let r = await get({ q: '90s RPGs' });
+    assert.deepEqual([titles(r), r.asked, r.excluded_counts.not_asked], [['Old Quest'], { understood: ['1990 to 1999', 'Role-playing'], ignored: [] }, 3]);
+    assert.deepEqual(titles(await get({ q: 'short rpg' })), ['New Quest'], 'how long it takes is asked for all of them');
+    assert.deepEqual(titles(await get({ q: 'co-op' })), ['New Quest']);
+    r = await get({ q: 'owls' });
+    assert.deepEqual([titles(r), r.picks[0].about], [['New Quest'], 'A small quest about owls.']);
+    assert.deepEqual(titles(await get({ q: 'like My Quest' })).sort(), ['Endless Quest', 'New Quest', 'Old Quest'], 'a game of yours');
+    assert.deepEqual(titles(await get({ q: 'like Old Quest' })).sort(), ['Endless Quest', 'New Quest'], 'one you do not have');
+    r = await get({ q: 'zzyzx' });
+    assert.deepEqual([r.picks, r.asked.ignored], [[], ['zzyzx']]);
+    assert.ok(!fake.bodies.some((b) => /owls|zzyzx|My Quest/i.test(b)));
+  });
+
+  test('the next in a series you finished says so', async () => {
+    add('Dead Space', { status: 'beaten', rating: 9 });
+    known('Dead Space 2', 90, { first_release_date: secs(2011, 1, 25) });
+    assert.ok((await get()).picks[0].reasons.some((x) => x.id === 'series_next' && x.text === 'Next after Dead Space, which you rated 4.5 of 5'));
+  });
+
   test('the ranking follows your own ratings, also against the critics', async () => {
     rated(80, (i) => 9 - (i % 7));
     known('Praised', 95); known('Panned', 55);

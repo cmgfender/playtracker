@@ -111,19 +111,34 @@ export function parseAsk(raw, year) {
  * { ids: Set, understood: [text], ignored: [word] }: with nothing understood, no game fits.
  */
 export function askGames(db, raw, games, now = Date.now()) {
-  const q = parseAsk(raw, new Date(now).getFullYear());
+  return fitting(parseAsk(raw, new Date(now).getFullYear()), games, libraryFacts(db));
+}
+
+/** What the library knows of its games: { meta: Map id -> { release_date, ttb_main, summary }, tags: Map id -> as addTag() makes them }. */
+export function libraryFacts(db) {
   const meta = new Map(db.prepare('SELECT game_id, release_date, ttb_main, summary FROM game_meta').all().map((m) => [m.game_id, m]));
   const tags = new Map();
   for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'mode', 'perspective', 'franchise', 'developer', 'publisher')").iterate()) {
     if (!tags.has(t.game_id)) tags.set(t.game_id, { kinds: new Set(), all: [] });
-    const g = tags.get(t.game_id);
-    if (['genre', 'theme'].includes(t.kind) && t.name !== 'Indie') g.like = (g.like || new Set()).add(t.name);
-    if (!['franchise', 'developer', 'publisher'].includes(t.kind)) g.kinds.add(t.name);
-    g.all.push(t.name);
+    addTag(tags.get(t.game_id), t.kind, t.name);
   }
+  return { meta, tags };
+}
+
+export function addTag(g, kind, name) {
+  if (['genre', 'theme'].includes(kind) && name !== 'Indie') g.like = (g.like || new Set()).add(name);
+  if (!['franchise', 'developer', 'publisher'].includes(kind)) g.kinds.add(name);
+  g.all.push(name);
+  return g;
+}
+
+/**
+ * askGames() with the facts given. from: { games, tags } to find the "like" game in, when it is not one of `games`.
+ */
+export function fitting(q, games, { meta, tags }, from = { games, tags }) {
   const NONE = { kinds: new Set(), all: [] };
-  const named = q.like ? games.filter((g) => fold(g.title) === q.like || fold(g.title).startsWith(`${q.like} `)).sort((a, b) => a.title.length - b.title.length || a.id - b.id)[0] : null;
-  const its = named && tags.get(named.id)?.like;
+  const named = q.like ? from.games.filter((g) => fold(g.title) === q.like || fold(g.title).startsWith(`${q.like} `)).sort((a, b) => a.title.length - b.title.length || a.id - b.id)[0] : null;
+  const its = named && from.tags.get(named.id)?.like;
   let pool = games.filter((g) => {
     const m = meta.get(g.id);
     const t = tags.get(g.id) || NONE;
@@ -135,7 +150,7 @@ export function askGames(db, raw, games, now = Date.now()) {
     if (!q.any.every((names) => names.some((n) => t.kinds.has(n)))) return false;
     if (q.without.length && (!t.kinds.size || q.without.some((n) => t.kinds.has(n)))) return false;
     if (q.like) {
-      if (!its || g.id === named.id || !t.like) return false;
+      if (!its || g === named || !t.like) return false;
       if ([...its].filter((n) => t.like.has(n)).length < Math.max(1, Math.ceil(its.size / 2))) return false;
     }
     return true;

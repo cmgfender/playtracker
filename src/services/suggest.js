@@ -45,6 +45,8 @@ import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
 import { leanToward, ruledOut } from './gametaste.js';
 import { askGames } from './ask-games.js';
+import { seriesSteps, afterText, isLiked } from './suggest-order.js';
+import { usualNow } from './suggest-usual.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -76,6 +78,11 @@ const PLAYED_LOT = 20 * 60; // minutes: nobody plays a game that long without li
 const PLAYED_SHARE = 0.75; // ... which says a little less than stars do
 const LIKED_MOST = 40; // games it is compared with
 const SCORE_CAP = 0.05;
+// the next in a series after one you finished: more when you rated that one 4 of 5 or higher
+const NEXT = 0.03;
+const NEXT_LIKED = 0.06;
+// what is left of a typical main story fits the time you have: from halfway in, as early on it says little
+const LAST_SITTING = 0.9;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
 const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', paused: 'Marked Paused' };
 // What is kept about a pick, one line a game:
@@ -408,8 +415,13 @@ function signals(g, ctx) {
   // (not on a replay: the hours played include the first run, so they say nothing of how far this one is)
   if (s.finish == null && g.ttb_main > 0 && g.minutes >= 60 && g.minutes < g.ttb_main && !g.finished_on && !['completed', 'beaten', 'dropped'].includes(g.status)) {
     const p = g.minutes / g.ttb_main;
+    const left = g.ttb_main - g.minutes;
     s.finish = p * p * 0.8;
-    why.finish = { text: `About ${fmt(roughly(g.ttb_main - g.minutes))} left of a typical main story (${fmt(roughly(g.ttb_main))})`, value: Math.round(p * 100), id: 'time_to_beat' };
+    why.finish = { text: `About ${fmt(roughly(left))} left of a typical main story (${fmt(roughly(g.ttb_main))})`, value: Math.round(p * 100), id: 'time_to_beat' };
+    if (M != null && p >= 0.5 && left <= M && daysSince != null && daysSince < 180) {
+      s.finish = LAST_SITTING;
+      why.finish = { text: `About ${fmt(roughly(Math.max(5, left)))} left of a typical main story: you could finish it this time`, value: Math.round(p * 100), id: 'last_sitting' };
+    }
   }
 
   // dusty / fresh
@@ -452,6 +464,18 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, commitment, lastAt: lastAt || null };
 }
 
+const ABOUT = 170; // characters
+/** The first sentence of IGDB's summary, cut at a word when it runs long, or null. */
+export function firstSentence(text) {
+  const all = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!all) return null;
+  // (not at an initial or "vs.", "Dr.", "No.": the sentence goes on)
+  const end = /(?<!\b(?:[A-Z]|vs|Dr|Mr|Mrs|Ms|St|No|Vol|Inc|Ltd|Jr|Sr))[.!?]["”’)]?(?= ["“‘(]?[\p{Lu}\d])/u.exec(all);
+  const one = end ? all.slice(0, end.index + end[0].length) : all;
+  if (one.length <= ABOUT) return one;
+  return `${one.slice(0, ABOUT).replace(/\s+\S*$/, '').replace(/[,;:–—-]+$/, '')}…`;
+}
+
 /** What an answer says of the forecast behind it, or null without one. */
 export const forecastSummary = (ahead) => ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks };
 
@@ -471,15 +495,18 @@ export function forecastWhy(f, all) {
 /**
  * Picks for the given time and mode.
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
- *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"), now }
+ *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"),
+ *         usual (start from the time you usually have at this hour; minutes is for when that is not known), now }
  */
 export function suggest(db, opts = {}) {
   const now = opts.now ?? Date.now();
   const mode = opts.mode ?? 'auto';
   const def = MODES[mode];
   if (!def) throw new HttpError(400, `mode must be one of ${Object.keys(MODES).join(', ')}`);
-  const long = opts.minutes === 'long';
-  let M = long ? LONG : opts.minutes == null || opts.minutes === '' ? null : Number(opts.minutes);
+  const usual = opts.usual ? usualNow(db, now) : null;
+  const given = usual ? usual.minutes : opts.minutes;
+  const long = given === 'long';
+  let M = long ? LONG : given == null || given === '' ? null : Number(given);
   if (M != null && !(Number.isFinite(M) && M >= 5 && M <= 1440)) throw new HttpError(400, 'minutes must be 5..1440 or "long"');
   if (M == null && def.minutes) M = def.minutes;
   if (M != null) M = Math.round(M);
@@ -549,6 +576,7 @@ export function suggest(db, opts = {}) {
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
   const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
+  const steps = fresh.length ? seriesSteps(db, now).of : new Map();
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -570,6 +598,11 @@ export function suggest(db, opts = {}) {
       c.score = clamp01(c.score + Math.max(-1, Math.min(1, above)) * SCORE_CAP);
       if (above >= 0.5) c.x.why.general = { text: `IGDB’s players rate it ${Math.round(m.score)} of 100`, value: Math.round(m.score), id: 'igdb_score', first: 0.6 };
     }
+    const step = c.x.s.fresh > 0 && !c.x.edition ? steps.get(c.g.id) : null;
+    if (step?.after) {
+      c.score = clamp01(c.score + (isLiked(step.after) ? NEXT_LIKED : NEXT));
+      c.x.why.next = { text: afterText(step.after), value: step.after.id, id: 'series_next', first: 2.5 };
+    } else if (step?.before) c.x.why.before = { text: `${step.before.title} came before it, and you have that one too`, value: step.before.id, negative: true };
     const like = alike.get(c.g.id);
     if (like) {
       c.score = clamp01(c.score - ALIKE * like.share);
@@ -618,18 +651,22 @@ export function suggest(db, opts = {}) {
     const keep = db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)');
     for (const c of picks) if (c.forecast) unmemoized(db, keep.run(c.g.id, c.forecast.value, ahead.usual, now));
   } catch { /* a library opened read-only: nothing is kept */ }
+  // what a game you barely know is, in a sentence
+  const about = new Map(db.prepare('SELECT game_id, summary FROM game_meta WHERE summary IS NOT NULL AND game_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(picks.filter((c) => c.x.s.fresh > 0 || c.g.minutes < 60).map((c) => c.g.id))).map((m) => [m.game_id, firstSentence(m.summary)]));
 
   return {
     mode,
     mode_label: def.label,
     minutes: M,
     long,
+    usual, // the time was set from this
     platform: platforms.size ? [...platforms].join(',') : null,
     chase,
     seed,
     count,
     typical_session_minutes: overall != null ? Math.round(overall) : null,
-    picks: picks.map((c) => pickOut(c, def)),
+    picks: picks.map((c) => ({ ...pickOut(c, def), about: about.get(c.g.id) ?? null })),
     considered: scored.length,
     asked: asked && { understood: asked.understood, ignored: asked.ignored },
     tonight: mood,
@@ -648,6 +685,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   const reasons = order.slice(0, 3).map(({ k, r }) => ({ id: r.id || k, text: r.text, value: r.value }));
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
+  if (x.why.before) reasons.push({ id: 'series_before', text: x.why.before.text, value: x.why.before.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
   if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });

@@ -16,6 +16,7 @@ export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60,
 export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['tried', 'Give it a real try'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me'], ['outside', 'Not in my library']];
 const SNOOZE_DAYS = 7;
 const LONG_DAYS = 30; // "Too long for now"
+const TIME_HOLDS = 6 * 3_600_000; // the time you have is about now: after this it starts from what you usually play at the hour
 
 function prefs() {
   let p = {};
@@ -25,6 +26,7 @@ function prefs() {
     mode: MODES.some(([v]) => v === p.mode) ? p.mode : 'auto',
     platform: typeof p.platform === 'string' ? p.platform : '',
     chase: !!p.chase,
+    at: Number(p.at) || 0, // when the time was last chosen
   };
 }
 function savePrefs(p) { try { localStorage.setItem(LS, JSON.stringify({ ...p, q: undefined })); } catch { /* private mode */ } }
@@ -71,12 +73,13 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     <div class="vh" aria-live="polite" data-sg-live></div>`;
   if (p.platform && !platforms.includes(p.platform)) p.platform = '';
   const body = host.querySelector('[data-sg-body]');
-  /** The choices that mean something in this mood: a game you do not have has no session to fit, and is not searched for in words. */
+  /** The choices that mean something in this mood: a game you do not have has no session to fit. */
   const controls = () => {
     host.querySelector('[data-sg-chase]').hidden = p.mode !== 'finish';
-    for (const k of ['.sg-time', '.sg-ask']) host.querySelector(k).hidden = p.mode === 'outside';
+    host.querySelector('.sg-time').hidden = p.mode === 'outside';
   };
   controls();
+  const times = () => host.querySelectorAll('[data-sg-min]').forEach((b) => b.classList.toggle('on', b.dataset.sgMin === String(p.minutes)));
   const live = host.querySelector('[data-sg-live]');
   const say = (t) => { live.textContent = ''; requestAnimationFrame(() => { live.textContent = t; }); };
 
@@ -92,9 +95,10 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     body.setAttribute('aria-busy', 'true');
     const q = { mode: p.mode, count: '3' };
     if (p.minutes != null && p.mode !== 'outside') q.minutes = String(p.minutes);
+    if (p.mode !== 'outside' && Math.abs(Date.now() - p.at) > TIME_HOLDS) q.usual = 'true';
     if (p.platform) q.platform = p.platform;
     if (p.chase && p.mode === 'finish') q.chase = 'true';
-    if (p.q && p.mode !== 'outside') q.q = p.q;
+    if (p.q) q.q = p.q;
     if (round.seed != null) q.seed = String(round.seed);
     if (round.seen.length) q.exclude = round.seen.join(',');
     try {
@@ -112,6 +116,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       round.seed = d.seed;
       round.first ??= d.seed;
       round.data = d;
+      if (d.usual) { p.minutes = d.usual.minutes; round.key = roundKey(p); times(); }
       round.order = d.picks.map((_, i) => i);
       draw();
       if (announce) say(d.picks.length ? `Suggested: ${d.picks[0].title}${d.picks.length > 1 ? `, or ${d.picks.slice(1).map((x) => x.title).join(' or ')}` : ''}` : 'Nothing to suggest');
@@ -120,6 +125,14 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       body.removeAttribute('aria-busy');
       body.innerHTML = `<p class="muted small" style="margin:0">Suggestions did not load: ${esc(e.message)}. <button class="link linkbtn" data-sg-act="retry">Try again</button></p>`;
     }
+  }
+
+  /** What was made of the words typed. */
+  function askedNote(d) {
+    const quoted = (list) => list.map((w) => `“${esc(w)}”`).join(', ');
+    return !d.asked ? '' : `<p class="small muted sg-note" data-sg-asked><span>${d.asked.understood.length
+      ? `Looking for: <b>${d.asked.understood.map(esc).join(' · ')}</b>.${d.asked.ignored.length ? ` Nothing matched ${quoted(d.asked.ignored)}.` : ''}`
+      : 'Vestigo didn’t catch that. Try a genre, a decade, a length or a game you liked.'}</span> <button class="link linkbtn" data-sg-act="unask">Clear</button></p>`;
   }
 
   function draw() {
@@ -131,11 +144,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (count) count.textContent = d.considered ? `${plural(d.considered, 'game')} considered` : '';
     if (d.mode === 'outside') { outside(d, picks); restoreFocus(keep); return; }
     const setAside = d.excluded_counts.snoozed + d.excluded_counts.never + (d.excluded_counts.not_for_me || 0);
-    const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''} <button class="link linkbtn" data-sg-act="taste">Your taste</button></p>`;
-    const quoted = (list) => list.map((w) => `“${esc(w)}”`).join(', ');
-    const asked = !d.asked ? '' : `<p class="small muted sg-note" data-sg-asked><span>${d.asked.understood.length
-      ? `Looking for: <b>${d.asked.understood.map(esc).join(' · ')}</b>.${d.asked.ignored.length ? ` Nothing matched ${quoted(d.asked.ignored)}.` : ''}`
-      : 'Vestigo didn’t catch that. Try a genre, a decade, a length or a game you liked.'}</span> <button class="link linkbtn" data-sg-act="unask">Clear</button></p>`;
+    const foot = `<p class="sg-foot tiny muted"><span>${d.usual ? `Set to ${TIMES.find(([v]) => v === d.usual.minutes)[2].toLowerCase()}: about what you play on ${esc(d.usual.when)}. ` : ''}Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''} <button class="link linkbtn" data-sg-act="taste">Your taste</button></p>`;
+    const asked = askedNote(d);
     const mood = !d.tonight ? '' : `<p class="small muted sg-note" data-sg-tonight><span>Not in the mood for ${d.tonight.games.map((g) => esc(g.title)).join(', ')}. Back to normal at ${new Date(d.tonight.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span> <button class="link linkbtn" data-sg-act="cheer">Reset</button></p>`;
     if (!picks.length) {
       const ex = d.excluded_counts;
@@ -148,17 +158,19 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const label = MODES.find(([v]) => v === d.mode)?.[1] || d.mode;
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
-    // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick)
-    const line = (a) => (a.reasons.find((r) => r.id === 'forecast') || a.reasons.find((r) => !['fit', 'fit_long', 'status', 'passed', 'taste', 'tonight'].includes(r.id)) || a.reasons[0])?.text || '';
+    // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick), else what it is
+    const line = (a) => (a.reasons.find((r) => ['forecast', 'series_next', 'like_liked', 'edition', 'last_sitting'].includes(r.id))?.text || a.about
+      || a.reasons.find((r) => !['fit', 'fit_long', 'series_before', 'status', 'passed', 'taste', 'tonight'].includes(r.id))?.text || a.reasons[0]?.text || '');
     body.innerHTML = `${asked}${mood}${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
         <div class="sg-info">
           <h3 class="sg-title"><a href="/game/${m.game_id}" data-link>${esc(m.title)}</a></h3>
           <div class="sg-meta small muted">${metaLine(m)}</div>
+          ${m.about ? `<p class="sg-about small">${esc(m.about)}</p>` : ''}
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
-            return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}</span></li>`;
+            const info = r.id === 'fit_long' || r.id === 'series_before' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}${r.id === 'series_before' ? ` <a class="link" href="/game/${r.value}" data-link>See it</a>` : ''}</span></li>`;
           }).join('')}</ul>
         </div>
         <div class="sg-act">
@@ -185,10 +197,11 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   function outside(d, picks) {
     const no = d.excluded_counts.not_for_me;
     const foot = `<p class="sg-foot tiny muted"><span>Games from IGDB${p.platform ? ` for ${esc(plat(p.platform).label)}` : ' for what you play on'}. Ones you have or wished for are left out.</span>${no ? ` <button class="link linkbtn" data-sg-act="manage">${plural(no, 'game')} set aside</button>` : ''}${d.excluded_counts.ruled_out ? ` <button class="link linkbtn" data-sg-act="taste">${plural(d.excluded_counts.ruled_out, 'game')} of a kind you never want</button>` : ''}</p>`;
+    const asked = askedNote(d);
     const empty = (b, text) => { body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>${b}</b> ${text}</p></div>`; };
     if (d.needs === 'igdb') return empty('This needs game details from IGDB.', 'Vestigo only knows the games in your library by itself. IGDB is free: <a class="link" href="/settings#metadata" data-link>set it up in Settings</a>.');
     if (d.needs === 'platform') return empty('Vestigo can’t tell which games you could play.', p.platform ? 'It doesn’t know what this platform runs. Choose another one.' : 'Connect an account, or add a game and say what you played it on.');
-    if (!picks.length) { body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b> You have every well-known game here, or set it aside.</p></div>${foot}`; return; }
+    if (!picks.length) { body.innerHTML = `${asked}<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b> ${d.asked ? 'No well-known game you don’t have fits those words.' : 'You have every well-known game here, or set it aside.'}</p></div>${foot}`; return; }
     const n = d.no_forecast;
     const best = 'These are the ones IGDB’s players rate highest.';
     const how = !shows('ratings') ? '' : d.forecast ? `Highest guess first, from the ${d.forecast.ratings.toLocaleString()} games you rated. On those, a guess is off by about ${Math.round(d.forecast.error * 5) / 10} stars.`
@@ -196,12 +209,13 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
         : `Vestigo can’t guess your ratings: tested on the ${n.rated.toLocaleString()} games you rated, its guesses weren’t good enough to go by. ${best}`;
     const [m, ...alts] = picks;
     const link = (inner, more = '') => (m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener"${more}>${inner}</a>` : inner);
-    body.innerHTML = `${how ? `<p class="small muted sg-note" data-sg-how><span>${how}</span></p>` : ''}
+    body.innerHTML = `${asked}${how ? `<p class="small muted sg-note" data-sg-how><span>${how}</span></p>` : ''}
       <div class="sg-main">
         <div class="sg-cover">${cover(m)}</div>
         <div class="sg-info">
           <h3 class="sg-title">${link(esc(m.title))}</h3>
           <div class="sg-meta small muted"><span>${m.year}</span>${m.played_on.length ? `<span>${m.played_on.map(esc).join(', ')}</span>` : ''}${m.genres.length && shows('genres') ? `<span>${m.genres.map(esc).join(', ')}</span>` : ''}</div>
+          ${m.about ? `<p class="sg-about small">${esc(m.about)}</p>` : ''}
           <ul class="sg-why">${m.reasons.map((r) => `<li data-r="${esc(r.id)}">${icon('check', 'ic-16')}<span>${esc(r.text)}</span></li>`).join('')}</ul>
         </div>
         <div class="sg-act">
@@ -283,8 +297,9 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (!t || !host.contains(t)) return;
     if (t.matches('a[data-link]')) { taken(main()); if (close) { e.preventDefault(); close(); navigate(t.getAttribute('href')); } return; }
     if (t.dataset.sgMin) {
-      host.querySelectorAll('[data-sg-min]').forEach((b) => b.classList.toggle('on', b === t));
       p.minutes = t.dataset.sgMin === 'long' ? 'long' : Number(t.dataset.sgMin);
+      p.at = Date.now();
+      times();
       return changed();
     }
     if (t.matches('[data-sg-chase]')) { t.classList.toggle('on'); p.chase = t.classList.contains('on'); return changed(); }
