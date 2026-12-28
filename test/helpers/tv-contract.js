@@ -40,6 +40,11 @@ export const SHOWCASE = {
     reached: [{ text: 'str', 'day?': 'str', 'category?': 'str', 'game_id?': 'int' }],
     coming: [{ text: 'str', 'percent?': 'num' }],
   },
+  'secret_trophies?': {
+    found: 'int', total: 'int', themes: [{ name: 'str', found: 'int', total: 'int' }], rarities: [{ name: 'str', found: 'int', total: 'int' }],
+    recent: [{ id: 'str', name: 'str', theme: 'str', 'rarity?': 'str', day: 'str', 'note?': 'str', 'games?': [{ game_id: 'int', title: 'str', 'cover_url?': 'str' }] }],
+    'riddles?': [{ theme: 'str', 'rarity?': 'str', hint: 'str', 'close?': 'bool' }],
+  },
   'trophy_case?': {
     minutes: 'num', games: 'int', achievements: 'int', 'gamerscore?': 'int', 'platinums?': 'int', 'completed?': 'int',
     'rarest?': { 'name?': 'str', 'description?': 'str', 'icon_url?': 'str', 'rarity?': 'num', 'unlocked_at?': 'num', 'game_id?': 'int', 'title?': 'str', 'platform?': 'str' },
