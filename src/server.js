@@ -587,7 +587,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       }
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
     } catch (error) {
-      const err = fullDisk(error);
+      // a body's { "toString": 1 } where text or a number belongs: JavaScript refuses to read it as either.
+      // The sender's slip, like any other value of the wrong kind
+      const unreadable = error instanceof TypeError && error.message === 'Cannot convert object to primitive value' && req.method !== 'GET' && Object.keys(ctx.body).length > 0;
+      const err = unreadable ? new HttpError(400, 'A value in this request is of the wrong kind.') : fullDisk(error);
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
       // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
       if (req.destroyed && !req.complete) {

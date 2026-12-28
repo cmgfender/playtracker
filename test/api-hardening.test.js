@@ -25,6 +25,19 @@ describe('API hardening', () => {
     try { close?.(); } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test('an object that cannot be read as text or a number is the sender\'s error, not the server\'s', async () => {
+    const odd = { toString: 1 };
+    const send = (method, p, body) => fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    for (const [method, p, body] of [['POST', '/tokens', { name: odd }], ['POST', '/sessions', { game_id: 1, hours: odd }], ['POST', '/suggest/feedback', { game_id: odd }],
+      ['POST', '/timer/stop', { minutes: odd }], ['POST', '/duplicates/dismiss', { key: odd }], ['POST', '/legends/eras', { name: 'x', from: odd, to: '2026-01-01' }], ['PATCH', '/entries/1', { played_on: odd }]]) {
+      const r = await send(method, p, body);
+      assert.equal(r.status, 400, `${method} ${p}`);
+      assert.match((await r.json()).error, /wrong kind|whole (number of )?minutes/);
+    }
+    // and it changed nothing
+    assert.equal((await (await fetch(`${base}/games`)).json()).total, 1);
+  });
+
   test('a text/plain body to a JSON route is not a server error', async () => {
     const r = await fetch(`${base}/games/1`, { method: 'PATCH', headers: { 'Content-Type': 'text/plain' }, body: 'title=x' });
     assert.ok(r.status < 500, `status ${r.status}`);
