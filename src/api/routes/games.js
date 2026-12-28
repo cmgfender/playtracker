@@ -17,7 +17,7 @@ import { earliestLaunch } from '../../services/release-evidence.js';
 import { compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
 import { assumedSql } from '../../services/assumed.js';
-import { HttpError, recordId, routeId, toInt } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, wholeMinutes } from '../../util.js';
 import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
@@ -179,8 +179,8 @@ export function register(r, app, ctx) {
     if (c.body.history != null) {
       const x = c.body.history;
       if (typeof x !== 'object' || Array.isArray(x)) throw new HttpError(400, 'history must be { minutes, first_played_at?, last_played_at?, coarse? }');
-      const minutes = Number(x.minutes);
-      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'history.minutes must be a whole number of minutes, 0 or more');
+      const minutes = wholeMinutes(x.minutes, 'history.minutes');
+      if (minutes > 10_000_000) throw new HttpError(400, 'history.minutes must be a whole number of minutes, 0 or more');
       const start = timeField(x, 'first_played_at');
       const end = timeField(x, 'last_played_at');
       if (start && end && end < start) throw new HttpError(400, 'history.last_played_at must be after history.first_played_at');

@@ -64,6 +64,37 @@ describe('play timer', () => {
     assert.equal((await ok('POST', '/timer/stop', {})).session.minutes, 1);
   });
 
+  test('a malformed correction never stops a timer or adds a session', async () => {
+    const t = await start();
+    clock.advance(90 * MIN);
+    for (const minutes of ['1:30', '60 minutes', '3e1', [20], true, { toString: 3 }, 1.9, 1e-7]) {
+      for (const path of ['/timer/stop?dry_run=true', '/timer/stop']) {
+        await refused('POST', path, { id: t.id, minutes }, 400);
+        assert.equal((await h.get('/timer')).id, t.id);
+      }
+    }
+    assert.equal((await sessions()).length, 0);
+    assert.equal((await h.post('/timer/stop', { id: t.id, minutes: ' 90 ' })).session.minutes, 90);
+  });
+
+  test('the first minute of release day belongs to that day, even after rounding', async () => {
+    const game = await h.post('/games', { title: 'A midnight release', played_on: 'N64' });
+    const memory = { platform: 'n64', release_on: '2026-03-19' };
+    h.db.prepare('UPDATE entries SET meta=? WHERE game_id=?').run(JSON.stringify({ played_on: 'N64', memory }), game.id);
+    const midnight = local(2026, 3, 19);
+    clock.set(midnight - 1);
+    await refused('POST', '/timer/start', { game_id: game.id }, 400);
+    assert.equal((await h.get('/timer')).running, false);
+    clock.set(midnight);
+    const t = await start(game.id);
+    clock.advance(90_000);
+    const r = await h.post('/timer/stop', { id: t.id });
+    assert.equal(r.session.minutes, 2);
+    assert.equal(r.session.started_at, midnight);
+    assert.equal(r.session.ended_at - r.session.started_at, 2 * MIN);
+    assert.equal((await sessions(game.id)).length, 1);
+  });
+
   test('a timer left running asks how long, and keeps the time until it is told', async () => {
     const t = await start(); clock.advance(14 * HOUR);
     assert.equal((await ok('GET', '/timer')).forgotten, true);

@@ -1,9 +1,9 @@
 // The play timer: one at a time, kept by the server so any device can start or stop it.
 import { tx } from '../../db.js';
-import { HttpError, recordId, toInt, fmtMinutes } from '../../util.js';
+import { HttpError, recordId, wholeMinutes, fmtMinutes } from '../../util.js';
 import { timerState, startTimer, pauseTimer, resumeTimer, discardTimer, timedPlay, finishTimer, countedBy } from '../../services/timer.js';
 import { checkSelectedGame, timeField } from './common.js';
-import { prepareSession } from './sessions.js';
+import { checkSessionDay, prepareSession } from './sessions.js';
 
 const STATE = '{ running: false } | { running: true, id, paused, started_at, seconds (played so far, without pauses), forgotten (over 12 hours), game: { id, title, cover_url, created_at } | null (deleted since), title }';
 const ID = 'id: the timer you mean (from GET /timer): refused with 409 when it was stopped or replaced since';
@@ -30,8 +30,8 @@ export function register(r, app, ctx) {
       throw err;
     }
     const out = startTimer(db, game, { startedAt, now });
-    // (a game that is not out yet is refused now, not when hours are waiting to be saved)
-    prepareSession(ctx, { game_id: gameId, minutes: 1, started_at: out.started_at - 60_000, ended_at: out.started_at }, now);
+    // Check the actual start, including the first minute of release day.
+    checkSessionDay(ctx, gameId, out.started_at);
     return out;
   })), {
     summary: 'Start the play timer on a game. 409 timer_running when one is running, 409 already_counted when a linked account already counts the game’s hours (send anyway: true to time it all the same)',
@@ -43,7 +43,7 @@ export function register(r, app, ctx) {
   r.post('/api/v1/timer/stop', (c) => {
     const b = c.body || {};
     const now = Date.now();
-    const minutes = b.minutes == null ? null : toInt(b.minutes) ?? NaN;
+    const minutes = b.minutes == null ? null : wholeMinutes(b.minutes);
     const play = timedPlay(db, { id: idOf(c), minutes, now });
     if (play.minutes == null) {
       if (!dry(c)) { finishTimer(db); told(); }

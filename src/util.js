@@ -61,6 +61,15 @@ export function recordId(value) {
   return id;
 }
 
+// For user-entered durations, accept the entire field or refuse the write.
+// A missing/blank value is distinct from an explicit zero that clears history.
+// Each caller applies its own upper limit before storing the result.
+export function wholeMinutes(value, field = 'minutes') {
+  const n = typeof value === 'string' && /^\d+(?:\.0+)?$/.test(value.trim()) ? Number(value) : value;
+  if (!Number.isInteger(n) || n < 0) throw new HttpError(400, `${field} must be a whole number of minutes, 0 or more`);
+  return n;
+}
+
 export const toInt = (v, def = null) => {
   if (v === undefined || v === null || v === '') return def;
   const n = Number.parseInt(v, 10);

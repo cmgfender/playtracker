@@ -21,7 +21,7 @@ import { END as CONSOLE_END } from '../../services/playoptions.js';
 import { weeklySummary, summaryText } from '../../services/digest.js';
 import { destination, sendSummary } from '../../services/webhook.js';
 import { withFacts } from '../../services/facts.js';
-import { HttpError, recordId, routeId, toInt, fmtMinutes as fmtMins } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, wholeMinutes, fmtMinutes as fmtMins } from '../../util.js';
 import { checkSelectedGame, platformParam, STATUSES, timeField, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
@@ -371,14 +371,15 @@ export function register(r, app, ctx) {
     const b = c.body || {};
     if (!('memory_year' in b)) checkSelectedGame(db, e.game_id, b.expected_game);
     checkSelectedCopy(e, b.expected_copy);
+    const minutes = 'minutes' in b ? wholeMinutes(b.minutes) : null;
     const of = `the ${fmtMins(e.baseline_min)} from before tracking of ${gameTitle(e.game_id)}`;
     const label = 'memory_year' in b ? (b.memory_year===null ? 'Removed the play year for ' : 'Updated the play year for ')+gameTitle(e.game_id) : b.confirm ? `Kept the dates of ${of}` : b.acknowledge ? `Kept your dates of ${of}` : b.reset ? `Let ${BRAND.name} date ${of} again`
       : b.mode === 'undated' ? `Took ${of} out of charts` : b.mode === 'auto' ? `Put ${of} back in charts`
         : Array.isArray(b.stretches) ? `Split ${of} into ${b.stretches.length} stretches`
-        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(Number(b.minutes) || 0)}` : `Set the dates of ${of}`;
-    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c));
+        : 'minutes' in b ? `Set the hours played before adding ${gameTitle(e.game_id)} to ${fmtMins(minutes)}` : `Set the dates of ${of}`;
+    return fix(c, { kind: 'history', label, scope: { games: [e.game_id] } }, () => historyPatch(c, minutes));
   }, HISTORY_DOC);
-  function historyPatch(c) {
+  function historyPatch(c, minutes) {
     const id = routeId(c.params.id);
     const e = db.prepare('SELECT * FROM entries WHERE id = ?').get(id);
     if (!e) throw new HttpError(404, 'Entry not found');
@@ -386,11 +387,9 @@ export function register(r, app, ctx) {
     // a game you added by hand: the hours you played before adding it are its history (set, or
     // changed, here); platforms report theirs
     const byHand = e.account_id == null && (e.platform === 'manual' || isPlaythrough(e));
-    let minutes = null;
-    if ('minutes' in b) {
+    if (minutes != null) {
       if (!byHand) throw new HttpError(400, 'Only a game added by hand takes hours played before it was added: platforms report their own');
-      minutes = Number(b.minutes);
-      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
+      if (minutes > 10_000_000) throw new HttpError(400, 'minutes must be a whole number of minutes, 0 or more');
     }
     if (!e.baseline_min && !(minutes > 0) && !('memory_year' in b)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
@@ -446,8 +445,7 @@ export function register(r, app, ctx) {
         if (e0 < s0) throw new HttpError(400, `Stretch ${i + 1} ends before it starts`);
         checkStart(s0);
         if (ts && s0 >= ts) throw new HttpError(400, `Stretch ${i + 1} starts after tracking began. Play from then on is already counted`);
-        const m = x.minutes == null || x.minutes === '' ? null : Number(x.minutes);
-        if (m != null && (!Number.isInteger(m) || m < 0)) throw new HttpError(400, `Stretch ${i + 1} needs hours of 0 or more (minutes: a whole number)`);
+        const m = x.minutes == null || x.minutes === '' ? null : wholeMinutes(x.minutes, `Stretch ${i + 1} minutes`);
         return [s0, ts ? Math.min(e0, ts - 1) : e0, m];
       }).sort((x, y) => x[0] - y[0]);
       for (let i = 1; i < rows.length; i++) if (rows[i][0] <= rows[i - 1][1]) throw new HttpError(400, 'Two stretches overlap. Each has to start after the one before it ends');
