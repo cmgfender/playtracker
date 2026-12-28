@@ -81,7 +81,7 @@ export async function captures(view, stale) {
     stills?.();
     busy = false;
     count.textContent = '';
-    folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your iPhone album.</p>
+    folder.innerHTML = `<p>Free with your server. Files here are shared with anyone who can open your library. This is separate from your ${DEVICE} album.</p>
       <button class="btn ghost" data-folder-open>Open server folder</button>`;
   }
   async function load(refresh) {
@@ -95,7 +95,7 @@ export async function captures(view, stale) {
       const response = await api('/captures' + (refresh ? '?refresh=1' : ''), {live:true,opening:true});
       if (ticket !== revision || stale() || !activeSession()) return;
       if (response?.configured === false) {
-        folder.innerHTML = phone ? closeButton + `<p>No server folder is connected. For a private phone album, choose <b>Open iPhone captures</b> above.</p>
+        folder.innerHTML = phone ? closeButton + `<p>No server folder is connected. For a private album on this ${DEVICE}, choose <b>Open ${DEVICE} captures</b> above.</p>
           <details><summary>Set up a shared server folder</summary>${setup}</details>` : setup;
         return;
       }
