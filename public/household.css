@@ -65,6 +65,9 @@
 .hh-field select { max-width:100%; text-overflow:ellipsis; }
 .hh-guide :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 div.hh-guide { container-type:inline-size; }
+.hh-dialog .hh-guide[hidden] { display:none; }
+.hh-target:not([hidden]) { display:grid; gap:8px; min-width:0; }
+.hh-target .input[aria-invalid=true] { border-color:var(--danger); }
 @container (max-width:18rem) {
   .hh-paths { grid-template-columns:minmax(0,1fr); }
   .hh-snippet>div { flex-wrap:wrap; }

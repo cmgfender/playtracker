@@ -26,16 +26,22 @@ As the Owner, open **Settings → Household → Members → Access away from hom
 
 **Protect the whole site first.** The web port serves the entire app, including administration. Do not forward it directly from your router or publish it with an unrestricted tunnel. Limit access to the people you invite. A gateway login and a Household membership serve separate purposes. Confirm that someone outside the allowed group cannot reach Vestigo.
 
-Use the host port shown in your container settings when connecting through the server, or port 7720 on the container network. Keep the original Host header, including a nonstandard port, and disable API caching. Before setting `VESTIGO_SECURE_COOKIE=true`, verify that HTTPS also works at home. Set `VESTIGO_TRUST_PROXY=true` only if clients must pass through a trusted proxy that sets the visitor address. See the [server settings](../README.md#configuration).
+**On Unraid**, open **Docker → Vestigo → Edit**. Check **WebUI Port**. If the host maps 18772 to 7720, enter `tower:18772` under **Server and port**. Replace `tower` with the name or LAN IP your proxy can reach. The examples and copy buttons update as you type. This field accepts an HTTP destination and stays in the guide. It changes no container settings.
+
+- **Tailscale in the Vestigo container** uses the internal port. Enable **Use Tailscale**, set **Tailscale Serve** to **Serve** and **Tailscale Serve Port** to **7720**. Apply and approve the container from its log. Give the intended devices access to this machine.
+- **Tailscale on the Unraid host** uses the mapped port. Confirm it works locally on the host before copying the command. A proxy on Vestigo’s Docker network can use the container name and internal port 7720.
+- **Existing installations** may already have **Secure cookie** and **Trust proxy** in the expanded container settings. Edit those entries if present. Avoid adding duplicate variables.
+
+Use your HTTPS hostname in **Address to check**. Keep the original Host header, including a nonstandard port, and disable API caching. Before setting `VESTIGO_SECURE_COOKIE=true`, verify that HTTPS also works at home. Set `VESTIGO_TRUST_PROXY=true` only if clients must pass through a trusted proxy that sets the visitor address. See the [server settings](../README.md#configuration).
 
 ### Check the address before sending an invitation
 
 1. Enter your HTTPS hostname without any path, password or invitation. If you already have one, choose **I already have an address**. A private network that already reaches your regular LAN address can use that address directly.
 2. Choose **Check on phone**. Switch off Wi-Fi and connect the private network if needed. Scan the QR or open **Copy test link** on the phone within ten minutes. If the gateway asks you to sign in first, do so and reopen the test link if necessary.
 3. Enter the six digits on the original device. If the phone shows a different app or a Vestigo password prompt, stop and check the destination. A successful check confirms that phone reached this installation. Someone else’s access and the gateway’s restrictions need separate checks.
-4. Choose **Add member → Invite a device** and select the checked address. Both the private link and QR update. Send one to the intended person only. The test code cannot join the household. Creating a replacement invitation retires the earlier one.
+4. Choose **Invite someone** on the success screen to use the checked address straight away. You can also go back later and choose **Add member → Invite a device**, then select the checked address. Both the private link and QR update. Send one to the intended person only. The test code cannot join the household. Creating a replacement invitation retires the earlier one.
 
-The current address stays selected by default. The checked address is available to the owner device for up to 24 hours, ending earlier on lock, sign-out or server restart. **Forget address** removes the choice. To cancel a pending invitation, go to **Invitations → Cancel**. To end access for a joined phone, revoke it under **Devices**. To close the network route, disable it at the gateway.
+Ordinary invitations start with the current address. The **Invite someone** shortcut selects the address you just confirmed while it is still available. The checked address is available to the owner device for up to 24 hours, ending earlier on lock, sign-out or server restart. **Forget address** removes the choice. To cancel a pending invitation, go to **Invitations → Cancel**. To end access for a joined phone, revoke it under **Devices**. To close the network route, disable it at the gateway.
 
 ## Daily use
 
