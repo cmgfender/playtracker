@@ -482,6 +482,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       // platform: by device
       await page.locator('#in-by [data-by="device"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('by') === 'device', { message: 'by=device' });
+      await h.settle(); // the sections are drawn again for it, the punchcard too
       // keyboard: the punchcard's arrow keys read each hour out
       const punch = sec('when').locator('.chart.punch');
       await punch.focus();

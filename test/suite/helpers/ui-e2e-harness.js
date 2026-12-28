@@ -184,9 +184,10 @@ export async function openPage(browser, origin, { viewport = DESKTOP, colorSchem
   page.on('response', (r) => { if (isLocal(r.url()) && r.status() >= 400) rec.httpErrors.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`); });
   page.on('dialog', (d) => { rec.dialogs.push(`${d.type()}: ${d.message()}`); d.dismiss().catch(() => {}); });
   const settle = async (quietMs = 120, timeout = 8000) => {
-    const end = Date.now() + timeout;
+    // quiet from now on: right after a click its request may not have been seen yet
+    const start = Date.now(); const end = start + timeout;
     while (Date.now() < end) {
-      if (inflight <= 0 && Date.now() - lastChange >= quietMs) return;
+      if (inflight <= 0 && Date.now() - Math.max(start, lastChange) >= quietMs) return;
       await new Promise((r) => setTimeout(r, 25));
     }
   };
