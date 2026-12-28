@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { exactPlaytime } from '../public/playtext.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter } from '../public/chosenfile.js';
+import { appFile, gameTrackFiles, isPage, matchTimes, readText, unzip, zipEntries, zipImporter } from '../public/chosenfile.js';
 import { buildZip } from './suite/helpers/import-export-harness.js';
 
 // Use the actual Settings listeners. Control the order of the file read, the
@@ -34,10 +34,10 @@ function settings(send = async path => path.includes('?') ? preview() : report()
   };
   let sheet, destination;
   const bind = new Function('document','$','api','stale','sessionGuard','esc','fmtHours','fmtMin','plural','icon','exactPlaytime','fixSheet','correction','navigate',
-    'appFile','gameTrackFiles','readText','unzip','zipEntries','zipImporter',code);
+    'appFile','gameTrackFiles','isPage','matchTimes','readText','unzip','zipEntries','zipImporter',code);
   bind(document, $, api, () => expired, () => () => !expired, String, String, String, (n, noun) => n + ' ' + noun, () => '',
     exactPlaytime, config => { sheet = config; }, (build, cta, fields) => ({build, cta, ...fields}), path => { destination = path; },
-    appFile, gameTrackFiles, readText, unzip, zipEntries, zipImporter);
+    appFile, gameTrackFiles, isPage, matchTimes, readText, unzip, zipEntries, zipImporter);
   const edit = text => { $('#imp-text').value = text; $('#imp-text').fire('input'); };
   return {
     $, calls, edit, focused: () => document.activeElement, sheet: () => sheet, destination: () => destination, expire() { expired = true; },
