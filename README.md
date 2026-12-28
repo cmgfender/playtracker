@@ -819,7 +819,7 @@ Main endpoints:
 | `TZ` | `UTC` | Timezone for daily buckets and scheduled sync times: a name such as `America/New_York`. The System page says so when it is not one |
 | `VESTIGO_DATA` | `/data` | The data folder. It holds `vestigo.db`, or the `playtracker.db` an earlier version created (used in place). |
 | `VESTIGO_DB` | | Full path to the database file instead (overrides `VESTIGO_DATA`) |
-| `VESTIGO_BACKUP_DIR` | `<data>/backups` | Where automatic backups go |
+| `VESTIGO_BACKUP_DIR` | `<data>/backups` | Where automatic backups go. In a household, each added member's go into a folder of their own in there (`household/…`) |
 | `VESTIGO_CAPTURES_DIR` | | The folder of screenshots and clips to show under Captures, an absolute path, e.g. `/captures` (see [Screenshots and clips](#screenshots-and-clips)) |
 | `VESTIGO_IGDB_CLIENT_ID` / `VESTIGO_IGDB_CLIENT_SECRET` | | A Twitch app's id and secret for IGDB metadata, instead of Settings (see above) |
 | `VESTIGO_PASSWORD` | | Password for the UI and API. You can also set one in Settings. With no password, access is open (fine on a trusted LAN). |

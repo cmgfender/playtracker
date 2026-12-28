@@ -51,6 +51,18 @@ export function backupDir(dbFile) {
 }
 
 /**
+ * Where the backups of a household member's library go: a folder of their own, never the one the original
+ * library's owner sees listed. With VESTIGO_BACKUP_DIR it is household/<member> in there (named as the
+ * member's folder is), else backups beside their library.
+ */
+export function memberBackupDir(dbFile) {
+  if (!dbFile || dbFile === ':memory:') return null;
+  const home = path.dirname(path.resolve(dbFile));
+  const chosen = env('BACKUP_DIR');
+  return chosen ? path.join(chosen, 'household', path.basename(home)) : path.join(home, 'backups');
+}
+
+/**
  * Copy the database at `dbFile` (or the open `db` when in memory) to `dest`, consistently: through a
  * read-only connection of its own, written to a temporary name and renamed when complete, so a
  * half-written file never looks like a backup.
