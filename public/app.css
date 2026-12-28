@@ -3591,7 +3591,7 @@ html.read-only :is(.memory-time, .memory-year) { display:none; }
 .ap-group { margin: 6px 0 -2px; color: var(--muted); font-size: 0.8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 #g-plays .card-h .btn { margin-block: -6px; }
 /* ---------- iPhone app: native-feel fixes from the build 16 UI scan ----------
-   A library open read-only (the plan ran out, html.read-only): nothing that would change it shows */
+   A library the app opened read-only (html.read-only): nothing that would change it shows */
 html.read-only :is(.top-add, .fab, #dash-log, #g-fill-hours, #g-log, #s-log, #s-select, [data-s-log], #lib-add, #lib-play, #lib-select, #st-log, [data-st-log],
   #checklist, .card.fixes, .btn[data-edit-session], #g-more, #g-note-go, #g-add-play, [data-add-original]) { display: none !important; }
 html.read-only .subnav[aria-label="Library"], html.read-only :is(a[href^="/librarian"], #g-fix, #g-fix-jump, #dash-custom3, #lo-dismiss, #acc-add, [data-sync], .acct [data-edit], .acct [data-toggle],
