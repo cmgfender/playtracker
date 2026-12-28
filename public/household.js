@@ -5,6 +5,17 @@ import { qrSvg } from './household-qr.js';
 export let family = null;
 const clean = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors = ['Violet','Ocean','Rose','Fern','Copper','Plum'];
+// Use the same spoken and visible distinction everywhere a person is chosen.
+// Keep names intact for initials, sign-in and saved records.
+function memberLabels(people) {
+  const names=new Set(), repeated=new Set();
+  for (const person of people) {
+    const key=person.name.toLowerCase();
+    if (names.has(key)) repeated.add(key);
+    names.add(key);
+  }
+  return people.map(p=>({...p,displayName:repeated.has(p.name.toLowerCase())?p.name+' · '+colors[p.color]:p.name}));
+}
 const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]).join('').toUpperCase();
 const avatar = m => `<span aria-hidden="true" class="hh-avatar hh-c${m.color}">${clean(initials(m.name))}</span>`;
 const button = (key, text, main=false, id='') => `<button type="button" data-hh="${key}" data-key="${clean(id)}" class="btn${main?' primary':''}">${clean(text)}</button>`;
@@ -298,9 +309,9 @@ export function startHousehold(st,{token,probe}={}) {
       return true;
     }
     function picker() {
-      const people=family.people;
+      const people=memberLabels(family.people);
       if (!people.length) return unlock();
-      page('Who’s here?',`<div class="hh-picker">${people.map(p=>`<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${colors[p.color]}">${avatar(p)}${clean(p.name)}</button>`).join('')}</div>${button('other','Use another account')}`,'', (key,id)=>unlock(people.find(p=>p.id===id)));
+      page('Who’s here?',`<div class="hh-picker">${people.map(p=>`<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${colors[p.color]}">${avatar(p)}<span>${clean(p.displayName)}</span></button>`).join('')}</div>${button('other','Use another account')}`,'', (key,id)=>unlock(people.find(p=>p.id===id)));
     }
     function unlock(person, recover=false) {
       const body = (person ? line(person,'') : field('name','Member name')) +
@@ -382,7 +393,7 @@ export function startHousehold(st,{token,probe}={}) {
 }
 
 function line(person, sub, actions='') {
-  return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong>${clean(person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
+  return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong>${clean(person.displayName || person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
 }
 // Display server deadlines in the phone's clock, even if the two disagree.
 // Older servers only supplied absolute deadlines. Enforcement is always server-side.
@@ -591,6 +602,7 @@ export function mountHousehold(host, auth, api) {
     try {
       model=await request('view');
       model.offset=clockOffset(model);
+      model.members=memberLabels(model.members);
       family.multiple=model.members.filter(m=>m.state==='active').length>1;
       family.shared=model.shared;
       if (host.isConnected) draw();
@@ -660,7 +672,7 @@ export function mountHousehold(host, auth, api) {
         ${details('Share a title or invite someone to confirm a co-op session. Notes, ratings and accounts stay private.')}</div>`+
         model.sharedGames.map(g=>{
           const mine=g.author===model.me.id;
-          const text=(mine?'You':person(g.author)?.name)+' · '+(g.minutes?g.minutes+' min together'+(g.played?' · '+time(g.played):''):'Title only');
+          const text=(mine?'You':person(g.author)?.displayName)+' · '+(g.minutes?g.minutes+' min together'+(g.played?' · '+time(g.played):''):'Title only');
           return line({name:g.title},text,mine ? button('unshare','Unshare',false,g.id) :
             button('save',g.minutes?'Confirm play':'Add game',true,g.id)+(g.minutes?button('decline','Decline',false,g.id):''));
         }).join('') + button('share','Share with household');
@@ -681,7 +693,7 @@ export function mountHousehold(host, auth, api) {
         'Links use '+location.host+'. Someone away from home needs a way to reach this server.')+button('access','Get a link')+'</div>';
     }
     if (tab==='Devices') {
-      content=consolePanel(model,person)+(model.consoles.plays.length || model.consoles.sources.length ? '<h3>Signed-in devices</h3>' : '')+model.devices.map(d=>line({name:d.label},person(d.member).name+' · '+(d.id===model.device?'This device':time(d.seen)),
+      content=consolePanel(model,person)+(model.consoles.plays.length || model.consoles.sources.length ? '<h3>Signed-in devices</h3>' : '')+model.devices.map(d=>line({name:d.label},person(d.member).displayName+' · '+(d.id===model.device?'This device':time(d.seen)),
         button('revoke',d.id===model.device?'Sign out':'Revoke access',false,d.id))).join('')+
         (adult ? button('pair','Pair device',true) : details('Ask an adult to pair another device.'));
     }
@@ -710,11 +722,11 @@ export function mountHousehold(host, auth, api) {
       dialog.close();
       if (key==='renew'||key==='pair') return give(key,m.id);
       const effects={
-        pause:['Pause member','Sign out '+m.name+' and pause imports. Their history stays here.'],
-        resume:['Resume member',m.name+' can sign in again. Old devices stay signed out.'],
-        transfer:['Transfer ownership',m.name+' must accept. Both libraries stay private.',true],
-        archive:['Remove member','Ask '+m.name+' to export their library first. Access ends and shared items are withdrawn. Their library stays archived here for recovery.',true],
-        restore:['Restore member','Restore '+m.name+' with no previous device access.'],
+        pause:['Pause member','Sign out '+m.displayName+' and pause imports. Their history stays here.'],
+        resume:['Resume member',m.displayName+' can sign in again. Old devices stay signed out.'],
+        transfer:['Transfer ownership',m.displayName+' must accept. Both libraries stay private.',true],
+        archive:['Remove member','Ask '+m.displayName+' to export their library first. Access ends and shared items are withdrawn. Their library stays archived here for recovery.',true],
+        restore:['Restore member','Restore '+m.displayName+' with no previous device access.'],
       };
       confirm(key,m.id,...effects[key]);
     });
@@ -734,14 +746,14 @@ export function mountHousehold(host, auth, api) {
     if (key==='requestExport' || key==='cancelExport') { await request(key,{id}); return refresh(); }
     if (key==='approveExport') {
       const item=model.exports.find(x=>x.id===id);
-      return confirm(key,id,'Approve export','Allow '+person(item.member).name+' to download their own games and play history once on '+item.label+'? The file stays on their device.',true);
+      return confirm(key,id,'Approve export','Allow '+person(item.member).displayName+' to download their own games and play history once on '+item.label+'? The file stays on their device.',true);
     }
     if (key==='downloadExport') return downloadExport(id);
     if (key==='privacy') { await request(key,{shared:!model.shared}); return refresh(); }
     if (key==='lock'||key==='switch') return closeScreen(key);
     if (key==='approve') {
       const pair=model.invitations.find(i=>i.id===id);
-      const prompt=sheet('Pair '+pair.label+' with '+person(pair.member).name+'?',
+      const prompt=sheet('Pair '+pair.label+' with '+person(pair.member).displayName+'?',
         details('This device can read and change the personal library. Confirm the same code appears on both devices.')+
         '<code class="hh-code">'+clean(pair.code)+'</code>','Codes match',async ()=>{
           await request('approve',{invitation:id,code:pair.code});
@@ -755,7 +767,7 @@ export function mountHousehold(host, auth, api) {
     if (key==='revoke') {
       if (id===model.device) { await signOut(); return; }
       const d=model.devices.find(d=>d.id===id);
-      return confirm(key,id,'Revoke access',person(d.member).name+' · '+d.label+' · '+time(d.seen)+'. Other devices and saved history stay intact.');
+      return confirm(key,id,'Revoke access',person(d.member).displayName+' · '+d.label+' · '+time(d.seen)+'. Other devices and saved history stay intact.');
     }
     if (key==='acceptOwner') return confirm(key,id,'Accept ownership','You will manage invitations, devices and members.',true);
     if (key==='share') return share(model,api,refresh);
@@ -775,37 +787,63 @@ async function share(model,api,refresh) {
   if (!games.length) throw new Error('Add your first game before sharing.');
   const choices=model.members.filter(m=>m.id!==model.me.id && (m.role!=='Child' || model.me.role==='Owner') && m.state==='active');
   const gameList=games.map(g=>`<option value="${g.id}">${clean(g.title)}</option>`).join('');
-  const people=choices.map(m=>`<option value="${m.id}">${clean(m.name)}${m.role==='Child'?' · approve title only':''}</option>`).join('');
+  const people=choices.map(m=>`<option value="${m.id}">${clean(m.displayName)}${m.role==='Child'?' · approve title only':''}</option>`).join('');
   const dialog=sheet('Share with household',`<label class="hh-field">Game<select class="input" name="game">${gameList}</select></label>
     <label class="hh-field">Who took part?<select class="input" name="recipient"><option value="">Just me · share title only</option>${people}</select></label>
-    <div class="hh-sessions"></div>${details('Only the title is shared with adults here. Selecting a co-op partner sends just them the title, time and duration to confirm.')}
-    <div class="hh-preview-text"></div>`,'Share',async (key,id,data)=>{
+    <div class="hh-sessions"></div>
+    <div class="hh-share-preview" role="status" aria-atomic="true">
+      <strong class="hh-preview-text"></strong><p class="hh-share-summary"></p>
+    </div>${details('Your notes, ratings and accounts stay private.')}`,'Share',async (key,id,data)=>{
     const game=games.find(g=>g.id===Number(data.game));
     const session=sessions.find(s=>s.id===Number(data.session));
     if (data.recipient && !session && choices.find(m=>m.id===data.recipient)?.role!=='Child') throw new Error('Choose a session first.');
-    await request('share',{...data,title:game.title,minutes:session?.minutes});
+    await request('share',{...data,title:game.title,minutes:session?.minutes,played:session?.started_at});
     dialog.close();
     refresh();
   });
+  const form=dialog.querySelector('form');
+  const box=dialog.querySelector('.hh-sessions');
+  const summary=dialog.querySelector('.hh-share-summary');
+  const submit=dialog.querySelector('[type=submit]');
+  const sessionText=s=>s.minutes+' min'+(s.started_at?' · '+time(s.started_at):'');
   let sessions=[], version=0;
+  function preview() {
+    const person=choices.find(m=>m.id===form.elements.recipient.value);
+    const session=sessions.find(s=>s.id===Number(form.elements.session?.value));
+    submit.disabled=false;
+    if (!person) summary.textContent='All adults in this household can see the title. No playtime is shared.';
+    else if (person.role==='Child') summary.textContent='Only '+person.displayName+' can add this title. No playtime is shared.';
+    else if (session) summary.textContent='Only '+person.displayName+' will be asked to confirm this session. '+sessionText(session);
+    else {
+      submit.disabled=true;
+      summary.textContent='No play sessions to share for this game.';
+    }
+  }
   async function update() {
     const next=++version;
-    const data=Object.fromEntries(new FormData(dialog.querySelector('form')));
+    const game=games.find(g=>g.id===Number(form.elements.game.value));
+    const person=choices.find(m=>m.id===form.elements.recipient.value);
     sessions=[];
-    const box=dialog.querySelector('.hh-sessions');
-    box.innerHTML='';
-    dialog.querySelector('.hh-preview-text').textContent=games.find(g=>g.id===Number(data.game)).title;
-    if (!data.recipient) return;
-    if (choices.find(m=>m.id===data.recipient)?.role==='Child') {
-      box.innerHTML=details('This child can add the title to their library. No playtime is included.');
-      return;
+    box.replaceChildren();
+    dialog.querySelector('.hh-error').textContent='';
+    dialog.querySelector('.hh-preview-text').textContent=game.title;
+    if (!person || person.role==='Child') return preview();
+    submit.disabled=true;
+    summary.textContent='Loading sessions…';
+    try {
+      const rows=await api('/sessions?game_id='+game.id+'&limit=100');
+      if (version!==next || !dialog.open) return;
+      sessions=rows.items.filter(s=>s.kind==='play' && s.minutes>0);
+      if (sessions.length) box.innerHTML=`<label class="hh-field">Co-op session<select name="session" class="input">${sessions.map(s=>`<option value="${s.id}">${clean(sessionText(s))}</option>`).join('')}</select></label>`;
+      preview();
+    } catch {
+      if (version!==next || !dialog.open) return;
+      summary.textContent='Couldn’t load sessions. Choose another game or try again.';
+      box.innerHTML=button('retry','Try again');
+      box.querySelector('button').onclick=e=>{ e.stopPropagation(); update(); };
     }
-    const rows=await api('/sessions?game_id='+data.game+'&limit=100');
-    if (version!==next) return;
-    sessions=rows.items.filter(s=>s.kind==='play' && s.minutes>0);
-    box.innerHTML=sessions.length ? `<label class="hh-field">Co-op session<select name="session" class="input">${sessions.map(s=>`<option value="${s.id}">${time(s.started_at||s.ended_at)} · ${s.minutes} min</option>`).join('')}</select></label>` : details('No play sessions to share for this game.');
   }
-  dialog.onchange=e=>{ if (e.target.name!=='session') update().catch(err=>{dialog.querySelector('.hh-error').textContent=err.message;}); };
+  dialog.onchange=e=>e.target.name==='session'?preview():update();
   update();
 }
 
@@ -873,8 +911,8 @@ function consolePanel(model,person) {
   if (sources.length) content+='<h3>Future play</h3>';
   for (const s of sources) {
     const mine=s.reporter===me, invited=s.proposed===me;
-    const status=invited ? person(s.reporter).name+' wants to send you future play for review.' :
-      s.proposed ? 'Waiting for '+person(s.proposed).name : s.player ? 'For '+person(s.player).name : 'Ask each time';
+    const status=invited ? person(s.reporter).displayName+' wants to send you future play for review.' :
+      s.proposed ? 'Waiting for '+person(s.proposed).displayName : s.player ? 'For '+person(s.player).displayName : 'Ask each time';
     const actions=invited ? button('console-accept','Accept',true,s.id)+button('console-decline','Decline',false,s.id) :
       mine ? button('console-assign','Change player',false,s.id) : button('console-stop','Stop receiving',false,s.id);
     content+=line(s,status,actions);

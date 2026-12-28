@@ -428,6 +428,8 @@ test('a recommendation copies only a title. Co-op requires consent and can be sa
   assert.ok(!JSON.stringify(copy).includes('Private words'));
   assert.ok(!JSON.stringify(copy).includes('Private rating notes'));
   const coop = {...share, recipient:me.id, session:played.id, minutes:45};
+  await alex.act('share',{...coop,played:1},409);
+  assert.deepEqual((await s.act('view')).sharedGames,[]);
   await s.act('decline',{offer:(await alex.act('share',coop)).id});
   assert.equal((await s.request('games')).total_minutes,0);
   const {id} = await alex.act('share',coop);
@@ -473,6 +475,63 @@ test('console recovery works locally, rotates the recovery code and ends previou
   await next.request('auth/logout',{});
   await next.request('games',null,401);
   await client().act('recover',{...owner,code},403);
+});
+
+test('pairing • a changed member or a new owner ends outstanding approvals',async t=>{
+  const {alex,client}=await fixture(t);
+  const {me}=await alex.setup();
+  const member=client(), child=client(), tablet=client();
+  const {me:adult}=await alex.add(member);
+  const {me:lee}=await alex.add(child,{...sam,name:'Lee'},'Child');
+  const issue=async (who,id)=>{
+    const {token,invitation}=await who.act('pair',{id});
+    const {proof,code}=await tablet.act('accept',{token,device:'Games tablet'});
+    await who.act('approve',{invitation,code});
+    return proof;
+  };
+  const own=await issue(alex,me.id);
+  // Joining a different profile in this browser replaces its signed-in device.
+  await alex.add(alex,{...sam,name:'Jo'});
+  await tablet.act('claim',{proof:own},410);
+  await tablet.request('games',null,401);
+  const original=client();
+  await original.act('unlock',owner);
+  assert.equal((await original.act('view')).invitations.length,0);
+  const childPair=await issue(original,lee.id);
+  await original.act('transfer',{id:adult.id,current:owner.password});
+  await member.act('acceptOwner',{current:sam.password});
+  await tablet.act('claim',{proof:childPair},410);
+  await tablet.request('games',null,401);
+  assert.equal((await member.act('view')).invitations.length,0);
+  await original.act('pair',{id:lee.id},403);
+  await member.act('pause',{id:lee.id});
+  await member.act('pair',{id:lee.id},403);
+  assert.equal((await member.act('view')).invitations.length,0);
+});
+
+test('pairing • a shared tablet stays shared and only a live device can finish pairing',async t=>{
+  const {alex,client,dir}=await fixture(t);
+  await alex.setup();
+  const tablet=client();
+  await alex.add(tablet);
+  await tablet.act('privacy',{shared:true});
+  await tablet.act('lock');
+  const pair=async ()=>{
+    const {token,invitation}=await alex.act('pair');
+    const {proof,code}=await tablet.act('accept',{token,device:'Family tablet'});
+    await alex.act('approve',{invitation,code});
+    return proof;
+  };
+  const paired=await tablet.act('claim',{proof:await pair()});
+  assert.equal(paired.shared,true);
+  assert.equal((await tablet.act('view')).shared,true);
+  await tablet.act('lock');
+  const proof=await pair();
+  const store=new DatabaseSync(path.join(dir,'members.db'));
+  try { store.prepare('UPDATE devices SET expires=0 WHERE id=?').run(alex.id); }
+  finally { store.close(); }
+  await tablet.act('claim',{proof},410);
+  await tablet.request('games',null,401);
 });
 
 test('same display name keeps distinct profiles and passwords. Household actions require a trusted request',async t=>{

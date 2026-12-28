@@ -54,6 +54,10 @@ Ordinary invitations start with the current address. The **Invite someone** shor
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |
 
+If two members have the same name, look for the avatar color written next to it, such as **Sam · Ocean**. The picker, sharing choices and member confirmations use that label.
+
+Keep the approving device signed in until the new device finishes pairing. If you switch accounts or sign out first, start again with **Pair device**. Changing the owner also cancels unfinished child pairings. Pairing on a shared tablet keeps the tablet shared.
+
 Lock, Switch member and Sign out hide your library immediately in this browser. If the server cannot confirm the change, keep the device with you, reconnect and choose **Try again**. Wait for the picker or unlock screen before handing it over. Other devices retain their own sessions. On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
 
 ## Permissions and sharing
@@ -62,7 +66,7 @@ Lock, Switch member and Sign out hide your library immediately in this browser. 
 - **Member** has a personal library, can manage personal devices and can choose to share.
 - **Child** can accept an approved game and log play. An owner pairs additional devices and chooses games to offer. A child cannot browse adult suggestions, publish titles, import accounts or manage the server.
 
-**Share with household** shares the title of a game you choose. Saving it makes an independent copy. Unsharing leaves that copy alone. For co-op, choose another adult and a session. That person sees the title, duration and available session time. **Confirm play** records play in their library. **Decline** changes no play history. Check whether a platform already logged the session before confirming.
+**Share with household** shares the title of a game you choose. Saving it makes an independent copy. Unsharing leaves that copy alone. For co-op, choose another adult and a session. Check the recipient and duration in the preview before sharing. Only that person receives the title, duration and available session time. **Confirm play** records play in their library. **Decline** changes no play history. Check whether a platform already logged the session before confirming.
 
 ### Help a child export their library
 
