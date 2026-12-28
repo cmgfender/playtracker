@@ -22,6 +22,23 @@ export function destination(s) {
   }
 }
 
+const HIDDEN = '••••••';
+/**
+ * The saved address as it may be shown: whoever has a Discord or Slack webhook can post with it, an ntfy
+ * topic can be read by its name, and Apprise's address ends in its key. Gotify's is only where it is.
+ */
+export function shownAddress(s) {
+  const url = String(s?.webhook_url || '').trim();
+  if (!url || s.webhook_kind === 'gotify') return url;
+  try { return `${new URL(url).origin}/${HIDDEN}`; } catch { return HIDDEN; }
+}
+/** What was sent, without an address that is only the hidden form of the saved one (left as it was). */
+export function withoutShown(sent, saved) {
+  if (!sent || typeof sent.webhook_url !== 'string' || !sent.webhook_url.includes('••')) return sent;
+  const { webhook_url: shown, ...rest } = sent;
+  return shown === shownAddress(saved) && (rest.webhook_kind ?? saved.webhook_kind) === saved.webhook_kind ? rest : sent;
+}
+
 /** POST a sync summary. Discord / Slack-compatible webhooks get a chat message; others get JSON. */
 export async function sendWebhook(url, { account, result, error }) {
   // the account as the user named it; the platform's label when it has no name (never its id)

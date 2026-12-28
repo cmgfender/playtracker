@@ -1,5 +1,5 @@
 import { BRAND } from '../brand.js';
-import { destination } from './webhook.js';
+import { destination, shownAddress } from './webhook.js';
 import { INFO_KINDS } from './show.js';
 
 export const DEFAULT_SETTINGS = {
@@ -139,6 +139,7 @@ export class Settings {
     s.webhook_token_set = !!s.webhook_token;
     s.webhook_ready = !!destination(s);
     delete s.webhook_token;
+    s.webhook_url = shownAddress(s);
     delete s.alerts_state; // bookkeeping (alerts.js)
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
@@ -205,7 +206,8 @@ export function validateSettings(patch) {
   if ('max_overage_minutes' in out && out.max_overage_minutes > 1440) errors.push('max_overage_minutes must be 0..1440');
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
-  if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
+  if (String(out.webhook_url || '').includes('••')) errors.push('webhook_url must be the whole address, without the hidden characters');
+  else if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
   if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
   if (out.webhook_kind === 'apprise' && out.webhook_url && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be Apprise’s address with /notify/ and your key, like http://apprise.local:8000/notify/my-key');
   if (out.webhook_kind === 'apprise') { if (out.webhook_chat && !/^[\w\-, ]{1,100}$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be an Apprise tag, like phone'); }

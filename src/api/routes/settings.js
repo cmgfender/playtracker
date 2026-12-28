@@ -5,7 +5,7 @@ import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
 import { libraryId } from '../../reporting/library.js';
 import { endHomeKey, saveHome } from '../../services/homeassistant.js';
-import { destination, sendTest } from '../../services/webhook.js';
+import { destination, sendTest, withoutShown } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
@@ -24,7 +24,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()) };
   }, { summary: 'Get settings' });
   r.put('/api/v1/settings', (c) => {
-    const v = validateSettings(c.body || {});
+    const v = validateSettings(withoutShown(c.body, settings.all()) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
@@ -56,7 +56,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
   r.post('/api/v1/notifications/test', async (c) => {
-    const v = validateSettings(Object.fromEntries(Object.entries(c.body || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    const v = validateSettings(Object.fromEntries(Object.entries(withoutShown(c.body, settings.all()) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const saved = settings.all();
     const s = { ...saved, ...v.values };
