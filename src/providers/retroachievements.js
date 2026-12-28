@@ -20,6 +20,7 @@ const PER_SYNC_PHONE = 30;
 const PER_TEST = 10;
 const PER_HOUR = 1000;
 const GAP_MS = 300;
+const KEPT_MS = 10 * 60_000;
 /** The site adds up a session a little after it moves the last played time: a game read this soon is read once more. */
 const SETTLES = 2 * HOUR;
 /** A game that keeps failing is listed without its time after this many tries. */
@@ -75,6 +76,9 @@ export function parseRaAchievements(game) {
     };
   }).sort((a, b) => a.sort - b.sort).map((a, i) => ({ ...a, sort: i }));
 }
+
+/** Where one player's achievements in a game wait, for a few minutes, after the sync that read them. */
+const keptKey = (account, id) => `ra:${account.state?.ulid || account.config.username}:${id}`;
 
 const metaOf = (e) => { try { return JSON.parse(e?.meta || '{}') || {}; } catch { return {}; } };
 
@@ -230,6 +234,8 @@ export const retroachievements = {
         // (the site says 0 when it has none: a blank is a broken answer, never "0 minutes")
         if (!Number.isFinite(minutesValue(r.UserTotalPlaytime) ?? NaN)) throw new ProviderError(`RetroAchievements returned no time for ${g.title}`);
         delete failed[id];
+        // (the same answer has its achievements, which are read right after a sync)
+        ctx.cache?.set(keptKey(me, id), parseRaAchievements(r), KEPT_MS);
       } catch (err) {
         r = null;
         if (err.auth) throw err;
@@ -291,9 +297,17 @@ export const retroachievements = {
   async achievements(account, entries, ctx, { maxCalls = 150 } = {}) {
     const gap = spacer(GAP_MS);
     const updates = [];
-    const calls = Math.min(maxCalls, Math.max(0, ctx.remainingBudget?.(PER_HOUR) ?? PER_HOUR));
-    for (const e of entries.slice(0, calls)) {
+    let calls = Math.min(maxCalls, Math.max(0, ctx.remainingBudget?.(PER_HOUR) ?? PER_HOUR));
+    for (const e of entries) {
       if (ctx.stopped?.()) break;
+      // what the sync just read is used once: asked for again, it is read again
+      const kept = ctx.cache?.get(keptKey(account, e.ext_id));
+      if (kept?.value) {
+        ctx.cache.set(keptKey(account, e.ext_id), null, 0);
+        updates.push({ entryId: e.id, achievements: kept.value.length ? kept.value : null, done: true });
+        continue;
+      }
+      if (calls-- <= 0) break;
       await gap();
       if (ctx.stopped?.()) break;
       try {
