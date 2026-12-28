@@ -44,6 +44,33 @@ export function matchTimes(html) {
   return out.join('');
 }
 
+/**
+ * Of the page Blizzard sends, only Overwatch's two tables, and in them only what is counted: time, matches,
+ * eliminations and the like for each hero and map. Your chats, purchases and addresses never leave the browser.
+ */
+export function heroTimes(html) {
+  const out = []; const low = html.toLowerCase(); let list = '';
+  const open = /<(h[1-6]|table)(?=[\s>])[^>]*>/gi;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const tag = m[1].toLowerCase();
+    const end = low.indexOf(`</${tag}`, open.lastIndex);
+    if (end < 0) break;
+    const inside = html.slice(open.lastIndex, end);
+    open.lastIndex = end;
+    if (tag !== 'table') { list = inside.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(); continue; }
+    if (!/^(hero stat|player map stat)$/i.test(list)) continue;
+    const rows = inside.split(/<tr(?=[\s>])[^>]*>/i).slice(1).map((r) => r.split(/<t[dh](?=[\s>])[^>]*>/i).slice(1).map((c) => c.replace(/<\/t[dhr][\s\S]*$/i, '').trim()));
+    const head = rows[0] || [];
+    const keep = head.flatMap((c, i) => (/^(hero|map|stat context type|stat context name|stat|amount)$/i.test(c) ? [i] : []));
+    const stat = head.findIndex((c) => /^stat$/i.test(c));
+    const wanted = rows.filter((r, i) => !i || /^(time played|hero damage done|healing done|(final |map )?(rpl )?\{0\}:(elimination|blow|death|enter|win):[^:;]*;)$/i.test(r[stat] || ''));
+    out.push(`<h2>${list}</h2><table>`, ...wanted.map((r) => `<tr>${keep.map((i) => `<td>${r[i] ?? ''}</td>`).join('')}</tr>`), '</table>');
+  }
+  return out.join('');
+}
+/** What is sent of a page a game's maker made of what it knows about you. */
+export const ofPage = (html) => heroTimes(html) || matchTimes(html);
+
 const isGames = (name) => /^games\.csv$/i.test(last(name));
 const isBeside = (name) => /^(playthroughs|diary|game_lists|steam_games|xbox_games|playstation_games|nintendo_games)\.csv$/i.test(last(name));
 
