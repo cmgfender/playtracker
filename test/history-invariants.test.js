@@ -5,7 +5,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
-import { allocate, inferHistory, learnStyle, learnStyleFromDb, reinferMany, reinferPending, relearnStyle, styleOf } from '../src/services/inference.js';
+import { allocate, inferHistory, learnStyle, learnStyleFromDb, looksCoarse, reinferMany, reinferPending, relearnStyle, styleOf } from '../src/services/inference.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { spreadByDay } from '../src/services/stats.js';
 
@@ -95,7 +95,10 @@ function checkGame(e, opts, res, at) {
   // an unlock is play: one before the release / account day lowers that bound to it, one after
   // the platform's last played date moves the end to it (that date is stale)
   const unlocks = (e.anchors || []).filter((a) => a >= EARLIEST && a <= T && (hard == null || a >= hard)).sort((a, b) => a - b);
-  const floorAt = unlocks.length && unlocks[0] < bound ? unlocks[0] : bound;
+  // (so does a first day, yours or the platform's; a period you answered is bounded by the release)
+  const coarse = !!(e.manual && (e.manual.coarse ?? looksCoarse(e.manual)));
+  const firstDay = e.manual?.start != null ? (coarse ? null : e.manual.start) : e.firstPlayedAt;
+  const floorAt = Math.min(bound, ...[unlocks[0], firstDay].filter((t) => t != null));
   const lastAt = lastPlayed != null && unlocks.length ? Math.max(lastPlayed, unlocks.at(-1)) : lastPlayed;
   let prevEnd = -Infinity;
   for (const c of res.chunks) {
