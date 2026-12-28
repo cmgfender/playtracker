@@ -31,7 +31,7 @@ import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
 import { spreadByDay, dayCalendar } from './stats.js';
 
-export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 11; // 11: a first day before the release or account date stands (only those games are dated again, see pendingIds); 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
 const LONE_UNLOCKS = 3;
 const LONE_GAP = 365 * 86_400_000;
@@ -290,7 +290,10 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   const anchors = (e.anchors || []).filter((a) => a >= earliest && a <= T && (hardStart == null || a >= hardStart)).sort((a, b) => a - b);
   // an unlock is play: a release or account date after it bounds nothing before it (early
   // access, a deluxe edition's head start, the store date of a re-release)
-  const lower = anchors.length && anchors[0] < lower0 ? anchors[0] : lower0;
+  // (so is a first day: yours, or the platform's first played time. A period you answered, "mostly
+  // 2020", is not one: the release still bounds it)
+  const firstDay = e.manual?.start != null ? (coarse ? null : e.manual.start) : e.firstPlayedAt;
+  const lower = Math.min(lower0, ...[anchors[0], firstDay].filter((t) => t != null));
   let remaining = total;
   const conf = [];
 
@@ -827,6 +830,15 @@ export function reinferMany(db, ids, { account = null, settings = null } = {}) {
   return rows.map((r) => reinferEntry(db, r.id, { account, load, settings, style }));
 }
 
+/** The entries an older version dated. Version 11 changed only games with a first day (yours, or the
+ * platform's) before the release or the account: the others keep the dates version 10 gave them. */
+function pendingIds(db, limit) {
+  db.prepare(`UPDATE entries SET inferred_v = 11 WHERE baseline_min > 0 AND inferred_v = 10
+    AND COALESCE(json_extract(hist, '$.manual.start'), json_extract(hist, '$.first_played_at'), 9e15) >= MAX(COALESCE(json_extract(hist, '$.release_at'), 0),
+      COALESCE((SELECT json_extract(a.state, '$.account_created_at') FROM accounts a WHERE a.id = entries.account_id), json_extract(hist, '$.account_created_at'), 0))`).run();
+  return db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+}
+
 const clockMs = () => (typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
 const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? setImmediate(r) : setTimeout(r, 0)));
 
@@ -836,7 +848,7 @@ const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? 
  * for seconds. Same answers as reinferPending: one batch, one order, one shared per-day load.
  */
 export async function reinferPendingAsync(db, { limit = 100000, log, settings = null, sliceMs = 50 } = {}) {
-  const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+  const ids = pendingIds(db, limit);
   if (!ids.length) return 0;
   const sameLibrary = libraryLease(db);
   const t = Date.now();
@@ -859,7 +871,7 @@ export async function reinferPendingAsync(db, { limit = 100000, log, settings = 
 
 /** (Re)infer every entry with history that was inferred by an older algorithm version. */
 export function reinferPending(db, { limit = 100000, log, settings = null } = {}) {
-  const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+  const ids = pendingIds(db, limit);
   if (!ids.length) return 0;
   const t = Date.now();
   // Imports already hold a write transaction. Use a savepoint inside it.
