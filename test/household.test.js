@@ -302,9 +302,18 @@ test('only the requesting child device can use an owner-approved export, once an
   assert.deepEqual((await alex.act('view')).exports,[]);
 });
 
+// Import tests supply their own library. Keep the follow-up metadata work
+// local too, so an offline Unraid run never waits for provider timeouts.
+function localSteamFixture(t) {
+  t.mock.method(providers.steam,'wishlist',async()=>null);
+  t.mock.method(providers.steam,'enrich',async()=>({updates:[]}));
+  t.mock.method(providers.steam,'resolveCovers',async()=>({covers:{},checked:[]}));
+}
+
 test('a provider outage and restart preserve local play without duplicating a replayed import',async t=>{
   const {alex,client,root,restart}=await fixture(t);
   const s=client();
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   let offline=false;
@@ -598,6 +607,7 @@ test('pause during a fetch invalidates the old job, even after immediate resume 
   const s=client();
   const joined=await alex.add(s);
   const {id}=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   let release;
@@ -628,6 +638,7 @@ test('the same player resolved from two different sign-ins is rejected before im
   const connect=(who,n)=>who.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:n},sync:false});
   const a=await connect(alex,'76561197960287930');
   const b=await connect(s,'76561197960287931');
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   providers.steam.fetchLibrary=async()=>({items:[{extId:'1',title:'Private import',playtimeMin:45}],state:{steamid64:'76561197960287930'}});
