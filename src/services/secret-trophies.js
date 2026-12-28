@@ -6,6 +6,7 @@ import { calendar, collections } from './secret-cards.js';
 import { titleFacts, titlePatterns } from './secret-titles.js';
 import { ago } from './secret-days.js';
 import { expert, expertDeck, expertFinishes, expertPlay } from './secret-expert.js';
+import { rarity } from './secret-rarity.js';
 
 const fullDay = d => /^\d{4}-\d\d-\d\d$/.test(d) && dayKey(parseDay(d)) === d;
 const anniversary = (day, years) => String(Number(day.slice(0, 4)) + years) + day.slice(4);
@@ -52,11 +53,11 @@ function collect(db, now, today) {
   for (const {id, name, hint, clue, occasion, theme} of deck) {
     const award = won.get(id);
     if (!award) {
-      hints.push({ theme, hint, clue, today: !!occasion?.(today), close: near.get(id) || null });
+      hints.push({ theme, rarity: rarity.get(id), hint, clue, today: !!occasion?.(today), close: near.get(id) || null });
       continue;
     }
     const { day, ids, since, note } = award;
-    found.push({ id, theme, name, day, since: since || null, note, games: ids.map(game) });
+    found.push({ id, theme, rarity: rarity.get(id), name, day, since: since || null, note, games: ids.map(game) });
   }
   found.sort((a, b) => b.day.localeCompare(a.day));
   hints.sort((a, b) => Number(b.today) - Number(a.today) || (b.close || '').localeCompare(a.close || ''));

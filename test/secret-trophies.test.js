@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { secretTrophies } from '../src/services/secret-trophies.js';
+import { collections } from '../src/services/secret-cards.js';
+import { expert } from '../src/services/secret-expert.js';
+import { RARITIES, rarity } from '../src/services/secret-rarity.js';
 import { startApp } from './suite/helpers/library-harness.js';
 
 const at = (d, time = '12:00') => new Date(d + 'T' + time + ':00').getTime();
@@ -33,7 +36,7 @@ test('empty deck has anonymous clues and the local occasion comes first', t => {
   assert.equal(empty.hints[0].today,true);
   assert.match(empty.hints[0].clue,/February 29/);
   for (const card of empty.hints) {
-    assert.deepEqual(Object.keys(card).sort(),['close','clue','hint','theme','today']);
+    assert.deepEqual(Object.keys(card).sort(),['close','clue','hint','rarity','theme','today']);
     assert.ok(card.clue && card.hint);
   }
   assert.equal(read(at('2024-03-01')).hints.filter(x => x.today).length,0);
@@ -306,7 +309,7 @@ for (const [key, steps] of Object.entries(examples)) {
     const last = steps.at(-1);
     record(h,last);
     const award = h.found(key);
-    assert.ok(award?.name && award.note && award.theme);
+    assert.ok(award?.name && award.note && award.theme && RARITIES.includes(award.rarity));
     assert.ok(award.games.some(g => g.id === last.id));
     assert.equal(new Set(award.games.map(g=>g.id)).size,award.games.length);
     assert.equal(h.read().found.length + h.read().hints.length,200);
@@ -326,6 +329,15 @@ test('a fresh deck has ten themes and every clue has an independent example', t 
   assert.equal(new Set(hints.map(x => x.theme)).size,10);
   assert.equal(new Set(hints.map(x => x.hint)).size,200);
   assert.equal(new Set(hints.map(x => x.clue)).size,200);
+});
+
+test('every card has one rarity, and harder ones are fewer from rare up', () => {
+  const ids = [...Object.values(collections).flat(), ...expert].map(card => card[0]);
+  assert.deepEqual([...rarity.keys()].sort(),ids.sort());
+  const count = name => [...rarity.values()].filter(x => x === name).length;
+  assert.ok(RARITIES.every(count));
+  assert.ok(count('rare') > count('epic') && count('epic') > count('legendary'));
+  assert.ok(expert.every(([id]) => !['common','uncommon'].includes(rarity.get(id))));
 });
 
 test('a single title never fills both sides of a pair and words cannot be substrings', t => {

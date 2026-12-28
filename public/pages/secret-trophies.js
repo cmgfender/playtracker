@@ -44,7 +44,13 @@ emblems.set('Expert', '<path d="M34 62h32M35 57l-3-19 10 8 8-13 8 13 10-8-3 19Z"
 const foils = { Calendar:['#ffda88','#7a5310'], Clock:['#8fdcff','#0f5a80'], Stopwatch:['#ffb59b','#8a3a22'], Rituals:['#e1c4ff','#5b338f'], Variety:['#9bf4e6','#0c6660'],
   Wordplay:['#ffb3d9','#862c69'], 'Title pairs':['#b9c8ff','#3347a6'], Credits:['#ffc68a','#8a4a10'], '100%':['#c3f29b','#3f6b1c'], Expert:['#ffd45e','#8a651d'] };
 const colours = theme => foils[theme] || foils.Calendar;
-const foil = theme => `style="--foil:${colours(theme)[0]};--deep:${colours(theme)[1]}"${theme === 'Expert' ? ' data-expert' : ''}`;
+const foil = theme => `style="--foil:${colours(theme)[0]};--deep:${colours(theme)[1]}"`;
+
+// Set on the server by how hard a card is to earn. An older one sends none.
+const ranks = ['common','uncommon','rare','epic','legendary'];
+const rankName = x => ranks.includes(x.rarity) ? x.rarity[0].toUpperCase() + x.rarity.slice(1) : '';
+const rank = x => rankName(x) ? `<span class="sc-rank" data-rarity="${x.rarity}"><span class="sc-gems" aria-hidden="true">${
+  ranks.map((_,i) => `<i${i <= ranks.indexOf(x.rarity) ? ' class="on"' : ''}></i>`).join('')}</span>${rankName(x)}</span>` : '';
 
 // Each theme is a constellation with a star for every card. Stars light up
 // from the left as cards are found, so the sky never says which ones they were.
@@ -60,8 +66,18 @@ function sky(themes, data) {
   return `<div class="sc-sky" role="group" aria-label="Themes">${themes.map(theme => {
     const found = data.found.filter(x => x.theme === theme).length;
     const total = found + data.hints.filter(x => x.theme === theme).length;
-    return `<button type="button" class="sc-tile" data-sc-theme="${esc(theme)}" aria-pressed="false" ${foil(theme)} aria-label="${esc(theme)}, ${found} of ${total} found">
+    return `<button type="button" class="sc-tile" data-sc-theme="${esc(theme)}" aria-pressed="false" ${foil(theme)}${theme === 'Expert' ? ' data-expert' : ''} aria-label="${esc(theme)}, ${found} of ${total} found">
       ${constellation(theme,total,found)}<b>${esc(theme)}</b><small>${found} of ${total}</small></button>`;
+  }).join('')}</div>`;
+}
+
+function rankFilter(data) {
+  const all = [...data.found,...data.hints];
+  if (!all.some(rankName)) return '';
+  return `<div class="sc-ranks" role="group" aria-label="Rarity">${ranks.map(name => {
+    const found = data.found.filter(x => x.rarity === name).length, total = all.filter(x => x.rarity === name).length;
+    return `<button type="button" class="sc-rank-b" data-sc-rarity="${name}" data-rarity="${name}" aria-pressed="false" aria-label="${rankName({rarity:name})}, ${found} of ${total} found">
+      <i class="on" aria-hidden="true"></i>${rankName({rarity:name})} <small>${found} of ${total}</small></button>`;
   }).join('')}</div>`;
 }
 
@@ -80,8 +96,8 @@ function gameLinks(games) {
 function earned(x) {
   const when = x.since && x.since !== x.day
     ? `${dateText(x.since)} · ${dateText(x.day)}` : dateText(x.day);
-  return `<li class="sc-award" ${foil(x.theme)}>
-    <div class="sc-award-h">${medal(x.theme)}<div><h3>${esc(x.name)}</h3><span>${esc(when)}</span></div></div>
+  return `<li class="sc-award" ${foil(x.theme)} data-rarity="${esc(x.rarity || '')}">
+    <div class="sc-award-h">${medal(x.theme)}<div><h3>${esc(x.name)}</h3><span>${esc(when)}</span>${rank(x)}</div></div>
     <p>${esc(x.note)}</p>
     <div class="sc-links">${gameLinks(x.games)}</div>
   </li>`;
@@ -94,8 +110,9 @@ function card(b, data, step) {
   const action = ['Turn over','Another clue','Hide clue'][step];
   const text = step === 1 ? data.hint : step === 2 ? data.clue : '';
   b.dataset.step = step;
-  b.setAttribute('aria-label', [`Secret card ${n}`,data.theme,when,text,action].filter(Boolean).join('. '));
+  b.setAttribute('aria-label', [`Secret card ${n}`,data.theme,rankName(data),when,text,action].filter(Boolean).join('. '));
   b.innerHTML = `<span class="sc-number">№ ${String(n).padStart(2,'0')}${data.theme ? ' · ' + esc(data.theme) : ''}</span>
+    ${rank(data)}
     ${text ? `<span class="sc-clue">${esc(text)}</span>` : seal}
     ${when ? `<span class="sc-near">${data.close && step ? `Close on <span class="whole">${esc(dateText(data.close))}</span>` : esc(when)}</span>` : ''}
     <span class="sc-action">${action}</span>`;
@@ -125,33 +142,41 @@ export async function secretsPage(view, stale) {
   view.innerHTML = `<div class="sc-page">${back}
     <header class="page-h sc-head"><div><h1>Secret trophies</h1>
       <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every secret trophy.'}</p></div>
-      </header>${themes.length ? sky(themes,data) : ''}<div data-sc-results></div>
+      </header>${themes.length ? `<div class="sc-panel">${sky(themes,data)}${rankFilter(data)}</div>` : ''}<div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
       <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
       <p>Each discovery appears once, the first time it happened. Hidden games, excluded copies and estimated history stay out. Correcting your history can change this collection. These discoveries have their own count, separate from the medals in your Trophy case.</p>
       <p>For title pairs, look for the two words in different games you played that day. A single game or two copies of it can’t make a pair.</p>
+      <p>Rarity is our own judgement of how hard a card is to earn, from Common to Legendary. It doesn’t say how many players have it.</p>
       <p>Expert cards ask for long hunts and exact sequences, and a few count the other cards.</p>
     </details>
     </div>`;
-  const tiles = [...view.querySelectorAll('[data-sc-theme]')];
-  let theme = '';
+  const picked = { scTheme:'', scRarity:'' };
   const results = view.querySelector('[data-sc-results]');
   const render = () => {
-    const matches = x => !theme || x.theme === theme;
-    showTheme(results, data.found.filter(matches), data.hints.filter(matches), theme);
+    const { scTheme:theme, scRarity:level } = picked;
+    const matches = x => (!theme || x.theme === theme) && (!level || x.rarity === level);
+    showTheme(results, data.found.filter(matches), data.hints.filter(matches), [level && rankName({rarity:level}), theme].filter(Boolean).join(' '));
   };
-  // Press a theme for its cards, and again for the whole deck.
-  for (const tile of tiles) tile.onclick = () => {
-    theme = theme === tile.dataset.scTheme ? '' : tile.dataset.scTheme;
-    for (const t of tiles) t.setAttribute('aria-pressed', String(t.dataset.scTheme === theme));
-    render();
-  };
+  // Press a theme or a rarity for its cards, and again to let it go. The two narrow each other.
+  for (const [key, selector] of [['scTheme','[data-sc-theme]'],['scRarity','[data-sc-rarity]']]) {
+    const buttons = [...view.querySelectorAll(selector)];
+    for (const button of buttons) button.onclick = () => {
+      picked[key] = picked[key] === button.dataset[key] ? '' : button.dataset[key];
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset[key] === picked[key]));
+      render();
+    };
+  }
   render();
 }
 
 function showTheme(view, found, hints, theme) {
   const total = found.length + hints.length;
   const groups = found.length && hints.length;
+  if (!total) {
+    view.innerHTML = `<p class="sc-none" role="status">There are no ${esc(theme)} cards. Try another theme or rarity.</p>`;
+    return;
+  }
   view.innerHTML = `<div class="sc-overview"><div class="sc-score" role="status"><b>${found.length}</b> of ${total} found${theme ? ' in ' + esc(theme) : ''}<progress max="${total}" value="${found.length}" aria-label="Secret trophies found"></progress></div>
     ${groups ? `<button class="btn sm" data-sc-jump>Jump to clues ${icon('down','ic-16')}</button>` : ''}</div>
     ${found.length ? `<section class="sc-section"><h2>Discovered · ${found.length}</h2>
@@ -201,7 +226,7 @@ function showTheme(view, found, hints, theme) {
       const [light, deep] = colours(hints[i].theme);
       b.style.setProperty('--foil', light);
       b.style.setProperty('--deep', deep);
-      b.toggleAttribute('data-expert', hints[i].theme === 'Expert');
+      b.dataset.rarity = hints[i].rarity || '';
       card(b,hints[i],0);
       const item = document.createElement('li');
       item.append(b);

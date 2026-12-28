@@ -50,6 +50,16 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   // pressed again, the whole deck is back
   await theme('Expert').click();
   assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),0);
+  // rarity narrows a theme, and an empty pair says so
+  await theme('Calendar').click();
+  await page.locator('[data-sc-rarity=rare]').click();
+  assert.match(await page.locator('.sc-score').innerText(),/0 of 1 found in Rare Calendar/);
+  assert.match(await card.getAttribute('aria-label'),/Rare/);
+  await page.locator('[data-sc-rarity=legendary]').click();
+  assert.equal(await cards.count(),0);
+  assert.match(await page.locator('.sc-none').innerText(),/no Legendary Calendar cards/);
+  await page.locator('[data-sc-rarity=legendary]').click();
+  await theme('Calendar').click();
   const seen = new Set();
   for (let i=0; i<34; i++) {
     for (const id of await cards.evaluateAll(el => el.map(x => x.dataset.card))) seen.add(id);
@@ -156,7 +166,7 @@ test('the page goes by its own name, and the app shows one Back, to the Trophy c
 test('a hunt that ends with a shelf of games stays the size of a card, and Expert cards stand out', ui, async t => {
   const {page,visit,errors} = await open(t,{viewport:PHONE});
   await page.route('**/stats/secret-trophies', r => r.fulfill({json:{ hints:[], found:[{
-    theme:'Expert', id:'abcShelf', name:'The whole alphabet', day:'2024-04-03', since:'2020-01-01', note:'Z was the last letter.',
+    theme:'Expert', rarity:'legendary', id:'abcShelf', name:'The whole alphabet', day:'2024-04-03', since:'2020-01-01', note:'Z was the last letter.',
     games:Array.from({length:26},(_,i) => ({id:1+i,title:'Game '+i}))
   }] }}));
   await visit('/milestones?view=secrets');
@@ -166,7 +176,7 @@ test('a hunt that ends with a shelf of games stays the size of a card, and Exper
   assert.equal(await links.nth(3).isVisible(),false);
   await page.locator('.sc-rest summary').click();
   assert.equal(await links.nth(25).isVisible(),true);
-  assert.equal(await page.locator('.sc-award[data-expert]').count(),1);
+  assert.equal(await page.locator('.sc-award[data-rarity=legendary] .sc-gems .on').count(),5);
   assert.equal(await page.locator('.sc-tile .on').count(),1);
   assert.deepEqual(errors,[]);
 });
