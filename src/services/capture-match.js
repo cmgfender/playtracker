@@ -106,7 +106,8 @@ function usual(stem) {
 const hour = 3600000, minute = 60000;
 // Names a phone, a camera or a browser makes up: they say nothing about the game. (The few that
 // parseCapture drops can't be a title either; a game called "Photo 51" still goes by its name.)
-const madeUp = /^(?:(?:img|image|photo|picture|dscn?|dscf|pxl|mvimg|vid|video|movie|mov|fullsizerender|screen ?shot|screen ?recording|rpreplay|capture|clip|replay|desktop|game bar)(?: ?(?:e?\d+|final ?\d*|at|[ap]m))*|\d{8}[\d ]*|[0-9a-f]{8}(?: [0-9a-f]{4}){3} [0-9a-f]{12}(?: \d+)*|[0-9a-f]{16,})$/;
+// (a number is read whole: tried in pieces, one long number in one file's name would stop the server)
+const madeUp = /^(?:(?:img|image|photo|picture|dscn?|dscf|pxl|mvimg|vid|video|movie|mov|fullsizerender|screen ?shot|screen ?recording|rpreplay|capture|clip|replay|desktop|game bar)(?: ?(?:e?\d+(?!\d)|final|at|[ap]m))*|\d{8}[\d ]*|[0-9a-f]{8}(?: [0-9a-f]{4}){3} [0-9a-f]{12}(?: \d+)*|[0-9a-f]{16,})$/;
 // What a phone's own camera writes. A photo of the room is not a capture of the game being played.
 const camera = /\.(?:hei[cf]|dng)$|^img_e?\d+(?: \d+| ?\(\d+\))*\.mov$/i;
 export function parseCapture(relative) {

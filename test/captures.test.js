@@ -254,6 +254,12 @@ test('batch choice, stale game, unassign, reset and hidden game, no file or time
   assert.deepEqual(await h.ok('/sessions?kind=all'),before);
   assert.equal(readFileSync(join(root,'Halo.png'),'utf8'),'original');
 });
+test('a long number in a name does not hold up the server',()=>{
+  const match=captureMatcher({games:[{id:1,title:'Halo',created:1,systems:[],aliases:[],steamIDs:[]}],sessions:[],moments:[]});
+  const started=performance.now();
+  for (const name of ['Screenshot_'+'1234567890'.repeat(20)+'_x.png','img '+'final 1 '.repeat(28)+'x.png','clip '+'e1'.repeat(100)+' x.mp4']) assert.equal(match(name,1).automatic,null);
+  assert.ok(performance.now()-started<2000);
+});
 test('a phone gets whole minutes, whatever an old library holds',async t=>{
   const h=app(t);
   const game=await h.add('Astra');
