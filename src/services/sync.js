@@ -1825,7 +1825,10 @@ export class SyncService {
     // returning: the iPhone app came back to the foreground or background refresh ran (syncDue).
     // Failures that never reached the network then don't hold the sync back: the device is very
     // likely online again, and a trip's worth of offline opens otherwise delayed it by up to 6 hours
-    const tick = async ({ returning = false, pending } = {}) => {
+    // wait: until every presence poll has answered. The 30-second timer does not: one platform that
+    // hangs (up to a minute) would hold back every other account's presence and syncs.
+    const tick = async ({ returning = false, pending, wait = true } = {}) => {
+      const polls = [];
       const rows = this.db.prepare('SELECT id FROM accounts WHERE enabled = 1').all();
       const now = Date.now();
       for (const {id} of rows) {
@@ -1855,9 +1858,13 @@ export class SyncService {
           const st = this.presenceState.get(a.id) || {};
           const backoff = Math.min(10, 2 ** Math.max(0, (st.failures || 0) - 1));
           const interval = provider.profile.presence.interval_sec * 1000;
-          if (!st.lastPoll || st.lastPoll > now + interval || now - st.lastPoll >= interval * backoff) await this.pollPresence(a);
+          if (!st.lastPoll || st.lastPoll > now + interval || now - st.lastPoll >= interval * backoff) {
+            // (one that has not answered yet is not asked again)
+            if (!this.presencePolls.has(a.id)) polls.push(background(this.pollPresence(a), this.log, 'Presence'));
+          }
         }
       }
+      if (wait) await Promise.all(polls);
     };
     // cover art for titles imported before cover lookup existed (or added since), and achievements
     // of titles read before they were stored (the one-time back-fill after an upgrade)
@@ -1876,15 +1883,14 @@ export class SyncService {
     this.maintenance = maintenance;
     this.coverTimer = setTimeout(maintenance, 20_000);
     this.coverTimer.unref?.();
-    // one tick at a time: a platform hanging on a presence poll must not start another poll of
-    // the same account every 30 seconds (requests are bounded by their timeouts)
+    // one tick at a time
     this.tickOnce = tick;
     const run = () => {
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
       if (this.ticking || this.presencePaused || this.closed) return;
       this.ticking = true;
-      tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
+      tick({ wait: false }).catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
     this.timer = setInterval(run, 30_000);
     this.timer.unref?.();
