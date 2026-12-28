@@ -461,7 +461,7 @@ export async function game(view, id, stale) {
           </div>
           <div class="hero-figs">
           <div class="hero-life">${unknownHours || saidPlayed ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${bigTime(addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { precise:true }))}</span><span class="muted">${g.entries.length > 1 ? 'total' : 'lifetime'}</span>`
-    : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${ach.summary.total.toLocaleString()} achievements · its platform reported no playtime</span>`}</div>
+    : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${plural(ach.summary.total, 'achievement')} · its platform reported no playtime</span>`}</div>
           <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? 'Played in '+recalled : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${!s.total_minutes && excludedTime ? exactPlaytime(excludedTime) + ' excluded from totals' : addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked sessions yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : saidPlayed ? 'Add a session or past play to give it its hours' : 'no play recorded'}</div>
           ${g.entries.length > 1 || excludedTime ? `<button type="button" class="link linkbtn hours-link" id="g-copy-totals">${g.entries.length > 1 ? 'Hours by copy' : 'How hours add up'} ${icon('chevR','ic-14')}</button>` : ''}
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
@@ -1277,7 +1277,7 @@ export function openFix(g, what, { editGame, deleteGame, pick = null } = {}) {
       choices.push({ id: 'move', label: 'It belongs to another game', desc: 'Move it, with its hours, into a game you pick.', cta: 'Move it', waiting: 'Pick the game it belongs to.', ...pick,
         request: (dry, el) => fixCall(`/entries/${en.id}/move`, { body: { game_id: pick.picked(el), expected_game: expectedGame(g), expected_copy: en.copy_version, expected_target: pick.expected() } })(dry) });
     }
-    const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${en.achievements.total} achievements` : ''].filter(Boolean).join(' · ');
+    const facts = [en.last_played_at ? `played ${ago(en.last_played_at)}` : '', en.achievements?.total ? `${en.achievements.unlocked} of ${plural(en.achievements.total, 'achievement')}` : ''].filter(Boolean).join(' · ');
     const m = fixSheet({
       onRefresh: rerender,
       title: assumed ? `Are the ${hrs(en.playtime_min)} assumed for ${esc(plat(en.platform).label)} right?` : en.kind==='playthrough' ? 'Move or count this play' : 'What is this copy?',

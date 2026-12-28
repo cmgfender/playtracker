@@ -51,7 +51,9 @@ describe('Vestigo web UI, unusual libraries', { skip: skipReason || false }, () 
       assert.match(await line(page), /today/);
       assert.doesNotMatch(await line(page), /Secret|mostly/);
     });
-    await today(async ({ add, play }) => play(await add('Open Book'), 30), async (page) => assert.match(await line(page), /today, mostly Open Book/));
+    // (two games today: the one played most; one alone is all of it)
+    await today(async ({ add, play }) => { await play(await add('Small One'), 1); await play(await add('Open Book'), 30); }, async (page) => assert.match(await line(page), /today, mostly Open Book/));
+    await today(async ({ add, play }) => play(await add('Open Book'), 30), async (page) => assert.match(await line(page), /today, all Open Book/));
   });
 
   test('gaps are counted by game', async () => {
@@ -60,5 +62,52 @@ describe('Vestigo web UI, unusual libraries', { skip: skipReason || false }, () 
     const fill = async ({ add }) => { await add('Alpha'); await add('Beta'); };
     await today(fill, async (page) => assert.match(await card(page), /^Which days did you play Alpha\?/m), [gap(1, 'Alpha', 1), gap(1, 'Alpha', 2), gap(1, 'Alpha', 3)]);
     await today(fill, async (page) => assert.match(await card(page), /^2 games played over days without a sync/m), [gap(1, 'Alpha', 1), gap(2, 'Beta', 2), gap(1, 'Alpha', 3)]);
+  });
+
+  /** The words of `path` in the library `fill` makes, on a phone. */
+  const words = async (fill, paths, check) => {
+    const S = await startApp();
+    const add = async (title) => { const g = await S.ok('/games', { method: 'POST', body: { title } }); return g.id ?? g.game?.id; };
+    const play = (id, minutes) => S.ok('/sessions', { method: 'POST', body: { game_id: id, started_at: Date.now() - minutes * 60_000, minutes } });
+    let h;
+    try {
+      await fill({ add, play });
+      h = await openPage(browser, S.origin, { viewport: { width: 390, height: 844 } });
+      for (const path of paths) {
+        await h.page.goto(`${S.origin}${path}`);
+        await waitView(h.page);
+        await h.settle();
+        await check(h.page, path);
+      }
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h?.close(); S.close(); }
+  };
+
+  test('one game, one play of 45 minutes: one of each is said as one, and its time in minutes', async () => {
+    await words(async ({ add, play }) => play(await add('Chrono Trigger'), 45), ['/', '/stats', '/insights', '/milestones', '/system', '/settings', '/game/1'], async (page, path) => {
+      if (path === '/insights') await page.locator('[data-jump="library"]').click().then(() => page.locator('#ins-library .kpis').waitFor());
+      const text = await page.locator('#view').innerText();
+      assert.doesNotMatch(text, /\b1 (games|sessions|entries|hours|days|titles|achievements|trophies)\b/i, path);
+      assert.doesNotMatch(text, /\b0\.\d\s*h\b/, `${path}: 45m, not 0.8h`);
+    });
+  });
+
+  test('a library never played: Insights says it once, and shows only what is about the library', async () => {
+    await words(({ add }) => add('Chrono Trigger'), ['/insights'], async (page) => {
+      await page.locator('#ins-library .kpis').waitFor();
+      const text = await page.locator('#view').innerText();
+      assert.equal(text.match(/Nothing played yet/g)?.length, 1);
+      assert.doesNotMatch(text, /in this range/);
+      assert.equal(await page.locator('#in-range').isVisible(), false);
+      await page.locator('#in-log').click();
+      await page.locator('.modal').filter({ hasText: 'Add play' }).waitFor();
+    });
+  });
+
+  test('a phone: the ranges and "More" of Activity share one line', async () => {
+    await words(async ({ add, play }) => play(await add('Chrono Trigger'), 45), ['/stats'], async (page) => {
+      const [a, b] = [await page.locator('#st-range').boundingBox(), await page.locator('#st-year').boundingBox()];
+      assert.ok(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2)) < 8, JSON.stringify([a, b]));
+    });
   });
 });
