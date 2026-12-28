@@ -644,9 +644,23 @@ export function openDb(file, { version = null } = {}) {
   impossibleValues(db);
   plannerStats(db);
   reviewTables(db);
+  db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
   trackPlay(db);
   return db;
 }
+
+/** What a game itself counted about you (services/gamestats.js). A row is one account's counts of one title; it goes with the account. */
+const GAME_STATS_TABLE = `
+  CREATE TABLE IF NOT EXISTS game_stats (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ext_id TEXT NOT NULL,
+    stats TEXT NOT NULL DEFAULT '[]',  -- [{ label, value, format }], as the game orders them
+    read_at INTEGER,                   -- when they were last read (null: never)
+    tried_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ext_id)
+  ) WITHOUT ROWID;
+`;
+
 
 /**
  * What Steam's players say of a game (services/steamreviews.js): by Steam page, and which pages an IGDB game

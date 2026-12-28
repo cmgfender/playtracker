@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
+import { GameStats } from './services/gamestats.js';
 import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
@@ -366,6 +367,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
   const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log, onDevice: runtime === 'ios' });
+  const gameStats = new GameStats({ db, sync, log: log.scoped('game-stats') });
   // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
   // once, as a fix in Recent fixes (undoable there)
   if (!settings.get('accounts_folded')) {
@@ -403,7 +405,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, gameStats, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));

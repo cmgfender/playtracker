@@ -25,6 +25,7 @@
 //       about: 'one or two plain sentences: what it is, who makes it, how its games relate',
 //       start: 'where to start, and which games follow on from one another',
 //       lines: [[name, what it is, [entry titles, in release order]], ...]   sub-series that run side by side
+//       links: [[name, https address, what is there], ...]   where a player's own record of it can be seen
 //     }
 //     look: ['#1f7a4d', '#d8b04a']  the page's two colours: the first deep enough for white text on its dark half
 //     map: { kind, title, note, cols?, rows }   how its games really relate (see below)

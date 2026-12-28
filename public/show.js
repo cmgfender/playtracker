@@ -24,6 +24,7 @@ export const SHOW_GROUPS = [
     ['genres', 'Genres and details', 'Genres, makers, engines and the rest of About'],
     ['have', 'How you have it', 'Bought, a subscription, borrowed or a disc: on a game’s menu and in Library'],
     ['cost', 'What an hour cost', 'On a game and in Insights, from the prices you typed'],
+    ['gamestats', 'What the game counted', 'Matches won, enemies beaten and the like, as Xbox and Steam keep them'],
   ]],
   ['Around Vestigo', [
     ['captures', 'Captures', 'Screenshots and clips, in the menu and on games', 'server'],

@@ -39,7 +39,7 @@ export function prepare(f) {
   }
   for (const x of eras) x.from = entries[x.start].year;
   // the guide: how the series works, and the lines inside it (Modern Warfare, Black Ops), by entry
-  const guide = f.guide ? { about: f.guide.about || null, start: f.guide.start || null,
+  const guide = f.guide ? { about: f.guide.about || null, start: f.guide.start || null, links: (f.guide.links || []).map(([name, url, note]) => ({ name, url, note })),
     lines: (f.guide.lines || []).map(([name, note, titles]) => ({ name, note, entries: titles.map((t) => byTitle.get(t)?.i).filter((x) => x != null) })) } : null;
   const hubs = (f.hubs || []).map((h) => ({ ...h, idset: new Set(Object.entries(h.ids || {}).flatMap(([p, ids]) => ids.map((id) => `${p}:${id}`))) }));
   return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide, map: prepareMap(f.map, (t) => byTitle.get(t)?.i) };
