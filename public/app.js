@@ -429,6 +429,8 @@ export const tagline = () => `<p class="tagline">${BRAND.tagline}</p>`;
 
 /** Tab / history title: "Vestigo" alone, or "<page> · Vestigo". */
 export function setTitle(page = '') {
+  // A pending game lookup may complete after the household screen is hidden.
+  if (family && (document.hidden || document.body.classList.contains('hh-covered'))) return;
   document.title = page ? `${page} · ${APP}` : APP;
 }
 
