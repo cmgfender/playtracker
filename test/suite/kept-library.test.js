@@ -170,7 +170,7 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
     playMemo: play, unlockMemo: [...unlocks, ...copies], sittingMemo: [...play, ...copies], listMemo: unlocks, storyMemo: [...unlocks, ...copies, ...of('lists', 'titles', 'shelf')], sessionMemo: [...of('sittings'), 'sessions.sort_time'], titleMemo: of('titles', 'tags'), ownedMemo: [...play, ...unlocks, ...of('owned')],
     // (of these the days of play too: what tells no game from another names none, a copy's own days not whether it counts)
     daysMemo: all('play_days', ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded']), countedMemo: [...play, ...all('play_days', counted)],
-    countedSittingMemo: [...play, ...all('entries', ['id', 'platform', 'excluded']), ...all('play_days', counted), ...all('play_hours', ['session_id', 'hour'])],
+    countedSittingMemo: [...play, 'sessions.confidence', ...all('entries', ['id', 'platform', 'excluded']), ...all('play_days', counted), ...all('play_hours', ['session_id', 'hour'])],
     // (ach_at, when a list was last read, comes along with a copy's summary and is in none of these answers)
     libraryMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS)), 'entries.ach_at'],
     unmarkedMemo: [...play, ...unlocks, ...of(...Object.keys(LIBRARY_READS).filter((p) => p !== 'marks')), 'entries.ach_at'],
