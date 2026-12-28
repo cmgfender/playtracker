@@ -1,0 +1,113 @@
+// Milestones about how you play, next to the round numbers in milestones.js: games finished, many
+// games in a year or a day, one game over many years, coming back after years, weeks in a row, a big
+// day, a year with play in every month, and games completed in one year.
+//
+// They say more than an hour count does, so they ask more of the evidence: play known only by an
+// estimate spread over a window (play_days.basis 4) is left out, as it would put a game in years it was
+// never opened in, and what is said of one day needs play known to that day.
+import { dayKey, playMemo, parseDay } from './stats.js';
+
+const DAY = 86_400_000;
+const YEAR = 365.25 * DAY;
+const KNOWN = 3; // play_days.basis up to here rests on tracking, an import, an unlock or your own dates
+const EXACT = 1; // ... and up to here is known to the day
+
+/** The weeks since 1970 a day (YYYY-MM-DD) is in, Monday first. */
+const weekOf = (day) => Math.floor((Date.parse(`${day}T00:00Z`) / DAY + 3) / 7);
+
+/** Every game ever finished, with the day as precisely as you said it: [{ id, on: YYYY[-MM[-DD]] | null }]. The same games as everFinishedIds. */
+export const finishedGames = (db) => db.prepare(`SELECT id, COALESCE(beaten_on, completed_on) \`on\` FROM games
+  WHERE status IN ('beaten', 'completed') OR beaten_on IS NOT NULL OR completed_on IS NOT NULL ORDER BY id`).all();
+
+/** The days whose play is a share of a gap between syncs: real play, but not to be counted game by game on one day. */
+const sharedDays = (db) => new Set(playMemo(db, 'milestone-shared-days', () => db.prepare(`SELECT DISTINCT p.day FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id
+  WHERE s.basis IN ('gap', 'spread') ORDER BY p.day`).all().map((r) => r.day)));
+
+/**
+ * @param rows the days of play, oldest first, as columns (dayRows in milestones.js)
+ * @param tracked [[day, minutes]] of tracked play, oldest first
+ * @param done [[game id, when]] of the games with every achievement or the platinum, oldest first
+ * @param tools { MARKS, titles, gameRef, at, when, hit, ahead, topMark } of the career being worked out
+ */
+export function moreMilestones(db, { rows, tracked, done, finished, today }, { MARKS, titles, gameRef, at, when, hit, ahead, topMark }) {
+  const thisYear = today.slice(0, 4);
+
+  // ---- one pass over the days of play: the games of each year and day, the years of each game
+  const shared = sharedDays(db);
+  const seenYear = new Int32Array(rows.games.length); // the last year each game was counted in
+  const years = new Int32Array(rows.games.length);
+  const last = new Int32Array(rows.games.length).fill(-1); // the row's day it was last played on
+  const seenDay = new Int32Array(rows.games.length).fill(-1);
+  const inYear = new Map();
+  let on = -1; let year = 0; let games = 0; let dayGames = 0; let mostInDay = 0; let away = 0; let noon = 0; let wholeDay = false;
+  for (let i = 0; i < rows.length; i++) {
+    const g = rows.game[i];
+    if (rows.day[i] !== on) {
+      on = rows.day[i];
+      const day = rows.days[on]; const y = Number(day.slice(0, 4));
+      if (y !== year) { year = y; games = inYear.get(y) || 0; }
+      noon = 0; dayGames = 0; wholeDay = !shared.has(day);
+    }
+    const before = last[g];
+    last[g] = on;
+    if (rows.basis[i] > KNOWN) continue;
+    if (seenYear[g] !== year) {
+      seenYear[g] = year;
+      inYear.set(year, ++games);
+      if (MARKS.year_games.includes(games)) hit('year_games', games, when(i), String(year));
+      if (MARKS.game_years.includes(++years[g])) { const id = rows.games[g]; hit('game_years', years[g], when(i), titles.get(id), gameRef(id)); }
+    }
+    if (rows.basis[i] > EXACT) continue;
+    if (before >= 0 && before !== on) {
+      noon ||= parseDay(rows.days[on]);
+      const gap = topMark('comeback', away, (noon - parseDay(rows.days[before])) / YEAR);
+      if (gap) { const id = rows.games[g]; hit('comeback', gap, when(i), titles.get(id), gameRef(id)); away = gap; }
+    }
+    if (wholeDay && seenDay[g] !== on) {
+      seenDay[g] = on;
+      if (++dayGames > mostInDay) { mostInDay = dayGames; if (MARKS.day_games.includes(dayGames)) hit('day_games', dayGames, when(i)); }
+    }
+  }
+  if (inYear.get(Number(thisYear))) ahead('year_games', inYear.get(Number(thisYear)), thisYear);
+
+  // ---- tracked days: weeks in a row, the biggest day, years with play in every month
+  let week = null; let run = 0; let longest = 0; let biggest = 0; let full = 0; let month = ''; let months = 0;
+  for (const [day, minutes] of tracked) {
+    const w = weekOf(day);
+    if (w !== week) {
+      run = week != null && w === week + 1 ? run + 1 : 1;
+      week = w;
+      if (run > longest) { longest = run; if (MARKS.weeks.includes(run)) hit('weeks', run, at(day, 'day', 'tracked')); }
+    }
+    if (minutes / 60 >= MARKS.big_day[0] && !shared.has(day)) {
+      const h = topMark('big_day', biggest, minutes / 60 + 1e-6);
+      if (h) { hit('big_day', h, at(day, 'day', 'tracked')); biggest = h; }
+    }
+    const m = day.slice(0, 7);
+    if (m !== month) {
+      months = m.slice(0, 4) === month.slice(0, 4) ? months + 1 : 1;
+      month = m;
+      if (months === 12 && MARKS.full_years.includes(++full)) hit('full_years', full, at(day, 'day', 'tracked'), full === 1 ? m.slice(0, 4) : null);
+    }
+  }
+  // (a run still going: play this week or the last)
+  if (run >= 2 && run === longest && weekOf(today) - week <= 1) ahead('weeks', run);
+
+  // ---- finished: every game you beat, and those with every achievement in one year
+  const dated = finished.filter((f) => f.on && titles.has(f.id)).sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : a.id - b.id));
+  const known = finished.filter((f) => titles.has(f.id)).length;
+  for (const v of MARKS.beaten) {
+    if (v > known) break;
+    const f = dated[v - 1];
+    const w = f && at(`${f.on}-01-01`.slice(0, 10), ['year', 'month', 'day'][(f.on.length - 4) / 3], 'marked');
+    hit('beaten', v, w || null, v === 1 && f ? titles.get(f.id) : null, v === 1 && f ? gameRef(f.id) : {});
+  }
+  if (known) ahead('beaten', known);
+  const perYear = new Map();
+  for (const [, t] of done) {
+    const day = dayKey(t); const y = day.slice(0, 4); const n = (perYear.get(y) || 0) + 1;
+    perYear.set(y, n);
+    if (MARKS.year_completions.includes(n)) hit('year_completions', n, at(day, 'day', 'unlock'), y);
+  }
+  if (perYear.get(thisYear)) ahead('year_completions', perYear.get(thisYear), thisYear);
+}

@@ -8,7 +8,7 @@
 // achievement unlocks, "around March 2015" or "in 2015" for estimated history, "date unknown" for
 // what only undated history reaches. What is coming up first; the highlights or everything; a
 // category at a time.
-import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
+import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, modal, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity, dayKey } from './shared.js';
 import { secretDoor } from './secret-trophies.js';
 import { BRAND } from '../brand.js';
@@ -32,9 +32,10 @@ export function whenReached(x, { short = false } = {}) {
 /** The big figure on a badge: "1,000h", "50,000G", "10 yrs", "1st". */
 function figure(x) {
   const v = x.value;
-  if (/hours$/.test(x.kind) || x.kind === 'long_session') return `${v.toLocaleString()}<small>h</small>`;
+  if (/hours$/.test(x.kind) || ['long_session', 'big_day'].includes(x.kind)) return `${v.toLocaleString()}<small>h</small>`;
   if (x.kind === 'gamerscore') return `${v >= 100000 ? `${v / 1000}k` : v.toLocaleString()}<small>G</small>`;
-  if (['series_years', 'career_years', 'retro'].includes(x.kind)) return `${v}<small>${v === 1 ? 'yr' : 'yrs'}</small>`;
+  if (['series_years', 'career_years', 'retro', 'game_years', 'comeback', 'full_years'].includes(x.kind)) return `${v}<small>${v === 1 ? 'yr' : 'yrs'}</small>`;
+  if (x.kind === 'weeks') return `${v}<small>wks</small>`;
   if (v === 1) return '1<small>st</small>';
   if (['games', 'platforms', 'genres', 'series'].includes(x.kind) && x.subject) { const t = v % 100; return `${v.toLocaleString()}<small>${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][v % 10] || 'th'}</small>`; }
   return v.toLocaleString();
@@ -46,7 +47,7 @@ function words(x) {
   return x.game_id && x.title ? t.replace(esc(x.title), () => `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : t;
 }
 
-const HOW = { estimated: 'from play before tracking', unlock: 'an achievement unlock', platform: 'the platform’s first played date', tracked: '', undated: 'from history with no date' };
+const HOW = { estimated: 'from play before tracking', unlock: 'an achievement unlock', platform: 'the platform’s first played date', marked: 'the date you gave', tracked: '', undated: 'from history with no date' };
 
 /** The four metals, highest first; a milestone's `grade` names one. */
 export const GRADE = Object.fromEntries([['platinum', 'Platinum'], ['gold', 'Gold'], ['silver', 'Silver'], ['bronze', 'Bronze']].map(([key, label], rank) => [key, { key, label, rank }]));
@@ -57,7 +58,27 @@ const CAST = { platinum: ['#f4f8ff', '#b8cdf2', '#6f86ad'], gold: ['#fff0b8', '#
 const metalDefs = () => `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>${METALS.map((k) => `
   <linearGradient id="tm-${k}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${CAST[k][0]}"/><stop offset=".45" stop-color="${CAST[k][1]}"/><stop offset="1" stop-color="${CAST[k][2]}"/></linearGradient>`).join('')}</defs></svg>`;
 
-/** A cup on a stem and foot, in `metal`; 'ghost' draws its outline only (a trophy not won yet). */
+/** What stands on the foot, one shape for each category: [its outline, the lines drawn on it]. Achievements are the classic cup. */
+const SHAPES = {
+  playtime: ['M32 4a19 19 0 1 1 0 38a19 19 0 0 1 0-38z', 'M32 10v3M32 33v3M19 23h3M42 23h3M32 15v8l6 4'],
+  library: ['M18 4h28a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z', 'M20 4v38M35 14a9 9 0 1 1 0 18a9 9 0 0 1 0-18zM35 21a2 2 0 1 1 0 4a2 2 0 0 1 0-4z'],
+  genres: ['M20 6h24l11 13l-23 24L9 19z', 'M9 19h46M20 6l5 13l7 24l7-24l5-13M25 19l7-13l7 13'],
+  series: ['M32 3c6 4 13 5 20 5v14c0 11-9 17-20 21c-11-4-20-10-20-21V8c7 0 14-1 20-5z', 'M21 18l11 7l11-7M21 26l11 7l11-7'],
+  career: ['M32 2l6.5 13.6l14.9 2l-10.9 10.4l2.7 14.8L32 35.6l-13.2 7.2l2.7-14.8L10.6 17.6l14.900-2z', 'M32 11v17M32 28l-8 5M32 28l8 5'],
+  habits: ['M33 2c2 9 16 14 16 27c0 9-7 14-17 14S15 38 15 29c0-7 5-10 6-17c4 2 6 5 7 8c3-5 5-11 5-18z', 'M32 24c1 5 6 6 6 11c0 3-2 5-6 5s-6-2-6-5c0-5 5-6 6-11z'],
+};
+
+/** A trophy on a stem and foot, in `metal` and the shape of its category; 'ghost' draws its outline only (one not won yet). */
+function trophyArt(metal, mode = '', category = '') {
+  if (!SHAPES[category]) return cup(metal, mode);
+  const ghost = mode === 'ghost';
+  const st = ghost ? 'fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"' : `fill="url(#tm-${metal})" stroke="${CAST[metal][2]}" stroke-width="1"`;
+  const [shape, lines] = SHAPES[category];
+  return `<svg class="tc-cup s-${category}" viewBox="0 0 64 72" aria-hidden="true"><path d="M28 40h8v12h-8z" ${st}/><path d="M20 52h24l3 8H17z" ${st}/><path d="${shape}" ${st}/>${ghost ? ''
+    : `<path d="${lines}" fill="none" stroke="${CAST[metal][2]}" stroke-opacity=".75" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`}</svg>`;
+}
+
+/** The classic cup. */
 function cup(metal, mode = '') {
   const f = mode === 'ghost' ? 'none' : `url(#tm-${metal})`;
   const st = mode === 'ghost' ? 'stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"' : `stroke="${CAST[metal][2]}" stroke-width="1"`;
@@ -81,14 +102,12 @@ function medal(a) {
 }
 
 export function badge(x) {
-  const c = CAT[x.category] || CAT.playtime;
   const g = GRADE[x.grade] || GRADE.bronze;
   return `<div class="ms-badge m-${g.key}${x.basis === 'estimated' ? ' est' : ''}${x.day ? '' : ' nodate'}" style="--mc:var(--m-${g.key})">
-    <div class="ms-top"><span class="ms-ic" title="${c.label} · ${g.label}">${icon(c.icon)}</span><span class="ms-fig">${figure(x)}</span></div>
+    <div class="ms-top"><button type="button" class="ms-open" data-trophy="${esc(x.id)}" aria-label="${g.label}: ${esc(x.text)}. More about it">${trophyArt(g.key, '', x.category)}</button><span class="ms-fig">${figure(x)}</span></div>
     <div class="ms-t">${words(x)}</div>
     ${x.detail ? `<div class="tiny muted">${esc(x.detail)}</div>` : ''}
-    ${x.category === 'series' && x.subject ? `<a class="tiny link" href="/legend/series/${encodeURIComponent(x.subject)}" data-link>Its story in Legends</a>` : ''}
-    <div class="ms-when"><span>${esc(whenReached(x))}</span>${HOW[x.basis] ? `<span class="tiny muted" title="How the day is known">${HOW[x.basis]}</span>` : ''}</div>
+    <div class="ms-when"><span>${esc(whenReached(x))}</span>${x.basis === 'estimated' ? `<span class="tiny muted">${HOW.estimated}</span>` : ''}</div>
   </div>`;
 }
 
@@ -100,7 +119,7 @@ function comingTile(x) {
   const g = GRADE[x.grade] || GRADE.bronze;
   const unit = /hours$/.test(x.kind) ? 'h' : '';
   return `<div class="ms-next" style="--mc:var(--m-${g.key})">
-    <div class="row" style="gap:10px;align-items:flex-start"><span class="tc-ghost" title="${g.label}">${cup(g.key, 'ghost')}</span><span class="ms-t grow">${words(x)}<span class="tc-metal">${g.label}</span></span></div>
+    <div class="row" style="gap:10px;align-items:flex-start"><button type="button" class="ms-open tc-ghost" data-trophy="${esc(x.id)}" aria-label="${g.label}: ${esc(x.text)}. More about it">${trophyArt(g.key, 'ghost', x.category)}</button><span class="ms-t grow">${words(x)}<span class="tc-metal">${g.label}</span></span></div>
     <div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>
     <div class="tiny muted">${shownSoFar(x.current, x.target).toLocaleString()}${unit} of ${x.target.toLocaleString()}${unit} · ${x.percent}%</div>${etaLine(x)}</div>`;
 }
@@ -112,7 +131,7 @@ const dayName = (d) => fmtDate(new Date(`${d}T12:00`).getTime(), { year: 'numeri
 /** "Steam, PlayStation and Xbox" */
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
-const FIRST_KINDS = ['games', 'platforms', 'achievements', 'rare', 'ultra_rare', 'completions', 'platinums', 'day_one'];
+const FIRST_KINDS = ['games', 'beaten', 'platforms', 'achievements', 'rare', 'ultra_rare', 'completions', 'platinums', 'day_one'];
 /** The best of the collection: of each kind its highest trophy, the rarest metal first. */
 function bestTrophies(reached, n = 12) {
   const best = new Map();
@@ -128,7 +147,7 @@ function bestTrophies(reached, n = 12) {
 function trophy(x) {
   const g = GRADE[x.grade] || GRADE.bronze;
   return `<li class="tc-tr m-${g.key}${x.basis === 'estimated' ? ' est' : ''}">
-    <div class="tc-obj">${cup(g.key)}<span class="tc-plinth">${figure(x)}</span></div>
+    <button type="button" class="ms-open tc-obj" data-trophy="${esc(x.id)}" aria-label="${g.label}: ${esc(x.text)}. More about it">${trophyArt(g.key, '', x.category)}<span class="tc-plinth">${figure(x)}</span></button>
     <div class="tc-cap"><span class="tc-metal">${g.label}</span><span class="tc-capt">${words(x)}</span><span class="tiny muted whole">${esc(whenReached(x, { short: true }))}</span></div>
   </li>`;
 }
@@ -153,6 +172,7 @@ const shelf = (title, note, items, cls = '') => `<div class="tc-row"><div class=
 function trophyCase(life, m) {
   const year = m.first_day ? Number(m.first_day.slice(0, 4)) : null;
   const best = bestTrophies(m.reached);
+  const newest = m.total > 1 ? m.reached.find((x) => x.day && x.precision === 'day' && x.notable) : null;
   const g = m.grades || {};
   const sets = shows('achievements') ? life?.shelf || [] : [];
   const rares = shows('rarity') ? life?.rarest_list || [] : [];
@@ -163,8 +183,9 @@ function trophyCase(life, m) {
       <div class="grow"><div class="tc-eyebrow">${icon('trophy', 'ic-16')}Every platform, all time</div>
         <div class="tc-big"><b>${num(m.total)}</b><span>${m.total === 1 ? 'trophy' : 'trophies'} earned</span></div>
         ${line ? `<p class="tc-sub">From ${esc(line)}${year ? `, since ${m.first_precision === 'day' ? '' : 'about '}${year}` : ''}.</p>` : ''}</div>
-      <ul class="tc-tally" role="list" aria-label="By metal">${METALS.filter((k) => g[k] || !m.total).map((k) => `<li class="${g[k] ? '' : 'none'}"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="url(#tm-${k})"/></svg><b>${num(g[k] || 0)}</b><span>${GRADE[k].label}</span></li>`).join('')}</ul>
+      <ul class="tc-tally" role="list" aria-label="By metal">${METALS.filter((k) => g[k] || !m.total).map((k) => `<li class="${g[k] ? '' : 'none'}"><button type="button" data-metal="${k}" aria-label="${num(g[k] || 0)} ${GRADE[k].label}: show them"${g[k] ? '' : ' disabled'}><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="url(#tm-${k})"/></svg><b>${num(g[k] || 0)}</b><span>${GRADE[k].label}</span></button></li>`).join('')}</ul>
     </div>
+    ${newest ? `<p class="tc-newest"><b>Newest</b> <span>${words(newest)}</span> <span class="muted whole">${esc(whenReached(newest))}</span></p>` : ''}
     ${best.length ? shelf('Your best', 'the highest of each kind', best.map(trophy).join(''), 'tc-shelf-trophies') : ''}
     ${sets.length ? shelf('Platinums and 100%', plural(Math.max(life.completed || 0, sets.length), 'game'), sets.slice(0, 24).map(setTile).join(''), 'tc-shelf-sets') : ''}
     ${rares.length ? shelf('Rarest unlocks', 'of all players, the fewest have these', rares.map(rareTile).join(''), 'tc-shelf-rare') : ''}
@@ -207,12 +228,62 @@ function recordsGrid(life, r) {
 function firstsRow(m) {
   const xs = m.reached.filter((x) => x.value === 1 && FIRST_KINDS.includes(x.kind) && x.day).sort((a, b) => (a.day < b.day ? -1 : 1));
   if (xs.length < 2) return '';
-  return `<section class="tc-sec" id="tc-firsts"><h2>Firsts</h2><ol class="tc-firsts">${xs.map((x) => `<li><span class="tc-dot"></span><div><div class="tc-what">${words(x)}</div><div class="tiny muted">${esc(whenReached(x))}</div></div></li>`).join('')}</ol></section>`;
+  return `<section class="tc-sec" id="tc-firsts"><h2>Firsts</h2><ol class="tc-firsts">${xs.map((x) => `<li><span class="tc-dot"></span><div><div class="tc-what">${words(x)}</div>${x.detail ? `<div class="small muted">${esc(x.detail)}</div>` : ''}<div class="tiny muted">${esc(whenReached(x))}</div></div></li>`).join('')}</ol></section>`;
 }
+
+/**
+ * The ones worth a look next, nearest first: one of each kind, a game and its series not both (their hours
+ * run side by side), and always the nearest gold or platinum, the one to play for.
+ */
+export function nextUp(coming, n = 6) {
+  const out = []; const kinds = new Set(); const hours = new Set();
+  for (const x of coming) {
+    if (!(x.current > 0) || kinds.has(x.kind)) continue;
+    const same = /^(game|series)_hours$/.test(x.kind) && `${x.target}:${Math.round(x.current)}`;
+    if (same && hours.has(same)) continue;
+    kinds.add(x.kind); if (same) hours.add(same);
+    out.push(x);
+  }
+  const top = (x) => (GRADE[x.grade]?.rank ?? 3) <= GRADE.gold.rank;
+  const first = out.slice(0, n);
+  const prize = first.some(top) ? null : out.find(top);
+  return prize ? [...first.slice(0, n - 1), prize] : first;
+}
+
+/** A trophy's own sheet: the trophy, when and how it was reached, and every step of its kind. */
+function openTrophy(m, id) {
+  const won = m.reached.find((x) => x.id === id);
+  const x = won || m.coming.find((c) => c.id === id);
+  if (!x) return;
+  const g = GRADE[x.grade] || GRADE.bronze;
+  const value = won ? x.value : x.target;
+  // (its steps are those of the same year, platform, game, genre or series where the kind has one)
+  const subject = EACH.has(x.kind) ? (y) => (x.game_id && x.kind.startsWith('game_') ? y.game_id === x.game_id : y.subject === x.subject) : () => true;
+  const mine = new Map(m.reached.filter((y) => y.kind === x.kind && subject(y)).map((y) => [y.value, y]));
+  const ahead = m.coming.find((y) => y.kind === x.kind && subject(y));
+  const steps = m.ladders?.[x.kind] || [];
+  // (only the biggest of some kinds is kept: a ten-hour session is not a five-hour one as well)
+  const best = Math.max(0, ...mine.keys());
+  const row = ([v, grade]) => {
+    const y = mine.get(v);
+    const said = y ? whenReached(y, { short: true }) : v === ahead?.target ? `${ahead.percent}% there` : v < best ? 'Passed' : 'Not yet';
+    return `<li class="${y || v < best ? 'won' : ''}${v === value ? ' this' : ''}"${v === value ? ' aria-current="true"' : ''} style="--mc:var(--m-${grade})"><i aria-hidden="true"></i><b>${figure({ ...x, value: v, subject: null })}</b><span class="ms-step-m">${GRADE[grade].label}</span><span class="muted whole">${esc(said)}</span></li>`;
+  };
+  const about = won ? [whenReached(x), HOW[x.basis] && `known from ${HOW[x.basis].replace(/^from /, '')}`].filter(Boolean).join(', ') : `${shownSoFar(x.current, x.target).toLocaleString()} of ${x.target.toLocaleString()} so far`;
+  modal({
+    title: won ? `${g.label} trophy` : `Next: a ${g.label.toLowerCase()} trophy`, cls: 'ms-sheet',
+    body: `<div class="ms-hero" style="--mc:var(--m-${g.key})">${trophyArt(g.key, won ? '' : 'ghost', x.category)}<div><div class="ms-hero-t">${words(x)}</div>${x.detail ? `<div class="small muted">${esc(x.detail)}</div>` : ''}
+        <div class="small muted">${esc(about)}</div>${won ? '' : `<div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>${etaLine(x)}`}</div></div>
+      ${steps.length ? `<h3 class="ms-steps-h">Every step</h3><ol class="ms-steps">${steps.map(row).join('')}</ol>` : ''}
+      ${x.category === 'series' && x.subject && x.kind !== 'series' ? `<p class="small" style="margin:14px 0 0"><a class="link" href="/legend/series/${encodeURIComponent(x.subject)}" data-link>The story of ${esc(x.subject)} in Legends</a></p>` : ''}`,
+  });
+}
+/** Kinds with steps of their own for each year, platform, game, genre or series. */
+const EACH = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years', 'year_games', 'year_completions', 'game_years']);
 
 export async function milestonesPage(view, stale) {
   const q = new URLSearchParams(location.search);
-  const st = { cat: CAT[q.get('category')] ? q.get('category') : '', every: q.get('show') === 'all' };
+  const st = { cat: CAT[q.get('category')] ? q.get('category') : '', every: q.get('show') === 'all', metal: '' };
   const [all, life, rec] = await Promise.all([
     api('/stats/milestones?all=true&limit=1000'),
     api('/stats/trophy-case').catch(() => null),
@@ -231,14 +302,14 @@ export async function milestonesPage(view, stale) {
   const has = m.total || (life && (life.minutes || life.games));
   const g = m.grades || {};
   const medals = METALS.filter((k) => g[k]).map((k) => `${num(g[k])} ${GRADE[k].label.toLowerCase()}`).join(', ');
-  const coming = m.coming.filter((x) => x.current > 0).slice(0, 6);
+  const coming = nextUp(m.coming);
   view.innerHTML = `${metalDefs()}<div class="page-h tc-head"><div><h1>Trophy case</h1><p>${m.total ? `What you have earned, every platform, back to ${firstYear ? `${m.first_precision === 'day' ? '' : 'about '}${firstYear}` : 'before tracking'}` : 'What you earn, from the first game on'}</p><p class="small muted tc-about">${BRAND.name}’s own awards for your play, not PlayStation trophies or Xbox achievements${shows('achievements') ? ': those are under <a class="link" href="/achievements" data-link>Achievements</a>' : ''}.</p></div>${m.total ? shareButton('.tc-case', 'My trophy case', `${num(m.total)} trophies${medals ? ` (${medals})` : ''} across my whole gaming life. Tracked with ${BRAND.name}.`, {
     kicker: 'My trophy case', foot: 'Every platform, all time', big: num(m.total), bigLabel: m.total === 1 ? 'trophy for my gaming life' : 'trophies for my gaming life', title: medals ? medals[0].toUpperCase() + medals.slice(1) : '',
     rows: [life?.minutes && ['Hours played', num(Math.round(life.minutes / 60))], life?.games && ['Games', num(life.games)], life?.achievements && shows('achievements') && ['Achievements', num(life.achievements)], firstYear && ['Since', firstYear]].filter(Boolean),
   }) : ''}</div>
     ${secretDoor(q)}
     ${has ? trophyCase(life, m) : ''}
-    ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
+    ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">one of each kind, nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
     ${has && life ? recordsGrid(life, rec) + firstsRow(m) : ''}
     ${m.total ? '<h2 class="tc-h2">Every trophy, year by year</h2>' : ''}
     <div id="ms-page"></div>`;
@@ -250,7 +321,9 @@ export async function milestonesPage(view, stale) {
   }
   const paint = () => {
     const rank = (x) => GRADE[x.grade]?.rank ?? 3;
-    const list = m.reached.filter((x) => (!st.cat || x.category === st.cat) && (st.every || x.notable));
+    const list = m.reached.filter((x) => (!st.cat || x.category === st.cat) && (!st.metal || x.grade === st.metal) && (st.every || x.notable));
+    // (the numbers beside the names are what pressing them shows)
+    const count = (k) => m.reached.filter((x) => (!k || x.category === k) && (!st.metal || x.grade === st.metal) && (st.every || x.notable)).length;
     const years = new Map();
     for (const x of list) { const y = x.day ? x.day.slice(0, 4) : 'unknown'; if (!years.has(y)) years.set(y, []); years.get(y).push(x); }
     // the years open until about a screen or two of trophies; an older year opens when asked
@@ -258,7 +331,7 @@ export async function milestonesPage(view, stale) {
     let shown = 0;
     const open = (xs) => { const yes = !shown || shown + xs.length <= room; shown += xs.length; return yes; };
     host.innerHTML = `<div class="row wrap between" style="gap:10px;margin-bottom:14px">
-        <div class="chips" role="group" aria-label="Category"><button class="chip${st.cat ? '' : ' on'}" data-cat="" aria-pressed="${!st.cat}">All <span class="dim">${m.total.toLocaleString()}</span></button>${CATS.filter(([k]) => m.categories[k]).map(([k, l]) => `<button class="chip${st.cat === k ? ' on' : ''}" data-cat="${k}" aria-pressed="${st.cat === k}">${l} <span class="dim">${m.categories[k].toLocaleString()}</span></button>`).join('')}</div>
+        <div class="chips" role="group" aria-label="Category">${st.metal ? `<button class="chip on ms-metal" data-metal="" style="--mc:var(--m-${st.metal})" aria-label="${GRADE[st.metal].label} only: show every metal"><i aria-hidden="true"></i>${GRADE[st.metal].label}${icon('x', 'ic-14')}</button>` : ''}<button class="chip${st.cat ? '' : ' on'}" data-cat="" aria-pressed="${!st.cat}">All <span class="dim">${num(count(''))}</span></button>${CATS.filter(([k]) => m.categories[k] && (!st.metal || st.cat === k || count(k))).map(([k, l]) => `<button class="chip${st.cat === k ? ' on' : ''}" data-cat="${k}" aria-pressed="${st.cat === k}">${l} <span class="dim">${num(count(k))}</span></button>`).join('')}</div>
         <div class="seg" role="group" aria-label="Show"><button data-every="0" aria-pressed="${!st.every}" class="${st.every ? '' : 'on'}">Highlights</button><button data-every="1" aria-pressed="${st.every}" class="${st.every ? 'on' : ''}">Everything</button></div></div>
       ${list.length ? [...years].map(([y, xs]) => `<details class="ms-year" data-year="${y}"${open(xs) ? ' open' : ''}><summary class="ms-yh"><h2>${y === 'unknown' ? 'Date unknown' : y}</h2><span class="tiny muted">${plural(xs.length, 'trophy', 'trophies')}${y !== 'unknown' && xs.every((x) => x.basis === 'estimated') ? ' · before tracking' : ''}</span>${icon('chevR', 'ic-16')}</summary>
           <div class="ms-grid${xs.length > 14 ? ' cut' : ''}">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div>${xs.length > 14 ? `<button type="button" class="btn sm ms-all">Show all ${xs.length}</button>` : ''}</details>`).join('')
@@ -266,6 +339,20 @@ export async function milestonesPage(view, stale) {
       <p class="tiny muted">Dated from tracked play${shows('achievements') ? ', achievement unlocks' : ''} and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). The metal is set by effort: ${andList(['2,500 hours', shows('streaks') && '100 days in a row', shows('achievements') && '50 platinums'].filter(Boolean)).replace(' and ', ' or ')} is gold, whoever you are. ${shows('streaks') ? 'Streaks, days' : 'Days'} and sessions count tracked play only.</p>`;
   };
   paint();
+  view.addEventListener('click', (e) => {
+    const one = e.target.closest('[data-trophy]');
+    if (one) { openTrophy(m, one.dataset.trophy); return; }
+    // a metal in the cabinet's tally shows the trophies of that metal, all of them
+    const metal = e.target.closest('[data-metal]');
+    if (!metal) return;
+    st.metal = metal.dataset.metal;
+    if (st.metal) Object.assign(st, { cat: '', every: true });
+    paint();
+    const h = view.querySelector('.tc-h2');
+    if (!st.metal) { host.querySelector('[data-cat=""]')?.focus({ preventScroll: true }); return; }
+    h.tabIndex = -1; h.focus({ preventScroll: true });
+    h.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
   host.addEventListener('click', (e) => {
     const all = e.target.closest('.ms-all'); // (phone: a year's first dozen, the rest when asked)
     if (all) {
