@@ -139,8 +139,13 @@ export function timedPlay(db, { id = null, minutes = null, now = Date.now() } = 
     }
     if (ms >= SHORTEST_MS) out.minutes = Math.round(ms / MIN);
   }
-  // rounding up can ask for a few seconds more than there were
-  if (out.minutes != null) out.started_at = Math.min(t.started_at, out.ended_at - out.minutes * MIN);
+  // Rounding up can need a few extra seconds. Keep them on the day the
+  // timer started so a midnight start never becomes pre-release play.
+  if (out.minutes != null && out.ended_at - out.minutes * MIN < t.started_at) {
+    const midnight = new Date(t.started_at).setHours(0, 0, 0, 0);
+    out.started_at = Math.max(midnight, out.ended_at - out.minutes * MIN);
+    out.ended_at = out.started_at + out.minutes * MIN;
+  }
   return out;
 }
 
