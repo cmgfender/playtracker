@@ -300,7 +300,7 @@ describe('phone polish', UI, () => {
         const { api } = await import('/app.js');
         return api(`/games/${id}`, { method: 'PATCH', body: { rating: 1 } }).catch((e) => e.message);
       }, gameId);
-      assert.match(said, /Subscribe to make changes/);
+      assert.match(said, /This library is read only/);
       assert.notEqual(S.app.db.prepare('SELECT rating FROM games WHERE id = ?').get(gameId).rating, 1);
     } finally { await close(); }
   });
@@ -313,7 +313,7 @@ describe('phone polish', UI, () => {
         assert.match(await page.locator('.page-h p').textContent(), /No games here yet/);
         assert.equal(await page.locator('#view .card:visible').count(), 0);
         await page.goto(`${empty.origin}/library`);
-        await page.locator('#lib-items', { hasText: 'Subscribe to start your library' }).waitFor();
+        await page.locator('#lib-items', { hasText: 'This library is read only' }).waitFor();
         assert.equal(await page.locator('#lib-items :is(.btn, a):visible').count(), 0, 'nothing offered that could only fail');
       } finally { await close(); }
     } finally { empty.close(); }
