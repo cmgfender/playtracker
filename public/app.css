@@ -765,7 +765,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .overlay { position: fixed; inset: 0; z-index: 100; background: rgba(4, 6, 10, .6); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 20px; animation: fade .15s ease-out; }
 .modal { width: min(560px, 100%); max-height: min(86dvh, 900px); overflow: auto; overscroll-behavior: contain; background: var(--panel); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.8); animation: pop .18s cubic-bezier(.2,.9,.3,1.2); }
 .modal .mh { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; background: var(--panel); }
-.modal .mb { padding: 4px 20px 20px; }
+.modal .mb { padding: 4px 20px 20px; overflow-wrap: break-word; }
 .modal .mb bdi, .modal .mh h2 { min-width: 0; overflow-wrap: anywhere; } /* (one very long word, too) */
 .modal .mf { position: sticky; bottom: 0; display: flex; gap: 10px; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--panel); }
 @media (max-width: 600px) {
@@ -3104,6 +3104,7 @@ html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:n
    of the screen pinned); Library's filter buttons are one sideways row, so its pinned bar is two short rows */
 @media (max-width: 600px) {
   .main .toolbar:has(#st-range, #in-range) { position: static; }
+  #app .main #st-year { flex: 1 1 100px; min-width: 0; } /* (beside the ranges, not a line of its own) */
   .lib-row2 { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .lib-row2::-webkit-scrollbar { display: none; }
   .lib-row2 > *, .lib-row2 .pills > * { flex: none; }
@@ -3130,6 +3131,8 @@ html.in-app .hs-btn { display: none !important; }
   table.tbl.stack td { display: flow-root; padding: 3px 0 3px 6.5rem; border: 0; white-space: normal; }
   table.tbl.stack td::before { content: attr(data-l); float: left; width: 6rem; margin-left: -6.5rem; color: var(--muted); font-size: 0.75rem; padding-top: 2px; }
   table.tbl.stack td:empty { display: none; }
+  table.tbl.stack td[colspan] { padding-left: 0; } /* (one line for the whole table, "No accounts.": no column's name before it) */
+  table.tbl.stack td[colspan]::before { content: none; }
   .scroll-x:has(> table.tbl.stack) { overflow-x: visible; }
 }
 /* and "What each platform reports" opens like an iOS row: a chevron at the end that turns, not a web ▶ */

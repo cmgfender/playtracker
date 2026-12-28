@@ -28,7 +28,7 @@ import { you } from './pages/you.js';
 import { fixesPage } from './pages/fixes.js';
 import { tidyPage, checkPage, gameCheckupPage } from './pages/tidy.js';
 
-export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
+export { hourLabel, seriesLabel, seriesName, kpi, hoursVal, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
 export { addGameModal } from './pages/when.js';
 export { changeToast } from './pages/fix.js';
 export { layoutModal } from './pages/dashboard.js';
