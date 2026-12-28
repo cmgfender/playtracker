@@ -476,6 +476,8 @@ export function undoChange(db, id, { settings = null } = {}) {
           if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
           continue;
         }
+        // the sync it came from may be gone since (its account, or an old one that changed nothing: sync/trim.js)
+        if (row.sync_id != null && !db.prepare('SELECT 1 FROM syncs WHERE id = ?').get(row.sync_id)) row.sync_id = null;
         try { db.prepare(`INSERT INTO ${t.name}(${cols.map((x) => `"${x}"`).join(',')}) VALUES (${inList(cols.length)})`).run(...rowArgs(cols, row)); } catch { kept++; }
         touchedGames.add(t.name === 'games' ? row.id : row.game_id);
         if (t.name !== 'entries' && row.entry_id != null) touchedEntries.add(row.entry_id);

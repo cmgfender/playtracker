@@ -27,6 +27,7 @@ import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 import { placeExact } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
+import { trimSyncs } from './sync/trim.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -2013,6 +2014,13 @@ export class SyncService {
     try { relearnStyle(this.db, { settings: this.settings.all(), log: this.log }); } catch (e) { this.log.error('Learning play style failed', e); }
   }
 
+  /** Once a day, between syncs: old syncs that changed nothing (sync/trim.js), a batch at a time. */
+  trim(now = Date.now()) {
+    if (this.closed || this.presencePaused || this.running.size || now < (this.trimAt ?? 0)) return;
+    this.trimAt = now + DAY;
+    try { if (trimSyncs(this.db, now)) this.trimAt = now; } catch (e) { this.log.warn(`Could not trim the sync history: ${e.message}`); }
+  }
+
   /** Hours assumed for games a platform reports no time for, kept in step with the library (services/assumed.js). */
   assume() {
     try { return reconcileAssumed(this.db, this.settings, { log: this.log }); } catch (e) { this.log.error('Assuming hours failed', e); return null; }
@@ -2095,6 +2103,7 @@ export class SyncService {
     // the same account every 30 seconds (requests are bounded by their timeouts)
     this.tickOnce = tick;
     const run = () => {
+      this.trim();
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
       if (this.ticking || this.presencePaused || this.closed) return;
