@@ -5,6 +5,7 @@
 import { crossovers, sagas } from './secret-sagas.js';
 import { unlocks } from './secret-unlocks.js';
 import { hardware, hunts, releases, timing, treasure } from './secret-odd.js';
+import { moreClock, moreCompletion, moreCredits, moreDares, moreDevotion, moreStopwatch, moreUnlocks } from './secret-encore.js';
 import { dares, devotion, strangeDates } from './secret-more.js';
 
 const on = suffix => day => day.endsWith('-' + suffix);
@@ -37,6 +38,10 @@ export const calendar = [
   ['eve', 'Night before', 'Not a creature was stirring, except your thumbs.', 'Play on December 24.', on('12-24')],
   ['slate', 'Clean slate', 'A new month and a new week open together.', 'Play on a Monday that is also the first day of a month.',
     d => d.endsWith('-01') && new Date(d + 'T12:00:00').getDay() === 1, 'You played on a Monday the 1st.'],
+  ['gamers', 'Your big day', 'Nobody sent a card. You celebrated the only way you know how.', 'Play on July 8, Video Game Day.', on('07-08')],
+  ['leftovers', 'Leftovers', 'Cold turkey, warm controller.', 'Play on December 26, the day after Christmas.', on('12-26')],
+  ['forth', 'Marching orders', 'The only date in the calendar that tells you what to do.', 'Play on March 4. Say it out loud.', on('03-04')],
+  ['southpaw', 'Southpaw', 'Scissors, tin openers and mouse mats are all against you.', 'Play on August 13, Left-Handers Day.', on('08-13')],
 ];
 
 const clock = [
@@ -178,6 +183,16 @@ export const pairs = [
   ['season', 'Change of season', 'Pack a swimsuit and a scarf.', 'Summer', 'Winter'],
   ['pets', 'House pets', 'One purrs. The other fetches.', 'Cat', 'Dog'],
   ['afterlife', 'Up or down', 'Two places to go after the final save.', 'Heaven', 'Hell'],
+  ['meridian', 'Crossing the line', 'The sun rose over one box and set over the other.', 'East', 'West'],
+  ['shoes', 'Both shoes', 'You put them on the wrong way round first.', 'Left', 'Right'],
+  ['siblings', 'Sibling rivalry', 'It started over who got the good controller.', 'Brother', 'Sister'],
+  ['firstLast', 'Alpha and omega', 'The front of the queue shook hands with the back of it.', 'First', 'Last'],
+  ['lostFound', 'Lost property', 'It was in the drawer. It was always in the drawer.', 'Lost', 'Found'],
+  ['bigLittle', 'Big spoon, little spoon', 'One of them took up most of the sofa.', 'Big', 'Little'],
+  ['heartSoul', 'Everything you’ve got', 'You put both of them into it. They were hard to get back.', 'Heart', 'Soul'],
+  ['shoulders', 'One on each shoulder', 'They both gave you advice. One of them was more fun.', 'Angel', 'Demon'],
+  ['spacetime', 'Spacetime', 'Einstein said they were one thing. Your shelf has them separately.', 'Time', 'Space'],
+  ['predator', 'Circle of life', 'One of them was having a much better day.', 'Hunter', 'Prey'],
 ];
 
 const credits = [
@@ -229,10 +244,10 @@ const completion = [
 
 // The themes with rules of their own keep their cards next to them.
 export const collections = {
-  Calendar: calendar, Clock: clock, Stopwatch: stopwatch, Rituals: habits, Variety: variety, Wordplay: words,
+  Calendar: calendar, Clock: [...clock, ...moreClock], Stopwatch: [...stopwatch, ...moreStopwatch], Rituals: habits, Variety: variety, Wordplay: words,
   'Title pairs': pairs.map(([key, name, hint, a, b]) =>
     [key, name, hint, `Play different titles containing the words ${a} and ${b} on the same day.`]),
-  Credits: credits, '100%': completion,
-  Sagas: sagas, Unlocks: unlocks, 'Perfect timing': timing, 'Scavenger hunts': hunts, 'Release dates': releases, Hardware: hardware,
-  Crossovers: crossovers, 'Treasure maps': treasure, 'Strange dates': strangeDates, Dares: dares, Devotion: devotion,
+  Credits: [...credits, ...moreCredits], '100%': [...completion, ...moreCompletion],
+  Sagas: sagas, Unlocks: [...unlocks, ...moreUnlocks], 'Perfect timing': timing, 'Scavenger hunts': hunts, 'Release dates': releases, Hardware: hardware,
+  Crossovers: crossovers, 'Treasure maps': treasure, 'Strange dates': strangeDates, Dares: [...dares, ...moreDares], Devotion: [...devotion, ...moreDevotion],
 };

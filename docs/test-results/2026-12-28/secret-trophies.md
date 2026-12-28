@@ -1,32 +1,32 @@
-# Secret trophies: 500 cards and a sky of themes
+# Secret trophies: 600 cards and a sky of themes
 
 December 28, 2026 · Vestigo server
 
-The deck grows from 100 to 500. The first ten themes, Strange dates, Dares, Devotion and Treasure maps can be earned with history you record by hand, apart from the few Expert cards that count every other theme or card. Unlocks, Crossovers and most Sagas need the achievements of a linked account, Release dates need IGDB, and Hardware needs copies that name their system.
+The deck grows from 100 to 600. The first ten themes, Strange dates, Dares, Devotion and Treasure maps can be earned with history you record by hand, apart from the few Expert cards that count every other theme or card. Unlocks, Crossovers and most Sagas need the achievements of a linked account, Release dates need IGDB, and Hardware needs copies that name their system.
 
 | Theme | Before | Now | New |
 | --- | ---: | ---: | --- |
-| Calendar | 12 | 23 | More dates, and a Monday the 1st |
-| Clock | 12 | 20 | Exact minutes, early Mondays, playing past sunrise |
-| Stopwatch | | 20 | How long timed sessions last |
+| Calendar | 12 | 27 | More dates, and a Monday the 1st |
+| Clock | 12 | 23 | Exact minutes, early Mondays, playing past sunrise |
+| Stopwatch | | 24 | How long timed sessions last |
 | Rituals | 14 | 22 | Longer returns, streaks and anniversaries |
 | Variety | 12 | 19 | Week and month lineups, longer sequences |
 | Wordplay | 12 | 20 | Title lengths, numerals, years and word chains |
-| Title pairs | 12 | 20 | Eight more pairs |
-| Credits | 14 | 22 | More kinds of endings |
-| 100% | 12 | 19 | More kinds of perfect scores |
-| Expert | | 34 | Long hunts, exact sequences and cards about the other cards |
-| Sagas | | 46 | One idea through several games: the campaign on Insane in three Gears games, a knife in three Resident Evil games |
-| Unlocks | | 45 | The times, names, rarity and points of achievements |
-| Perfect timing | | 30 | A title that suits the day or the hour |
+| Title pairs | 12 | 30 | Eighteen more pairs |
+| Credits | 14 | 25 | More kinds of endings |
+| 100% | 12 | 21 | More kinds of perfect scores |
+| Expert | | 38 | Long hunts, exact sequences and cards about the other cards |
+| Sagas | | 60 | One idea through several games: the campaign on Insane in three Gears games, a knife in three Resident Evil games |
+| Unlocks | | 50 | The times, names, rarity and points of achievements |
+| Perfect timing | | 40 | A title that suits the day or the hour |
 | Scavenger hunts | | 25 | Sets of words to find in titles |
 | Release dates | | 20 | How old a game is on the day you play or finish it |
 | Hardware | | 15 | The systems you play on |
-| Crossovers | | 20 | One word or idea in the achievements of unrelated games: fishing in three, a cat and a dog, three deadly sins |
-| Treasure maps | | 20 | Twenty more sets of words to find in titles |
-| Strange dates | | 20 | Dates whose digits do something, and the birthdays of famous games |
-| Dares | | 20 | One awkward thing asked of a timed session |
-| Devotion | | 20 | How long and how often you stay with one game |
+| Crossovers | | 34 | One word or idea in the achievements of unrelated games: fishing in three, a cat and a dog, three deadly sins |
+| Treasure maps | | 30 | Thirty more sets of words to find in titles |
+| Strange dates | | 30 | Dates whose digits do something, and the birthdays of famous games |
+| Dares | | 24 | One awkward thing asked of a timed session |
+| Devotion | | 23 | How long and how often you stay with one game |
 
 ## Rules the new cards add
 

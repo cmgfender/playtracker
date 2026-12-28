@@ -38,7 +38,7 @@ const hidden = () => (globalThis.document?.documentElement?.dataset?.hide || '')
 export const shows = (kind) => { const h = hidden(); return !h.includes(kind) && !(kind === 'rarity' && h.includes('achievements')); };
 
 // Vestigo's own trophies that count achievements (as in src/services/show.js)
-const ACHIEVEMENT_TROPHIES = ['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak'];
+const ACHIEVEMENT_TROPHIES = ['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak', 'ach_days'];
 const STREAK_TROPHIES = ['streak', 'weeks', 'ach_streak'];
 export const showsTrophy = (x) => (shows('achievements') || !ACHIEVEMENT_TROPHIES.includes(x.kind))
   && (shows('rarity') || !['rare', 'ultra_rare'].includes(x.kind)) && (shows('streaks') || !STREAK_TROPHIES.includes(x.kind))
