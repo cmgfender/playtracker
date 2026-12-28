@@ -339,10 +339,13 @@ export function registerCaptures(router,app) {
     if (kept) {
       // (not of a file that has since gone or changed)
       const stat=await fs.promises.lstat(file.filename).catch(()=>null);
-      small.delete(file.id);
-      if (!stat || !sameFile(file,stat)) { smallBytes-=kept.length; return null; }
-      small.set(file.id,kept);
-      return kept;
+      const here=!!stat && sameFile(file,stat);
+      // (others asked meanwhile, and can have let go of it: it is counted once, and only while it is kept)
+      if (small.get(file.id)===kept) {
+        small.delete(file.id);
+        if (here) small.set(file.id,kept); else smallBytes-=kept.length;
+      }
+      return here ? kept : null;
     }
     const turn=making.catch(()=>{}).then(async()=>{
       if (small.has(file.id)) return small.get(file.id);
