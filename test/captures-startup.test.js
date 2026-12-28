@@ -8,6 +8,7 @@ test('loading the Captures route with the other pages reaches sign-in before any
   globalThis.window = { addEventListener() {} };
   globalThis.addEventListener = () => {};
   globalThis.history = { state: null };
+  globalThis.location = { hash: '' }; // (read at the start for a household invitation)
   globalThis.MutationObserver = class { observe() {} };
   globalThis.document = {
     addEventListener() {},
