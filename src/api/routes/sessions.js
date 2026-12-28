@@ -464,7 +464,13 @@ export function register(r, app, ctx) {
       // Remember that choice separately from a one-sided trim or polling drift.
       if (s.source === 'sync' && s.kind === 'play' && s.basis == null && s.started_at != null && s.ended_at != null &&
           ((st < s.started_at - 5 * MIN && en < s.ended_at - 5 * MIN) ||
-           (st > s.started_at + 5 * MIN && en > s.ended_at + 5 * MIN))) sets.push("basis = 'moved'");
+           (st > s.started_at + 5 * MIN && en > s.ended_at + 5 * MIN))) {
+        sets.push('basis = ?'); args.push(`moved:${s.started_at}:${s.ended_at}`);
+      } else if (s.basis?.startsWith('moved:')) {
+        // Put back by hand where it was recorded, it is the sitting's own again.
+        const [, a, z] = s.basis.split(':').map(Number);
+        if (Math.abs(st - a) <= 5 * MIN && Math.abs(en - z) <= 5 * MIN) sets.push('basis = NULL');
+      }
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (s.source === 'inferred') keepRowEdit(db, s, { ...(note !== s.note ? { note: note ?? '' } : {}), ...(times ? { started_at: st, ended_at: en } : {}) });
