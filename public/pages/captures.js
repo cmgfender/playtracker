@@ -64,7 +64,7 @@ export async function captures(view, stale) {
   let find = '', order = 'new', everyGuess = false;
   view.innerHTML = `<div class="page-h"><h1>Captures</h1></div>
     ${phone ? `<section class="card capture-setup"><h2>This ${DEVICE}</h2>
-      <p>Keep your games on the server and use a Photos album on this ${DEVICE}. Included with a subscription. No folder setup or uploads.</p>
+      <p>Keep your games on the server and use a Photos album on this ${DEVICE}. No folder setup or uploads.</p>
       <div data-capture-source></div></section>` : ''}
     <section class="capture-server">
     <div class="capture-bar"><h2>Server folder</h2><span data-count role="status"></span></div>

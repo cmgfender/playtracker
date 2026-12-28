@@ -157,7 +157,7 @@ function segSetting(key, title, opts, s, desc = '') {
 
 /**
  * Inside the iOS app (window.vestigoApp, set by the app before the page loads): where the library
- * lives, and the way to the app's own settings (server, subscription, iCloud).
+ * lives, and the way to the app's own settings (server, library, iCloud).
  */
 function appCard() {
   const a = window.vestigoApp;
@@ -181,7 +181,7 @@ function capturesPane(onDevice) {
     ${phone ? `<h3>Photos on this ${DEVICE}</h3>
     <p class="small">See every matched game with its pictures, go through the ones that still need a game, or change the album.</p>
     <div class="row wrap" data-capture-source data-capture-settings></div>
-    <p class="small muted">Included with a subscription. Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
+    <p class="small muted">Your pictures stay in Photos, and which ones you chose stays on this ${DEVICE}.</p>` : ''}
     ${onDevice ? '' : `<h3>Server folder</h3>
     <div id="cap-st" aria-live="polite">${phone ? '<p class="small">Screenshots and clips in a folder on your server. Anyone who can open your library can see them.</p><a class="btn" href="/captures?show=games" data-link>See matched games</a>' : '<p class="small muted">Checking the folder…</p>'}</div>`}
     <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How matching works</summary>
@@ -263,7 +263,7 @@ function savedTick(at, what) {
  * Each id is its card's id (and the #hash that opens it); a section this page doesn't have (no IGDB, on the iPhone) is left out.
  */
 export const SETTINGS_INDEX = [
-  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server subscription cancel refund renew icloud device']]],
+  ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server library icloud device']]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],

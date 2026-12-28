@@ -97,7 +97,7 @@ test('multiple releases, session conflicts, estimates and a daily record need co
     assert.equal(m(stamp).suggestions[0].reason,reason);
   }
 });
-test('no folder required for a subscriber matching an iPhone album', async t=>{
+test('no folder required for matching an iPhone album', async t=>{
   const h=app(t);
   await h.add('Halo');
   assert.deepEqual(await h.ok('/captures'),{configured:false});
