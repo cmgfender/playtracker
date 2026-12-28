@@ -1,3 +1,4 @@
+import { mountHousehold, family } from '../household.js';
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
@@ -264,6 +265,9 @@ function savedTick(at, what) {
  */
 export const SETTINGS_INDEX = [
   ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server library icloud device']]],
+  ['People', [
+    ['household', 'Household', 'home', '#7656ff', 'members invitations devices privacy profiles switch family child pair account'],
+  ]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
     ['library', 'Library', 'library', '#3b82f6', 'covers grid list sort titles never played unplayed hide view size'],
@@ -336,6 +340,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
     homeassistant: homeValue(home),
     reporting: reportValue(reports?.filter((t) => t.id !== 'homeassistant')),
     notifications: st.webhook_ready ? `${CHANNEL[st.webhook_kind]?.name || 'Webhook'}${st.weekly_summary ? ' · weekly' : ''}` : 'Off',
+    household: family?.me ? esc(family.me.name) : '',
     security: auth.password_source === 'env' ? 'Set by the server' : auth.auth_enabled ? 'On' : warn('Not set'),
     tokens: tokens.length ? plural(tokens.length, 'token') : '', // (its name leaves no room for "None")
     help: version ? `Version ${esc(version)}` : '',
@@ -539,7 +544,7 @@ export async function settings(view, stale) {
   const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
-  const securityCard = onDevice ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
+  const securityCard = onDevice || family ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label for="pw-current">Current password</label><input class="input" id="pw-current" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set: anyone on your network can open ${BRAND.name}. Set one before you make it reachable from the internet.</p>`}
             <div class="field"><label for="pw-new">${auth.auth_enabled ? 'New password' : 'Password'}</label><input class="input" id="pw-new" type="password" name="password" autocomplete="new-password"><div class="help">At least 6 characters.</div></div>
@@ -556,6 +561,7 @@ export async function settings(view, stale) {
         <div id="set-list" class="set-list"></div>
       </nav>
       <div class="set-panes">
+        ${onDevice ? '' : '<div class="card set-pane" id="household"></div>'}
         ${window.vestigoApp ? appCard() : ''}
         <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
           ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
@@ -744,6 +750,7 @@ Celeste,PC,1:30</pre>
     </div>`;
   bindScheduleFields(view);
   // the list of sections that open one at a time, and the search over every setting
+  mountHousehold(view.querySelector('#household'), auth, api);
   const nav = settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, secFirst, version: health?.version, accs });
   $('#inst-go')?.addEventListener('click', async () => {
     const p = state.installPrompt;

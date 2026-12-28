@@ -139,6 +139,7 @@ export function register(r, app, ctx) {
 
   /** The same account linked a second time would count every hour again. Steam's own check is above. */
   function checkTwice(platform, config, except) {
+    app.checkMemberSource?.(platform, config);
     if (platform === 'steam') return;
     const mine = new Set(signInKeys(platform, config));
     for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {

@@ -1,0 +1,504 @@
+import { qrSvg } from './household-qr.js';
+
+// No personal credentials, invitation secrets or library data in browser storage.
+export let family = null;
+const clean = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const colors = ['Violet','Ocean','Rose','Fern','Copper','Plum'];
+const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>Array.from(x)[0]).join('').toUpperCase();
+const avatar = m => `<span aria-hidden="true" class="hh-avatar hh-c${m.color}">${clean(initials(m.name))}</span>`;
+const button = (key, text, main=false, id='') => `<button type="button" data-hh="${key}" data-key="${clean(id)}" class="btn${main?' primary':''}">${clean(text)}</button>`;
+const field = (name, label, type='text', value='') => `<label class="hh-field">${clean(label)}<input class="input" name="${name}" type="${type}" value="${clean(value)}" autocomplete="${type==='password'?name==='current'?'current-password':'new-password':'off'}" required maxlength="${type==='password'?256:40}"></label>`;
+const secret = field('password','Personal password · 8 or more characters','password');
+const current = field('current','Your personal password','password');
+const device = field('device','Device name','text', /Mobile|Android/.test(navigator.userAgent) ? 'My phone' : 'My browser');
+const details = text => `<p class="small muted">${clean(text)}</p>`;
+const notice = 'Your games, playtime, notes and accounts stay private. The person who runs this server can access files and backups.';
+const errorBox = '<div role="alert" class="hh-error"></div>';
+const time = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+const boundary = 'vestigo-household-change';
+let leaving = false, changing = false;
+
+function scrub() {
+  try {
+    for (const key of ['vestigo-tabs','pt-started']) sessionStorage.removeItem(key);
+    for (const key of ['vg-suggest','vestigo-offline-library','vestigo-offline-revision','vestigo.librarian.review','pt-theme','pt-ui','pt-accent']) localStorage.removeItem(key);
+  } catch { /* storage disabled */ }
+}
+function conceal() {
+  document.title = 'Vestigo';
+  document.body.replaceChildren();
+  scrub();
+}
+export function leaveHousehold(path='/', notify=true) {
+  if (leaving) return;
+  leaving = true;
+  conceal();
+  if (notify) {
+    try { localStorage.setItem(boundary, String(Date.now())); } catch { /* cookie is already revoked */ }
+  }
+  // A fresh document also discards pending UI updates and search state.
+  history.replaceState(null,'',path);
+  location.reload();
+}
+window.addEventListener('storage',e => {
+  if (e.key === boundary) leaveHousehold('/',false);
+});
+
+async function request(action, body={}) {
+  const r = await fetch('/api/v1/household/'+action,{
+    method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
+    headers:{ 'Content-Type':'application/json', 'X-Vestigo-Household':'1',
+      ...(family?.device ? { 'X-Vestigo-Device':family.device } : {}) },
+    body:JSON.stringify(body),
+  });
+  if (r.status === 401 && family?.me) leaveHousehold();
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'Please try again.');
+  return data;
+}
+
+function bind(host, run) {
+  let busy = false;
+  async function act(key,id,form) {
+    if (busy) return;
+    busy=true;
+    const error = host.querySelector('.hh-error');
+    if (error) error.textContent = '';
+    host.setAttribute('aria-busy','true');
+    try { await run(key,id,form ? Object.fromEntries(new FormData(form)) : {}); }
+    catch (err) {
+      const alert = host.querySelector('.hh-error');
+      if (alert) alert.textContent = err.message || 'Server unavailable. Please try again.';
+    } finally { busy=false; host.removeAttribute('aria-busy'); }
+  }
+  host.onclick = e => {
+    const el = e.target.closest('button[data-hh]');
+    if (el) { e.preventDefault(); act(el.dataset.hh,el.dataset.key); }
+  };
+  host.onsubmit = e => {
+    e.preventDefault();
+    act('submit','',e.target);
+  };
+}
+
+function sheet(title, body, submit, run, {cancel=true, close}={}) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'hh-dialog';
+  dialog.setAttribute('aria-label',title);
+  dialog.innerHTML = `<form class="hh-stack"><h2>${clean(title)}</h2>${body}${errorBox}
+    <div class="hh-actions">${cancel ? button('cancel','Cancel') : ''}${submit ? `<button class="btn primary" type="submit">${clean(submit)}</button>` : ''}</div></form>`;
+  dialog.oncancel = e => { if (!cancel || dialog.hasAttribute('aria-busy')) e.preventDefault(); };
+  dialog.onclose = () => { dialog.remove(); close?.(); };
+  bind(dialog,async (key,id,data) => {
+    if (key==='cancel') { dialog.close(); return; }
+    await run(key,id,data,dialog);
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+function finish(data, path='/') {
+  changing = true;
+  if (!data.recovery) { leaveHousehold(path); return; }
+  conceal();
+  sheet('Keep your recovery code',details('Save this code somewhere private. You can use it to reset your password without internet access.')+
+    `<code class="hh-code">${clean(data.recovery)}</code>`,'I’ve saved it',()=>leaveHousehold(path),{cancel:false});
+}
+
+export function profile(compact=false) {
+  if (!family?.me) return '';
+  const m = family.me;
+  return `<button class="hh-profile${compact?' hh-compact':''}" type="button" data-hh-menu aria-label="${clean(m.name)}, account menu">${avatar(m)}${compact?'':`<span>${clean(m.name)}</span>`}</button>`;
+}
+export async function signOut() {
+  await request('logout');
+  leaveHousehold();
+}
+function menu() {
+  const me = family.me;
+  sheet(me.name,`<div class="hh-stack">${family.multiple ? button('switch','Switch member',true) : ''}
+    ${button('lock','Lock')}${button('devices','My devices')}${button('logout','Sign out')}</div>`,'',
+  async key => {
+    if (key==='devices') {
+      try { sessionStorage.setItem('hh-tab','Devices'); } catch { /* private tab */ }
+      history.replaceState(null,'','/settings#household');
+      location.reload();
+    } else { await request(key); leaveHousehold(); }
+  });
+}
+
+export function startHousehold(st) {
+  family=st.household;
+  if (!family) return false;
+  const token = /^#join=([\w-]{24})$/.exec(location.hash)?.[1];
+  if (token || !family.me) {
+    scrub();
+    history.replaceState(null,'','/');
+    const host = document.querySelector('#app');
+    host.innerHTML = '<main class="login"><div class="card hh-welcome hh-stack"></div></main>';
+    const card = host.querySelector('.hh-welcome');
+    const page = (title, body, submit, run) => {
+      card.innerHTML = `<div class="hh-brand"><img src="/icon.svg" alt="" width="42" height="42"> Vestigo</div><h1>${clean(title)}</h1>
+        <form class="hh-stack">${body}${errorBox}${submit?`<button type="submit" class="btn primary">${clean(submit)}</button>`:''}</form>`;
+      bind(card,run);
+      card.querySelector('input,button')?.focus();
+    };
+    if (token) {
+      page('Checking invitation…','','',()=>{});
+      request('inspect',{token}).then(({member,kind}) => {
+        page(kind==='join' ? 'Join this household' : 'Pair this device',
+          line(member, member.role+' · '+location.host) + details(notice) +
+          (kind==='join' ? secret : '') + device + button('cancel','Cancel'),kind==='join' ? 'Join household' : 'Pair device',
+          async (key,_,data) => {
+            if (key==='cancel') return leaveHousehold();
+            const result=await request('accept',{token,...data});
+            if (!result.proof) return finish(result);
+            page('Check both devices','<code class="hh-code">'+clean(result.code)+'</code>'+
+              details('Open Household → Invitations on the original device. Approve only if the codes match.')+button('cancel','Cancel'),
+              'Check approval',async key=>{
+                if (key==='cancel') return leaveHousehold();
+                const claim=await request('claim',{proof:result.proof});
+                if (claim.pending) throw new Error('Waiting for approval on the original device.');
+                finish(claim);
+              });
+          });
+      }).catch(err => page('Invitation unavailable', details(err.message)+button('back','Back to Vestigo'),'',()=>leaveHousehold()));
+      return true;
+    }
+    function picker() {
+      const people=family.people;
+      if (!people.length) return unlock();
+      page('Who’s here?',`<div class="hh-picker">${people.map(p=>`<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${colors[p.color]}">${avatar(p)}${clean(p.name)}</button>`).join('')}</div>${button('other','Use another account')}`,'', (key,id)=>unlock(people.find(p=>p.id===id)));
+    }
+    function unlock(person, recover=false) {
+      const body = (person ? line(person,'') : field('name','Member name')) +
+        (recover ? field('code','Recovery code') + secret + details('Other devices will be signed out and existing API keys revoked.') : field('password','Personal password','password')) +
+        device + `<div class="hh-actions">${family.people.length ? button('back','Back') : ''}${button('recover',recover?'Use password':'Forgot password?')}</div>`;
+      page(recover?'Recover access':'Unlock your library',body,recover?'Reset password':'Unlock',async (key,_,data)=>{
+        if (key==='back') return picker();
+        if (key==='recover') return unlock(person,!recover);
+        finish(await request(recover?'recover':'unlock',{id:person?.id,...data}));
+      });
+    }
+    picker();
+    return true;
+  }
+
+  // Avoid showing a previous document from the browser's back-forward cache.
+  window.addEventListener('pagehide',()=>{ document.body.style.visibility='hidden'; });
+  window.addEventListener('pageshow',e=>{ if(e.persisted) leaveHousehold('/',false); });
+  document.addEventListener('click',e=>{ if(e.target.closest('[data-hh-menu]')) menu(); });
+  let checking=false;
+  async function check() {
+    if (leaving || changing || checking || document.hidden) return;
+    checking=true;
+    try {
+      const r=await fetch('/api/v1/auth/status',{cache:'no-store'});
+      const current = (await r.json()).household;
+      if (current?.device !== family.device) leaveHousehold('/',false);
+      else { family=current; document.body.style.visibility=''; }
+    } catch { /* A disconnected screen stays hidden until it can revalidate. */ }
+    finally { checking=false; }
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden && family.shared) document.body.style.visibility='hidden';
+    else if (!document.hidden) check();
+  });
+  setInterval(check,15000);
+  if (family.me.role==='Child') {
+    childHome();
+    return true;
+  }
+  return false;
+}
+
+function line(person, sub, actions='') {
+  return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong>${clean(person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
+}
+function invitation(result, refresh) {
+  const url = location.origin+'/#join='+result.token;
+  const dialog = sheet(result.kind==='join'?'Invite a device':'Pair device',
+    line(result.member,result.member.role+' · '+location.host)+details('Open this link on the home network. It works once and expires at '+time(result.expires)+'.')+
+    `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}`,
+    'Done',async key=>{
+      if (key==='copy') {
+        const input=dialog.querySelector('input');
+        input.select();
+        if (navigator.clipboard) { await navigator.clipboard.writeText(url); dialog.querySelector('[data-hh="copy"]').textContent='Copied'; }
+        else dialog.querySelector('[data-hh="copy"]').textContent='Link selected · copy now';
+      } else { dialog.close(); }
+    },{cancel:false,close:refresh});
+  // The waiting screen confirms the actual recipient or directs the
+  // trusted device to check the pairing code. Nothing is auto-approved.
+  let busy=false;
+  const poll=setInterval(async ()=>{
+    if (!dialog.open) { clearInterval(poll); return; }
+    if (busy || document.hidden) return;
+    busy=true;
+    try {
+      const view=await request('view');
+      if (!dialog.open) return;
+      const pending=view.invitations.find(i=>i.member===result.member.id && i.kind===result.kind);
+      if (pending?.code) { dialog.close(); return; }
+      if (!pending || pending.expires<=Date.now()) {
+        const member=view.members.find(m=>m.id===result.member.id);
+        const joined=member?.state==='active' && result.kind==='join';
+        const device=view.devices.find(d=>d.member===member?.id);
+        const message=joined ? member.name+' joined on '+(device?.label||'their device')+'.' : 'The link has expired or was cancelled. Create a new one in Invitations.';
+        dialog.querySelector('form').innerHTML=`<h2>${joined?'Welcome to the household':'Link unavailable'}</h2>${details(message)}<button class="btn primary">Done</button>`;
+        clearInterval(poll);
+      }
+    } catch { /* a later poll or a manual refresh can retry */ }
+    finally { busy=false; }
+  },2500);
+  dialog.addEventListener('close',()=>clearInterval(poll),{once:true});
+}
+function add(refresh) {
+  const body = `<div class="hh-preview">${avatar({name:'?',color:1})}</div>${field('name','Name')}
+    <fieldset class="hh-colors"><legend>Avatar color</legend>${colors.map((c,i)=>`<label class="hh-c${i}"><input type="radio" name="color" aria-label="${c}" value="${i}" ${i===1?'checked':''}></label>`).join('')}</fieldset>
+    <label class="hh-field">Role<select name="role" class="input"><option>Member</option><option>Child</option></select></label>
+    <label class="hh-field">Where will they sign in?<select name="method" class="input"><option>On this device</option><option>Invite a device</option></select></label>
+    ${details('Each person starts with an empty library. Children need an adult to add devices or accounts. Sharing is off for children.')}${details(notice)}`;
+  const dialog=sheet('Add member',body,'Continue',async (key,id,data)=>{
+    const result=await request('add',data);
+    if (data.method==='Invite a device') { dialog.close(); invitation(result,refresh); }
+    else {
+      await request('switch');
+      dialog.close();
+      leaveHousehold('/#join='+result.token);
+    }
+  });
+  dialog.oninput=()=>{
+    const form=dialog.querySelector('form');
+    dialog.querySelector('.hh-preview').innerHTML=avatar({name:form.elements.namedItem('name').value.trim()||'?',color:form.elements.namedItem('color').value});
+  };
+}
+
+export function mountHousehold(host, auth, api) {
+  if (!host) return;
+  if (!family) {
+    host.innerHTML=`<div class="card-h"><h2>Household</h2></div>
+      <div class="hh-intro"><div class="hh-group">${['A','B','C'].map((name,i)=>avatar({name,color:[0,3,2][i]})).join('')}</div>
+      <h3>One home, separate libraries</h3>${details('Keep your games and playtime. Give everyone their own place to track what they play on this server.')}
+      ${auth.auth_enabled ? button('setup','Set up household',true) : '<a class="btn primary" href="/settings#security">Set a server password first</a>'}</div>`;
+    bind(host,()=>sheet('Keep your library',details('Your games, history, settings and accounts stay with you. Vestigo checks a recovery copy first. Other browsers will need to sign in again.')+
+      field('name','Your name')+field('current','Current server password','password')+secret+device+details(notice),'Set up household',async (key,id,data)=>{
+      finish(await request('setup',data),'/settings#household');
+    }));
+    return;
+  }
+  const tabs=['Members','Invitations','Devices','Privacy'];
+  let tab='Members';
+  try { tab=sessionStorage.getItem('hh-tab') || tab; sessionStorage.removeItem('hh-tab'); } catch { /* optional */ }
+  let model;
+  const person = id => model.members.find(m=>m.id===id);
+  async function refresh() {
+    try {
+      model=await request('view');
+      family.multiple=model.members.filter(m=>m.state==='active').length>1;
+      family.shared=model.shared;
+      if (host.isConnected) draw();
+    } catch(err) { host.textContent=err.message; }
+  }
+  function draw() {
+    const owner=model.me.role==='Owner';
+    const adult=model.me.role!=='Child';
+    let content='';
+    if (tab==='Members') {
+      content = model.members.map(m=>{
+        const self=m.id===model.me.id;
+        const actions = self ? '<span class="badge accent">You</span>' :
+          owner ? button('manage',m.state==='pending'?'Invitation':'Manage',false,m.id) : '';
+        return line(m,m.role+(m.state==='active'?'':' · '+m.state),actions);
+      }).join('')+`<div class="hh-actions">${owner ? button('add','Add member',true):''}${family.multiple?button('switch','Switch member'):''}</div>`;
+      if (model.transfer) content+=details(model.transfer+' would like you to manage this household.')+button('acceptOwner','Accept ownership');
+      if (!adult && model.sharedGames.length) content+='<h3>Approved games</h3>'+model.sharedGames.map(g=>
+        line({name:g.title},'Approved by the owner',button('save','Add game',true,g.id)+button('decline','Decline',false,g.id))).join('');
+      if (adult) content+=`<div class="hh-divider"><h3>Shared games</h3>
+        ${details('Share a title or invite someone to confirm a co-op session. Notes, ratings and accounts stay private.')}</div>`+
+        model.sharedGames.map(g=>{
+          const mine=g.author===model.me.id;
+          const text=(mine?'You':person(g.author)?.name)+' · '+(g.minutes?g.minutes+' min together'+(g.played?' · '+time(g.played):''):'Title only');
+          return line({name:g.title},text,mine ? button('unshare','Unshare',false,g.id) :
+            button('save',g.minutes?'Confirm play':'Add game',true,g.id)+(g.minutes?button('decline','Decline',false,g.id):''));
+        }).join('') + button('share','Share with household');
+    }
+    if (tab==='Invitations') {
+      content = model.invitations.map(i=>{
+        const expired = i.expires<Date.now();
+        if (i.code && !expired) return line(person(i.member), i.label+' · '+(i.approved?'Approved':i.code),
+          (i.approved?'':button('approve','Review',true,i.id))+button('cancelInvite','Cancel',false,i.id));
+        return line(person(i.member), (i.kind==='join'?'Invitation':'Pairing') + (expired?' expired':' · Ends '+time(i.expires)),
+          (expired && i.kind==='join' ? button('renew','Create new invitation',false,i.member):'')+button('cancelInvite','Cancel',false,i.id));
+      }).join('') || details('No pending invitations.');
+      if(owner) content+=button('add','Add member',true);
+    }
+    if (tab==='Devices') {
+      content=model.devices.map(d=>line({name:d.label},person(d.member).name+' · '+(d.id===model.device?'This device':time(d.seen)),
+        button('revoke',d.id===model.device?'Sign out':'Revoke access',false,d.id))).join('')+
+        (adult ? button('pair','Pair device',true) : details('Ask an adult to pair another device.'));
+    }
+    if (tab==='Privacy') content=`<h3>Private by default</h3>${details(notice)}
+      ${details('Use a shared picker only on a device everyone here can use. It shows names and avatars. Each person must still unlock their library.')}
+      <div class="hh-actions">${adult ? button('privacy',model.shared?'Make this device personal':'Use shared picker'):''}${button('lock','Lock')}</div>`;
+    host.innerHTML=`<div class="card-h"><h2>Household</h2><span class="badge accent">At home</span></div>
+      <div class="hh-tabs" role="group" aria-label="Household sections">${tabs.map(x=>`<button type="button" data-hh="tab" data-key="${x}" aria-pressed="${tab===x}">${x}</button>`).join('')}</div>
+      <div class="hh-stack">${content}<span role="status" class="hh-feedback"></span>${errorBox}</div>`;
+  }
+  function confirm(key,id,title,body,pw=false) {
+    const dialog=sheet(title,details(body)+(pw?current:''),title,async (k,_,data)=>{
+      await request(key,{id,device:id,...data});
+      dialog.close();
+      if (key==='acceptOwner' || (key==='revoke' && id===model.device)) leaveHousehold();
+      else refresh();
+    });
+  }
+  function manage(m) {
+    const actions = m.state==='pending' ? button('renew','Create new invitation') :
+      m.state==='archived' ? button('restore','Restore member') :
+        (m.state==='paused' ? button('resume','Resume member') : button('pause','Pause member')+
+          (m.role==='Child'?button('pair','Pair device'):button('transfer','Transfer ownership')))+button('archive','Remove member');
+    const dialog=sheet('Manage member',line(m,m.role)+actions,'',async key=>{
+      dialog.close();
+      if (key==='renew'||key==='pair') return give(key,m.id);
+      const effects={
+        pause:['Pause member','Sign out '+m.name+' and pause imports. Their history stays here.'],
+        resume:['Resume member',m.name+' can sign in again. Old devices stay signed out.'],
+        transfer:['Transfer ownership',m.name+' must accept. Both libraries stay private.',true],
+        archive:['Remove member','Ask '+m.name+' to export their library first. Access ends and shared items are withdrawn. Their library stays archived here for recovery.',true],
+        restore:['Restore member','Restore '+m.name+' with no previous device access.'],
+      };
+      confirm(key,m.id,...effects[key]);
+    });
+  }
+  async function give(key,id) {
+    const invite=await request(key,{id});
+    tab='Invitations';
+    invitation(invite,refresh);
+  }
+  bind(host,async (key,id)=>{
+    if (key==='tab') { tab=id; await refresh(); host.querySelector('[aria-pressed="true"]')?.focus(); return; }
+    if (key==='add') return add(refresh);
+    if (key==='manage') return manage(person(id));
+    if (key==='privacy') { await request(key,{shared:!model.shared}); return refresh(); }
+    if (key==='lock'||key==='switch') { await request(key); return leaveHousehold(); }
+    if (key==='approve') {
+      const pair=model.invitations.find(i=>i.id===id);
+      const prompt=sheet('Pair '+pair.label+' with '+person(pair.member).name+'?',
+        details('This device can read and change the personal library. Confirm the same code appears on both devices.')+
+        '<code class="hh-code">'+clean(pair.code)+'</code>','Codes match',async ()=>{
+          await request('approve',{invitation:id,code:pair.code});
+          prompt.close();
+          refresh();
+        });
+      return;
+    }
+    if (key==='cancelInvite') { await request('cancel',{invitation:id}); return refresh(); }
+    if (key==='pair'||key==='renew') return give(key, id || undefined);
+    if (key==='revoke') {
+      if (id===model.device) { await signOut(); return; }
+      const d=model.devices.find(d=>d.id===id);
+      return confirm(key,id,'Revoke access',person(d.member).name+' · '+d.label+' · '+time(d.seen)+'. Other devices and saved history stay intact.');
+    }
+    if (key==='acceptOwner') return confirm(key,id,'Accept ownership','You will manage invitations, devices and members.',true);
+    if (key==='share') return share(model,api,refresh);
+    if (['unshare','save','decline'].includes(key)) {
+      await request(key,{offer:id});
+      if (model.me.role==='Child' && key==='save') { await childHome(); return; }
+      await refresh();
+      const status=host.querySelector('[role=status]');
+      if (status) status.textContent=key==='save' ? 'Saved in '+model.me.name+'’s library.' : key==='decline' ? 'Declined. Your history is unchanged.' : 'No longer shared.';
+    }
+  });
+  refresh();
+}
+
+async function share(model,api,refresh) {
+  const games=(await api('/games?limit=5000&sort=title')).items;
+  if (!games.length) throw new Error('Add your first game before sharing.');
+  const choices=model.members.filter(m=>m.id!==model.me.id && (m.role!=='Child' || model.me.role==='Owner') && m.state==='active');
+  const gameList=games.map(g=>`<option value="${g.id}">${clean(g.title)}</option>`).join('');
+  const people=choices.map(m=>`<option value="${m.id}">${clean(m.name)}${m.role==='Child'?' · approve title only':''}</option>`).join('');
+  const dialog=sheet('Share with household',`<label class="hh-field">Game<select class="input" name="game">${gameList}</select></label>
+    <label class="hh-field">Who took part?<select class="input" name="recipient"><option value="">Just me · share title only</option>${people}</select></label>
+    <div class="hh-sessions"></div>${details('Only the title is shared with adults here. Selecting a co-op partner sends just them the title, time and duration to confirm.')}
+    <div class="hh-preview-text"></div>`,'Share',async (key,id,data)=>{
+    const game=games.find(g=>g.id===Number(data.game));
+    const session=sessions.find(s=>s.id===Number(data.session));
+    if (data.recipient && !session && choices.find(m=>m.id===data.recipient)?.role!=='Child') throw new Error('Choose a session first.');
+    await request('share',{...data,title:game.title,minutes:session?.minutes});
+    dialog.close();
+    refresh();
+  });
+  let sessions=[], version=0;
+  async function update() {
+    const next=++version;
+    const data=Object.fromEntries(new FormData(dialog.querySelector('form')));
+    sessions=[];
+    const box=dialog.querySelector('.hh-sessions');
+    box.innerHTML='';
+    dialog.querySelector('.hh-preview-text').textContent=games.find(g=>g.id===Number(data.game)).title;
+    if (!data.recipient) return;
+    if (choices.find(m=>m.id===data.recipient)?.role==='Child') {
+      box.innerHTML=details('This child can add the title to their library. No playtime is included.');
+      return;
+    }
+    const rows=await api('/sessions?game_id='+data.game+'&limit=100');
+    if (version!==next) return;
+    sessions=rows.items.filter(s=>s.kind==='play' && s.minutes>0);
+    box.innerHTML=sessions.length ? `<label class="hh-field">Co-op session<select name="session" class="input">${sessions.map(s=>`<option value="${s.id}">${time(s.started_at||s.ended_at)} · ${s.minutes} min</option>`).join('')}</select></label>` : details('No play sessions to share for this game.');
+  }
+  dialog.onchange=e=>{ if (e.target.name!=='session') update().catch(err=>{dialog.querySelector('.hh-error').textContent=err.message;}); };
+  update();
+}
+
+// Show only actions a child can actually take. The server independently
+// enforces the same limits, including direct visits to adult URLs.
+async function childHome() {
+  const host=document.querySelector('#app');
+  const me=family.me;
+  history.replaceState(null,'','/');
+  const api=async (path, body) => {
+    const res=await fetch('/api/v1/'+path,{
+      method:body?'POST':'GET',cache:'no-store',
+      headers:{'X-Vestigo-Device':family.device,'Content-Type':'application/json'},
+      body:body && JSON.stringify(body),
+    });
+    if (res.status===401) return leaveHousehold();
+    const result=await res.json();
+    if (!res.ok) throw new Error(result.error || 'Try again.');
+    return result;
+  };
+  const show=async () => {
+    host.innerHTML=`<main class="hh-child hh-stack">
+      <div class="hh-line"><div class="hh-brand"><img src="/icon.svg" width="36" height="36" alt=""> Vestigo</div>${profile()}</div>
+      <h1>${clean(me.name)}’s games</h1>
+      <section class="card hh-stack" id="hh-games" aria-live="polite">Opening your games…</section>
+      <section class="card" id="household"></section></main>`;
+    mountHousehold(host.querySelector('#household'),{},api);
+    try {
+      const list = await api('games?limit=5000&sort=recent');
+      const games=host.querySelector('#hh-games');
+      if (!games || !list) return;
+      games.innerHTML=(list.items.length?list.items.map(g=>line({name:g.title},g.minutes+' min',button('play','Log play',false,g.id))).join(''):
+        details('Ask the owner to approve your first game. It will appear under Household below.'))+errorBox;
+      bind(games,async (key,id)=>{
+        const game=list.items.find(g=>g.id===Number(id));
+        const dialog=sheet('Log play',line({name:game.title},'For '+me.name)+
+          '<label class="hh-field">Minutes played<input class="input" name="minutes" type="number" min="1" max="1440" required></label>',
+          'Save play',async (action,_,data)=>{
+            await api('sessions',{game_id:game.id,expected_game:{title:game.title},minutes:Number(data.minutes)});
+            dialog.close();
+            await show();
+          });
+      });
+    } catch (err) {
+      const games=host.querySelector('#hh-games');
+      if (games) {
+        games.innerHTML=details('Library unavailable. Your games are still yours.')+button('retry','Retry');
+        bind(games,show);
+      }
+    }
+  };
+  await show();
+}

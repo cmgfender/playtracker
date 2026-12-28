@@ -1,6 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
+import { family, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
@@ -511,7 +512,9 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only.'), { status: 403 });
   let generation = sessionGeneration;
+  if (state.household && path === '/auth/logout') return signOut();
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (state.household?.device) opts.headers['X-Vestigo-Device'] = state.household.device;
   const view = loadingView;
   const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
@@ -566,7 +569,8 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (globalThis.vestigoProxySignIn(res)) throw Object.assign(new Error('Your sign-in has run out. Reload this page to sign in again.'), { proxySignIn: true });
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
-    showSignIn(Boolean(offlineLibrary));
+    if (state.household || res.headers.has('X-Vestigo-Household')) leaveHousehold('/',false);
+    else showSignIn(Boolean(offlineLibrary));
     throw Object.assign(new Error('Login required'), { status: 401 });
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
@@ -608,13 +612,17 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (path === '/auth/logout' && method === 'POST') {
     showSignIn();
   }
+  if (statusCheck && data?.household) {
+    if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
+    return data;
+  }
   if (path === '/auth/status' && !cached) {
     if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
   // A proxy can return a successful response without a usable status.
   // Do not replace a valid offline answer or create access from such a reply.
-  if (keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
+  if (!state.household && keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -717,7 +725,7 @@ function prepareOfflineRestore() {
 }
 
 function offlineLabel(path) {
-  if (!offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  if (state.household || !offlineLibrary || offlineLibrary !== storedLibrary()) return null;
   if (path === '/auth/status' || path === '/settings') return offlineLibrary;
   if (offlineRevision !== storedLibrary(revisionKey)) return null;
   return offlineRevision ? offlineLibrary + '/' + offlineRevision : offlineLibrary;
@@ -1411,6 +1419,7 @@ function shell() {
         ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>
       <div class="side-foot col">
+        ${profile()}
         ${items.filter((n) => n.foot).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}
         <button class="btn" data-action="sync-all" id="sync-all-btn">${icon('sync')}<span class="lbl">Sync all</span></button>
       </div>
@@ -1418,6 +1427,7 @@ function shell() {
     <header class="topbar">
       <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}<span class="bl" aria-hidden="true"></span></button>
       <div class="top-title grow" hidden></div>
+      ${profile(true)}
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost top-add" data-action="add-play" aria-label="Add play" title="Add play" hidden>${icon('plus')}</button>
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
@@ -2801,7 +2811,8 @@ if (window.vestigoApp) {
 /** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => {
   if (id === 'ios-app') return !!window.vestigoApp;
-  return state.runtime !== 'ios' || !['security','tokens'].includes(id);
+  if (family && id === 'security') return false;
+  return state.runtime !== 'ios' || !['security','tokens','household'].includes(id);
 });
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
@@ -3152,6 +3163,11 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
       return;
     }
+  }
+  state.household = st.household;
+  if (st.household) {
+    endSession(false);
+    if (startHousehold(st)) { state.needLogin = true; return; }
   }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
