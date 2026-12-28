@@ -84,7 +84,7 @@ Microsoft has no public consumer API, so Vestigo uses [OpenXBL](https://xbl.io).
   - Each finished live-presence span becomes an exact session and is added to the title's total.
   - If presence missed a session (quota pause, container down, presence off) but the title's last-played time moved, one session is recorded ending at that time. It is as long as your typical session, capped by the time since the previous play, and marked "≈ length".
   - These titles are rechecked weekly. If the stat appears, its first value is filed as history minus what was already tracked, so nothing is counted twice.
-- Enrichment also reads `dvr/screenshots` and `dvr/gameclips` (2 requests per run). Capture dates are moments of real play and anchor history like achievements do. Only captures still stored by Xbox are returned, so this mostly helps recent history.
+- Enrichment also reads `dvr/screenshots` and `dvr/gameclips` (2 requests, at most once a day). Capture dates are moments of real play and anchor history like achievements do. Only captures still stored by Xbox are returned, so this mostly helps recent history.
 - Titles are checked most recently played first.
 
 **Steam games on a Windows PC:** Xbox services on a PC report games started from Steam too. They can keep reporting one for hours after it closes, or report it again later with nothing running. When Steam's live presence saw a game played during a run of Xbox PC sightings of it, that run is Steam's play echoed, not Xbox play. A run is spans of the title no more than 6 hours apart.

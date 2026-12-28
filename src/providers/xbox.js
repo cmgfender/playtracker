@@ -279,6 +279,8 @@ export function parseAchievementTitles(payload) {
 
 // the achievement title list is read again at most this often (only while titleHistory is at its cap)
 export const ACH_TITLES_EVERY = 24 * 3_600_000;
+// screenshot and game clip times are read again at most this often
+const CAPTURES_EVERY = 24 * 3_600_000;
 // pages of it read at most in one go, and titles kept from it at most
 const ACH_TITLES_PAGES = 10;
 const BEYOND_CAP_MAX = 3000;
@@ -389,7 +391,7 @@ export const xbox = {
     play_count: null,
     per_device: 'devices the title is available on (not per-device minutes)',
     presence: 'presence: current title + placement (Full/Snapped)',
-    history_anchors: 'Achievement unlock times (modern + Xbox 360 titles) and screenshot / game clip capture dates (2 requests per enrichment run)',
+    history_anchors: 'Achievement unlock times (modern + Xbox 360 titles) and screenshot / game clip capture dates (2 requests a day while history is read)',
     achievements: 'achievements/player (the enrichment request): names, icons, gamerscore, rarity, unlock times; read again after new play (1 request per page of a title - most have one - above the 30% reserve; long lists go on from where the budget stopped them)',
     rate_limit: 'OpenXBL: 150 requests/hour on the free plan (configurable for paid plans)',
     limitations: [
@@ -1062,14 +1064,21 @@ export const xbox = {
     const headers = this.headers(account);
     const gap = spacer(1000);
     const updates = [];
-    // screenshots + game clips: two requests for the whole library, moments of real play
+    // screenshots + game clips: two requests for the whole library, moments of real play. A long
+    // back-fill runs every half hour and these date play from before it, so a day's runs share one read
     const captures = new Map();
     const reserve = Math.ceil(this.hourlyLimit(account) * 0.3);
     for (const kind of ['screenshots', 'gameclips']) {
+      const key = `xbox:${kind}:${account.id}:${xuid}`;
+      const known = ctx.cache?.get(key)?.value;
+      if (known) { captureTimes(known, captures); continue; }
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) return { updates };
       try {
         await gap();
-        captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0 }), captures);
+        const times = captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0 }));
+        const kept = [...times].flatMap(([titleId, list]) => list.map((ms) => ({ titleId, dateTaken: new Date(ms).toISOString() })));
+        captureTimes(kept, captures);
+        ctx.cache?.set(key, kept, CAPTURES_EVERY);
       } catch (err) {
         if (err.rateLimited) return { updates };
         ctx.warn?.(`Xbox ${kind}: ${err.message}`);

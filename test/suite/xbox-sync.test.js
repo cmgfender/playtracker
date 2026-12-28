@@ -1907,6 +1907,34 @@ describe('enrichment: achievements, screenshots and clips date history once the 
     } finally { await h.close(); }
   });
 
+  test('a long back-fill reads the screenshots and clips once a day, not once a run', async () => {
+    const h = await setup();
+    try {
+      const x = new FakeXbl();
+      const ids = library(x, 130);
+      x.screenshots.push({ titleId: ids[0], at: T0 - 95 * DAY }); // the last title to be read (the fewest minutes)
+      const acc = await h.link(x);
+      await h.sync(acc.id);
+      const pending = async () => (await h.get('/system')).accounts.find((a) => a.id === acc.id).enrichment_pending;
+      let runs = 0;
+      while (runs < 12 && (runs === 0 || (await pending()) > 0)) {
+        clock.advance(HOUR);
+        if (h.svc.account(acc.id).state.deferred_titles?.length) await h.sync(acc.id);
+        else await h.post(`/accounts/${acc.id}/enrich?wait=true`);
+        runs++;
+      }
+      assert.equal(await pending(), 0, `all read (${runs} runs)`);
+      assert.ok(runs >= 2, `over several hours (${runs})`);
+      assert.deepEqual([x.count('screenshots'), x.count('gameclips')], [1, 1]);
+      const hist = JSON.parse(h.db.prepare('SELECT hist FROM entries WHERE ext_id = ?').get(ids[0]).hist);
+      assert.ok(hist.anchors.includes(T0 - 95 * DAY), 'a later run still uses the times read by the first');
+      clock.advance(25 * HOUR);
+      await h.post(`/accounts/${acc.id}/enrich?wait=true`, { reset: true });
+      assert.deepEqual([x.count('screenshots'), x.count('gameclips')], [2, 2], 'read again the next day');
+      await invariants(h);
+    } finally { await h.close(); }
+  });
+
   test('enrichment never spends the last 30% of the hourly budget (screenshots / clips included)', async () => {
     const h = await setup();
     try {
