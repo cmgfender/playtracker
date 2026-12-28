@@ -159,7 +159,7 @@ for (const phone of [false, true]) {
     await page.waitForLoadState('networkidle');
     await offline();
     await logout.tap();
-    const warning = page.locator('#view [role="alert"]').filter({ hasText: 'Could not confirm logout' });
+    const warning = page.locator('#view [role="alert"]').filter({ hasText: 'Couldn’t confirm sign-out' });
     await warning.waitFor();
     assert.equal(await page.locator('#login-form').count(), 0);
     assert.equal(await logout.isEnabled(), true);

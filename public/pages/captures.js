@@ -252,7 +252,7 @@ export async function captures(view, stale) {
       ${memory.items.length ? `<section class="capture-memory" aria-label="${esc(memory.title)}"><h3>${esc(memory.title)}</h3>
         <div class="capture-strip">${memory.items.slice(0,12).map(f => `<button type="button" data-open="${f.id}" data-from="memory">${shot(f)}
           <strong>${esc(years(f))}</strong><small>${esc(games.get(f.assigned)?.title || day(f.time))}</small></button>`).join('')}</div></section>` : ''}
-      <div class="capture-bar">${tab('all','All')}${tab('games','Games ('+n(albums.size)+')')}${tab('review','Review ('+n(review.length)+')')}
+      <div class="capture-bar">${tab('all','All')}${tab('games','Games · '+n(albums.size))}${tab('review','Review · '+n(review.length))}
       ${games.has(album) ? tab('game',[games.get(album).title,played(games.get(album))].filter(Boolean).join(' · ')):''}
       <button class="btn ghost" data-refresh>Refresh</button></div>
       <div class="capture-bar capture-batch" hidden><button class="btn primary" data-batch></button>

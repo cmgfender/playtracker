@@ -219,7 +219,7 @@ export async function sessions(view, stale) {
         if (displayed.has(row.id)) {
           // Includes restoring multiple pages on Back. Retry from one fresh
           // page only, even if the server keeps returning duplicate rows.
-          if (reset && !initial) throw new Error('Could not load a consistent list of sessions.');
+          if (reset && !initial) throw new Error('Couldn’t load a consistent list of sessions.');
           fail(sel.size ? 'Sessions changed while you were scrolling. Select your plays again.' : 'Sessions changed. Reloading the list.');
           return load();
         }
@@ -233,7 +233,7 @@ export async function sessions(view, stale) {
         all = []; total = 0; totalMin = 0;
         list.inert = false;
         list.replaceChildren();
-        $('#s-count').textContent = 'Could not load these sessions.';
+        $('#s-count').textContent = 'Couldn’t load these sessions.';
       }
       showRetry();
       fail(err);

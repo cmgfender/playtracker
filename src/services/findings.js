@@ -137,7 +137,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       FROM play_hours h WHERE ${hf} AND h.day >= ? AND h.day <= ?`).get(...(platform ? [platform] : []), fromDay, toDay);
     if (hours.total >= 600) {
       const late = pct(hours.late, hours.total); const morning = pct(hours.morning, hours.total);
-      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your play with exact times happens between midnight and 6 a.m.: ${hrs(hours.late)} of it.`);
+      if (late >= 10) add('late', 'After midnight', 50 + late / 2, B(`${late}%`), ` of your play with exact times happens between midnight and 6 AM: ${hrs(hours.late)} of it.`);
       else if (morning >= 25) add('late', 'Before noon', 48 + morning / 3, B(`${morning}%`), ' of your play with exact times happens before noon.');
     }
 
@@ -253,7 +253,7 @@ export function findings(db, { range = '365d', platform = null, estimates = 'inc
       const weeknight = parts.flatMap((p) => [...p.weeknight]); const weekend = parts.flatMap((p) => [...p.weekend]);
       return { a: median(weeknight), b: median(weekend), all: median([...weeknight, ...weekend]), weeknights: weeknight.length, weekends: weekend.length };
     });
-    const clock = (h) => { const m = Math.round((h % 24) * 2) / 2; const hh = Math.floor(m) % 24; const half = m % 1 ? ':30' : ''; return hh === 0 && !half ? 'midnight' : hh === 12 && !half ? 'noon' : `${hh % 12 || 12}${half} ${hh < 12 ? 'a.m.' : 'p.m.'}`; };
+    const clock = (h) => { const m = Math.round((h % 24) * 2) / 2; const hh = Math.floor(m) % 24; const half = m % 1 ? ':30' : ''; return hh === 0 && !half ? 'midnight' : hh === 12 && !half ? 'noon' : `${hh % 12 || 12}${half} ${hh < 12 ? 'AM' : 'PM'}`; };
     if (starts.weeknights + starts.weekends >= 12) {
       const { a, b } = starts; const both = starts.weeknights >= 6 && starts.weekends >= 6;
       if (both && Math.abs(a - b) >= 1.5) add('starts', 'When you start', 36, 'You usually start around ', B(clock(a)), ' on weeknights and around ', B(clock(b)), ' on Friday and Saturday.');

@@ -128,7 +128,7 @@ export async function insights(view, stale) {
     } catch (e) {
       if (my !== seq[id] || stale()) return;
       loaded.delete(id);
-      fill(body, none(`Could not load this section: ${esc(e.message)}`));
+      fill(body, none(`Couldn’t load this section: ${esc(e.message)}`));
     } finally { if (my === seq[id]) outdated(false, body); }
   }
   const RENDER = { findings, when, what, style, genres, records, ach, yoy, library, cost };

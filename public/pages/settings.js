@@ -74,7 +74,7 @@ const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday
 
 /** The backups kept: the last one, the next, any error, and the files (download / delete). */
 export function backupBox(b) {
-  if (!b) return '<p class="small muted">Backups could not be read.</p>';
+  if (!b) return '<p class="small muted">Backups couldn’t be read.</p>';
   if (!b.dir) return '';
   const err = b.last_error ? `<p class="small" style="color:var(--bad-ink);margin:6px 0">The last backup failed ${ago(b.last_error.at)}: ${esc(b.last_error.message)}. It is tried again a few hours later.</p>` : '';
   const line = b.last ? `Last backup ${ago(b.last.at)} (${backupSize(b.last.bytes)})` : b.files.length ? 'Safety copies available' : 'No backup yet';
@@ -675,7 +675,7 @@ Celeste,PC,1:30</pre>
             : 'Check <a href="/system" data-link class="link">System</a> for the database location. On Unraid, map the container’s <code>/data</code> folder to persistent storage.'}</p>
           ${bk && !bk.dir ? '' : segSetting('library_check', 'Check for damage', [['always', 'Every time'], ['weekly', 'Weekly']], s, `${BRAND.name} checks your library when it ${onDevice ? 'opens' : 'starts'}. Weekly makes a large library open sooner, but damage could go unnoticed for up to a week. It still checks after an update, or if ${BRAND.name} stopped in the middle of a change.`)}
           <h2 style="margin:16px 0 2px" id="backups">Automatic backups</h2>
-          ${!bk ? '<p class="small muted">Backup status could not be loaded. Reopen Settings to try again.</p>'
+          ${!bk ? '<p class="small muted">Backup status couldn’t be loaded. Reopen Settings to try again.</p>'
             : !bk.dir ? '<p class="small muted">Automatic backups are unavailable for this temporary library. Export a copy before closing it.</p>'
             : `${segSetting('backup_mode', 'Schedule', [['daily', 'Daily'], ['weekly', 'Weekly'], ['off', 'Off']], s, `${onDevice ? `Copies of your library kept on this ${DEVICE}` : 'Copies of your library kept on this server'}${s.backup_mode === 'weekly' ? `, on ${WEEKDAY[s.week_starts_on ?? 1]}s` : ''}`)}
           <div class="setting"><div><div class="t">Time</div></div><input class="input" type="time" data-str="backup_time" value="${esc(s.backup_time)}" style="width:auto" aria-label="Backup time"></div>

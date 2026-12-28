@@ -141,7 +141,7 @@ export async function duplicates(view, stale) {
         fixSheet({
           title: 'Merge these into one game?',
           lead: `<b>${esc(src.title)}</b> joins <b>${esc(target.title)}</b>, with its copies, hours and sessions.`,
-          choices: [correction(() => [{type:'merge',game:target.id,source:src.id,suggested:true,review:reference(pair)}], 'Merge')],
+          choices: [correction(() => [{type:'merge',game:target.id,source:src.id,suggested:true,review:reference(pair)}], 'Merge games')],
         });
         return;
       } else if (b.dataset.split) {

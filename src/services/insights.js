@@ -941,7 +941,7 @@ function highlights(x, { weekday, nights, hours, total, firstEver }) {
   if (x.longest_streak && x.longest_streak.days > 1) add('longest_streak', `Longest streak: ${x.longest_streak.days} days in a row (${nice(x.longest_streak.from)} to ${nice(x.longest_streak.to)}).`, x.longest_streak.days, 'days', { day: x.longest_streak.to });
   if (x.most_played && total >= 1) {
     const part = pct(x.most_played.minutes, total);
-    add('most_played', `${x.most_played.title} was ${part}% of your play time (${fmtMinutes(x.most_played.minutes)}).`, part, 'percent', { game_id: x.most_played.game_id, minutes: x.most_played.minutes });
+    add('most_played', `${x.most_played.title} was ${part}% of your playtime (${fmtMinutes(x.most_played.minutes)}).`, part, 'percent', { game_id: x.most_played.game_id, minutes: x.most_played.minutes });
   }
   for (const line of [favoriteWeekday(weekday, nights), timeOfDay(hours)]) if (line) out.push(line);
   // first_ever: nothing was tracked before it; false when the range only cuts into older tracked play
