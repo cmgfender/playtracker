@@ -438,6 +438,12 @@ export async function game(view, id, stale) {
   if (tiles.length < 4 && !separateEdition && g.meta?.release_date && shows('genres')) tiles.push(kpi('Released', String(new Date(g.meta.release_date).getUTCFullYear()), g.meta.rating ? `IGDB ${Math.round(g.meta.rating)} / 100` : ''));
   if (!addedOnly && tiles.length < 4 && s.tracking_since) tiles.push(kpi('Tracked since', fmtDate(s.tracking_since, { month: 'short', year: 'numeric' }), `when ${BRAND.name} first saw it`));
   const strip = tiles.length >= 4 ? `<div class="kpis k4 strip" id="g-kpis">${tiles.slice(0, 4).join('')}</div>` : tiles.length >= 2 ? `<div class="kpis k2 strip" id="g-kpis">${tiles.slice(0, 2).join('')}</div>` : '';
+  // (the width at which .grid-main becomes one column, app.css: the cards are ordered anew when a window crosses it)
+  const oneColumn = matchMedia('(max-width: 1100px)');
+  const reorder = () => { if (!stale() && !document.querySelector('.overlay')) rerender(); };
+  oneColumn.addEventListener('change', reorder);
+  const left0 = state.onLeave;
+  state.onLeave = () => { left0?.(); oneColumn.removeEventListener('change', reorder); };
   view.innerHTML = `
     <a href="/library" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px" data-back>${icon('back')}Back</a>
     <div class="hero fade-in${g.cover_url ? '' : ' hero-ph'}" style="--ph-h:${coverHue(g.title)}">
@@ -564,6 +570,10 @@ export async function game(view, id, stale) {
     const right = [datesCard(g), seriesCard, about, hasAch ? achBlock(ach) : ''];
     if (!addedOnly) left.push(sessCard);
     right.push(notesCard);
+    // One column (a phone, a narrow window): a game with sessions leads with them, then its charts
+    // and achievements, and your plays follow the story. Side by side, sessions are already in view
+    // beside the facts; a game with no session keeps its plays first (they are all there is to see).
+    if (oneColumn.matches && nSessions && !addedOnly) return `<div class="stack">${[sessCard, curveCard, heatCard, hasAch ? achBlock(ach) : '', storyCard, datesCard(g), platCard, seriesCard, about, notesCard].join('')}</div>`;
     return `<div class="stack">${left.join('')}</div><div class="stack">${right.join('')}</div>`;
   }
   mountCharts(view);
