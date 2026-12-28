@@ -1132,7 +1132,8 @@ select.input.sm { padding-right: 26px; }
   .sg-ctl .seg { flex: 1 1 100%; }
   .sg-ctl .seg button { flex: 1; }
   /* side by side on a phone; each takes a line of its own when the text is too big for two ("Best ma") */
-  .sg-ctl .sg-sel { flex: 1 1 9em; min-width: 0; }
+  .sg-ctl .sg-sel { flex: 1 1 7em; min-width: 0; }
+  .sg-ctl .sg-sel[data-sg-mode] { flex: 1.6 1 8em; } /* (its names are the longer ones) */
 }
 @media (max-width: 420px) { .sg-act-more .btn svg { display: none; } }
 @media (max-width: 520px) { .sg-act-more { display: grid; grid-template-columns: 1fr 1fr; } }

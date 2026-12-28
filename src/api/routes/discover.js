@@ -1,11 +1,15 @@
 // Game details from IGDB, records, what to play next, and duplicates.
 import { checkDuplicate, findDuplicates, reopenDuplicates } from '../../services/duplicates.js';
 import { records } from '../../services/insights.js';
-import { libraryLease } from '../../db.js';
+import { libraryLease, tx } from '../../db.js';
 import { gameMeta, matchVersion } from '../../services/igdb.js';
 import { upcomingReleases } from '../../services/upcoming.js';
 import { gameTaste, setGameTaste } from '../../services/gametaste.js';
 import { suggest, feedbackList, setFeedback, wishlistRanked, MODES } from '../../services/suggest.js';
+import { suggestOutside, setOutside, outsideDeclined, inLibrary, forecastOf } from '../../services/suggest-outside.js';
+import { manualGame } from '../../services/classics.js';
+import { cleanTitle, manualEntry } from '../../services/library.js';
+import { normalizeTitle } from '../../services/titles.js';
 import { forgetToday, recordSeen } from '../../services/passed.js';
 import { setTonight } from '../../services/tonight.js';
 import { HttpError, routeId, toInt } from '../../util.js';
@@ -116,6 +120,7 @@ export function register(r, app, ctx) {
   r.get('/api/v1/suggest', (c) => {
     const q = c.query;
     const exclude = String(q.exclude || '').split(',').map((x) => toInt(x)).filter((x) => x != null);
+    if (q.mode === 'outside') return igdbCall(() => suggestOutside(db, app.igdb, { platform: q.platform, count: clamp(q.count, 3, 1, 10), exclude }));
     return suggest(db, {
       minutes: q.minutes, mode: q.mode || 'auto', platform: q.platform, count: clamp(q.count, 3, 1, 10),
       seed: q.seed, exclude, chase: q.chase === 'true' || q.chase === '1', q: q.q,
@@ -124,11 +129,11 @@ export function register(r, app, ctx) {
     summary: 'What should I play? A few picks from the library for the time you have, each with plain-language reasons',
     query: {
       minutes: 'time you have: 5..1440, or long (a long session; 4h). Omitted: any length (quick mode assumes 30)',
-      mode: `${Object.entries(MODES).map(([k, m]) => `${k} (${m.label})`).join(' | ')}; default auto`,
+      mode: `${Object.entries(MODES).map(([k, m]) => `${k} (${m.label})`).join(' | ')} | outside (Not in my library: games you do not have, by forecast; needs IGDB, takes only platform, count and exclude, and answers as described at the end); default auto`,
       platform: 'only games owned on these platforms (comma list: steam,xbox,psn,manual,...)',
       count: 'picks, 1..10 (default 3): the first is the main pick, the rest alternates',
       seed: 'integer; the same inputs and seed give the same picks (default: today\'s date as YYYYMMDD). Pick again: seed + 1 with exclude',
-      exclude: 'game ids already shown (comma list), left out of this answer',
+      exclude: 'game ids already shown (comma list), left out of this answer (outside: IGDB ids)',
       chase: 'true = also beaten games that have achievements left (chasing completion)',
       q: 'a few plain words, up to 160 characters: only games that fit them ("90s RPGs", "short co-op", "something like Hades but not horror"). Read by fixed rules on this server',
     },
@@ -137,18 +142,51 @@ export function register(r, app, ctx) {
       + 'asked: { understood: [text], ignored: [words nothing matched] } | null (with q), tonight: { until, games: [{ id, title }] } | null (POST /suggest/tonight), '
       + 'taken_up (picks you said you want to play; GET /suggest/feedback says what came of them), '
       + 'forecast: { ratings (games you rated that it learned from), usual (your average rating, 0-10), error (how far off it was on rated games held back from it), usual_error (the same for always answering your usual rating), orders (false: shown, but it does not move picks) } | null (auto, new, tried and surprise only; null under 40 ratings, or when it does no better than your usual rating), note }. '
-      + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed, marked never or not for you (POST /suggest/feedback). '
+      + 'Never suggested: hidden, excluded or wishlist games, completed and dropped ones, and games snoozed, marked never or not for you (POST /suggest/feedback), with their other editions unless you play, rated, favorited or took up that one (keep mode and q leave out the marked game alone). '
       + 'Signals (each 0..1, weighed per mode): fit (typical session vs the time given), recent (tracked play in 14 days), momentum (60 days of play, none in the last 14), finish (achievement completion, few left), '
-      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). Under 40 ratings, a game new to you gains up to 8 for being much like one you rated 4 of 5 or more or made a favorite (up to 6 for one you played for 20 hours without rating it; reason id like_liked) and moves by up to 5 with its IGDB score (reason id igdb_score). A game that was the first pick on 4 days or more and never taken up loses 3 to 12 (reason id passed; POST /suggest/seen), except one being played. What is installed is unknown.',
+      + 'dusty (2h+ played, untouched 180+ days), fresh (under 1h played: in new only games never opened, in tried only the ones tried and left), pref (favorite / rating), status (playing > backlog > paused > beaten > unset). Among games new to you a forecast moves the score by at most 12 of 100 (a game tried and left has to look half a star better for the same lift), another edition of a game you rated or finished says so (reason id edition) and takes no forecast, and a game much like one marked not for you loses up to 10 (reason id alike). Under 40 ratings, a game new to you gains up to 8 for being much like one you rated 4 of 5 or more or made a favorite (up to 6 for one you played for 20 hours without rating it; reason id like_liked) and moves by up to 5 with its IGDB score (reason id igdb_score). A game that was the first pick on 4 days or more and never taken up loses 3 to 12 (reason id passed; POST /suggest/seen), except one being played. In new and tried (without q, and only when forecast.orders is true), when a pick would repeat a series, studio or game already in the list, one within 2 of 100 takes its place if it fits the time as well and its forecast is no more than a quarter star lower; the first pick never changes. What is installed is unknown. '
+      + 'mode=outside answers { mode, mode_label, platform, count, needs: igdb (not set up) | platform (nothing in the library says what you play on) | null, picks: [{ igdb_id, title, cover_url, url (its IGDB page), year, played_on: string[] (your machines it is out on), genres, '
+      + 'forecast (0-10) | null, commitment: { minutes } | null, reasons: [{ id (forecast | like_liked | igdb_score | length), text, value }] }], considered, excluded_counts: { in_library (any edition, also hidden or wished for), not_for_me, ruled_out, unreleased, shown }, forecast (as above, only where it may order picks) | null, '
+      + 'no_forecast: { why: few (under 40 ratings) | no_better (no closer than your usual rating, or it does not put the ones you liked first), rated, needs } | null }: highest forecast first, or in the order of IGDB\'s players where there is no forecast.',
   });
   r.get('/api/v1/suggest/wishlist', () => wishlistRanked(db), {
     summary: 'The wish list, the games you would likely rate highest first',
     returns: '{ forecast: the summary GET /suggest gives | null (under 40 ratings, or when a forecast does no better than your usual rating: the list is then newest wish first), '
       + 'items: [{ game_id, title, cover_url, forecast (0-10, a guess, never stored as a rating) | null, likely (clearly above your usual rating), reason (an English line) | null, commitment: { minutes (the typical main story from IGDB) } | null }] }',
   });
-  r.get('/api/v1/suggest/feedback', () => feedbackList(db), {
+  r.post('/api/v1/suggest/outside', async (c) => {
+    const id = c.body?.igdb_id;
+    if (c.body?.action !== 'wishlist') return setOutside(db, settings, app.igdb, c.body);
+    if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, 'igdb_id must be an IGDB game id');
+    const provider = igdb();
+    if (!provider.configured()) throw new HttpError(409, 'Set up IGDB first (a Twitch client id and secret)');
+    const sameLibrary = libraryLease(db);
+    const rec = (await igdbCall(() => provider.details([id]))).get(id);
+    if (!sameLibrary()) throw new HttpError(409, 'The library was restored. Pick again.');
+    if (!rec?.name) throw new HttpError(404, `IGDB has no game ${id}`);
+    const title = cleanTitle(rec.name).slice(0, 300);
+    if (inLibrary(db, rec)) throw new HttpError(409, `${title} is already in your library`);
+    const ahead = forecastOf(db, rec);
+    const now = Date.now();
+    return fix(c, { kind: 'add_game', label: `Added ${title} to your wishlist`, scope: { games: [] }, extraGames: (gid) => [gid] }, () => tx(db, () => {
+      // (another game of the same name, Prey of 2006 and of 2017, stays a game of its own)
+      const separate = !!db.prepare('SELECT 1 FROM games WHERE norm_title = ?').get(normalizeTitle(title));
+      const gid = manualGame(db, { title, separate }, null, now);
+      manualEntry(db, gid, now);
+      db.prepare("UPDATE games SET status = 'wishlist' WHERE id = ?").run(gid);
+      provider.store(gid, rec, 'manual', { locked: true });
+      // the guess you went by, for the stars you may give it one day (GET /suggest/feedback: forecasts)
+      if (ahead) db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)').run(gid, ahead.value, ahead.usual, now);
+      return gid;
+    }), (gid, change) => ({ ok: true, igdb_id: id, action: 'wishlist', game_id: gid, title, change }));
+  }, {
+    summary: 'A pick from outside the library (GET /suggest?mode=outside): put it on the wish list, or say it is not for you', query: FIX_Q,
+    body: '{ igdb_id, action: wishlist (adds the game with the status Wishlist and its IGDB details) | less (not for me: left out, with its other editions) | reset (suggested again) }',
+    returns: `{ ok, igdb_id, action, game_id and title (wishlist) }.${FIX_RET}`,
+  });
+  r.get('/api/v1/suggest/feedback', () => ({ ...feedbackList(db), outside: outsideDeclined(db) }), {
     summary: 'Games left out of the picker, to list and undo, and what came of the picks you took up',
-    returns: '{ items: [{ game_id, title, cover_url, action: snooze | never | less, until (snooze: suggested again from then) | null, created_at }], snoozed, never, not_for_me (expired snoozes are left out), '
+    returns: '{ items: [{ game_id, title, cover_url, action: snooze | never | less, until (snooze: suggested again from then) | null, created_at }], snoozed, never, not_for_me (expired snoozes are left out), outside: [{ igdb_id, title, cover_url, action: less, created_at }] (games you do not have; POST /suggest/outside), '
       + 'wanted: [{ game_id, title, cover_url, action: wanted, created_at, status, rating, outcome: { minutes, days (tracked play since that day, never an estimate), started, '
       + 'stuck (2h of it, or a third of a typical main story when that is less, on 2 days or more), finished (started, and now beaten or completed), liked (started, rated 8 of 10 or more), bounced (started, under 1h, nothing for 30 days) } }], '
       + 'outcomes: { wanted, started, stuck, finished, liked, bounced } (games counted), '
