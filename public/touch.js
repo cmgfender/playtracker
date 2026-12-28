@@ -49,23 +49,49 @@ export function dragSheet(m, close, haptic) {
   m.addEventListener('touchcancel', end);
 }
 
-/** Swipe a session to the left: past a third of its width (or on a flick) it opens for editing. */
+/**
+ * Swipe a session to the left, as a row in an iOS list: Edit and Delete come out from under it and
+ * stay until one is tapped or anything else is touched. Swiped most of the way across, it is the
+ * outer one, Delete, which asks first as it does in the session's sheet.
+ */
 export function swipeRows(haptic) {
-  let s = null;
-  const reset = () => {
-    if (!s) return;
-    const { row, act } = s; s = null;
-    row.style.transition = 'transform .25s cubic-bezier(.32, .72, 0, 1)';
-    row.style.transform = '';
-    setTimeout(() => { act?.remove(); row.classList.remove('swiping'); row.style.transition = ''; }, 260);
+  const EACH = 76; // one action's width
+  let s = null; // the swipe under the finger
+  let open = null; // the row left open: { row, acts }
+  const ease = 'transform .3s cubic-bezier(.32, .72, 0, 1)';
+  const shut = (o = open) => {
+    if (!o) return;
+    if (o.row === open?.row) open = null;
+    o.row.style.transition = ease;
+    o.row.style.transform = '';
+    setTimeout(() => { if (open?.row === o.row) return; o.acts.remove(); o.row.classList.remove('swiping'); o.row.style.transition = ''; }, 310);
+  };
+  const actions = (row, edit) => {
+    const acts = document.createElement('div');
+    acts.className = 'sess-acts';
+    const takes = edit.dataset.takes || 'Remove';
+    acts.innerHTML = '<button type="button" class="sa-edit">Edit</button><button type="button" class="sa-del"></button>';
+    acts.firstChild.dataset.editSession = edit.dataset.editSession;
+    acts.lastChild.dataset.removeSession = edit.dataset.editSession;
+    acts.lastChild.textContent = takes;
+    // (the tap lands on the page's own listener as it bubbles; the row closes behind it)
+    acts.addEventListener('click', () => shut({ row, acts }));
+    row.append(acts);
+    return acts;
   };
   document.addEventListener('touchstart', (e) => {
-    reset();
+    s = null;
+    if (open) {
+      if (open.acts.contains(e.target)) return; // its own buttons
+      const was = open.row;
+      shut();
+      if (was.contains(e.target)) return; // a touch on the open row only closes it
+    }
     const row = e.target.closest?.('#view .sess');
     const edit = row?.querySelector('[data-edit-session]');
     // (the left edge is the app's swipe back)
     if (!edit || !edit.getClientRects().length || e.touches.length !== 1 || e.touches[0].clientX < 24 || row.classList.contains('swiping') || sideways(e.target, row.parentElement)) return;
-    s = { row, edit, x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dx: 0, on: false, armed: false };
+    s = { row, edit, x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dx: 0, on: false, full: false };
   }, { passive: true });
   document.addEventListener('touchmove', (e) => {
     if (!s) return;
@@ -75,25 +101,29 @@ export function swipeRows(haptic) {
       if (dx >= 0 || Math.abs(dy) > Math.abs(dx) || !e.cancelable) { s = null; return; }
       s.on = true;
       s.row.classList.add('swiping');
-      s.act = Object.assign(document.createElement('div'), { className: 'sess-act', textContent: 'Edit' });
-      s.act.setAttribute('aria-hidden', 'true');
-      s.row.append(s.act);
+      s.row.style.transition = '';
+      s.acts = actions(s.row, s.edit);
     }
     e.preventDefault();
     s.dx = Math.min(0, dx);
     s.row.style.transform = `translateX(${s.dx}px)`;
-    const armed = -s.dx > s.row.offsetWidth / 3;
-    if (armed !== s.armed) { s.armed = armed; if (armed) haptic('light'); }
+    const full = -s.dx > s.row.offsetWidth * 0.6;
+    if (full !== s.full) { s.full = full; s.acts.classList.toggle('full', full); haptic('light'); }
   }, { passive: false });
   const end = (e) => {
     if (!s?.on) { s = null; return; }
-    const { edit, armed, dx, t } = s;
-    const flick = -dx > 40 && -dx / Math.max(1, performance.now() - t) > 0.6;
-    reset();
-    if (e.type === 'touchend' && (armed || flick)) edit.click();
+    const { row, acts, full, dx, t } = s; s = null;
+    const flick = -dx > 30 && -dx / Math.max(1, performance.now() - t) > 0.5;
+    if (e.type !== 'touchend' || (!full && !flick && -dx < EACH)) { shut({ row, acts }); return; }
+    if (full) { acts.lastChild.click(); return; }
+    open = { row, acts };
+    row.style.transition = ease;
+    row.style.transform = `translateX(${-2 * EACH}px)`;
   };
   document.addEventListener('touchend', end);
   document.addEventListener('touchcancel', end);
+  // a page drawn again under an open row starts closed
+  addEventListener('popstate', () => { open = null; });
 }
 
 const TYPED = 'input:not([type]), input[type=text], input[type=search], input[type=number], input[type=email], input[type=url], input[type=password], input[type=tel]';
