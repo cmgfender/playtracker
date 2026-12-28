@@ -6,6 +6,7 @@ import { createApp } from '../src/server.js';
 import { SyncService } from '../src/services/sync.js';
 import { Settings } from '../src/services/settings.js';
 import { Reporting } from '../src/services/reporting.js';
+import { startTimer, discardTimer, timerPlaying } from '../src/services/timer.js';
 import { takeSecrets } from '../src/services/secrets.js';
 import { ReportError } from '../src/reporting/common.js';
 import { homeassistant, snapshot } from '../src/reporting/homeassistant.js';
@@ -218,6 +219,77 @@ test('Ryot over the API: tested, saved, sent, and its link never shown', async (
     assert.equal((await call('PUT', '/nowhere', {})).status, 404);
     assert.equal((await call('DELETE', '/ryot')).body.configured, false);
   } finally { globalThis.fetch = prev; close(); }
+});
+
+test('Home Assistant private link stays live for a long timer with no platform polls', async (t) => {
+  const minute = 60_000, start = new Date(2026, 11, 15, 12).getTime();
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const { db, add, settings } = library();
+  const id = add('Long game'), other = shelf(), got = [];
+  startTimer(db, db.prepare('SELECT * FROM games WHERE id = ?').get(id));
+  const r = new Reporting({ db, settings, targets: [homeassistant, other],
+    playing: () => [timerPlaying(db, [])].filter(Boolean),
+    fetch: async (_, options) => {
+      got.push({ minute: (Date.now() - start) / minute, ...JSON.parse(options.body) });
+      return Response.json({ vestigo: true });
+    } });
+  t.after(() => { r.stop(); db.close(); });
+  r.configure('homeassistant', { config: { url: 'http://ha.test:8123/api/webhook/abc' }, on: true });
+  await r.tick();
+  setUp(r);
+  r.start();
+  const advance = async () => {
+    t.mock.timers.tick(5 * minute);
+    await new Promise((resolve) => setImmediate(resolve));
+    await r.sending.get('homeassistant');
+  };
+  for (let i = 5; i <= 65; i += 5) {
+    await advance();
+    const last = got.at(-1);
+    assert.equal(last.playing[0].title, 'Long game');
+    assert.ok((i - last.minute) * 60 < last.playing_seconds, 'the game must still be live at minute ' + i);
+    assert.equal(other.got.length, i < 30 ? 0 : 1, 'other destinations keep their schedule');
+  }
+  assert.deepEqual(got.map((p) => p.minute), [0, 10, 20, 30, 40, 50, 60]);
+  discardTimer(db);
+  await advance();
+  assert.deepEqual(got.at(-1).playing, []);
+  const n = got.length;
+  for (let i = 0; i < 6; i++) await advance();
+  assert.equal(got.length, n, 'no repeated idle reports');
+  r.stop();
+  startTimer(db, db.prepare('SELECT * FROM games WHERE id = ?').get(id));
+  await advance();
+  assert.equal(got.length, n, 'shutdown stops refreshes');
+});
+
+test('Home Assistant retries a lost update with the latest game even on a quiet server', async (t) => {
+  const start = new Date(2026, 11, 15, 12).getTime();
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const { db, settings } = library();
+  const got = [];
+  let title = 'First game';
+  const r = new Reporting({ db, settings, targets: [homeassistant],
+    playing: () => [{ title, platform: 'xbox', started_at: start }],
+    fetch: async (_, options) => {
+      got.push(JSON.parse(options.body).playing[0].title);
+      return Response.json({ vestigo: true }, { status: got.length === 1 ? 503 : 200 });
+    } });
+  t.after(() => { r.stop(); db.close(); });
+  r.configure('homeassistant', { config: { url: 'http://ha.test:8123/api/webhook/abc' }, on: true });
+  await r.tick();
+  r.start();
+  title = 'Second game';
+  t.mock.timers.tick(4 * 60_000);
+  await r.tick();
+  assert.deepEqual(got, ['First game'], 'backoff respected');
+  t.mock.timers.tick(60_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(got, ['First game', 'Second game']);
+  r.remove('homeassistant');
+  t.mock.timers.tick(30 * 60_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(got.length, 2, 'unlink stops refreshes');
 });
 
 test('Home Assistant: what is on now, without hidden games, and again while it lasts', async () => {
