@@ -39,6 +39,7 @@ export function missingSignIn({ platform, config = {}, state = {} }) {
     case 'steam':
     case 'retroachievements':
     case 'guildwars2':
+    case 'itch':
     case 'xbox': return !config.api_key;
     case 'drop':
     case 'gamescrobbler':
@@ -62,7 +63,7 @@ function accountBinding(a, config, state) {
   // Remember which empty token fields were already present. A later
   // explicit clear changes the binding just like a new sign-in does.
   const placeholders = SECRET_STATE.filter(key => Object.hasOwn(state, key));
-  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, ...(state.ulid ? [state.ulid] : []), ...(state.romm_user ? [state.romm_user] : []), ...(state.gamevault_user ? [state.gamevault_user] : []), ...(state.gw2_id ? [state.gw2_id] : []), ...(state.questarr_user ? [state.questarr_user] : []), ...(state.gamescrobbler_user ? [state.gamescrobbler_user] : []), ...(state.drop_user ? [state.drop_user] : []), ...(state.gaseous_user ? [state.gaseous_user] : []), placeholders]);
+  return digest([a.created_at, config, state.account_id, state.steamid64, state.xuid, state.nsa_id, ...(state.ulid ? [state.ulid] : []), ...(state.romm_user ? [state.romm_user] : []), ...(state.gamevault_user ? [state.gamevault_user] : []), ...(state.gw2_id ? [state.gw2_id] : []), ...(state.questarr_user ? [state.questarr_user] : []), ...(state.gamescrobbler_user ? [state.gamescrobbler_user] : []), ...(state.drop_user ? [state.drop_user] : []), ...(state.gaseous_user ? [state.gaseous_user] : []), ...(state.itch_user ? [state.itch_user] : []), placeholders]);
 }
 
 function destinations(db) {

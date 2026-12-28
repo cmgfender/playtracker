@@ -104,6 +104,7 @@ const FOR = {
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
   tachi: 'Rhythm games',
+  itch: 'PC games from the itch app',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',

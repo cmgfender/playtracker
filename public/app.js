@@ -134,6 +134,7 @@ export const PLATFORMS = {
   muos: { label: 'muOS', color: 'var(--muos)', short: 'mu' },
   lishogi: { label: 'Lishogi', color: 'var(--lishogi)', short: 'Li' },
   tachi: { label: 'Tachi', color: 'var(--tachi)', short: 'Ta' },
+  itch: { label: 'itch.io', color: 'var(--itch)', short: 'It' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -170,7 +171,7 @@ const BADGE = {
   '3do': '3DO', virtualboy: 'VB', c64: 'C64', msx: 'MSX', cd32: 'CD32', cdi: 'CD-i', arcade: 'ARC', pc: 'PC', mac: 'Mac',
 };
 // stores and front ends an import names (src/services/launchers.js)
-const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', itch: 'itch.io', retroarch: 'RetroArch' };
+const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', retroarch: 'RetroArch' };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
@@ -2806,7 +2807,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm itch itch.io indie lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
