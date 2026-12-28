@@ -348,17 +348,18 @@ Lishogi runs on a fork of Lichess' software and gives the same answers, so it is
 
 Vestigo is not affiliated with Lishogi.
 
-## Destiny 2 (Bungie)
+## Destiny (Bungie)
 
-**Calls per sync:** 2, with your own API key. `POST /Destiny2/SearchDestinyPlayerByBungieName/-1/` finds the player, and `GET /Destiny2/{type}/Account/{id}/Stats/` reads the numbers, once for each platform you play Destiny on when cross save is off.
+**Calls per sync:** about 4, with your own API key. `POST /Destiny2/SearchDestinyPlayerByBungieName/-1/` finds the player, and `GET /Destiny2/{type}/Account/{id}/Stats/` reads the numbers, once for each platform you play Destiny on when cross save is off. `GET /d1/Platform/Destiny/Stats/Account/{type}/{id}/` does the same for the first Destiny on Xbox and PlayStation; with cross save on, `GET /Destiny2/{type}/Profile/{id}/LinkedProfiles/` finds those accounts.
 
-- **Numbers only.** This account has no games and adds no hours: those come from Steam, Xbox or PlayStation. Its numbers show on Destiny 2's page, whichever of them it was played on, and on the Destiny series page.
+- **Numbers only.** This account has no games and adds no hours: those come from Steam, Xbox or PlayStation. Its numbers show on each Destiny game's page, whichever of them it was played on, and on the Destiny series page.
 - **All characters together,** the way Bungie adds them up. Without cross save, the platform with the most time in activities is shown.
 - **Most used weapon** is the kind with the most kills.
 - **PvP** is what Bungie counts as player against player.
 
 **Limitations:**
 - Your Destiny history must not be private on bungie.net.
+- Bungie still answers for the first Destiny but calls that part unsupported. If it stops, the numbers last read stay.
 - Bungie's terms allow this for apps that are free. Keep your key to yourself.
 
 Vestigo is not affiliated with Bungie.
