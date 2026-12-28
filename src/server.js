@@ -349,7 +349,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     throw new Error('Original household library unavailable. Restore the data folder before starting.');
   }
   const privateBackups = memberLibrary && dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'backups') : undefined;
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups);
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server' });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
