@@ -1626,6 +1626,7 @@ kbd svg { width: 11px; height: 11px; }
 .hl { display: flex; flex-direction: column; gap: 9px; margin: 0; padding-left: 18px; font-size: 0.875rem; }
 .hl b { font-variant-numeric: tabular-nums; }
 p, .hl li { text-wrap: pretty; } /* no last line of one short word, where the browser can */
+.empty h2 { text-wrap: balance; }
 .hl:has(> li:only-child) { list-style: none; padding-left: 0; } /* one line is not a list */
 /* a name that does not fit wraps onto a second line ("Role-playing (RPG)", "Capcom Development"), never cut */
 .mrow { display: grid; grid-template-columns: minmax(96px, 36%) minmax(40px, 1fr) auto; align-items: center; gap: 10px; margin: 9px 0; font-size: 0.8125rem; }
