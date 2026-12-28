@@ -11,7 +11,7 @@ const folder = (name) => name.slice(0, name.lastIndexOf('/') + 1);
 const extra = (name) => name.endsWith('/') || name.startsWith('__MACOSX/') || last(name).startsWith('._');
 
 /** What the server reads of another app's folder: never a ROM, a save or a file of sign-ins (GOG Galaxy keeps its own in the one database that has the hours). */
-export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)galaxy-2\.0\.db(-wal)?$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$/i.test(name);
+export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)galaxy-2\.0\.db(-wal)?$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$|(^|\/)savedvariables\/(broker_playedtime|savedinstances|datastore|datastore_characters)\.lua$/i.test(name);
 
 /** A page Activision made of what it knows about you: "SAR/123-ACTIVISION_ACCOUNT.html". */
 export const isPage = (name) => /\.html?$/i.test(name);
