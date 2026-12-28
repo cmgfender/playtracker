@@ -121,3 +121,47 @@ for (const age of ['recent', 'older']) {
     assert.equal(morning(), true);
   });
 }
+
+for (const [from, to, expected] of [
+  ['2024-03-15', '2026-03-14', 0],
+  ['2024-03-15', '2026-03-15', 2],
+  ['2024-03-15', '2026-03-16', 2],
+  ['2023-03-15', '2026-03-14', 2],
+  ['2023-03-15', '2026-03-15', 3],
+  ['2021-03-15', '2026-03-15', 5],
+  ['2016-03-15', '2026-03-15', 10],
+  ['2020-02-29', '2022-02-28', 0],
+  ['2020-02-29', '2022-03-01', 2],
+]) {
+  test(`returning from ${from} to ${to} counts ${expected} years toward the comeback trophy`, (t) => {
+    const { db, reached } = setup(t);
+    for (const day of [from, to]) {
+      const start = new Date(day + 'T12:00:00').getTime();
+      db.prepare("INSERT INTO sessions(entry_id,kind,source,minutes,started_at,ended_at,confidence,created_at) VALUES(1,'play','manual',30,?,?,'exact',?)")
+        .run(start, start + 1800000, start);
+    }
+    assert.deepEqual(reached('comeback'), expected ? [[to, expected]] : []);
+  });
+}
+
+for (const platform of ['psn', 'xbox']) {
+  test(`a return on Steam still counts when an uncertain ${platform} copy sorts on the same day`, (t) => {
+    const { db, exact, share, reached } = setup(t);
+    db.prepare('UPDATE entries SET game_id = 1, platform = ? WHERE id = 2').run(platform);
+    exact(1, -2000, 30);
+    share(2, 10, 11, 20);
+    assert.deepEqual(reached('comeback'), [], 'a share alone is not proof of a return on that day');
+    exact(1, 10, 30);
+    assert.deepEqual(reached('comeback'), [['2026-03-10', 5]]);
+    db.exec('UPDATE entries SET excluded = 1 WHERE id = 2');
+    assert.deepEqual(reached('comeback'), [['2026-03-10', 5]]);
+  });
+}
+
+test('evidence of more recent play rules out a long absence even if the date is uncertain', (t) => {
+  const { exact, share, reached } = setup(t);
+  exact(1, -2000, 30);
+  share(1, -60, -50, 100);
+  exact(1, 10, 30);
+  assert.deepEqual(reached('comeback'), []);
+});

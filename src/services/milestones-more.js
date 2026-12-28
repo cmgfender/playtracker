@@ -7,10 +7,9 @@
 // estimate spread over a window (play_days.basis 4) is left out, as it would put a game in years it was
 // never opened in, and what is said of one day needs play known to that day.
 import { statementRows } from '../util.js';
-import { dayKey, playMemo, parseDay } from './stats.js';
+import { dayKey, playMemo } from './stats.js';
 
 const DAY = 86_400_000;
-const YEAR = 365.25 * DAY;
 const KNOWN = 3; // play_days.basis up to here rests on tracking, an import, an unlock or your own dates
 const EXACT = 1; // ... and up to here is known to the day
 const REGULAR = 10; // days of play that make a game one you go back to
@@ -59,20 +58,21 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
   const seenYear = new Int32Array(rows.games.length); // the last year each game was counted in
   const years = new Int32Array(rows.games.length);
   const last = new Int32Array(rows.games.length).fill(-1); // the row's day it was last played on
+  const previous = new Int32Array(rows.games.length); // the last distinct day before the current one
   const seenDay = new Int32Array(rows.games.length).fill(-1);
   const inYear = new Map();
   const seenMonth = new Int32Array(rows.games.length).fill(-1);
   const daysOf = new Int32Array(rows.games.length); // the days each game was played on
   const minutesOf = new Float64Array(rows.games.length);
   let month = -1; let monthGames = 0; let mostInMonth = 0; let regulars = 0; let deep = 0; const deepIds = new Set();
-  let on = -1; let year = 0; let games = 0; let dayGames = 0; let mostInDay = 0; let away = 0; let noon = 0; let shares;
+  let on = -1; let year = 0; let games = 0; let dayGames = 0; let mostInDay = 0; let away = 0; let shares;
   for (let i = 0; i < rows.length; i++) {
     const g = rows.game[i];
     if (rows.day[i] !== on) {
       on = rows.day[i];
       const day = rows.days[on]; const y = Number(day.slice(0, 4));
       if (y !== year) { year = y; games = inYear.get(y) || 0; }
-      noon = 0; dayGames = 0; shares = shared.get(day)?.groups;
+      dayGames = 0; shares = shared.get(day)?.groups;
       const mo = y * 12 + Number(day.slice(5, 7)) - 1;
       if (mo !== month) { month = mo; monthGames = 0; }
     }
@@ -81,8 +81,9 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
       const id = rows.games[g]; deepIds.add(id);
       if (MARKS.deep.includes(++deep)) hit('deep', deep, when(i), deep === 1 ? titles.get(id) : null, deep === 1 ? gameRef(id) : {});
     }
-    const before = last[g];
-    last[g] = on;
+    // All copies on a day share one previous day. A gap can interrupt an absence
+    // without proving the date of the return, even when that copy sorts first.
+    if (last[g] !== on) { previous[g] = last[g]; last[g] = on; }
     if (rows.basis[i] > KNOWN) continue;
     if (seenYear[g] !== year) {
       seenYear[g] = year;
@@ -92,20 +93,25 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
     }
     if (rows.basis[i] > EXACT) continue;
     if (shares && rows.m[i] <= (shares.get(groupKey(rows.games[g], rows.plats[rows.plat[i]], rows.basis[i])) || 0) + 1e-6) continue;
-    if (before >= 0 && before !== on) {
-      noon ||= parseDay(rows.days[on]);
-      const gap = topMark('comeback', away, (noon - parseDay(rows.days[before])) / YEAR);
-      if (gap) { const id = rows.games[g]; hit('comeback', gap, when(i), titles.get(id), gameRef(id)); away = gap; }
+    if (seenDay[g] === on) continue;
+    const before = previous[g];
+    if (before >= 0) {
+      const then = rows.days[before];
+      const elapsed = year - Number(then.slice(0, 4));
+      // Compare calendar anniversaries. February 29 reaches its anniversary on March 1 in other years.
+      if (elapsed >= MARKS.comeback[0] && elapsed > away) {
+        const full = elapsed - Number(rows.days[on].slice(5) < then.slice(5));
+        const gap = topMark('comeback', away, full);
+        if (gap) { const id = rows.games[g]; hit('comeback', gap, when(i), titles.get(id), gameRef(id)); away = gap; }
+      }
     }
     if (seenMonth[g] !== month) {
       seenMonth[g] = month;
       if (++monthGames > mostInMonth) { mostInMonth = monthGames; if (MARKS.month_games.includes(monthGames)) hit('month_games', monthGames, when(i), monthName(rows.days[on])); }
     }
-    if (seenDay[g] !== on) {
-      seenDay[g] = on;
-      if (++daysOf[g] === REGULAR && MARKS.regulars.includes(++regulars)) hit('regulars', regulars, when(i));
-      if (++dayGames > mostInDay) { mostInDay = dayGames; if (MARKS.day_games.includes(dayGames)) hit('day_games', dayGames, when(i)); }
-    }
+    seenDay[g] = on;
+    if (++daysOf[g] === REGULAR && MARKS.regulars.includes(++regulars)) hit('regulars', regulars, when(i));
+    if (++dayGames > mostInDay) { mostInDay = dayGames; if (MARKS.day_games.includes(dayGames)) hit('day_games', dayGames, when(i)); }
   }
   // (a game with fifty hours only undated history knows of: it counts, on no known day)
   const dated50 = deep;
