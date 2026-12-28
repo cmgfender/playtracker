@@ -11,14 +11,16 @@
 //    Xbox title id, PlayStation title, Nintendo title id), then by title: GameTrack names a game as
 //    IGDB does ("Metroid Prime 4: Beyond"), the platform as it sells it ("... - Nintendo Switch 2
 //    Edition"), and owned_platform can be wrong, so the ids decide
-//  - the diary's play sessions are dated evidence too, for the platform they came from
+//  - the diary's play sessions are dated evidence too, for the platform they came from; a synced game
+//    with nothing else to say when it was played is dated from the day you started it in GameTrack
 //  - every game comes in, played or not, once per platform it is on: hours GameTrack has for two
 //    platforms are two copies, and a game owned and never played is a copy without time
 //  - two games that share a title (a remake and its original) are told apart by their release years
-//  - status, rating and cover fill in only where Vestigo has none
+//  - status, rating, dates, notes and cover fill in only where Vestigo has none. A rating, a date or a
+//    note that only a playthrough or the diary still holds counts too
 //  - the achievements / trophies themselves join the platforms' lists (see gameTrackAchievements)
 import { fillDates, dayOf, STATUS_DATE } from './statusdates.js';
-import { importedStatus } from './status.js';
+import { importedStatus, lastPlayOf } from './status.js';
 import { tx } from '../db.js';
 import { normalizeTitle } from './titles.js';
 import { parseCsv, importRows } from './importer.js';
@@ -43,6 +45,7 @@ const STATUS = [
 // "status" text beside it is an older version's, blank or out of date for many games.
 const STATE = { 1: 'paused', 2: 'playing', 4: 'beaten', 5: 'dropped', 6: 'wishlist' };
 const STATE_OWNED = '3'; // in the collection: no status, unless it is up next
+const STATE_DROPPED = '5';
 const ALL_ACHIEVED = '3'; // completion_state: 1 the story, 2 the extras too, 3 everything
 // owned_platform -> platform family used for imported entries
 const PLATFORM = [
@@ -55,6 +58,7 @@ const SYNCED_FAMILY = { pc: ['steam', 'xbox'], xbox: ['xbox'], psn: ['psn'], ste
 const ACCOUNT = 'GameTrack';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+const NOTES_MAX = 10_000; // what a game's notes hold
 const ROUNDING = 2; // minutes GameTrack's own figures for the same play differ by
 
 /** The platform an owned game's copy is on: a family an account can track, an older console, or null (GameTrack doesn't say). */
@@ -83,6 +87,15 @@ function releaseYear(g) {
   return y > 1970 && y <= 2100 ? y : null;
 }
 
+/** A time on the whole hour is GameTrack's way to name only a day (midnight, or what was midnight where the phone was): that day's first moment here, else null. */
+function dayAlone(at) {
+  if (at % HOUR !== 0) return null;
+  const day = new Date(at + (new Date(at).getUTCHours() > 12 ? 12 * HOUR : 0));
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()).getTime();
+}
+/** The day of a start or finish. Midnight UTC is a day with no time (it would be the evening before in the Americas); any other hour is a time. */
+const dayIn = (at) => dayOf(at % (24 * HOUR) === 0 ? dayAlone(at) : at);
+
 /**
  * The diary's sessions of one platform as sessions of a copy. Most name only a day (midnight, or a
  * whole hour that was midnight where the phone was): those are kept as play some time that day.
@@ -94,11 +107,8 @@ function diarySessions(diary, now) {
     const minutes = Math.round(Number(d.hours_played) * 60);
     if (!at || !(minutes > 0)) continue;
     let s = { started_at: at, ended_at: at + minutes * MIN };
-    if (at % HOUR === 0) {
-      const day = new Date(at + (new Date(at).getUTCHours() > 12 ? 12 * HOUR : 0));
-      const [y, m, n] = [day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()];
-      s = { day_only: true, started_at: new Date(y, m, n).getTime(), ended_at: Math.min(now, new Date(y, m, n + 1).getTime() - 1000) };
-    }
+    const day = dayAlone(at);
+    if (day != null) s = { day_only: true, started_at: day, ended_at: Math.min(now, new Date(day).setDate(new Date(day).getDate() + 1) - 1000) };
     if (s.started_at >= now) continue;
     const had = byStart.get(s.started_at);
     if (had) { had.minutes += minutes; if (!had.day_only) had.ended_at += minutes * MIN; } else byStart.set(s.started_at, { ...s, minutes });
@@ -344,15 +354,46 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
   for (const list of eventsOf.values()) {
     for (const v of new Set(list.map((d) => String(d.date).slice(0, 16)))) together.set(v, (together.get(v) || 0) + 1);
   }
+  const eventsIn = (g, kind) => (eventsOf.get(g.uuid) || []).filter((d) => d.kind.toLowerCase() === kind && together.get(String(d.date).slice(0, 16)) <= 5)
+    .map((d) => real(d.date)).filter(Boolean).sort((a, b) => a - b);
+  /** Every start of a game GameTrack knows, oldest first: a second go replaces the first one's date on the game itself. */
+  const startsIn = (g) => [real(g.start_date), ...(playsOf.get(g.uuid) || []).map((p) => real(p.date_started)), ...eventsIn(g, 'started')].filter(Boolean).sort((a, b) => a - b);
   const datesOf = (game, g, status) => {
-    const events = (kind) => (eventsOf.get(g.uuid) || []).filter((d) => d.kind.toLowerCase() === kind && together.get(String(d.date).slice(0, 16)) <= 5)
-      .map((d) => real(d.date)).filter(Boolean).sort((a, b) => a - b);
     // (marked "playing" again, a game played for years was not started that day)
-    const started = events('started').find((at) => !game.played || at <= game.played + 24 * HOUR);
-    const start = real(g.start_date) ?? started;
-    const col = STATUS_DATE[status] ?? (status ? null : events('abandoned').length ? 'dropped_on' : events('finished').length ? 'beaten_on' : null);
-    const finish = real(g.finish_date) ?? events(col === 'dropped_on' ? 'abandoned' : 'finished').at(-1);
-    return { started_on: start ? dayOf(start) : null, ...(col && finish ? { [col]: dayOf(finish) } : {}) };
+    const started = eventsIn(g, 'started').find((at) => !game.played || at <= game.played + 24 * HOUR);
+    let start = real(g.start_date) ?? started;
+    // what a finish date was: by the status, else by how its playthrough ended, else by the diary
+    const ended = (playsOf.get(g.uuid) || []).some((p) => String(p.state ?? '').trim() === STATE_DROPPED && real(p.date_finished));
+    const col = STATUS_DATE[status] ?? (status ? null : ended || eventsIn(g, 'abandoned').length ? 'dropped_on' : eventsIn(g, 'finished').length ? 'beaten_on' : null);
+    const finish = real(g.finish_date) ?? eventsIn(g, col === 'dropped_on' ? 'abandoned' : 'finished').at(-1);
+    // (started after it was finished is a later go: the start before that finish, when GameTrack still has it)
+    if (col && start && finish && dayIn(start) > dayIn(finish)) start = startsIn(g).filter((at) => dayIn(at) <= dayIn(finish)).at(-1);
+    return { started_on: start ? dayIn(start) : null, ...(col && finish ? { [col]: dayIn(finish) } : {}) };
+  };
+  /**
+   * The days GameTrack says a synced copy was played, for one with no unlock, session or first day of
+   * its own to date its hours by: when you started it, and finished it. A date after the platform's
+   * last play is when you said so, not play, and so is a start given together with the finish.
+   */
+  const evidenceOf = db.prepare("SELECT last_played_at, json_extract(hist, '$.first_played_at') first, COALESCE(json_array_length(hist, '$.anchors'), 0) anchors FROM entries WHERE id = ?");
+  const playedDays = (game, entryId) => {
+    const e = evidenceOf.get(entryId);
+    if (e.first || e.anchors) return [];
+    const last = e.last_played_at;
+    const known = (at) => at && (!last || at <= last + 24 * HOUR);
+    const finish = [...game.rows.map((g) => real(g.finish_date)), ...game.plays.map((p) => real(p.date_finished))].filter(known);
+    const start = game.rows.flatMap(startsIn).filter((at) => known(at) && !finish.some((f) => dayIn(f) === dayIn(at))).sort((a, b) => a - b)[0];
+    // (a finish alone says nothing about when play began: the platform's own last day is the better end)
+    if (!start && last) return [];
+    return [start, finish.filter((f) => !start || f > start).sort((a, b) => a - b).at(-1)].filter(Boolean).map((at) => (last ? Math.min(at, last) : at));
+  };
+  // ratings and notes the diary keeps, newest first
+  const saidOf = by((tables.diary || []).filter((d) => Number(d.rating) > 0 || String(d.note || '').trim()).sort((a, b) => (t(b.date) || 0) - (t(a.date) || 0)), 'game_uuid');
+  const ratingOf = (g) => [g.user_rating, ...(playsOf.get(g.uuid) || []).map((p) => p.rating), ...(saidOf.get(g.uuid) || []).map((d) => d.rating)].map(Number).find((x) => x > 0) || null;
+  const notesOf = (g) => {
+    const words = [];
+    for (const x of [g.review, g.notes, ...(saidOf.get(g.uuid) || []).map((d) => d.note)].map((w) => String(w || '').trim())) if (x && !words.some((w) => w.includes(x))) words.push(x);
+    return words.join('\n\n').slice(0, NOTES_MAX);
   };
 
   // what Vestigo already tracks
@@ -368,10 +409,19 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
     syncedByTitle.get(k).push(e);
   }
   const gameByTitle = new Map(db.prepare('SELECT id, norm_title FROM games').all().map((g) => [g.norm_title, g.id]));
-  const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
+  const getGame = db.prepare(`SELECT g.id, g.status, g.rating, g.cover_url, g.created_at, g.beaten_on, g.completed_on, g.dropped_on, (SELECT COALESCE(SUM(playtime_min), 0) FROM entries WHERE game_id = g.id AND excluded = 0) minutes,
       EXISTS (SELECT 1 FROM entries WHERE game_id = g.id AND account_id IS NOT NULL) held
     FROM games g WHERE g.id = ?`);
   const setStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('unset', 'wishlist') AND status <> ?");
+  // A game you were playing here and have finished in GameTrack since moves on with it. Only when the
+  // finish came while the game was in this library, with no finish date here (one means the status is
+  // about a later go) and no play here after that day: else what you set in Vestigo stands
+  const moveStatus = db.prepare("UPDATE games SET status = ?, updated_at = ? WHERE id = ? AND status IN ('playing', 'paused', 'backlog')");
+  const finishedSince = (cur, on) => {
+    if (!on || cur.beaten_on || cur.completed_on || cur.dropped_on || on < dayOf(cur.created_at)) return false;
+    const last = lastPlayOf(db, cur.id, { counted: true });
+    return !last || dayOf(last - 24 * HOUR) <= on;
+  };
   const setRating = db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ? AND rating IS NULL');
   const setNotes = db.prepare("UPDATE games SET notes = ?, updated_at = ? WHERE id = ? AND COALESCE(notes, '') = ''");
   const setCover = db.prepare('UPDATE games SET cover_url = ? WHERE id = ? AND cover_url IS NULL');
@@ -601,7 +651,10 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         const e = npEntry.get(p.np_communication_id) ?? (ext('psn', p.title_id) || titled('psn'))?.id;
         achWork.push({ entryId: e ?? null, platform: 'psn', game, items });
       }
-      for (const [e, times] of matched) {
+      const timed = matched.filter(([e]) => e.playtime_min > 0);
+      for (const [e, unlocks] of matched) {
+        // (your dates are of the copy you played: with time on two, there is no telling which)
+        const times = unlocks.length || timed.length !== 1 || timed[0][0] !== e ? unlocks : playedDays(game, e.id);
         if (!times.length) continue;
         mergeEvidence(db, e.id, { anchors: times });
         anchoredIds.add(e.id);
@@ -719,10 +772,12 @@ export function importGameTrack(db, tables, { settings = null, now = Date.now() 
         // ("Now playing" in an older export's text can be years old: taken only with play in the last 60 days)
         const st = game.current ? game.status : importedStatus(db, id, game.status, { now, lastPlayed: lastPlayed || null });
         if (st && !(st === 'wishlist' && (cur.minutes > 0 || cur.held)) && setStatus.run(st, now, id, st).changes) res.statuses++;
+        else if (game.current && STATUS_DATE[st] && game.rows.some((g) => finishedSince(cur, datesOf(game, g, st)[STATUS_DATE[st]])) && moveStatus.run(st, now, id).changes) res.statuses++;
         for (const g of game.rows) {
-          if (Number(g.user_rating) > 0 && setRating.run(Math.min(10, Number(g.user_rating)), now, id).changes) res.ratings++;
+          const rating = ratingOf(g);
+          if (rating && setRating.run(Math.min(10, rating), now, id).changes) res.ratings++;
           res.dates += fillDates(db, id, datesOf(game, g, game.status), { now });
-          const words = [g.review, g.notes].map((x) => String(x || '').trim()).filter(Boolean).join('\n\n');
+          const words = notesOf(g);
           if (words && setNotes.run(words, now, id).changes) res.notes++;
         }
         if (game.cover && setCover.run(game.cover, id).changes) res.covers++;
