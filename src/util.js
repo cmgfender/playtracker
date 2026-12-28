@@ -104,7 +104,9 @@ export const FIRST_DATE = Date.UTC(1970, 0, 3);
  * picks where in it: 'start', 'end' (never past now) or 'mid' (the default).
  */
 function spanTime(y, m, span) {
-  const from = m ? new Date(y, m - 1, 1, 12) : new Date(y, 0, 1, 12);
+  const from = new Date(y, m ? m - 1 : 0, 1, 12);
+  // (on the morning of its first day it is a few hours old: it began at midnight)
+  if (from.getTime() > Date.now()) { const first = new Date(y, m ? m - 1 : 0, 1); if (first.getTime() <= Date.now()) from.setTime(first.getTime()); }
   const to = m ? new Date(y, m, 0, 20) : new Date(y, 11, 31, 20);
   const t = span === 'start' ? from.getTime() : span === 'end' ? to.getTime() : (m ? new Date(y, m - 1, 15, 12) : new Date(y, 6, 1, 12)).getTime();
   // (this year, or this month: it ends now at the latest)
