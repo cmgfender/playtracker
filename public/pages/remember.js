@@ -121,9 +121,9 @@ export async function rememberGames(view, stale) {
   // The usual time to beat it, offered as a start when you beat it and don't remember the hours.
   function typical(g,pick) {
     const n = (String(g.hours || '').match(/\d+(?:\.\d+)?/g) || []).map(Number);
-    if (!n.length || pick.hours || !finished(pick.status)) return '';
+    if (!n.length || !finished(pick.status)) return '';
     const mid = n.reduce((a,x)=>a+x,0)/n.length, h = mid < 5 ? Math.round(mid*2)/2 : Math.round(mid);
-    return `<button type="button" class="link linkbtn mem-typical" data-typical="${h}">Not sure? Use about ${h} ${h===1?'hour':'hours'}, the usual time to beat it</button>`;
+    return `<button type="button" class="link linkbtn mem-typical" data-typical="${h}" ${pick.hours ? 'hidden' : ''}>Not sure? Use about ${h} ${h===1?'hour':'hours'}, the usual time to beat it</button>`;
   }
   function confirmation(pick) {
     const label = yearQuestion(pick.status,lastYear(pick.year,pick.until));
@@ -134,6 +134,7 @@ export async function rememberGames(view, stale) {
     pick.confirmed=false;
   }
   function describe(row,pick) {
+    row.querySelector('[data-typical]')?.toggleAttribute('hidden',!!pick.hours);
     row.querySelector('.mem-milestone').innerHTML=confirmation(pick);
     row.querySelector('.mem-result-note').textContent=said(pick);
     row.querySelector('.mem-window').innerHTML=timing(pick.game,pick.year,minutesOf(pick.hours),pick.until,pick.part);
@@ -363,11 +364,13 @@ export async function rememberGames(view, stale) {
       pick.hours = e.target.value;
       pick.invalid = !e.target.validity.valid;
     }
-    // (the list of later years, and the offer of the usual hours, follow the year and the hours)
-    if (e.target.matches('[data-when]') || (e.target.matches('[data-hours]') && !pick.hours)) {
-      const i = Number(row.dataset.i), sel = e.target.matches('[data-when]') ? '[data-when]' : '[data-hours]';
+    // (the list of later years and the question about the part of the year follow the year)
+    if (e.target.matches('[data-when]')) {
+      const i = Number(row.dataset.i);
+      // (read from the page: the toggle event that records it can still be on its way)
+      pick.open = row.querySelector('.mem-details')?.open ?? pick.open;
       row.outerHTML = card(pick.game,i);
-      q(`[data-i="${i}"] ${sel}`)?.focus({preventScroll:true});
+      q(`[data-i="${i}"] [data-when]`)?.focus({preventScroll:true});
       return void (error.textContent = '');
     }
     describe(row,pick);
@@ -400,6 +403,7 @@ export async function rememberGames(view, stale) {
     const row = b.closest('[data-i]');
     if (!row) return;
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
+    if (previous) previous.open = row.querySelector('.mem-details')?.open ?? previous.open;
     if (b.dataset.typical) {
       previous.hours = b.dataset.typical;
       previous.invalid = false;

@@ -3805,6 +3805,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .memories .mem-choices .btn, .memories .mem-quick .btn { min-height:44px; min-width:44px; white-space:normal; overflow-wrap:anywhere }
 .mem-edit { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)) }
 .mem-edit .input { max-width:100% }
+.mem-typical[hidden] { display:none }
 .mem-typical { grid-column:1/-1; justify-self:start; min-height:44px; text-align:start; font-size:0.875rem; color:var(--accent-ink) }
 .mem-finish { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:0 18px }
 .mem-edit .mem-finish label { display:flex; min-height:44px; gap:10px; align-items:center; cursor:pointer; color:var(--text); font-size:0.9375rem }
