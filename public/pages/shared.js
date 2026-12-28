@@ -254,6 +254,8 @@ function deviceBadge(d) {
   return short ? `<span class="badge" title="${esc(name)}"><span class="lg">${esc(name)}</span><span class="sm" aria-hidden="true">${esc(short)}</span></span>` : `<span class="badge">${esc(name)}</span>`;
 }
 
+/** Logged by hand on the "Manual" platform: its name and its badge are the same word. */
+const manualTwice = (s) => s.platform === 'manual' && s.source === 'manual';
 function sourceBadge(s) {
   // the "≈" badges carry the session's note too: on a phone the note itself is not shown
   const approx = (t) => esc(s.note ? `${t} · ${s.note}` : t);
@@ -279,6 +281,8 @@ function sourceBadge(s) {
  * moves into the badge's title). platLabel: name the platform (a game page whose game has several entries);
  * dated: that line starts with the day (a list whose day headers a phone hides).
  */
+/** A row's time, escaped: "7:50 PM" is never split between the clock and its PM. */
+const whole = (t) => esc(t).replace(/ (?=[ap]m\b)/gi, '\u00a0');
 /** When a session began, for the day it belongs to: last night's session that ran past midnight is last night's. */
 export const sessionStart = (s) => s.started_at || s.window_start || s.ended_at || s.window_end || s.created_at;
 
@@ -297,12 +301,14 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
       : { ...s, precise: false, day_confirmed: false, started_at: null, ended_at: null, window_start: from, window_end: to };
     return launchesItem(whole, parts, { showGame, platLabel, day, sitting: true });
   }
+  // (a row that begins "Manual" does not say so again in a badge)
+  const badge = !showGame && platLabel && !s.account_label && manualTwice(s) ? '' : sourceBadge(s);
   return `<div class="item sess ${selected ? 'sel' : ''}" data-sid="${s.id}">
     ${selectable ? `<input type="checkbox" class="check" data-sel="${s.id}" ${selected ? 'checked' : ''} aria-label="Select ${esc(s.title)}, ${esc(fmtMin(s.minutes))}">` : ''}
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${sourceBadge(s) ? ' has-b' : ''}">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span>${sourceBadge(s)}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note ellipsis" data-info="notes" title="${esc(s.note)}">· ${esc(s.note)}</span>` : ''}</div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when${badge ? ' has-b' : ''}">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whole(sessionWhenShort(s))}</span>${badge}${s.note && !MACHINE_NOTE.test(s.note) ? `<span class="note" data-info="notes" title="${esc(s.note)}"><span class="ellipsis">${esc(s.note)}</span></span>` : ''}</div>
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
@@ -353,7 +359,7 @@ function launchesItem(s, parts, { showGame, platLabel, day, sitting = false }) {
     ${showGame ? `<a href="/game/${s.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(s)}</a>` : `<span class="dot" style="background:${plat(s.platform).color};width:10px;height:10px" title="${esc(plat(s.platform).label)}"></span>`}
     <div class="grow">
       ${showGame ? `<a href="/game/${s.game_id}" data-link class="ttl ellipsis" style="display:block">${esc(s.title)}</a>` : ''}
-      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${esc(sessionWhen(s))}</span><span class="when-c">${day}${esc(sessionWhenShort(s)).replace(/ (?=[ap]m\b)/gi, '\u00a0')}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
+      <div class="sub">${playedWhere(s, showGame, platLabel)}<span class="when">${whole(sessionWhen(s))}</span><span class="when-c">${day}${whole(sessionWhenShort(s))}</span><span class="badge launches" title="${esc(sitting ? 'One sitting, seen in parts back to back (live play, then the next check): open it for each part' : 'One check saw the hours go up over several launches, with no times of their own: the hours are shared out between them')}">${esc(what)}</span></div>
     </div>
     <div class="amt">${fmtMin(total)}</div>
     <button class="btn ghost sm icon" data-launches="${id}" aria-expanded="false" aria-controls="${id}" aria-label="${esc(`Show the ${parts.length} ${sitting ? 'parts' : 'launches'}`)}">${icon('chevD')}</button>
@@ -1211,7 +1217,7 @@ async function editSessionModal(id, onDone = rerender, { remove: removing = fals
   const m = modal({
     title: esc(s.title),
     cls: 'fx-sheet',
-    body: `<div class="row wrap">${platTag(s.platform)} ${sourceBadge(s)} ${!local && !inferred && s.window_start && !s.precise ? '' /* the sentence below gives its exact window: no rounded one beside it */ : `<span class="muted small">${esc(sessionWhen(s))}</span>`}</div>
+    body: `<div class="row wrap">${platTag(s.platform)} ${manualTwice(s) ? '' : sourceBadge(s)} ${!local && !inferred && s.window_start && !s.precise ? '' /* the sentence below gives its exact window: no rounded one beside it */ : `<span class="muted small">${esc(sessionWhen(s))}</span>`}</div>
       ${s.achievements?.count && shows('achievements') ? `<div class="ach-sess"><h3 class="small">${plural(s.achievements.count, 'achievement')} unlocked during this session</h3><div class="list">${s.achievements.items.map((x) => `<div class="item ach-row">${achIcon(x, { size: 32 })}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Achievement')}</div><div class="sub">${fmtTime(x.unlocked_at)}${x.points ? ` · ${x.points}G` : ''}${x.grade ? ` · ${esc(x.grade)}` : ''}</div></div>${rarityText(x)}</div>`).join('')}</div></div>` : ''}
       ${!local ? `<p class="fx-lead">${icon('info', 'ic-inline')} ${s.source === 'inferred'
         ? `History from before tracking: its <b>${fmtMin(s.minutes)}</b> are part of the ${esc(plat(s.platform).label)} total, so they can't be changed here. You can only take them out of the charts.`

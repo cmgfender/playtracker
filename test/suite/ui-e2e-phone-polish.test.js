@@ -319,6 +319,32 @@ describe('phone polish', UI, () => {
     } finally { empty.close(); }
   });
 
+  test('a filter that is on leaves the four filters on one line', async () => {
+    S.app.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) VALUES (?, 'genre', 'Platform')").run(gameId); // (Genre shows once a game has one)
+    for (const viewport of [SE, PHONE]) {
+      const { page, close } = await inApp('/library?status=playing', { viewport });
+      try {
+        await page.locator('#lib-pills .pill').first().waitFor();
+        const tops = await page.locator('#lib-filters .fbtn').evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().top)));
+        assert.equal(tops.length, 4);
+        assert.equal(new Set(tops).size, 1, `${viewport.width} px: ${tops}`);
+        await noSideways(page);
+      } finally { await close(); }
+    }
+  });
+
+  test('an empty library has nothing done yet: no full bars, no praise', async () => {
+    const empty = await startApp();
+    try {
+      const { page, close } = await inApp('/librarian/checkup', { origin: empty.origin });
+      try {
+        await page.locator('.tidy-meter').first().waitFor();
+        assert.deepEqual(await page.locator('.tidy-bar i').evaluateAll((l) => l.map((e) => e.getBoundingClientRect().width)), [0, 0, 0, 0]);
+        assert.deepEqual(await page.locator('.tidy-meter .sub').allTextContents(), ['No games yet', 'No games played yet', 'None from before Vestigo', 'No games yet']);
+      } finally { await close(); }
+    } finally { empty.close(); }
+  });
+
   test('Add a game: how you know the dates is one choice, read as one', async () => {
     const { page, close } = await inApp('/library');
     try {
