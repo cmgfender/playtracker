@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   igdb_client_id: '',
   igdb_client_secret: '',    // never sent to the browser (igdb_secret_set says whether there is one)
   igdb_enabled: true,
+  steam_reviews: true,       // the share of Steam's players who recommend a game: services/steamreviews.js
   igdb_wikidata: false,      // games IGDB has no match for are looked for through Wikidata too
 
   // Yamtrack (services/yamtrack.js): your server, and a send of your games to it after each sync
@@ -83,7 +84,7 @@ const ENUMS = {
   library_view: ['grid', 'list'],
   time_format: ['hm', 'decimal'],
   start_page: ['home', 'library', 'sessions', 'stats'],
-  default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
+  default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating', 'reviews'],
   stats_estimates: ['include', 'exclude'],
   webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise'],
   webhook_on: ['sessions', 'always', 'errors'],
@@ -158,6 +159,7 @@ export class Settings {
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
+    delete s.steam_reviews_at; // bookkeeping (steamreviews.js)
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
     delete s.wish_dates;

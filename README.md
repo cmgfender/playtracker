@@ -649,6 +649,17 @@ How matching works:
 - Only titles and Steam app ids are sent to IGDB, and to Wikidata when you turn that on. **Not in my library** in What should I play? asks IGDB for well-known games on the platforms you play on, and sends nothing about your library but those. Requests stay under IGDB's limit of 4 a second.
 - An IGDB cover is used only for games that have none.
 
+## Steam reviews
+
+Each game on Steam gets the share of its Steam reviews that are positive, and how many there are, from Valve's own review service. It needs no key and is on from the start; turn it off under **Settings → Game details**.
+
+- **Game page:** a Steam reviews line in About, linked to the reviews. When the last three months went clearly better or worse than the whole, it says so.
+- **Library:** sort by **Best Steam reviews**. A share from a handful of reviews counts for less than the same share from thousands.
+- **Insights › Your library:** the games you liked more or less than most of Steam's players, and the best reviewed games you never opened. The comparison starts at 20 rated games.
+- A game you own elsewhere gets its reviews too when IGDB knows its Steam page.
+- As on Steam's own pages, only people who bought the game on Steam count. For a free game everyone who reviewed it does.
+- The reviews come in slowly in the background, your most played games first, and are read again about once a month (weekly for new games). Only Steam app ids are sent, never your key or account.
+
 ## How sessions are computed
 
 ```
@@ -783,6 +794,7 @@ Main endpoints:
 - **Findings, milestones and legends:** `stats/findings?range=365d` (what stands out in a range, the most telling first), `stats/milestones`, `legends` (the home: career, eras, series, makers, generations, trends, platforms), `legends/:kind/:id` (a story in chapters; kind = series, maker, generation, trend, platform, era or career), `legends/eras` (add, change and remove eras of your own), `franchises`, `franchises/:key`
 - **Weekly summary:** `summary/week?weeks_ago=1`, `summary/week/send`
 - **IGDB metadata:** `igdb/status`, `igdb/test`, `igdb/run`, `igdb/search`, `games/:id/meta` (match by hand), `tags`, `stats/tags?kind=genre`, `stats/pace`, `games?tag=genre:Indie|mode:Co-operative`, `games?sort=released`
+- **Steam reviews:** `games?sort=reviews`, `steam_reviews` in `games/:id`, `stats/reviews`
 - **Duplicates:** `duplicates`
 - **What should I play?:** `suggest?minutes=60&mode=finish` (picks with reasons), `suggest/feedback` (not now, never, not for me, a pick taken up and what came of it, reset), `suggest?mode=outside` and `suggest/outside` (games you don't have: wish for one, or not for me), `suggest/taste` (what you go for, and more or less of it)
 - **Accounts and syncing:** `accounts`, `accounts/:id/sync`, `accounts/:id/report`, `syncs`
