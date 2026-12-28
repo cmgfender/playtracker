@@ -222,10 +222,24 @@ export function forecasts(db, ids) {
   if (!model || !ids.length) return null;
   const list = JSON.stringify(ids);
   const tags = model.needs_tags ? tagsFor(db, 'game_id IN (SELECT value FROM json_each(?))', list) : null;
+  return answer(model, db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list)
+    .map((m) => ({ ...m, tags: tags?.get(m.id) })));
+}
+
+/** The same for games that are not in the library: [{ id, score, votes, tags: { genre: [...] } }] as IGDB lists them. */
+export function forecastsOutside(db, games) {
+  const model = modelFor(db);
+  return model && answer(model, games);
+}
+
+function answer(model, games) {
   const of = new Map();
-  for (const m of db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list)) {
-    const p = model.predict({ ...m, tags: tags?.get(m.id) });
-    if (p.by.length) of.set(m.id, { value: p.value, score: m.score, by: p.by });
+  for (const g of games) {
+    const p = model.predict(g);
+    if (p.by.length) of.set(g.id, { value: p.value, score: g.score, by: p.by });
   }
   return { usual: model.usual, ratings: model.ratings, ranks: model.ranks, clues: model.clues, check: model.check, of };
 }
+
+/** How many ratings a forecast could learn from here. */
+export const ratedGames = (db) => db.prepare("SELECT COUNT(*) n FROM games WHERE rating > 0 AND status <> 'wishlist'").get().n;

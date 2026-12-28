@@ -157,6 +157,7 @@ export class Settings {
     delete s.igdb_token;
     delete s.suggest_seen; // bookkeeping (passed.js)
     delete s.suggest_taste; // GET /suggest/taste (gametaste.js)
+    delete s.suggest_outside; // GET /suggest/feedback (suggest-outside.js)
     delete s.suggest_tonight; // GET /suggest says it (tonight.js)
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;

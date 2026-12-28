@@ -87,15 +87,24 @@ const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', pau
 export const FEEDBACK_ACTIONS = ['snooze', 'never', 'less', 'wanted', 'reset'];
 const LEFT_OUT = { snooze: 'snoozed', never: 'never', less: 'not_for_me' };
 const ALIKE = 0.1; // of the 0..1 score, for a game in the same series as one that is not for you
+// Variety: among games you have barely or never played, near-ties go to a series or studio not in the list yet.
+// Only where your ratings support a forecast that may order picks: without one, nothing vouches for the game that
+// steps in, and on made-up players the variety cost a few more games they would not have liked.
+const VARIED = new Set(['new', 'tried']);
+const NEAR_TIE = 0.02; // of the 0..1 score: as far as the seeded jitter alone can move a game
+const NEAR_STARS = 0.5; // out of 10: how much lower a forecast may be
+const SAME_RELEASE = 2 * 365 * DAY; // two games of one name further apart than this are two games (Prey, 2006 and 2017)
 // store entries that are no game to start: a demo, a beta, a test or dedicated server, a soundtrack
-const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
+export const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
 // "BioShock Remastered" is BioShock again, not a game new to you
 const EDITION = /\s*[-–—:(]*\s*(?:the )?(?:(?:hd )?remaster(?:ed)?|redux|hd|goty|director'?s cut|(?:definitive|game of the year|enhanced|complete|special|anniversary|legendary|deluxe|ultimate|gold) edition)\)?$/i;
-function workOf(title) {
+export function workOf(title) {
   let t = String(title || '');
   for (let i = 0; i < 2; i++) { const cut = t.replace(EDITION, '').trim(); if (!cut || cut === t) break; t = cut; }
   return baseOf({ title: t });
 }
+
+const isEdition = (title) => EDITION.test(String(title || ''));
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const round1 = (x) => Math.round(x * 10) / 10;
@@ -188,7 +197,7 @@ function libraryRows(db, now) {
         -- (a finish or drop date says so for a game never given a status)
         CASE WHEN g.status <> 'unset' THEN g.status WHEN g.completed_on IS NOT NULL THEN 'completed' WHEN g.beaten_on IS NOT NULL THEN 'beaten'
           WHEN g.dropped_on IS NOT NULL THEN 'dropped' ELSE 'unset' END status,
-        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main
+        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main, gm.release_date released
       FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY g.id`).all()
       .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
@@ -258,6 +267,67 @@ function likeness(db, ids, others) {
     if (most) out.set(id, most);
   }
   return out;
+}
+
+/** Two games that share a name ({ title, released }), not two editions of one: Prey, 2006 and 2017. */
+export const twoGames = (a, b) => !isEdition(a.title) && !isEdition(b.title) && a.released != null && b.released != null && Math.abs(a.released - b.released) > SAME_RELEASE;
+
+/**
+ * Other copies and editions of the games left out by what you said about them: game id -> that action.
+ * "Not for me" is about the game, so its remaster is not the next pick. One you play, rated, made a
+ * favorite or took up is your own answer about that edition, and stays.
+ */
+function otherEditions(rows, fb) {
+  const said = new Map();
+  for (const g of rows) {
+    const action = fb.get(g.id)?.action;
+    if (!LEFT_OUT[action] || !g.work) continue;
+    if (!said.has(g.work)) said.set(g.work, []);
+    said.get(g.work).push({ g, action });
+  }
+  const out = new Map();
+  if (!said.size) return out;
+  for (const g of rows) {
+    if (fb.has(g.id) || g.status === 'playing' || g.m14 >= 1 || g.rating != null || g.favorite) continue;
+    const no = said.get(g.work)?.find((x) => !twoGames(x.g, g));
+    if (no) out.set(g.id, no.action);
+  }
+  return out;
+}
+
+/**
+ * The first `count` of the ranked games, where a near-tie goes to a series or studio the list does not have
+ * yet. The first pick never changes. Another takes a game's place only when nothing is lost by it: about the
+ * same score, as good a fit for the time, no lower a forecast to speak of, and nothing said against it.
+ */
+function varied(db, ranked, count) {
+  const picks = ranked.slice(0, 1);
+  const left = ranked.slice(1);
+  if (count < 2 || !left.length) return picks;
+  // only games close to one that could be shown can take its place
+  const least = (left[count - 2] ?? left.at(-1)).score - NEAR_TIE;
+  const near = [picks[0], ...left.filter((c) => c.score >= least)].map((c) => c.g.id);
+  const makers = new Map();
+  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('franchise', 'developer') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify(near))) {
+    if (!makers.has(t.game_id)) makers.set(t.game_id, []);
+    makers.get(t.game_id).push(`${t.kind}|${t.name}`);
+  }
+  const of = (c) => [...(makers.get(c.g.id) || []), ...(c.g.work ? [`work|${c.g.work}`] : [])];
+  const shown = new Set(of(picks[0]));
+  const again = (c) => of(c).some((k) => shown.has(k));
+  const against = (c) => !!(c.x.why.alike || c.x.why.passed || c.x.why.tonight);
+  const asGood = (c, first) => c.score >= first.score - NEAR_TIE && c.match === first.match && !against(c)
+    && (c.x.s.fit ?? 0) >= (first.x.s.fit ?? 0) && (!c.x.edition || !!first.x.edition)
+    // a game with no forecast is a less certain pick than one with
+    && (!first.forecast || (!!c.forecast && c.forecast.value >= first.forecast.value - NEAR_STARS));
+  while (picks.length < count && left.length) {
+    // (a game with no series or studio known says nothing of variety: it takes no other's place)
+    const at = again(left[0]) ? left.findIndex((c) => makers.has(c.g.id) && !again(c) && asGood(c, left[0])) : 0;
+    const [c] = left.splice(Math.max(0, at), 1);
+    for (const k of of(c)) shown.add(k);
+    picks.push(c);
+  }
+  return picks;
 }
 
 // ---------------------------------------------------------------- signals
@@ -382,8 +452,11 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, commitment, lastAt: lastAt || null };
 }
 
+/** What an answer says of the forecast behind it, or null without one. */
+export const forecastSummary = (ahead) => ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks };
+
 /** What a forecast says, when it is a reason to play: only clearly above the usual rating (a quarter star). */
-function forecastWhy(f, all) {
+export function forecastWhy(f, all) {
   if (f.value < all.usual + 0.5) return null;
   const stars = Math.round(f.value) / 2; // to the half star: it is no closer than that
   const [key, gain] = f.by.reduce((a, b) => (b[1] > a[1] ? b : a));
@@ -430,12 +503,14 @@ export function suggest(db, opts = {}) {
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
   const scored = [];
+  // Keep going and what you asked for in words go by the copy you spoke of alone
+  const editions = mode === 'keep' || asked ? new Map() : otherEditions(rows, fb);
   // a genre or theme you never want (gametaste.js): not what you are playing, Keep going, or what you asked for in words
   const never = mode === 'keep' || asked ? null : ruledOut(db);
   for (const g of rows) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
-        : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
+        : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)] ? LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)]
           : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
@@ -535,7 +610,7 @@ export function suggest(db, opts = {}) {
       while (j < pool.length - 1 && (r -= pool[j].score ** 2) > 0) j++;
       picks.push(pool.splice(j, 1)[0]);
     }
-  } else picks = scored.slice(0, count);
+  } else picks = VARIED.has(mode) && !asked && ahead?.ranks ? varied(db, scored, count) : scored.slice(0, count);
 
   // the forecast first shown for a game, kept so the stars you give later can grade it: the one test
   // it cannot have peeked at. (No answer reads it but the grade, so it leaves kept answers alone.)
@@ -560,7 +635,7 @@ export function suggest(db, opts = {}) {
     tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)
-    forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
+    forecast: forecastSummary(ahead),
     note: `${BRAND.name} cannot see what is installed: picks come from every game you own on the chosen platforms.`,
   };
 }
@@ -623,7 +698,7 @@ export function wishlistRanked(db) {
     };
   });
   if (ahead) items.sort((a, b) => (b.forecast ?? -1) - (a.forecast ?? -1)); // stable: ties stay newest first
-  return { forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks }, items };
+  return { forecast: forecastSummary(ahead), items };
 }
 
 // ---------------------------------------------------------------- feedback
