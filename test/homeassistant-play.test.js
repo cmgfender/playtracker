@@ -552,3 +552,28 @@ test('what a sensor can say, and what is asked before it is saved', async () => 
   const page = { fetch: async () => new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } }) };
   await on(page, () => assert.rejects(read('sensor.pc'), (e) => e.field === 'url' && !/tok/.test(e.message)));
 });
+
+for (const offset of [0, 500, 999, 1000]) for (const reverse of [false, true]) {
+  test(`separate Home Assistant accounts start the same game ${offset} ms apart, ${reverse ? 'den' : 'living room'} first`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id } = service('sensor.living');
+    t.after(() => db.close());
+    const second = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Second', ?, ?, '{}')")
+      .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.den' })).lastInsertRowid);
+    const start = NOW - 2 * HOUR;
+    s.play('sensor.living', start, 45, 'Hades');
+    s.play('sensor.den', start + offset, 30, 'Hades');
+    s.play('sensor.living', start - DAY, 25, 'Control');
+    s.play('sensor.den', start - DAY, 25, 'Control');
+    const order = reverse ? [second, id] : [id, second];
+    await on(s, async () => {
+      for (const who of [...order, ...order]) await svc.sync(who);
+      const rows = db.prepare(`SELECT e.account_id a, e.title, s.minutes m FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE s.kind = 'play' ORDER BY a, e.title`).all();
+      assert.deepEqual(rows.map(x => [x.a, x.title, x.m]), [
+        [id, 'Control', 25], [id, 'Hades', 45], [second, 'Control', 25], [second, 'Hades', 30],
+      ]);
+    });
+  });
+}
