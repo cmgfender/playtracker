@@ -52,7 +52,7 @@ function collect(db, now, today) {
   const odd = oddPlay(db, earn, close);
   const next = playStories(db, now, today, earn, close, odd);
   finishStories(db, today, earn, close, odd);
-  unlockStories(db, now, earn, close);
+  const unlock = unlockStories(db, now, earn, close);
   expertDeck(deck, won, earn, rarity);
   const found = [], hints = [];
   const details = db.prepare('SELECT id, title, cover_url FROM games WHERE id=? AND hidden=0');
@@ -72,7 +72,7 @@ function collect(db, now, today) {
   }
   found.sort((a, b) => b.day.localeCompare(a.day));
   hints.sort((a, b) => Number(b.today) - Number(a.today) || (b.close || '').localeCompare(a.close || ''));
-  return { at: now, next, deck: { found, hints } };
+  return { at: now, next: next == null || unlock == null ? next ?? unlock : Math.min(next, unlock), deck: { found, hints } };
 }
 
 const SITTING = { entry: 'int', id: 'int', a: 'num', b: 'num', minutes: 'num', exact: 'int' };
