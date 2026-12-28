@@ -643,9 +643,22 @@ export function openDb(file, { version = null } = {}) {
   platformNames(db);
   impossibleValues(db);
   plannerStats(db);
+  reviewTables(db);
   trackPlay(db);
   return db;
 }
+
+/**
+ * What Steam's players say of a game (services/steamreviews.js): by Steam page, and which pages an IGDB game
+ * has. Nothing in them is yours or points at a game of yours, so they are no numbered step: an older version
+ * opens the library as before, and a restored one asks Steam again.
+ */
+const reviewTables = (db) => db.exec(`
+  CREATE TABLE IF NOT EXISTS steam_reviews (
+    appid INTEGER PRIMARY KEY, positive INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, score REAL, label TEXT,
+    recent_positive INTEGER, recent_total INTEGER, tries INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER, next_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS steam_pages (igdb_id INTEGER PRIMARY KEY, appids TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);`);
 
 /**
  * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:

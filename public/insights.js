@@ -389,7 +389,7 @@ export async function insights(view, stale) {
     </div>`;
   }
   async function library() {
-    const [l, reality] = await Promise.all([api('/stats/library'), api('/stats/backlog').catch(() => null)]);
+    const [l, reality, steam] = await Promise.all([api('/stats/library'), api('/stats/backlog').catch(() => null), shows('genres') && state.settings?.steam_reviews !== false ? api('/stats/reviews').catch(() => null) : null]);
     const st = l.by_status.filter((s) => s.games);
     const maxSt = Math.max(1, ...st.map((s) => s.minutes));
     const pl = l.by_platform;
@@ -414,6 +414,13 @@ export async function insights(view, stale) {
     const scatter = c.points.length ? `${scatterChart({ points: c.points.map((x) => ({ x: x.minutes, y: x.percent, color: x.percent >= 100 ? 'var(--good)' : undefined, tip: `${x.title}: ${fmtMin(x.minutes, { short: x.minutes >= 600 })}, ${Math.floor(x.percent)}% (${x.unlocked} of ${x.total})` })) }, { keys: 'Completion against hours played; arrow keys read each game, most played first' })}
       <div class="legend"><span><i class="dot" style="background:var(--accent-mark)"></i>In progress</span><span><i class="dot" style="background:var(--good)"></i>100%</span><span>Hours on a log scale</span></div>
       ${c.truncated ? note(`Showing the ${c.points.length.toLocaleString()} most played of ${c.games.toLocaleString()} games with achievements.`) : ''}` : none('No games with achievements yet.');
+    const said = (r) => `${r.percent}% of ${plural(r.total, 'review')} positive`;
+    const steamList = (title, items) => (items.length ? `<h4 class="ins-sub">${title}</h4><div class="list">${items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${said(x.reviews)}</div></div>${x.rating ? `<div class="amt">You: ${x.rating / 2} of 5</div>` : ''}</a>`).join('')}</div>` : '');
+    // (your ratings are left out where ratings are hidden)
+    const apart = !!steam && shows('ratings') && steam.above.length + steam.below.length > 0;
+    const steamCard = apart || steam?.unopened.length ? `<div class="card" id="ins-reviews"><div class="card-h"><h3>${apart ? 'You and Steam’s players' : 'Loved on Steam'}</h3></div>
+      ${apart ? `${steamList('You liked more than most', steam.above)}${steamList('You liked less than most', steam.below)}` : ''}${steamList(apart ? 'Loved on Steam, never opened' : 'Never opened', steam.unopened)}
+      ${apart ? note(`Compares how you rank the ${plural(steam.compared, 'game')} you rated with how Steam’s players rank the same games.`) : ''}</div>` : '';
     const playedPct = l.games ? Math.round((l.played / l.games) * 100) : 0;
     return `<div class="kpis k4">
         ${kpi('Games', l.games.toLocaleString(), l.hidden_included ? 'hidden included' : 'hidden left out')}
@@ -428,6 +435,7 @@ export async function insights(view, stale) {
       ], [
         `<div class="card"><div class="card-h"><h3>By platform</h3><span class="tiny muted">a game on two platforms counts on both</span></div>${plats || none('No platforms.')}</div>`,
         `<div class="card"><div class="card-h"><h3>First played</h3></div>${first}</div>`,
+        steamCard,
       ])}</div>
       <div class="card" style="margin-top:16px"><div class="card-h"><h3>Dusty games</h3><span class="tiny muted">played, untouched for a year, not finished</span></div>${dusty}</div>
       <div class="card" data-info="achievements" style="margin-top:16px"><div class="card-h"><h3>Completion vs hours</h3><span class="tiny muted">games with achievements</span></div>${scatter}</div>`;

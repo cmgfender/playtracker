@@ -3,6 +3,7 @@ import { knownLaunch, originalPlay } from '../../services/release-evidence.js';
 import { playedOn } from '../../services/playedon.js';
 import { GAME_HISTORY, ENTRY_HISTORY } from '../../services/played.js';
 import { memo } from '../../services/stats.js';
+import { REVIEW_SCORE } from '../../services/steamreviews.js';
 import { env } from '../../env.js';
 import { providers } from '../../providers/index.js';
 import { describeSchedule } from '../../services/schedule.js';
@@ -271,6 +272,7 @@ export const GAME_SORTS = {
   recent: 'MAX(agg.last_session, agg.last_played_entry) DESC, agg.minutes DESC, g.id',
   playtime: 'agg.minutes DESC, g.id', title: 'g.title COLLATE NOCASE ASC, g.id', added: 'g.created_at DESC, g.id',
   rating: 'COALESCE(g.rating, -1) DESC, agg.minutes DESC, g.id', trending: 'recent_minutes DESC, agg.minutes DESC, g.id',
+  reviews: `${REVIEW_SCORE} IS NULL, ${REVIEW_SCORE} DESC, g.id`,
   released: '(SELECT release_date FROM game_meta WHERE game_id = g.id) IS NULL, (SELECT release_date FROM game_meta WHERE game_id = g.id) DESC, g.id',
 };
 
