@@ -33,6 +33,7 @@ function fixture(t, version, scenario='') {
     if(version) original.exec("INSERT INTO entries(game_id,platform,ext_id,title,first_seen_at) VALUES(1,'manual','manual:1','Older',1)");
     if(scenario==='changed accounts')original.exec("INSERT INTO accounts(platform,name,config,created_at) VALUES('steam','Another account','{}',4)");
     if(scenario==='missing table')original.exec('DROP TABLE game_meta');
+    if(scenario==='unreadable session evidence')original.exec('DROP TABLE presence');
   } finally{original.close();}
   if(scenario==='broken copy')writeFileSync(file,'This is not SQLite');
   const digest=()=>createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -115,12 +116,16 @@ for (const version of [SCHEMA_VERSION - 1, SCHEMA_VERSION]) {
   });
 }
 
-for(const [scenario,version] of [['newer version',SCHEMA_VERSION+1],['unversioned',0],['changed accounts',21],['broken copy',21],['missing table',21]]) {
+for(const [scenario,version] of [['newer version',SCHEMA_VERSION+1],['unversioned',0],['changed accounts',21],['broken copy',21],['missing table',21],['unreadable session evidence',SCHEMA_VERSION]]) {
   test('Refuse an unsafe recovery • '+scenario,async t=>{
     const h=fixture(t,version,scenario);
     await h.call('/games',{title:'Current'});
     const result=await h.preview(409);
     if(scenario==='newer version') assert.match(result.error,/newer version/);
+    if(scenario==='unreadable session evidence'||scenario==='broken copy') {
+      assert.match(result.error,/integrity check/);
+      assert.doesNotMatch(result.error,/free space|no such table|SQLite/i);
+    }
     assert.equal(result.token,undefined);
     h.clean();
     h.restart();
