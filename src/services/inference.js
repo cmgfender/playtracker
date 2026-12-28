@@ -29,6 +29,7 @@ import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease, statsOutgrown } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
+import { inferMonths } from './monthhours.js';
 import { spreadByDay, dayCalendar } from './stats.js';
 
 export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
@@ -736,7 +737,11 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
+  } else {
+    const infer = (part, { free = false } = {}) => inferHistory(part, { dayRoom: shared && !free ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
+    const tracked = (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m;
+    res = (h.months && !manual && ev.mode === 'auto' && inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, { tracked, infer })) || infer(ev);
+  }
   const charted = h.left_out?.length ? res.chunks.filter((c) => !isLeftOut(h.left_out, c)) : res.chunks;
   const out = charted === res.chunks ? null : new Set(res.chunks.filter((c) => !charted.includes(c)));
   shared?.add(charted);

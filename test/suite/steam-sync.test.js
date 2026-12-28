@@ -1732,3 +1732,88 @@ describe('when Steam says a game was first played', () => {
     assert.equal((await h.account(id)).last_error ?? null, null);
   }));
 });
+
+describe('when Steam says how long a game was played each month', () => {
+  const utc = (y, m) => Date.UTC(y, m - 1, 1) / 1000;
+  const inGame = (months) => ({ games: Object.entries(months).map(([appid, by]) => ({ appid: Number(appid), months: by.map(([y, m, min]) => ({ rtime_month: utc(y, m), stats: { total_playtime_seconds: min * 60 } })) })) });
+  const again = async (h, id, now = T0) => { h.db.prepare("UPDATE accounts SET state = json_remove(state, '$.months_read') WHERE id = ?").run(id); return h.sync.readMonths(id, { now }); };
+  /** Minutes charted by month: { 'YYYY-MM': minutes }. */
+  const byMonth = (h, entryId) => {
+    const out = {};
+    for (const s of h.db.prepare("SELECT window_start a, window_end b, minutes m FROM sessions WHERE entry_id = ? AND kind = 'estimate'").all(entryId)) {
+      if (s.a >= local(2022, 1, 1)) assert.equal(dayKey(s.a).slice(0, 7), dayKey(s.b).slice(0, 7), 'a stretch stays in its month');
+      const k = dayKey(s.a).slice(0, 7); out[k] = (out[k] || 0) + s.m;
+    }
+    return out;
+  };
+
+  test('its hours from before tracking are in those months, the rest is from before the record, and totals stay', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_remove(json_set(hist, '$.release_at', ?), '$.early_at') WHERE id = ?").run(local(2020, 9, 17), e.id);
+    fake.reviews.set(2022, inGame({ [HADES]: [[2022, 3, 1200]] }));
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 1800]] }));
+    fake.reviews.set(2024, inGame({ [CELESTE]: [[2024, 5, 60]] }));
+    // (the other way round that it has been seen: each month with its games)
+    fake.reviews.set(2025, { months: [{ rtime_month: utc(2025, 12), stats: {}, appid: [{ appid: HADES, stats: { total_playtime_seconds: 600 * 60 } }] }] });
+    const r = await again(h, id);
+    assert.deepEqual(r.years, [2022, 2023, 2024, 2025]);
+    assert.deepEqual(violations(h.db), []);
+    const at = byMonth(h, e.id);
+    assert.equal(at['2022-03'], 1200); assert.equal(at['2023-07'], 1800); assert.equal(at['2025-12'], 600);
+    assert.equal(h.entry(id, HADES).playtime_min, 6000);
+    assert.equal(Object.values(at).reduce((a, m) => a + m, 0), 6000);
+    for (const k of Object.keys(at)) assert.ok(k < '2022-01' || ['2022-03', '2023-07', '2025-12'].includes(k), `nothing in ${k}, where Steam has none`);
+    assert.deepEqual(await again(h, id), { years: [2022, 2023, 2024, 2025], redated: 0 }, 'the same answer changes nothing');
+  }));
+
+  test('a game first played inside the record keeps all of it there', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.first_played_at', ?) WHERE id = ?").run(local(2023, 7, 10, 20), e.id);
+    for (const y of [2022, 2024, 2025]) fake.reviews.set(y, inGame({ [CELESTE]: [[y, 5, 10]] }));
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 2000], [2023, 8, 3900]] }));
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.last_played_at', ?) WHERE id = ?").run(local(2023, 8, 20, 20), e.id);
+    await again(h, id);
+    const at = byMonth(h, e.id);
+    assert.deepEqual(Object.keys(at).sort(), ['2023-07', '2023-08']);
+    assert.equal(at['2023-07'] + at['2023-08'], 6000);
+    assert.ok(earliestEstimate(h, e.id) >= local(2023, 7, 10), 'not before the day it was first played');
+    assert.deepEqual(violations(h.db), []);
+  }));
+
+  test('dates you set stay, and so does play a sync has tracked', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES); const c = h.entry(id, CELESTE);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.manual', json(?)) WHERE id = ?").run(JSON.stringify({ start: local(2021, 1, 1), end: local(2021, 6, 1) }), e.id);
+    reinferEntry(h.db, e.id);
+    fake.play(CELESTE, { start: T0 + HOUR, minutes: 90 });
+    await syncAt(h, id, T0 + 3 * HOUR);
+    // (October of this year: 90 minutes of its 150 are the ones just tracked)
+    fake.reviews.set(2026, inGame({ [HADES]: [[2026, 5, 3000]], [CELESTE]: [[2026, 10, 150]] }));
+    await again(h, id, local(2026, 12, 28));
+    assert.ok(Object.keys(byMonth(h, e.id)).every((k) => k.startsWith('2021-')));
+    assert.equal(byMonth(h, c.id)['2026-10'], 60);
+    assert.equal(h.entry(id, CELESTE).playtime_min, 840);
+    assert.deepEqual(violations(h.db), []);
+  }));
+
+  test('another account’s review, none, and a refusal change nothing, and a finished year is asked for once', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const was = h.entry(id, HADES).hist;
+    fake.on.yearreview = (u, p) => json({ response: { stats: { account_id: 7, year: Number(p.year), playtime_stats: inGame({ [HADES]: [[Number(p.year), 3, 1200]] }) } } });
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    fake.on.yearreview = () => new Response('no', { status: 403 });
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    fake.on.yearreview = null;
+    assert.deepEqual(await again(h, id), { years: [], redated: 0 });
+    assert.equal(h.entry(id, HADES).hist, was);
+    assert.equal((await h.account(id)).last_error ?? null, null);
+    assert.equal(await h.sync.readMonths(id, { now: T0 + 29 * DAY }), null, 'not asked again for a month');
+    fake.reviews.set(2023, inGame({ [HADES]: [[2023, 7, 1800]] }));
+    assert.deepEqual((await h.sync.readMonths(id, { now: T0 + 31 * DAY })).years, [2023]);
+    const n = fake.count('yearreview');
+    await h.sync.readMonths(id, { now: T0 + 65 * DAY });
+    assert.ok(!fake.calls.filter((x) => x.ep === 'yearreview').slice(n).some((x) => x.params.year === '2023'));
+  }));
+});

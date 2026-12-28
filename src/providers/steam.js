@@ -123,6 +123,7 @@ export const steam = {
     recent: 'playtime_2weeks - minutes in the last 14 days',
     last_played: 'rtime_last_played (unix time)',
     first_played: 'ClientGetLastPlayedTimes.first_playtime, when Steam gives it to the key (undocumented)',
+    monthly: 'GetUserYearInReview - minutes per game per month since 2022, for the key\'s own account (undocumented)',
     play_count: null,
     per_device: 'playtime_windows/mac/linux/deck_forever + playtime_disconnected (offline)',
     presence: 'GetPlayerSummaries.gameid while in-game',
@@ -130,7 +131,7 @@ export const steam = {
     achievements: 'GetPlayerAchievements (unlocks, English names) + GetSchemaForGame (icons, hidden flag; cached per app) + GetGlobalAchievementPercentagesForApp (rarity)',
     rate_limit: '100,000 Web API calls per day per key; store API ~200 requests / 5 minutes',
     limitations: [
-      'No session history, purchase date or "date added" - only lifetime totals.',
+      'No session history, purchase date or "date added" - only lifetime totals, and hours per month from Steam\'s Year in Review.',
       'Playtime is written when a game exits; a game left running shows up on the sync after it closes.',
       'Offline play is reported when the client reconnects (tracked as playtime_disconnected).',
       'Private profiles / private "Game details" return no games; presence needs a public profile.',
@@ -278,6 +279,40 @@ export const steam = {
     for (const g of Array.isArray(r?.response?.games) ? r.response.games : []) {
       if (g?.appid != null) out.set(String(g.appid), { first: at(g.first_playtime), last: at(g.last_playtime) });
     }
+    return out;
+  },
+
+  monthsSince: 2022, // Steam's first Year in Review
+
+  /**
+   * How long each game was played in each month of a year: Map of appid (text) to { 'YYYY-MM': minutes }.
+   * This is Steam's Year in Review (GetUserYearInReview), which is not documented. It answers only for
+   * the key's own account, with nothing where Steam has no review of that year or it is not to be
+   * shared: null then, and for an answer about anyone else.
+   */
+  async monthlyHours(account, ctx, year) {
+    const id = account.state.steamid64;
+    if (!id) return null;
+    const r = await ctx.http(`${API}/ISaleFeatureService/GetUserYearInReview/v1/?key=${encodeURIComponent(account.config.api_key)}&steamid=${id}&year=${year}`, {}, { retries: 0, timeoutMs: 60_000 });
+    const stats = r?.response?.stats;
+    const said = stats?.playtime_stats;
+    if (!said || Number(stats.year) !== year || (stats.account_id != null && BigInt.asUintN(32, BigInt(id)) !== BigInt(Number(stats.account_id) || 0))) return null;
+    const out = new Map();
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+    const put = (appid, month, seconds) => {
+      const t = Number(month); const s = Number(seconds);
+      if (!/^[1-9][0-9]*$/.test(String(appid)) || !(t > 0) || !(s >= 30) || s > 31 * 86_400) return;
+      // (a month begins at midnight somewhere: half a day on, it is that month everywhere)
+      const d = new Date((t + 43_200) * 1000);
+      if (d.getUTCFullYear() !== year) return;
+      const key = `${year}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const of = out.get(String(appid)) || {};
+      of[key] = Math.max(of[key] || 0, Math.round(s / 60));
+      out.set(String(appid), of);
+    };
+    // (each game with its months, or each month with its games: both have been seen)
+    for (const g of list(said.games)) for (const m of list(g.months)) put(g.appid, m.rtime_month, m.stats?.total_playtime_seconds);
+    for (const m of list(said.months)) for (const g of list(m.appid)) put(g.appid, m.rtime_month, g.stats?.total_playtime_seconds);
     return out;
   },
 

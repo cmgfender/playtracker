@@ -1100,6 +1100,7 @@ export class SyncService {
       if (provider.enrich) this.enrich(account.id).catch((e) => this.log.error(`Enrichment failed for ${label}`, e));
       if (provider.wishlist) this.readWishlist(account.id).catch((e) => this.log.warn(`Wishlist not read for ${label}: ${e.message}`));
       if (provider.firstPlays) this.readFirstPlays(account.id).catch((e) => this.log.warn(`First played dates for ${label}: ${e.message}`));
+      if (provider.monthlyHours) this.readMonths(account.id).catch((e) => this.log.warn(`Hours by month for ${label}: ${e.message}`));
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
@@ -1560,6 +1561,76 @@ export class SyncService {
     return { ok, redated: redate.length };
   }
 
+  /**
+   * How long each title was played in each month, from a platform that keeps it for whole years (Steam's
+   * Year in Review, which is undocumented, so nothing depends on it). History from before tracking is
+   * placed in those months instead of being estimated over years; totals stay as they are. A finished
+   * year is read once, or once a month while there is none. The current one comes out in December and is
+   * read weekly from then on.
+   */
+  async readMonths(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.monthlyHours || this.onDevice || this.holdExtras(account)) return null;
+    const read = { ...account.state.months_read }; // { year: { at, ok } }
+    const today = new Date(now); const latest = today.getFullYear();
+    const due = [];
+    for (let y = provider.monthsSince; y <= latest; y++) {
+      const had = read[y]; const over = new Date(y + 1, 0, 2).getTime();
+      if (y === latest && today.getMonth() < 11) continue;
+      if (had?.ok && had.at >= over) continue;
+      if (!had || now < had.at || now - had.at >= (had.ok ? 7 : 30) * DAY || (had.ok && now >= over)) due.push(y);
+    }
+    if (!due.length || this.readingMonths?.has(accountId)) return null;
+    (this.readingMonths ||= new Set()).add(accountId);
+    try {
+      const live = this.lease(accountId);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const found = new Map();
+      for (const y of due) {
+        let said = null;
+        try { said = await provider.monthlyHours(account, ctx, y); } catch (e) {
+          this.log.info(`${provider.label} did not say how long games were played each month of ${y}: ${e.message}`);
+          if (e.rateLimited || e.outOfTime) break;
+        }
+        if (!live() || ctx.stopped?.()) return null;
+        // (a year read before and not answered for now keeps what it said)
+        read[y] = said?.size ? { at: now, ok: true } : { at: now, ok: false, ...(read[y]?.ok ? { ok: true } : {}) };
+        if (said?.size) found.set(y, said);
+      }
+      const years = Object.keys(read).filter((y) => read[y].ok).map(Number).sort((a, b) => a - b);
+      // (a year it has nothing for may hold play: the record begins after the last of those)
+      const first = years.findLast((y) => !years.includes(y - 1));
+      const from = years.length ? new Date(first, 0, 1).getTime() : null;
+      // where the record ends: a year read before it was over lacks its last weeks
+      const end = years.at(-1);
+      const to = years.length ? (read[end].at >= new Date(end + 1, 0, 2).getTime() ? new Date(end + 1, 0, 1).getTime() : new Date(end, 11, 1).getTime()) : null;
+      const redate = [];
+      tx(this.db, () => {
+        if (from != null) for (const e of this.db.prepare('SELECT id, ext_id, baseline_min, hist FROM entries WHERE account_id = ?').all(accountId)) {
+          const h = JSON.parse(e.hist || '{}');
+          const months = { ...h.months };
+          for (const [y, said] of found) {
+            for (const k of Object.keys(months)) if (k.startsWith(`${y}-`)) delete months[k];
+            Object.assign(months, said.get(e.ext_id));
+          }
+          const sorted = Object.fromEntries(Object.entries(months).sort(([a], [b]) => (a < b ? -1 : 1)));
+          if (!Object.keys(sorted).length && !h.months) continue;
+          if (JSON.stringify(sorted) === JSON.stringify(h.months) && h.months_from === from && h.months_to === to) continue;
+          mergeEvidence(this.db, e.id, { months: sorted, months_from: from, months_to: to });
+          if (e.baseline_min > 0) redate.push(e.id);
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, redate, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+        unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ months_read: read }), accountId));
+      });
+      if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles by the months they were played in`);
+      return { years: [...found.keys()], redated: redate.length };
+    } finally { this.readingMonths.delete(accountId); }
+  }
+
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
   async resolveCovers(accountId) {
     if (this.closed) return null;
@@ -1985,6 +2056,7 @@ export class SyncService {
         if (this.manualOnly(parseAccount(a))) continue;
         if (providers[a.platform]?.releases) this.rereadReleases(a.id).catch((e) => this.log.warn(`Release dates: ${e.message}`));
         if (providers[a.platform]?.firstPlays) this.readFirstPlays(a.id).catch((e) => this.log.warn(`First played dates: ${e.message}`));
+        if (providers[a.platform]?.monthlyHours) this.readMonths(a.id).catch((e) => this.log.warn(`Hours by month: ${e.message}`));
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
