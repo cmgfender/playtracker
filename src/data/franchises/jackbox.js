@@ -1,0 +1,31 @@
+// The Jackbox Party Pack. The format is described in ../franchises.js.
+export default {
+  id: 'jackbox', name: 'Jackbox Party Pack', aliases: ['Jackbox Party Pack', 'The Jackbox Party Pack', 'Jackbox'], prefix: ['jackbox', 'the jackbox', 'quiplash', 'fibbage', 'drawful'],
+  guide: {
+    about: 'Party games by Jackbox Games, five to a numbered pack. One person has the game, and everyone else joins from a phone with a room code.',
+    start: 'Any pack: each has its own five games.',
+  },
+  look: ['#5b2a86', '#f2c230'],
+  endless: true,
+  entries: [
+    [2014, 'Fibbage', 'spinoff', { aka: ['Fibbage: The Hilarious Bluffing Party Game'] }],
+    [2014, 'The Jackbox Party Pack'],
+    [2015, 'Quiplash', 'spinoff'],
+    [2015, 'The Jackbox Party Pack 2'],
+    [2016, 'Drawful 2', 'spinoff'],
+    [2016, 'The Jackbox Party Pack 3'],
+    [2017, 'The Jackbox Party Pack 4'],
+    [2018, 'The Jackbox Party Pack 5'],
+    [2019, 'The Jackbox Party Pack 6'],
+    [2020, 'Quiplash 2 InterLASHional', 'spinoff'],
+    [2020, 'The Jackbox Party Pack 7'],
+    [2021, 'The Jackbox Party Pack 8'],
+    [2022, 'The Jackbox Party Starter', 'spinoff'],
+    [2022, 'The Jackbox Party Pack 9'],
+    [2023, 'The Jackbox Party Pack 10'],
+    [2024, 'The Jackbox Naughty Pack', 'spinoff'],
+    [2024, 'The Jackbox Survey Scramble', 'spinoff'],
+    [2025, 'The Jackbox Party Pack 11'],
+    [2026, 'The Jackbox Party Pack 12'],
+  ],
+};
