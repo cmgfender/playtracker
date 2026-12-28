@@ -200,6 +200,55 @@ test('Household • on-device handoff, children see only approved games, and a s
   assert.deepEqual(other.pageErrors,[]);
 });
 
+test('Household • a scanned pairing opens code review and a cancelled request clears the code', {skip:skipReason || false,timeout:35000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-review-pair-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:375,height:750}});
+  const {page:phone,rec:other}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  for (const p of [page,phone]) p.setDefaultTimeout(7000);
+  const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
+  const dialog=page.locator('dialog[open]');
+  await page.request.post(server.origin+'/api/v1/auth/login',{data:{password:'solo example'}});
+  const setup=await page.request.post(server.origin+'/api/v1/household/setup',{
+    headers:{'X-Vestigo-Household':'1'},data:{household:'Game night',name:'Alex',current:'solo example',password:'my owner pass'},
+  });
+  assert.equal(setup.status(),200);
+  await page.goto(server.origin+'/settings#household');
+  await click(page,'Devices');
+  await click(page,'Pair device');
+  await phone.goto(await dialog.getByLabel('Private link').inputValue());
+  await phone.locator('[name=device]').fill('Kitchen tablet');
+  await click(phone,'Pair device');
+  const code=await phone.locator('.hh-code').innerText();
+  await dialog.getByRole('heading',{name:'Pair Kitchen tablet with Alex?'}).waitFor();
+  assert.equal(await dialog.locator('.hh-code').innerText(),code);
+  assert.equal(await dialog.getByLabel('Private link').count(),0);
+  await click(phone,'Check approval');
+  await phone.getByText(/Waiting for approval/).waitFor();
+  await click(dialog,'Cancel');
+  const row=page.locator('#household .hh-line').filter({hasText:'Kitchen tablet'});
+  await click(row,'Cancel');
+  await row.waitFor({state:'hidden'});
+  await click(phone,'Check approval');
+  await phone.getByRole('heading',{name:'Pairing ended'}).waitFor();
+  assert.equal(await phone.locator('.hh-code').count(),0);
+  assert.equal((await phone.request.get(server.origin+'/api/v1/games')).status(),401);
+  await click(page,'Devices');
+  await click(page,'Pair device');
+  const {page:tablet,rec:last}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  tablet.setDefaultTimeout(7000);
+  await tablet.goto(await dialog.getByLabel('Private link').inputValue());
+  await click(tablet,'Pair device');
+  assert.equal(await tablet.locator('.hh-code').innerText(),await dialog.locator('.hh-code').innerText());
+  await click(dialog,'Codes match');
+  await dialog.waitFor({state:'hidden'});
+  await click(tablet,'Check approval');
+  await tablet.locator('.shell').waitFor();
+  assert.deepEqual([...rec.pageErrors,...other.pageErrors,...last.pageErrors],[]);
+});
+
 test('Household • namesakes get distinct choices on a shared screen and private co-op invitations', {skip:skipReason || false,timeout:45000},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-names-'));
   const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
@@ -235,9 +284,17 @@ test('Household • namesakes get distinct choices on a shared screen and privat
   await click('Share with household');
   const dialog=page.locator('dialog[open]');
   const recipients=dialog.locator('[name=recipient]');
+  await recipients.waitFor();
   assert.deepEqual((await recipients.locator('option').allTextContents()).slice(1),['Sam · Ocean','Sam · Violet']);
-  await recipients.selectOption(violet.me.id);
+  const submit=dialog.getByRole('button',{name:'Share',exact:true});
+  await page.route('**/api/v1/sessions?game_id=*',route=>route.abort(),{times:1});
+  await recipients.selectOption(ocean.me.id);
+  await dialog.getByText(/Couldn’t load sessions/).waitFor();
+  assert.equal(await submit.isDisabled(),true);
+  await click('Try again');
   const sessions=dialog.locator('[name=session]');
+  await sessions.waitFor();
+  await recipients.selectOption(violet.me.id);
   await sessions.waitFor();
   const preview=dialog.locator('.hh-share-summary');
   for (const minutes of [20,45]) {

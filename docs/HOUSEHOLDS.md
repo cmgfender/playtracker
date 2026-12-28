@@ -49,7 +49,7 @@ Ordinary invitations start with the current address. The **Invite someone** shor
 | --- | --- |
 | **Switch member** | Locks the outgoing library and shows the shared picker. Each person unlocks their own games. |
 | **Lock** | Ends the active session. Reopen with your personal password. |
-| **My devices → Pair device** | Adds a browser to the same library. Open the link on the new device and compare its code with **Invitations → Review** on the original device. Approve there, then check approval on the new device. |
+| **My devices → Pair device** | Adds a browser to the same library. Leave the QR open and scan it on the new device. Compare the codes, choose **Codes match** on the original device, then **Check approval** on the new device. If you closed the QR, open **Invitations → Review**. |
 | **Devices → Revoke access** | Ends the selected browser's access. Already downloaded files stay on that device. Revoke independent API and TV keys under **Settings → API tokens** as needed. |
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |

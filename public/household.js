@@ -145,7 +145,7 @@ async function readHousehold(path,options) {
   if (!data || data.error==='offline') throw unavailable();
   if (status && (!r.ok || typeof data.authenticated!=='boolean' ||
       typeof data.auth_enabled!=='boolean' || Boolean(data.household)!==marked)) throw unavailable();
-  if (!r.ok) throw new Error(data.error || 'Please try again.');
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Please try again.'),{status:r.status});
   return data;
 }
 
@@ -283,13 +283,23 @@ export function startHousehold(st,{token,probe}={}) {
           (kind==='join' ? secret : '') + device + button('cancel','Cancel'),kind==='join' ? 'Join household' : 'Pair device',
           async (key,_,data) => {
             if (key==='cancel') return leaveHousehold();
-            const result=await request('accept',{token,...data});
+            let result;
+            try { result=await request('accept',{token,...data}); }
+            catch (err) {
+              if (err.status!==410) throw err;
+              return page('Invitation unavailable',details(err.message),'Back to Vestigo',()=>leaveHousehold());
+            }
             if (!result.proof) return finish(result);
             page('Check both devices','<code class="hh-code">'+clean(result.code)+'</code>'+
-              details('Open Household → Invitations on the original device. Approve only if the codes match.')+button('cancel','Cancel'),
+              details('Compare with the original device. If its code is hidden, open Household → Invitations → Review. Approve only if the codes match.')+button('cancel','Cancel'),
               'Check approval',async key=>{
                 if (key==='cancel') return leaveHousehold();
-                const claim=await request('claim',{proof:result.proof});
+                let claim;
+                try { claim=await request('claim',{proof:result.proof}); }
+                catch (err) {
+                  if (err.status!==410) throw err;
+                  return page('Pairing ended',details(err.message),'Back to Vestigo',()=>leaveHousehold());
+                }
                 if (claim.pending) throw new Error('Waiting for approval on the original device.');
                 finish(claim);
               });
@@ -415,6 +425,15 @@ async function copyLink(dialog) {
     feedback.textContent='Link selected. Choose Copy to share it.';
   }
 }
+function reviewPair(pair,member,refresh) {
+  const prompt=sheet('Pair '+pair.label+' with '+member.displayName+'?',
+    details('This device can read and change the personal library. Confirm the same code appears on both devices.')+
+    '<code class="hh-code">'+clean(pair.code)+'</code>','Codes match',async ()=>{
+      await request('approve',{invitation:pair.id,code:pair.code});
+      prompt.close();
+    },{close:refresh});
+}
+
 function invitation(result, refresh, requested) {
   const link = origin=>origin+'/#join='+result.token;
   const alternative = result.checkedAddress && result.checkedAddress!==location.origin;
@@ -483,7 +502,12 @@ function invitation(result, refresh, requested) {
         if (result.invitation ? pending.id!==result.invitation : pending.expires!==result.expires) {
           finishLink('Link replaced','Use the latest link. This one no longer works.');
         } else if (pending.expires<=view.serverTime) expire();
-        else if (pending.code) dialog.close();
+        else if (pending.code && !document.hidden) {
+          const member=memberLabels(view.members).find(m=>m.id===pending.member);
+          stop();
+          dialog.close();
+          if (member && !pending.approved) reviewPair(pending,member,refresh);
+        }
         return;
       }
       const member=view.members.find(m=>m.id===result.member.id);
@@ -753,14 +777,7 @@ export function mountHousehold(host, auth, api) {
     if (key==='lock'||key==='switch') return closeScreen(key);
     if (key==='approve') {
       const pair=model.invitations.find(i=>i.id===id);
-      const prompt=sheet('Pair '+pair.label+' with '+person(pair.member).displayName+'?',
-        details('This device can read and change the personal library. Confirm the same code appears on both devices.')+
-        '<code class="hh-code">'+clean(pair.code)+'</code>','Codes match',async ()=>{
-          await request('approve',{invitation:id,code:pair.code});
-          prompt.close();
-          refresh();
-        });
-      return;
+      return reviewPair(pair,person(pair.member),refresh);
     }
     if (key==='cancelInvite') { await request('cancel',{invitation:id}); return refresh(); }
     if (key==='pair'||key==='renew') return give(key, id || undefined);
