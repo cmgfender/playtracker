@@ -37,6 +37,9 @@ function each(list) {
   return [...out.values()].slice(0, MOST);
 }
 
+// Compare platform IDs as strings. Two different Steam IDs can be the same Number.
+const conflicts = (expected, ...ids) => expected != null && ids.some((id) => id != null && String(id) !== String(expected));
+
 // ---------- Xbox ----------
 const UNIT = { milliseconds: 1 / 60_000, seconds: 1 / 60, minutes: 1, hours: 60 };
 /**
@@ -44,14 +47,29 @@ const UNIT = { milliseconds: 1 / 60_000, seconds: 1 / 60, minutes: 1, hours: 60 
  * `titleId`: another player's or another title's are not taken. A stat the player has not recorded has no value.
  */
 export function xboxStats(reply, titleId, xuid = null) {
-  const groups = unwrap(reply)?.groups;
+  return readXboxStats(reply, titleId, xuid) ?? [];
+}
+
+// A reply for someone else needs a retry. A valid empty answer can wait until the next play.
+function readXboxStats(reply, titleId, xuid) {
+  let mismatch = false;
+  const wrong = (part) => {
+    const grouped = String(part?.arrangebyfield ?? '').toLowerCase() === 'xuid';
+    if (!conflicts(titleId, part?.titleid, part?.titleId, part?.TitleId) &&
+        !conflicts(xuid, part?.xuid, part?.Xuid, part?.XUID, grouped ? part.arrangebyfieldid ?? '' : null)) return false;
+    mismatch = true;
+    return true;
+  };
+  const inner = unwrap(reply);
+  if (wrong(reply) || (inner !== reply && wrong(inner))) return null;
+  const groups = inner?.groups;
   const found = [];
   for (const g of Array.isArray(groups) ? groups : []) {
-    if (!/^hero$/i.test(g?.name || '') || (g.titleid != null && String(g.titleid) !== String(titleId))) continue;
+    if (!/^hero$/i.test(g?.name || '') || wrong(g)) continue;
     for (const c of Array.isArray(g.statlistscollection) ? g.statlistscollection : []) {
-      if (xuid != null && String(c?.arrangebyfield).toLowerCase() === 'xuid' && String(c.arrangebyfieldid) !== String(xuid)) continue;
+      if (wrong(c)) continue;
       for (const s of Array.isArray(c?.stats) ? c.stats : []) {
-        if (!s || (xuid != null && s.xuid != null && String(s.xuid) !== String(xuid))) continue;
+        if (!s || wrong(s)) continue;
         const how = s.groupproperties || {};
         const label = clean(how.DisplayName || s.properties?.DisplayName);
         if (!label || /^minutesplayed$/i.test(s.name || '')) continue; // (the hours are Vestigo's own)
@@ -59,6 +77,7 @@ export function xboxStats(reply, titleId, xuid = null) {
       }
     }
   }
+  if (mismatch && !found.length) return null;
   return each(found.sort((a, b) => a.at - b.at).map(({ label, value, format }) => ({ label, value, format })));
 }
 function xboxValue(s, shown, unit) {
@@ -161,12 +180,22 @@ export class GameStats {
   async read(ids, max = 3) {
     let answered = 0;
     const off = new Set(); // accounts that can't be asked now
-    for (const c of this.copies(ids).filter((x) => due(x)).slice(0, max)) {
-      if (off.has(c.account_id)) continue;
+    // Capture each account and library before the first wait. A restore or reconnect
+    // can reuse all the same IDs while the previous page is still reading.
+    const queue = this.copies(ids).filter((x) => due(x)).slice(0, max)
+      .map((c) => ({ c, live: this.sync.lease(c.account_id) }));
+    for (const { c, live } of queue) {
+      if (off.has(c.account_id) || !live()) continue;
       const key = `${c.account_id}:${c.ext_id}`;
       let job = this.running.get(key);
-      if (!job) { job = this.one(c).finally(() => this.running.delete(key)); this.running.set(key, job); }
-      const r = await job;
+      if (!job?.live()) {
+        const result = this.one(c).finally(() => {
+          if (this.running.get(key)?.result === result) this.running.delete(key);
+        });
+        job = { live, result };
+        this.running.set(key, job);
+      }
+      const r = await job.result;
       if (r === 'later') off.add(c.account_id); else if (r === 'read') answered++;
     }
     return answered;
@@ -193,15 +222,22 @@ export class GameStats {
     return out;
   }
 
+  // A page may have queued this copy before a pause, unlink, move or exclusion.
+  active(c, ctx) {
+    return !ctx.stopped() && !!this.db.prepare(`SELECT 1 FROM entries e JOIN accounts a ON a.id = e.account_id
+      WHERE e.id = ? AND e.account_id = ? AND e.game_id = ? AND e.ext_id = ? AND e.platform = ?
+        AND e.excluded = 0 AND a.enabled = 1`).get(c.entry_id, c.account_id, c.game_id, c.ext_id, c.platform);
+  }
+
   /** One copy: 'read' (answered, even with nothing), 'failed' (tried again in an hour) or 'later' (this account can't be asked now). */
   async one(c) {
     const account = parseAccount(this.db.prepare('SELECT * FROM accounts WHERE id = ?').get(c.account_id));
-    if (!account || this.sync.blockedUntil(account.id) > Date.now()) return 'later';
+    if (!account?.enabled || this.sync.blockedUntil(account.id) > Date.now()) return 'later';
     const ctx = this.sync.ctxFor(account);
+    await this.gap();
+    if (!this.active(c, ctx) || this.sync.blockedUntil(account.id) > Date.now()) return 'later';
     // the hour's requests are for hours first: these take none of the last half
     if (c.platform === 'xbox') { const limit = providers.xbox.hourlyLimit(account); if (ctx.remainingBudget(limit) <= Math.ceil(limit / 2)) return 'later'; }
-    await this.gap();
-    if (ctx.stopped()) return 'later';
     const at = Date.now();
     let stats = null; let away = null;
     try {
@@ -212,7 +248,7 @@ export class GameStats {
       // refused for this title: it keeps none, which is an answer
       if (!noAnswer(err) && err.status >= 400 && err.status < 500) stats = []; else away = err;
     }
-    if (ctx.stopped() || !this.db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(c.account_id)) return 'later';
+    if (!this.active(c, ctx)) return 'later';
     if (away || !stats) {
       this.keep('INSERT INTO game_stats(account_id, ext_id, tried_at) VALUES (?, ?, ?) ON CONFLICT(account_id, ext_id) DO UPDATE SET tried_at = excluded.tried_at', c.account_id, c.ext_id, at);
       return 'failed';
@@ -228,7 +264,7 @@ export class GameStats {
     const r = await ctx.http(`${XBL}/achievements/stats/${encodeURIComponent(c.ext_id)}`, { headers: providers.xbox.headers(account) }, { retries: 0, bodyStatus: envelopeCode });
     const inner = unwrap(r);
     if (!inner || typeof inner !== 'object' || !(Array.isArray(inner.groups) || Array.isArray(inner.statlistscollection))) return null;
-    return xboxStats(r, c.ext_id, account.state?.xuid ?? null);
+    return readXboxStats(r, c.ext_id, account.state?.xuid ?? account.state?.verify_xuid ?? null);
   }
 
   async steam(account, c, ctx) {
@@ -236,7 +272,9 @@ export class GameStats {
     if (!steamid) return null;
     const key = encodeURIComponent(account.config.api_key);
     const r = await ctx.http(`${STEAM}/GetUserStatsForGame/v2/?key=${key}&steamid=${steamid}&appid=${c.ext_id}`, {}, { retries: 0 });
-    if (!r?.playerstats) return null;
+    const player = r?.playerstats;
+    if (!player || conflicts(steamid, player.steamID, player.steamid, player.steamId) ||
+        conflicts(c.ext_id, player.appid, player.appId, player.appID) || !this.active(c, ctx)) return null;
     if (!r.playerstats.stats) return [];
     const schema = Object.hasOwn(OWN, c.ext_id) ? [] : await cached(ctx.cache, `steam:stat-names:${c.ext_id}`, DAY, async () => {
       const s = await ctx.http(`${STEAM}/GetSchemaForGame/v2/?key=${key}&appid=${c.ext_id}&l=english`, {}, { retries: 0 });
