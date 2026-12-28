@@ -244,6 +244,8 @@ test('batch choice, stale game, unassign, reset and hidden game, no file or time
   assert.equal((await h.ok('/settings')).capture_links_v1,undefined);
   h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(other);
   assert.ok((await h.ok('/captures')).items.every(i=>i.assigned===null && !i.dismissed));
+  // (both were given to it by hand: they are that game's, not captures that still need one)
+  assert.ok((await h.ok('/captures')).items.every(i=>i.hidden && i.manual));
   assert.equal((await h.ok('/captures/library')).games.length,1);
   const removed=await h.ok('/captures/assign',{ids,game:null,versions:assigned.versions});
   assert.ok((await h.ok('/captures')).items.every(i=>!i.assigned && i.manual && i.dismissed));
@@ -251,6 +253,14 @@ test('batch choice, stale game, unassign, reset and hidden game, no file or time
   assert.equal((await h.ok('/captures')).items.find(f=>f.name==='Halo.png').assigned,halo);
   assert.deepEqual(await h.ok('/sessions?kind=all'),before);
   assert.equal(readFileSync(join(root,'Halo.png'),'utf8'),'original');
+});
+test('a phone gets whole minutes, whatever an old library holds',async t=>{
+  const h=app(t);
+  const game=await h.add('Astra');
+  await h.ok('/sessions',{game_id:game,started_at:new Date(2022,2,10,12).getTime(),minutes:75});
+  h.db.prepare('UPDATE sessions SET minutes=33.5').run();
+  assert.equal((await h.ok('/captures/library')).sessions[0].minutes,34);
+  assert.equal((await h.ok('/captures/library?since=')).sessions[0].minutes,34);
 });
 test('On this day uses an anniversary, does not reuse yesterday or surface a hidden game',async t=>{
   const h=app(t);

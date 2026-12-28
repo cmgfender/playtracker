@@ -251,13 +251,15 @@ export function registerCaptures(router,app) {
     for (const g of catalog.games) for (const copy of g.copies) holders.set(copy,[...holders.get(copy) || [],g]);
     // A capture named for a game hidden from the library is not asked about: it is that game's, and
     // the game is not offered anywhere. Its tile says so; it can still be given to another game.
-    const ofHidden=app.db.prepare('SELECT 1 FROM games WHERE hidden=1 LIMIT 1').get() ? captureMatcher(captureCatalog(app.db,{hidden:true})) : null;
+    // The same goes for one that was matched to it by hand before it was hidden.
+    const away=new Map(app.db.prepare('SELECT id,created_at FROM games WHERE hidden=1').all().map(g=>[g.id,g.created_at]));
+    const ofHidden=away.size ? captureMatcher(captureCatalog(app.db,{hidden:true})) : null;
     const items=[];
     for (const f of files.values()) {
       const prediction=match(f.relative,f.mtime);
       const choice=choiceFor(f,saved), game=choice?.game ? chosenGame(choice,valid,holders) : null;
       const assigned=choice ? game?.id ?? null : prediction.automatic;
-      const hidden=!choice && assigned==null && ofHidden?.(f.relative,f.mtime).automatic!=null;
+      const hidden=assigned==null && (choice ? choice.game!=null && away.get(choice.game)===choice.created : ofHidden?.(f.relative,f.mtime).automatic!=null);
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,hidden,...prediction});
     }
     besideCaptures(items);
