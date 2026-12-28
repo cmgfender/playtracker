@@ -1,7 +1,7 @@
 import { $, $$, esc, fmtMin, bigTime, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, outdated, untilTouched, knownYears } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
 import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
-import { checkFirstImport, prose, money } from './pages/shared.js';
+import { checkFirstImport, prose, money, periodAxis } from './pages/shared.js';
 import { BRAND } from './brand.js';
 import { shows, shownStories } from './show.js';
 
@@ -32,6 +32,10 @@ const day = (k) => new Date(`${k}T12:00`).getTime();
  * one (a grid lines its rows up). One column on a phone, the left one first.
  */
 const cols = (left, right) => `<div class="ins-cols"><div class="stack">${left.filter(Boolean).join('')}</div><div class="stack">${right.filter(Boolean).join('')}</div></div>`;
+/** Rows of label, bar and value: they share their columns, so every bar starts and ends at the same place. */
+const meters = (rows) => (rows ? `<div class="mrows">${rows}</div>` : '');
+/** How long ago in words: months, and years from two years on. */
+const agoWords = (days) => (days >= 730 ? plural(Math.floor(days / 365.25), 'year') : plural(Math.round(days / 30.4), 'month'));
 const longDay = (k) => fmtDate(day(k), { year: 'numeric', month: 'short', day: 'numeric' });
 const monthName = (k, opts = { month: 'short', year: 'numeric' }) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, opts);
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -39,7 +43,7 @@ const monthEnd = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-
 const note = (text) => `<p class="small muted ins-note">${text}</p>`;
 const none = (text) => `<div class="ins-none">${icon('info', 'ic-16')}<span>${text}</span></div>`;
 /** A row of label, bar and value (status, platform, buckets): the bar is relative to `max`. */
-const meterRow = (label, value, max, extra = '', color = 'var(--accent-mark)', est = 0) => `<div class="mrow"><span class="ml">${label}</span><span class="mbar"><i style="width:${max ? ((value - est) / max) * 100 : 0}%;background:${color}"></i>${est ? `<i class="hatch-bg" style="width:${(est / max) * 100}%"></i>` : ''}</span><span class="mv">${extra}</span></div>`;
+const meterRow = (label, value, max, extra = '', color = 'var(--accent-mark)', est = 0) => `<div class="mrow"><span class="ml">${label}</span><span class="mbar"><i style="width:${max ? ((value - est) / max) * 100 : 0}%;background:${color}"></i>${est ? `<i class="hatch-bg" style="width:${(est / max) * 100}%${color === 'var(--accent-mark)' ? '' : `;--accent-mark:${color}`}"></i>` : ''}</span><span class="mv">${extra}</span></div>`;
 
 export async function insights(view, stale) {
   const q = new URLSearchParams(location.search);
@@ -103,6 +107,8 @@ export async function insights(view, stale) {
     if (f.platform) p.set('platform', f.platform);
     return p;
   };
+  // all time over many years is drawn by year: hundreds of months are slivers no one can tell apart
+  const byYear = () => (f.range === 'all' && years.length > 3 ? { group: 'year' } : {});
   const key = (id) => JSON.stringify([id, f.range, f.platform, f.estimates, ...(id === 'what' ? [f.by] : []), ...(id === 'yoy' ? [f.years, f.yoy] : [])]);
   const seq = {};
   /** Fill a section. One that begins above the screen grows upwards, so what you are reading stays put. */
@@ -165,9 +171,9 @@ export async function insights(view, stale) {
   }
 
   async function what() {
-    const [tl, ps] = await Promise.all([api(`/stats/timeline?${params()}`), api(`/stats/platforms?${params({ by: f.by })}`)]);
+    const [tl, ps] = await Promise.all([api(`/stats/timeline?${params(byYear())}`), api(`/stats/platforms?${params({ by: f.by })}`)]);
     const g = tl.range.group;
-    const labels = tl.keys.map((k) => ({ label: seriesLabel(k, g), name: g === 'week' ? `Week of ${seriesName(k, 'day')}` : seriesName(k, g) }));
+    const labels = periodAxis(tl.keys, g, (k) => (g === 'week' ? `Week of ${seriesName(k, 'day')}` : seriesName(k, g)));
     const others = tl.games_played - tl.games.length;
     const rows = [...tl.games.map((x) => ({ title: x.title, tracked: x.tracked, estimated: x.estimated, minutes: x.minutes })),
       ...(others > 0 && [...tl.others.tracked, ...tl.others.estimated].some((v) => v > 0) ? [{ title: `${plural(others, 'other game')}`, tracked: tl.others.tracked, estimated: tl.others.estimated, others: true, minutes: 0 }] : [])];
@@ -176,7 +182,7 @@ export async function insights(view, stale) {
       <div class="ins-top">${tl.games.map((x, i) => `<a class="row small" href="/game/${x.game_id}" data-link><span class="num">${i + 1}</span><span class="grow ellipsis">${esc(x.title)}</span><b>${fmtMin(x.minutes, { short: x.minutes >= 600 })}</b></a>`).join('')}</div>`
       : none('Nothing played in this range.');
     const series = ps.series.map((s) => ({ name: s.name == null ? (f.by === 'device' ? 'Unknown device' : 'Unknown') : f.by === 'platform' ? plat(s.name).label : s.name, color: s.name == null ? 'var(--import)' : plat(s.name).color, tracked: s.tracked, estimated: s.estimated, minutes: s.minutes, est: s.estimated_minutes }));
-    const plabels = ps.keys.map((k) => ({ label: seriesLabel(k, ps.range.group), name: seriesName(k, ps.range.group) }));
+    const plabels = periodAxis(ps.keys, ps.range.group);
     const any = series.some((s) => s.minutes > 0);
     const platCard = `<div class="card"><div class="card-h"><h3>${f.by === 'device' ? 'Devices' : 'Platforms'} over time</h3>
         <div class="seg" id="in-by" aria-label="Group by"><button data-by="platform" class="${f.by === 'platform' ? 'on' : ''}">Platform</button><button data-info="devices" data-by="device" class="${f.by === 'device' ? 'on' : ''}">Device</button></div></div>
@@ -212,7 +218,7 @@ export async function insights(view, stale) {
     const outLabel = Object.fromEntries(OUT.map(([k, l, , cls]) => [k, [l.replace(/ \(.*/, ''), cls]]));
     const maxO = Math.max(1, ...Object.values(st.outcomes));
     const starts = st.count ? `<p class="ins-lead">Since tracking began you started <b>${plural(st.count, 'game')}</b>${st.outcomes.finished ? `, finished ${st.outcomes.finished}` : ''}${st.outcomes.tried ? `, only tried ${st.outcomes.tried}` : ''}. A typical start gets ${fmtMin(st.median_minutes)} over ${plural(Math.round(st.median_days), 'day')}.</p>
-      ${OUT.filter(([k]) => st.outcomes[k]).map(([k, l, color]) => meterRow(esc(l), st.outcomes[k], maxO, plural(st.outcomes[k], 'game'), color)).join('')}
+      ${meters(OUT.filter(([k]) => st.outcomes[k]).map(([k, l, color]) => meterRow(esc(l), st.outcomes[k], maxO, plural(st.outcomes[k], 'game'), color)).join(''))}
       <div class="list" style="margin-top:8px">${st.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">since ${fmtDate(day(x.first_day))} · ${plural(x.days, 'day')} played${x.early_share >= 0.5 && x.days > 1 ? ` · ${pct(x.early_share)} in the first week` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}<div><span class="badge ${outLabel[x.outcome][1]}">${outLabel[x.outcome][0]}</span></div></div></a>`).join('')}</div>
       ${st.count > st.items.length ? note(`The latest ${st.items.length} of ${st.count.toLocaleString()} starts.`) : ''}`
       : none('No new games started in this range (a start is the first play of a game, tracked as it happened).');
@@ -234,7 +240,7 @@ export async function insights(view, stale) {
   }
 
   async function genres() {
-    const p = params({ kind: 'genre', limit: '10' });
+    const p = params({ kind: 'genre', limit: '10', ...byYear() });
     const [g, fr, dev, pace, st] = await Promise.all([api(`/stats/tags?${p}`), api(`/stats/tags?${params({ kind: 'engine', limit: '40' })}`), api(`/stats/tags?${params({ kind: 'developer', limit: '6' })}`), api('/stats/pace?limit=6'), api('/igdb/status').catch(() => null)]);
     // while IGDB is matching, the section fills in as it goes
     clearTimeout(genreTimer);
@@ -242,29 +248,29 @@ export async function insights(view, stale) {
     if (st?.running) genreTimer = setTimeout(() => { if (stale()) return; loaded.delete('genres'); if (near(sel('genres'))) load('genres'); }, 8000);
     const cov = g.coverage;
     const progress = st?.running ? `<p class="small muted pulse" style="margin:0 0 12px">Matching your games on IGDB: ${st.done.toLocaleString()} of ${st.total.toLocaleString()} in this pass. This section fills in as it goes.</p>` : '';
-    const coverage = cov.games ? note(`Metadata for ${cov.matched_games} of ${plural(cov.games, 'game')} played in this range (${pct(cov.minutes ? cov.matched_minutes / cov.minutes : 0)} of the time).${cov.matched_games < cov.games ? ' <a class="link" href="/settings#metadata" data-link>IGDB settings</a>' : ''}`) : '';
+    const coverage = cov.games ? note(`Metadata for ${cov.matched_games.toLocaleString()} of ${plural(cov.games, 'game')} played in this range (${pct(cov.minutes ? cov.matched_minutes / cov.minutes : 0)} of the time).${cov.matched_games < cov.games ? ' <a class="link" href="/settings#metadata" data-link>IGDB settings</a>' : ''}`) : '';
     if (!g.items.length) return `${progress}${none(cov.games ? 'None of the games played in this range has genres yet.' : 'No play in this range.')}`;
     const max = g.items[0].minutes;
     const PALETTE = (i) => `var(--era-${i % ERA_COLORS})`;
     const rows = g.items.map((t, i) => `<a class="mrow mlink" href="${tagHref('genre', t.name)}" data-link><span class="ml"><i class="dot" style="background:${PALETTE(i)}"></i>${esc(t.name)}</span><span class="mbar"><i style="width:${(t.minutes / max) * 100}%;background:${PALETTE(i)}"></i></span><span class="mv">${fmtMin(t.minutes, { short: t.minutes >= 600 })} · ${plural(t.games, 'game')}${t.finished ? ` · ${t.finished} finished` : ''}</span></a>`).join('');
     const top = g.series.slice(0, 5);
     const grp = g.range.group;
-    const chart = top.length && g.keys.length > 2 ? `${lineChart({ labels: g.keys.map((k) => ({ label: seriesLabel(k, grp), name: grp === 'week' ? `Week of ${seriesName(k, 'day')}` : seriesName(k, grp) })), series: top.map((t, i) => ({ name: t.name, color: PALETTE(i), values: t.values })) }, { mode: 'lines', size: 'card', title: `Top genres per ${grp}`, keys: `Top genres per ${grp}; arrow keys read each period` })}
+    const chart = top.length && g.keys.length > 2 ? `${lineChart({ labels: periodAxis(g.keys, grp, (k) => (grp === 'week' ? `Week of ${seriesName(k, 'day')}` : seriesName(k, grp))), series: top.map((t, i) => ({ name: t.name, color: PALETTE(i), values: t.values })) }, { mode: 'lines', size: 'card', title: `Top genres per ${grp}`, keys: `Top genres per ${grp}; arrow keys read each period` })}
       <div class="legend">${top.map((t, i) => `<span><i class="dot" style="background:${PALETTE(i)}"></i>${esc(t.name)}</span>`).join('')}</div>` : '';
-    const list = (d, kind) => (d.items.length ? d.items.map((t) => meterRow(`<a class="link" href="${tagHref(kind, t.name)}" data-link>${esc(t.name)}</a>`, t.minutes, d.items[0].minutes, `${fmtMin(t.minutes, { short: t.minutes >= 600 })} · ${plural(t.games, 'game')}`, 'var(--accent2)')).join('') : none('Nothing yet.'));
+    const list = (d, kind) => (d.items.length ? meters(d.items.map((t) => meterRow(`<a class="link" href="${tagHref(kind, t.name)}" data-link>${esc(t.name)}</a>`, t.minutes, d.items[0].minutes, `${fmtMin(t.minutes, { short: t.minutes >= 600 })} · ${plural(t.games, 'game')}`, 'var(--accent2)')).join('')) : none('Nothing yet.'));
     // engines by family: "Unreal Engine 4" and "Unreal Engine 5" are Unreal Engine, its versions named beneath
     const family = (n) => n.replace(/(?:\s+(?:v?\d+(?:\.\d+)*|[ivx]{1,4}))+$/i, '').trim() || n;
     const fams = new Map();
     for (const t of fr.items) { const k = family(t.name); const x = fams.get(k) || { name: k, minutes: 0, games: 0, versions: [] }; x.minutes += t.minutes; x.games += t.games; if (t.name !== k) x.versions.push(t.name); fams.set(k, x); }
     const famList = [...fams.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 8);
-    const engines = famList.length ? `${famList.map((t) => meterRow(`${esc(t.name)}${t.versions.length > 1 ? `<span class="tiny muted"> · ${esc(t.versions.sort().map((v) => v.slice(t.name.length).trim()).join(', '))}</span>` : ''}`, t.minutes, famList[0].minutes, `${fmtMin(t.minutes, { short: t.minutes >= 600 })} · ${plural(t.games, 'game')}`, 'var(--accent2)')).join('')}
+    const engines = famList.length ? `${meters(famList.map((t) => meterRow(`${esc(t.name)}${t.versions.length > 1 ? `<span class="tiny muted"> · ${esc(t.versions.sort().map((v) => v.slice(t.name.length).trim()).join(', '))}</span>` : ''}`, t.minutes, famList[0].minutes, `${fmtMin(t.minutes, { short: t.minutes >= 600 })} · ${plural(t.games, 'game')}`, 'var(--accent2)')).join(''))}
       ${note('What your games run on, as far as IGDB names it. A game counts for each engine it names.')}`
       : none('No engines known yet for the games in this range. They fill in as IGDB details refresh, a few hundred games an hour.');
     const paceCard = pace.games ? `<p class="ins-lead">You finish games in <b>${pace.median_ratio.toFixed(1)}×</b> the typical main story time${pace.median_ratio >= 1.3 ? ': you take your time' : pace.median_ratio <= 0.8 ? ': you move fast' : ''}.</p>
       <div class="list">${pace.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${fmtMin(x.minutes, { short: x.minutes >= 600 })} against ${fmtMin(x.typical_minutes, { short: x.typical_minutes >= 600 })} typical${x.basis === 'extra' ? ' (main + extras)' : ''}</div></div><div class="amt">${x.ratio.toFixed(1)}×</div></a>`).join('')}</div>
       ${note(`From ${plural(pace.games, 'finished game')} with IGDB’s times to beat (all time).`)}` : none('Mark games Completed or Beaten and, where IGDB knows a time to beat, your pace shows here.');
     return `${progress}${cols([
-      `<div class="card"><div class="card-h"><h3>Genres</h3><span class="tiny muted">${esc(g.range.label)}</span></div>${rows}${coverage}</div>`,
+      `<div class="card"><div class="card-h"><h3>Genres</h3><span class="tiny muted">${esc(g.range.label)}</span></div>${meters(rows)}${coverage}</div>`,
       shows('lengths') && `<div class="card"><div class="card-h"><h3>Your pace</h3><span class="tiny muted">against the typical time to beat</span></div>${paceCard}</div>`,
     ], [
       `<div class="card"><div class="card-h"><h3>Genres over time</h3><span class="tiny muted">top 5 · by ${grp}</span></div>${chart || none('A longer range shows how your genres change.')}</div>`,
@@ -319,7 +325,7 @@ export async function insights(view, stale) {
       ${kpi('Completed games', String(t.completed), `${a.completed_count} in this range`)}
       ${t.points_total ? kpi('Gamerscore', t.points.toLocaleString(), `of ${t.points_total.toLocaleString()} · +${(a.points || 0).toLocaleString()} in range`) : grades ? kpi('Trophies', `<span class="grades">${grades}</span>`, 'platinum · gold · silver · bronze') : kpi('Games with achievements', String(t.entries), '')}
     </div>`;
-    const per = a.series.some((x) => x.unlocked) ? barChart(a.series.map((x) => ({ label: seriesLabel(x.key, g), name: seriesName(x.key, g), value: x.unlocked, tip: `${seriesName(x.key, g)}: ${plural(x.unlocked, 'unlock')}${x.points ? ` · ${x.points}G` : ''}` })), { unit: 'count', size: 'card', title: `Unlocks per ${g}`, summary: (d) => summarizeCount(`Unlocks per ${g}`, d) }) : none('No unlocks in this range.');
+    const per = a.series.some((x) => x.unlocked) ? barChart(periodAxis(a.series.map((x) => x.key), g).map((at, i) => [at, a.series[i]]).map(([at, x]) => ({ ...at, value: x.unlocked, tip: `${seriesName(x.key, g)}: ${plural(x.unlocked, 'unlock')}${x.points ? ` · ${x.points}G` : ''}` })), { unit: 'count', size: 'card', title: `Unlocks per ${g}`, summary: (d) => summarizeCount(`Unlocks per ${g}`, d) }) : none('No unlocks in this range.');
     const rarest = !shows('rarity') ? '' : a.rarest.length ? `<div class="list">${a.rarest.map((x) => `<a class="item ach-row" href="/game/${x.game_id}" data-link>${achIcon(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.name || 'Hidden achievement')}</div><div class="sub">${platDot(x.platform)}${esc(x.title)}${x.unlocked_at ? ` · ${fmtDate(x.unlocked_at)}` : ''}</div></div>${rarityText(x)}</a>`).join('')}</div>` : none('No unlocks with a rarity in this range.');
     const done = a.completed.length ? `<div class="list">${a.completed.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">${platDot(x.platform)}${x.platinum ? 'Platinum' : `${x.unlocked} of ${x.total}`} · ${fmtDate(x.completed_at, { year: 'numeric', month: 'short', day: 'numeric' })}</div></div><span class="badge good">${x.platinum ? 'Platinum' : '100%'}</span></a>`).join('')}</div>` : none('No games completed in this range.');
     const c = a.completion;
@@ -338,7 +344,7 @@ export async function insights(view, stale) {
     const p = new URLSearchParams({ years: f.years.join(','), estimates: f.estimates });
     if (f.platform) p.set('platform', f.platform);
     const y = await api(`/stats/year-over-year?${p}`);
-    const COLORS = ['var(--accent-mark)', 'var(--muted)', 'var(--custom)', 'var(--steam)'];
+    const COLORS = ['var(--accent-mark)', 'var(--muted)', 'var(--custom)', 'var(--manual)'];
     const list = y.years; // oldest first
     const color = (i) => COLORS[list.length - 1 - i] || 'var(--manual)';
     const now = new Date();
@@ -372,7 +378,7 @@ export async function insights(view, stale) {
         <div class="seg" id="in-yoy" aria-label="Show"><button data-yoy="month" class="${f.yoy === 'month' ? 'on' : ''}">Per month</button><button data-yoy="total" class="${f.yoy === 'total' ? 'on' : ''}">Running total</button></div></div>
       ${lead}${chart}
       <div class="scroll-x" style="margin-top:12px"><table class="tbl"><thead><tr><th>Year</th><th>Played</th><th>So far${through ? ` (to ${esc(through)})` : ''}</th><th>Sessions</th><th>Games</th><th>New</th><th>Top game</th></tr></thead><tbody>
-        ${list.slice().reverse().map((yr) => `<tr><td><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played.toLocaleString()}</td><td>${yr.new_games.toLocaleString()}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
+        ${list.slice().reverse().map((yr) => `<tr><td class="nowrap"><b>${yr.year}</b>${yr.partial ? ' <span class="tiny muted">so far</span>' : ''}</td><td class="nowrap">${fmtMin(yr.total_minutes, { short: true })}${yr.estimated_minutes ? `<div class="tiny muted">${yr.tracked_minutes ? `${fmtMin(yr.tracked_minutes, { short: true })} tracked` : 'all estimated history'}</div>` : ''}</td><td class="nowrap">${fmtMin(yr.to_date.minutes, { short: true })}</td><td>${yr.sessions.toLocaleString()}</td><td>${yr.games_played.toLocaleString()}</td><td>${yr.new_games.toLocaleString()}</td><td>${yr.top_game ? `<a class="link" href="/game/${yr.top_game.game_id}" data-link>${esc(yr.top_game.title)}</a>` : '—'}</td></tr>`).join('')}
       </tbody></table></div></div>`;
   }
 
@@ -399,15 +405,15 @@ export async function insights(view, stale) {
     const hours = barChart(l.hours.map((b) => ({ label: b.label.replace('-', '–'), name: b.label, value: b.games, tip: `${b.label.replace('-', '–')}: ${plural(b.games, 'game')}${b.minutes ? ` (${fmtMin(b.minutes, { short: true })})` : ''}`, color: b.label === 'No time' ? 'var(--line-strong)' : undefined })), { unit: 'count', size: 'card', title: 'Games by hours played', summary: (d) => summarizeCount('Games by hours played', d, 'game') });
     const fy = l.by_first_played_year;
     const first = fy.length ? barChart(fy.map((x) => ({ label: String(x.year), name: String(x.year), value: x.games, tip: `${x.year}: ${plural(x.games, 'game')} first played${x.from_history ? ` (${x.from_history} dated from history)` : ''}` })), { unit: 'count', size: 'small', title: 'Games by the year first played', summary: (d) => summarizeCount('Games by the year first played', d, 'game') }) : none('No first-play dates known.');
-    const dusty = l.dusty.items.length ? `<div class="list two-col">${l.dusty.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">Last played ${fmtDate(x.last_played_at, { year: 'numeric', month: 'short' })} · ${plural(Math.round(x.days_since / 30.4), 'month')} ago${x.status !== 'unset' ? ` · ${esc(STATUSES[x.status]?.label || x.status)}` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}</div></a>`).join('')}</div>${l.dusty.count > l.dusty.items.length ? note(`Showing ${l.dusty.items.length} of ${l.dusty.count}, most hours first.`) : ''}`
+    const dusty = l.dusty.items.length ? `<div class="list two-col">${l.dusty.items.map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">Last played ${fmtDate(x.last_played_at, { year: 'numeric', month: 'short' })} · ${agoWords(x.days_since)} ago${x.status !== 'unset' ? ` · ${esc(STATUSES[x.status]?.label || x.status)}` : ''}</div></div><div class="amt">${fmtMin(x.minutes, { short: x.minutes >= 600 })}</div></a>`).join('')}</div>${l.dusty.count > l.dusty.items.length ? note(`Showing ${l.dusty.items.length} of ${l.dusty.count}, most hours first.`) : ''}`
       : none('No dusty games: everything you played has been touched within a year, or is finished.');
     const b = l.backlog;
     const maxB = Math.max(1, ...b.buckets.map((x) => x.games));
     // a wait in months, in days while it is short (under two months "0 months" or "1 month" says little)
-    const waited = (days) => (days >= 61 ? plural(Math.round(days / 30.4), 'month') : plural(Math.round(days), 'day'));
+    const waited = (days) => (days >= 61 ? agoWords(days) : plural(Math.round(days), 'day'));
     const backlog = b.count ? `<p class="ins-lead"><b>${plural(b.count, 'game')}</b> in the backlog${b.median_days != null ? `, waiting ${waited(b.median_days)} at the median` : ''}.</p>
       ${reality?.text ? `<p class="small muted" id="lib-reality" style="margin:0 0 10px">${esc(reality.text.replace(/^.*? holds? /, 'About ').replace(/^About about /, 'About '))}</p>` : ''}
-      ${b.buckets.map((x) => meterRow(esc(x.label), x.games, maxB, plural(x.games, 'game'), 'var(--accent2)')).join('')}
+      ${meters(b.buckets.map((x) => meterRow(esc(x.label), x.games, maxB, plural(x.games, 'game'), 'var(--accent2)')).join(''))}
       ${b.oldest.length ? `<div class="list" style="margin-top:8px">${b.oldest.slice(0, 5).map((x) => `<a class="item" href="/game/${x.game_id}" data-link>${cover(x)}<div class="grow"><div class="ttl ellipsis">${esc(x.title)}</div><div class="sub">since ${fmtDate(x.since, { year: 'numeric', month: 'short', day: 'numeric' })}</div></div><div class="amt">${waited(x.days)}</div></a>`).join('')}</div>` : ''}`
       : none('Nothing marked Backlog. Set a game’s status to Backlog and its wait is counted here.');
     const c = l.completion;
@@ -422,11 +428,11 @@ export async function insights(view, stale) {
         ${kpi('Backlog', String(b.count), b.count ? `median ${waited(b.median_days || 0)} waiting` : 'nothing waiting')}
       </div>
       <div style="margin-top:16px">${cols([
-        `<div class="card"><div class="card-h"><h3>By status</h3><span class="tiny muted">hours, history hatched</span></div>${status || none('No games.')}</div>`,
+        `<div class="card"><div class="card-h"><h3>By status</h3><span class="tiny muted">hours, history hatched</span></div>${meters(status) || none('No games.')}</div>`,
         `<div class="card"><div class="card-h"><h3>Hours played</h3></div>${hours}</div>`,
         `<div class="card"><div class="card-h"><h3>Backlog age</h3></div>${backlog}</div>`,
       ], [
-        `<div class="card"><div class="card-h"><h3>By platform</h3><span class="tiny muted">a game on two platforms counts on both</span></div>${plats || none('No platforms.')}</div>`,
+        `<div class="card"><div class="card-h"><h3>By platform</h3><span class="tiny muted">a game on two platforms counts on both</span></div>${meters(plats) || none('No platforms.')}</div>`,
         `<div class="card"><div class="card-h"><h3>First played</h3></div>${first}</div>`,
       ])}</div>
       <div class="card" style="margin-top:16px"><div class="card-h"><h3>Dusty games</h3><span class="tiny muted">played, untouched for a year, not finished</span></div>${dusty}</div>
@@ -560,12 +566,53 @@ function fitText(s, room) {
   return n >= 8 ? `${s.slice(0, n).trimEnd()}…` : '';
 }
 
-registerChart('erastrip', ({ eras, from, to, through }, opts, box) => {
+/** The months of an era that fall in year `y` (it may run on for years). */
+const monthsIn = (e, y) => Math.max(0, Math.min(monthNo(e.to), y * 12 + 11) - Math.max(monthNo(e.from), y * 12) + 1);
+/**
+ * The reigns of a long range as one block a year, for the game that led most of its months (then with the
+ * most hours in them); years running with the same game are one block. Twenty years of month-long reigns
+ * on a phone are a barcode: two pixels each, no name, nothing to press.
+ */
+export function yearReigns(eras) {
+  const out = [];
+  if (!eras.length) return out;
+  for (let y = Number(eras[0].from.slice(0, 4)); y <= Number(eras.at(-1).to.slice(0, 4)); y++) {
+    const by = new Map();
+    for (const e of eras) {
+      const months = monthsIn(e, y);
+      if (!months) continue;
+      const k = e.kind === 'game' ? e.game_id : e.kind;
+      const t = by.get(k) || { e, months: 0, minutes: 0, estimated_minutes: 0 };
+      t.months += months; t.minutes += (e.minutes || 0) * months / e.months; t.estimated_minutes += (e.estimated_minutes || 0) * months / e.months;
+      by.set(k, t);
+    }
+    // (a year with any play is never a break)
+    const all = [...by.values()];
+    const led = all.filter((t) => t.e.kind === 'game');
+    const [top] = (led.length ? led : all.some((t) => t.e.kind !== 'break') ? all.filter((t) => t.e.kind !== 'break') : all).sort((a, b) => b.months - a.months || b.minutes - a.minutes);
+    if (!top) continue;
+    const from = [`${y}-01`, eras[0].from].sort().at(-1); const to = [`${y}-12`, eras.at(-1).to].sort()[0];
+    const last = out.at(-1);
+    if (last && last.kind === top.e.kind && last.game_id === top.e.game_id) { last.to = to; last.led += top.months; last.minutes += top.minutes; last.estimated_minutes += top.estimated_minutes; } else out.push({ ...top.e, from, to, led: top.months, minutes: top.minutes, estimated_minutes: top.estimated_minutes, yearly: true });
+  }
+  return out.map((e) => ({ ...e, months: monthNo(e.to) - monthNo(e.from) + 1 }));
+}
+function yearTip(e) {
+  const [a, b] = [e.from.slice(0, 4), e.to.slice(0, 4)];
+  const span = a === b ? a : `${a} – ${b}`;
+  if (e.kind === 'break') return `${span} · no play`;
+  if (e.kind === 'variety') return `${span} · a mix of games, none clearly led`;
+  return `${span} · ${e.title} led ${plural(e.led, 'month')} · ${fmtMin(Math.round(e.minutes), { short: e.minutes >= 600 })} in them${mostlyEst(e) ? ' · mostly estimated' : ''}`;
+}
+
+registerChart('erastrip', ({ eras: reigns, from, to, through }, opts, box) => {
   const start = monthNo(from);
   const last = Math.max(monthNo(to), through ? monthNo(through) : 0);
   const n = last - start + 1;
   const W = box.w;
   const mw = W / n;
+  const yearly = n > 36 && mw < 6; // (months too narrow to see or press: by year)
+  const eras = yearly ? yearReigns(reigns) : reigns;
   const H = W < 520 ? 34 : 40;
   const gap = mw >= 8 ? 2 : 1;
   const x0 = (k) => (monthNo(k) - start) * mw;
@@ -575,8 +622,8 @@ registerChart('erastrip', ({ eras, from, to, through }, opts, box) => {
   for (const e of eras) {
     const x = x0(e.from) + gap / 2;
     const w = Math.max(1, e.months * mw - gap);
-    const rect = `x="${r1(x)}" y="0" width="${r1(w)}" height="${H}" rx="${r1(Math.min(7, w / 2))}"`;
-    const tip = esc(eraTip(e));
+    const rect = `x="${r1(x)}" y="0" width="${r1(w)}" height="${H}" rx="${r1(Math.min(7, w / 3))}"`;
+    const tip = esc(yearly ? yearTip(e) : eraTip(e));
     if (e.kind === 'break') {
       marks += `<rect class="hit era-break" ${rect} data-tip="${tip}"/>`;
       const t = fitText('Break', w - 14);
@@ -610,7 +657,7 @@ registerChart('erastrip', ({ eras, from, to, through }, opts, box) => {
   const labels = placed.map((p) => `<text class="${p.yr ? 'yr' : ''}" x="${r1(p.x)}" y="${H + 19}">${esc(p.text)}</text>`).join('');
   const defs = `<defs><pattern id="${box.id}-est" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="var(--era-hatch)" stroke-width="1.6"/></pattern>`
     + `<pattern id="${box.id}-mix" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="8" stroke="var(--era-mix-stripe)" stroke-width="3"/></pattern></defs>`;
-  return { defs, h: H + 24, svg: `${marks}<g class="axis">${ticks}${labels}</g>`, label: eraSummary(eras, n) };
+  return { defs, h: H + 24, fine: yearly, svg: `${marks}<g class="axis">${ticks}${labels}</g>`, label: eraSummary(reigns, n) };
 });
 
 /**
@@ -663,7 +710,7 @@ export function eraStrip(tl, { through } = {}) {
   const earlier = all.slice(0, all.length - recent.length);
   const yearSection = ([y, list]) => `<section class="era-year">${years.size > 1 ? `<h4 class="era-yh">${y}</h4>` : ''}<ol class="era-list">${list.map(eraRow).join('')}</ol></section>`;
   return `${chart('erastrip', { eras, from: range.from, to: range.to, through: through && through > range.to ? through : null }, { keys: 'Reigns on a timeline; arrow keys read each one' })}
-    ${legend.length ? `<div class="legend era-legend">${legend.join('')}</div>` : ''}
+    ${legend.length || years.size > 3 ? `<div class="legend era-legend">${years.size > 3 ? '<span class="lg-fine">Each block is a year, by the game that led most of its months</span>' : ''}${legend.join('')}</div>` : ''}
     <div class="era-years">${earlier.length ? `<details class="era-earlier"><summary class="small">${earlier[0][0]}–${earlier.at(-1)[0]}: ${plural(earlier.reduce((n, [, list]) => n + list.length, 0), 'earlier reign')}</summary>${earlier.map(yearSection).join('')}</details>` : ''}${recent.map(yearSection).join('')}</div>
     ${note(!games.length ? 'No game led a month. A reign is a run of months one game led.' : `${plural(games.length, 'reign')} of ${plural(new Set(games.map((e) => e.game_id)).size, 'game')}${returns ? `, ${plural(returns, 'return')}` : ''}. A reign is a run of months one game led; a narrow one-month detour does not split it.`)}`;
 }

@@ -523,9 +523,6 @@ export function computeStats(db, opts = {}) {
     const fromDay = dayKey(from);
     const toDay = dayKey(to);
     const span = Math.max(1, 1 + (Date.parse(toDay) - Date.parse(fromDay)) / DAY);
-    const weekdayCounts = Array(7).fill(Math.floor(span / 7));
-    const firstWeekday = new Date(from).getDay();
-    for (let i = 0; i < span % 7; i++) weekdayCounts[(firstWeekday + i) % 7]++;
     const g = groupFor(span, group);
     // all time has no end: after the clock steps back (daylight saving ends, a corrected clock), play
     // logged in the hour lived twice can lie after "now", and it is still part of all time
@@ -610,6 +607,10 @@ export function computeStats(db, opts = {}) {
       const first = firstPlayDay(db, { gameId, platform, estimates: 'exclude' });
       if (first) trackedSpan = Math.max(1, Math.min(span, 1 + (Date.parse(toDay) - Date.parse(first)) / DAY));
     }
+    // (how many of each weekday those days have: the weekday figures are tracked play too)
+    const weekdayCounts = Array(7).fill(Math.floor(trackedSpan / 7));
+    const firstWeekday = new Date(from).getDay() + span - trackedSpan;
+    for (let i = 0; i < trackedSpan % 7; i++) weekdayCounts[(firstWeekday + i) % 7]++;
     return {
       range: { from, to, fromDay, toDay, label, group: g },
       weekday_counts: weekdayCounts,

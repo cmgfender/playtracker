@@ -16,6 +16,8 @@
   --accent-ink: color-mix(in oklab, var(--accent) 72%, white);
   /* chart marks in the accent; applyTheme() darkens (light) or lightens it where it is below 3:1 on cards */
   --accent-mark: var(--accent);
+  /* a second mark in the same chart (sessions under a game's curve): never close to the accent, whichever is chosen */
+  --mark2: var(--muted);
   --accent-grad: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 60%, var(--accent2)));
   --good: #34d399;
   --warn: #fbbf24;
@@ -83,6 +85,7 @@
   --star: #b45309; --fav: #db2777;
   --steam: #1d9bd6; --psn: #1e3a8a; --xbox: #2e9a2e; --nintendo: #a90013; --retroachievements: #8a6d00; --romm: #0f766e; --gamevault: #be185d; --lichess: #7c5a3a; --guildwars2: #a3271b; --questarr: #4f46e5; --chesscom: #4a7327; --activitywatch: #1f6f68; --gamescrobbler: #a21caf; --tetrio: #7c3aed; --drop: #1d4ed8; --gaseous: #15803d; --onlinego: #8a5a12; --homeassistant: #0b6fa4; --rescuetime: #6b5a3a; --zaparoo: #9f1239; --muos: #4d7c0f; --lishogi: #b03a2e; --tachi: #86198f; --custom: #d97706; --manual: #a855f7; --import: #64748b;
   --shadow: 0 10px 30px -14px rgba(20, 24, 36, .25);
+  --console-l: 40%; /* a console's own colour (plat() in app.js), dark enough for white cards */
   --shadow-card: 0 1px 2px rgba(20, 24, 36, .06), 0 2px 8px -4px rgba(20, 24, 36, .08);
   color-scheme: light;
 }
@@ -711,6 +714,11 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .baseline { stroke: var(--line); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8125rem; color: var(--muted); margin-top: 10px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+/* a chart with marks too small for its patterns (data-fine, charts.js) has a legend of its own */
+.legend .lg-fine, .chart[data-fine] + .legend .lg-kind { display: none; }
+.chart[data-fine] + .legend .lg-fine { display: inline-flex; }
+#g-curve ~ .legend .dot[style*="--accent2"] { background: var(--mark2) !important; } /* (Sessions, as the bars under the curve are drawn) */
+.basis-fine { background: color-mix(in srgb, var(--muted) 48%, var(--panel)); }
 .chart.heat { overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
 .chart.heat:focus-visible { outline-offset: 4px; border-radius: 6px; }
 .heat-legend { justify-content: flex-end; gap: 4px; margin-top: 6px; }
@@ -1621,7 +1629,17 @@ p, .hl li { text-wrap: pretty; } /* no last line of one short word, where the br
 .mrow .mbar { display: flex; height: 8px; border-radius: 8px; background: var(--bg2); overflow: hidden; }
 .mrow .mbar i { display: block; height: 100%; }
 .mrow .mv { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
-@media (max-width: 600px) { .mrow { grid-template-columns: minmax(70px, 34%) minmax(30px, 1fr) auto; gap: 8px; } }
+/* rows together share their columns: a longer value in one row does not shorten its bar */
+@supports (grid-template-columns: subgrid) {
+  .mrows { display: grid; grid-template-columns: fit-content(36%) minmax(40px, 1fr) auto; column-gap: 10px; }
+  .mrows > .mrow { grid-column: 1 / -1; grid-template-columns: subgrid; margin: 4.5px 0; }
+}
+/* on a phone the label and the value share a line and the bar has the whole width under them */
+@media (max-width: 600px) {
+  .mrows { display: block; }
+  .mrow, .mrows > .mrow { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; margin: 11px 0; }
+  .mrow .mbar { grid-area: 2 / 1 / 3 / -1; }
+}
 
 /* ---------- Year in review ---------- */
 /* as wide as every other page, so its cards line up with the section links above them */

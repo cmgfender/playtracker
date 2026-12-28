@@ -4,8 +4,11 @@ import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirs
 import { BRAND } from '../brand.js';
 import { shows } from '../show.js';
 
+const SEG_YEARS = 4; // more years than this are a list to pick from
 const ymdAdd = (k, n) => { const d = new Date(`${k}T12:00`); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
 const monthEnd = (k) => { const [y, m] = k.split('-').map(Number); return `${k}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+/** A share in whole percent; a sliver is "<1%", never 0%. */
+const sharePct = (x) => (x > 0 && x < 0.005 ? '&lt;1%' : `${Math.round(x * 100)}%`);
 /** The days a chart bucket covers (day, week, month or year key), for a link to its sessions. */
 const fullBucket = (k, group) => (group === 'day' ? [k, k] : group === 'week' ? [k, ymdAdd(k, 6)] : group === 'month' ? [`${k}-01`, monthEnd(k)] : [`${k}-01-01`, `${k}-12-31`]);
 
@@ -114,7 +117,7 @@ export async function stats(view, stale) {
       <select class="input" id="st-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div id="st-body">${loadingShape('stats')}</div>
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Activity</h2><div class="seg" id="hm-year" aria-label="Activity year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div></div><div id="hm"></div></div>`;
+    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Activity</h2>${years.length > SEG_YEARS ? `<select class="input sm" id="hm-year" aria-label="Activity year" style="width:auto">${years.map((y) => `<option value="${y}" ${y === heatYear ? 'selected' : ''}>${y}</option>`).join('')}</select>` : `<div class="seg" id="hm-year" aria-label="Activity year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div>`}</div><div id="hm"></div></div>`;
   const body = $('#st-body');
   // the latest choice wins: an answer for an earlier range that arrives late is dropped
   let loadSeq = 0; let heatSeq = 0;
@@ -168,7 +171,7 @@ export async function stats(view, stale) {
         <div class="card"><div class="card-h"><h2>Top games</h2></div>${s.top_games.length ? topList(s.top_games, { coverFn: (g) => cover(g), limit: genreCard(tags) ? 10 : 7 }) : '<p class="muted">No play in this range.</p>'}</div>
         <div class="stack"><div class="card"><div class="card-h"><h2>Platforms</h2></div>
           ${s.platforms.length ? `<div class="donut-wrap">${donut(s.platforms.map((p) => ({ label: plat(p.platform).label, value: p.minutes, color: plat(p.platform).color })), { label: `${fmtHours(s.total_minutes)}h`, sub: 'played', title: 'Playtime by platform' })}
-          <div class="col" style="gap:4px;min-width:0">${s.platforms.map((p) => `<button type="button" class="row small st-plat${platform === p.platform ? ' on' : ''}" data-st-plat="${platform === p.platform ? '' : esc(p.platform)}" aria-pressed="${platform === p.platform}" title="${platform === p.platform ? 'Show all platforms' : `Only ${esc(plat(p.platform).label)}`}"><span class="dot" style="background:${plat(p.platform).color}"></span><span class="grow">${esc(plat(p.platform).label)}</span><span class="muted">${fmtHours(p.minutes)}h</span><b>${Math.round((p.minutes / Math.max(1, s.total_minutes)) * 100)}%</b></button>`).join('')}</div></div>` : '<p class="muted">—</p>'}
+          <div class="col" style="gap:4px;min-width:0">${s.platforms.map((p) => `<button type="button" class="row small st-plat${platform === p.platform ? ' on' : ''}" data-st-plat="${platform === p.platform ? '' : esc(p.platform)}" aria-pressed="${platform === p.platform}" title="${platform === p.platform ? 'Show all platforms' : `Only ${esc(plat(p.platform).label)}`}"><span class="dot" style="background:${plat(p.platform).color}"></span><span class="grow">${esc(plat(p.platform).label)}</span><span class="muted">${fmtHours(p.minutes)}h</span><b>${sharePct(p.minutes / Math.max(1, s.total_minutes))}</b></button>`).join('')}</div></div>` : '<p class="muted">—</p>'}
           ${s.longest_session ? `<div style="margin-top:18px" class="small muted">Longest session</div><a href="/game/${s.longest_session.game_id}" data-link><b>${fmtMin(s.longest_session.minutes)}</b> · ${esc(s.longest_session.title)}</a>` : ''}
         </div>${genreCard(tags)}</div>
         <div class="card"><div class="card-h"><h2>By weekday</h2><div class="seg compact" id="st-wd" aria-label="Weekday values"><button data-wd="avg" class="${weekdayMode === 'avg' ? 'on' : ''}" title="Average per day: a weekday's play divided by how many of that weekday the range has">Avg</button><button data-wd="total" class="${weekdayMode === 'total' ? 'on' : ''}">Total</button></div></div>
@@ -211,6 +214,12 @@ export async function stats(view, stale) {
     $('#hm').innerHTML = heatmap(heatYear, h.days, { weekStartsOn: state.settings?.week_starts_on ?? 1, estimated: h.estimated_days || {} });
     mountCharts($('#hm'));
   };
+  const showYear = (y) => {
+    heatYear = y;
+    $$('#hm-year button').forEach((x) => x.classList.toggle('on', Number(x.dataset.y) === y));
+    if ($('#hm-year').matches('select')) $('#hm-year').value = String(y);
+    loadHeat();
+  };
   $('#st-range').addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (!b) return; range = b.dataset.r; $$('#st-range button').forEach((x) => x.classList.toggle('on', x === b)); $('#st-year').value = ''; load(); });
   $('#st-year').addEventListener('change', (e) => {
     if (!e.target.value) return;
@@ -218,11 +227,12 @@ export async function stats(view, stale) {
     $$('#st-range button').forEach((x) => x.classList.remove('on'));
     load();
     const y = /^year:\d{4}$/.test(range) ? Number(range.slice(5)) : null;
-    if (y && y !== heatYear && years.includes(y)) { heatYear = y; $$('#hm-year button').forEach((x) => x.classList.toggle('on', Number(x.dataset.y) === y)); loadHeat(); }
+    if (y && y !== heatYear && years.includes(y)) showYear(y);
   });
   $('#st-plat').addEventListener('change', (e) => { platform = e.target.value; load(); loadHeat(); });
   $('#st-est').addEventListener('change', (e) => { estimates = e.target.checked ? 'include' : 'exclude'; load(); loadHeat(); });
-  $('#hm-year').addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (!b) return; heatYear = Number(b.dataset.y); $$('#hm-year button').forEach((x) => x.classList.toggle('on', x === b)); loadHeat(); });
+  $('#hm-year').addEventListener('click', (e) => { const b = e.target.closest('[data-y]'); if (b) showYear(Number(b.dataset.y)); });
+  $('#hm-year').addEventListener('change', (e) => showYear(Number(e.target.value)));
   await Promise.all([load(), loadHeat()]);
 }
 
@@ -235,7 +245,7 @@ function highlightsCard(s) {
   const day = (k) => new Date(`${k}T12:00`).getTime();
   const col = (title, inner) => `<div class="hlc"><div class="eyebrow">${title}</div>${inner}</div>`;
   return `<div class="card" style="margin-top:16px"><div class="card-h"><h2>Highlights</h2><span class="tiny muted">${esc(s.range.label)}</span></div><div class="hl-cols">
-    ${col('New games', ng.count ? `<div class="rv">${ng.count}</div><div class="list">${ng.items.slice(0, 4).map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g, '', 'width:32px')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">first played ${fmtDate(day(g.first_day))}</div></div></a>`).join('')}</div>${ng.count > 4 ? `<p class="tiny muted" style="margin:6px 0 0">and ${ng.count - 4} more</p>` : ''}` : '<p class="small muted">No new games in this range.</p>')}
+    ${col('New games', ng.count ? `<div class="rv">${ng.count.toLocaleString()}</div><div class="list">${ng.items.slice(0, 4).map((g) => `<a class="item" href="/game/${g.game_id}" data-link>${cover(g, '', 'width:32px')}<div class="grow"><div class="ttl ellipsis">${esc(g.title)}</div><div class="sub">first played ${fmtDate(day(g.first_day))}</div></div></a>`).join('')}</div>${ng.count > 4 ? `<p class="tiny muted" style="margin:6px 0 0">and ${(ng.count - 4).toLocaleString()} more</p>` : ''}` : '<p class="small muted">No new games in this range.</p>')}
     ${!a ? '' : col('Achievements', a.unlocked ? `<div class="rv">${a.unlocked.toLocaleString()}</div><div class="small muted">unlocked in ${plural(a.games, 'game')}${a.points ? ` · ${a.points.toLocaleString()} G` : ''}</div>${a.rarest && shows('rarity') ? `<a class="item" style="margin-top:8px" href="/game/${a.rarest.game_id}" data-link><div class="grow"><div class="ttl ellipsis">Rarest: ${esc(a.rarest.name || 'Hidden')}</div><div class="sub ellipsis">${esc(a.rarest.title)}</div></div>${rarityText(a.rarest)}</a>` : ''}` : '<p class="small muted">None unlocked in this range.</p>')}
     ${col('Most varied day', v ? `<a class="rv" href="/sessions?from=${v.day}&to=${v.day}" data-link title="See the sessions">${plural(v.games, 'game')}</a><div class="small muted">on ${fmtDate(day(v.day), { weekday: 'long', month: 'short', day: 'numeric' })}</div>` : '<p class="small muted">One game a day at most.</p>')}
   </div></div>`;
@@ -246,6 +256,6 @@ function genreCard(t) {
   if (!t?.items?.length || !shows('genres')) return '';
   const max = t.items[0].minutes;
   return `<div class="card"><div class="card-h"><h2>Genres</h2><a href="/insights#ins-genres" data-link class="tiny">More</a></div>
-    ${t.items.map((x) => `<a class="mrow mlink" href="${tagHref('genre', x.name)}" data-link><span class="ml">${esc(x.name)}</span><span class="mbar"><i style="width:${(x.minutes / max) * 100}%;background:var(--accent2)"></i></span><span class="mv">${fmtMin(x.minutes, { short: true })}</span></a>`).join('')}
-    <p class="tiny muted" style="margin:8px 0 0">A game counts in each of its genres · ${t.coverage.matched_games} of ${plural(t.coverage.games, 'game')} have genres.</p></div>`;
+    <div class="mrows">${t.items.map((x) => `<a class="mrow mlink" href="${tagHref('genre', x.name)}" data-link><span class="ml">${esc(x.name)}</span><span class="mbar"><i style="width:${(x.minutes / max) * 100}%;background:var(--accent2)"></i></span><span class="mv">${fmtMin(x.minutes, { short: true })}</span></a>`).join('')}</div>
+    <p class="tiny muted" style="margin:8px 0 0">A game counts in each of its genres · ${t.coverage.matched_games.toLocaleString()} of ${plural(t.coverage.games, 'game')} have genres.</p></div>`;
 }
