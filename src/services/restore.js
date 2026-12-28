@@ -165,6 +165,14 @@ function replace(db, source) {
       cursor = rows.at(-1).cursor_id;
     }
   }
+  // How far along locked achievements are goes back with them. A copy from before that was kept has none.
+  if (source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='achievement_progress'").get()) {
+    const put = db.prepare('INSERT INTO achievement_progress(entry_id,ach_id,current,target) VALUES (?,?,?,?)');
+    const read = source.prepare('SELECT rowid AS cursor_id,entry_id,ach_id,current,target FROM achievement_progress WHERE rowid > ? ORDER BY rowid LIMIT 250');
+    for (let cursor = 0, rows; (rows = read.all(cursor)).length; cursor = rows.at(-1).cursor_id) {
+      for (const r of rows) put.run(r.entry_id, r.ach_id, r.current, r.target);
+    }
+  }
   rememberSeparatePlays(db, source);
   flushRollups(db);
   if (db.prepare('PRAGMA foreign_key_check').get() || JSON.stringify(summary(db)) !== JSON.stringify(summary(source)))
