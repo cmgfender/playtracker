@@ -41,6 +41,7 @@ describe('kept with the copy', () => {
   afterEach(() => { app.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const call = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); const data = await r.json(); assert.equal(r.status, 200, `${url} ${JSON.stringify(data).slice(0, 200)}`); return data; };
   const backup = async () => { await call('POST', '/backups', {}); return (await call('GET', '/backups')).files[0].name; };
+  const storePage = (...rows) => tx(db, () => storeAchievements(db, entryId, read(...rows)));
   const store = (...rows) => tx(db, () => storeAchievements(db, entryId, read(...rows), { complete: true }));
   const shown = async () => Object.fromEntries((await call('GET', `/games/${gameId}/achievements`)).items.map((x) => [x.id, x.progress && `${x.progress.current}/${x.progress.target}`]));
 
@@ -52,12 +53,12 @@ describe('kept with the copy', () => {
     store(row('1', [need('37', '50')]), row('2', [need('0', '10')], 'NotStarted'), row('3', [need('4', '9')]));
     assert.equal(writes(), before);
     // one page of a list says nothing of the achievements on the others
-    store(row('1', [need('41', '50')]));
+    storePage(row('1', [need('41', '50')]));
     assert.deepEqual(await shown(), { 1: '41/50', 2: null, 3: '4/9' });
-    store(row('1', [need('50', '50')], 'Achieved', '2026-01-02T03:04:05Z'), row('3', [need('0', '9')]));
+    storePage(row('1', [need('50', '50')], 'Achieved', '2026-01-02T03:04:05Z'), row('3', [need('0', '9')]));
     assert.deepEqual(await shown(), { 1: null, 2: null, 3: null });
     // a later glitch that calls it locked takes neither the unlock back nor brings a count
-    store(row('1', [need('3', '50')]));
+    storePage(row('1', [need('3', '50')]));
     assert.deepEqual(await shown(), { 1: null, 2: null, 3: null });
     assert.equal(db.prepare('SELECT COUNT(*) n FROM achievement_progress').get().n, 0);
   });
