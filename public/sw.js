@@ -161,19 +161,18 @@ async function apiResponse(e, url) {
   let res;
   try {
     res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req);
+    // Setup can happen on another device. Any marked reply may be the first one
+    // this tab sees, including a failed read or logout. Retire pending solo reads
+    // before trying the offline fallback, even if the reply is a non-JSON error.
+    if (res.headers.get('X-Vestigo-Household') === '1') {
+      generation++;
+      await updateCache(revoke);
+      return res;
+    }
     if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
   } catch (err) {
     if (req.method !== 'GET') throw err;
     return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
-  }
-  // Household libraries require a live server. A shared browser must never fall back
-  // to the last person's API cache, including answers from before setup.
-  if (res.headers.get('X-Vestigo-Household') === '1') {
-    if (status || url.pathname.startsWith('/api/v1/household/')) {
-      generation++;
-      await updateCache(revoke);
-    }
-    return res;
   }
   const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
   if (epoch !== generation) return res;
