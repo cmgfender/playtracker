@@ -485,11 +485,16 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await h.settle(); // the sections redraw for it, which would take the tooltip away again
       // keyboard: the punchcard's arrow keys read each hour out
       const punch = sec('when').locator('.chart.punch');
-      await punch.focus();
       assert.equal(await punch.getAttribute('role'), 'group');
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('ArrowDown');
-      const live = await punch.locator('.chart-live').innerText();
+      // A section that reloads late draws its chart again, and the new chart has heard no keys: start over on it.
+      let live = '';
+      await waitUntil(async () => {
+        await punch.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowDown');
+        live = await punch.locator('.chart-live').innerText();
+        return live !== '' && (await punch.locator('.tip.on').count()) === 1;
+      }, { message: 'the punchcard answers the arrow keys' });
       assert.match(live, /^Tuesday .+: /, `the second row's first hour is read out ("${live}")`);
       assert.equal(await punch.locator('.tip.on').count(), 1, 'its tooltip shows');
       clean(h);
