@@ -1090,6 +1090,10 @@ export function addPlaySheet(game = null, { onDone = rerender, alt = [], detaile
           setTimeout(() => (l.form ? logSessionModal(picked, onDone) : l.run(typed)), 0);
         });
       },
+      same: {
+        yes: (entry) => { const g = picked; addDrafts.delete(draftKey); import('./when.js').then((m) => m.whenDialog(entry, { game: g, onDone })).catch(fail); },
+        no: () => say.separate(),
+      },
       request: async (dry) => {
         const { sessions, plays } = say.split();
         const ptMins = plays.reduce((a, p) => a + (p.minutes || 0), 0);
@@ -1165,7 +1169,6 @@ async function editSessionModal(id, onDone = rerender) {
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
   if (!wanted()) return;
   const explain = error => ({
-    'ended_at must be after started_at': 'Choose an end time after the start time.',
     'minutes do not fit between started_at and ended_at': 'Choose a longer time range or reduce the minutes played.',
     'minutes must be between 1 and 10080': 'Enter between 1 and 10,080 minutes.',
     'Session not found': 'This session was removed. Close the editor and reopen Sessions.'

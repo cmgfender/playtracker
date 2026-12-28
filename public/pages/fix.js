@@ -350,9 +350,20 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
           go.disabled = false;
         } catch (e) {
           if (my !== seq || !el.isConnected || stale(e)) return;
-          out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p><button type="button" class="btn sm" data-retry>Retry preview</button>`;
           out.style.minHeight = '';
-          out.querySelector('[data-retry]').addEventListener('click', show);
+          // an account already counts hours that may be this very play: the question and its two answers
+          const twin = sel.same && e.data?.code === 'same_play_possible' && e.data.offer;
+          if (twin) {
+            out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(twin.account_name)} already counts ${exactPlaytime(twin.minutes)} of this game from before ${BRAND.name} was watching. Were those hours this play?</p>
+              <div class="fx-same"><button type="button" class="btn sm" data-same="yes">Yes, set when I played them</button><button type="button" class="btn sm" data-same="no">No, add this play too</button></div>`;
+            out.querySelector('[data-same="yes"]').addEventListener('click', () => { const { same } = sel; close(); same.yes(twin.entry_id); });
+            out.querySelector('[data-same="no"]').addEventListener('click', () => { sel.same.no(el); show(); });
+            return;
+          }
+          // (refused for what it says: the same again would be refused again, so change it instead)
+          const again = e.status !== 400;
+          out.innerHTML = `<p class="fx-warn">${icon('info', 'ic-inline')}${esc(e.message)}</p>${again ? '<button type="button" class="btn sm" data-retry>Retry preview</button>' : ''}`;
+          out.querySelector('[data-retry]')?.addEventListener('click', show);
         }
       };
       el.addEventListener('click', (e) => {
@@ -1014,8 +1025,11 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     /** Another game (the Add play sheet): read again with what it knows. */
     setGame: (g2, hint2) => { g = g2; hint = hint2 || {}; gc = gameCtx(g2, hint2); if (state.text) render(true); },
     redo: () => render(true),
+    /** "No, another play": not the hours an account already counts (until the sentence changes). */
+    separate: () => { state.answers.separate = true; },
     body: (keep) => {
       const ps = edited().filter((p) => !p.session).map((p) => playBody(p, state.text));
+      if (state.answers.separate) ps.forEach((b) => { b.separate = true; });
       if (keep) ps.forEach((b) => { b.keep_assumed = true; });
       return ps.length === 1 ? ps[0] : { plays: ps, said: state.text.slice(0, 300) };
     },
@@ -1052,6 +1066,10 @@ export function playthroughSheet(g, { onDone = rerender } = {}) {
         return hint.on ? 'Say where you played it. Tap a suggestion to fill it in.' : 'Say where you played it.';
       },
       mount: (el, show) => { mountPlaythroughFields(el, id, show); say = mountSay(el, id, g, hint, show, { ctx: { sessions: false } }); },
+      same: {
+        yes: (entry) => import('./when.js').then((m) => m.whenDialog(entry, { game: g, onDone })).catch(fail),
+        no: (el) => { if (sayOn()) say.separate(); else el.querySelector(`[data-pt="${id}"] [name=separate]`).checked = true; },
+      },
       request: async (dry, el) => {
         const fromSay = sayOn();
         const keep = !!el.querySelector(`[data-pt="${id}"] [name=keep_assumed]`)?.checked;

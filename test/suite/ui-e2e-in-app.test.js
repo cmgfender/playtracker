@@ -313,6 +313,32 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('hours an account may already count: asked, and one tap answers even while typing', async () => {
+    const { page, close } = await inApp('/library');
+    const sent = [];
+    await page.route(/\/games\/\d+\/playthroughs\?dry_run=true/, async (r) => {
+      const body = r.request().postDataJSON(); sent.push(body.separate);
+      if (body.separate) return r.continue();
+      return r.fulfill({ status: 409, json: { error: 'Already counted', code: 'same_play_possible', offer: { entry_id: 1, account_name: 'Demo Steam', minutes: 5400 } } });
+    });
+    try {
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await page.locator('#view').getByRole('button', { name: 'Add play', exact: true }).first().tap();
+      const box = page.locator('.overlay .modal textarea');
+      await box.fill('10 hours in 1999 on N64');
+      await page.locator('[data-same="no"]').waitFor();
+      assert.match(await page.locator('.fx-body').innerText(), /Demo Steam already counts 90h .*Were those hours this play\?/s);
+      assert.equal(await page.locator('[data-retry]').count(), 0, 'no "Retry preview": the same would be refused again');
+      await box.focus(); // (the hint above the box is hidden while you type: leaving the box moves everything down)
+      await page.locator('[data-same="no"]').tap();
+      await page.locator('#fx-go:enabled').waitFor();
+      assert.deepEqual(sent, [false, true]);
+      await box.fill('12 hours in 1999 on N64'); // another sentence: asked again
+      await waitUntil(() => sent.length === 3, { message: 'asked again' });
+      assert.equal(sent[2], false);
+    } finally { await close(); }
+  });
+
   test('typing in a step of a sheet: no Save in the header until the last step has one', async () => {
     const { page, close } = await inApp('/library');
     try {

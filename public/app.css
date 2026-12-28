@@ -2580,6 +2580,7 @@ label.fx-choice:has(input:focus-visible) { outline: 2px solid var(--accent); out
 .say-help-row { display: grid; gap: 4px; }
 .say-guess { text-decoration: underline dashed; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 .say-ask { display: grid; gap: 6px; }
+.fx-same { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .say-fields > summary { cursor: pointer; color: var(--muted); margin: 4px 0 8px; min-height: 32px; display: flex; align-items: center; }
 .say-fields[open] > summary { margin-bottom: 10px; }
 .say-fields > summary { list-style: none; gap: 6px; }
