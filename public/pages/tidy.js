@@ -60,7 +60,7 @@ export async function tidyPage(view, stale) {
   const hist = rev?.meter ? Object.values(rev.meter).reduce((a, x) => a + x, 0) : 0;
   const good = rev?.meter ? rev.meter.high + rev.meter.manual + rev.meter.medium : 0;
   const meter = (label, have, of, sub, href, unit = '') => `<a class="kpi tidy-meter" href="${href}" data-link>
-      <div class="label">${label}</div><div class="value">${unit ? fmtHours(have, 0) : have.toLocaleString()}<small>of ${unit ? `${fmtHours(of, 0)}h` : of.toLocaleString()}</small></div>
+      <div class="label">${label}</div><div class="value">${unit ? fmtHours(have, 0) : have.toLocaleString()} <small>of ${unit ? `${fmtHours(of, 0)}h` : of.toLocaleString()}</small></div>
       <div class="tidy-bar" aria-hidden="true"><i style="width:${of ? Math.round((have / of) * 100) : 100}%"></i></div><div class="sub">${sub}</div></a>`;
   const quick = (id, ic, title, why, n, sample, cta = `Review ${n.toLocaleString()}`) => `<div class="item tidy-quick" data-quick="${id}">
       <span class="tidy-ic" aria-hidden="true">${icon(ic)}</span>

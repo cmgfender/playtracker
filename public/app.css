@@ -524,12 +524,17 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .cover .ph .ini { display: none; }
 .item .cover .ph .full, .hbar .cover .ph .full, .lib-list .cover .ph .full, .row > .cover .ph .full { display: none; }
 /* (a thumbnail gives its letters the whole width: with the padding of a full cover they had none left and vanished) */
-:is(.item, .hbar, .lib-list, .sg-alt, .pal-opt) .cover .ph, :is(.row, .era-row) > .cover .ph { padding: 0; }
+:is(.item, .hbar, .lib-list, .sg-alt, .pal-opt, .sg-fb-game, .fx-li) .cover .ph, :is(.row, .era-row) > .cover .ph { padding: 0; }
 .item .cover .ph .ini, .hbar .cover .ph .ini, .lib-list .cover .ph .ini, .row > .cover .ph .ini { display: block; font-size: clamp(0.625rem, 40cqi, 0.8125rem); }
 .cover .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 800; font-size: min(0.875rem, 15cqi); line-height: 1.15; overflow-wrap: anywhere; container-type: size; color: var(--ph-ink); letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.3); }
 :root[data-theme="light"] .cover .ph { text-shadow: none; }
 /* a title breaks between words, hyphenated where it must ("Bal-dur's", never "Bald / ur's") */
 .cover .ph .full { overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; font-size: min(1em, 15cqi); }
+/* a cover too small for its title (a name in 2 to 8px letters) shows its initials instead */
+@container (max-width: 60px) {
+  .cover .ph .full { display: none; }
+  .cover .ph .ini { display: block; font-size: min(1.5rem, 40cqi); }
+}
 /* a thumbnail too small for letters (3-6px initials read as specks) is its tint alone */
 @container (max-width: 22px) { .cover .ph .ini { display: none !important; } }
 /* grid and carousel tiles name the game in their caption, so the cover shows a monogram, not the title again */
@@ -599,6 +604,7 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .item .cover { width: 38px; border-radius: 8px; }
 .item .ttl { font-weight: 600; }
 .item .sub { font-size: 0.8125rem; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.item .sub.ellipsis { display: block; } /* (a flex box cuts its text with no dots) */
 /* long lists: rows off screen skip layout and paint; the inline padding keeps focus rings inside the row's paint box */
 .list > .item { content-visibility: auto; contain-intrinsic-block-size: auto 48px; padding-inline: 4px; margin-inline: -4px; }
 .measured .list > .item { content-visibility: visible; } /* (app.js scrollBack) */
@@ -610,6 +616,12 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .game-cols > .stack > * + * { margin-top: 10px; }
 }
 .sess .when-c { display: none; }
+/* a session's note: the dot before it hangs in the gap, and is cut away when the note starts a line of its own */
+.sess .sub { column-gap: 10px; overflow-x: clip; }
+.sess .sub > .dot { margin-right: -4px; }
+.sess .sub .note { position: relative; min-width: 0; max-width: 100%; }
+.sess .sub .note > .ellipsis { display: block; }
+.sess .sub .note::before { content: "·"; position: absolute; left: -7px; }
 .sess .sub .badge .sm { display: none; text-transform: none; }
 @media (max-width: 600px) { .sess .sub .badge .sm { display: inline; } }
 /* a long "sometime between…" wraps beside its platform dot in a narrow card, never under it; before a
@@ -635,13 +647,14 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
   .list.dated > .day-h:first-child + .item { border-top: 0; }
   .sess .cover { width: 30px; }
   .sess .cover .ph .ini { font-size: min(0.75rem, 34cqi); }
-  .sess .sub { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; overflow: hidden; font-size: 0.75rem; }
+  .sess .sub > .dot { margin-right: 0; }
+  .sess .sub { flex-wrap: wrap; gap: 2px 6px; white-space: nowrap; overflow: hidden; font-size: 0.75rem; }
   .sess .sub > * { flex: none; }
   .sess .sub .who { flex: 0 1 auto; max-width: 9em; }
   .sess .sub .when, .sess .sub .note { display: none; }
   /* the time is what the row is for: it keeps its room, and a badge without room beside it takes a second
      line whole ("manual" was cut to "manu" on a phone 360px wide) */
-  .sess .sub .when-c { display: inline; flex: none; }
+  .sess .sub .when-c { display: inline; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 14px); white-space: normal; } /* (a long one wraps beside its platform's dot, not under it) */
   .sess .sub .badge { flex: none; padding-inline: 6px; }
   .sess .sub .badge > .dot { display: none; } /* (its word says the same, and fits beside the time without it) */
   /* short badges, so the row's one line holds them: exact is its green dot alone (its title says it), the console
@@ -1104,7 +1117,7 @@ select.input.sm { padding-right: 26px; }
 .sg-alt .ttl { display: block; font-weight: 600; font-size: 0.875rem; }
 .sg-alt .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.8125rem; color: var(--muted); line-height: 1.3; margin-top: 2px; }
 .sg-alt > svg { color: var(--muted); }
-.sg-foot { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; align-items: baseline; }
+.sg-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
 .linkbtn { border: 0; background: none; padding: 2px 0; font: inherit; cursor: pointer; }
 .linkbtn.tiny { font-size: 0.75rem; }
 .linkbtn.small { font-size: 0.8125rem; }
@@ -1986,7 +1999,7 @@ a.lg-ce .lg-ce-name { color: var(--accent-ink); text-decoration: underline; text
 @media (hover: hover) { .wk7-top a:hover { text-decoration: underline; } }
 .wk7-top span { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wk7-d { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 6px; font-size: 0.75rem; color: var(--muted); text-align: center; }
-@media (prefers-reduced-motion: reduce) { .fixes .fx-chev { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fixes .fx-chev, .modal details:has(.sg-taste-row) > summary::before { transition: none; } }
 
 /* ---------- section bars (Activity, You) and the You overview ---------- */
 .subnav { margin: -8px 0 18px; }
@@ -2343,6 +2356,9 @@ a.card:active { transform: scale(.99); transition-duration: 0s; }
   .ms-fig { overflow-wrap: anywhere; }
   .fixes > summary { flex-wrap: wrap; }
   .fixes > summary .grow { min-width: 2ch; }
+  html.big-type .fixes > summary { flex-wrap: nowrap; } /* (the arrow fell to a line of its own) */
+  html.big-type .fixes > summary > :is(b, .grow) { min-width: 0; }
+  html.big-type .fixes > summary > svg { flex: none; }
   .seg { flex-wrap: wrap; max-width: 100%; }
   .hero-life, .ach-meta { flex-wrap: wrap; }
 }
@@ -2792,6 +2808,8 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .sg-sub { font-size: 1rem; margin: 18px 0 6px; }
 .sg-taste-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
 .sg-taste-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.sg-taste-row .ttl { font-weight: 600; }
+.sg-taste-row .sub { font-size: 0.8125rem; color: var(--muted); }
 .sg-taste-row .seg { flex: none; max-width: 100%; }
 .sg-taste-row { flex-wrap: wrap; }
 .sg-taste-row:not(.sg-dial) .grow { flex: 1 1 150px; }
@@ -2800,6 +2818,9 @@ html.big-type .lg-card .sub .nowrap { white-space: normal; }
 .sg-dial { flex-wrap: wrap; }
 .sg-dial .grow { min-width: max-content; }
 .sg-dialog details > summary, .modal details:has(.sg-taste-row) > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+html:not(.in-app) .modal details:has(.sg-taste-row) > summary { gap: 8px; font-weight: 600; color: var(--accent-ink); }
+html:not(.in-app) .modal details:has(.sg-taste-row) > summary::before { content: "›"; font-size: 1.1em; transition: transform .15s; }
+.modal details:has(.sg-taste-row)[open] > summary::before { transform: rotate(90deg); }
 html.big-type .sg-taste-row { flex-wrap: wrap; }
 html.big-type .sg-taste-row .seg { flex-wrap: wrap; } /* (every choice in view: a strip that scrolls sideways hides the last one) */
 /* ---------- Settings: a list of sections that open one at a time (beside the list on a wide screen, in its place on a phone) ---------- */
