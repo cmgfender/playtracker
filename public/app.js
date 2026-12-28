@@ -161,7 +161,7 @@ export const CONSOLE_NAMES = {
 };
 // their hues (close to the machine's own colours), and the letters on their badges; any other gets a hue from its name
 const CONSOLE_HUE = {
-  nes: 4, snes: 262, n64: 140, gamecube: 248, wii: 192, wiiu: 200, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
+  nes: 4, snes: 262, n64: 48, gamecube: 268, wii: 172, wiiu: 186, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
   dreamcast: 22, ps1: 218, ps2: 230, ps3: 206, ps4: 214, ps5: 222, psp: 196, vita: 204, xbox_og: 104, x360: 92, xone: 120, xsx: 132, atari2600: 28, atari5200: 36,
   atari7800: 44, lynx: 50, jaguar: 0, gamegear: 172, segacd: 222, sega32x: 48, tg16: 18, neogeo: 46, virtualboy: 356, colecovision: 200, intellivision: 32, c64: 242,
   amiga: 8, zxspectrum: 300,
@@ -182,7 +182,7 @@ export function plat(p) {
   if (Object.hasOwn(CONSOLE_HUE, p)) h = CONSOLE_HUE[p];
   const own = (names) => (Object.hasOwn(names, p) ? names[p] : '');
   const label = own(CONSOLE_NAMES) || own(STORES) || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
-  return { label, color: `hsl(${h} 70% 60%)`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
+  return { label, color: `hsl(${h} 70% var(--console-l, 60%))`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');

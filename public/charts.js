@@ -82,6 +82,7 @@ function draw(c, size) {
   const H = out.h || h;
   el.querySelector(':scope > svg')?.remove();
   // SVG references resolve across the entire page, including hidden charts.
+  el.toggleAttribute('data-fine', !!out.fine); // (marks too small for the patterns: the legend beside it follows)
   const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
   el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${cssColor(graphic)}</svg>`);
   c.w = w; c.h = size ? h : el.clientHeight; // a drawing that sets its own height has just changed the box's
@@ -226,6 +227,15 @@ const r1 = (v) => Math.round(v * 10) / 10;
 // wider, so the room labels need grows with the root font size, or months overlap ("NovDec")
 const remScale = () => { try { return (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16; } catch { return 1; } };
 export const textWidth = (s) => String(s).length * 6.9 * remScale();
+/** Width of a game's title in 12px semibold, letter by letter: capitals are twice as wide as "il". */
+const titleWidth = (s) => [...String(s)].reduce((w, c) => w + (/[MWm@%…\u2E80-\uFFFF]/.test(c) ? 11 : /[A-Z&]/.test(c) ? 8.3 : /[iljtfrI.,:;'’|! ]/.test(c) ? 4 : 6.8), 0) * remScale();
+/** A title cut with an ellipsis to fit `room` px. */
+export function fitTitle(s, room) {
+  if (titleWidth(s) <= room) return s;
+  let t = [...s];
+  while (t.length > 1 && titleWidth(`${t.join('')}…`) > room) t = t.slice(0, -1);
+  return `${t.join('').trimEnd()}…`;
+}
 
 // tick steps in minutes: 5-30m, then 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100…h
 const HOUR_STEPS = [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80];
@@ -277,6 +287,26 @@ export function xLabels(a, items) {
     out += `<text x="${r1(cx)}" y="${a.H - 5}" text-anchor="middle">${esc(text)}</text>`;
   }
   return out;
+}
+
+/**
+ * The x axis of a series of periods: every k-th label, so none is narrower than its text. Labels that
+ * open a year (`year: true`) go first, and the others fill the room between them.
+ */
+function periodLabels(a, labels, X) {
+  const every = everyFor(labels, a.W - a.x);
+  if (!labels.some((l) => l.year)) return xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const placed = [];
+  const place = (l, i) => {
+    const half = textWidth(l.label) / 2;
+    const cx = Math.min(a.W - half - 2, Math.max(a.x - 2 + half, X(i)));
+    if (placed.some((p) => cx - half < p.r + 6 && cx + half > p.l - 6)) return;
+    placed.push({ i, l: cx - half, r: cx + half, cx, text: l.label });
+  };
+  labels.forEach((l, i) => { if (l.year) place(l, i); });
+  let from = 0;
+  labels.forEach((l, i) => { if (l.year) from = i; else if ((i - from) % every === 0 && l.label) place(l, i); });
+  return placed.sort((p, q) => p.i - q.i).map((p) => `<text x="${r1(p.cx)}" y="${a.H - 5}" text-anchor="middle">${esc(p.text)}</text>`).join('');
 }
 
 /** A bar whose top corners are rounded (radius r) and whose foot sits square on the baseline. */
@@ -337,6 +367,20 @@ const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'r
 const HISTORY_ORDER = { imported: 60, confirmed: 70, anchored: 80, estimated: 98, assumed: 99 };
 const stackRank = (k) => HISTORY_ORDER[k] ?? (STACK_ORDER.includes(k) ? STACK_ORDER.indexOf(k) : 50);
 
+// Bars narrower than this can't show a 6px pattern: every kind of history is one paler shade there.
+const PATTERN_MIN = 11;
+/** The segments of a narrow bar: tracked play as it is, all history of one color added up into a paler shade of it. */
+function plainHistory(stack) {
+  const out = []; const pale = new Map();
+  for (const s of stack) {
+    if (!(s.key in HISTORY_ORDER)) { out.push(s); continue; }
+    const c = s.flat || ACCENT;
+    if (!pale.has(c)) { pale.set(c, { key: 'estimated', value: 0, color: `color-mix(in srgb, ${c} 48%, var(--panel))` }); out.push(pale.get(c)); }
+    pale.get(c).value += s.value;
+  }
+  return out;
+}
+
 registerChart('bar', (data, opts, box) => {
   const { color = 'var(--accent-mark)', unit = 'min' } = opts;
   const n = Math.max(1, data.length);
@@ -348,6 +392,7 @@ registerChart('bar', (data, opts, box) => {
   const gap = Math.max(1, Math.min(6, slot * 0.28));
   const bw = Math.max(1, Math.min(opts.maxBar || 44, slot - gap));
   const rad = Math.min(4, bw / 2);
+  const fine = bw < PATTERN_MIN;
   let marks = '';
   let hits = '';
   data.forEach((d, i) => {
@@ -355,13 +400,13 @@ registerChart('bar', (data, opts, box) => {
     const tip = d.tip || `${d.name || d.label}: ${fmtMin(d.value)}`;
     let topY = a.y + a.h;
     if (d.stack && d.stack.length) {
-      const segs = d.stack.filter((z) => z.value > 0).sort((p, q) => stackRank(p.key) - stackRank(q.key));
+      const segs = (fine ? plainHistory(d.stack) : d.stack).filter((z) => z.value > 0).sort((p, q) => stackRank(p.key) - stackRank(q.key));
       segs.forEach((s, j) => {
         const h = (s.value / scale0.max) * a.h;
         topY -= h;
         // a 1px line in the card colour splits the segments; only the top one is rounded
         const shape = j === segs.length - 1 ? `<path class="mk" d="${barTop(x, topY, bw, h, rad)}"` : `<rect class="mk" x="${r1(x)}" y="${r1(topY)}" width="${r1(bw)}" height="${r1(h)}"`;
-        marks += `${shape} data-key="${esc(s.key || '')}" fill="${s.color}" stroke="var(--panel)" stroke-width="1"/>`;
+        marks += `${shape} data-key="${esc(s.key || '')}" fill="${s.color}" stroke="var(--panel)" stroke-width="${fine ? 0.5 : 1}"/>`;
       });
     } else if (d.value > 0) {
       const h = Math.max(2, (d.value / scale0.max) * a.h);
@@ -370,11 +415,11 @@ registerChart('bar', (data, opts, box) => {
     }
     hits += hit(a.x + i * slot, a.y, slot, a.h, d.href ? `${tip} · ${opts.hrefHint || 'open'}` : tip, topY, d.href);
   });
-  // labels at most every 32px (wider labels need more), thinned again by xLabels() if they would touch
-  const lw = Math.max(32, Math.max(0, ...data.map((d) => textWidth(d.label || ''))) + 10);
-  const every = opts.labelEvery || Math.ceil(n / Math.max(1, Math.floor(a.w / lw)));
-  const labels = xLabels(a, data.map((d, i) => ({ x: a.x + i * slot + slot / 2, text: i % every === 0 ? d.label : '' })));
+  // labels at most every 32px (wider labels need more), thinned again if they would touch
+  const mid = (i) => a.x + i * slot + slot / 2;
+  const labels = opts.labelEvery ? xLabels(a, data.map((d, i) => ({ x: mid(i), text: i % opts.labelEvery === 0 ? d.label : '' }))) : periodLabels(a, data, mid);
   return {
+    fine: fine && data.some((d) => d.stack?.some((s) => s.value > 0 && s.key in HISTORY_ORDER)),
     defs: defsFor(marks),
     svg: `<g class="axis">${yAxis(a, scale0, fmt)}${labels}</g>${marks}${hits}`,
     label: opts.summary ? opts.summary(data) : summarize(opts.title || 'Playtime', data),
@@ -404,7 +449,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     if (fit >= 8) { gap = 2; cell = fit; }
   }
   const pitch = cell + gap;
-  const max = Math.max(60, ...Object.values(days));
+  const max = heatTop(days);
   const color = heatColor(max);
   let rects = '';
   let months = '';
@@ -449,6 +494,17 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
   };
 });
 
+/**
+ * The minutes at the top of the scale. One marathon day would leave every other day in the palest
+ * shade, so the scale ends a little over a long day (9 in 10 are shorter); the darkest shade starts
+ * at a round half hour, which the legend names.
+ */
+export function heatTop(days) {
+  const played = Object.values(days).filter((m) => m > 0).sort((x, y) => x - y);
+  const max = Math.max(60, played.at(-1) || 0);
+  const long = played.length >= 10 ? Math.min(max, 1.5 * played[Math.floor((played.length - 1) * 0.9)]) : max;
+  return Math.max(30, Math.floor((long * 0.6) / 30) * 30) / 0.6;
+}
 function heatColor(max) {
   const levels = [0, 0.15, 0.35, 0.6, 1];
   return (m) => {
@@ -460,7 +516,7 @@ function heatColor(max) {
 
 /** Every day of a year; scrolls sideways where it does not fit and opens on the latest week with play. */
 export function heatmap(year, days, { weekStartsOn = 1, estimated = {} } = {}) {
-  const max = Math.max(60, ...Object.values(days));
+  const max = heatTop(days);
   const color = heatColor(max);
   return chart('heat', { year, days, estimated, weekStartsOn }, {
     scroll: `Activity in ${year}, by day`,
@@ -470,7 +526,7 @@ export function heatmap(year, days, { weekStartsOn = 1, estimated = {} } = {}) {
       const x = charts.get(el.dataset.chart)?.opts.openX;
       el.scrollLeft = x ? Math.max(0, x + 8 - el.clientWidth) : el.scrollWidth;
     },
-  }) + `<div class="row small muted heat-legend" aria-hidden="true">${Object.keys(estimated).length ? '<span class="hatch-dot dot"></span> estimated &nbsp;&nbsp;' : ''}Less ${[0, 0.1, 0.3, 0.55, 1].map((f) => `<span style="background:${color(f * max)}"></span>`).join('')} More</div>`;
+  }) + `<div class="row small muted heat-legend" aria-hidden="true">${Object.keys(estimated).length ? '<span class="hatch-dot dot"></span> estimated &nbsp;&nbsp;' : ''}Less ${[0, 0.1, 0.3, 0.55, 1].map((f) => `<span style="background:${color(f * max)}"></span>`).join('')} Over ${fmtMin(Math.round(max * 0.6))}</div>`;
 }
 
 // ---------- small fixed-size pieces ----------
@@ -499,7 +555,7 @@ export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) 
   }).join('');
   const aria = `${title}: ${segments.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}`;
   return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--track)" stroke-width="16"/>${arcs}
-    <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">${esc(label)}</text>
+    <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="${Math.min(20, r1(115 / Math.max(1, label.length)))}" font-weight="800">${esc(label)}</text>
     <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(sub)}</text></svg>`;
 }
 
@@ -661,8 +717,7 @@ registerChart('area', ({ labels, series }, opts, box) => {
     const x0 = Math.max(a.x, X(i) - slot / 2);
     hits += hit(x0, a.y, Math.min(a.x + a.w, X(i) + slot / 2) - x0, a.h, tip, Y(totals[i]));
   });
-  const every = everyFor(labels, a.w);
-  const xl = xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels(a, labels, X);
   return {
     defs: `<defs>${defs}</defs>`,
     svg: `<g class="axis">${yAxis(a, scale)}${xl}</g>${marks}${hits}`,
@@ -687,14 +742,13 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
   const bw = Math.max(1, slot - Math.min(3, slot * 0.3));
   const peak = (r) => Math.max(1, ...r.tracked.map((t, i) => t + (r.estimated[i] || 0)));
   const gmax = Math.max(1, ...rows.filter((r) => !r.others).map(peak));
-  const fit = Math.max(4, Math.floor(labelW / 6.6));
   let lanes = ''; let marks = ''; let hits = '';
   rows.forEach((r, k) => {
     const y = top + k * rowH;
     const foot = y + rowH - 5;
     const room = rowH - 10;
     const max = r.others ? peak(r) : gmax;
-    const t = r.title.length > fit ? `${r.title.slice(0, fit - 1).trimEnd()}…` : r.title;
+    const t = fitTitle(r.title, labelW);
     lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--track)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
     for (let i = 0; i < n; i++) {
       const tr = r.tracked[i] || 0; const es = r.estimated[i] || 0;
@@ -708,8 +762,7 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
     }
   });
   const H = top + rows.length * rowH + bottom;
-  const every = everyFor(labels, plotW);
-  const xl = xLabels({ x: x0, W: box.w, H }, labels.map((l, i) => ({ x: x0 + i * slot + slot / 2, text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels({ x: x0, W: box.w, H }, labels, (i) => x0 + i * slot + slot / 2);
   const games = rows.filter((r) => !r.others);
   const title = opts.title || 'What you played';
   return {
@@ -727,7 +780,7 @@ export const swimlanes = (data, opts = {}) => chart('lanes', data, opts);
  * cumulative_estimated, by_basis?, cumulative_by_basis? }] }, month by month from the first play to today.
  *
  * Drawn as columns (curve-spans.js): months with play keep a slot each, a long pause is a narrow
- * break cut through the plot ("4 yrs" under it), the quiet months since the last play are a short
+ * break cut through the plot ("4 yrs" over it), the quiet months since the last play are a short
  * dashed tail ("Quiet since May 2012"), so a game played for six months in 2011 reads as those six
  * months and not as fourteen flat years. History sits under tracked play, each kind in its own
  * pattern, the whole area fading toward the baseline so a block of assumed hours never outweighs
@@ -754,7 +807,7 @@ registerChart('curve', ({ series }, opts, box) => {
   const totals = cols.map(tot);
   const total = totals.at(-1) || 0;
   const scale = niceScale(Math.max(0, ...totals), { unit: 'min', target: ticksFor(box, 28 + strips) });
-  const a = plotArea(box, [...scale.ticks.map(scale.fmt), ...(strips ? ['Sessions'] : [])], { bottom: 20 + strips, right: 6 });
+  const a = plotArea(box, [...scale.ticks.map(scale.fmt), ...(strips ? ['Sessions'] : [])], { top: cols.some((c) => c.kind === 'gap') ? 24 : 8, bottom: 20 + strips, right: 6 });
   const Y = (v) => a.y + a.h - (v / scale.max) * a.h;
   const foot = a.y + a.h;
 
@@ -851,7 +904,7 @@ registerChart('curve', ({ series }, opts, box) => {
       const s = cols[i].s;
       if (!s.sessions) return;
       const hh = Math.max(2, (s.sessions / mx) * 16);
-      strip += `<rect x="${r1(X(i) - w / 2)}" y="${r1(sy + 16 - hh)}" width="${r1(w)}" height="${r1(hh)}" rx="1" fill="var(--accent2)"/>`;
+      strip += `<rect x="${r1(X(i) - w / 2)}" y="${r1(sy + 16 - hh)}" width="${r1(w)}" height="${r1(hh)}" rx="1" fill="var(--mark2)"/>`;
     });
     side += `<text x="${a.x - 8}" y="${sy + 12}" text-anchor="end">Sessions</text>`;
     sy += 22;
@@ -880,11 +933,12 @@ registerChart('curve', ({ series }, opts, box) => {
     hits += hit(x0, a.y, Math.max(1, x1 - x0), a.h + strips, tip, Y(totals[i]));
   });
 
-  // ---- labels: breaks and today first, then the first month of each year (with its year), then the rest
+  // ---- labels: today first, then the first month of each year (with its year), then the rest. How long a
+  // pause was stands over the plot, so it never takes the place of a year
   const yearsOnly = months.length > Math.floor(a.w / 34);
   const want = [];
   cols.forEach((c, i) => {
-    if (c.kind === 'gap') want.push({ x: X(i), text: spanWords(c.months, { short: true }), p: 0, cls: 'brk' });
+    if (c.kind === 'gap') want.push({ x: X(i), text: spanWords(c.months, { short: true }), p: 0, cls: 'brk', y: 13 });
     else if (c.kind === 'tail') want.push({ x: X(i), text: 'Now', p: 0, end: true });
     else if (c.kind === 'month') {
       const k = c.s.key; const first = i === 1 || c.after_gap || i === 0;
@@ -901,11 +955,11 @@ registerChart('curve', ({ series }, opts, box) => {
     for (const l of want.filter((w) => w.p === p)) {
       const half = textWidth(l.text) / 2;
       const cx = l.end ? Math.min(a.W - half - 2, l.x) : Math.min(a.W - half - 2, Math.max(a.x - 2 + half, l.x));
-      if (placed.some((q) => cx - half < q.r + 6 && cx + half > q.l - 6)) continue;
+      if (placed.some((q) => q.y === l.y && cx - half < q.r + 6 && cx + half > q.l - 6)) continue;
       placed.push({ ...l, cx, l: cx - half, r: cx + half });
     }
   }
-  const xl = placed.map((l) => `<text${l.cls ? ` class="${l.cls}"` : ''} x="${r1(l.cx)}" y="${a.H - 5}" text-anchor="middle">${esc(l.text)}</text>`).join('');
+  const xl = placed.map((l) => `<text${l.cls ? ` class="${l.cls}"` : ''} x="${r1(l.cx)}" y="${l.y ?? a.H - 5}" text-anchor="middle">${esc(l.text)}</text>`).join('');
 
   const title = opts.title || 'Playtime over time';
   const played = months.filter((c) => c.s.minutes > 0);
@@ -922,24 +976,29 @@ export const curveChart = (data, opts = {}) => chart('curve', data, { cls: 'bar'
 // ---------- scatter: completion vs hours ----------
 /**
  * data: { points: [{ x (minutes), y (0-100), tip, color? }] } in drawing order (keyboard order too).
- * x is logarithmic in hours, by decade.
+ * x is logarithmic in hours (1, 3, 10, 30, 100…), from just under the shortest game. Many games get
+ * smaller, fainter dots, each still as easy to press.
  */
 registerChart('scatter', ({ points }, opts, box) => {
   const hrs = points.map((p) => Math.max(1, p.x / 60));
-  const lo = 10 ** Math.floor(Math.log10(Math.min(...hrs, 10)));
-  const hi = 10 ** Math.ceil(Math.log10(Math.max(...hrs, lo * 10)));
+  const steps = [1, 3, 10, 30, 100, 300, 1000, 3000, 10_000, 30_000, 100_000];
+  const lo = steps.filter((s) => s <= Math.min(...hrs, 10)).at(-1) || 1;
+  const hi = steps.find((s) => s >= Math.max(...hrs, lo * 9)) || steps.at(-1);
   const yScale = { max: 100, ticks: [0, 25, 50, 75, 100], fmt: (t) => `${t}%` };
   const a = plotArea(box, ['100%%'], { top: 10, right: 8 }); // room for "100%" (the % is wider than the estimate)
   const L = (hh) => Math.log10(hh);
   const X = (m) => a.x + ((L(Math.max(lo, m / 60)) - L(lo)) / (L(hi) - L(lo))) * a.w;
   const Y = (p) => a.y + a.h - (Math.max(0, Math.min(100, p)) / 100) * a.h;
   let grid = ''; const xl = [];
-  for (let d = lo; d <= hi + 1e-9; d *= 10) {
+  for (const d of steps.filter((s) => s >= lo && s <= hi)) {
     const x = X(d * 60);
     if (d > lo) grid += `<line class="gridline" x1="${r1(x)}" x2="${r1(x)}" y1="${a.y}" y2="${a.y + a.h}"/>`;
     xl.push({ x, text: fmtMin(d * 60, { short: true }) });
   }
-  const dots = points.map((p) => `<circle class="pt" cx="${r1(X(p.x))}" cy="${r1(Y(p.y))}" r="4.5" fill="${p.color || 'var(--accent-mark)'}" fill-opacity=".85" stroke="var(--panel)" stroke-width="1.5" data-tip="${esc(p.tip)}"/>`).join('');
+  // as many dots as cover a quarter of the plot keep their size; more shrink, down to 2.5
+  const r = r1(Math.max(2.5, Math.min(4.5, Math.sqrt((a.w * a.h * 0.25) / (Math.PI * Math.max(1, points.length))))));
+  const look = r < 4.5 ? `fill-opacity=".7" stroke="transparent" stroke-width="${r1(2 * (5.25 - r))}" pointer-events="all"` : 'fill-opacity=".85" stroke="var(--panel)" stroke-width="1.5"';
+  const dots = points.map((p) => `<circle class="pt" cx="${r1(X(p.x))}" cy="${r1(Y(p.y))}" r="${r}" fill="${p.color || 'var(--accent-mark)'}" ${look} data-tip="${esc(p.tip)}"/>`).join('');
   const avg = points.length ? Math.round(sum(points.map((p) => p.y)) / points.length) : 0;
   const title = opts.title || 'Completion vs hours';
   return {
@@ -994,8 +1053,7 @@ registerChart('lines', ({ labels, series }, opts, box) => {
     const top = Math.min(...series.map((s) => (s.values[i] != null ? Y(s.values[i]) : a.y + a.h)));
     hits += hit(a.x + i * slot, a.y, slot, a.h, `${l.name}: ${parts.join(' · ') || 'no play'}`, top);
   });
-  const every = everyFor(labels, a.w);
-  const xl = xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels(a, labels, X);
   const title = opts.title || 'Playtime';
   return {
     defs: `<defs>${defs}</defs>`,
