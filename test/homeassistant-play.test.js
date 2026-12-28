@@ -130,6 +130,125 @@ test('an empty first history is checked again when recording returns, including 
   });
 });
 
+// One account watches one screen from two sensors. History from the second
+// can reappear after the first pass has already saved the shorter sitting.
+for (const [offset, duration] of [[0, 20], [0, 60], [-10, 55], [15, 45], [25, 25], [-4, 10], [4, 10]]) {
+  test(`late sensor on the same account, starts ${offset} minutes later and runs ${duration} minutes`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.tv', at + offset * MIN, duration, 'Hades');
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      assert.deepEqual(plays().map(p => p.m), [30]);
+      const old = db.prepare("SELECT id FROM sessions WHERE kind = 'play'").get();
+      db.prepare("UPDATE sessions SET note = 'With Sam' WHERE id = ?").run(old.id);
+      globalThis.fetch = good;
+      t.mock.timers.tick(HOUR);
+      const result = await svc.sync(id);
+      const begin = at + Math.min(0, offset) * MIN;
+      const end = at + Math.max(30, offset + duration) * MIN;
+      const total = (end - begin) / MIN;
+      assert.equal(result.minutes_added, total - 30);
+      for (const retry of [false, true]) {
+        if (retry) {
+          db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(id);
+          t.mock.timers.tick(HOUR);
+          assert.equal((await svc.sync(id)).minutes_added, 0);
+        }
+        assert.deepEqual(plays(), [{ t: 'Hades', s: begin, m: total }]);
+        const row = db.prepare("SELECT id, note, ended_at FROM sessions WHERE kind = 'play'").get();
+        assert.deepEqual({ ...row }, { id: old.id, note: 'With Sam', ended_at: end });
+        assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, total);
+        assert.equal(db.prepare('SELECT playtime_min m FROM snapshots ORDER BY id DESC LIMIT 1').get().m, total);
+      }
+    });
+  });
+}
+
+for (const change of ['move', 'delete', 'pause']) {
+  test(`a delayed reading respects an earlier ${change}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    if (change === 'pause') {
+      s.says('sensor.pc', at + 10 * MIN, 'idle');
+      s.says('sensor.pc', at + 13 * MIN, 'Hades');
+    }
+    s.play('sensor.tv', at, 60, 'Hades');
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      if (change === 'move') db.prepare('UPDATE sessions SET started_at = started_at - ?, ended_at = ended_at - ?').run(DAY, DAY);
+      if (change === 'delete') db.exec('DELETE FROM sessions; UPDATE entries SET playtime_min = 0');
+      const before = plays();
+      globalThis.fetch = good;
+      t.mock.timers.tick(HOUR);
+      await svc.sync(id);
+      assert.deepEqual(plays(), before);
+    });
+  });
+}
+
+test('a late sensor extends only its own player when someone else is playing too', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house();
+  const { db, svc, id } = service('sensor.pc; sensor.tv');
+  t.after(() => db.close());
+  const other = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Other', ?, ?, '{}')")
+    .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.den' })).lastInsertRowid);
+  const at = NOW - 3 * HOUR;
+  s.play('sensor.pc', at, 30, 'Hades');
+  s.play('sensor.tv', at, 60, 'Hades');
+  s.play('sensor.den', at + 5 * MIN, 45, 'Hades');
+  const good = s.fetch;
+  s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+  await on(s, async () => {
+    await svc.sync(id);
+    await svc.sync(other);
+    globalThis.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    const rows = db.prepare('SELECT account_id, playtime_min FROM entries ORDER BY account_id').all();
+    assert.deepEqual(rows.map(x => [x.account_id, x.playtime_min]), [[id, 60], [other, 45]]);
+  });
+});
+
+for (const order of [['early', 'late'], ['late', 'early']]) {
+  test('late sensor edges round once across syncs, first ' + order[0], async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.early; sensor.late');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.early', at - 20_000, 30, 'Hades');
+    s.play('sensor.late', at + 20_000, 30, 'Hades');
+    const good = s.fetch;
+    const wait = new Set(['sensor.early', 'sensor.late']);
+    s.fetch = async (url, o) => wait.has(new URL(url).searchParams.get('filter_entity_id')) ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      for (const name of order) {
+        wait.delete('sensor.' + name);
+        t.mock.timers.tick(HOUR);
+        await svc.sync(id);
+      }
+      assert.deepEqual(plays(), [{ t: 'Hades', s: at - 20_000, m: 31 }]);
+      assert.equal(db.prepare('SELECT ended_at z FROM sessions').get().z, at + 30 * MIN + 20_000);
+    });
+  });
+}
+
 test('a missing history page cannot turn a few minutes into hours or lose the end of a game', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const s = house(); const { db, svc, id, plays } = service('sensor.pc');
