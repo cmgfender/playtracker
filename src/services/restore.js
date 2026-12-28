@@ -188,7 +188,10 @@ async function openSource(file, current, log) {
     const version = db.prepare('PRAGMA user_version').get().user_version;
     if (version > current) refuse(`This backup needs a newer version of ${BRAND.name}. Update ${BRAND.name} and preview it again. Your library is unchanged.`);
     if (version < 1) refuse(`This file has no ${BRAND.name} database version. Choose another backup. Your library is unchanged.`);
-    if (version < current || needsTimeRepair(db)) {
+    let repair = version < current;
+    // A damaged file can fail this first look. It is refused in words once its records are checked (readable below).
+    if (!repair) try { repair = needsTimeRepair(db); } catch { /* checked there */ }
+    if (repair) {
       if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
         refuse('The saved copy failed its integrity check.');
       }
