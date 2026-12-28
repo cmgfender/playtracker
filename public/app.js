@@ -1,7 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
-import { family, gatewayLink, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
+import { family, allowSoloOffline, discardSoloCache, gatewayLink, householdNeedsLiveStatus, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
@@ -577,7 +577,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached && (live || state.household || householdNeedsLiveStatus())) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
   if (cached) {
     if (view) view.saved = true;
     setOffline(Number(cached) || Date.now());
@@ -615,10 +615,13 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
     showSignIn();
   }
   if (statusCheck && data?.household) {
+    await discardSoloCache();
+    if (generation !== sessionGeneration) throw new Error('Session changed');
     if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
     return data;
   }
   if (path === '/auth/status' && !cached) {
+    if (data?.runtime === 'server' && typeof data.authenticated === 'boolean' && !res.headers.has('X-Vestigo-Household')) allowSoloOffline();
     if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
@@ -3156,7 +3159,7 @@ let themeWatch = false;
 async function boot({ focus = false, afterLogin = false, link = takeHouseholdLink() } = {}) {
   let st;
   try {
-    st = link ? await householdStatus() : await api('/auth/status', { live: afterLogin });
+    st = link ? await householdStatus() : await api('/auth/status', { live: afterLogin || householdNeedsLiveStatus() });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a

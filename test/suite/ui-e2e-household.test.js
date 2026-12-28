@@ -440,6 +440,37 @@ async function phoneFixture(t) {
   return {phone,rec,token,origin:server.origin,post:(path,data)=>post(phone,path,data),background,revoke,settle};
 }
 
+test('Household • upgrade clears the old offline session and refuses a late solo cache reply', {skip:skipReason || false,timeout:30000},async t=>{
+  const {phone,origin,token,post,rec,settle}=await phoneFixture(t);
+  await post('household/accept',{token,password:'member example',device:'Phone'});
+  // The previous worker can still control the first page after an upgrade.
+  // Seed its saved session without relying on how fast the new worker installs.
+  await phone.goto(origin+'/icon.svg');
+  const saved=await phone.evaluate(async()=>{
+    const cache=await caches.open('vestigo-v2');
+    await cache.put('/.vestigo-offline-session',Response.json({label:'previous',authEnabled:true}));
+    await cache.put('/api/v1/games?offset=0',Response.json({items:[{title:'Only visible to the old owner'}]}));
+    await cache.put('/app.css',new Response('kept'));
+    return (await cache.keys()).length;
+  });
+  assert.equal(saved,3);
+  await phone.goto(origin+'/library');
+  await phone.locator('.shell').waitFor();
+  await settle();
+  const entries=await phone.evaluate(async()=>(await (await caches.open('vestigo-v2')).keys()).map(r=>new URL(r.url).pathname));
+  assert.deepEqual(entries,['/app.css']);
+  // A previous worker could finish saving a stale response after the cleanup.
+  await phone.route('**/api/v1/auth/status',r=>r.fulfill({
+    headers:{'X-Vestigo-Offline':String(Date.now())},json:{authenticated:true,auth_enabled:true},
+  }),{times:1});
+  await phone.reload();
+  await phone.locator('#retry-sign-in').waitFor();
+  assert.equal(await phone.locator('.shell').count(),0);
+  await phone.getByRole('button',{name:'Try again'}).click();
+  await phone.locator('.shell').waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
 test('Household • a recovery code stays hidden on return until this phone is verified', {skip:skipReason || false,timeout:30000},async t=>{
   const {phone,rec,token,origin,background,revoke}=await phoneFixture(t);
   await phone.goto(origin+'/#join='+token);

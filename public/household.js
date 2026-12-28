@@ -120,6 +120,36 @@ window.addEventListener('storage',e => {
   }
 });
 
+// A 1.2 browser may still have its old worker when it loads the first
+// Household page. The worker itself can even recreate a solo session on
+// auth/status. Remember only that this origin requires live verification.
+const liveOnly='vestigo-household-live';
+let cleared=false;
+export function householdNeedsLiveStatus() {
+  try { return localStorage.getItem(liveOnly)==='1'; } catch { return false; }
+}
+
+export function allowSoloOffline() {
+  cleared=false;
+  try { localStorage.removeItem(liveOnly); } catch { /* disabled */ }
+}
+
+export async function discardSoloCache() {
+  try { localStorage.setItem(liveOnly,'1'); } catch { /* disabled */ }
+  try {
+    if (!globalThis.caches || !await caches.has('vestigo-v2')) return;
+    const cache=await caches.open('vestigo-v2');
+    const existed=await cache.delete('/.vestigo-offline-session');
+    if (!existed && cleared) return;
+    const keys=await cache.keys();
+    await Promise.all(keys.filter(r=>{
+      const url=new URL(r.url);
+      return url.origin===location.origin && url.pathname.startsWith('/api/');
+    }).map(r=>cache.delete(r)));
+    cleared=true;
+  } catch { /* An unavailable cache must not lose a live setup or sign-in response. */ }
+}
+
 // A sign-in page can answer an API request, even with HTTP 200. Never
 // follow a redirect with a password, or trust a gateway's JSON as Vestigo.
 export const gatewayLink='<a class="btn" href="/" target="_blank" rel="noopener noreferrer">Open sign-in</a>';
@@ -146,6 +176,7 @@ async function readHousehold(path,options) {
   if (status && (!r.ok || typeof data.authenticated!=='boolean' ||
       typeof data.auth_enabled!=='boolean' || Boolean(data.household)!==marked)) throw unavailable();
   if (!r.ok) throw Object.assign(new Error(data.error || 'Please try again.'),{status:r.status});
+  if ((status && data.household) || path==='household/setup') await discardSoloCache();
   return data;
 }
 
