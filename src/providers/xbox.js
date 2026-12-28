@@ -783,6 +783,8 @@ export const xbox = {
         if (inBatch) minutes = batched.get(extId);
         else {
           stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
+          // an empty reply is no answer at all, not a title without a playtime stat: read it again
+          if (!stats || typeof stats !== 'object') throw new ProviderError('Xbox sent an empty answer for this game\'s playtime');
           minutes = findMinutesPlayed(stats, xuidNow, extId);
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }

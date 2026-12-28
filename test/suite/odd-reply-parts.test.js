@@ -70,3 +70,32 @@ test('Nintendo: a part of the play history that is not a list is passed over', (
     assert.deepEqual(parsePlayHistory({ playHistories: [game], recentPlayHistories: odd }).map((i) => i.playtimeMin), [300]);
   }
 });
+
+test('PlayStation busy or blocked at sign-in is not taken for a rejected token, and the next sync signs in', async (tc) => {
+  const psn = new FakePSN(); psn.add(psnTitle({ id: 'PPSA01411_00', name: 'Spider-Man 2', minutes: 300, first: T0 - 40 * DAY, last: T0 - 5 * DAY }));
+  const { t, id } = await linked(tc, psn);
+  const page = { status: 403, raw: '<html><title>Access Denied</title></html>', headers: { 'content-type': 'text/html' } };
+  for (const odd of [{ status: 429 }, { status: 503 }, page, { status: 200, raw: '<html>Down for maintenance</html>', headers: { 'content-type': 'text/html' } }]) {
+    psn.failNext('authorize', odd);
+    const r = await t.syncNow(id);
+    const a = t.db.prepare('SELECT last_error FROM accounts WHERE id = ?').get(id);
+    assert.doesNotMatch(`${r.text} ${a.last_error}`, /NPSSO|npsso|copy a fresh/, JSON.stringify(odd));
+    assert.equal(minutes(t, 'PPSA01411_00') ?? null, null);
+  }
+  assert.equal((await t.syncNow(id)).status, 200);
+  assert.equal(minutes(t, 'PPSA01411_00'), 300);
+});
+
+test('a sign-in code whose exchange went unanswered is not sent twice: a new one is asked for', async (tc) => {
+  const psn = new FakePSN(); psn.add(psnTitle({ id: 'PPSA01411_00', name: 'Spider-Man 2', minutes: 300, first: T0 - 40 * DAY, last: T0 - 5 * DAY }));
+  const { t, id } = await linked(tc, psn);
+  // Sony takes the code, then the answer is lost on the way back
+  let lost = 1;
+  const real = psn.handle.bind(psn);
+  psn.handle = async (u, o) => { const r = await real(u, o); return psn.calls.at(-1).ep === 'token' && lost-- > 0 ? new Response('Bad Gateway', { status: 502 }) : r; };
+  const r = await t.syncNow(id);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(minutes(t, 'PPSA01411_00'), 300);
+  const codes = psn.of('token').map((c) => c.form.code);
+  assert.equal(new Set(codes).size, codes.length, `every code sent once: ${codes}`);
+});

@@ -1,4 +1,4 @@
-import { ProviderError, noAnswer, spacer } from './http.js';
+import { ProviderError, httpError, noAnswer, spacer } from './http.js';
 import { text, percent, unlockTime } from '../services/achievements.js';
 import { BRAND } from '../brand.js';
 import { otherPlayer } from './serveruser.js';
@@ -40,12 +40,12 @@ function jwtClaims(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; }
 }
 
-async function tokenRequest(ctx, body, prior) {
+async function tokenRequest(ctx, body, prior, retries = 1) {
   const data = await ctx.http(`${AUTH_BASE}/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${BASIC}` },
     body: new URLSearchParams(body).toString(),
-  }, { retries: 1 });
+  }, { retries });
   if (typeof data?.access_token !== 'string' || !data.access_token.trim() ||
       !Number.isFinite(Number(data.expires_in)) || Number(data.expires_in) <= 0) {
     throw new ProviderError('PlayStation could not renew the sign-in this time. Try syncing again later.');
@@ -63,13 +63,29 @@ async function tokenRequest(ctx, body, prior) {
   };
 }
 
-async function exchangeNpsso(ctx, npsso) {
+async function exchangeNpsso(ctx, npsso, again = true) {
   const params = new URLSearchParams({ access_type: 'offline', client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'code', scope: SCOPE });
   const res = await ctx.http(`${AUTH_BASE}/authorize?${params}`, { headers: { Cookie: `npsso=${npsso}` }, redirect: 'manual', raw: true }, { retries: 1 });
+  // Sony busy or down is no verdict on the pasted token: say so, and try again on the next sync
+  if (res.status === 429 || res.status >= 500) {
+    throw new ProviderError(`PlayStation Network did not answer the sign-in this time (${res.status}). It is tried again on the next sync.`, { status: res.status, rateLimited: res.status === 429 });
+  }
+  // a page in place of the redirect (a network's block, an error page) is no verdict on the token either
+  const redirected = res.status >= 300 && res.status < 400;
+  if (res.status === 403) throw httpError(new URL(AUTH_BASE).host, 403, await res.text().catch(() => ''), res.headers.get('content-type') || '');
+  if (!redirected && res.status !== 400 && res.status !== 401) {
+    throw new ProviderError(`PlayStation Network sent an unexpected answer to the sign-in (${res.status}). It is tried again on the next sync.`, { status: res.status });
+  }
   const loc = res.headers.get('location') || '';
   const code = new URL(loc, 'https://x.invalid').searchParams.get('code');
   if (!code) throw new ProviderError('PSN rejected the NPSSO token. Sign in at playstation.com, then copy a fresh "npsso" from https://ca.account.sony.com/api/v1/ssocookie', { auth: true, field: 'npsso' });
-  return tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
+  // a sign-in code is good for one exchange: one that went unanswered is not sent again, a new one is asked for
+  try {
+    return await tokenRequest(ctx, { code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' }, undefined, 0);
+  } catch (err) {
+    if (again && noAnswer(err)) return exchangeNpsso(ctx, npsso, false);
+    throw err;
+  }
 }
 
 /** The player a token signs in, or null when it doesn't say. */
