@@ -6,7 +6,7 @@ A server can keep a separate game library for each person at home. People can pl
 
 1. Use the current web app from the same address you normally use for Vestigo. Prefer HTTPS on networks other people can access. A local HTTP connection carries passwords and links in clear text.
 2. In **Settings → Password**, set a server password if needed. Sign in with it, then choose **Settings → Household → Set up household**.
-3. Under **Keep your library**, enter your name, the server password, a different personal password and a device name. Vestigo creates and checks a local recovery copy. If it cannot, check available storage and folder permissions before retrying.
+3. Under **Keep your library**, choose a household name. Invited members see it with the server address. Enter your name, the server password, a different personal password and a device name. Vestigo creates and checks a local recovery copy. If it cannot, check available storage and folder permissions before retrying.
 4. Save the one-time recovery code somewhere private. The original games, sources and history belong to the first owner. Old browser sessions end. Existing integration keys keep their existing library access. Review them in Settings.
 5. In **Members**, choose **Add member**. Choose a name, color and role. **On this device** locks your view before handoff. **Invite a device** creates a one-use link and QR that expire in ten minutes. Use an address reachable from the receiving phone. A link made on localhost points back to the phone itself.
 
@@ -47,7 +47,7 @@ Use the server's configured data directory. The command replaces the owner's pri
 
 ## Storage and recovery
 
-Preserve the original database and its adjacent `.household` directory together. For example, a server using `vestigo.db` keeps `vestigo.db.household/members.db`, `before-household.db` and a private folder per additional member. An older installation using `playtracker.db` keeps its original filename. Each member's scheduled database backups are local to that member's library. The server's configured captures folder belongs to the original library.
+Preserve the original database and its adjacent `.household` directory together. For example, a server using `vestigo.db` keeps `vestigo.db.household/members.db`, `before-household.db` and a private folder per additional member. An older installation using `playtracker.db` keeps its original filename. Each member's scheduled database backups are local to that member's library. If a restored database belongs to a different member, Vestigo keeps it closed. Restore the matching folder before retrying. The server's configured captures folder belongs to the original library.
 
 A personal export or database backup covers one library. For full-server recovery, stop the server and copy the complete data directory including SQLite side files and the adjacent household directory. Protect the copy as sensitive. Test a restore in a separate location before relying on it. Review access and revoke stale grants after restoring a whole server snapshot. Never start a pre-household build against an active household directory. To roll back, use an isolated copy of the pre-setup database and retain the newer data separately.
 

@@ -29,6 +29,8 @@ const password = pw => {
   return hashPassword(pw);
 };
 const schema = `
+  CREATE TABLE household(name TEXT NOT NULL);
+  CREATE TABLE confirmed(offer TEXT PRIMARY KEY);
   CREATE TABLE members(id TEXT PRIMARY KEY, name TEXT, color INTEGER, role TEXT, state TEXT,
     original INTEGER, password TEXT, recovery TEXT, successor TEXT);
   CREATE UNIQUE INDEX one_owner ON members(role) WHERE role='Owner';
@@ -39,6 +41,16 @@ const schema = `
   CREATE TABLE offers(id TEXT PRIMARY KEY, author TEXT, title TEXT, recipient TEXT, minutes INTEGER, played INTEGER);
   CREATE TABLE events(member TEXT, action TEXT, at INTEGER);
 `;
+
+// A restored folder can contain a perfectly valid database for the wrong
+// person. Check the identity before opening a library or scheduling its jobs.
+function bindLibrary(db, key) {
+  db.exec('CREATE TABLE vestigo_household(member TEXT PRIMARY KEY)');
+  db.prepare('INSERT INTO vestigo_household VALUES(?)').run(key);
+}
+function matchesLibrary(db, key) {
+  return db.prepare('SELECT member FROM vestigo_household').get()?.member === key;
+}
 
 export class Household {
   constructor(app, open, schedule) {
@@ -54,11 +66,19 @@ export class Household {
     const marked = app.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vestigo_household'").get();
     if (this.file && fs.existsSync(this.file)) {
       this.store = new DatabaseSync(this.file);
-      const original = this.one('SELECT * FROM members WHERE original=1');
-      check(original && this.one("SELECT id FROM members WHERE role='Owner' AND state='active'"), 'Household unavailable. Restore the household directory.', 503);
-      if (!active(original)) schedule(false);
-      for (const m of this.all("SELECT * FROM members WHERE original=0 AND state='active'")) {
-        try { this.library(m); } catch { app.log.warn('A household library is unavailable. Restore its data folder.'); }
+      try {
+        const original = this.one('SELECT * FROM members WHERE original=1');
+        if (!original || !marked || !matchesLibrary(app.db,original.id) || !this.one("SELECT id FROM members WHERE role='Owner' AND state='active'")) {
+          throw new Error('Household unavailable. Restore the matching household directory and original library.');
+        }
+        this.name = this.one('SELECT name FROM household').name;
+        this.originalPaused = !active(original);
+        for (const m of this.all("SELECT * FROM members WHERE original=0 AND state='active'")) {
+          try { this.library(m); } catch { app.log.warn('A household library is unavailable. Restore its data folder.'); }
+        }
+      } catch (err) {
+        this.close();
+        throw err;
       }
     } else if (marked) throw new Error('Household unavailable. Restore the household directory beside the original library.');
   }
@@ -87,6 +107,7 @@ export class Household {
       let db;
       try {
         db = other?.db || new DatabaseSync(file, {readOnly:true});
+        if (!other) check(matchesLibrary(db,m.id), 'Cannot verify source ownership. Check the library folders.', 503);
         for (const row of db.prepare('SELECT config,state FROM accounts WHERE platform=?').all(platform)) {
           const a = parseAccount(row);
           const overlap = signInKeys(platform,a.config).some(key=>keys.has(key)) ||
@@ -110,12 +131,21 @@ export class Household {
     }
     if (!this.libraries.has(m.id)) {
       check(create || folder, 'Library unavailable.', 503);
+      let child;
       try {
-        const child = this.open(file);
+        if (!create) {
+          const stored = new DatabaseSync(file, { readOnly:true });
+          try { check(matchesLibrary(stored,m.id), 'Library unavailable.', 503); }
+          finally { stored.close(); }
+        }
+        child = this.open(file);
+        if (create) tx(child.app.db, () => bindLibrary(child.app.db,m.id));
         child.app.checkMemberSource = (platform,config) => this.checkSource(child.app,platform,config);
         this.libraries.set(m.id, child);
+      } catch {
+        child?.close();
+        throw new HttpError(503, 'Library unavailable. Check the data folder.');
       }
-      catch { throw new HttpError(503, 'Library unavailable. Check the data folder.'); }
     }
     return this.libraries.get(m.id).app;
   }
@@ -127,6 +157,7 @@ export class Household {
     check(this.dir, 'Choose a persistent data folder before setting up a household.');
     check(c.auth.ok && c.auth.via === 'cookie' && auth.enabled(), 'Set a server password in Settings and sign in before setting up a household.', 403);
     this.verify(c, () => typeof b.current === 'string' && b.current.length <= 1024 && auth.checkPassword(b.current));
+    check(validName(b.household), 'Enter a household name.');
     check(validName(b.name), 'Enter your name.');
     check(b.password !== b.current, 'Choose a personal password different from the server password.');
     const hash = password(b.password);
@@ -144,17 +175,22 @@ export class Household {
       } finally { copy.close(); }
       registry = new DatabaseSync(path.join(stage, 'members.db'));
       registry.exec(schema);
+      registry.prepare('INSERT INTO household VALUES(?)').run(b.household.trim());
       registry.prepare("INSERT INTO members VALUES(?,?,0,'Owner','active',1,?,?,NULL)").run(key, b.name.trim(), hash, digest(recovery));
       registry.close();
       registry = null;
-      fs.renameSync(stage, this.dir);
+      tx(db, () => {
+        bindLibrary(db,key);
+        db.exec('DELETE FROM login_sessions');
+        fs.renameSync(stage, this.dir);
+      });
     } catch {
       registry?.close();
       fs.rmSync(stage, { recursive:true, force:true });
       throw new HttpError(409, 'Could not verify a recovery copy. Check storage and retry. Your library is unchanged.');
     }
     this.store = new DatabaseSync(this.file);
-    db.exec('CREATE TABLE IF NOT EXISTS vestigo_household (enabled INTEGER); DELETE FROM login_sessions');
+    this.name = b.household.trim();
     this.root.pairings.clear();
     return { ...this.session(c, this.member(key)), recovery };
   }
@@ -296,7 +332,7 @@ export class Household {
     }
     if (action === 'inspect' || action === 'accept') {
       const { row, m } = this.invitation(b.token);
-      if (action === 'inspect') return { member:visible(m), kind:row.kind, expires:row.expires };
+      if (action === 'inspect') return { household:this.name, member:visible(m), kind:row.kind, expires:row.expires };
       if (row.kind === 'pair') {
         check(!row.proof && validName(b.device), 'Choose a device name.');
         const proof = id();
@@ -341,7 +377,7 @@ export class Household {
     const target = b.id && this.member(b.id);
     const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
     if (action === 'view') {
-      return { me:visible(me), device:d.id, shared:!!d.shared,
+      return { household:this.name, me:visible(me), device:d.id, shared:!!d.shared,
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),
         invitations:this.all('SELECT id,member,expires,kind,label,approved,CASE WHEN issuer=? THEN code END AS code FROM invitations WHERE issuer=? OR ?', d.id, d.id, +owner),

@@ -145,9 +145,9 @@ export function startHousehold(st) {
     };
     if (token) {
       page('Checking invitation…','','',()=>{});
-      request('inspect',{token}).then(({member,kind}) => {
+      request('inspect',{token}).then(({member,kind,household}) => {
         page(kind==='join' ? 'Join this household' : 'Pair this device',
-          line(member, member.role+' · '+location.host) + details(notice) +
+          line(member, member.role+' · '+household+' · '+location.host) + details(notice) +
           (kind==='join' ? secret : '') + device + button('cancel','Cancel'),kind==='join' ? 'Join household' : 'Pair device',
           async (key,_,data) => {
             if (key==='cancel') return leaveHousehold();
@@ -282,6 +282,7 @@ export function mountHousehold(host, auth, api) {
       <h3>One home, separate libraries</h3>${details('Keep your games and playtime. Give everyone their own place to track what they play on this server.')}
       ${auth.auth_enabled ? button('setup','Set up household',true) : '<a class="btn primary" href="/settings#security">Set a server password first</a>'}</div>`;
     bind(host,()=>sheet('Keep your library',details('Your games, history, settings and accounts stay with you. Vestigo checks a recovery copy first. Other browsers will need to sign in again.')+
+      field('household','Household name')+details('Guests will see this name and '+location.host+' when they join.')+
       field('name','Your name')+field('current','Current server password','password')+secret+device+details(notice),'Set up household',async (key,id,data)=>{
       finish(await request('setup',data),'/settings#household');
     }));
@@ -341,7 +342,8 @@ export function mountHousehold(host, auth, api) {
     if (tab==='Privacy') content=`<h3>Private by default</h3>${details(notice)}
       ${details('Use a shared picker only on a device everyone here can use. It shows names and avatars. Each person must still unlock their library.')}
       <div class="hh-actions">${adult ? button('privacy',model.shared?'Make this device personal':'Use shared picker'):''}${button('lock','Lock')}</div>`;
-    host.innerHTML=`<div class="card-h"><h2>Household</h2><span class="badge accent">At home</span></div>
+    host.innerHTML=`<div class="card-h"><h2>Household</h2><span class="badge accent">${clean(model.me.role)}</span></div>
+      <div class="hh-stack">${details(model.household+' · Connected to '+location.host)}</div>
       <div class="hh-tabs" role="group" aria-label="Household sections">${tabs.map(x=>`<button type="button" data-hh="tab" data-key="${x}" aria-pressed="${tab===x}">${x}</button>`).join('')}</div>
       <div class="hh-stack">${content}<span role="status" class="hh-feedback"></span>${errorBox}</div>`;
   }
@@ -485,7 +487,7 @@ async function childHome() {
       bind(games,async (key,id)=>{
         const game=list.items.find(g=>g.id===Number(id));
         const dialog=sheet('Log play',line({name:game.title},'For '+me.name)+
-          '<label class="hh-field">Minutes played<input class="input" name="minutes" type="number" min="1" max="1440" required></label>',
+          '<label class="hh-field">Minutes played<input class="input" name="minutes" type="number" inputmode="numeric" min="1" max="1440" required></label>',
           'Save play',async (action,_,data)=>{
             await api('sessions',{game_id:game.id,expected_game:{title:game.title},minutes:Number(data.minutes)});
             dialog.close();

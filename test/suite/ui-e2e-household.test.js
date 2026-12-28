@@ -34,6 +34,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
     if (!r.ok) throw new Error('Could not add solo game.');
   },title);
   await click(page,'Set up household');
+  await dialog.getByLabel('Household name').fill('The Back Row');
   await dialog.locator('[name=name]').fill(name);
   await dialog.locator('[name=current]').fill('home server');
   await dialog.locator('[name=password]').fill(personal);
@@ -46,12 +47,14 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   const link = await dialog.getByLabel('Private link').inputValue();
   assert.ok(link.startsWith(server.origin+'/#join='));
   await phone.goto(link);
+  await phone.getByText(/The Back Row/).waitFor();
   await phone.locator('[name=password]').fill('Sam’s example');
   await click(phone,'Join household');
   await click(phone,saved);
   await phone.locator('.shell').waitFor();
   await phone.goto(server.origin+'/settings#household');
   await phone.locator('#household .hh-tabs').waitFor();
+  await phone.locator('#household').getByText(/The Back Row · Connected to/).waitFor();
   assert.equal(await phone.getByRole('button',{name:'Add member'}).count(),0);
   assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await click(dialog,'Done');
@@ -95,6 +98,7 @@ test('Household • on-device handoff, children see only approved games, and a s
   await page.locator('#login-password').fill('home server');
   await page.locator('#login-form button').click();
   await click(page,'Set up household');
+  await pop.getByLabel('Household name').fill('The Back Row');
   await pop.locator('[name=name]').fill('Alex');
   await pop.locator('[name=current]').fill('home server');
   await pop.locator('[name=password]').fill('Example personal');

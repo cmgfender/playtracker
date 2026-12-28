@@ -673,16 +673,23 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (on) job.start(); else job.stop();
     }
   };
-  schedule(true);
   if (runtime === 'server' && !memberLibrary) {
-    household = new Household(app, file => createApp({
-      dbFile:file, password:crypto.randomBytes(32).toString('hex'), memberLibrary:true,
-      pairings, scheduler, dev, platforms, log:createLogger({ quiet:true, file:'' }),
-    }), schedule);
+    try {
+      household = new Household(app, file => createApp({
+        dbFile:file, password:crypto.randomBytes(32).toString('hex'), memberLibrary:true,
+        pairings, scheduler, dev, platforms, log:createLogger({ quiet:true, file:'' }),
+      }), schedule);
+    } catch (err) {
+      log.detachDb();
+      if (answers) { keepAnswers(db, null); answers.close(); }
+      db.close();
+      throw err;
+    }
     router.post('/api/v1/household/:action', c => household.manage(c), {
       public:true, hidden:true, summary:'Manage this local household',
     });
   }
+  schedule(!household?.originalPaused);
   let closed = false;
   return {
     server, app,

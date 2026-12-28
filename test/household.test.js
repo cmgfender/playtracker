@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.js';
 
-const owner = { name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
+const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
 const sam = { name:'Sam', password:'Sam plays here', device:'Phone' };
 const quiet = { info(){}, warn(){}, error(){} };
 async function fixture(t) {
@@ -15,9 +15,9 @@ async function fixture(t) {
   const dbFile = path.join(folder, 'vestigo.db');
   const dir = dbFile + '.household';
   let app, base;
-  async function restart() {
+  async function restart(file = dbFile) {
     app?.close();
-    app = createApp({ dbFile, password:owner.current, scheduler:false, log:quiet });
+    app = createApp({ dbFile:file, password:owner.current, scheduler:false, log:quiet });
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     base = 'http://127.0.0.1:' + app.server.address().port + '/api/v1/';
   }
@@ -54,7 +54,7 @@ async function fixture(t) {
     };
     return client;
   }
-  return { alex:client(), client, restart, dir, dbFile, root:app.app };
+  return { alex:client(), client, restart, stop:()=>app.close(), dir, dbFile, root:app.app };
 }
 
 test('solo library survives a failed recovery copy, migration and restart. A server cookie is not a member grant', async t => {
@@ -75,6 +75,7 @@ test('solo library survives a failed recovery copy, migration and restart. A ser
   await old.request('auth/login', { password:owner.current }, 403);
   assert.deepEqual((await old.request('auth/status')).household.people, []);
   await restart();
+  assert.equal((await alex.act('view')).household,owner.household);
   assert.equal((await alex.request('games')).items[0].title, 'Kept Game');
   await alex.act('setup', owner, 409);
 });
@@ -116,6 +117,26 @@ test('separate stores, overlapping IDs, imports, tokens, backups, TV approval an
   assert.equal(fs.existsSync(f),false);
   assert.equal((await alex.request('games')).total_minutes,45);
   fs.renameSync(f+'.missing',f);
+});
+
+test('a misplaced library is never opened as another member or as a solo installation',async t=>{
+  const {alex,client,dir,dbFile,stop,restart} = await fixture(t);
+  await alex.setup();
+  const s = client(), lee = client();
+  const samProfile = await alex.add(s);
+  const other = await alex.add(lee,{...sam,name:'Lee'});
+  await lee.request('games',{title:'Private library'});
+  stop();
+  const file = path.join(dir,other.me.id,'library.db');
+  fs.copyFileSync(file,path.join(dir,samProfile.me.id,'library.db'));
+  assert.throws(()=>createApp({dbFile:file, scheduler:false, log:quiet}), /Household unavailable/);
+  await restart();
+  await s.request('games',null,503);
+  assert.equal((await lee.request('games')).total,1);
+  assert.equal((await alex.request('games')).total,0);
+  stop();
+  fs.copyFileSync(file,dbFile);
+  assert.throws(()=>createApp({dbFile,scheduler:false,log:quiet}),/Household unavailable/);
 });
 
 test('invite expiry, cancellation, replay, child restrictions and device-specific revocation', async t => {
@@ -200,6 +221,32 @@ test('switch clears grants, a stale tab cannot write, recovery and pause never r
   assert.equal((await another.act('view')).me.role,'Owner');
 });
 
+test('an archived library restores in a separate data folder without its old grants or anyone else’s games',async t=>{
+  const {alex,client,restart,stop,dbFile,dir}=await fixture(t);
+  await alex.setup();
+  const s=client();
+  const {me}=await alex.add(s);
+  await alex.request('games',{title:'Owner game'});
+  const game=await s.request('games',{title:'Sam game'});
+  await s.request('sessions',{game_id:game.id,minutes:20});
+  assert.deepEqual((await s.request('export')).games.map(g=>g.title),['Sam game']);
+  assert.deepEqual((await alex.request('export')).games.map(g=>g.title),['Owner game']);
+  await alex.act('archive',{id:me.id,current:owner.password});
+  stop();
+  const restored=path.join(path.dirname(dbFile),'restored','vestigo.db');
+  fs.mkdirSync(path.dirname(restored));
+  fs.copyFileSync(dbFile,restored);
+  fs.cpSync(dir,restored+'.household',{recursive:true});
+  await restart(restored);
+  await s.act('unlock',sam,403);
+  await alex.act('restore',{id:me.id});
+  await s.request('games',null,401);
+  const unlocked=await s.act('unlock',sam);
+  assert.equal(unlocked.me.id,me.id);
+  assert.equal((await s.request('games')).total_minutes,20);
+  assert.deepEqual((await alex.request('export')).games.map(g=>g.title),['Owner game']);
+});
+
 test('a recommendation copies only a title. Co-op requires consent and can be saved just once', async t => {
   const {alex,client} = await fixture(t);
   await alex.setup();
@@ -218,7 +265,9 @@ test('a recommendation copies only a title. Co-op requires consent and can be sa
   await s.act('decline',{offer:(await alex.act('share',coop)).id});
   assert.equal((await s.request('games')).total_minutes,0);
   const {id} = await alex.act('share',coop);
+  await alex.act('share',coop,409);
   await s.act('save',{offer:id});
+  await alex.act('share',coop,409);
   await s.act('save',{offer:id},404);
   assert.equal((await s.request('games')).total_minutes,45);
 });

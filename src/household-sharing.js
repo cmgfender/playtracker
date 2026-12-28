@@ -18,23 +18,27 @@ export function contributions(home, me, action, b) {
   if (action === 'share') {
     const game = db.prepare('SELECT title FROM games WHERE id=? AND hidden=0').get(Number(b.game));
     if (!game || game.title !== b.title) throw new HttpError(409, 'Check the title before sharing.');
+    let key = crypto.randomBytes(18).toString('base64url');
     let minutes = null, recipient = null, played = null;
     if (b.recipient) {
       const person = home.member(b.recipient);
       if (person?.role === 'Child' && me.role === 'Owner' && person.state === 'active') {
-        const key = crypto.randomBytes(18).toString('base64url');
         home.run('INSERT INTO offers VALUES(?,?,?,?,NULL,NULL)',key,me.id,game.title,person.id);
         return { id:key };
       }
       if (!person || person.id === me.id || person.role === 'Child' || person.state !== 'active') throw new HttpError(400, 'Choose another adult.');
-      const session = db.prepare(`SELECT s.minutes,s.started_at FROM sessions s JOIN entries e ON e.id=s.entry_id
+      const session = db.prepare(`SELECT s.id,s.created_at,s.minutes,s.started_at FROM sessions s JOIN entries e ON e.id=s.entry_id
         WHERE e.game_id=? AND s.id=? AND s.kind='play' AND s.minutes>0`).get(Number(b.game), Number(b.session));
       if (!session || session.minutes !== b.minutes) throw new HttpError(409, 'Check the session before sharing.');
       minutes = session.minutes;
       recipient = person.id;
       played = session.started_at;
+      // Retrying an invitation cannot turn the same play into two sessions.
+      key = crypto.createHash('sha256').update(JSON.stringify([me.id,recipient,session.id,session.created_at])).digest('hex');
+      if (home.one('SELECT 1 FROM offers WHERE id=?',key) || home.one('SELECT 1 FROM confirmed WHERE offer=?',key)) {
+        throw new HttpError(409,'You already invited this member to that session.');
+      }
     }
-    const key = crypto.randomBytes(18).toString('base64url');
     home.run('INSERT INTO offers VALUES(?,?,?,?,?,?)', key, me.id, game.title, recipient, minutes, played);
     return { id:key };
   }
@@ -48,10 +52,23 @@ export function contributions(home, me, action, b) {
   // Use the same checks, game matching and undo records as manual entry.
   const post = (route, body) => router.match('POST', '/api/v1/' + route).route.handler({ body, params:{}, query:{} });
   const game = tx(db, () => {
+    if (item.minutes) {
+      // Commit the receipt with the play. A crash before the directory
+      // removes the invitation can leave it visible, but never counts it twice.
+      db.exec('CREATE TABLE IF NOT EXISTS vestigo_coop_receipts(offer TEXT PRIMARY KEY, game INTEGER)');
+      const saved = db.prepare('SELECT game AS id FROM vestigo_coop_receipts WHERE offer=?').get(item.id);
+      if (saved) return saved;
+    }
     const game = post('games', { title:item.title });
-    if (item.minutes) post('sessions', { game_id:game.id, minutes:item.minutes, started_at:item.played || undefined });
+    if (item.minutes) {
+      post('sessions', { game_id:game.id, minutes:item.minutes, started_at:item.played || undefined });
+      db.prepare('INSERT INTO vestigo_coop_receipts VALUES(?,?)').run(item.id, game.id);
+    }
     return game;
   });
-  if (item.recipient) home.run('DELETE FROM offers WHERE id=?', item.id);
+  if (item.recipient) tx(home.store, () => {
+    if (item.minutes) home.run('INSERT OR IGNORE INTO confirmed VALUES(?)', item.id);
+    home.run('DELETE FROM offers WHERE id=?', item.id);
+  });
   return { id:game.id };
 }
