@@ -4,7 +4,7 @@ import { samePlayReview } from '../../services/platforms.js';
 import { prepareSession, loggedAlready } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
-import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
+import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear, MEMORY_PARTS } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
@@ -301,13 +301,23 @@ export function register(r, app, ctx) {
         // milestone. Omission preserves legacy dated playthroughs.
         if (b.status_year !== undefined) {
           if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
-              (b.status_year !== null && b.status_year !== Number(b.year))) {
+              (b.status_year !== null && b.status_year !== 'end' && !(Number.isInteger(b.status_year) && b.status_year >= Number(b.year)))) {
             throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
           }
           p.status_year = b.status_year;
         }
+        // "played it until 2004": the last year of a remembered play that began in `year`
+        if (b.until != null && (c.body.remember !== true || !p.year_only || !Number.isInteger(b.until) || b.until < Number(b.year) || b.until > new Date(now).getFullYear())) {
+          throw new HttpError(400,'Choose a last year from the year you started, up to this year.');
+        }
+        if (b.part != null && (c.body.remember !== true || !p.year_only || !Object.hasOwn(MEMORY_PARTS,b.part))) {
+          throw new HttpError(400,'Choose a part of the year, or the whole year.');
+        }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
-        return { title, p };
+        // your own rating of the game, given with the play (0-10, as PATCH /games takes it)
+        const rating = b.rating == null || b.rating === '' ? null : Number(b.rating);
+        if (rating !== null && !(typeof b.rating === 'number' && rating >= 0 && rating <= 10)) throw new HttpError(400,'rating must be a number from 0 to 10');
+        return { title, p, rating };
       } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
@@ -318,22 +328,33 @@ export function register(r, app, ctx) {
     return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
-      for (const [i, { title, p }] of read.entries()) {
+      for (const [i, { title, p, rating }] of read.entries()) {
         const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
           : manualGame(db,manualDestination(db,title,p.label),null,now);
         if (matches) {
-          try { dateMemory(p, matches[i].game, rows[i], now); }
+          // (a finish dated in a year holds the play there, unless it was played on after the ending)
+          try { dateMemory(p, matches[i].game, {...rows[i],finish_by:Number.isInteger(p.status_year) && !p.kept_playing ? p.status_year : null}, now); }
           catch (err) { if (err instanceof HttpError) err.details = {pickIndex:i}; throw err; }
           if (matches[i].separate) db.prepare('UPDATE games SET merge_locked=1 WHERE id=?').run(gid);
+        }
+        // (a finish is dated inside the play: from the year it began to the year its hours end.
+        // 'end': in the year the play ends, for a page that cannot know that year itself)
+        if (p.status_year === 'end') p.status_year = new Date(p.end).getFullYear();
+        if (p.status_year && p.end && p.status_year > new Date(p.end).getFullYear()) {
+          throw Object.assign(new HttpError(400,`Row ${i + 1} (${title}): Confirm the result for the selected year, or leave its date unknown.`),{details:{pickIndex:i}});
         }
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
+        if (rating !== null) {
+          db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ?').run(rating, now, gid);
+          db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(gid, now);
+        }
       }
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: "early"|"mid"|"late") | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),
@@ -393,7 +414,13 @@ export function register(r, app, ctx) {
     }
     if (!e.baseline_min && !(minutes > 0) && !('memory_year' in b)) throw new HttpError(400, 'This entry has no pre-tracking history');
     const h = JSON.parse(e.hist || '{}');
-    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b) : null;
+    // (a finish already dated holds the play: its hours do not run on past that year)
+    const finishBy = () => {
+      const d = db.prepare('SELECT beaten_on, completed_on, dropped_on FROM games WHERE id = ?').get(e.game_id) || {};
+      const years = [d.beaten_on,d.completed_on,d.dropped_on].filter(Boolean).map(x => Number(String(x).slice(0,4))).filter(Boolean);
+      return years.length && !JSON.parse(e.meta || '{}').kept_playing ? Math.max(...years) : null;
+    };
+    const editedYear = 'memory_year' in b ? setMemoryYear(e,h,b,finishBy()) : null;
     const floor = byHand && knownLaunch(e);
     const checkStart = t => {
       if (floor && t && compareDates(dayOf(t),floor)<0) {
