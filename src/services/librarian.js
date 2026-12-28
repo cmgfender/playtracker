@@ -38,12 +38,14 @@ export const FILLS = {
 export const FINDINGS = ['before-release', 'finished-no-play', 'start-after-play', 'gone', 'too-long', 'no-details'];
 /**
  * How far before its release a first play may fall before it is worth a look. Dearer editions, trials and
- * subscriptions open a game days early (Forza Horizon 5: five, Battlefield V: eleven). What a platform
- * reports did happen, so it gets two weeks; a date from you or a file could be a slip, so it gets one.
+ * subscriptions open a game days early (Forza Horizon 5: five, Battlefield V: eleven), early access and
+ * previews by years (Fortnite: nearly three), and IGDB may date a later edition. What a platform reports
+ * did happen, so only a gap of over three years counts: that is another game of the name (an unlock of 2009
+ * in "Flock", matched to the game of 2024). A date from you or a file could be a slip: it gets a week.
  */
-const EARLY_ACCESS = 14 * DAY;
+const EARLY_ACCESS = 3 * 365 * DAY;
 const EARLY_ACCESS_TYPED = 7 * DAY;
-const earlyAccess = (from) => (from === 'yours' || from === 'file' ? EARLY_ACCESS_TYPED : EARLY_ACCESS);
+export const earlyAccess = (from) => (from === 'yours' || from === 'file' ? EARLY_ACCESS_TYPED : EARLY_ACCESS);
 /** Hours this many times a full playthrough (to 100% when known) look left running or counted twice. */
 const TOO_LONG = 5;
 const TOO_LONG_MIN = 20 * 60;

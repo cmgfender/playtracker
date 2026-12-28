@@ -164,14 +164,15 @@ describe('Findings', () => {
     for (const [kind, tag] of tags) h.db.prepare('INSERT INTO game_tags(game_id, kind, name) VALUES (?, ?, ?)').run(id, kind, tag);
   };
 
-  test('play in the days before the release (early access) is no finding; longer before it still is', async () => {
+  test('play before the release (early access) is no finding; years before it, or typed well before it, still is', async () => {
     const h = await fresh();
     try {
       const day = (d) => local(2021, 11, d, 20);
       const { ids } = await store(h, [
         { title: 'Five Days Early', minutes: 600, first: day(4), last: NOW - 50 * DAY },
         { title: 'Eleven Days Early', minutes: 600, first: local(2021, 10, 29, 20), last: NOW - 50 * DAY },
-        { title: 'Three Weeks Early', minutes: 600, first: local(2021, 10, 19, 20), last: NOW - 50 * DAY },
+        { title: 'Three Years Early', minutes: 600, first: local(2018, 11, 19, 20), last: NOW - 50 * DAY },
+        { title: 'Another Game', minutes: 600, first: local(2009, 4, 23, 20), last: NOW - 50 * DAY },
       ]);
       for (const [name, id] of Object.entries(ids)) matched(h, id, { name, released: Date.UTC(2021, 10, 9) });
       const typed = async (title, first_played_at) => {
@@ -182,7 +183,10 @@ describe('Findings', () => {
       const near = await typed('Typed Five Days Early', day(4));
       const far = await typed('Typed Eleven Days Early', local(2021, 10, 29, 20));
       const f = await h.get('/librarian/checks/before-release');
-      assert.deepEqual(f.items.map((x) => x.game_id).sort((a, b) => a - b), [ids['Three Weeks Early'], far].sort((a, b) => a - b));
+      assert.deepEqual(f.items.map((x) => x.game_id).sort((a, b) => a - b), [ids['Another Game'], far].sort((a, b) => a - b));
+      const review = (await h.get('/librarian')).issues.filter((x) => x.group === 'Dates' && /predates this release/.test(x.why)).map((x) => x.game);
+      assert.ok(review.includes(ids['Another Game']), 'the review list says the same');
+      assert.ok(!review.includes(ids['Five Days Early']) && !review.includes(ids['Three Years Early']));
       const own = async (id) => (await h.get(`/games/${id}/checkup`)).suggestions.findings.map((x) => x.id);
       assert.deepEqual(await own(ids['Five Days Early']), []);
       assert.deepEqual(await own(near), []);
