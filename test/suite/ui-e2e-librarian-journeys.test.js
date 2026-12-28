@@ -488,15 +488,18 @@ journey('I played at launch but cannot date the ending',null,async h=>{
   await p.setViewportSize(small);
   await findMelee(h);
   await p.getByLabel('When did you play?').selectOption('2001');
-  await p.getByLabel('I beat it in 2001').check();
+  // the year I played is the year I beat it unless I say I am not sure, and "not sure" stays said
+  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),true);
+  await p.getByLabel('I beat it in 2001').uncheck();
   await p.getByLabel('When did you play?').selectOption('2002');
   assert.equal(await p.getByLabel('I beat it in 2002').isChecked(),false);
   await p.getByLabel('I beat it in 2002').check();
   await p.getByLabel('I got 100%',{exact:true}).check();
-  assert.equal(await p.getByLabel('I got 100% in 2002').isChecked(),false);
+  assert.equal(await p.getByLabel('I got 100% in 2002').isChecked(),true);
   await p.getByLabel('I got 100%',{exact:true}).uncheck();
   await p.getByLabel('When did you play?').selectOption({label:'When it came out'});
-  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),false);
+  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),true);
+  await p.getByLabel('I beat it in 2001').uncheck();
   await p.getByLabel('How many hours?').fill('3');
   await fits();
   await button('Review 1 game').click();
@@ -522,13 +525,16 @@ journey('I know when I finished a game I entered by hand',null,async({p,s,find,l
   await row.getByLabel('Played on').fill('PS2');
   await row.getByLabel('Year',{exact:true}).fill('2003');
   await row.getByLabel('Status').selectOption('beaten');
-  await row.getByLabel('I beat it in 2003').check();
+  // ticked unless I untick it, and my answer stays when the year changes
+  const ended=row.getByLabel('I beat it when this play ended');
+  assert.equal(await ended.isChecked(),true);
+  await ended.uncheck();
   await row.getByLabel('Year',{exact:true}).fill('2004');
-  assert.equal(await row.getByLabel('I beat it in 2004').isChecked(),false);
-  await row.getByLabel('I beat it in 2004').check();
+  assert.equal(await ended.isChecked(),false);
+  await ended.check();
   await fits();
   await button('See what changes').click();
-  await p.locator('#ptb-out').getByText(/You beat it in 2004/).waitFor();
+  await p.locator('#ptb-out').getByText(/You beat it when this play ended/).waitFor();
   await button('Add it').click();
   await button('Undo').waitFor();
   assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2004');

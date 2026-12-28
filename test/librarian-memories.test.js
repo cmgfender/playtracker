@@ -27,7 +27,7 @@ for(const runtime of ['server','ios']) {
         const s=await setups(t,runtime);
         for(const year of [null,2001,2006]){
           for(const minutes of [null,30,1530]){
-            const picks=new Map([[melee.title,{game:melee,year:year?String(year):'',hours:minutes?String(minutes/60):'',status,kept:more}]]);
+            const picks=new Map([[melee.title,{game:melee,year:year?String(year):'',hours:minutes?String(minutes/60):'',status,kept:more,finish:''}]]); // (finish '': "not sure when")
             const rows=memoryRows(picks);
             const payload=post({remember:true,rows});
             const preview=await s.ok(bulk+'?dry_run=true',payload);
@@ -279,14 +279,16 @@ for (const format of ['json','csv']) for (const shift of [-22,22]) {
 }
 
 for (const runtime of ['server','ios']) {
-  test(runtime+' • a play year dates a result only if I confirm it, even by hand',async t=>{
+  test(runtime+' • the year I played dates the result unless I say I am not sure, even by hand',async t=>{
     const s=await setups(t,runtime);
     for (const remember of [true,false]) {
       for (const status of ['beaten','completed','dropped']) {
         const col={beaten:'beaten_on',completed:'completed_on',dropped:'dropped_on'}[status];
         for (const kept of status==='dropped' ? [false] : [true,false]) {
-          for (const confirmed of [false,true]) {
-            const rows=memoryRows(new Map([['pick',{game:melee,year:'2001',confirmed,status,kept,hours:'1.5'}]]));
+          // (finish: nothing said, the year stands; '': not sure; a year: my own answer)
+          for (const finish of [undefined,'','2001']) {
+            const confirmed=finish!=='';
+            const rows=memoryRows(new Map([['pick',{game:melee,year:'2001',finish,status,kept,hours:'1.5'}]]));
             const body=post({remember,rows});
             await s.ok(bulk+'?dry_run=true',body);
             empty(s);

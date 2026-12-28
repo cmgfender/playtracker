@@ -975,11 +975,12 @@ function evidenceChips(h) {
 
 // A remembered year is not an exact launch or a session timestamp.
 function playYears(e) {
-  if (e.year_options?.year) return String(e.year_options.year);
+  // (the years its hours are on come first: a play given as 2001 that runs on, or until 2004, says both)
   const manual = e.history?.manual;
   const a = manual?.start ? new Date(manual.start).getFullYear() : null;
   const b = manual?.end ? new Date(manual.end).getFullYear() : a;
   if (a || b) return a && b && b!==a ? a+' – '+b : String(a || b);
+  if (e.year_options?.year) return String(e.year_options.year);
   const year = e.meta?.memory?.year;
   return Number.isInteger(year) ? String(year) : '';
 }
@@ -1121,7 +1122,10 @@ function editPlayYear(g, e) {
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
     // (many hours of a game out late in the year run on into the next: memoryWindow)
-    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()));
+    // (the part of the year and the last year it already has stay, and a dated finish holds it: setMemoryYear)
+    const was=e.meta?.memory || {};
+    const done=e.meta?.kept_playing ? [] : ['beaten','completed','dropped'].map(k=>Number(String(g.dates?.[k]?.on || '').slice(0,4))).filter(Boolean);
+    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()),was.until >= year ? was.until : null,was.part,done.length ? Math.max(...done) : null);
     return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({

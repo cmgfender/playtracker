@@ -76,8 +76,7 @@ for (const runtime of ['server', 'ios']) {
     assert.equal(await mario.locator('[data-hours]').inputValue(),'');
     assert.equal(await mario.locator('.mem-window').innerText(),'Saved under 1996. No hours added.');
     const finish = mario.getByLabel('I beat it in 1996');
-    assert.equal(await finish.isChecked(),false);
-    await finish.check();
+    assert.equal(await finish.isChecked(),true);
     await sheet.getByRole('button',{name:'GameCube',exact:true}).click();
     await sheet.locator('#mem-era').selectOption('2002');
     const prime = game('Metroid Prime');

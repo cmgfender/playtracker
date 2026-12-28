@@ -287,22 +287,30 @@ export function checkMemories(db, rows, igdb) {
 /** The thirds of a year a remembered play can be put in: first and last month. */
 export const MEMORY_PARTS = { early:[1,4], mid:[5,8], late:[9,12] };
 export function dateMemory(p, game, row, now) {
-  // until: "I kept playing it until 2004", the last year of a play that began in `year`.
+  // until: "I played it until 2004", the last year of a play that began in `year`. The year itself
+  // is an answer too, where the hours would run on from a launch day: "no later than that year".
   // part: the third of the year it was played in. Asked where the launch day is unknown, with the
   // whole year as the answer when nobody says.
-  const until = row.year && row.until > row.year ? row.until : null;
+  const launch = !!row.year && row.year === game.year && !!game.release_on;
+  const until = row.year && (row.until > row.year || (launch && row.until === row.year)) ? row.until : null;
   const part = row.year ? MEMORY_PARTS[row.part] || null : null;
   p.memory = { platform:game.platform, year:row.year || null, ...(until ? {until} : {}), ...(part ? {part:row.part} : {}), release_on:game.release_on, release_year:game.year };
   if (!p.start && !p.end) p.undated = true;
-  const launch = row.year === game.year && !!game.release_on;
   if (row.year) {
     p.start = localDay(row.year+'-'+String(part ? part[0] : 1).padStart(2,'0')+'-01');
     if (launch) p.start = Math.max(p.start,localDay(game.release_on));
     const last = new Date(until || row.year, until || !part ? 12 : part[1], 1).getTime()-1;
-    // (from a launch day or within a part of a year, many hours run on: launchPlayEnd)
-    p.end = Math.min(now, launch || part ? launchPlayEnd(p.start,p.minutes,last) : last);
+    // Only from a launch day do many hours run on (launchPlayEnd): nobody chose that day. A year,
+    // a part of one or a last year that was chosen is kept, and so is a finish already dated
+    // (finish_by: the play does not run past the year the game was finished in).
+    let end = last;
+    if (launch && !until) {
+      end = launchPlayEnd(p.start,p.minutes,last);
+      if (row.finish_by >= row.year) end = Math.max(last,Math.min(end,new Date(row.finish_by+1,0,1).getTime()-1));
+    }
+    p.end = Math.min(now,end);
     if (p.start <= now && p.minutes > Math.floor((p.end-p.start+1)/60000)) {
-      throw new HttpError(400, game.title+' has more hours than fit in '+(until ? row.year+' to '+until : row.year)+'. Check the hours, or choose Not sure to count them without dates.');
+      throw new HttpError(400, game.title+' has more hours than fit in '+(until > row.year ? row.year+' to '+until : row.year)+'. Check the hours, or choose Not sure to count them without dates.');
     }
   } else if (!p.start && p.end && game.release_on) {
     p.start = localDay(game.release_on);
@@ -325,7 +333,7 @@ export function memoryYearOptions(e, h = JSON.parse(e.hist || '{}')) {
   return {year,min,max,release,platform};
 }
 
-export function setMemoryYear(e,h,b) {
+export function setMemoryYear(e,h,b,finishBy=null) {
   const o=memoryYearOptions(e,h);
   const year=b.memory_year;
   if (!o || b.expected_year!==o.year || b.expected_game!==e.game_id ||
@@ -342,7 +350,9 @@ export function setMemoryYear(e,h,b) {
   const game={title:e.title,platform:o.platform,year:releaseYear,release_on:o.release?.length===10 ? o.release : null};
   const p={minutes:e.baseline_min,start:year ? localDay(year+'-01-01') : null,end:null};
   const now=Math.min(h.tracking_start || e.first_seen_at || Date.now(),Date.now());
-  if (year) dateMemory(p,game,{year},now);
+  // (the part of the year and the last year you gave stay with the play where they still fit)
+  const was=JSON.parse(e.meta || '{}').memory || {};
+  if (year) dateMemory(p,game,{year,part:was.part,until:was.until >= year ? was.until : null,finish_by:finishBy},now);
   h.manual=p.start ? {start:p.start,end:p.end,coarse:true,year_only:true} : null;
   h.mode=p.start ? 'auto' : 'undated';
   const meta=JSON.parse(e.meta || '{}');

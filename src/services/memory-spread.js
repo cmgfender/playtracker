@@ -7,7 +7,8 @@ import { flushRollups } from './rollup.js';
  * answer gets now. Many hours of a launch year were all put between launch day and December 31,
  * and now run on (launchPlayEnd). A launch year with no known launch day got no dates at all, and
  * is now spread over that year. Only a play still exactly as those rules left it is touched: one
- * whose dates were set since, split into stretches or confirmed keeps them. No total changes.
+ * whose dates were set since, split into stretches or confirmed keeps them, and so does a game
+ * finished in that year (its play does not run on past its finish). No total changes.
  * Returns how many plays were re-dated (spreadOldMemories then puts their hours on the new days).
  */
 export function respreadMemories(db, now = Date.now()) {
@@ -16,9 +17,10 @@ export function respreadMemories(db, now = Date.now()) {
     let n = 0;
     db.exec('BEGIN IMMEDIATE');
     try {
-      const rows = db.prepare(`SELECT id, baseline_min, first_seen_at, meta, hist FROM entries
-        WHERE account_id IS NULL AND excluded = 0 AND baseline_min > 0 AND ext_id LIKE 'playthrough:%'
-          AND json_valid(meta) AND json_extract(meta, '$.memory.year') IS NOT NULL`).all();
+      const rows = db.prepare(`SELECT e.id, e.baseline_min, e.first_seen_at, e.meta, e.hist, g.beaten_on, g.completed_on, g.dropped_on
+        FROM entries e LEFT JOIN games g ON g.id = e.game_id
+        WHERE e.account_id IS NULL AND e.excluded = 0 AND e.baseline_min > 0 AND e.ext_id LIKE 'playthrough:%'
+          AND json_valid(e.meta) AND json_extract(e.meta, '$.memory.year') IS NOT NULL`).all();
       const set = db.prepare('UPDATE entries SET first_played_at = ?, last_played_at = ?, hist = ?, inferred_v = 0 WHERE id = ?');
       for (const e of rows) {
         const m = JSON.parse(e.meta).memory;
@@ -31,6 +33,7 @@ export function respreadMemories(db, now = Date.now()) {
         if (typeof m.release_on === 'string' && m.release_on.length === 10) {
           start = localDay(m.release_on);
           if (!a?.year_only || !a.coarse || a.stretches || a.chunks || a.confirmed || a.ack || a.start !== start || a.end !== yearEnd || h.mode === 'undated') continue;
+          if ([e.beaten_on, e.completed_on, e.dropped_on].some((d) => d && Number(String(d).slice(0, 4)) <= m.year)) continue;
           end = Math.min(cap, launchPlayEnd(start, e.baseline_min, yearEnd));
           if (end <= a.end) continue;
         } else {
