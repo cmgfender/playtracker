@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
-import { allocate, inferHistory, learnStyleFromDb, reinferMany } from '../src/services/inference.js';
+import { allocate, inferHistory, learnStyleFromDb, reinferMany, reinferPending, INFER_VERSION } from '../src/services/inference.js';
 import { flushRollups } from '../src/services/rollup.js';
 
 const DAY = 86_400_000;
@@ -215,4 +215,50 @@ test('the end you set stands when the platform reports an earlier last played da
   assert.equal(dated(counter), 3000);
   const recentStart = Math.min(...counter.chunks.filter((c) => c.why === 'recent').map((c) => c.start));
   assert.ok(counter.chunks.filter((c) => c.why === 'history').every((c) => c.end < recentStart));
+});
+
+const local = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime();
+
+test('a first day before the release or account date stands: early access, a deluxe edition, an older account', () => {
+  // PlayStation: first played September 3, last played September 10, out on September 6
+  const base = { minutes: 1800, trackingStart: T, firstPlayedAt: local(2024, 9, 3), lastPlayedAt: local(2024, 9, 10) };
+  const plain = inferHistory(base);
+  for (const late of [{ releaseAt: local(2024, 9, 6) }, { accountCreatedAt: local(2024, 9, 6) }]) {
+    const res = inferHistory({ ...base, ...late });
+    assert.deepEqual(res.chunks, plain.chunks, 'dated as if that later day were not known');
+    assert.ok(res.chunks[0].start >= base.firstPlayedAt && res.chunks[0].start < local(2024, 9, 4), 'from the first day on');
+    assert.match(res.reasons.join(), /^(?!.*Clamped).*not bounded by it/);
+  }
+});
+
+test('hours that fit between your own start and end are all dated, also when the release is just before the end', () => {
+  const manual = { start: local(2024, 5, 1), end: local(2024, 6, 30) };
+  const res = inferHistory({ minutes: 9000, trackingStart: T, manual, releaseAt: local(2024, 6, 25) });
+  assert.equal(res.undated, 0);
+  assert.equal(dated(res), 9000);
+  assert.ok(res.chunks[0].start < local(2024, 5, 3));
+});
+
+test('a period you answered ("mostly 2020") is still bounded by the release', () => {
+  const res = inferHistory({ minutes: 3000, trackingStart: T, manual: { start: local(2020, 1, 1), end: local(2020, 12, 31, 20), coarse: true }, releaseAt: local(2020, 6, 10) });
+  assert.ok(res.chunks[0].start >= local(2020, 6, 10, 0));
+});
+
+test('games dated before this rule are dated again once, and only those it changes', () => {
+  const { db, entry } = library();
+  const early = entry('Early', 1800, { first_played_at: local(2024, 9, 3), last_played_at: local(2024, 9, 10), release_at: local(2024, 9, 6) });
+  const usual = entry('Usual', 1800, { first_played_at: local(2024, 9, 8), last_played_at: local(2024, 9, 20), release_at: local(2024, 9, 6) });
+  const older = entry('Older', 600, { last_played_at: local(2023, 9, 20) });
+  reinferMany(db, [early, usual, older], { settings: {} });
+  const rows = (id) => db.prepare("SELECT id FROM sessions WHERE entry_id = ? AND source = 'inferred' ORDER BY id").all(id).map((r) => r.id);
+  db.prepare('UPDATE entries SET inferred_v = 10 WHERE id IN (?, ?)').run(early, usual);
+  db.prepare('UPDATE entries SET inferred_v = 9 WHERE id = ?').run(older);
+  const was = [rows(early), rows(usual), rows(older)];
+  assert.equal(reinferPending(db, { settings: {} }), 2);
+  assert.notDeepEqual(rows(early), was[0], 'the one played before its release');
+  assert.deepEqual(rows(usual), was[1], 'its rows are the very same');
+  assert.notDeepEqual(rows(older), was[2], 'and one an older version dated');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM entries WHERE inferred_v = ?').get(INFER_VERSION).n, 3);
+  assert.equal(reinferPending(db, { settings: {} }), 0);
+  db.close();
 });
