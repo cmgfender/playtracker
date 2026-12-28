@@ -144,6 +144,7 @@ test('Household • on-device handoff, children see only approved games, and a s
   await click(page,'Share with household');
   await pop.locator('select[name=game]').selectOption({label:'A family game'});
   await pop.locator('select[name=recipient]').selectOption({label:'Lee · approve title only'});
+  assert.equal(await pop.locator('.hh-preview-text').innerText(),'A family game');
   await click(pop,'Share');
   await click(page,'Manage');
   await click(pop,'Pair device');
@@ -165,6 +166,20 @@ test('Household • on-device handoff, children see only approved games, and a s
   await phone.getByLabel('Minutes played').fill('20');
   await click(phone,'Save play');
   await phone.getByText('20 min',{exact:true}).waitFor();
+  await click(phone,'Privacy');
+  await click(phone,'Request export');
+  await phone.getByRole('button',{name:'Check approval'}).waitFor();
+  await click(page,'Privacy');
+  await click(page,'Approve export');
+  await pop.locator('[name=current]').fill('Example personal');
+  await click(pop,'Approve export');
+  await pop.waitFor({state:'hidden'});
+  await click(phone,'Check approval');
+  const [download]=await Promise.all([phone.waitForEvent('download'),click(phone,'Download my library')]);
+  const file=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  assert.deepEqual(file.games.map(g=>g.title),['A family game']);
+  assert.equal(JSON.stringify(file).includes('Adult private game'),false);
+  await phone.getByRole('button',{name:'Request export'}).waitFor();
   await phone.goto(server.origin+'/accounts');
   await phone.getByRole('heading',{name:'Lee’s games'}).waitFor();
   assert.equal(await phone.getByText('Adult private game').count(),0);

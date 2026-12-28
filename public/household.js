@@ -394,6 +394,47 @@ export function mountHousehold(host, auth, api) {
       host.innerHTML='<div class="hh-stack">'+details(err.message)+button('retry','Try again')+'</div>';
     }
   }
+  function exportControls() {
+    const items=model.exports || [];
+    if (model.me.role==='Owner' && items.length) {
+      return '<div class="hh-divider"><h3>Child export requests</h3></div>'+items.map(item=>
+        line(person(item.member),item.label+' · '+(item.approved?'Approved':'Waiting')+' · Ends '+time(item.expires),
+          (item.approved?'':button('approveExport','Approve export',true,item.id))+
+          button('cancelExport',item.approved?'Revoke approval':'Decline',false,item.id))).join('');
+    }
+    if (model.me.role!=='Child') return '';
+    const [item]=items;
+    const title='<div class="hh-divider"><h3>Export my library</h3></div>';
+    if (!item) return title+details('Ask the owner to allow one download here. Approval does not send your file to the owner.')+
+      button('requestExport','Request export',true);
+    return title+details((item.approved?'Save your games and play history only on a device you trust.':
+      'Ask the owner to open Household → Privacy on their device.')+' This request ends at '+time(item.expires)+'.')+
+      '<div class="hh-actions">'+(item.approved?button('downloadExport','Download my library',true,item.id):button('retry','Check approval',true))+
+      button('cancelExport','Cancel export',false,item.id)+'</div>';
+  }
+  async function downloadExport(id) {
+    const stamp=family.device;
+    try {
+      const response=await fetch('/api/v1/export',{cache:'no-store',redirect:'error',signal:globalThis.AbortSignal?.timeout?.(60000),
+        headers:{'X-Vestigo-Device':stamp,'X-Vestigo-Export':id}});
+      if (response.status===401) return leaveHousehold();
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json') ||
+          !response.headers.get('content-disposition')?.startsWith('attachment')) throw new Error();
+      const file=await response.blob();
+      if (changing || leaving || document.hidden || !host.isConnected || family.device!==stamp) return;
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(file);
+      link.download='vestigo-export.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    } catch {
+      await refresh();
+      throw new Error('Could not download the library. Check your connection and ask for approval again.');
+    }
+    await refresh();
+  }
   function draw() {
     const owner=model.me.role==='Owner';
     const adult=model.me.role!=='Child';
@@ -437,7 +478,7 @@ export function mountHousehold(host, auth, api) {
     }
     if (tab==='Privacy') content=`<h3>Private by default</h3>${details(notice)}
       ${details('Use a shared picker only on a device everyone here can use. It shows names and avatars. Each person must still unlock their library.')}
-      <div class="hh-actions">${adult ? button('privacy',model.shared?'Make this device personal':'Use shared picker'):''}${button('lock','Lock')}</div>`;
+      <div class="hh-actions">${adult ? button('privacy',model.shared?'Make this device personal':'Use shared picker'):''}${button('lock','Lock')}</div>${exportControls()}`;
     host.innerHTML=`<div class="card-h"><h2>Household</h2><span class="badge accent">${clean(model.me.role)}</span></div>
       <div class="hh-stack">${details(model.household+' · Connected to '+location.host)}</div>
       <div class="hh-tabs" role="group" aria-label="Household sections">${tabs.map(x=>`<button type="button" data-hh="tab" data-key="${x}" aria-pressed="${tab===x}">${x}</button>`).join('')}</div>
@@ -480,6 +521,12 @@ export function mountHousehold(host, auth, api) {
     if (key.startsWith('console-')) return consoleDialog(key,id,model,api,refresh);
     if (key==='add') return add(refresh);
     if (key==='manage') return manage(person(id));
+    if (key==='requestExport' || key==='cancelExport') { await request(key,{id}); return refresh(); }
+    if (key==='approveExport') {
+      const item=model.exports.find(x=>x.id===id);
+      return confirm(key,id,'Approve export','Allow '+person(item.member).name+' to download their own games and play history once on '+item.label+'? The file stays on their device.',true);
+    }
+    if (key==='downloadExport') return downloadExport(id);
     if (key==='privacy') { await request(key,{shared:!model.shared}); return refresh(); }
     if (key==='lock'||key==='switch') return closeScreen(key);
     if (key==='approve') {

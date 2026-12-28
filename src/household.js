@@ -61,6 +61,9 @@ export class Household {
     this.schedule = schedule;
     this.libraries = new Map();
     this.failures = new Map();
+    // Owner-assisted child exports are short-lived grants for one browser.
+    // No export or approval is stored on disk or carried through a restore.
+    this.childExports = new Map();
     this.dir = app.dbFile === ':memory:' ? null : path.resolve(app.dbFile + '.household');
     this.file = this.dir && path.join(this.dir, 'members.db');
     this.store = null;
@@ -298,7 +301,15 @@ export class Household {
     if (stamp !== d.id && (stamp || !['GET','HEAD'].includes(req.method))) throw new HttpError(401, 'Unlock your library again.');
     const m = this.member(d.member);
     const app = this.library(m);
-    if (m.role === 'Child') {
+    const approval = req.headers['x-vestigo-export'];
+    if (approval) {
+      const ticket = this.childExports.get(d.id);
+      check(m.role === 'Child' && req.method === 'GET' && pathname === '/api/v1/export' && !url.search &&
+        stamp === d.id && ticket?.id === approval && ticket.member === m.id && ticket.approved && ticket.expires > Date.now(),
+        'Ask the owner to approve a new download.', 403);
+      // Consume before dispatch so two concurrent downloads cannot both run.
+      this.childExports.delete(d.id);
+    } else if (m.role === 'Child') {
       const read = ['GET','HEAD'].includes(req.method);
       const games = ['/api/v1/games','/api/v1/games/names'].includes(pathname) && read;
       const play = pathname === '/api/v1/sessions' && (read || req.method==='POST');
@@ -322,6 +333,9 @@ export class Household {
   }
 
   endAccess(m) {
+    for (const [key,item] of this.childExports) {
+      if (item.member === m.id || m.role === 'Owner') this.childExports.delete(key);
+    }
     this.run("DELETE FROM invitations WHERE member=? OR (kind='pair' AND issuer IN (SELECT id FROM devices WHERE member=?))", m.id,m.id);
     this.run('DELETE FROM devices WHERE member=?', m.id);
     const app = this.library(m);
@@ -407,8 +421,33 @@ export class Household {
     const target = b.id && this.member(b.id);
     const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
     if (action.startsWith('console-')) return consoleAction(this,me,action.slice(8),b);
-    if (action === 'view') {
+    if (action === 'view' || action === 'requestExport' || action === 'approveExport' || action === 'cancelExport') {
+      for (const [key,item] of this.childExports) {
+        if (item.expires <= Date.now() || !this.one('SELECT 1 FROM devices WHERE id=? AND member=? AND token IS NOT NULL AND expires>?', key,item.member,Date.now())) {
+          this.childExports.delete(key);
+        }
+      }
+      if (action === 'requestExport') {
+        check(me.role === 'Child','Use your own library export.',403);
+        if (!this.childExports.has(d.id)) {
+          this.childExports.set(d.id,{ id:id(), member:me.id, label:d.label, expires:Date.now()+ttl, approved:false });
+        }
+        return { ok:true };
+      }
+      if (action === 'approveExport' || action === 'cancelExport') {
+        const entry = [...this.childExports].find(([key,item]) => item.id === b.id && (owner || key === d.id));
+        check(entry, 'This export request has ended.', 404);
+        const [key,item] = entry;
+        if (action === 'cancelExport') this.childExports.delete(key);
+        else {
+          check(owner,'Only the owner can approve this download.',403);
+          confirm();
+          item.approved=true;
+        }
+        return { ok:true };
+      }
       return { household:this.name, me:visible(me), device:d.id, shared:!!d.shared,
+        exports:owner ? [...this.childExports.values()] : [this.childExports.get(d.id)].filter(Boolean),
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),
         invitations:this.all('SELECT id,member,expires,kind,label,approved,CASE WHEN issuer=? THEN code END AS code FROM invitations WHERE issuer=? OR ?', d.id, d.id, +owner),
@@ -457,6 +496,7 @@ export class Household {
         this.run("UPDATE members SET role='Member',successor=NULL WHERE role='Owner'");
         this.run("UPDATE members SET role='Owner' WHERE id=?", me.id);
       });
+      this.childExports.clear();
       return { ok:true };
     }
     check(owner, 'Only the owner can manage members.', 403);
