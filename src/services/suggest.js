@@ -44,6 +44,8 @@ import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
 import { leanToward, ruledOut } from './gametaste.js';
+import { vibeText } from './vibes.js';
+import { reviewsFor } from './steamreviews.js';
 import { askGames } from './ask-games.js';
 import { seriesSteps, afterText, isLiked } from './suggest-order.js';
 import { usualNow } from './suggest-usual.js';
@@ -464,6 +466,19 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, commitment, lastAt: lastAt || null };
 }
 
+const VIBE = 0.15; // of a 0..1 score: the best fit for a mood you typed over one that just makes it
+const REVIEWS_FROM = 50; // Steam reviews before they are a reason
+const WORSE = 15; // points the last three months must be below the rest to be a warning
+const TOP_SHARE = 90; const GOOD_SHARE = 80;
+/** What Steam's players say of a game new to you: a reason, a warning, or neither. r: reviews as steamreviews.js gives them. */
+export function reviewWhy(r) {
+  if (!(r?.total >= REVIEWS_FROM)) return null;
+  const many = r.total.toLocaleString('en-US');
+  if (r.recent?.total >= REVIEWS_FROM && r.percent - r.recent.percent >= WORSE) return { text: `Steam reviews have turned: ${r.recent.percent}% positive in the last 3 months, ${r.percent}% overall`, value: r.recent.percent, id: 'reviews_worse', negative: true };
+  if (r.percent < GOOD_SHARE) return null;
+  return { text: `${r.percent}% of ${many} Steam reviews recommend it`, value: r.percent, id: 'steam_reviews', first: r.percent >= TOP_SHARE ? 0.7 : 0.55 };
+}
+
 const ABOUT = 170; // characters
 /** The first sentence of IGDB's summary, cut at a word when it runs long, or null. */
 export function firstSentence(text) {
@@ -485,7 +500,8 @@ export function forecastWhy(f, all) {
   const stars = Math.round(f.value) / 2; // to the half star: it is no closer than that
   const [key, gain] = f.by.reduce((a, b) => (b[1] > a[1] ? b : a));
   const name = key.slice(key.indexOf('|') + 1);
-  const from = gain <= 0 || (key === 'score' && f.score < 75) ? `, going by the ${all.ratings} games you rated`
+  const from = gain > 0 && f.steam && key === 'score' && f.score >= 75 ? `: ${f.steam}% of its Steam reviews recommend it`
+    : gain <= 0 || (key === 'score' && f.score < 75) ? `, going by the ${all.ratings} games you rated`
     : key === 'score' ? `: IGDB has it at ${Math.round(f.score)}, and you often agree`
       : `: you tend to rate ${name} games above your usual`;
   return { text: `You might give it about ${stars} of 5${from}`, value: Math.round(f.value * 10) / 10, first: 2 };
@@ -496,7 +512,8 @@ export function forecastWhy(f, all) {
  * Picks for the given time and mode.
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
  *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"),
- *         usual (start from the time you usually have at this hour; minutes is for when that is not known), now }
+ *         usual (start from the time you usually have at this hour; minutes is for when that is not known), now,
+ *         taste (another tuning than the one kept, as retuned() gives it: nothing is written then) }
  */
 export function suggest(db, opts = {}) {
   const now = opts.now ?? Date.now();
@@ -533,7 +550,7 @@ export function suggest(db, opts = {}) {
   // Keep going and what you asked for in words go by the copy you spoke of alone
   const editions = mode === 'keep' || asked ? new Map() : otherEditions(rows, fb);
   // a genre or theme you never want (gametaste.js): not what you are playing, Keep going, or what you asked for in words
-  const never = mode === 'keep' || asked ? null : ruledOut(db);
+  const never = mode === 'keep' || asked ? null : ruledOut(db, opts.taste);
   for (const g of rows) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
@@ -574,7 +591,8 @@ export function suggest(db, opts = {}) {
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
-  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id));
+  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id), opts.taste);
+  const reviews = db.prepare("SELECT 1 FROM settings WHERE key = 'steam_reviews' AND value = 'false'").get() ? new Map() : reviewsFor(db, scored.filter((c) => c.x.s.fresh > 0).map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
   const steps = fresh.length ? seriesSteps(db, now).of : new Map();
   for (const c of scored) {
@@ -597,6 +615,14 @@ export function suggest(db, opts = {}) {
       const above = ((m.score - 75) / 15) * Math.sqrt(m.votes / (m.votes + 20));
       c.score = clamp01(c.score + Math.max(-1, Math.min(1, above)) * SCORE_CAP);
       if (above >= 0.5) c.x.why.general = { text: `IGDB’s players rate it ${Math.round(m.score)} of 100`, value: Math.round(m.score), id: 'igdb_score', first: 0.6 };
+    }
+    const said = c.x.s.fresh > 0 && !c.forecast?.steam ? reviewWhy(reviews.get(c.g.id)) : null;
+    if (said) c.x.why.reviews = said;
+    const felt = asked?.felt.get(c.g.id);
+    if (felt) {
+      c.score = clamp01(c.score + VIBE * felt.fit);
+      const text = vibeText(felt.by);
+      if (text) c.x.why.vibe = { text, value: Math.round(felt.fit * 100), id: 'vibe', first: 20 }; // what you asked for comes first
     }
     const step = c.x.s.fresh > 0 && !c.x.edition ? steps.get(c.g.id) : null;
     if (step?.after) {
@@ -647,7 +673,7 @@ export function suggest(db, opts = {}) {
 
   // the forecast first shown for a game, kept so the stars you give later can grade it: the one test
   // it cannot have peeked at. (No answer reads it but the grade, so it leaves kept answers alone.)
-  try {
+  if (!opts.taste) try {
     const keep = db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)');
     for (const c of picks) if (c.forecast) unmemoized(db, keep.run(c.g.id, c.forecast.value, ahead.usual, now));
   } catch { /* a library opened read-only: nothing is kept */ }
@@ -686,6 +712,7 @@ function pickOut({ g, x, score, match, forecast }, def) {
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
   if (x.why.before) reasons.push({ id: 'series_before', text: x.why.before.text, value: x.why.before.value });
+  if (x.why.reviews?.negative) reasons.push({ id: x.why.reviews.id, text: x.why.reviews.text, value: x.why.reviews.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
   if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });

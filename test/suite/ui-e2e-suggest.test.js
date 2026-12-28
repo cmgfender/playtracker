@@ -203,6 +203,37 @@ describe('What should I play?', UI, () => {
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
   });
 
+  test('More, Tune your picks: shows what the picks would be, keeps nothing until told to, and can be undone', async () => {
+    const h = await home({ viewport: PHONE }, { mode: 'new' });
+    const { page } = h;
+    const kept = async () => { const { tuned } = await S.ok('/suggest/taste'); return Object.assign({}, ...Object.values(tuned)); };
+    try {
+      const first = await mainTitle(page);
+      await card(page).locator('[data-sg-act=tell]').click();
+      await page.locator('[data-fb-say=tune]').click();
+      const dlg = page.locator('.modal.sg-tune');
+      await dlg.waitFor();
+      assert.ok(await dlg.locator('[data-tune-keep]').isDisabled());
+      await dlg.locator('[data-name=length][data-taste=less]').click();
+      await dlg.locator('.sg-next-list li').first().waitFor();
+      const would = await dlg.locator('.sg-next-list .nm').allInnerTexts();
+      assert.deepEqual(await kept(), {}, 'a look keeps nothing');
+      const box = await dlg.locator('.sg-next').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width && box.y + box.height <= PHONE.height, 'in view while you choose');
+      // back to where it was: nothing to keep
+      await dlg.locator('[data-name=length][data-taste=same]').click();
+      assert.ok(await dlg.locator('[data-tune-keep]').isDisabled());
+      await dlg.locator('[data-name=length][data-taste=less]').click();
+      await dlg.locator('[data-tune-keep]').click();
+      await dlg.waitFor({ state: 'detached' });
+      assert.deepEqual(await kept(), { length: 'less' });
+      await waitUntil(async () => (await mainTitle(page)) === would[0], { message: `the pick is ${would[0]}, as shown` });
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await waitUntil(async () => !Object.keys(await kept()).length && (await mainTitle(page)) === first, { message: 'undone' });
+      clean(h);
+    } finally { await S.ok('/suggest/taste', { method: 'POST', body: { clear: true } }); await h.close(); }
+  });
+
   test('Home card: the API\'s main pick and two alternates with their reasons; labelled controls; links to the game', async () => {
     const h = await home();
     const { page } = h;
@@ -341,7 +372,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), ORI);
       // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
       let dlg = await more();
-      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me'], 'never opened, no length known: nothing about trying it or its length');
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
       await dlg.locator('[data-fb-say=want]').click();
       assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);

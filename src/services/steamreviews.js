@@ -175,11 +175,11 @@ export class SteamReviews {
   }
 
   /** Which Steam pages IGDB names for these IGDB games. */
-  async findPages(ids, now) {
-    for (let i = 0; i < ids.length; i += 25) {
+  async findPages(ids, now, { until = Infinity, gone = () => this.retired() } = {}) {
+    for (let i = 0; i < ids.length && Date.now() < until; i += 25) {
       const part = ids.slice(i, i + 25);
       const rows = await this.igdb.query('external_games', `fields *; where game = (${part.join(',')}); limit 500;`);
-      if (this.retired()) return;
+      if (gone()) return;
       const by = new Map(part.map((id) => [id, []]));
       for (const x of Array.isArray(rows) ? rows : []) {
         const src = x?.external_game_source ?? x?.category;
@@ -189,6 +189,14 @@ export class SteamReviews {
       const put = this.db.prepare('INSERT INTO steam_pages(igdb_id, appids, next_at) VALUES (?, ?, ?) ON CONFLICT(igdb_id) DO UPDATE SET appids = excluded.appids, next_at = excluded.next_at');
       tx(this.db, () => { for (const [id, list] of by) unmemoized(this.db, put.run(id, JSON.stringify([...new Set(list)]), now + KEEP_PAGE)); });
     }
+  }
+
+  /** Looks up the Steam pages of these IGDB games that are not known, in this order, until then. */
+  async pagesFor(ids, until, now = Date.now()) {
+    if (!this.igdb?.configured()) return;
+    const known = new Set(this.db.prepare('SELECT igdb_id FROM steam_pages WHERE next_at > ? AND igdb_id IN (SELECT value FROM json_each(?))').all(now, JSON.stringify(ids)).map((x) => x.igdb_id));
+    const same = libraryLease(this.db);
+    await this.findPages(ids.filter((id) => !known.has(id)), now, { until, gone: () => this.stopped || !same() || !this.on() });
   }
 
   /** The IGDB games whose Steam page is not known: yours without a Steam copy, and those a page asked for. */

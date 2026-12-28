@@ -14,6 +14,7 @@ import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup
 import { WeeklySummary } from './services/digest.js';
 import { Igdb, tidyTimes } from './services/igdb.js';
 import { SteamReviews } from './services/steamreviews.js';
+import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
@@ -383,6 +384,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
   const steamReviews = new SteamReviews({ db, settings, log: log.scoped('steam-reviews'), igdb });
+  const steamTags = new SteamTags({ db, settings, log: log.scoped('steam-tags'), reviews: steamReviews });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
   const gametrack = new GameTrackProfile({ db, settings, log: log.scoped('gametrack') });
   const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
@@ -401,7 +403,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, backups, weekly, alerts, igdb, steamReviews, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
@@ -698,11 +700,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       }
     } else if (running === false) {
       sync.closed = sync.stopping = false;
-      reporting.stopped = igdb.stopped = steamReviews.stopped = false;
+      reporting.stopped = igdb.stopped = steamReviews.stopped = steamTags.stopped = false;
     }
     running = on;
     if (!scheduler) return;
-    for (const job of [sync, backups, weekly, alerts, igdb, steamReviews, prepare, reporting, gametrack, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
+    for (const job of [sync, backups, weekly, alerts, igdb, steamReviews, steamTags, prepare, reporting, gametrack, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
       if (on) job.start(); else if (job!==sync) job.stop();
     }
   };
@@ -739,6 +741,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       alerts.stop();
       igdb.stop();
       steamReviews.stop();
+      steamTags.stop();
       yamtrack.stop();
       gametrack.stop();
       reporting.stop();

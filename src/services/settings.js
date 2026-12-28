@@ -164,6 +164,7 @@ export class Settings {
     delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
     delete s.steam_reviews_at; // bookkeeping (steamreviews.js)
+    delete s.steam_tags_at; // ... (steamtags.js)
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
     delete s.wish_dates;
