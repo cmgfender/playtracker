@@ -121,7 +121,7 @@ function playStories(db, now, today, earn, close, odd) {
       AND abs(s.ended_at - s.started_at - s.minutes * 60000) < 60000 THEN s.started_at END precise,
     s.window_start, s.window_end, s.ended_at, s.minutes
     FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id
-    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') != 'gap'
+    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') NOT IN ('gap', 'spread')
       AND e.excluded=0 AND g.hidden=0
     ORDER BY COALESCE(precise, s.window_start), s.id`);
   for (const row of statementRows(sessions)) {

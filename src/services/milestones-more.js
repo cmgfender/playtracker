@@ -6,6 +6,7 @@
 // They say more than an hour count does, so they ask more of the evidence: play known only by an
 // estimate spread over a window (play_days.basis 4) is left out, as it would put a game in years it was
 // never opened in, and what is said of one day needs play known to that day.
+import { statementRows } from '../util.js';
 import { dayKey, playMemo, parseDay } from './stats.js';
 
 const DAY = 86_400_000;
@@ -25,9 +26,23 @@ const weekOf = (day) => Math.floor((Date.parse(`${day}T00:00Z`) / DAY + 3) / 7);
 export const finishedGames = (db) => db.prepare(`SELECT id, COALESCE(beaten_on, completed_on) \`on\` FROM games
   WHERE status IN ('beaten', 'completed') OR beaten_on IS NOT NULL OR completed_on IS NOT NULL ORDER BY id`).all();
 
-/** The days whose play is a share of a gap between syncs: real play, but not to be counted game by game on one day. */
-const sharedDays = (db) => new Set(playMemo(db, 'milestone-shared-days', () => db.prepare(`SELECT DISTINCT p.day FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id
-  WHERE s.basis IN ('gap', 'spread') ORDER BY p.day`).all().map((r) => r.day)));
+// A missing sync can put a share on a day that also has timed play, even for the
+// same game. Match the groups in dayRows so only the uncertain minutes come out.
+const groupKey = (game, platform, basis) => `${game}:${basis}:${platform}`;
+const sharedMinutes = (db) => playMemo(db, 'milestone-shared-minutes', () => {
+  const days = new Map();
+  const shares = db.prepare(`SELECT p.day, p.game_id, p.platform, p.basis, SUM(p.minutes) minutes
+    FROM sessions s CROSS JOIN play_days p INDEXED BY play_days_session ON p.session_id = s.id
+    WHERE s.basis IN ('gap', 'spread') AND p.excluded = 0 AND p.estimated = 0
+    GROUP BY p.day, p.game_id, p.platform, p.basis`);
+  for (const r of statementRows(shares)) {
+    let day = days.get(r.day);
+    if (!day) days.set(r.day, day = { minutes: 0, groups: new Map() });
+    day.minutes += r.minutes;
+    day.groups.set(groupKey(r.game_id, r.platform, r.basis), r.minutes);
+  }
+  return days;
+});
 
 /**
  * @param rows the days of play, oldest first, as columns (dayRows in milestones.js)
@@ -40,7 +55,7 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
   const thisYear = today.slice(0, 4);
 
   // ---- one pass over the days of play: the games of each year and day, the years of each game
-  const shared = sharedDays(db);
+  const shared = sharedMinutes(db);
   const seenYear = new Int32Array(rows.games.length); // the last year each game was counted in
   const years = new Int32Array(rows.games.length);
   const last = new Int32Array(rows.games.length).fill(-1); // the row's day it was last played on
@@ -50,14 +65,14 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
   const daysOf = new Int32Array(rows.games.length); // the days each game was played on
   const minutesOf = new Float64Array(rows.games.length);
   let month = -1; let monthGames = 0; let mostInMonth = 0; let regulars = 0; let deep = 0; const deepIds = new Set();
-  let on = -1; let year = 0; let games = 0; let dayGames = 0; let mostInDay = 0; let away = 0; let noon = 0; let wholeDay = false;
+  let on = -1; let year = 0; let games = 0; let dayGames = 0; let mostInDay = 0; let away = 0; let noon = 0; let shares;
   for (let i = 0; i < rows.length; i++) {
     const g = rows.game[i];
     if (rows.day[i] !== on) {
       on = rows.day[i];
       const day = rows.days[on]; const y = Number(day.slice(0, 4));
       if (y !== year) { year = y; games = inYear.get(y) || 0; }
-      noon = 0; dayGames = 0; wholeDay = !shared.has(day);
+      noon = 0; dayGames = 0; shares = shared.get(day)?.groups;
       const mo = y * 12 + Number(day.slice(5, 7)) - 1;
       if (mo !== month) { month = mo; monthGames = 0; }
     }
@@ -76,6 +91,7 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
       if (MARKS.game_years.includes(++years[g])) { const id = rows.games[g]; hit('game_years', years[g], when(i), titles.get(id), gameRef(id)); }
     }
     if (rows.basis[i] > EXACT) continue;
+    if (shares && rows.m[i] <= (shares.get(groupKey(rows.games[g], rows.plats[rows.plat[i]], rows.basis[i])) || 0) + 1e-6) continue;
     if (before >= 0 && before !== on) {
       noon ||= parseDay(rows.days[on]);
       const gap = topMark('comeback', away, (noon - parseDay(rows.days[before])) / YEAR);
@@ -85,7 +101,7 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
       seenMonth[g] = month;
       if (++monthGames > mostInMonth) { mostInMonth = monthGames; if (MARKS.month_games.includes(monthGames)) hit('month_games', monthGames, when(i), monthName(rows.days[on])); }
     }
-    if (wholeDay && seenDay[g] !== on) {
+    if (seenDay[g] !== on) {
       seenDay[g] = on;
       if (++daysOf[g] === REGULAR && MARKS.regulars.includes(++regulars)) hit('regulars', regulars, when(i));
       if (++dayGames > mostInDay) { mostInDay = dayGames; if (MARKS.day_games.includes(dayGames)) hit('day_games', dayGames, when(i)); }
@@ -105,14 +121,16 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
   // ---- tracked days: weeks in a row, the biggest day, years with play in every month
   let week = null; let run = 0; let longest = 0; let biggest = 0; let full = 0; let inMonth = ''; let months = 0;
   let weekMinutes = 0; let bestWeek = 0; let monthMinutes = 0; let bestMonth = 0; const dates = new Set();
-  for (const [day, minutes] of tracked) {
+  for (const [day, trackedMinutes] of tracked) {
+    // Streaks still use the platform's daily shares. A date or an hour total needs firmer evidence.
+    const minutes = Math.max(0, trackedMinutes - (shared.get(day)?.minutes || 0));
     const w = weekOf(day);
     if (w !== week) {
       run = week != null && w === week + 1 ? run + 1 : 1;
       week = w; weekMinutes = 0;
       if (run > longest) { longest = run; if (MARKS.weeks.includes(run)) hit('weeks', run, at(day, 'day', 'tracked')); }
     }
-    if (minutes / 60 >= MARKS.big_day[0] && !shared.has(day)) {
+    if (minutes / 60 + 1e-6 >= MARKS.big_day[0]) {
       const h = topMark('big_day', biggest, minutes / 60 + 1e-6);
       if (h) { hit('big_day', h, at(day, 'day', 'tracked')); biggest = h; }
     }
@@ -122,9 +140,7 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
       inMonth = m; monthMinutes = 0;
       if (months === 12 && MARKS.full_years.includes(++full)) hit('full_years', full, at(day, 'day', 'tracked'), full === 1 ? m.slice(0, 4) : null);
     }
-    if (!dates.has(day.slice(5))) { dates.add(day.slice(5)); if (MARKS.dates.includes(dates.size)) hit('dates', dates.size, at(day, 'day', 'tracked')); }
-    // (hours shared out over a gap between syncs may belong to the week or the month before)
-    if (shared.has(day)) continue;
+    if (minutes >= 1 - 1e-6 && !dates.has(day.slice(5))) { dates.add(day.slice(5)); if (MARKS.dates.includes(dates.size)) hit('dates', dates.size, at(day, 'day', 'tracked')); }
     weekMinutes += minutes; monthMinutes += minutes;
     const wh = topMark('week_hours', bestWeek, weekMinutes / 60 + 1e-6);
     if (wh) { hit('week_hours', wh, at(day, 'day', 'tracked')); bestWeek = wh; }
