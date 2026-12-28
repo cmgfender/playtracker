@@ -81,6 +81,12 @@ export function envelopeCode(reply) {
   return Number.isFinite(c) ? c : 0;
 }
 
+/**
+ * The same, only when it says to come back later (429, 5xx). For achievement and capture lists, where a
+ * reply without a list is "this title has none": an outage must not be stored as that.
+ */
+const laterCode = (reply) => { const c = envelopeCode(reply); return c === 429 || c >= 500 ? c : 0; };
+
 /** The service's own words for a refusal (Xbox: Description/ErrorType), for diagnostics; never a value of the player's. */
 export function errorText(reply) {
   const inner = unwrap(reply);
@@ -1032,7 +1038,7 @@ export const xbox = {
   async presence(account, ctx) {
     if (account.state.verify_xuid) return null;
     if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 1) < 3) return null; // leave room for syncs
-    const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0 });
+    const raw = await ctx.http(`${API}/presence`, { headers: this.headers(account) }, { retries: 0, bodyStatus: laterCode });
     const data = unwrap(raw);
     const people = Array.isArray(data) ? data : data?.people || [data];
     const me = account.state.xuid
@@ -1075,7 +1081,7 @@ export const xbox = {
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) return { updates };
       try {
         await gap();
-        const times = captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0 }));
+        const times = captureTimes(await ctx.http(`${API}/dvr/${kind}`, { headers }, { retries: 0, bodyStatus: laterCode }));
         const kept = [...times].flatMap(([titleId, list]) => list.map((ms) => ({ titleId, dateTaken: new Date(ms).toISOString() })));
         captureTimes(kept, captures);
         ctx.cache?.set(key, kept, CAPTURES_EVERY);
@@ -1132,7 +1138,7 @@ export const xbox = {
       await gap(); budget.calls++;
       let r;
       try {
-        r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0 });
+        r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0, bodyStatus: laterCode });
       } catch (err) {
         if (err.auth || (!from && !replies.length)) throw err;
         // a token from an earlier read that is refused (expired): from the first page again
@@ -1220,7 +1226,7 @@ export const xbox = {
       let cut = false;
       for (;;) {
         await gap(); budget.calls++;
-        const r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0 });
+        const r = await ctx.http(token ? `${url}?continuationToken=${encodeURIComponent(token)}` : url, { headers }, { retries: 0, bodyStatus: laterCode });
         replies.push(r);
         const page = parseXboxAchievements(r, e.ext_id);
         items.push(...page);
