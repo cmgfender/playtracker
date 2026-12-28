@@ -186,6 +186,97 @@ test('invite expiry, cancellation, replay, child restrictions and device-specifi
   assert.equal((await lee.request('games')).total_minutes,15);
 });
 
+test('only the requesting child device can use an owner-approved export, once and before expiry',async t=>{
+  const {alex,client,restart}=await fixture(t);
+  const lee=client(), other=client(), s=client();
+  await alex.setup();
+  await alex.add(s);
+  const {me}=await alex.add(lee,{...sam,name:'Lee'},'Child');
+  await alex.request('games',{title:'Only Alex'});
+  const game=await alex.request('games',{title:'Lee’s approved game'});
+  const share=await alex.act('share',{game:game.id,title:game.title,recipient:me.id});
+  await lee.act('save',{offer:share.id});
+  const pair=await alex.act('pair',{id:me.id});
+  const {proof,code}=await other.act('accept',{token:pair.token,device:'Other tablet'});
+  await alex.act('approve',{invitation:(await alex.act('view')).invitations[0].id,code});
+  await other.act('claim',{proof});
+  await s.act('requestExport',{},403);
+  const ask=async ()=>{
+    await lee.act('requestExport');
+    const [item]=(await alex.act('view')).exports;
+    assert.equal(item.member,me.id);
+    assert.equal(item.label,sam.device);
+    assert.equal(item.approved,false);
+    return item.id;
+  };
+  const approve=id=>alex.act('approveExport',{id,current:owner.password});
+  const download=(who,id,status)=>who.request('export',null,status,{'x-vestigo-export':id});
+  const id=await ask();
+  assert.deepEqual((await other.act('view')).exports,[]);
+  assert.deepEqual((await s.act('view')).exports,[]);
+  await lee.act('approveExport',{id,current:owner.password},403);
+  await s.act('approveExport',{id,current:sam.password},404);
+  await alex.act('approveExport',{id,current:'wrong password'},403);
+  await download(lee,id,403);
+  assert.deepEqual(await approve(id),{ok:true});
+  await download(other,id,403);
+  await download(alex,id,403);
+  const copy=await download(lee,id,200);
+  assert.deepEqual(copy.games.map(g=>g.title),['Lee’s approved game']);
+  await download(lee,id,403);
+  const cancelled=await ask();
+  await approve(cancelled);
+  await alex.act('cancelExport',{id:cancelled});
+  await download(lee,cancelled,403);
+  const expired=await ask();
+  await approve(expired);
+  const now=Date.now;
+  try {
+    Date.now=()=>now()+11*60_000;
+    await download(lee,expired,403);
+    assert.deepEqual((await alex.act('view')).exports,[]);
+  } finally { Date.now=now; }
+  const prior=await ask();
+  await approve(prior);
+  await restart();
+  await download(lee,prior,403);
+  const locked=await ask();
+  await approve(locked);
+  await lee.act('lock');
+  await lee.act('unlock',{name:'Lee',password:sam.password});
+  await download(lee,locked,403);
+  assert.deepEqual((await alex.act('view')).exports,[]);
+});
+
+test('a provider outage and restart preserve local play without duplicating a replayed import',async t=>{
+  const {alex,client,root,restart}=await fixture(t);
+  const s=client();
+  const prior=providers.steam.fetchLibrary;
+  t.after(()=>{providers.steam.fetchLibrary=prior;});
+  let offline=false;
+  providers.steam.fetchLibrary=async()=>{
+    if (offline) throw new Error('offline fixture');
+    return {items:[{extId:'100',title:'Imported game',playtimeMin:45}],state:{steamid64:'76561197960287930'}};
+  };
+  await alex.setup();
+  await alex.add(s);
+  const account=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  await root.sync.sync(account.id);
+  assert.equal((await alex.request('games')).total_minutes,45);
+  offline=true;
+  await assert.rejects(root.sync.sync(account.id),/offline fixture/);
+  const game=await alex.request('games',{title:'LAN game'});
+  await alex.request('sessions',{game_id:game.id,minutes:20,note:'local marker'});
+  await restart();
+  assert.equal((await alex.request('games')).total_minutes,65);
+  offline=false;
+  for (let i=0;i<2;i++) await alex.request('accounts/'+account.id+'/sync',{wait:true});
+  assert.equal((await alex.request('games')).total_minutes,65);
+  assert.equal((await alex.request('games')).total,2);
+  assert.equal((await s.request('games')).total,0);
+  assert.ok(JSON.stringify(await alex.request('export')).includes('local marker'));
+});
+
 test('switch clears grants, a stale tab cannot write, recovery and pause never revive old sessions',async t=>{
   const {alex,client} = await fixture(t);
   const {me} = await alex.setup();
@@ -544,95 +635,4 @@ test('the only owner cannot be removed, and transfer preserves both histories ac
     assert.ok(data.includes(title));
     assert.ok(!data.includes(other));
   }
-});
-
-test('only the requesting child device can use an owner-approved export, once and before expiry',async t=>{
-  const {alex,client,restart}=await fixture(t);
-  const lee=client(), other=client(), s=client();
-  await alex.setup();
-  await alex.add(s);
-  const {me}=await alex.add(lee,{...sam,name:'Lee'},'Child');
-  await alex.request('games',{title:'Only Alex'});
-  const game=await alex.request('games',{title:'Lee’s approved game'});
-  const share=await alex.act('share',{game:game.id,title:game.title,recipient:me.id});
-  await lee.act('save',{offer:share.id});
-  const pair=await alex.act('pair',{id:me.id});
-  const {proof,code}=await other.act('accept',{token:pair.token,device:'Other tablet'});
-  await alex.act('approve',{invitation:(await alex.act('view')).invitations[0].id,code});
-  await other.act('claim',{proof});
-  await s.act('requestExport',{},403);
-  const ask=async ()=>{
-    await lee.act('requestExport');
-    const [item]=(await alex.act('view')).exports;
-    assert.equal(item.member,me.id);
-    assert.equal(item.label,sam.device);
-    assert.equal(item.approved,false);
-    return item.id;
-  };
-  const approve=id=>alex.act('approveExport',{id,current:owner.password});
-  const download=(who,id,status)=>who.request('export',null,status,{'x-vestigo-export':id});
-  const id=await ask();
-  assert.deepEqual((await other.act('view')).exports,[]);
-  assert.deepEqual((await s.act('view')).exports,[]);
-  await lee.act('approveExport',{id,current:owner.password},403);
-  await s.act('approveExport',{id,current:sam.password},404);
-  await alex.act('approveExport',{id,current:'wrong password'},403);
-  await download(lee,id,403);
-  assert.deepEqual(await approve(id),{ok:true});
-  await download(other,id,403);
-  await download(alex,id,403);
-  const copy=await download(lee,id,200);
-  assert.deepEqual(copy.games.map(g=>g.title),['Lee’s approved game']);
-  await download(lee,id,403);
-  const cancelled=await ask();
-  await approve(cancelled);
-  await alex.act('cancelExport',{id:cancelled});
-  await download(lee,cancelled,403);
-  const expired=await ask();
-  await approve(expired);
-  const now=Date.now;
-  try {
-    Date.now=()=>now()+11*60_000;
-    await download(lee,expired,403);
-    assert.deepEqual((await alex.act('view')).exports,[]);
-  } finally { Date.now=now; }
-  const prior=await ask();
-  await approve(prior);
-  await restart();
-  await download(lee,prior,403);
-  const locked=await ask();
-  await approve(locked);
-  await lee.act('lock');
-  await lee.act('unlock',{name:'Lee',password:sam.password});
-  await download(lee,locked,403);
-  assert.deepEqual((await alex.act('view')).exports,[]);
-});
-
-test('a provider outage and restart preserve local play without duplicating a replayed import',async t=>{
-  const {alex,client,root,restart}=await fixture(t);
-  const s=client();
-  const prior=providers.steam.fetchLibrary;
-  t.after(()=>{providers.steam.fetchLibrary=prior;});
-  let offline=false;
-  providers.steam.fetchLibrary=async()=>{
-    if (offline) throw new Error('offline fixture');
-    return {items:[{extId:'100',title:'Imported game',playtimeMin:45}],state:{steamid64:'76561197960287930'}};
-  };
-  await alex.setup();
-  await alex.add(s);
-  const account=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
-  await root.sync.sync(account.id);
-  assert.equal((await alex.request('games')).total_minutes,45);
-  offline=true;
-  await assert.rejects(root.sync.sync(account.id),/offline fixture/);
-  const game=await alex.request('games',{title:'LAN game'});
-  await alex.request('sessions',{game_id:game.id,minutes:20,note:'local marker'});
-  await restart();
-  assert.equal((await alex.request('games')).total_minutes,65);
-  offline=false;
-  for (let i=0;i<2;i++) await alex.request('accounts/'+account.id+'/sync',{wait:true});
-  assert.equal((await alex.request('games')).total_minutes,65);
-  assert.equal((await alex.request('games')).total,2);
-  assert.equal((await s.request('games')).total,0);
-  assert.ok(JSON.stringify(await alex.request('export')).includes('local marker'));
 });
