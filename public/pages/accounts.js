@@ -84,7 +84,7 @@ function capabilityTable(info) {
 /** Step 2 and 3 of "What happens next": what this service can say about the past, and about new play. */
 function whatHappens(info) {
   const label = esc(info.label);
-  if (info.group === 'stats') return ['The numbers show on that game’s page and its series page. Your games, hours and history stay as they are.', 'They are read again at each check.'];
+  if (info.group === 'stats') return ['The numbers show on the game’s page and its series page. Your games, hours and history stay as they are.', 'They are read again at each check.'];
   const past = info.exact ? `Each session ${label} has is added on the day and at the time you played it.`
     : info.capabilities?.history_anchors || info.capabilities?.last_played ? `Hours from before today are dated from what ${label} reports, so your charts don’t start with one huge day.`
       : `Hours from before today count in your totals. ${label} doesn’t say when you played them.`;
@@ -108,7 +108,7 @@ const FOR = {
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
-  bungie: 'Your Destiny 2 numbers, no hours',
+  bungie: 'Your numbers in both Destiny games, no hours',
 };
 export function pickGroups(list, linked = []) {
   const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };

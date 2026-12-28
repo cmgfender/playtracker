@@ -1,7 +1,7 @@
 // What a game itself counted about you: matches won in Halo, headshots in Counter-Strike. Xbox calls them a
 // game's "hero" stats and shows them on its page; Steam keeps them beside the achievements. They are read with
 // the key you connected the account with, when a page that shows them is opened, and again only after you
-// played. Destiny 2's come with the syncs of a Bungie account (providers/bungie.js). Vestigo adds nothing of its
+// played. Destiny's come with the syncs of a Bungie account (providers/bungie.js). Vestigo adds nothing of its
 // own to them and counts no hours from them.
 import { ProviderError, httpJson, noAnswer, spacer } from '../providers/http.js';
 import { unwrap, envelopeCode } from '../providers/xbox.js';
@@ -107,8 +107,8 @@ export function steamStats(reply, schema, appid) {
 const COPIES = `SELECT e.id entry_id, e.game_id, e.platform, e.ext_id, e.account_id, e.title, e.playtime_min, e.last_played_at, e.meta, a.name account_name, a.enabled, s.stats, s.read_at, s.tried_at
   FROM entries e JOIN accounts a ON a.id = e.account_id LEFT JOIN game_stats s ON s.account_id = e.account_id AND s.ext_id = e.ext_id
   WHERE e.game_id IN (SELECT value FROM json_each(?)) AND e.excluded = 0 AND e.platform IN ('xbox', 'steam') ORDER BY e.playtime_min DESC, e.id`;
-// Destiny 2, whichever platform it was played on: its numbers are the player's, kept by the Bungie account's own sync
-const DESTINY_2 = `SELECT g.id, g.title FROM games g WHERE g.id IN (SELECT value FROM json_each(?))
+// Destiny, whichever platform it was played on: its numbers are the player's, kept by the Bungie account's own sync
+const DESTINY_GAMES = `SELECT g.id, g.title FROM games g WHERE g.id IN (SELECT value FROM json_each(?))
   AND (g.norm_title = ? OR EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.platform = 'steam' AND e.ext_id = ?))
   AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.playtime_min > 0 OR e.last_played_at IS NOT NULL))`;
 const parse = (s, or) => { try { return JSON.parse(s) ?? or; } catch { return or; } };
@@ -144,13 +144,15 @@ export class GameStats {
     return { games: [...byGame].filter(([, copies]) => copies.length).map(([game_id, copies]) => ({ game_id, copies })), waiting };
   }
 
-  /** What Bungie accounts keep, for those of these games that are Destiny 2. */
+  /** What Bungie accounts keep, for those of these games that are a Destiny. */
   destiny(ids) {
-    const kept = this.db.prepare("SELECT name, state FROM accounts WHERE platform = 'bungie' ORDER BY id DESC").all()
-      .map((a) => ({ name: a.name, ...parse(a.state, {}) })).filter((a) => Array.isArray(a.stats) && a.stats.length);
-    if (!kept.length) return [];
-    return this.db.prepare(DESTINY_2).all(JSON.stringify(ids), normalizeTitle(DESTINY.title), DESTINY.steam)
-      .flatMap((g) => kept.map((a) => ({ game_id: g.id, entry_id: null, platform: 'bungie', account_name: a.name, title: g.title, read_at: a.stats_at, stats: a.stats })));
+    const accounts = this.db.prepare("SELECT name, state FROM accounts WHERE platform = 'bungie' ORDER BY id DESC").all().map((a) => ({ name: a.name, state: parse(a.state, {}) }));
+    return DESTINY.flatMap(({ title, steam, key }) => {
+      const kept = accounts.filter((a) => Array.isArray(a.state[key]) && a.state[key].length);
+      if (!kept.length) return [];
+      return this.db.prepare(DESTINY_GAMES).all(JSON.stringify(ids), normalizeTitle(title), steam)
+        .flatMap((g) => kept.map((a) => ({ game_id: g.id, entry_id: null, platform: 'bungie', account_name: a.name, title: g.title, read_at: a.state[`${key}_at`], stats: a.state[key] })));
+    });
   }
 
   /** Read up to `max` of the copies that are due, the most played first. Returns how many answered. */
