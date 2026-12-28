@@ -1,4 +1,5 @@
 import { qrSvg } from './household-qr.js';
+import { DEVICE } from './device.js';
 
 // No personal credentials, invitation secrets or library data in browser storage.
 export let family = null;
@@ -10,7 +11,7 @@ const button = (key, text, main=false, id='') => `<button type="button" data-hh=
 const field = (name, label, type='text', value='') => `<label class="hh-field">${clean(label)}<input class="input" name="${name}" type="${type}" value="${clean(value)}" autocomplete="${type==='password'?name==='current'?'current-password':'new-password':'off'}" required maxlength="${type==='password'?256:40}"></label>`;
 const secret = field('password','Personal password · 8 or more characters','password');
 const current = field('current','Your personal password','password');
-const device = field('device','Device name','text', /Mobile|Android/.test(navigator.userAgent) ? 'My phone' : 'My browser');
+const device = field('device','Device name','text', window.vestigoApp ? 'My '+DEVICE : /Mobile|Android/.test(navigator.userAgent) ? 'My phone' : 'My browser');
 const details = text => `<p class="small muted">${clean(text)}</p>`;
 const notice = 'Your games, playtime, notes and accounts stay private. The person who runs this server can access files and backups.';
 const errorBox = '<div role="alert" class="hh-error"></div>';
@@ -112,6 +113,17 @@ function finish(data, path='/') {
     `<code class="hh-code">${clean(data.recovery)}</code>`,'I’ve saved it',()=>leaveHousehold(path),{cancel:false});
 }
 
+/** In the app these pages have none of its bars: the way to its settings (another server, the library on the device). */
+const appSettings = () => typeof window.vestigoApp?.openSettings==='function' ? `<button type="button" class="btn hh-app" data-hh-app>${DEVICE} app settings</button>` : '';
+document.addEventListener('click',e=>{ if (e.target.closest('[data-hh-app]')) window.vestigoApp?.openSettings?.(); });
+
+/** The account on the app's More page. Its bars have no room for the avatar the page's own top bar shows. */
+export function accountRow() {
+  if (!family?.me) return '';
+  const m = family.me;
+  return `<button class="more-feature hh-account" type="button" data-hh-menu>${avatar(m)}<span class="grow"><span class="ttl">${clean(m.name)}</span><span class="sub">${family.multiple ? 'Switch member, lock or sign out' : 'Lock, devices or sign out'}</span></span></button>`;
+}
+
 export function profile(compact=false) {
   if (!family?.me) return '';
   const m = family.me;
@@ -146,7 +158,7 @@ export function startHousehold(st) {
     const card = host.querySelector('.hh-welcome');
     const page = (title, body, submit, run) => {
       card.innerHTML = `<div class="hh-brand"><img src="/icon.svg" alt="" width="42" height="42"> Vestigo</div><h1>${clean(title)}</h1>
-        <form class="hh-stack">${body}${errorBox}${submit?`<button type="submit" class="btn primary">${clean(submit)}</button>`:''}</form>`;
+        <form class="hh-stack">${body}${errorBox}${submit?`<button type="submit" class="btn primary">${clean(submit)}</button>`:''}</form>${appSettings()}`;
       bind(card,run);
       card.querySelector('input,button')?.focus();
     };
@@ -187,13 +199,24 @@ export function startHousehold(st) {
       if (!people.length) return unlock();
       page('Who’s here?',`<div class="hh-picker">${people.map(p=>`<button type="button" data-hh="person" data-key="${p.id}" aria-label="${clean(p.name)}, ${colors[p.color]}">${avatar(p)}${clean(p.name)}</button>`).join('')}</div>${button('other','Use another account')}`,'', (key,id)=>unlock(people.find(p=>p.id===id)));
     }
+    // A link opens in the browser, whose sign-in the app can't use.
+    function invited() {
+      page('Use an invitation','<label class="hh-field">Invitation link<input class="input" name="link" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="500" required></label>'+details('Copy the link you were sent, then paste it here.')+button('back','Back'),'Continue',(key,_,data)=>{
+        if (key==='back') return picker();
+        const found=/(?:^|#join=)([\w-]{24})$/.exec(String(data.link).trim())?.[1];
+        if (!found) throw new Error('That isn’t an invitation link. It ends in #join= and a code.');
+        leaveHousehold('/#join='+found,false);
+      });
+    }
     function unlock(person, recover=false) {
       const body = (person ? line(person,'') : field('name','Member name')) +
         (recover ? field('code','Recovery code') + secret + details('Other devices will be signed out and existing API keys revoked.') : field('password','Personal password','password')) +
-        device + `<div class="hh-actions">${family.people.length ? button('back','Back') : ''}${button('recover',recover?'Use password':'Forgot password?')}</div>`;
+        device + `<div class="hh-actions">${family.people.length ? button('back','Back') : ''}${button('recover',recover?'Use password':'Forgot password?')}</div>
+        ${window.vestigoApp && !recover && !person ? button('invited','I have an invitation link') : ''}`;
       page(recover?'Recover access':'Unlock your library',body,recover?'Reset password':'Unlock',async (key,_,data)=>{
         if (key==='back') return picker();
         if (key==='recover') return unlock(person,!recover);
+        if (key==='invited') return invited();
         finish(await request(recover?'recover':'unlock',{id:person?.id,...data}));
       });
     }
@@ -520,7 +543,7 @@ async function childHome() {
       <div class="hh-line"><div class="hh-brand"><img src="/icon.svg" width="36" height="36" alt=""> Vestigo</div>${profile()}</div>
       <h1>${clean(me.name)}’s games</h1>
       <section class="card hh-stack" id="hh-games" aria-live="polite">Opening your games…</section>
-      <section class="card" id="household"></section></main>`;
+      <section class="card" id="household"></section>${appSettings()}</main>`;
     mountHousehold(host.querySelector('#household'),{},api);
     try {
       const list = await api('games?limit=5000&sort=recent');

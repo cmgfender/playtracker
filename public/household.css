@@ -22,6 +22,9 @@
 .hh-divider { border-top:1px solid var(--line); padding-top:20px; margin-top:6px; }
 .hh-divider h3 { margin-bottom:6px; }
 .hh-code { color:var(--accent-ink); font-size:1.0625rem; background:var(--bg); padding:14px; border-radius:10px; overflow-wrap:anywhere; }
+.hh-app { justify-self:stretch; }
+.hh-account { width:100%; text-align:left; margin-bottom:12px; }
+.hh-account .hh-avatar { width:32px; height:32px; font-size:.8125rem; }
 .hh-preview { display:flex; justify-content:center; }
 .hh-preview .hh-avatar,.hh-picker .hh-avatar { height:64px; width:64px; font-size:1.375rem; }
 .hh-colors { margin:0; padding:0; border:0; min-width:0; gap:4px; }
@@ -54,7 +57,7 @@
   .hh-stack .btn { padding-inline:12px; }
   .topbar:has(.hh-compact) [data-action="sync-all"] { display:none; }
 }
-.hh-child { max-width:780px; margin:0 auto; padding:clamp(14px,4vw,38px); overflow:auto; height:100dvh; align-content:start; }
+.hh-child { max-width:780px; margin:0 auto; --gap:clamp(14px,4vw,38px); padding:calc(var(--gap) + env(safe-area-inset-top,0px)) calc(var(--gap) + env(safe-area-inset-right,0px)) calc(var(--gap) + env(safe-area-inset-bottom,0px)) calc(var(--gap) + env(safe-area-inset-left,0px)); overflow:auto; height:100dvh; align-content:start; }
 .hh-child > .hh-line { justify-content:space-between; }
 .hh-child .hh-profile { max-width:60%; }
 .hh-feedback:empty { display:none; }
