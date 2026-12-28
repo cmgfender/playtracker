@@ -96,6 +96,22 @@ describe('reading galaxy-2.0.db', () => {
   test('only the database is sent from Galaxy’s folder', () => {
     assert.deepEqual(['storage/galaxy-2.0.db', 'Galaxy/storage/galaxy-2.0.db-wal', 'galaxy-2.0.db', 'storage/galaxy-2.0.db-shm', 'Galaxy/config.json', 'storage/plugins/token.db'].map(appFile), [true, true, true, false, false, false]);
   });
+  test('a page that lists one long row thousands of times is refused, not read until the server stands still', () => {
+    const file = path.join(dir, 'repeats.db');
+    const db = new DatabaseSync(file);
+    db.exec(`PRAGMA page_size = 65536; ${SCHEMA}`); fill(db, [['gog_1', 'x'.repeat(40_000), 60, null]]);
+    db.close();
+    const b = fs.readFileSync(file); let made = 0;
+    for (let at = 65536; at < b.length; at += 65536) {
+      const cell = b.readUInt16BE(at + 8);
+      if (b[at] !== 13 || b.readUInt16BE(at + 3) < 1 || cell > 30_000) continue;
+      const times = Math.floor((cell - 8) / 2); made = times;
+      b.writeUInt16BE(times, at + 3);
+      for (let i = 0; i < times; i++) b.writeUInt16BE(cell, at + 8 + i * 2);
+    }
+    assert.ok(made > 5000);
+    assert.throws(() => read(b), { status: 400 });
+  });
   test('damaged in thousands of ways: refused or read, never a crash or a time that can’t be', () => {
     const good = database(); let seed = 5; const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
     for (let round = 0; round < 1500; round++) {
