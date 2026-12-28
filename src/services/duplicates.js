@@ -204,7 +204,7 @@ export function canSuggestMerge(db, a, b) {
   const sameName = key === normalizeTitle(yearless(right.name));
   if (editionLabel(a.title) !== editionLabel(b.title)) return false;
   const versions = catalog().byKey.get(key);
-  if (!sameName || !(versions?.length > 1)) {
+  if (!sameName || !(versions?.length > 1) || versions[0].f.plain_titles) {
     const dateTag = name => /\(((?:19|20)\d{2})\)$/.exec(name)?.[1];
     if (sameName && dateTag(left.name) !== dateTag(right.name)) return false;
     return compatibleTitles(a,b);
