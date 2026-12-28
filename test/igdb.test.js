@@ -7,7 +7,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
-import { Igdb, pickMatch, tagsOf, fits, xboxCopy, offMachine, ruledOut, knownTitle } from '../src/services/igdb.js';
+import { Igdb, gameMeta, pickMatch, tagsOf, fits, xboxCopy, offMachine, ruledOut, knownTitle } from '../src/services/igdb.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { mergeGames } from '../src/services/library.js';
 
@@ -335,6 +335,20 @@ describe('IGDB metadata', () => {
     } finally { CATALOG.splice(i, 0, gone); }
     assert.doesNotThrow(() => igdb.store(987654, CATALOG[0], 'title'));
     assert.equal(db.prepare('SELECT 1 FROM game_meta WHERE game_id = 987654').get(), undefined);
+  });
+
+  test('an id an import brought that IGDB does not know is asked for once, then left for the usual 30 days', async () => {
+    const db = app.db;
+    const id = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Imported Oddity', 'imported oddity', 0, 0)").run().lastInsertRowid);
+    try {
+      await igdb.run(); // whatever the tests before left to do
+      db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, 999999, 'import', 0, 0, 0) ON CONFLICT(game_id) DO UPDATE SET igdb_id = 999999, matched_by = 'import', fetched_at = 0, tries = 0, name = NULL, art_image = NULL").run(id);
+      assert.equal((await igdb.run()).looked, 1);
+      assert.equal((await igdb.run()).looked, 0);
+      assert.equal(db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(id).igdb_id, 999999, 'the id is kept');
+      assert.equal(gameMeta(db, id), null, 'no details came: nothing to show');
+      assert.ok(igdb.candidates(100, Date.now() + 31 * DAY).some((g) => g.id === id), 'asked again when details are refreshed');
+    } finally { db.prepare('DELETE FROM games WHERE id = ?').run(id); }
   });
 
   test('merging keeps the metadata when the target has none', () => {

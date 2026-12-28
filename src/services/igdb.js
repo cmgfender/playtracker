@@ -948,8 +948,9 @@ export class Igdb {
         if (!current(gameId)) continue;
         const rec = recs.get(igdbId);
         if (!rec && refreshing.has(gameId)) {
-          // a refresh IGDB did not answer for (an id it merged, a partial reply): keep the match as it is
-          this.db.prepare('UPDATE game_meta SET fetched_at = ? WHERE game_id = ?').run(Date.now(), gameId);
+          // a refresh IGDB did not answer for (an id it merged, a partial reply): keep the match as it is.
+          // (art_image NULL means its pictures were never read: left so, every pass would ask again)
+          this.db.prepare("UPDATE game_meta SET fetched_at = ?, art_image = COALESCE(art_image, '') WHERE game_id = ?").run(Date.now(), gameId);
           continue;
         }
         if (!rec) { this.store(gameId, null, 'none'); counts.none++; continue; }
@@ -1061,8 +1062,8 @@ export class Igdb {
 /** A game's metadata for the API: null when IGDB has not been asked (or is not set up). */
 export function gameMeta(db, gameId) {
   const m = db.prepare('SELECT * FROM game_meta WHERE game_id = ?').get(gameId);
-  // (an id an import brought, its details not fetched yet: nothing to show)
-  if (!m || (m.igdb_id != null && !m.fetched_at && m.name == null)) return null;
+  // (an id an import brought, its details not fetched yet or not known to IGDB: nothing to show)
+  if (!m || (m.igdb_id != null && m.name == null && (!m.fetched_at || (m.release_date == null && m.ttb_main == null)))) return null;
   const tags = Object.fromEntries(TAG_KINDS.map((k) => [k, []]));
   for (const t of db.prepare('SELECT kind, name FROM game_tags WHERE game_id = ? ORDER BY kind, name').all(gameId)) tags[t.kind]?.push(t.name);
   return {
