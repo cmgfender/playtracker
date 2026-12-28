@@ -61,3 +61,11 @@ test('a status you gave stays, and a start or a cleared date says nothing of one
   await h.call(`/games/${cleared}/dates`, 'PATCH', { completed_on: null });
   assert.equal(h.status(cleared), 'unset');
 });
+
+test('What should I play? leaves out a game with a finish or drop date and no status', async (t) => {
+  const h = await start(t);
+  const [done, open] = [h.game(), h.game()];
+  h.db.prepare("UPDATE games SET beaten_on = '2017-03-10', rating = 10 WHERE id = ?").run(done);
+  const picks = (await h.call('/suggest?count=5')).picks.map((p) => p.game_id);
+  assert.deepEqual(picks, [open]);
+});
