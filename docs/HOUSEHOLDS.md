@@ -12,6 +12,31 @@ A Household is a server you run for friends and family. Everyone you invite gets
 
 The new member chooses a personal password and gets an empty library. Have each person add their own platform accounts and import files from their own profile. Names are display labels. Two people can use the same name. Choose different colors and use distinct personal passwords.
 
+## Invite someone away from home
+
+At home, use **Add member → Invite a device** as usual. Links open at the address you used to reach Vestigo. If that address is only available on your home network, sending the link alone will not connect a friend across town.
+
+As the Owner, open **Settings → Household → Members → Access away from home → Get a link**. Choose who will connect, then pick the service you use. The guide shows the steps, values to copy and a link to the provider’s instructions. You make network changes in that service. Vestigo does not install software, start a tunnel, publish your server or ask for provider credentials.
+
+| What your guest needs | Choose | Options |
+|---|---|---|
+| A browser and permission to sign in at your gateway | Browser only | [NetBird web sign-in](https://docs.netbird.io/manage/reverse-proxy/authentication), [Cloudflare Tunnel with Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/), [Pangolin](https://docs.pangolin.net/manage/resources/understanding-resources), [ngrok with an email allowlist](https://ngrok.com/docs/gateway/examples/oauth-protection) |
+| A phone enrolled in your private network | Private network | [Tailscale on Unraid](https://docs.unraid.net/unraid-os/system-administration/secure-your-server/tailscale/), [Tailscale on the host](https://tailscale.com/docs/solutions/host-private-server-docker), [NetBird-Only](https://docs.netbird.io/manage/reverse-proxy/authentication), [WireGuard](https://docs.unraid.net/unraid-os/manual/security/vpn/), [Twingate](https://www.twingate.com/docs/resource-aliases), [ZeroTier](https://docs.zerotier.com/start/) |
+| Access to a protected HTTPS site you already manage | My proxy | [Nginx Proxy Manager](https://nginxproxymanager.com/), [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [NGINX](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) or [SWAG](https://docs.linuxserver.io/general/swag/), [Traefik](https://doc.traefik.io/traefik/reference/dynamic-configuration/docker/) |
+
+**Protect the whole site first.** The web port serves the entire app, including administration. Do not forward it directly from your router or publish it with an unrestricted tunnel. Limit access to the people you invite. A gateway login and a Household membership serve separate purposes. Confirm that someone outside the allowed group cannot reach Vestigo.
+
+Use the host port shown in your container settings when connecting through the server, or port 7720 on the container network. Keep the original Host header, including a nonstandard port, and disable API caching. Before setting `VESTIGO_SECURE_COOKIE=true`, verify that HTTPS also works at home. Set `VESTIGO_TRUST_PROXY=true` only if clients must pass through a trusted proxy that sets the visitor address. See the [server settings](../README.md#configuration).
+
+### Check the address before sending an invitation
+
+1. Enter your HTTPS hostname without any path, password or invitation. If you already have one, choose **I already have an address**. A private network that already reaches your regular LAN address can use that address directly.
+2. Choose **Check on phone**. Switch off Wi-Fi and connect the private network if needed. Scan the QR or open **Copy test link** on the phone within ten minutes. If the gateway asks you to sign in first, do so and reopen the test link if necessary.
+3. Enter the six digits on the original device. If the phone shows a different app or a Vestigo password prompt, stop and check the destination. A successful check confirms that phone reached this installation. Someone else’s access and the gateway’s restrictions need separate checks.
+4. Choose **Add member → Invite a device** and select the checked address. Both the private link and QR update. Send one to the intended person only. The test code cannot join the household. Creating a replacement invitation retires the earlier one.
+
+The current address stays selected by default. The checked address is available to the owner device for up to 24 hours, ending earlier on lock, sign-out or server restart. **Forget address** removes the choice. To cancel a pending invitation, go to **Invitations → Cancel**. To end access for a joined phone, revoke it under **Devices**. To close the network route, disable it at the gateway.
+
 ## Daily use
 
 | Control | What happens |
