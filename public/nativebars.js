@@ -18,6 +18,9 @@ function hex(color) {
   return painted.get(color);
 }
 
+/** A sheet is up, or a household's dialog: it covers the bars. */
+const covered = (app) => app.hasAttribute('aria-hidden') || !!document.querySelector('dialog[open], #hh-retry');
+
 /** What the bars say now, or null on a page without them (signing in, the sidebar's wide layout). */
 export function barState() {
   const app = document.getElementById('app');
@@ -29,8 +32,7 @@ export function barState() {
   const title = top.querySelector('.top-title');
   const [tab = '', depth = '0'] = (top.dataset.at || '').split(' ');
   return {
-    // a sheet is up: it covers the bars
-    covered: app.hasAttribute('aria-hidden'),
+    covered: covered(app),
     title: title?.textContent || '',
     titleShown: !!title?.classList.contains('shown'),
     under: top.classList.contains('under'), // the page has scrolled beneath the bar
@@ -52,7 +54,7 @@ export function barState() {
 /** A tap in the app's bars. */
 function tap(id) {
   const app = document.getElementById('app');
-  if (!app || app.hasAttribute('aria-hidden')) return;
+  if (!app || covered(app)) return;
   const el = id === 'back' ? app.querySelector('.topbar .top-back')
     : BUTTONS[id] ? app.querySelector(`.topbar ${BUTTONS[id]}`)
       : [...app.querySelectorAll('.tabbar a')].find((a) => a.dataset.nav === id);
@@ -88,6 +90,7 @@ export function nativeBars(app) {
     seen.disconnect();
     const host = document.getElementById('app');
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-theme-auto', 'style'] });
+    if (document.body) seen.observe(document.body, { childList: true }); // (a dialog is put beside the page)
     if (!host) return;
     seen.observe(host, { childList: true, attributes: true, attributeFilter: ['aria-hidden'] });
     for (const bar of host.querySelectorAll('.topbar, .tabbar')) seen.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-label', 'data-at'] });

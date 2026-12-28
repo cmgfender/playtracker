@@ -265,8 +265,7 @@ export function sweepPartials(dir, now = Date.now()) {
  * to change it), so going back to the previous image stays possible. Never throws: a failed copy
  * is logged and the update goes ahead, as it did before backups existed.
  */
-export function backupBeforeUpgrade(dbFile, version, log) {
-  const dir = backupDir(dbFile);
+export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile)) {
   if (!dir) return null;
   let current = 0;
   try {

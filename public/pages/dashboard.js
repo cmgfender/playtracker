@@ -7,6 +7,7 @@ import { mountSuggest } from '../suggest.js';
 import { firstImport, showHours, arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
+import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { PHONE_LAYOUT } from '../device.js';
 import { shows, showsTrophy, showsFact, allTrophies } from '../show.js';
@@ -340,6 +341,17 @@ export async function dashboard(view, stale) {
   const greeting = (() => { const h = new Date().getHours(); return h < 5 ? 'Late night session?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
   const syncing = d.accounts.some((a) => a.syncing);
 
+  if (!hasData && state.household?.me && !d.accounts.length) {
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome, ${esc(state.household.me.name)}</h1>
+      <p>Your games, notes and playtime are private to your library.</p></div></div>
+      <div class="card hh-stack"><h2>Start your library</h2>
+      <p class="muted">Add a game by hand or bring in your own play history.</p>
+      <div class="row wrap"><button type="button" class="btn primary" id="hh-first">${icon('plus')}Add your first game</button>
+      <a class="btn" href="/accounts" data-link>My accounts</a>
+      <a class="btn" href="/settings#household" data-link>Shared games</a></div></div>`;
+    view.querySelector('#hh-first').onclick = () => addGameModal().catch(fail);
+    return;
+  }
   if (!hasData) {
     lsSet(FIRSTRUN, lsGet(FIRSTRUN) === 'done' ? 'done' : '1');
     const plats = await api('/platforms').catch(() => []);

@@ -1,4 +1,4 @@
-import { background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
+import { HttpError, background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
 import { correction } from './changes.js';
 import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
@@ -1004,6 +1004,9 @@ export class SyncService {
           if (current && String(current) !== String(state.xuid)) throw new Error('Xbox returned a different player. No games were changed.');
         }
         // A fresh token looks like another account until its first reply says who the player is
+        // The first provider response can resolve different sign-ins to the
+        // same player. Recheck before a single game or cursor is committed.
+        if (!pushedItems) this.checkMemberSource?.({ ...account, state: { ...account.state, ...state } });
         const twin = pushedItems ? null : countedBy(db, { ...account, state: { ...account.state, ...state } });
         if (twin) throw new ProviderError(connectedTwice(provider, twin));
         // a list cut off at the platform's cap: titles it no longer shows were not removed
@@ -1130,7 +1133,7 @@ export class SyncService {
       // the same failure as last time is no news: one message when it starts, not one per retry
       const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
       if (!(prev?.status === 'error' && prev.error === msg)) this.notify(account, null, msg);
-      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502, logged: true });
+      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: err instanceof HttpError ? err.status : 502, logged: true });
     }
   }
 

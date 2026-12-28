@@ -85,7 +85,7 @@ export function register(r, app, ctx) {
   // Pending pairings live in memory only, for ten minutes.
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
-  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const pairings = app.pairings || new Map(); // secret id -> { code, name, created, token }
   const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
   const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
   r.post('/api/v1/pair', (c) => {

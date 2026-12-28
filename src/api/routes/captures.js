@@ -156,7 +156,7 @@ async function media(c,root,file) {
 
 export function registerCaptures(router,app) {
   if (app.runtime!=='server') return;
-  const configured=env('CAPTURES_DIR','').trim();
+  const configured=app.memberLibrary ? '' : env('CAPTURES_DIR','').trim();
   const root=configured ? path.normalize(configured).replace(/[/\\]+$/,'') : '';
   let index=null, pending=null, scanned=0;
   const checked=new Map(); // file id -> { stamp, content }: read once for each move or restart

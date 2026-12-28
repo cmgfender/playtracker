@@ -111,6 +111,7 @@ export function register(r, app, ctx) {
     // (a fresh token for an account that is here: only its reply says so)
     const [was, now] = [mine, { platform, state: res.state }].map((a) => a && a.platform === platform ? playerOf(a) : null);
     if (was && now && was.split(':')[0] !== now.split(':')[0]) throw new HttpError(409, `This sign-in belongs to another ${p.label} account. Connect it as a new account so the two stay separate.`);
+    app.checkMemberSource?.(platform,config,res.state);
     const [twin] = samePlayer(db, { id: mine?.id, platform, config, state: res.state });
     if (twin && !mine) throw new HttpError(409, connectedTwice(p, twin));
     let presence = null;
@@ -139,6 +140,7 @@ export function register(r, app, ctx) {
 
   /** The same account linked a second time would count every hour again. Steam's own check is above. */
   function checkTwice(platform, config, except) {
+    app.checkMemberSource?.(platform, config);
     if (platform === 'steam') return;
     const mine = new Set(signInKeys(platform, config));
     for (const other of db.prepare('SELECT * FROM accounts WHERE platform = ?').all(platform).map(parseAccount)) {
