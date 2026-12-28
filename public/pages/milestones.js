@@ -98,10 +98,12 @@ function figure(x) {
   return v.toLocaleString();
 }
 
+const MONTH_YEAR = /\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})\b/g;
 /** A milestone's words, its game a link. */
 function words(x) {
   const t = esc(x.text);
-  return x.game_id && x.title ? t.replace(esc(x.title), () => `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : t;
+  const said = x.game_id && x.title ? t.replace(esc(x.title), () => `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : t;
+  return said.replace(MONTH_YEAR, '$1\u00a0$2'); // ("October 2026" is never split between two lines)
 }
 
 const HOW = { estimated: 'from play before tracking', unlock: 'an achievement unlock', platform: 'the platform’s first played date', marked: 'the date you gave', tracked: '', undated: 'from history with no date' };
