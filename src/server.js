@@ -33,7 +33,7 @@ import { Auth, parseCookies } from './auth.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
-import { HttpError } from './util.js';
+import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
@@ -287,7 +287,7 @@ function discardRejectedUpload(req, res) {
 const ASYNC_GZIP_BYTES = 64 * 1024;
 
 function sendJson(req, res, status, data) {
-  const body = Buffer.from(JSON.stringify(data));
+  const body = Buffer.from(data instanceof JsonText ? data.text : JSON.stringify(data));
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
   const send = (b) => { headers['Content-Length'] = b.length; res.writeHead(status, headers); res.end(b); };
   if (body.length <= 1024 || !acceptsEncoding(req.headers['accept-encoding'], 'gzip')) return send(body);

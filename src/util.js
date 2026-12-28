@@ -25,6 +25,19 @@ export function prepared(db, sql) {
   return st;
 }
 
+let grouping = null;
+/** A number as English writes it ("12,500"), as toLocaleString('en-US') does: that sets the locale up again each time, and the milestones say thousands of numbers. */
+export function grouped(x) {
+  if (Number.isInteger(x) && x >= 0 && x < 1000) return String(x);
+  return (grouping ??= new Intl.NumberFormat('en-US')).format(x);
+}
+
+/** An answer that is JSON text already, written by SQLite: sent as it is, not read into objects to be written out again (server.js sendJson). */
+export class JsonText {
+  constructor(text) { this.text = text; }
+  toJSON() { return JSON.parse(this.text); }
+}
+
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;

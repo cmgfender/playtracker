@@ -158,13 +158,14 @@ export function learn(rated) {
   let best = null;
   for (const clues of CLUES) {
     const coded = encoder(clues);
-    const a = test(mixed, clues, coded); const b = test(later, clues, coded);
-    // clues most rated games lack cannot be judged
-    if (a.length < Math.max(MIN_RATINGS, rows.length / 2) || b.length < MIN_RATINGS / 4) continue;
-    if (error(a) > BETTER * error(a, 'usual') || error(b) > BETTER * error(b, 'usual')) continue;
-    // compared on the same games: a set that covers fewer would be judged on easier ones
-    if (best && a.length < best.a.length * 0.98) continue;
-    if (best && (error(a) > RICHER * error(best.a) || error(b) > RICHER * error(best.b))) continue;
+    // clues most rated games lack cannot be judged; and, of those already found, a set that covers fewer games
+    // would be judged on easier ones
+    const fails = (x, least, than) => x.length < least || error(x) > BETTER * error(x, 'usual') || (than && error(x) > RICHER * error(than));
+    const a = test(mixed, clues, coded);
+    if (fails(a, Math.max(MIN_RATINGS, rows.length / 2, best ? best.a.length * 0.98 : 0), best?.a)) continue;
+    // (the second check is asked only of what passed the first: each learns five times over)
+    const b = test(later, clues, coded);
+    if (fails(b, MIN_RATINGS / 4, best?.b)) continue;
     best = { clues, a, b };
   }
   if (!best) return null;

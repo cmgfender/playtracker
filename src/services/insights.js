@@ -1,4 +1,4 @@
-import { gameMonthsTo, gameDays } from './play-months.js';
+import { gameMonthsTo, gameDays, gameTotals, gameYears as yearTotals } from './play-months.js';
 import { Columns } from './columns.js';
 import { catalogConflicts } from './catalog-conflicts.js';
 // Richer stats for charts: punchcard, session lengths, platform / device stacks, "when did I
@@ -95,6 +95,20 @@ function playedGames(db) {
     SELECT id FROM g WHERE id IS NOT NULL`).all().map((x) => x.id)));
 }
 
+/** Every game's years of play as gameYears gives them, all of them; null when something is dated after `toDay`. */
+function yearsOf(db, toDay) {
+  const rows = []; const at = new Map(); // the last year of each game so far
+  for (const part of yearTotals(db)) for (const r of part) {
+    if (r.l > toDay) return null;
+    const x = at.get(r.game_id);
+    // (the year both parts have days of)
+    if (x?.k === r.y) { x.m += r.m; x.e += r.e; x.last = r.l; continue; }
+    const row = { game_id: r.game_id, k: r.y, m: r.m, e: r.e, first: r.f, last: r.l };
+    at.set(r.game_id, row); rows.push(row);
+  }
+  return rows.sort((x, z) => x.game_id - z.game_id || (x.k < z.k ? -1 : 1));
+}
+
 const MAX_YEAR_PASSES = 12;
 /**
  * Per (game, year) over a long range: the rows of `GROUP BY p.game_id, substr(p.day, 1, 4)`, in
@@ -106,6 +120,11 @@ function gameYears(db, p, { platform, estimates }) {
   // the first year with play of any kind (a range can start long before it)
   const first = [0, 1].map((e) => db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated = ?').get(e).d).filter(Boolean).sort()[0];
   if (!first) return [];
+  // all the play there is: the totals of each year kept of the months before
+  if (!platform && estimates === 'include' && p.fromDay <= first) {
+    const all = yearsOf(db, p.toDay);
+    if (all) return all;
+  }
   const from = Number((first > p.fromDay ? first : p.fromDay).slice(0, 4));
   const to = Number(p.toDay.slice(0, 4));
   if (to - from >= MAX_YEAR_PASSES) return null;
@@ -643,13 +662,22 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
           MAX(CASE WHEN excluded = 0 THEN MAX(COALESCE(last_played_at, 0), COALESCE(last_session_at, 0)) END) lp,
           MIN(CASE WHEN hist LIKE '%"date_added"%' THEN json_extract(hist, '$.date_added') END) added
         FROM entries GROUP BY game_id),
-      d AS (SELECT game_id, MIN(day) first_day, MAX(day) last_day, MIN(CASE WHEN estimated = 0 THEN day END) first_tracked,
-          SUM(CASE WHEN estimated = 0 THEN minutes ELSE 0 END) tracked
-        FROM play_days INDEXED BY play_days_game WHERE excluded = 0 GROUP BY game_id),
       a AS (SELECT game_id, SUM(MAX(n, COALESCE(reported, 0))) total, SUM(u) unlocked
         FROM (SELECT en.game_id, COUNT(*) n, en.ach_total reported, SUM(ac.unlocked) u FROM achievements ac JOIN entries en ON en.id = ac.entry_id WHERE en.excluded = 0 GROUP BY en.id) GROUP BY game_id)
-      SELECT g.id, g.status, g.created_at, e.minutes, e.fp, e.lp, e.added, d.first_day, d.last_day, d.first_tracked, COALESCE(d.tracked, 0) tracked, a.total ach_total, a.unlocked ach_unlocked
-      FROM games g JOIN e ON e.game_id = g.id LEFT JOIN d ON d.game_id = g.id LEFT JOIN a ON a.game_id = g.id ${hid}`).all();
+      SELECT g.id, g.status, g.created_at, e.minutes, e.fp, e.lp, e.added, a.total ach_total, a.unlocked ach_unlocked
+      FROM games g JOIN e ON e.game_id = g.id LEFT JOIN a ON a.game_id = g.id ${hid}`).all();
+
+    const totals = gameTotals(db); const trackedBy = new Map();
+    for (const g of rows) {
+      g.first_day = null; g.last_day = null; g.first_tracked = null; g.tracked = 0;
+      for (const a of totals.get(g.id) || []) {
+        for (const day of [a.f, a.ef]) if (day && (!g.first_day || day < g.first_day)) g.first_day = day;
+        for (const day of [a.l, a.el]) if (day && (!g.last_day || day > g.last_day)) g.last_day = day;
+        if (a.f && (!g.first_tracked || a.f < g.first_tracked)) g.first_tracked = a.f;
+        g.tracked += a.m;
+        trackedBy.set(a.platform, (trackedBy.get(a.platform) || 0) + a.m);
+      }
+    }
 
     const status = Object.fromEntries(STATUSES.map((s) => [s, { status: s, games: 0, played: 0, minutes: 0, tracked_minutes: 0, history_minutes: 0 }]));
     const hours = HOUR_BUCKETS.map(([min, max, label]) => ({ label, min, max, games: 0, minutes: 0 }));
@@ -701,8 +729,6 @@ export function libraryOverview(db, { hidden = false, points = 500, dustyLimit =
         COUNT(DISTINCT CASE WHEN ${ENTRY_HISTORY} THEN e.game_id END) played,
         COALESCE(SUM(CASE WHEN e.excluded = 0 THEN e.playtime_min END), 0) minutes
       FROM entries e JOIN games g ON g.id = e.game_id WHERE 1 = 1 ${hid2} GROUP BY e.platform ORDER BY minutes DESC, e.platform`).all();
-    const trackedBy = new Map(db.prepare(`SELECT p.platform, SUM(p.minutes) m FROM play_days p WHERE p.excluded = 0 AND p.estimated = 0
-      ${hidden ? '' : 'AND p.game_id IN (SELECT id FROM games WHERE hidden = 0)'} GROUP BY p.platform`).all().map((x) => [x.platform, x.m]));
 
     return {
       hidden_included: !!hidden,

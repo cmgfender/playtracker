@@ -691,7 +691,7 @@ function trackPlay(db) {
   // join. Changes to covers, achievement counts or poll times do not count.
   const targets = ['id', 'account_id', 'ext_id', 'title', 'first_seen_at', 'playtime_min'];
   const owners = ['id', 'platform', 'name', 'created_at'];
-  const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
+  const times = 'entry_id, source, kind, basis, confidence, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
   const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', 'import_keys', ...others];
   // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an

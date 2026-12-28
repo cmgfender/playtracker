@@ -8,6 +8,7 @@ import { GAME_HISTORY, ENTRY_HISTORY } from './played.js';
 // query here is an indexed SQL aggregate, so stats stay fast with millions of sessions.
 
 import { finishedIn, undatedFinished } from './statusdates.js';
+import { gameTotals } from './play-months.js';
 import { HttpError } from '../util.js';
 
 const MIN = 60_000;
@@ -215,17 +216,18 @@ export const keptLibraryMemo = (db, key, fn) => keptMemo(db, key, () => libraryM
  * `ofSittings(column)` (a sitting's id) the one that keeps a sitting whole, in the recent part when any of it is (its days
  * are always written together, so one that changes sides changes the past too). One part holding
  * everything when there is nothing to tell them apart by, or no room to hold the past beside the whole.
+ * `read`'s third argument says whether what it gives is kept, for a caller that wants only some of the days since.
  * kept: 'pastdays' for what reads only what daysMemo may, 'pastcounted' for what does not tell one game from another.
  */
 export function playParts(db, key, read, kept = 'past') {
   const past = SMALL ? null : partOf(db, kept);
-  if (!past) return [read(() => '1', () => '1')];
+  if (!past) return [read(() => '1', () => '1', false)];
   const { since } = cacheOf(db).state.get();
   const late = `(SELECT session_id FROM play_days WHERE excluded IN (0, 1) AND estimated IN (0, 1) AND day >= '${since}')`;
   return [
-    keptWhile(db, kept, key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`)),
+    keptWhile(db, kept, key, () => read((p) => `${p}.day < '${since}'`, (id) => `${id} NOT IN ${late}`, true)),
     // (estimated named too, so that the index by day is searched for these days, not read through)
-    read((p) => `${p}.estimated IN (0, 1) AND ${p}.day >= '${since}'`, (id) => `${id} IN ${late}`),
+    read((p) => `${p}.estimated IN (0, 1) AND ${p}.day >= '${since}'`, (id) => `${id} IN ${late}`, false),
   ];
 }
 
@@ -507,6 +509,27 @@ const NOBODY = new Set();
 export const unnamedGames = (db, named) => (named ? hiddenGames(db) : NOBODY);
 export const namedKey = (unnamed) => (unnamed.size ? ':named' : '');
 
+/** Each game's play over all time, most played first: { game_id, minutes, est, sessions, platforms, last_day }, from the totals kept of the months before. */
+function allTimeGames(db, { platform, estimates }) {
+  const tracked = estimates !== 'only'; const estimated = estimates !== 'exclude';
+  const out = [];
+  for (const [game_id, list] of gameTotals(db)) {
+    const g = { game_id, minutes: 0, est: 0, sessions: 0, platforms: '', last_day: '' };
+    const names = []; // (tracked play names its platforms first, each by its first day)
+    for (const a of list) {
+      if (platform && a.platform !== platform) continue;
+      if (tracked && a.f) { g.minutes += a.m; g.sessions += a.n; if (a.l > g.last_day) g.last_day = a.l; }
+      if (estimated && a.ef) { g.minutes += a.e; g.est += a.e; g.sessions += a.x; if (a.el > g.last_day) g.last_day = a.el; }
+      const by = tracked && a.f ? `0${a.f}` : estimated && a.ef ? `1${a.ef}` : null;
+      if (by) names.push([by, a.platform]);
+    }
+    if (!names.length) continue;
+    g.platforms = names.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1)).map((a) => a[1]).join(',');
+    out.push(g);
+  }
+  return out.sort((a, b) => b.minutes - a.minutes || a.game_id - b.game_id);
+}
+
 export function computeStats(db, opts = {}) {
   const { range = '30d', group, gameId, platform, weekStartsOn = 1, now = Date.now(), topLimit = 25, estimates = 'include', named = false } = opts;
   // named: top_games and longest_session leave out hidden games (their minutes still count in every figure)
@@ -579,7 +602,7 @@ export function computeStats(db, opts = {}) {
     }
 
     // per-game totals; SUM(ends) counts sessions ending in range (a session spanning the range start counts once, where it ends)
-    const perGame = db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, SUM(p.minutes * p.estimated) est, SUM(p.ends) sessions, GROUP_CONCAT(DISTINCT p.platform) platforms, MAX(p.day) last_day
+    const perGame = open && !gameId ? allTimeGames(db, { platform, estimates }) : db.prepare(`SELECT p.game_id, SUM(p.minutes) minutes, SUM(p.minutes * p.estimated) est, SUM(p.ends) sessions, GROUP_CONCAT(DISTINCT p.platform) platforms, MAX(p.day) last_day
       ${f.sql} GROUP BY p.game_id ORDER BY minutes DESC, p.game_id`).all(...f.args);
     const top = (unnamed.size ? perGame.filter((g) => !unnamed.has(g.game_id)) : perGame).slice(0, topLimit);
     const sessionCount = perGame.reduce((a, x) => a + x.sessions, 0);

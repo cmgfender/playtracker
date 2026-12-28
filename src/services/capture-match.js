@@ -1,10 +1,34 @@
 import { playedOn } from './playedon.js';
+import { JsonText } from '../util.js';
 
 // Captures suggest a game. They never create sessions or change playtime.
 const selectSessions = "SELECT e.game_id AS game,s.kind,s.source,s.confidence,s.started_at AS start,s.ended_at AS end,s.window_start AS 'from',s.window_end AS 'to',s.minutes,s.basis AS day";
 // (nearly every session qualifies: reading the table through beats looking each row up from an index)
 const fromSessions = " FROM sessions s NOT INDEXED JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id WHERE g.hidden=0 AND e.excluded=0 AND s.kind IN ('play','estimate') AND s.minutes>0 ORDER BY s.sort_time DESC,s.id DESC";
-export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false,hidden=false}={}) {
+const MOST_SESSIONS = 50000;
+/**
+ * The catalog of plays as the phone reads it, as JSON text: SQLite writes the plays out itself, since tens of
+ * thousands of them made objects of and written out again were most of the time it took.
+ */
+export function captureCatalogText(db, options={}) {
+  const catalog = captureCatalog(db,{...options,text:true});
+  const {games,sessions,moments,partial} = catalog;
+  if (typeof sessions !== 'string') return catalog;
+  return new JsonText(`{"games":${JSON.stringify(games)},"sessions":${sessions},"moments":${JSON.stringify(moments)},"partial":${partial}}`);
+}
+
+/** The plays as a JSON list and whether there are more; null when a number among them is not a whole one (SQLite writes those with fewer digits). */
+function sessionText(db) {
+  const row = db.prepare(`SELECT json_group_array(json_object('game',game,'kind',kind,'source',source,'confidence',confidence,'start',start,'end',"end",'from',"from",'to',"to",'minutes',minutes,
+      'day',json(CASE WHEN day IS 'steam-day' AND COALESCE(start,0)=0 THEN 'true' ELSE 'false' END))) list,COUNT(*) n,
+      MAX('real' IN (typeof(start),typeof("end"),typeof("from"),typeof("to"),typeof(minutes))) parts FROM (${selectSessions}${fromSessions} LIMIT ${MOST_SESSIONS+1})`).get();
+  if (row.parts) return null;
+  if (row.n <= MOST_SESSIONS) return {list:row.list,partial:false};
+  // (one more was asked for, to know there are more: it is the last)
+  return {list:row.list.slice(0,row.list.lastIndexOf(',{"game":'))+']',partial:true};
+}
+
+export function captureCatalog(db, {text=false,identitiesOnly=false,gameID=null,manualLabels=false,copies=false,spans=false,hidden=false}={}) {
   const games = new Map();
   const params = gameID===null ? [] : [gameID];
   // (hidden: the games hidden from the library and no others, by their names alone, to tell their captures apart)
@@ -61,6 +85,8 @@ export function captureCatalog(db, {identitiesOnly=false,gameID=null,manualLabel
     if (partial) rows.pop();
     return { games: [...games.values()], spans: rows, moments, partial };
   }
+  const written = text ? sessionText(db) : null;
+  if (written) return { games: [...games.values()], sessions: written.list, moments, partial: written.partial };
   const sessions = db.prepare(selectSessions + fromSessions + ' LIMIT 50001').all();
   const partial = sessions.length > 50000;
   if (partial) sessions.pop();

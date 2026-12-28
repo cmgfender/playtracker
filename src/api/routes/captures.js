@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
-import { captureCatalog, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
+import { captureCatalog, captureCatalogText, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
 
 const types = new Map(Object.entries({
@@ -215,7 +215,7 @@ export function registerCaptures(router,app) {
   // captures folder. No album, asset ID, timestamp or name is sent to it.
   router.get('/api/v1/captures/library',c=>{
     allowed(c);
-    return captureCatalog(app.db,{identitiesOnly:c.query.scope==='games',manualLabels:true});
+    return captureCatalogText(app.db,{identitiesOnly:c.query.scope==='games',manualLabels:true});
   },{summary:'Visible games and play windows for private capture suggestions'});
   /** Every file of the folder with the game it is matched to, newest first. */
   async function listing(refresh) {
