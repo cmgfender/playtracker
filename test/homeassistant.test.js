@@ -114,6 +114,84 @@ for (const password of ['correct horse', '']) {
   });
 }
 
+test('Home Assistant keeps two players on the same game apart in reads and live reports', async t => {
+  const h = await home(t);
+  const { sync, reporting } = h.app;
+  const first = h.account('steam'), second = h.account('steam');
+  const game = h.game('Example Quest', { platform: 'steam', account: first });
+  h.db.prepare(`INSERT INTO entries(account_id, game_id, platform, ext_id, title, playtime_min, first_seen_at)
+    VALUES (?, ?, 'steam', 'x1', 'Example Quest', 0, 1)`).run(second, game);
+  const now = Date.now();
+  for (const id of [first, second]) sync.applyPresence(sync.account(id), [{ extId: 'x1', title: 'Example Quest' }], { now });
+  const read = async () => (await h.ha('GET', '/homeassistant/state')).body.playing;
+  const both = await read();
+  assert.equal(both.length, 2);
+  assert.deepEqual(both.map(p => p.account_id).sort(), [first, second].sort());
+  assert.ok(both.every(p => p.game_id === game && typeof p.session_key === 'string'));
+  assert.notEqual(both[0].session_key, both[1].session_key);
+  reporting.configure('homeassistant', { on: true, config: { url: WEBHOOK } });
+  await reporting.send('homeassistant');
+  assert.deepEqual(h.pushed.at(-1).playing, both);
+  sync.applyPresence(sync.account(first), []);
+  assert.deepEqual(await read(), [both.find(p => p.account_id === second)]);
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(game);
+  assert.deepEqual(await read(), []);
+});
+
+test('Home Assistant keeps an unrecognized game in one session as its library match arrives', async t => {
+  const h = await home(t);
+  const id = h.account('steam');
+  const external = 'platform-private-321';
+  h.app.sync.applyPresence(h.app.sync.account(id), [{ extId: external, title: 'Quest' }]);
+  const read = async () => (await h.ha('GET', '/homeassistant/state')).body.playing[0];
+  const first = await read();
+  assert.equal(first.game_id, null);
+  assert.ok(first.session_key);
+  assert.ok(!JSON.stringify(first).includes(external));
+  const game = h.game('Example Quest', { platform: 'steam', account: id });
+  h.db.prepare('UPDATE entries SET ext_id=? WHERE game_id=?').run(external, game);
+  const matched = await read();
+  assert.equal(matched.game_id, game);
+  assert.equal(matched.session_key, first.session_key);
+});
+
+test('the guarded Home Assistant discard route always requires the original timer ID', async t => {
+  const h = await home(t);
+  const game = h.game('Example Quest');
+  const start = async () => (await h.ha('POST', '/homeassistant/timer/start', { game_id: game })).body;
+  const discard = body => h.ha('POST', '/homeassistant/timer/discard', body);
+  const first = await start();
+  assert.ok(first.id);
+  for (const id of [null, undefined, '', ' ', 1, [], {}]) assert.equal((await discard({ id })).status, 400);
+  assert.equal((await discard({ id: first.id })).status, 200);
+  const second = await start();
+  assert.notEqual(first.id, second.id);
+  assert.equal((await discard({ id: first.id })).status, 409);
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.timer.id, second.id);
+  assert.equal((await discard({ id: second.id })).status, 200);
+  assert.equal((await discard({ id: second.id })).status, 409);
+});
+
+test('a read-only Home Assistant connection cannot discard even with the exact timer ID', async t => {
+  const h = await home(t, { changes: false });
+  const game = h.game('Quest');
+  const timer = (await h.call('me', 'POST', '/timer/start', { game_id: game })).body;
+  assert.ok(timer.id);
+  assert.equal((await h.ha('POST', '/homeassistant/timer/discard', { id: timer.id })).status, 403);
+  assert.equal((await h.ha('GET', '/homeassistant/state')).body.timer.id, timer.id);
+});
+
+test('Home Assistant cannot discard a timer once the game becomes private', async t => {
+  const h = await home(t);
+  const game = h.game('Private Quest');
+  const timer = (await h.ha('POST', '/homeassistant/timer/start', { game_id: game })).body;
+  h.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(game);
+  const result = await h.ha('POST', '/homeassistant/timer/discard', { id: timer.id });
+  assert.equal(result.status, 409);
+  assert.ok(!JSON.stringify(result.body).includes('Private Quest'));
+  assert.equal((await h.call('me', 'GET', '/timer')).body.id, timer.id);
+});
+
 test('changes wait for the switch', async (t) => {
   const h = await home(t, { changes: false }); const id = h.game('Example Quest');
   const all = [['POST', '/homeassistant/timer/start', { game_id: id }], ['POST', '/homeassistant/timer/stop'], ['DELETE', '/homeassistant/timer'], ['POST', '/homeassistant/sessions', { game_id: id, minutes: 5 }], ['PATCH', '/homeassistant/games', { game_id: id, status: 'beaten' }]];
