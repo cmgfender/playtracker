@@ -144,6 +144,39 @@ function libraryDb() {
 const rowsOf = (db, entryId) => db.prepare('SELECT * FROM achievements WHERE entry_id = ? ORDER BY ach_id').all(entryId).map((r) => ({ ...r }));
 
 describe('storing achievements', () => {
+  test('one the platform took off the title leaves a complete list while locked; an unlock, another trophy set and a list not known to be whole keep theirs', () => {
+    const { db, entry } = libraryDb();
+    const e = entry('Hades');
+    const first = [
+      { id: 'A', name: 'First', unlocked: true, unlocked_at: Date.UTC(2026, 0, 5) },
+      { id: 'B', name: 'Online only', unlocked: false },
+      { id: 'C', name: 'Third', unlocked: false },
+      { id: 'D', name: 'Old event', unlocked: true, unlocked_at: Date.UTC(2026, 0, 9) },
+    ];
+    storeAchievements(db, e, first, { now: 1000, complete: true });
+    // a read that may be short (a page of a list, an outage half way) takes nothing away
+    storeAchievements(db, e, [first[0], first[2]], { now: 2000 });
+    assert.deepEqual(rowsOf(db, e).map((r) => r.ach_id), ['A', 'B', 'C', 'D']);
+    // the game dropped its online mode and an old event: B was never earned, D was
+    storeAchievements(db, e, [first[0], first[2]], { now: 3000, complete: true });
+    assert.deepEqual(rowsOf(db, e).map((r) => [r.ach_id, r.unlocked]), [['A', 1], ['C', 0], ['D', 1]]);
+    const sum = (id) => entrySummaries(db, db.prepare('SELECT * FROM entries WHERE id = ?').all(id)).get(id);
+    assert.equal(sum(e).total, 3);
+    // the rest is earned: complete, where B would have kept it at 3 of 4 for good
+    storeAchievements(db, e, [first[0], { ...first[2], unlocked: true, unlocked_at: Date.UTC(2026, 2, 1) }], { now: 4000, complete: true });
+    assert.equal(sum(e).completed, true);
+    // and one that comes back is listed again
+    storeAchievements(db, e, first, { now: 5000, complete: true });
+    assert.deepEqual(rowsOf(db, e).map((r) => r.ach_id), ['A', 'B', 'C', 'D']);
+    // PlayStation: a read of one trophy set says nothing about another
+    const p = entry('Ghost Story', 'psn');
+    storeAchievements(db, p, [{ id: 'NPWR1_00:0', name: 'Platinum', unlocked: false }, { id: 'NPWR1_00:1', name: 'Boo', unlocked: false }], { complete: true });
+    storeAchievements(db, p, [{ id: 'NPWR2_00:0', name: 'Other set', unlocked: false }], { complete: true });
+    assert.deepEqual(rowsOf(db, p).map((r) => r.ach_id), ['NPWR1_00:0', 'NPWR1_00:1', 'NPWR2_00:0']);
+    storeAchievements(db, p, [{ id: 'NPWR1_00:0', name: 'Platinum', unlocked: false }], { complete: true });
+    assert.deepEqual(rowsOf(db, p).map((r) => r.ach_id), ['NPWR1_00:0', 'NPWR2_00:0']);
+  });
+
   test('upsert: a re-read changes nothing; locked -> unlocked updates; an unlock is never taken back; one row per (entry, id)', () => {
     const { db, entry } = libraryDb();
     const e = entry('Hades');
