@@ -458,3 +458,78 @@ test('the same player resolved from two different sign-ins is rejected before im
   assert.equal((await s.request('games')).total,0);
   assert.equal((await alex.request('games')).total_minutes,45);
 });
+
+test('an invitation is scoped to one installation even with the same household and member names', async t=>{
+  const a = await fixture(t), b = await fixture(t);
+  await a.alex.setup();
+  await b.alex.setup();
+  const invite = {name:'Lee',role:'Child',color:2};
+  const links = await Promise.all([a.alex.act('add',invite), b.alex.act('add',invite)]);
+  for (const [i,server] of [a,b].entries()){
+    const lee=server.client();
+    await lee.act('inspect',{token:links[1-i].token},410);
+    await lee.act('accept',{token:links[1-i].token,password:sam.password},410);
+    const result=await lee.act('accept',{token:links[i].token,password:sam.password});
+    assert.equal(result.me.id,links[i].member.id);
+    assert.equal(result.me.role,'Child');
+    await server.client().act('accept',{token:links[i].token,password:sam.password},410);
+  }
+});
+
+test('a pending response from the outgoing library is withheld after a switch, even once another person unlocks', {timeout:15000},async t=>{
+  const {alex,client,root} = await fixture(t);
+  await alex.setup();
+  const phone = client();
+  await alex.add(phone);
+  await phone.request('games',{title:'Only Sam'});
+  await alex.request('games',{title:'Only Alex'});
+  let release, began;
+  const waiting=new Promise(resolve=>{began=resolve;});
+  const hold=new Promise(resolve=>{release=resolve;});
+  root.router.get('/api/v1/test-late',async ()=>{
+    began();
+    await hold;
+    return {private:'Only Alex'};
+  });
+  const old=alex.id;
+  const request=assert.rejects(alex.request('test-late'),/fetch failed|terminated/);
+  await waiting;
+  try {
+    await alex.act('switch');
+    await alex.act('unlock',sam);
+  } finally { release(); }
+  await request;
+  await alex.request('games',null,401,{'x-vestigo-device':old});
+  assert.deepEqual((await alex.request('games')).items.map(g=>g.title),['Only Sam']);
+});
+
+test('the only owner cannot be removed, and transfer preserves both histories across restart',async t=>{
+  const {alex,client,restart} = await fixture(t);
+  const {me}=await alex.setup();
+  const s=client();
+  const joined=await alex.add(s);
+  const histories=[[alex,45,'Only Alex','Only Sam'],[s,20,'Only Sam','Only Alex']];
+  for(const [user,minutes,title] of histories){
+    const game=await user.request('games',{title});
+    await user.request('sessions',{game_id:game.id,minutes,note:title});
+  }
+  await alex.act('archive',{id:me.id,current:owner.password},403);
+  await alex.act('transfer',{id:joined.me.id,current:owner.password});
+  assert.equal((await alex.act('view')).me.role,'Owner');
+  await s.act('acceptOwner',{current:sam.password});
+  await s.act('archive',{id:joined.me.id,current:sam.password},403);
+  await alex.act('archive',{id:joined.me.id,current:owner.password},403);
+  await s.act('acceptOwner',{current:sam.password},403);
+  await restart();
+  const view=await s.act('view');
+  assert.deepEqual(view.members.filter(m=>m.role==='Owner').map(m=>m.id),[joined.me.id]);
+  assert.equal((await alex.act('view')).me.role,'Member');
+  for(const [user,minutes,title,other] of histories){
+    const games=await user.request('games');
+    assert.equal(games.total_minutes,minutes);
+    assert.deepEqual(games.items.map(g=>g.title),[title]);
+    const data=JSON.stringify(await user.request('export'));
+    assert.ok(data.includes(title));
+    assert.ok(!data.includes(other));
+  }
+});

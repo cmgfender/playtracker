@@ -561,14 +561,16 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         }
         if (ctx.body === null || typeof ctx.body !== 'object') ctx.body = {};
       }
-      const t = Date.now();
-      http_.requests++;
+      // A switch or revocation can happen while the request body is arriving.
+      // Recheck the library before any route preparation or handler runs.
       if (grant && !grant.valid()) throw new HttpError(401, 'Access ended.');
       if (!enabled && household?.store && !householdAction) throw new HttpError(401, 'Unlock your library.');
       if (enabled && m.route.path === '/api/v1/auth/logout') {
         household.logout(ctx);
         return sendJson(req, res, 200, {ok:true});
       }
+      const t = Date.now();
+      http_.requests++;
       const out = await m.route.handler(ctx);
       if (req.method !== 'GET') flushRollups(db);
       if (!sent) sendJson(req, res, 200, out ?? { ok: true });

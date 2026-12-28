@@ -2589,7 +2589,12 @@ export function applyBadges() {
 
 async function refreshDupeBadge() {
   state.badges ||= {};
-  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; } catch { /* ignore */ }
+  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; }
+  catch (err) {
+    // WebKit can cancel the first read before a departing page becomes hidden.
+    // Never start another personal read after a disconnect or lost grant.
+    if (state.household && (err.offline || err.status === 401)) return;
+  }
   try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted + (d.counts.different_games || 0); } catch { /* ignore */ }
   applyBadges();
 }
