@@ -3059,7 +3059,7 @@ export function palette(text = '') {
 function shortcutSheet() {
   const rows = [
     [`${kbd(MOD.trim())} ${kbd('K')}`, 'Search games, pages and actions'], [kbd('/'), 'Search this page (or everything)'], [kbd('N'), 'Add play'], [kbd('P'), 'What should I play?'],
-    [`${kbd('G')} ${kbd('H')}`, 'Go to Home'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Stats'],
+    [`${kbd('G')} ${kbd('H')}`, 'Go to Today'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Activity'],
     [`${kbd('G')} ${kbd('I')}`, 'Go to Insights'], [`${kbd('G')} ${kbd('A')}`, 'Go to Accounts'], [kbd('?'), 'This list'],
   ];
   modal({ title: 'Keyboard shortcuts', body: `<table class="tbl keys">${rows.map(([k, d]) => `<tr><td class="nowrap">${k}</td><td>${d}</td></tr>`).join('')}</table><p class="tiny muted" style="margin:10px 0 0">Shortcuts wait while you type in a field or a dialog is open.</p>` });

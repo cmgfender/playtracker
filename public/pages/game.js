@@ -1418,7 +1418,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
   else if (fc?.available && fc.state === 'playing') {
     // (the forecast's own words start "About ...": said once)
     const span = fc.text.match(/^(?:about )?(.*?) to finish/i)?.[1];
-    out.push(`About <b>${esc(span)}</b> to finish at your pace, around ${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`);
+    out.push(`About <b>${esc(span)}</b> to finish at your pace, around <span class="whole">${fmtDate(new Date(`${fc.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}</span>.`);
   } else if (fc?.available && fc.state === 'idle' && !long) {
     // how far from the end, and how long it has been quiet ("about": the hours played are mostly assumed)
     const about = fc.assumed_minutes * 2 >= fc.played_minutes && fc.played_minutes > 0;
@@ -1439,7 +1439,7 @@ export function verdict(g, { s, st, sp, ach, fc, typical }) {
 /** GET /games/:id/forecast as a card: how long until the game is finished, and what that rests on. */
 function forecastCard(f) {
   const span = f.text.match(/^(.*?) to finish/)?.[1];
-  const lead = f.state === 'playing' ? `<b>${esc(span)}</b> to finish at this pace, around ${fmtDate(new Date(`${f.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}.`
+  const lead = f.state === 'playing' ? `<b>${esc(span)}</b> to finish at this pace, around <span class="whole">${fmtDate(new Date(`${f.finish_day}T12:00`).getTime(), { month: 'short', day: 'numeric' })}</span>.`
     : f.state === 'idle' ? `<b>${f.assumed_minutes * 2 >= f.played_minutes ? 'About ' : ''}${fmtMin(f.remaining_minutes)}</b> left. ${esc(f.quiet || 'Not played in the last four weeks.')}`
       : `<b>Past</b> the ${f.personal_pace ? 'length expected at your pace' : 'typical length'}.`;
   const length = f.personal_pace ? `${fmtMin(f.expected_minutes)} at your pace (${f.pace_ratio}× the typical ${fmtMin(f.typical_minutes)})` : `the typical ${fmtMin(f.typical_minutes)}`;
@@ -1562,7 +1562,7 @@ function metaModal(g) {
           const r = await api(`/igdb/search?q=${encodeURIComponent(el.querySelector('#mm-q').value)}`);
           if (my !== seq || !el.isConnected) return;
           out.innerHTML = r.length ? r.map((x) => `<div class="item"><div class="grow"><div class="ttl ellipsis">${esc(x.name)}</div><div class="sub">${x.year || 'year unknown'}${x.main ? '' : ' · DLC, bundle or other edition'}${x.id === g.meta?.igdb_id ? ' · matched now' : ''}</div></div><button class="btn sm" data-pick="${x.id}">Use this</button></div>`).join('') : '<p class="small muted">Nothing found: try another spelling.</p>';
-        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>`; }
+        } catch (e) { if (my === seq && el.isConnected) out.innerHTML = `<p class="small" style="color:var(--bad-ink)">${esc(e.message)}</p>${e.status === 422 ? '<p class="small"><a class="link" href="/settings#metadata" data-link data-close>Open Game details in Settings</a></p>' : ''}`; }
       };
       const path = `/games/${g.id}/meta${g.meta_version ? '?if_version=' + encodeURIComponent(g.meta_version) : ''}`;
       let saving = false;
