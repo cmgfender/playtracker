@@ -4,7 +4,7 @@
 // (reporting/homeassistant.js, also from the iPhone) or read by it. News is sent as a list of the last
 // few days, each piece under a name that never changes: the integration tells each once, so a push
 // that is lost or repeated neither loses news nor tells it twice. A game you hid is never named.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { providers } from '../providers/index.js';
 import { HttpError } from '../util.js';
 import { roundedDays } from './chart-minutes.js';
@@ -157,7 +157,13 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
     if (on.length === 20) break;
     const g = p.game_id == null ? null : game.get(p.game_id);
     if (g?.hidden) continue; // hidden games are nobody else's business
-    on.push({ title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
+    // The same game can be on for two people. Its library ID and display
+    // title can change on first import. Keep the provider ID off the wire.
+    const player = p.source !== 'timer' && p.account_id != null ? {
+      account_id: p.account_id,
+      session_key: createHash('sha256').update(JSON.stringify([p.account_id, p.ext_id ?? p.game_id ?? p.title, p.started_at])).digest('hex').slice(0, 32),
+    } : {};
+    on.push({ ...player, title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
   }
   const t = timerState(db, now);
   const tg = t.running && t.game ? game.get(t.game.id) : null;
