@@ -59,6 +59,15 @@ describe('Blizzard’s page', () => {
   });
 });
 
+test('a letter that is longer in lower case moves nothing after it', () => {
+  for (const n of [1, 3, 60]) {
+    const page = PAGE.replace('<h2>Overwatch Chat</h2>', `<h2>Places</h2>${table(['City'], Array(n).fill(['İstanbul']))}<h2>Overwatch Chat</h2>`);
+    assert.notEqual(page, PAGE);
+    assert.equal(ofPage(page), ofPage(PAGE), `${n} of them, in the browser`);
+    assert.deepEqual(read(page), read(PAGE), `${n} of them`);
+  }
+});
+
 describe('imported', () => {
   let app; let db; let base;
   beforeEach(async () => {

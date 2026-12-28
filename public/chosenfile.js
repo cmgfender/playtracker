@@ -49,11 +49,11 @@ export function matchTimes(html) {
  * eliminations and the like for each hero and map. Your chats, purchases and addresses never leave the browser.
  */
 export function heroTimes(html) {
-  const out = []; const low = html.toLowerCase(); let list = '';
+  const out = []; let list = '';
   const open = /<(h[1-6]|table)(?=[\s>])[^>]*>/gi;
   for (let m = open.exec(html); m; m = open.exec(html)) {
     const tag = m[1].toLowerCase();
-    const end = low.indexOf(`</${tag}`, open.lastIndex);
+    const end = tagEnd(html, tag, open.lastIndex);
     if (end < 0) break;
     const inside = html.slice(open.lastIndex, end);
     open.lastIndex = end;
