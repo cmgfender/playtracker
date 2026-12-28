@@ -131,7 +131,7 @@ html.in-app .top-title { text-align: center; }
 .ptr svg { width: 22px; height: 22px; }
 .ptr.armed { color: var(--accent-ink); }
 /* links in the app are tinted words, as iOS has them, not underlined web links */
-html.in-app :is(.link, .brief a, .acc-steps a, a.lg-ce .lg-ce-name, .pill-clear) { text-decoration: none; }
+html.in-app :is(.link, .brief a, .acc-steps a, a.lg-ce .lg-ce-name, .pill-clear, .pill-save) { text-decoration: none; }
 html.in-app .brief a { color: var(--accent-ink); }
 /* ...and a link inside a sentence is a little bolder than the words around it: its tint alone is not
    enough to tell it apart (WCAG 1.4.1: under 3:1 against the text) */
@@ -1336,7 +1336,7 @@ kbd svg { width: 11px; height: 11px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .pill svg { color: var(--muted); }
 @media (hover: hover) { .pill:hover svg { color: var(--text); } }
-.pill-clear { border: 0; background: none; padding: 4px 6px; color: var(--accent-ink); font-size: 0.8125rem; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.pill-clear, .pill-save { border: 0; background: none; padding: 4px 6px; color: var(--accent-ink); font-size: 0.8125rem; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .fmenu { position: absolute; z-index: 30; min-width: 230px; max-height: min(480px, 60vh); overflow: auto; padding: 6px; box-shadow: var(--shadow); }
 .fmenu.sheet { position: static; max-height: none; min-width: 0; padding: 0; box-shadow: none; }
 .fmenu fieldset { border: 0; margin: 0; padding: 0; }
@@ -1345,6 +1345,11 @@ kbd svg { width: 11px; height: 11px; }
 .opt { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: 8px; font-size: 0.875rem; cursor: pointer; }
 @media (hover: hover) { .opt:hover { background: var(--panel2); } }
 .opt .grow { display: flex; align-items: center; gap: 7px; }
+.fmenu button.opt { width: 100%; border: 0; background: none; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.fmenu.sheet button.opt { min-height: 44px; }
+.fmenu .lv-edit { display: block; margin: 4px 8px 6px; min-height: 32px; }
+.fbtn .lv-now { overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.lv-row + .lv-row { margin-top: 8px; }
 .check.radio { border-radius: 50%; }
 .check.radio:checked::after { width: 8px; height: 8px; margin: 0; border: 0; border-radius: 50%; background: var(--on-accent); transform: none; }
 
@@ -3809,7 +3814,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
   }
   html.in-app .lib-sort-control > svg, html.in-app .lib-row1 .btn.icon svg { display: block; width: 21px; height: 21px; }
   html.in-app .lib-row2 .fbtn, html.in-app .lib-row2 .pill, html.in-app .topbar .btn.icon,
-  html.in-app .lib-row2 .pill-clear, html.in-app #lib-items .empty button, html.in-app #lib-more button { min-height: 44px; min-width: 44px; }
+  html.in-app .lib-row2 :is(.pill-clear, .pill-save), html.in-app #lib-items .empty button, html.in-app #lib-more button { min-height: 44px; min-width: 44px; }
   html.in-app .lib-tb { padding-bottom: 6px; }
 }
 /* The tablet has room for two secondary destinations. Let text reflow at large sizes. */
@@ -4353,8 +4358,8 @@ html.in-app .modal.capture-viewer .mh .btn.icon { background:rgba(255,255,255,.1
   #lib-filters:has(#lib-pills:not(:empty)) { flex-wrap:wrap; mask-image:none; overflow:visible }
   #lib-pills:not(:empty) { display:flex; flex-wrap:wrap; width:100%; gap:8px; align-items:flex-start }
   #lib-pills .active-filters { display:flex; flex:0 1 auto; flex-wrap:wrap; min-width:0; gap:6px; padding:2px; max-height:102px; overflow-y:auto; overscroll-behavior-y:contain }
-  #lib-pills .pill-clear { margin-top:2px }
-  #lib-pills .pill, #lib-pills .pill-clear { min-height:44px; max-width:100%; overflow-wrap:anywhere; flex:none }
+  #lib-pills :is(.pill-clear, .pill-save) { margin-top:2px }
+  #lib-pills .pill, #lib-pills :is(.pill-clear, .pill-save) { min-height:44px; max-width:100%; overflow-wrap:anywhere; flex:none }
 }
 @media (max-width: 360px) {
   #lib-filters .fbtn { padding-inline:8px; gap:4px }
