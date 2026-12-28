@@ -6,6 +6,13 @@ import { readFileSync } from 'node:fs';
 // Run the actual client against disposable network, DOM and IndexedDB stand-ins.
 // Recreating a client keeps the persistent stores and discards page state.
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+// boot normally imports these from household.js. Exercise the actual link and status
+// handling with the same isolated history, location and fetch as the rest of boot.
+const household = readFileSync(new URL('../public/household.js', import.meta.url), 'utf8');
+const linkSource = [
+  household.match(/export function takeHouseholdLink\(\) \{[\s\S]*?\n\}/)[0],
+  household.match(/export const gatewayLink=[\s\S]*?export function householdStatus\(\) \{[\s\S]*?\n\}/)[0],
+].join('\n').replaceAll('export ', '');
 function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const apiSource = chunk('const saving = new Map();', '/** A tap the iPhone app').replace('export ', '');
@@ -42,7 +49,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     'const tapWaits = () => () => {};',
     'const watchSync = () => {}, refreshYear = () => {}, refreshTimer = () => {}, paintTimer = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
-    apiSource, bootSource, 'return {api, boot, state, puts};',
+    linkSource, apiSource, bootSource, 'return {api, boot, state, puts};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
   return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
@@ -51,6 +58,38 @@ const allowed = { body: { auth_enabled:true, authenticated:true } };
 const offline = () => { throw new Error('offline'); };
 const ok = path => path === '/auth/status' ? allowed : {body:{ok:true}};
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('invitation and address links clear the fragment before checking the server, even on retry', async () => {
+  for (const [kind, heading] of [['join', 'Invitation unavailable'], ['check-household', 'Check the address']]) {
+    const location = new URL('https://example.test/#' + kind + '=' + 'a'.repeat(24));
+    const replacements = [], requests = [];
+    const history = { replaceState(_state, _title, path) {
+      replacements.push(path);
+      location.href = new URL(path, location).href;
+    } };
+    const c = client({ location, history, send(path, options) {
+      requests.push([path, location.hash, options.cache, options.redirect]);
+      return requests.length === 1 ? offline() : allowed;
+    } });
+    await c.boot();
+    assert.match(c.main.innerHTML, /Try again/);
+    c.main.onclick();
+    await tick();
+    assert.ok(c.main.innerHTML.includes(heading), c.main.innerHTML);
+    assert.deepEqual(replacements, ['/']);
+    assert.deepEqual(requests, Array(2).fill(['/auth/status', '', 'no-store', 'manual']));
+    assert.deepEqual(c.calls, ['/auth/status', '/auth/status']);
+  }
+});
+
+test('an offline status cannot stand in for a fresh household link check', async () => {
+  const location = new URL('https://example.test/#join=' + 'b'.repeat(24));
+  const c = client({ location, history: { replaceState() { location.hash = ''; } },
+    send: () => ({ ...allowed, headers: { 'X-Vestigo-Offline': '1' } }) });
+  await c.boot();
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
 
 test('startup without an auth answer does not assume sign-in or start library requests', async () => {
   for (const send of [offline, () => ({ status:503 }), () => ({ body:{} })]) {
