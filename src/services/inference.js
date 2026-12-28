@@ -726,8 +726,14 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it
   const shared = entry.excluded ? null : load;
+  // (a platform that says which months it was played in: only their days are estimated)
+  const byMonth = h.months && !manual && ev.mode === 'auto' ? inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, {
+    tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
+    infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: shared && !free ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
+  }) : null;
   let res;
-  if (manual?.chunks?.length && ev.mode !== 'undated' && manual.chunks.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
+  if (byMonth) res = byMonth;
+  else if (manual?.chunks?.length && ev.mode !== 'undated' && manual.chunks.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
     const chunks = manual.chunks.map(([start, end, minutes, why]) => ({ start, end, minutes, confidence: 'high', why, basis: 'confirmed' }));
     const reasons = ['You confirmed this estimate', ...(h.inference?.reasons || []).filter((r) => r !== 'You confirmed this estimate')];
     res = { chunks, undated: manual.undated || 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
@@ -737,11 +743,7 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
     const reasons = [`Played in ${manual.stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else {
-    const infer = (part, { free = false } = {}) => inferHistory(part, { dayRoom: shared && !free ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
-    const tracked = (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m;
-    res = (h.months && !manual && ev.mode === 'auto' && inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, { tracked, infer })) || infer(ev);
-  }
+  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
   const charted = h.left_out?.length ? res.chunks.filter((c) => !isLeftOut(h.left_out, c)) : res.chunks;
   const out = charted === res.chunks ? null : new Set(res.chunks.filter((c) => !charted.includes(c)));
   shared?.add(charted);
