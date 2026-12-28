@@ -82,6 +82,8 @@ A change applies to sessions that start after acceptance. It leaves earlier sugg
 
 ## Lost access and membership changes
 
+To change your password, open **Settings → Household → Privacy → Change password**. Your other devices are signed out and full-access API tokens stop working. **New recovery code** in the same place replaces a code you lost.
+
 Use **Forgot password?** with your personal recovery code. Resetting it ends your sessions and invalidates your integration keys. Save the replacement code. If the owner loses the code too, the server operator can issue a replacement from a private terminal in the running server container.
 
 ```sh
