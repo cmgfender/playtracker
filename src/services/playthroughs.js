@@ -86,6 +86,8 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     const y = Number(b.year);
     if (!Number.isInteger(y) || y < 1950 || y > new Date(now).getFullYear()) throw new HttpError(400, 'year must be a year, 1950 or later');
     start = new Date(y, 0, 1, 12).getTime(); end = Math.min(now, new Date(y, 11, 31, 20).getTime()); coarse = true;
+    // (on New Year's morning the year is a few hours old: it began at midnight)
+    if (start > end) start = new Date(y, 0, 1).getTime();
   }
   if (b.at_release) {
     const game = gameId && db.prepare('SELECT g.title,m.release_date,m.name FROM games g LEFT JOIN game_meta m ON m.game_id=g.id WHERE g.id=?').get(gameId);
@@ -103,6 +105,9 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
   const on = playedOn(b.platform ?? b.played_on);
   if (b.kept_playing !== undefined && typeof b.kept_playing !== 'boolean') throw new HttpError(400,'Choose whether you kept playing after the ending.');
   if (b.kept_playing && !['beaten','completed'].includes(b.status)) throw new HttpError(400,'Choose Beat it to record play after the ending.');
+  // "Today", said in the morning, comes as noon to 8 PM: what of a day is still to come is not play yet.
+  if (start != null && start > now) start = new Date(now).setHours(0, 0, 0, 0);
+  if (end != null && end > now) end = now;
   // Protect a year-only estimate on the ordinary Add a play path too.
   // Explicitly dated imports and plays of a different edition stay independent.
   if (yearOnly && b.release !== 'original' && !b.at_release) {
