@@ -12,7 +12,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   const browser = await chromium.launch({headless:true});
   t.after(()=>browser.close());
   const {page,rec} = await openPage(browser,server.origin, {serviceWorkers:'allow'});
-  const {page:phone,rec:mobile} = await openPage(browser,server.origin, {viewport:{width:360,height:800}});
+  const {page:phone,rec:mobile,settle:phoneSettled} = await openPage(browser,server.origin, {viewport:{width:360,height:800}});
   const click = (host,name) => host.getByRole('button',{name,exact:true}).click();
   const dialog = page.locator('dialog[open]');
   const saved = 'I’ve saved it';
@@ -62,6 +62,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(phone,'Join household');
   await click(phone,saved);
   await phone.locator('.shell').waitFor();
+  await phoneSettled();
   await phone.goto(server.origin+'/settings#household');
   await phone.locator('#household .hh-tabs').waitFor();
   await phone.locator('#household').getByText(/The Back Row · Connected to/).waitFor();
@@ -100,7 +101,7 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(dialog,'Revoke access');
   await dialog.waitFor({state:'hidden'});
   await phone.evaluate(()=>{
-    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await phone.getByRole('heading',{name:'Unlock your library'}).waitFor();
@@ -556,24 +557,42 @@ test('Household • a gateway interruption never spends the invitation or sends 
   const {token}=await post('household/add',{name:'Sam',role:'Member',color:1});
   const link=server.origin+'/#join='+token;
   const click=name=>phone.getByRole('button',{name,exact:true}).click();
-  const interrupt=(path,response)=>phone.route('**/api/v1/'+path,route=>route.fulfill(response),{times:1});
+  // Emit a real redirect and count requests at the destination. Browser
+  // network events can report a redirect even when it wasn't followed.
   const signIn=phone.getByRole('link',{name:'Open sign-in'});
   const redirected=[];
-  await phone.route('**/gateway-login',route=>{
-    redirected.push(route.request().method());
-    return route.fulfill({status:200,contentType:'text/html',body:'Sign in'});
+  const http=server.inst.server;
+  const [serve]=http.listeners('request');
+  let blocked;
+  function interrupt(path,status) {
+    blocked={url:'/api/v1/'+path,status};
+  }
+  http.off('request',serve).on('request',(req,res)=>{
+    if (req.url==='/gateway-login') {
+      redirected.push(req.method);
+      req.resume();
+      return res.end('Unexpected redirect');
+    }
+    if (req.url!==blocked?.url) return serve(req,res);
+    const {status}=blocked;
+    blocked=null;
+    req.resume();
+    if (status===307) res.setHeader('Location','/gateway-login');
+    const html=status===403;
+    res.writeHead(status,{'Content-Type':html?'text/html':'application/json'});
+    res.end(html?'Sign in':JSON.stringify({error:'gateway refused'}));
   });
-  await interrupt('auth/status',{status:401,json:{error:'gateway refused'}});
+  interrupt('auth/status',401);
   await phone.goto(link);
   await signIn.waitFor();
   assert.equal(new URL(phone.url()).hash,'');
   assert.equal(await signIn.getAttribute('href'),'/');
   assert.equal(await signIn.getAttribute('target'),'_blank');
   assert.match(await signIn.getAttribute('rel'),/noreferrer/);
-  await interrupt('household/inspect',{status:503,json:{error:'gateway unavailable'}});
+  interrupt('household/inspect',503);
   await click('Try again');
   await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
-  await interrupt('household/inspect',{status:403,contentType:'text/html',body:'Sign in'});
+  interrupt('household/inspect',403);
   await click('Try again');
   await signIn.waitFor();
   assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -581,7 +600,7 @@ test('Household • a gateway interruption never spends the invitation or sends 
   await click('Try again');
   await phone.getByText(/My home/).waitFor();
   await phone.locator('[name=password]').fill('my member pass');
-  await interrupt('household/accept',{status:307,headers:{location:'/gateway-login'}});
+  interrupt('household/accept',307);
   await click('Join household');
   await signIn.waitFor();
   assert.deepEqual(redirected,[]);
@@ -593,17 +612,17 @@ test('Household • a gateway interruption never spends the invitation or sends 
   await phone.getByRole('button',{name:'Sam, account menu'}).first().click();
   const menu=phone.locator('dialog[open]').first();
   await menu.waitFor();
-  await interrupt('auth/status',{status:401,json:{error:'gateway refused'}});
+  interrupt('auth/status',401);
   await phone.evaluate(()=>{
-    for (const value of [true,false]) {
-      Object.defineProperty(document,'hidden',{configurable:true,value});
-      document.dispatchEvent(new Event('visibilitychange'));
-    }
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
   });
   await phone.locator('#hh-retry').waitFor();
   assert.equal(await menu.isVisible(),false);
   await signIn.waitFor();
-  await interrupt('auth/status',{status:503,json:{error:'gateway unavailable'}});
+  interrupt('auth/status',503);
   await click('Try again');
   await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
   assert.equal(await menu.isVisible(),false);
@@ -611,9 +630,11 @@ test('Household • a gateway interruption never spends the invitation or sends 
   await menu.waitFor();
   assert.equal(await phone.locator('#hh-retry').count(),0);
   // A response from Vestigo rejecting the spent invitation is final.
-  await phone.goto(server.origin+'/settings');
-  await phone.goto(link);
-  await phone.getByRole('heading',{name:'Invitation unavailable'}).waitFor();
-  assert.equal(await phone.getByRole('button',{name:'Try again'}).count(),0);
+  const {page:other,rec:attempt}=await openPage(browser,server.origin);
+  await other.goto(link);
+  await other.getByRole('heading',{name:'Invitation unavailable'}).waitFor({timeout:5000});
+  assert.equal(await other.getByRole('button',{name:'Try again'}).count(),0);
+  assert.deepEqual(attempt.pageErrors,[]);
+  assert.deepEqual(redirected,[]);
   assert.deepEqual(rec.pageErrors,[]);
 });
