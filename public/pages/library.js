@@ -788,7 +788,7 @@ export async function library(view, stale) {
       ...PICKS.flatMap((k) => st[k].map((v) => [`${k}:${v}`, esc(pickName(k, v))])),
     ];
     const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
-    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>${open || readOnly ? '' : '<button class="pill-clear" data-save-this>Save view</button>'}` : '';
+    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>${open || readOnly ? '' : '<button class="pill-save" data-save-this>Save view</button>'}` : '';
     $('.fbtns', view).dispatchEvent(new Event('scroll')); // (a count made a button wider: the row's fade is measured again)
   };
   const apply = (name, value, on) => {
