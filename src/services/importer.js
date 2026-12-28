@@ -13,7 +13,7 @@ import { playerOf } from './accountmerge.js';
 import { fileOwner } from './fileowner.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
-import { mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
+import { evidenceFor, mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
 import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -648,8 +648,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   /** The unlock times stored for a copy as evidence for dating its history. True if any is new. */
   const unlockTimes = db.prepare('SELECT DISTINCT unlocked_at t FROM achievements WHERE entry_id = ? AND unlocked = 1 AND unlocked_at BETWEEN ? AND ? ORDER BY t DESC LIMIT 500');
   const fillUnlocks = (entryId) => {
-    const times = unlockTimes.all(entryId, DAY, now).map((r) => r.t).reverse();
-    const had = JSON.parse(st.getEntry.get(entryId)?.hist || '{}').anchors || [];
+    // Only earlier unlocks can date pre-tracking hours. Apply that boundary
+    // before the 500-row limit so recent activity cannot crowd them out.
+    const { trackingStart, anchors: had } = evidenceFor(st.getEntry.get(entryId));
+    const times = unlockTimes.all(entryId, DAY, Math.min(now, trackingStart || now)).map((r) => r.t).reverse();
     const known = new Set(had);
     if (had.length >= 500 || times.every((t) => known.has(t))) return false;
     mergeEvidence(db, entryId, { anchors: times });
@@ -676,12 +678,21 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
 
   /** What else our own export says a platform saw of a copy before tracking: days of play, play in the last weeks. True if any is new. */
   const fillActivity = (entryId, row) => {
-    const h = JSON.parse(st.getEntry.get(entryId)?.hist || '{}');
+    const entry = st.getEntry.get(entryId);
+    const h = JSON.parse(entry.hist || '{}');
     const known = new Set(h.anchors || []);
-    const days = listOf(row.activity, 500).map((t) => past(t)).filter((t) => t && !known.has(t));
+    // Platform activity and achievements share the same 500 dates. A day
+    // after tracking started must not push an earlier unlock off the list.
+    const until = Math.min(now, evidenceFor({ ...entry, hist: h }).trackingStart || now);
+    const days = [];
+    for (const value of listOf(row.activity, MAX_IMPORT_ROWS)) {
+      if (known.size >= 500) break;
+      const day = past(value);
+      if (day && day <= until && !known.has(day)) { known.add(day); days.push(day); }
+    }
     const recent = Number(row.recent_minutes); const over = Number(row.recent_days);
     const patch = {
-      ...(days.length && known.size < 500 ? { anchors: days } : {}),
+      ...(days.length ? { anchors: days } : {}),
       ...(Number.isSafeInteger(recent) && recent > 0 && !h.recent_min && !h.dated_seen ? { recent_min: recent, recent_days: Number.isSafeInteger(over) && over > 0 && over <= 90 ? over : 14 } : {}),
     };
     if (!Object.keys(patch).length) return false;
@@ -1571,9 +1582,10 @@ export function* exportChunks(db, format = 'json') {
       ...(r.account_id == null && r.ext_id?.startsWith('import:') && h.separate_play === true ? { separate_play: true } : {}),
       ...(h.library_adjustment ? { vestigo_source_minutes: r.playtime_min - h.library_adjustment } : {}),
       ...(h.file ? { app_file: h.file } : {}),
-      // what else a platform said of the time before tracking (the unlock times are with the achievements)
-      ...(r.account_id != null && h.play_count > 0 ? { play_count: h.play_count } : {}),
-      ...(r.account_id != null && h.recent_min > 0 && !h.dated_seen ? { recent_minutes: h.recent_min, recent_days: h.recent_days || 14 } : {}),
+      // On the next move the platform's evidence belongs to a file copy.
+      // It still dates the same play even without the original sign-in.
+      ...(h.play_count > 0 ? { play_count: h.play_count } : {}),
+      ...(h.recent_min > 0 && !h.dated_seen ? { recent_minutes: h.recent_min, recent_days: h.recent_days || 14 } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
   // what you changed on single rows of that history: taken out of the charts, a note, times of your own
@@ -1670,7 +1682,7 @@ export function* exportChunks(db, format = 'json') {
     const ach = achievementsOf(r.id);
     if (ach.length) rec.achievements = ach;
     // days a platform saw it played that no achievement says (Nintendo's play days, a second clock on a trophy)
-    const stored = r.account_id == null ? [] : JSON.parse(r.hist || '{}').anchors || [];
+    const stored = JSON.parse(r.hist || '{}').anchors || [];
     if (stored.length) {
       const said = new Set(ach.map((a) => a.unlocked_at));
       const days = stored.map(iso).filter((t) => t && !said.has(t));
