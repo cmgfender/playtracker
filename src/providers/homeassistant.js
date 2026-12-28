@@ -133,18 +133,47 @@ export const homeassistant = {
 
     const upto = Date.now() - LAG;
     const read = {}; // { sensor: how far it was read }, for the sensors still named
+    const awaiting = [], gaps = [];
     const spells = [];
     for (const s of sensors) {
-      const from = Math.max(account.state?.read?.[s.entity] || 0, upto - BACK);
-      const states = [];
-      for (let a = from; a < upto; a += STEP) {
+      const previous = account.state?.read?.[s.entity];
+      const from = Math.max(previous || 0, upto - BACK);
+      const history = async (a, upto) => {
         const r = await ask(`/history/period/${new Date(a).toISOString()}?${new URLSearchParams({ filter_entity_id: s.entity, end_time: new Date(Math.min(a + STEP, upto)).toISOString(), significant_changes_only: '0' })}&minimal_response&no_attributes`);
         if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string'))) throw unknown();
         // (each part begins with the state at its start, which the part before it has too)
-        states.push(...r.flat());
+        // Minimal responses may omit the id after the first change, but must never name another sensor.
+        if (r.length > 1 || r.some((x) => x.some((y) => y.entity_id != null && y.entity_id !== s.entity))) throw unknown();
+        return r[0] || [];
+      };
+      // A recorder with no history on the first read may simply be starting up.
+      // Probe just the latest interval until it answers, then recover the original history once.
+      const waiting = account.state?.awaiting_history?.includes(s.entity);
+      let start = from;
+      if (waiting) {
+        if (from >= upto || !(await history(Math.max(from, upto - STEP), upto)).length) {
+          awaiting.push(s.entity);
+          read[s.entity] = Math.max(from, upto);
+          continue;
+        }
+        start = upto - BACK;
       }
-      // (it always says how a sensor stood at the start: no answer at all is one to ask again)
-      read[s.entity] = states.length || !account.state?.read?.[s.entity] ? upto : from;
+      const states = [];
+      let gap = false;
+      for (let a = start; a < upto; a += STEP) {
+        const page = await history(a, upto);
+        // Each part after the first known state should include the sensor at the boundary.
+        // Never infer an end across a hole or move the cursor beyond a missing page.
+        if (!page.length && states.length) { gap = true; break; }
+        states.push(...page);
+      }
+      if (gap) {
+        gaps.push(s.entity);
+        read[s.entity] = start;
+        continue;
+      }
+      if (!states.length && (!previous || waiting)) awaiting.push(s.entity);
+      read[s.entity] = states.length || !previous ? upto : from;
       for (const p of spellsOf(states, s, upto)) {
         if (p.end - p.start <= STUCK) spells.push({ ...p, entity: s.entity });
         // (still stuck: read from its start next time too, or the rest of it would look like a new, shorter one)
@@ -197,8 +226,11 @@ export const homeassistant = {
       });
     }
     return {
-      items, state: { ...account.state, read, homeassistant_user: base }, complete: true,
-      warning: missing.length ? `Home Assistant has no sensor called ${missing.join(' or ')} right now.` : null,
+      items, state: { ...account.state, read, awaiting_history: awaiting, homeassistant_user: base }, complete: true,
+      warning: [
+        missing.length && `Home Assistant has no sensor called ${missing.join(' or ')} right now.`,
+        gaps.length && `Home Assistant returned incomplete history for ${gaps.join(', ')}. These sensors will be checked again next sync.`,
+      ].filter(Boolean).join(' ') || null,
       info: { titles: items.length, left_to_other_accounts: left },
     };
   },
