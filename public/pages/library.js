@@ -19,7 +19,7 @@ const LIB_FLAGS = [['favorite', 'Favorites'], ['recent', 'Played in the last 2 w
 const LENGTHS = { short: 'Under 5 hours', medium: '5 to 15 hours', long: '15 to 40 hours', huge: 'Over 40 hours' };
 const RATED = { good: '4 stars and up', fair: '3 to 3½ stars', poor: 'Under 3 stars', none: 'Not rated' };
 const ACHIEVED = { all: 'Every achievement', nearly: '80% or more, not all' };
-const PICKS = ['length', 'released', 'rated', 'achievements'];
+const PICKS = ['console', 'length', 'released', 'rated', 'achievements'];
 // each sort, and what it is called the other way round (none: it has no other way)
 const SORTS = {
   recent: ['Recently played', 'Longest since played'], trending: ['Trending (2 wks)'], playtime: ['Most played', 'Least played'],
@@ -59,13 +59,15 @@ export async function library(view, stale) {
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
   // The setting applies to browsing. A deliberate title, source, shelf, status or hidden
   // lookup should find those games too, unless the person explicitly filtered play.
-  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.have.length || st.length.length || st.rated.length || st.favorite || st.hidden ? '' : playedDef);
+  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.console.length || st.status.length || st.have.length || st.length.length || st.rated.length || st.favorite || st.hidden ? '' : playedDef);
   // the Genre menu and the release sort appear once IGDB has tagged games
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
   // a menu or a sort is offered where this library has something for it (and it isn't switched off)
   const has = {
+    // (one console alone says no more than its platform)
+    console: (choices?.consoles?.length || 0) > 1,
     length: shows('lengths') && Object.values(choices?.length || {}).some(Boolean),
     released: shows('genres') && !!choices?.released?.length,
     rated: shows('ratings'),
@@ -637,10 +639,11 @@ export async function library(view, stale) {
   const statusCount = (k) => platforms.status?.[k] || 0;
   const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'No play recorded'], ...(playedDef ? [['unplayed', 'Include games with no recorded play']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
   const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
-  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, length: st.length.length, released: st.released.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length + st.rated.length + st.achievements.length });
+  const counts = () => ({ platform: st.platform.length + st.console.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, length: st.length.length, released: st.released.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length + st.rated.length + st.achievements.length });
   const HAVE_OPTS = [...Object.entries(HAVE).map(([k, v]) => [k, v.label]), ['none', 'Not said']];
   // the choices of a filter: [value, name, how many games (where it is known)]
-  const picks = (k) => (k === 'length' ? Object.entries(LENGTHS).map(([v, l]) => [v, l, choices?.length?.[v]])
+  const picks = (k) => (k === 'console' ? (choices?.consoles || []).map((c) => [c.console, c.name, c.games])
+    : k === 'length' ? Object.entries(LENGTHS).map(([v, l]) => [v, l, choices?.length?.[v]])
     : k === 'released' ? (choices?.released || []).map((d) => [d.decade, d.decade, d.games])
       : Object.entries(k === 'rated' ? RATED : ACHIEVED));
   const pickName = (k, v) => picks(k).find(([x]) => x === v)?.[1] || v;
@@ -651,6 +654,7 @@ export async function library(view, stale) {
   const menuBody = (kind) => {
     if (kind === 'platform') {
       return `<fieldset><legend>Platforms</legend>${platList.map((p) => check('platform', p, st.platform.includes(p), `${platDot(p)}${esc(plat(p).label)}`, `<span class="tiny muted">${platforms.platforms.find((x) => x.platform === p)?.games ?? ''}</span>`)).join('')}</fieldset>
+        ${has.console ? `<fieldset><legend>Console</legend>${pickList('console')}</fieldset>` : ''}
         ${accounts.length > 1 ? `<fieldset><legend>Account</legend>${check('account', '', !st.account, 'Any account', '', 'radio')}${accounts.map((a) => check('account', a.id, String(st.account) === String(a.id), `${platDot(a.platform)}${esc(accName(a.id))}`, `<span class="tiny muted">${a.title_count ?? a.games ?? ''}</span>`, 'radio')).join('')}</fieldset>` : ''}`;
     }
     if (kind === 'tag') {
@@ -740,11 +744,11 @@ export async function library(view, stale) {
   // the same choices as menuBody, for iOS's menu
   const menuItems = (kind) => {
     const item = (name, value, on, title, group = '') => ({ id: `${name}:${value}`, title, on, group, stay: true });
-    if (kind === 'platform') return [...platList.map((p) => item('platform', p, st.platform.includes(p), plat(p).label)),
+    const pickItems = (k, group = '') => picks(k).map(([v, l, n]) => ({ ...item(k, v, st[k].includes(v), l, group), ...(n == null ? {} : { sub: plural(n, 'game') }) }));
+    if (kind === 'platform') return [...platList.map((p) => item('platform', p, st.platform.includes(p), plat(p).label)), ...(has.console ? pickItems('console', 'Console') : []),
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
-    const pickItems = (k, group = '') => picks(k).map(([v, l, n]) => ({ ...item(k, v, st[k].includes(v), l, group), ...(n == null ? {} : { sub: plural(n, 'game') }) }));
     if (kind === 'length' || kind === 'released') return pickItems(kind);
     if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(has.rated ? pickItems('rated', 'Your rating') : []), ...(has.achievements ? pickItems('achievements', 'Achievements') : []), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
@@ -784,7 +788,7 @@ export async function library(view, stale) {
         onMount(el) {
           bindMenu(el, kind);
           el.querySelector('[data-clear-menu]').addEventListener('click', () => {
-            if (kind === 'platform') Object.assign(st, { platform: [], account: '' });
+            if (kind === 'platform') Object.assign(st, { platform: [], console: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
             else if (kind === 'length' || kind === 'released') st[kind] = [];

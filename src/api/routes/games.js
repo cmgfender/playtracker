@@ -16,7 +16,7 @@ import { manualDestination, manualGame, dateTypedPlay } from '../../services/cla
 import { earliestLaunch } from '../../services/release-evidence.js';
 import { EVER_FINISHED_SQL, compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
-import { LENGTHS, RATED, ACHIEVED, namesOf, releasedIn, mainStories, bestAchievements, idsWhere, filterChoices } from '../../services/library-filters.js';
+import { LENGTHS, RATED, ACHIEVED, namesOf, releasedIn, mainStories, bestAchievements, gameSystems, consolesIn, idsWhere, filterChoices } from '../../services/library-filters.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt } from '../../util.js';
 import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, GAME_SORTS_REVERSED, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
@@ -101,7 +101,7 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/games/filters', () => filterChoices(db), {
     summary: 'What GET /games can be narrowed by in this library (hidden games left out)',
-    returns: '{ length: { short, medium, long, huge } (games of each length), released: [{ decade: "1990s", games }], achievements: true when there are any, igdb_rating: true when there are any }',
+    returns: '{ consoles: [{ console, name, games }], length: { short, medium, long, huge } (games of each length), released: [{ decade: "1990s", games }], achievements: true when there are any, igdb_rating: true when there are any }',
   });
 
   r.get('/api/v1/games', (c) => {
@@ -180,7 +180,9 @@ export function register(r, app, ctx) {
     // (a source counts its own copies' achievements)
     const bestOf = () => bestAchievements(db, source ? new Set(db.prepare(`SELECT id FROM entries WHERE ${source}`).all(...values).map((e) => e.id)) : null);
     if (achieved.length) { where.push('g.id IN (SELECT value FROM json_each(?))'); lists.push(idsWhere(bestOf(), (a) => achieved.some((k) => ACHIEVED[k](a)))); }
-    const asked = [length, achieved];
+    const consoles = consolesIn(q.console);
+    if (consoles.length) { where.push('g.id IN (SELECT value FROM json_each(?))'); lists.push(idsWhere(gameSystems(db), (on) => consoles.some((k) => on.has(k)))); }
+    const asked = [length, achieved, consoles];
     const back = q.reverse === 'true';
     const sorts = back ? GAME_SORTS_REVERSED : GAME_SORTS;
     const sortOf = (k) => (k != null && Object.hasOwn(sorts, String(k)) ? sorts[String(k)] : null);
@@ -215,7 +217,7 @@ export function register(r, app, ctx) {
       return identify ? identifyGames(db,page,source,source ? values : []) : page;
     });
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|finished (your finish date)|length (typical main story, shortest first)|achievements (best copy, most first)|igdb (IGDB rating)|match (exact title first when searching). released, finished, length, achievements and igdb give each game a fact with what they go by', reverse: 'true = the other way round; games without the thing sorted by stay last', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', idle: 'true = last played more than a year ago', unfinished: 'true = played, not finished, dropped or a wish', length: 'short (under 5 h)|medium (5-15 h)|long (15-40 h)|huge (40 h and more) by IGDB’s typical main story, comma list', released: '1990s|2015, comma list (IGDB)', rated: 'good (4 stars and up)|fair (3 to 3.5)|poor (less)|none, comma list', achievements: 'all|nearly (80% and more), comma list', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|finished (your finish date)|length (typical main story, shortest first)|achievements (best copy, most first)|igdb (IGDB rating)|match (exact title first when searching). released, finished, length, achievements and igdb give each game a fact with what they go by', reverse: 'true = the other way round; games without the thing sorted by stay last', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', idle: 'true = last played more than a year ago', unfinished: 'true = played, not finished, dropped or a wish', length: 'short (under 5 h)|medium (5-15 h)|long (15-40 h)|huge (40 h and more) by IGDB’s typical main story, comma list', console: 'x360|ps3|…, comma list: a copy on any of them (a title Xbox lists for several is on each)', released: '1990s|2015, comma list (IGDB)', rated: 'good (4 stars and up)|fair (3 to 3.5)|poor (less)|none, comma list', achievements: 'all|nearly (80% and more), comma list', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
