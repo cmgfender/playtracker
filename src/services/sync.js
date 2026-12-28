@@ -73,6 +73,12 @@ const ACH_PACE = {
   retroachievements: { played: 25, backfill: 100, calls: 150, every: MIN, stale: 5 },
 };
 
+/** Xbox titles per run on the phone (Steam's: DEVICE_STEAM_ENRICH): a title is a request of a second or more, and the app is rarely open for long. */
+export const DEVICE_XBOX_ENRICH = 10;
+const DEVICE_ENRICH = { steam: DEVICE_STEAM_ENRICH, xbox: DEVICE_XBOX_ENRICH };
+/** Just into the next clock hour, when an hourly budget starts again. */
+const nextHour = (now = Date.now()) => (Math.floor(now / HOUR) + 1) * HOUR + 2 * MIN - now;
+
 /** Apply the keys that changed between `before` and `after` to the current stored state. */
 export function mergeState(current, before, after) {
   const out = { ...current };
@@ -1161,6 +1167,10 @@ export class SyncService {
   // Use the short iOS refresh window for playtime. Existing maintenance
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
+    if (this.onDevice && this.presencePaused && account.platform === 'xbox') {
+      this.deferredMaintenance = this.maintenance;
+      return true;
+    }
     if (this.waitingForSignIn(account)) return true;
     if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
@@ -1183,8 +1193,9 @@ export class SyncService {
     // A run's replies are saved together at its end. Steam paces a title at ~2 s (the store's limit),
     // so 300 titles took 10 minutes: on a phone the app was suspended first, nothing was kept, and
     // the next run asked the same titles again (1,482 calls, no achievements). On the phone, small
-    // runs, each saved, then the next 5 s later.
-    limit ??= this.onDevice && account.platform === 'steam' ? DEVICE_STEAM_ENRICH : 300;
+    // runs, each saved, then the next 5 s later. Xbox asked for up to 105 titles a run, about two
+    // minutes: a phone opened for less than that read none of 493 in nine days (Dec 28 2026).
+    limit ??= (this.onDevice && DEVICE_ENRICH[account.platform]) || 300;
     const entries = this.db.prepare('SELECT * FROM entries WHERE account_id = ? AND baseline_min > 0 AND enriched_at IS NULL ORDER BY baseline_min DESC LIMIT ?').all(accountId, limit);
     const live = this.lease(accountId);
     let out = { updated: 0, anchored: 0, remaining: 0 };
@@ -1232,7 +1243,10 @@ export class SyncService {
         if (!live()) return null;
       }
       // more to do? continue later within rate limits
-      let delay = out.remaining && progressed ? (account.platform === 'xbox' ? HOUR / 2 : account.platform === 'psn' ? 15 * MIN : 5000) : null;
+      let delay = out.remaining && progressed ? (account.platform === 'xbox' && !this.onDevice ? HOUR / 2 : account.platform === 'psn' ? 15 * MIN : 5000) : null;
+      // the hour's requests are spent: a run before the next hour reads nothing, and one that reads
+      // nothing is not followed by another
+      if (out.remaining && account.platform === 'xbox' && this.xboxHourSpent(account)) delay = nextHour();
       if (out.achievements?.retry_in != null) delay = Math.min(delay ?? Infinity, out.achievements.retry_in);
       if (delay != null && !this.stopping) setTimeout(() => {
         if (this.stopping || !live()) return;
@@ -1246,6 +1260,12 @@ export class SyncService {
       this.log.error(`Enrichment of ${account.platform}/${account.name} failed: ${err.message}`, err);
       throw err;
     }
+  }
+
+  /** Is only the part of the hour's Xbox requests left that is kept for syncs (30%)? */
+  xboxHourSpent(account) {
+    const limit = providers.xbox.hourlyLimit(account);
+    return this.ctxFor(account).remainingBudget(limit) <= Math.ceil(limit * 0.3);
   }
 
   /**
@@ -1353,10 +1373,14 @@ export class SyncService {
           ORDER BY ach_at, id LIMIT ?`).all(account.id, ACH_VERSION, t0 - ACH_STALE_AFTER, pace.stale ?? 0)) if (!ids.has(e.id)) played.push(e);
     }
     let share = pace.backfill;
-    if (pace.hourlyShare) {
+    const hourLeft = () => {
       const h = this.achHour.get(account.id);
-      share = Math.min(share, Math.max(0, Math.ceil(provider.hourlyLimit(account) * pace.hourlyShare) - (h?.hour === hour ? h.calls : 0)));
-    }
+      return Math.max(0, Math.ceil(provider.hourlyLimit(account) * pace.hourlyShare) - (h?.hour === hour ? h.calls : 0));
+    };
+    if (pace.hourlyShare) share = Math.min(share, hourLeft());
+    // (the phone: small runs, each saved, like enrichment's)
+    const small = this.onDevice && account.platform === 'xbox';
+    if (small) share = Math.min(share, DEVICE_XBOX_ENRICH);
     const back = backfill && share > 0 ? db.prepare(`SELECT * FROM entries WHERE account_id = ? AND ach_v < ? AND ${PLAYED_SQL} AND NOT ${HISTORY_PENDING_SQL} AND NOT ${PLAYED_SINCE_SQL}
       ORDER BY COALESCE(last_session_at, last_played_at, 0) DESC, id LIMIT ?`).all(account.id, ACH_VERSION, share) : [];
     const counters = { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} };
@@ -1390,9 +1414,9 @@ export class SyncService {
     let retryIn = null;
     if ((backfill && left.pending) || left.due) {
       if (pace.hourlyShare) {
-        const reserve = Math.ceil(provider.hourlyLimit(account) * 0.3);
-        const held = share <= 0 || ctx.remainingBudget(provider.hourlyLimit(account)) <= reserve;
-        if (progressed || held) retryIn = (hour + 1) * HOUR + 2 * MIN - Date.now();
+        const held = share <= 0 || this.xboxHourSpent(account);
+        if (small && progressed && !held && hourLeft() > 0) retryIn = 5000;
+        else if (progressed || held) retryIn = (hour + 1) * HOUR + 2 * MIN - Date.now();
       } else if (progressed) retryIn = pace.every;
     }
     return { read, backfilled, pending: left.pending, played_since: left.due, api_calls: counters.calls, retry_in: retryIn };
