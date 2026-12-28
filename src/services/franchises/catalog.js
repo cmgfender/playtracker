@@ -18,12 +18,13 @@ export const slug = (name) => normalizeTitle(name).replace(/\s+/g, '-') || 'seri
 /** One franchise file, prepared: entries with their keys, versions (`of`, `roots`), collections (`inc`) and era. */
 export function prepare(f) {
   const entries = f.entries.map(([year, title, kind = 'main', opts = {}], i) => ({
-    i, year, title, kind, includes: opts.includes || [], ofTitles: [].concat(opts.of || []), partial: !!opts.partial, eraName: opts.era || null, play: opts.play || null,
+    i, year, title, kind, includes: opts.includes || [], ofTitles: [].concat(opts.of || []), partial: !!opts.partial, eraName: opts.era || null, play: opts.play || null, completeTitles: opts.complete || [], expansions: (opts.expansions || []).map(normalizeTitle),
     keys: [...new Set([title, yearless(title), ...(opts.aka || [])].map(normalizeTitle))],
   }));
   const byTitle = new Map(entries.map((e) => [e.title, e]));
   for (const e of entries) {
     e.of = e.ofTitles.map((t) => byTitle.get(t)?.i).filter((x) => x != null);
+    e.complete = e.completeTitles.map((t) => byTitle.get(t)?.i).filter((x) => x != null);
     e.inc = e.includes.map((t) => byTitle.get(t)?.i).filter((x) => x != null);
   }
   // the originals a version comes down to: a remaster of a remake is a version of the original
@@ -42,7 +43,8 @@ export function prepare(f) {
   const guide = f.guide ? { about: f.guide.about || null, start: f.guide.start || null, links: (f.guide.links || []).map(([name, url, note]) => ({ name, url, note })),
     lines: (f.guide.lines || []).map(([name, note, titles]) => ({ name, note, entries: titles.map((t) => byTitle.get(t)?.i).filter((x) => x != null) })) } : null;
   const hubs = (f.hubs || []).map((h) => ({ ...h, idset: new Set(Object.entries(h.ids || {}).flatMap(([p, ids]) => ids.map((id) => `${p}:${id}`))) }));
-  return { ...f, curated: true, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide, map: prepareMap(f.map, (t) => byTitle.get(t)?.i) };
+  const expansions = new Map(entries.flatMap((e) => e.expansions.map((k) => [k, e])));
+  return { ...f, curated: true, expansions, aliasKeys: new Set(f.aliases.map(normalizeTitle)), prefix: f.prefix.map(normalizeTitle), entries, eras, hubs, guide, map: prepareMap(f.map, (t) => byTitle.get(t)?.i) };
 }
 
 /**

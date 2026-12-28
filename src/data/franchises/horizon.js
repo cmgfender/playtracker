@@ -7,8 +7,8 @@ export default {
   },
   look: ['#8a3a1c', '#3fa7a3'],
   entries: [
-    [2017, 'Horizon Zero Dawn'],
-    [2022, 'Horizon Forbidden West'],
+    [2017, 'Horizon Zero Dawn', 'main', { expansions: ['Horizon Zero Dawn: The Frozen Wilds'] }],
+    [2022, 'Horizon Forbidden West', 'main', { expansions: ['Horizon Forbidden West: Burning Shores'] }],
     [2023, 'Horizon Call of the Mountain', 'spinoff'],
     [2024, 'Horizon Zero Dawn Remastered', 'remaster', { of: 'Horizon Zero Dawn' }],
     [2024, 'Lego Horizon Adventures', 'spinoff'],

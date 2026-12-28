@@ -95,12 +95,15 @@ export function mosaic(values, W, H) {
   return out.map((b) => ({ x: (b.x / W) * 100, y: (b.y / H) * 100, w: (b.w / W) * 100, h: (b.h / H) * 100 }));
 }
 
+// a game's time with its second copies', its beta's and its expansions': what the series' total counts
+const timeOf = (it) => (it.game?.minutes || 0) + [...(it.others || []), ...(it.addons || [])].reduce((a, x) => a + (x.minutes || 0), 0);
+
 /** The games the hours went to, most first; what is too small to see is one box, "and 5 more". */
 export function sharesOf(f) {
-  const all = f.items.filter((it) => it.game?.minutes > 0).sort((a, b) => b.game.minutes - a.game.minutes);
-  const total = all.reduce((a, it) => a + it.game.minutes, 0);
-  const big = all.filter((it, i) => i < 14 && it.game.minutes / total >= 0.012);
-  const rest = all.slice(big.length); const restMin = rest.reduce((a, it) => a + it.game.minutes, 0);
+  const all = f.items.filter((it) => it.game).map((it) => ({ ...it, minutes: timeOf(it) })).filter((it) => it.minutes > 0).sort((a, b) => b.minutes - a.minutes);
+  const total = all.reduce((a, it) => a + it.minutes, 0);
+  const big = all.filter((it, i) => i < 14 && it.minutes / total >= 0.012);
+  const rest = all.slice(big.length); const restMin = rest.reduce((a, it) => a + it.minutes, 0);
   return { all, big, total, rest: rest.length, restMin };
 }
 
@@ -110,7 +113,7 @@ const longest = (t) => Math.max(...t.split(/[\s-]+/).map((x) => x.length));
 function hoursCard(f) {
   const { all, big, total, rest, restMin } = sharesOf(f);
   if (all.length < MIN_GAMES) return '';
-  const values = big.map((it) => it.game.minutes); const shown = rest && restMin / total >= 0.012;
+  const values = big.map((it) => it.minutes); const shown = rest && restMin / total >= 0.012;
   if (shown) values.push(restMin);
   // (sorted for the layout; two layouts, a wide box and a phone's taller one)
   const order = values.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]);
@@ -118,11 +121,11 @@ function hoursCard(f) {
   const wide = lay(16, 10); const tall = lay(10, 10);
   const at = (i) => ['x', 'y', 'w', 'h'].map((k) => `--${k}:${wide[i][k].toFixed(2)}%;--t${k}:${tall[i][k].toFixed(2)}%`).join(';');
   const box = (it, i) => {
-    const g = it.game; const name = nameIn(it.title, f); const pct = Math.round((g.minutes / total) * 100);
-    return `<li style="${at(i)}"><a href="/game/${g.id}" data-link title="${esc(`${it.title}: ${hours(g.minutes)}, ${pct || 'under 1'}% of your time in it`)}">${g.cover_url ? `<img ${imgSrc(g.cover_url)} alt="" loading="lazy" data-fail="remove">` : ''}<span class="t" style="--w:${longest(name)}"><b>${esc(name)}</b><span>${hours(g.minutes)}</span></span></a></li>`;
+    const g = it.game; const name = nameIn(it.title, f); const pct = Math.round((it.minutes / total) * 100);
+    return `<li style="${at(i)}"><a href="/game/${g.id}" data-link title="${esc(`${it.title}: ${hours(it.minutes)}, ${pct || 'under 1'}% of your time in it`)}">${g.cover_url ? `<img ${imgSrc(g.cover_url)} alt="" loading="lazy" data-fail="remove">` : ''}<span class="t" style="--w:${longest(name)}"><b>${esc(name)}</b><span>${hours(it.minutes)}</span></span></a></li>`;
   };
   const top = big[0];
-  const share = Math.round((top.game.minutes / total) * 100);
+  const share = Math.round((top.minutes / total) * 100);
   return `<div class="card sp-hours"><div class="card-h"><div><h2>Where your hours went</h2><p class="small muted">${esc(nameIn(top.title, f))} took ${share}% of your ${hours(total)}. Each box is as big as its share.</p></div></div>
     <ul class="sp-mosaic">${big.map(box).join('')}${shown ? `<li class="rest" style="${at(big.length)}"><span class="bx" title="${plural(rest, 'more game')}: ${hours(restMin)}"><span class="t"><b>${plural(rest, 'more game')}</b><span>${hours(restMin)}</span></span></span></li>` : ''}</ul></div>`;
 }

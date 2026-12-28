@@ -7,6 +7,7 @@ export default {
     start: 'The Ultimate Animal Collection is the newest.',
   },
   look: ['#2d5a34', '#f0c05a'],
+  endless: true,
   entries: [
     [2001, 'Zoo Tycoon'],
     [2004, 'Zoo Tycoon 2'],

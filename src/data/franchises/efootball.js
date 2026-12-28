@@ -9,6 +9,7 @@ export default {
     ['Pro Evolution Soccer 2014', 'Fox Engine', "Kojima Productions' Fox Engine, from PES 2014 to the PES 2021 Season Update"],
     ['eFootball', 'eFootball', 'Free-to-play on Unreal Engine 4: one game, updated each season'],
   ],
+  annual: true,
   entries: [
     [1995, 'Goal Storm'],
     [1997, 'ISS Pro', 'main', { aka: ["Goal Storm '97"] }],

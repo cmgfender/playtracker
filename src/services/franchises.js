@@ -24,7 +24,7 @@ import { normalizeTitle } from './titles.js';
 import { dayKey, unnamedGames, keptLibraryMemo } from './stats.js';
 import { seriesOf } from './series.js';
 import { catalog, yearless, slug } from './franchises/catalog.js';
-import { entryOf, curatedOf } from './franchises/match.js';
+import { entryOf, curatedOf, distinctGames } from './franchises/match.js';
 import { libraryGames } from './franchises/library.js';
 import { build } from './franchises/timeline.js';
 import { launchDays, launchTally, rarestOf } from './franchises/launch.js';
@@ -48,6 +48,7 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
     const byGame = new Map(games.map((g) => [g.id, g]));
     const out = new Map();
     const placed = new Set();
+    const expansions = [];
     // (a game whose entries are different releases of one series entry is placed as its parts)
     for (const g of games.flatMap((x) => partsOf(x, now) || [x])) {
       const hit = g.hit || entryOf(g);
@@ -69,9 +70,17 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
         // a game named only after the series (an app, a hub): IGDB's year for it is a guess
         // (not a game that is not out yet: that is the series' next game, a reboot under its name)
         if (f.aliasKeys.has(normalizeTitle(yearless(g.title))) && !(g.release_year > new Date().getFullYear())) record(out, f).hubs.push({ g, hub: null });
+        else if (f.expansions.has(normalizeTitle(g.title))) expansions.push({ g, f, e: f.expansions.get(normalizeTitle(g.title)) });
         else record(out, f).extras.push(g);
         placed.add(g.id);
       }
+    }
+    // an expansion sold on its own (Civilization IV: Warlords) goes with its game, when you have the game
+    for (const { g, f, e } of expansions) {
+      const r = record(out, f);
+      if (!r.matched.has(e.i)) { r.extras.push(g); continue; }
+      if (!r.addons.has(e.i)) r.addons.set(e.i, []);
+      r.addons.get(e.i).push({ ...g, addon: 'expansion' });
     }
     // the rest: IGDB's franchises and the titles' series, in release order
     const series = seriesOf(db);
@@ -80,16 +89,42 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
       if (placed.has(id) || !byGame.has(id)) continue;
       for (const name of names) {
         const curated = catalog().byAlias.get(normalizeTitle(name));
+        // (a strict one takes only what IGDB says is in it: Alien Hominid is no Alien game)
+        if (curated?.strict && !byGame.get(id).franchises.some((n) => normalizeTitle(n) === normalizeTitle(name))) continue;
         if (curated) { record(out, curated).extras.push(byGame.get(id)); placed.add(id); break; }
         const key = `s-${slug(name)}`;
         if (!inferred.has(key)) inferred.set(key, { id: key, name, curated: false, def: null, matched: new Map(), versions: [], addons: new Map(), hubs: [], extras: [] });
         inferred.get(key).extras.push(byGame.get(id));
       }
     }
-    for (const [k, r] of inferred) if (r.extras.length >= 2) out.set(k, r);
+    for (const r of seriesToShow([...inferred.values()])) out.set(r.id, r);
     for (const r of out.values()) build(r, now);
     return out;
   });
+}
+
+/**
+ * The series known only from IGDB or titles that are worth a page: two different games or more (not
+ * a game and its beta), and one page for one set of games. IGDB files Marvel's Avengers under every
+ * hero in it: those five say nothing the Marvel page does not.
+ */
+function seriesToShow(list) {
+  const bySet = new Map();
+  for (const r of list) {
+    if (r.extras.length < 2 || distinctGames(r.extras) < 2) continue;
+    const key = r.extras.map((g) => g.id).sort((a, b) => a - b).join(',');
+    if (!bySet.has(key)) bySet.set(key, []);
+    bySet.get(key).push(r);
+  }
+  const sets = [...bySet.values()].map((rs) => ({ rs, ids: new Set(rs[0].extras.map((g) => g.id)) }));
+  const out = [];
+  for (const { rs, ids } of sets) {
+    if (rs.length > 1 && sets.some((o) => o.ids.size > ids.size && [...ids].every((id) => o.ids.has(id)))) continue;
+    // of several names for the same games: the one most of their titles begin with, then the shortest
+    const starts = (r) => { const n = normalizeTitle(r.name); return r.extras.filter((g) => normalizeTitle(g.title).startsWith(n)).length; };
+    out.push(rs.reduce((a, b) => (starts(b) - starts(a) || a.name.length - b.name.length) > 0 ? b : a));
+  }
+  return out;
 }
 
 const summary = (r, unnamed = null) => {

@@ -5,6 +5,7 @@ export default {
     about: 'City builders published by Paradox: lay roads, zone land and keep the traffic moving. Colossal Order made both games, and Iceflake Studios took over the second in 2026.',
     start: 'Either one.',
   },
+  endless: true,
   entries: [
     [2015, 'Cities: Skylines'],
     [2022, 'Cities: VR', 'spinoff'],

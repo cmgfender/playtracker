@@ -35,7 +35,7 @@ export default {
     [2004, 'Grand Theft Auto Advance', 'spinoff'],
     [2005, 'Grand Theft Auto: Liberty City Stories', 'spinoff'],
     [2006, 'Grand Theft Auto: Vice City Stories', 'spinoff'],
-    [2008, 'Grand Theft Auto IV'],
+    [2008, 'Grand Theft Auto IV', 'main', { complete: ['Grand Theft Auto: Episodes from Liberty City'] }],
     [2009, 'Grand Theft Auto: Chinatown Wars', 'spinoff'],
     [2009, 'Grand Theft Auto: Episodes from Liberty City', 'spinoff'],
     [2013, 'Grand Theft Auto V'],

@@ -19,6 +19,7 @@ export default {
       ['Beside it', 'Homes and camps', [['Animal Crossing: Happy Home Designer', 'Designing homes'], ['Animal Crossing: amiibo Festival', 'A board game'], ['Animal Crossing: Pocket Camp', 'A campsite, on phones']]],
     ],
   },
+  endless: true,
   entries: [
     [2001, 'Animal Crossing'],
     [2005, 'Animal Crossing: Wild World'],

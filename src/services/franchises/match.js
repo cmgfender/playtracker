@@ -13,11 +13,11 @@ const tail = (words) => new RegExp(`\\s*(?:[-–—:|]\\s*|\\(\\s*|\\[\\s*)?(?:$
 
 export const RULES = {
   /** A test build: a beta, an insider build, a public test server, a demo. Kept with the game, not the game. */
-  test: tail("(?:(?:open|closed|public|private|early|multiplayer|technical|tech|network|stress|downloadable|playable) )*(?:beta|alpha|insider|demo|trial|playtest|test server|test|preview|server slam)|pts"),
+  test: tail("(?:(?:open|closed|public|private|early|multiplayer|technical|tech|network|stress|downloadable|playable|online|tournament|prologue) )*(?:beta|alpha|insider|demo|trial|playtest|test server|test|(?<!game )preview|server slam)|pts|unstable|testing branch|teaser(?:: beginning hour)?"),
   /** What comes with a game and is not one: bonus content, a soundtrack, an art book, a friend's pass. */
   bonus: tail("bonus content|digital bonus content|soundtrack|original soundtrack|ost|art ?book|digital art ?book|friend'?s pass"),
   /** A mode or a platform's build of the same game: the game itself. */
-  same: tail("battlemode|multiplayer|campaign|base game|full game|xbox series x ?\\| ?s|xbox series x|xbox one|xbox 360|windows 10|windows pc|windows|pc|ps4|ps5|nintendo switch 2 edition|nintendo switch edition|for (?:xbox one|xbox series x ?\\| ?s|xbox 360|pc)|(?:[\\w'’]+ ){0,2}edition"),
+  same: tail("battlemode|multiplayer|campaign|base game|full game|game preview|xbox series x ?\\| ?s|xbox series x|xbox one|xbox 360|windows 10|windows pc|windows|pc|ps4|ps5|nintendo switch 2 edition|nintendo switch edition|for (?:xbox one|xbox series x ?\\| ?s|xbox 360|pc)|(?:[\\w'’]+ ){0,2}edition"),
   /** A version: remastered, remade or released again with its name kept. */
   version: tail("(?:the )?(?:hd )?remaster(?:ed)?|pixel remaster|master collection version|hd remix|hd edition|hd|classic edition|classic|redux|reforged|resurrected|remake|reimagined|vr"),
   /** One episode of an episodic game ("- Episode 1: Zer0 Sum", "(Episode One)"): the game. */
@@ -63,6 +63,14 @@ function matchKey(key, g, igdbKey) {
   return d < 0 && named ? { hit: best, how: 'title' } : null;
 }
 
+/** The entry a test build or an extra belongs to: of two with its name, the one nearest the year it is known from, else the newest. */
+function nearest(key, y) {
+  const cands = key && catalog().byKey.get(key);
+  if (!cands?.length) return null;
+  const off = (c) => (y == null ? -c.e.year : Math.abs(c.e.year - y));
+  return { hit: cands.reduce((a, b) => (off(b) < off(a) ? b : a)), how: 'title' };
+}
+
 const known = new Map();
 const KNOWN_MAX = 20000;
 
@@ -76,7 +84,8 @@ export function entryOf(g) {
   // the rest hangs on the title, IGDB's name and two years only, and a library asks it again after
   // every sync: each is worked out once
   const year = new Date().getFullYear();
-  const key = `${year}|${g.release_year ?? ''}|${g.played_from ?? (g.first_day ? g.first_day.slice(0, 4) : '')}|${g.igdb_name || ''}|${g.title}`;
+  const last = g.last_day ? g.last_day.slice(0, 4) : '';
+  const key = `${year}|${last}|${g.release_year ?? ''}|${g.played_from ?? (g.first_day ? g.first_day.slice(0, 4) : '')}|${g.igdb_name || ''}|${g.title}`;
   if (known.has(key)) return known.get(key);
   const hit = byTitle(g);
   if (known.size >= KNOWN_MAX) known.clear();
@@ -97,11 +106,12 @@ function byTitle(g) {
     const fromIgdb = raw !== title && raw === (g.igdb_name && yearless(g.igdb_name));
     const exact = matchKey(normalizeTitle(raw), g, fromIgdb ? null : igdbKey);
     if (exact) return as(exact);
-    // a test build: matched without a year (a beta comes out before its game)
+    // a test build comes out around its game (the Overwatch beta of 2016 is not Overwatch 2's)
+    const around = g.release_year ?? g.played_from ?? (g.last_day ? Number(g.last_day.slice(0, 4)) : null);
     const t = strip(raw, RULES.test);
-    if (t !== raw) { const m = matchKey(normalizeTitle(strip(t, RULES.same)), { ...g, release_year: null, played_from: null }); if (m) return as(m, 'test'); }
+    if (t !== raw) { const m = nearest(normalizeTitle(strip(t, RULES.same)), around); if (m) return as(m, 'test'); }
     const b = strip(raw, RULES.bonus);
-    if (b !== raw) { const m = matchKey(normalizeTitle(b), { ...g, release_year: null, played_from: null }); if (m) return as(m, 'bonus'); }
+    if (b !== raw) { const m = nearest(normalizeTitle(b), around); if (m) return as(m, 'bonus'); }
     // a mode, or a platform's build: the game itself, whenever that build came out
     const s = strip(raw, RULES.same);
     if (s !== raw) { const k = normalizeTitle(s); const m = matchKey(k, g, null) || matchKey(k, { ...g, release_year: null }); if (m) return as(m, 'title'); }
@@ -113,6 +123,25 @@ function byTitle(g) {
     }
   }
   return null;
+}
+
+const FAR = 3; // years: two games of one name further apart are two games (Prey of 2006 and of 2017)
+
+/**
+ * How many different games there are among `games`: a beta, a demo, an edition or a remaster is the
+ * game it is of (Stellaris and Stellaris: Console Edition are one).
+ */
+export function distinctGames(games) {
+  const seen = [];
+  for (const g of games) {
+    const title = yearless(g.title);
+    const bare = [RULES.test, RULES.bonus, RULES.same, RULES.version].reduce(strip, title);
+    const key = normalizeTitle(bare); const igdb = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
+    const marked = bare !== title;
+    const twin = seen.find((x) => (igdb && x.igdb === igdb) || (x.key === key && (marked || x.marked || g.release_year == null || x.year == null || Math.abs(g.release_year - x.year) <= FAR)));
+    if (!twin) seen.push({ key, igdb, marked, year: g.release_year });
+  }
+  return seen.length;
 }
 
 /**

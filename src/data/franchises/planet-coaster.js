@@ -7,6 +7,7 @@ export default {
     start: 'Choose parks or animals.',
   },
   look: ['#1f4f6e', '#ff8f5a'],
+  endless: true,
   entries: [
     [2016, 'Planet Coaster'],
     [2019, 'Planet Zoo'],

@@ -6,6 +6,7 @@ export default {
     ['RollerCoaster Tycoon 3', 'Frontier', "Frontier's fully 3D parks, with a camera that rides the coasters"],
     ['RollerCoaster Tycoon 3D', 'Other studios', 'Handheld, PC and console games from other developers'],
   ],
+  endless: true,
   entries: [
     [1999, 'RollerCoaster Tycoon'],
     [2002, 'RollerCoaster Tycoon 2'],

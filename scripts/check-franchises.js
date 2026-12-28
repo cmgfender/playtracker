@@ -50,6 +50,8 @@ for (const f of FRANCHISES) {
     for (const x of o.includes || []) if (!set.has(x)) say(f, `${t}: includes ${x}, no entry`);
     if (o.includes && k !== 'collection') say(f, `${t}: only a collection includes`);
     if (o.era && !(f.eras || []).some((e) => e[1] === o.era)) say(f, `${t}: era ${o.era} is not one of its eras`);
+    for (const x of o.complete || []) if (!set.has(x) || x === t) say(f, `${t}: complete ${x} is no other entry`);
+    for (const x of o.expansions || []) if (set.has(x)) say(f, `${t}: expansion ${x} is an entry too`);
     for (const a of o.aka || []) if (typeof a !== 'string') say(f, `${t}: aka must be titles`);
   });
   const starts = (f.eras || []).map((e) => titles.indexOf(e[0]));

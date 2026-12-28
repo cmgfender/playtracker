@@ -6,7 +6,7 @@ export default {
     start: 'Elden Ring. Nightreign is a spin-off meant for teams of three.',
   },
   entries: [
-    [2022, 'Elden Ring'],
+    [2022, 'Elden Ring', 'main', { expansions: ['Elden Ring: Shadow of the Erdtree'] }],
     [2025, 'Elden Ring Nightreign', 'spinoff'],
     [2026, 'Elden Ring Tarnished Edition', 'rerelease', { of: 'Elden Ring' }],
   ],
