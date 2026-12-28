@@ -6,6 +6,10 @@ import { playMemo, daysMemo, sittingMemo, playParts } from './stats.js';
 import { Columns } from './columns.js';
 import { scanRows } from '../util.js';
 
+// Nearly every day of play is read for the months before: one copy after another then, by the copies' index. SQLite
+// would go by the index of days, and look each day up in the table in an order that jumps about in it.
+const byEntry = (where) => (where.includes('>=') ? '' : 'INDEXED BY play_days_entry');
+
 const MONTH = { entry_id: 'int', game_id: 'int', platform: 'text', ym: 'text', m: 'num', e: 'num', f: 'text', l: 'text', d: 'int' };
 
 /** The months of before and those since, each by copy then month, as one list in that order (they meet at the first of a month: none is in both). */
@@ -30,7 +34,7 @@ function byCopy(past, recent) {
 export function playMonths(db) {
   return playMemo(db, 'play-months', () => {
     const read = (where) => new Columns(MONTH, scanRows(db, `SELECT entry_id, game_id, platform, substr(day, 1, 7) ym, SUM(minutes) m, SUM(minutes * estimated) e, MIN(day) f, MAX(day) l, COUNT(DISTINCT day) d
-      FROM play_days WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id, ym ORDER BY entry_id, ym`));
+      FROM play_days ${byEntry(where('play_days'))} WHERE excluded = 0 AND ${where('play_days')} GROUP BY entry_id, ym ORDER BY entry_id, ym`));
     const parts = playParts(db, 'play-months', read);
     const rows = parts.length > 1 ? byCopy(...parts) : parts[0];
     let last = ''; const lastDay = rows.field('l');
@@ -89,7 +93,7 @@ export function editionDays(db, entries) {
   return joinDays(playParts(db, 'copy-days', (where, _of, all) => readDays(db, where('play_days'), all ? null : ids), 'pastdays'));
 }
 const readDays = (db, where, ids = null) => db.prepare(`SELECT entry_id, MIN(day) f, MAX(day) l, MIN(CASE WHEN estimated = 0 THEN day END) tf
-  FROM play_days WHERE excluded IN (0, 1) AND ${where} ${ids ? 'AND entry_id IN (SELECT value FROM json_each(?))' : ''} GROUP BY entry_id`).all(...(ids ? [ids] : []));
+  FROM play_days ${ids ? '' : byEntry(where)} WHERE excluded IN (0, 1) AND ${where} ${ids ? 'AND entry_id IN (SELECT value FROM json_each(?))' : ''} GROUP BY entry_id`).all(...(ids ? [ids] : []));
 /** Each copy's days of two such parts as one: the parts come in order of time, so the first says when it began, the last when it ended. */
 function joinDays(parts) {
   const out = new Map();

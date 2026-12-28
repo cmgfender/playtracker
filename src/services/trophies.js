@@ -54,7 +54,7 @@ export function trophyCase(db, { now = Date.now(), named = false } = {}) {
     const shelf = [...setOf.values()].sort((a, b) => (b.done_at || 0) - (a.done_at || 0) || a.title.localeCompare(b.title)).slice(0, 48);
     // the rarest unlocks: one per game, so one hard game does not fill the shelf
     // (which they are is looked for once a change of the unlocks: every one is ranked for it)
-    const rarestIds = (but = '') => db.prepare(`SELECT a.id FROM achievements a JOIN entries e ON e.id = a.entry_id
+    const rarestIds = (but = '') => db.prepare(`SELECT a.id FROM achievements a NOT INDEXED JOIN entries e ON e.id = a.entry_id
       WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity IS NOT NULL AND a.rarity > 0 ${but} ORDER BY a.rarity, a.unlocked_at DESC, a.id LIMIT 200`).all().map((r) => r.id);
     const rareIds = unnamed.size ? rarestIds('AND e.game_id NOT IN (SELECT id FROM games WHERE hidden = 1)') : unlockMemo(db, 'trophy-rarest', () => rarestIds());
     const rareAt = db.prepare(`SELECT a.name, a.description, a.icon_url, a.rarity, a.unlocked_at, a.grade, e.game_id, g.title, e.platform FROM achievements a
