@@ -27,7 +27,17 @@ async function open(t, runtime, from = 'First Pass') {
   await page.locator('#g-more').click();
   await page.locator('#g-have').click();
   const via = page.locator('#gh-via'); const price = page.locator('#gh-price');
-  const save = async () => { await page.locator('#gh-save').click(); await h.settle(); };
+  const save = async (expected = 200) => {
+    // A quiet page can predate the click. Wait for this game's write before reading prices.
+    const button = page.locator('#gh-save');
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === server.origin + '/api/v1' + path + '/ownership'),
+      button.click(),
+    ]);
+    assert.equal(response.status(), expected, await response.text());
+    if (expected === 200) await button.waitFor({ state: 'hidden' });
+    else await page.locator('.toast-msg').last().waitFor({ state: 'visible' });
+  };
   const rates = async () => Object.fromEntries((await server.ok('/subscriptions')).subscriptions.map(s => [s.name, s.monthly]));
   return { page, read, via, price, save, rates, setPrice };
 }
@@ -47,7 +57,7 @@ for (const runtime of ['server', 'ios']) {
     await page.locator('#gh-ways [data-have="subscription"]').click();
     await via.fill('Third Pass');
     await price.fill('9.999');
-    await save();
+    await save(400);
     const g = await read();
     assert.match(await page.locator('.toast-msg').last().innerText(), /monthly price/);
     assert.equal(g.have, 'bought');
@@ -75,7 +85,7 @@ for (const runtime of ['server', 'ios']) {
     const { page, save, rates, setPrice, price } = await open(t, runtime);
     await price.fill('11');
     await setPrice('First Pass', 28);
-    await save();
+    await save(409);
     assert.equal((await rates())['First Pass'], 28);
     assert.match(await page.locator('.toast-msg').last().innerText(), /changed elsewhere/);
     assert.equal(await price.inputValue(), '11');
