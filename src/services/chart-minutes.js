@@ -127,3 +127,14 @@ export function roundChartMinutes(rows) {
     }
   }
 }
+
+// One series in date order. A minute split across midnight may put half a
+// minute on each day. Round the running total so every minute is counted once.
+export function roundedDays(entries) {
+  let sum = 0;
+  return entries.map(([day, value]) => {
+    const before = Math.round(sum);
+    sum += value;
+    return { day, minutes: Math.round(sum) - before };
+  });
+}
