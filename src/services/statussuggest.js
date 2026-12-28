@@ -41,7 +41,7 @@ export function statusSuggestions(db, { now = Date.now() } = {}) {
   const entries = db.prepare(`SELECT e.id, e.game_id, e.ach_v, e.ach_at, e.ach_total, e.meta FROM entries e JOIN games g ON g.id = e.game_id
     WHERE g.status = 'unset' AND g.hidden = 0 AND e.excluded = 0`).all();
   const lastSittings = sessionMemo(db, 'last-sittings', () => new Map(db.prepare(`SELECT entry_id, MAX(COALESCE(ended_at, started_at, window_end)) t
-    FROM sessions WHERE kind = 'play' GROUP BY entry_id`).all().map((r) => [r.entry_id, r.t])));
+    FROM sessions NOT INDEXED WHERE kind = 'play' GROUP BY entry_id`).all().map((r) => [r.entry_id, r.t])));
   const sessionLast = new Map();
   for (const e of entries) sessionLast.set(e.game_id, Math.max(sessionLast.get(e.game_id) || 0, lastSittings.get(e.id) || 0));
   const sums = entrySummaries(db, entries);

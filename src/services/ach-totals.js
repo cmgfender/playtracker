@@ -38,7 +38,7 @@ const counts = (db) => listMemo(db, 'ach-counts', () => db.prepare(`SELECT entry
 const unlockRows = (db) => listMemo(db, 'unlock-rows', () => {
   let cap = 1024; let length = 0;
   const cols = { t: new Float64Array(cap), id: new Float64Array(cap), entry: new Float64Array(cap), rarity: new Float64Array(cap), points: new Float64Array(cap) };
-  for (const u of scanRows(db, `SELECT unlocked_at t, rarity, points, id, entry_id entry FROM achievements WHERE unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at, id`)) {
+  for (const u of scanRows(db, `SELECT unlocked_at t, rarity, points, id, entry_id entry FROM achievements NOT INDEXED WHERE unlocked = 1 AND unlocked_at IS NOT NULL ORDER BY unlocked_at, id`)) {
     if (length === cap) { cap *= 2; for (const k of Object.keys(cols)) { const b = new cols[k].constructor(cap); b.set(cols[k]); cols[k] = b; } }
     cols.t[length] = u.t; cols.id[length] = u.id; cols.entry[length] = u.entry; cols.rarity[length] = u.rarity ?? NaN; cols.points[length] = u.points || 0; length++;
   }

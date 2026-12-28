@@ -23,7 +23,7 @@ import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
 import { GiveBack } from './services/giveback.js';
 import { Answers, trackLibraryState } from './services/answers.js';
-import { keepAnswers } from './services/stats.js';
+import { keepAnswers, roomFor } from './services/stats.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
@@ -519,6 +519,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       }
       const t = Date.now();
       http_.requests++;
+      if (req.method === 'GET') roomFor(db, pathname);
       const out = await m.route.handler(ctx);
       if (req.method !== 'GET') flushRollups(db);
       if (!sent) sendJson(req, res, 200, out ?? { ok: true });
