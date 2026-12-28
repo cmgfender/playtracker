@@ -1,6 +1,6 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 24, 2026_
+_Last updated: December 28, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
