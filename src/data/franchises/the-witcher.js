@@ -20,7 +20,7 @@ export default {
   entries: [
     [2007, 'The Witcher'],
     [2011, 'The Witcher 2: Assassins of Kings'],
-    [2015, 'The Witcher 3: Wild Hunt'],
+    [2015, 'The Witcher 3: Wild Hunt', 'main', { expansions: ['The Witcher 3: Wild Hunt – Hearts of Stone', 'The Witcher 3: Wild Hunt – Blood and Wine', 'The Witcher 3: Hearts of Stone', 'The Witcher 3: Blood and Wine'] }],
     [2018, 'Gwent: The Witcher Card Game', 'spinoff', { play: 'free' }],
     [2018, 'Thronebreaker: The Witcher Tales', 'spinoff'],
     [2026, 'The Witcher 3: Wild Hunt – Remastered', 'remaster', { of: 'The Witcher 3: Wild Hunt' }],

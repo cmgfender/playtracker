@@ -27,6 +27,7 @@ export default {
       ['4', 'The Sims 4', []],
     ],
   },
+  endless: true,
   entries: [
     [2000, 'The Sims'],
     [2002, 'The Sims Online', 'spinoff', { play: 'online' }],

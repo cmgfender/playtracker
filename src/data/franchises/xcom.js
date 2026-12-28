@@ -28,7 +28,7 @@ export default {
     [2012, 'XCOM: Enemy Unknown'],
     [2013, 'The Bureau: XCOM Declassified', 'spinoff'],
     [2013, 'XCOM: Enemy Within', 'rerelease', { of: 'XCOM: Enemy Unknown' }],
-    [2016, 'XCOM 2'],
+    [2016, 'XCOM 2', 'main', { expansions: ['XCOM 2: War of the Chosen'] }],
     [2020, 'XCOM: Chimera Squad', 'spinoff'],
   ],
 };

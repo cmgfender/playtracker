@@ -11,6 +11,7 @@ export default {
     start: 'The newest one, or the one with the songs you like.',
   },
   look: ['#8a1a7a', '#2fb8c9'],
+  annual: true,
   entries: [
     [2009, 'Just Dance'],
     [2010, 'Just Dance 2'],

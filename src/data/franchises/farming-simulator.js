@@ -7,6 +7,7 @@ export default {
     start: 'The newest one.',
   },
   look: ['#2f5a24', '#f2c23c'],
+  endless: true,
   entries: [
     [2008, 'Farming Simulator 2008'],
     [2009, 'Farming Simulator 2009'],
