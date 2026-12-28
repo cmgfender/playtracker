@@ -2109,6 +2109,10 @@ export function takeRetold(db, account, since, { settings = null } = {}) {
     FROM entries mine JOIN entries t ON t.game_id = mine.game_id AND t.id != mine.id
     WHERE mine.account_id = ? AND mine.first_seen_at >= ? AND mine.baseline_min > 0 AND mine.excluded = 0
       AND t.platform IN (SELECT value FROM json_each(?)) AND t.account_id IS NOT NULL AND t.excluded = 0 AND t.playtime_min > 0
+      -- Two accounts can be two people. A first total alone cannot tell which one it covers.
+      AND NOT EXISTS (SELECT 1 FROM entries other
+        WHERE other.game_id = t.game_id AND other.platform = t.platform AND other.account_id != t.account_id
+          AND other.excluded = 0 AND other.playtime_min > 0)
       AND json_extract(t.hist, '$.library_adjustment') IS NULL AND json_extract(t.hist, '$.manual') IS NULL
       AND json_extract(mine.hist, '$.same_play') IS NULL AND json_extract(mine.hist, '$.library_adjustment') IS NULL
     ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify(LEAVE_TO_SOURCE));

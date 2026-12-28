@@ -177,3 +177,29 @@ test('leave both copies when the only sitting has an edited time and cannot fit'
     assert.equal(t.h.db.prepare("SELECT started_at FROM sessions WHERE kind = 'play'").get().started_at, T - HOUR);
   } finally { await t.h.close(); }
 });
+
+for (const balance of [45, 120, 3000]) test('one Steam sign-in after two sensor accounts played the same game, ' + balance + ' minutes', async () => {
+  clock.set(T - DAY);
+  const h = await startApp({});
+  try {
+    const add = (platform, name) => Number(h.db.prepare("INSERT INTO accounts(platform, name, config, state, created_at, enabled) VALUES (?, ?, ?, '{}', ?, 1)")
+      .run(platform, name, JSON.stringify({ presence: 'off', sensors: 'sensor.' + name }), clock.now).lastInsertRowid);
+    const a = add('homeassistant', 'ann');
+    const b = add('homeassistant', 'bob');
+    providers.homeassistant.fetchLibrary = async account => {
+      const start = T + (account.id === a ? 0 : MIN);
+      return { items: [{ extId: 'hades', title: 'Hades', playtimeMin: 45, sessions: [{ key: 'hades-' + start, start, end: start + 45 * MIN, minutes: 45 }] }] };
+    };
+    providers.steam.fetchLibrary = async () => ({ items: [{ extId: '2', title: 'Hades', playtimeMin: balance, lastPlayedAt: T + HOUR }] });
+    clock.set(T + 2 * HOUR);
+    for (const who of [a, b]) await h.inst.app.sync.sync(who);
+    const players = () => h.db.prepare("SELECT e.account_id a, s.minutes m FROM sessions s JOIN entries e ON e.id = s.entry_id WHERE s.kind = 'play' ORDER BY a").all().map(x => [x.a, x.m]);
+    assert.deepEqual(players(), [[a, 45], [b, 45]]);
+    clock.set(T + DAY);
+    const steam = add('steam', 'Steam');
+    await h.inst.app.sync.sync(steam);
+    clock.set(T + 2 * DAY);
+    await h.inst.app.sync.sync(steam);
+    assert.deepEqual(players(), [[a, 45], [b, 45]], 'a total alone cannot tell which person played on Steam');
+  } finally { await h.close(); }
+});
