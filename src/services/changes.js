@@ -36,6 +36,7 @@ const TABLES = [
   { name: 'dismissed_duplicates', pk: ['key'], by: 'keys', col: 'key' },
   // only for fixes that can remove whole copies (deleting a game): what cascades with them
   { name: 'achievements', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
+  { name: 'achievement_progress', pk: ['entry_id', 'ach_id'], by: 'entries', col: 'entry_id', deep: true },
   { name: 'snapshots', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
 ];
 const ORDER = TABLES.map((t) => t.name);
