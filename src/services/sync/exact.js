@@ -23,9 +23,11 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   const hist = safeJson(entry.hist, {});
   const known = hist.exact_id ?? 0;
   const seen = new Set(hist.exact_seen ? hist.exact_seen.match(/.{7}/g) : []);
-  const gains = account.platform === 'homeassistant' && !first && !joined && seen.size &&
-    !hist.same_play && !hist.manual && !hist.library_adjustment ? delayedSensor(env, entry, it.sessions, seen) : null;
-  const fresh = it.sessions.filter((s) => gains?.has(s) || (s.key != null ? !seen.has(markOf(s.key)) : s.id > known)).sort((a, b) => a.start - b.start || a.id - b.id);
+  const sensor = account.platform === 'homeassistant' && !first && !joined && seen.size;
+  const candidates = sensor ? respectSensorEdits(db, entry, it.sessions) : it.sessions;
+  const gains = sensor && !hist.same_play && !hist.manual && !hist.library_adjustment ?
+    delayedSensor(env, entry, candidates, seen) : null;
+  const fresh = candidates.filter((s) => gains?.has(s) || (s.key != null ? !seen.has(markOf(s.key)) : s.id > known)).sort((a, b) => a.start - b.start || a.id - b.id);
   if (!first) {
     const fields = [String(it.title || entry.title), it.iconUrl || null, it.coverUrl || null, null, null];
     touchEntry.run(...fields, entry.id, ...fields);
@@ -103,6 +105,19 @@ export function placeExact(env, entry, it, { first = false, joined = false, meta
   if (!first) insSnap.run(entry.id, syncId, now, account.platform === 'homeassistant' ? total : it.playtimeMin);
   if ((written || untimed > placed) && !first) stats.games_changed++;
   flushRollups(db);
+}
+
+// Two sensors rarely agree to the millisecond. A moved sitting no longer
+// overlaps on its displayed clock, and one taken out of charts is now
+// baseline. Both retain the source window of the reading the user corrected.
+function respectSensorEdits(db, entry, sessions) {
+  if (!sessions.some(s => s.start < entry.last_played_at)) return sessions;
+  const edited = db.prepare(`SELECT window_start a, window_end z FROM sessions
+    WHERE entry_id = ? AND source = 'sync' AND confidence = 'exact'
+      AND window_start < window_end
+      AND (kind = 'baseline' OR started_at IS NOT window_start OR ended_at IS NOT window_end)`).all(entry.id);
+  if (!edited.length) return sessions;
+  return sessions.filter(s => !edited.some(old => s.start < old.z && s.end > old.a));
 }
 
 // A second Home Assistant sensor may answer a sync later. In a single response

@@ -1,5 +1,6 @@
 // Home Assistant as a synced account: its sensors' history as play, against a stand-in for its REST API.
 import { test } from 'node:test';
+import { startApp } from './suite/helpers/sessions-stats-harness.js';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
@@ -246,6 +247,53 @@ for (const order of [['early', 'late'], ['late', 'early']]) {
       assert.deepEqual(plays(), [{ t: 'Hades', s: at - 20_000, m: 31 }]);
       assert.equal(db.prepare('SELECT ended_at z FROM sessions').get().z, at + 30 * MIN + 20_000);
     });
+  });
+}
+
+for (const action of ['move', 'remove', 'baseline', 'bulk']) for (const offset of [-5, 0, 5]) {
+  test(`a second sensor ${offset} minutes out respects a session after ${action}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const h = await startApp();
+    t.after(() => h.close());
+    const { db } = h;
+    const id = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Home', ?, ?, '{}')")
+      .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.pc; sensor.tv' })).lastInsertRowid);
+    const s = house();
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.tv', at + offset * MIN, 60, 'Hades');
+    const sync = () => on(s, () => h.inst.app.sync.sync(id));
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await sync();
+    const list = () => db.prepare('SELECT id, kind, started_at, ended_at, minutes, note FROM sessions ORDER BY id').all();
+    const [play] = list();
+    assert.equal(play.minutes, 30);
+    const path = '/sessions/' + play.id;
+    if (action === 'move') await h.patch(path, { started_at: at - DAY, ended_at: at - DAY + 30 * MIN, note: 'Actually yesterday' });
+    if (action === 'remove') await h.del(path);
+    if (action === 'bulk') await h.post('/sessions/bulk', { ids: [play.id], action: 'delete' });
+    if (action === 'baseline') await h.patch(path, { kind: 'baseline' });
+    const edited = list();
+    s.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await sync();
+    assert.deepEqual(list(), edited, 'respect the original clock window');
+    assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, 30);
+    const [change] = (await h.get('/changes')).items;
+    const undone = await h.post('/changes/' + change.id + '/undo');
+    assert.deepEqual(list(), [play], 'undo after a delayed report');
+    await h.post('/changes/' + undone.change.id + '/undo');
+    assert.deepEqual(list(), edited, 'redo after a delayed report');
+    db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(id);
+    t.mock.timers.tick(HOUR);
+    await sync();
+    assert.deepEqual(list(), edited, 're-reading the entire history keeps the correction');
+    s.play('sensor.pc', NOW + 2 * HOUR, 20, 'Hades');
+    t.mock.timers.tick(2 * HOUR);
+    await sync();
+    assert.equal(list().length, 2, 'a separate evening still counts');
+    assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, 50);
   });
 }
 
