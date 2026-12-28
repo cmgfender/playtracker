@@ -3,7 +3,9 @@
 // Names differ between stores and editions, so each rule reads both texts.
 import { crossovers as more } from './secret-crossovers.js';
 
-const plain = text => (text || '').toLowerCase().normalize('NFC').replace(/[™®©]/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+// Most names are plain letters with nothing to straighten, and a big library has tens of thousands of them.
+const SIMPLE = /^[!-~]+(?: [!-~]+)*$/;
+export const plain = text => text && SIMPLE.test(text) ? text.toLowerCase() : (text || '').toLowerCase().normalize('NFC').replace(/[™®©]/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 
 // A remaster, a remake or another edition is the same chapter of its story.
 const EDITION = /\s*[-:(]*\s*(?:\b(?:remastered|remaster|remake|redux|reloaded|hd|base game|director's cut|goty|(?:definitive|ultimate|legendary|complete|game of the year|anniversary|enhanced|special|deluxe|gold) edition)\b|\((?:19|20)\d\d\)).*$/;

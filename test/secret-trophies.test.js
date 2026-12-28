@@ -4,6 +4,7 @@ import { openDb } from '../src/db.js';
 import { secretTrophies } from '../src/services/secret-trophies.js';
 import { collections } from '../src/services/secret-cards.js';
 import { expert } from '../src/services/secret-expert.js';
+import { unlockStories } from '../src/services/secret-unlocks.js';
 import { RARITIES, rarity } from '../src/services/secret-rarity.js';
 import { startApp } from './suite/helpers/library-harness.js';
 
@@ -810,6 +811,58 @@ test('an unlock without a time, a locked one and one from the future count for n
   h.db.exec('UPDATE achievements SET unlocked=1');
   assert.ok(h.found('uSpotless'));
   assert.equal(h.read(at('2022-05-04','11:00')).found.length,0);
+});
+
+test('what the unlocks earned is kept through play, and follows every change to them', t => {
+  const h = setup(t);
+  for (const a of examples.uSpotless) record(h,a);
+  let reads = 0;
+  const { prepare } = h.db;
+  h.db.prepare = sql => { if (/FROM achievements a /.test(sql)) reads++; return prepare.call(h.db, sql); };
+  const reread = what => { const before = reads; const found = h.found('uSpotless'); return [what, reads > before, !!found]; };
+  assert.deepEqual(reread('first'), ['first', true, true]);
+  h.play(2,'2026-05-01');
+  h.beat(3,'2026-05-02');
+  assert.deepEqual(reread('play'), ['play', false, true]);
+  for (const [sql, still] of [
+    ["UPDATE games SET title='Other' WHERE id=1", true],
+    ["UPDATE achievements SET name='Other' WHERE id=1", true],
+    ['UPDATE games SET hidden=1 WHERE id=1', false],
+    ['UPDATE games SET hidden=0 WHERE id=1', true],
+    ['UPDATE entries SET excluded=1 WHERE id=1', false],
+    ['UPDATE entries SET excluded=0 WHERE id=1', true],
+    ["INSERT INTO achievements(id,entry_id,ach_id,name,unlocked,first_seen_at,updated_at) VALUES(9999,1,'late','Late',0,1,1)", false],
+    ['DELETE FROM achievements WHERE id=9999', true],
+  ]) {
+    h.db.exec(sql);
+    assert.deepEqual(reread(sql), [sql, true, still]);
+  }
+});
+
+test('an unlock dated ahead of the clock counts from its time on, with nothing written', t => {
+  const h = setup(t);
+  record(h,{ id:1, unlock:true, day:'2024-05-01', time:'12:00' });
+  record(h,{ id:1, unlock:true, day:'2024-12-25', time:'12:00' });
+  const has = now => h.read(now).found.some(x => x.id === 'uGift');
+  assert.equal(has(at('2024-06-01')), false);
+  assert.equal(has(at('2024-12-25','11:59')), false);
+  assert.equal(has(at('2024-12-25','12:00')), true);
+  assert.equal(has(at('2024-12-26')), true);
+  assert.equal(has(at('2024-06-01')), false, 'a clock set back');
+});
+
+test('the days of the unlocks follow the time zone', t => {
+  const h = setup(t), zone = process.env.TZ;
+  t.after(() => { if (zone == null) delete process.env.TZ; else process.env.TZ = zone; });
+  process.env.TZ = 'America/New_York';
+  record(h,{ id:1, unlock:true, day:'2024-12-25', time:'22:00' });
+  const now = at('2026-12-31');
+  const day = () => { let found; unlockStories(h.db, now, (key, on) => { if (key === 'uGift') found = on; }, () => {}); return found; };
+  assert.equal(day(), '2024-12-25');
+  process.env.TZ = 'Asia/Tokyo';
+  assert.equal(day(), undefined);
+  process.env.TZ = 'America/New_York';
+  assert.equal(day(), '2024-12-25');
 });
 
 test('a release known only by its year is no birthday, and its age is counted from the end of it', t => {

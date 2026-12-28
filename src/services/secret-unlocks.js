@@ -1,9 +1,9 @@
 // Unlocks: what the dates, names and numbers of your achievements add up to.
 // Only one with a known time counts. Its day is the day it was unlocked.
 import { statementRows } from '../util.js';
-import { dayKey } from './stats.js';
+import { dayKey, storyMemo } from './stats.js';
 import { ago } from './secret-days.js';
-import { sagaUnlocks } from './secret-sagas.js';
+import { plain, sagaUnlocks } from './secret-sagas.js';
 
 export const unlocks = [
   ['uFirst', 'First thing', 'The year was hours old and already had something to show for it.', 'Unlock an achievement on January 1.'],
@@ -53,15 +53,41 @@ export const unlocks = [
   ['uTwoLists', 'Two ribbons', 'Two long lists ran out on the same day.', 'Finish the achievement lists of two different games on one day. Each list needs at least ten.'],
 ];
 
-const plain = text => (text || '').toLowerCase().normalize('NFC').replace(/[™®©]/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
 const DAY_NOTES = { '01-01':['uFirst','January 1'], '12-25':['uGift','December 25'], '10-31':['uMask','October 31'], '02-29':['uLeap','February 29'] };
 const years = (day, n) => String(Number(day.slice(0,4)) + n) + day.slice(4);
 
+/**
+ * What the unlocks have earned. Play changes none of it, so it is kept until an unlock, a copy or a game's name
+ * does: a big library has tens of thousands of unlocks, and reading them was most of the deck's work.
+ * Returns when the next one dated ahead of the clock begins to count, if there is one.
+ */
 export function unlockStories(db, now, earn, close) {
+  // (as secretTrophies: one dated ahead of the clock counts from its time on)
+  // The days are those of the clock here, which changes with the time zone.
+  const year = new Date(now).getFullYear(), zone = [0, 6].map(month => new Date(year, month, 1).getTimezoneOffset());
+  let told, after = `:${zone}`;
+  do {
+    told = storyMemo(db, 'unlock-stories' + after, () => tell(db, now));
+    after = `:${zone}:${told.next}`;
+  } while (told.next != null && now >= told.next);
+  if (now < told.at) told = tell(db, now);
+  for (const [key, { day, ids, note, since }] of told.won) earn(key, day, ids, note, since);
+  for (const [key, day] of told.near) close(key, day);
+  return told.next;
+}
+
+function tell(db, now) {
+  const won = new Map(), near = new Map();
+  const earn = (key, day, ids, note, since) => {
+    if (!won.has(key) || won.get(key).day > day) won.set(key, { day, ids, note, since });
+  };
+  const close = (key, day) => {
+    if (!near.has(key) || near.get(key) < day) near.set(key, day);
+  };
   const saga = sagaUnlocks(earn, close);
   const library = new Map(db.prepare('SELECT id, title FROM games WHERE hidden=0').all().map(g => [plain(g.title), g.id]));
   const rows = db.prepare(`SELECT a.entry_id entry, e.platform, e.game_id id, g.title, a.name, a.description, a.unlocked_at time, a.rarity, a.points, a.grade
-    FROM achievements a JOIN entries e ON e.id=a.entry_id JOIN games g ON g.id=e.game_id
+    FROM achievements a NOT INDEXED CROSS JOIN entries e ON e.id=a.entry_id CROSS JOIN games g ON g.id=e.game_id
     WHERE a.unlocked=1 AND a.unlocked_at > 0 AND a.unlocked_at <= ? AND e.excluded=0 AND g.hidden=0
     ORDER BY a.unlocked_at, a.id`);
   const names = new Map(), letters = new Map(), hours = new Set(), dates = new Map(), last = new Map(), lists = new Map(), recent = [];
@@ -143,6 +169,8 @@ export function unlockStories(db, now, earn, close) {
     list.known = (list.known || 0) + (row.rarity > 0 ? 1 : 0);
   }
   finished(db, lists, earn);
+  const { next } = db.prepare('SELECT MIN(unlocked_at) next FROM achievements WHERE unlocked=1 AND unlocked_at > ?').get(now);
+  return { at: now, next, won, near };
 }
 
 const distinct = list => [...new Set(list.map(x => x.id))];
