@@ -532,6 +532,99 @@ test('a copy without the token is one that waits for its sign-in', () => {
   assert.equal(missingSignIn({ platform: 'homeassistant', config: { url: 'ha.lan' } }), true); assert.equal(missingSignIn({ platform: 'homeassistant', config: { token: 't' } }), false);
 });
 
+test('an empty first history is checked again when recording returns, including older play', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+  t.after(() => db.close());
+  s.states['sensor.pc'] = [];
+  s.play('sensor.tv', NOW - 4 * HOUR, 35, 'Hades');
+  await on(s, async () => {
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => p.t), ['Hades']);
+    s.asked.length = 0;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    assert.equal(s.asked.filter((e) => e === 'sensor.pc').length, 1, 'an empty sensor needs just one recent check');
+    s.play('sensor.pc', NOW - 50 * DAY, 45, 'Celeste');
+    s.play('sensor.pc', NOW - 4 * HOUR, 35, 'Hades');
+    s.play('sensor.pc', NOW + HOUR + 10 * MIN, 22, 'Control');
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Celeste', 45], ['Hades', 35], ['Control', 22]]);
+    s.asked.length = 0;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    assert.equal(s.asked.length, 2, 'caught up and reading only new play again');
+    assert.equal(plays().length, 3);
+  });
+});
+
+test('a missing history page cannot turn a few minutes into hours or lose the end of a game', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { db, svc, id, plays } = service('sensor.pc');
+  t.after(() => db.close());
+  const edge = NOW - MIN - 6 * DAY;
+  s.play('sensor.pc', edge - 15 * MIN, 30, 'Celeste');
+  s.play('sensor.pc', NOW - 2 * HOUR, 40, 'Hades');
+  const good = s.fetch;
+  s.fetch = async (url, o) => new URL(url).pathname.endsWith('/' + new Date(edge).toISOString()) ? Response.json([]) : good(url, o);
+  await on(s, async () => {
+    await svc.sync(id);
+    assert.deepEqual(plays(), []);
+    globalThis.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Celeste', 30], ['Hades', 40]]);
+  });
+});
+
+test('a blank page after an earlier complete game does not advance past unseen play', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+  t.after(() => db.close());
+  const edge = NOW - MIN - 6 * DAY;
+  s.play('sensor.tv', NOW - 5 * HOUR, 40, 'Control');
+  s.play('sensor.pc', NOW - 8 * DAY, 20, 'Hades');
+  s.play('sensor.pc', NOW - 2 * HOUR, 55, 'Celeste');
+  const good = s.fetch;
+  s.fetch = async (url, o) => {
+    const u = new URL(url);
+    return u.searchParams.get('filter_entity_id') === 'sensor.pc' && u.pathname.endsWith('/' + new Date(edge).toISOString()) ? Response.json([]) : good(url, o);
+  };
+  await on(s, async () => {
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => p.t), ['Control'], 'the unaffected sensor keeps syncing');
+    assert.match(svc.account(id).last_error, /incomplete history for sensor\.pc/);
+    globalThis.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Hades', 20], ['Control', 40], ['Celeste', 55]]);
+    assert.equal(svc.account(id).last_status, 'ok');
+  });
+});
+
+test('history for a different entity cannot be saved as play on the requested sensor', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { db, svc, id, plays } = service('sensor.pc');
+  t.after(() => db.close());
+  s.play('sensor.pc', NOW - 2 * HOUR, 35, 'Control');
+  const good = s.fetch;
+  s.fetch = async (url, o) => {
+    const result = await good(url, o);
+    if (!new URL(url).pathname.includes('/history/')) return result;
+    const rows = await result.json();
+    if (rows.length) rows[0][0].entity_id = 'sensor.unrelated';
+    return Response.json(rows);
+  };
+  await on(s, async () => {
+    await assert.rejects(svc.sync(id), /does not know/);
+    assert.deepEqual(plays(), []);
+    globalThis.fetch = good;
+    await svc.sync(id);
+    assert.deepEqual(plays().map((p) => p.t), ['Control']);
+  });
+});
+
 test('what a sensor can say, and what is asked before it is saved', async () => {
   const at = (m, state) => ({ last_changed: new Date(NOW + m * MIN).toISOString(), state });
   assert.deepEqual(spellsOf([at(0, 'Hades'), at(10, 'Hades'), at(20, 'Idle'), at(30, 'Control')], { title: null }, NOW + 40 * MIN).map((p) => [(p.start - NOW) / MIN, (p.end - NOW) / MIN, p.title]), [[0, 20, 'Hades'], [30, 40, 'Control']]);
