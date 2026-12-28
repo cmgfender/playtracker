@@ -14,7 +14,7 @@ async function pagePick() {
   globalThis.document = { addEventListener() {}, documentElement: { classList: { toggle() {} } }, querySelector: () => null };
   globalThis.getComputedStyle = () => ({ fontSize: '16px' });
   globalThis.fetch = () => new Promise(() => {});
-  try { return (await import('../public/pages/milestones.js')).nextUp; } finally { globalThis.fetch = real; }
+  try { return await import('../public/pages/milestones.js'); } finally { globalThis.fetch = real; }
 }
 
 describe('the Trophy case on the Apple TV', () => {
@@ -36,8 +36,14 @@ describe('the Trophy case on the Apple TV', () => {
     assert.deepEqual(tv.grades, web.grades);
   });
   test('next on the shelf is the page’s own pick', () => {
-    assert.deepEqual(tv.coming.map((x) => x.id), page(web.coming, 3).map((x) => x.id));
+    assert.deepEqual(tv.coming.map((x) => x.id), page.nextUp(web.coming, 3).map((x) => x.id));
     assert.ok(tv.coming.length);
+  });
+  test('the page names every kind there is, in the category the server gives it', () => {
+    assert.deepEqual(Object.keys(page.KINDS).sort(), Object.keys(web.ladders).sort());
+    for (const x of [...web.reached, ...web.coming]) assert.equal(page.KINDS[x.kind][0], x.category, x.kind);
+    const said = Object.values(page.KINDS).map((k) => k[1]);
+    assert.equal(new Set(said).size, said.length);
   });
   test('what is hidden in Settings is neither shown nor counted', async () => {
     await h.put('/settings', { hide_info: 'streaks' });

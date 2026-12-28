@@ -7,7 +7,7 @@
 export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy', 'addons', 'have', 'cost', 'gamestats'];
 
 /** Vestigo's own trophies that count achievements, and those that count days in a row (services/milestones.js). */
-const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak']);
+const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak', 'ach_days']);
 const STREAK_TROPHIES = new Set(['streak', 'weeks', 'ach_streak']);
 
 /** 'notes, streaks' as a Set of the kinds hidden (names of a newer version are ignored). Rarity goes with achievements. */

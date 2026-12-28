@@ -65,9 +65,12 @@ describe('Vestigo web UI: milestones', UI, () => {
     test(`the badges with their day, and what is coming up, on ${name}`, async () => {
       const h = await page(S, viewport);
       try {
-        const want = await S.ok('/stats/milestones?limit=8');
+        const want = await S.ok('/stats/milestones?limit=20');
         // 60 hours: 10 and 50 in all; the first game; ten days, seven in a row, a 7-hour session (the 5-hour rung)
-        assert.deepEqual(want.counts, { hours: 2, games: 1, days: 1, streak: 1, long_session: 1, big_day: 1 });
+        // (how those days fall into weeks and months changes with the day this runs)
+        const { week_hours: weeks, month_hours: months, ...counts } = want.counts;
+        assert.deepEqual(counts, { hours: 2, deep: 1, games: 1, days: 1, streak: 1, long_session: 1, big_day: 1, mornings: 1 });
+        assert.ok(weeks >= 2 && months >= 1, JSON.stringify(want.counts));
         assert.equal(want.reached.find((x) => x.kind === 'games').text, 'Your first game: Big <One>');
         // a title is text (never markup), and a link to its game
         const first = h.page.locator('.ms-badge', { hasText: 'Your first game' });
@@ -91,6 +94,54 @@ describe('Vestigo web UI: milestones', UI, () => {
       } finally { await h.close(); }
     });
   }
+
+  test('every kind there is, won or not: its steps, and a sheet that says what counts', async () => {
+    const h = await page(S, PHONE_SMALL);
+    try {
+      const { ladders } = await S.ok('/stats/milestones?all=true');
+      const kinds = h.page.locator('#tc-kinds');
+      assert.equal(await kinds.locator('.tk-kind').count(), Object.keys(ladders).length);
+      await kinds.locator('[data-kinds="habits"] summary').click();
+      const days = kinds.locator('[data-kind="days"]');
+      assert.equal(await days.getAttribute('aria-label'), `Days with play: 1 of ${ladders.days.length} steps, bronze`);
+      await kinds.locator('[data-kind="full_years"]').click(); // none won, and nothing ahead either
+      const sheet = h.page.locator('.modal.ms-sheet');
+      await sheet.waitFor();
+      assert.match(await sheet.locator('.ms-what').innerText(), /^Full years\. Calendar years with play/);
+      assert.equal(await sheet.locator('.ms-steps li').count(), ladders.full_years.length);
+      const o = await overflow(h.page, PHONE_SMALL.width);
+      assert.ok(o.doc <= o.client, `fits: ${JSON.stringify(o)}`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('finding a trophy looks through every one, and a bar goes to its year', async () => {
+    const app = await startApp();
+    let h;
+    try {
+      const game = async (title) => (await app.ok('/games', { method: 'POST', body: { title, status: 'playing' } })).id;
+      const ids = [await game('Pokémon Violet'), await game('Myst')];
+      for (const [i, y] of [2019, 2020, 2022].entries()) for (let d = 1; d <= 6; d++) await app.ok('/sessions', { method: 'POST', body: { game_id: ids[i % 2], minutes: 600, ended_at: new Date(y, 4, d * 2, 20).getTime() } });
+      h = await page(app, DESKTOP);
+      const bars = h.page.locator('.ty button');
+      assert.ok(await bars.count() >= 3);
+      assert.equal(await h.page.locator('.ty > *').count(), 1 + Math.max(...await bars.evaluateAll((xs) => xs.map((x) => Number(x.dataset.goyear)))) - 2019, 'a year without one keeps its place');
+      const old = h.page.locator('.ms-year[data-year="2019"]');
+      await old.evaluate((x) => { x.open = false; });
+      await h.page.locator('.ty [data-goyear="2019"]').click();
+      assert.equal(await old.evaluate((x) => x.open), true);
+      const find = h.page.locator('#ms-q');
+      await find.fill('pokemon');
+      const said = await h.page.locator('.ms-badge').allInnerTexts();
+      assert.ok(said.length && said.every((x) => /Pokémon/.test(x)), said.join(' | '));
+      assert.equal(await h.page.locator('#ms-q:focus').count(), 1, 'typing goes on');
+      await find.fill('<b>zz');
+      assert.match(await h.page.locator('#ms-page').innerText(), /No trophy matches “<b>zz”/);
+      await find.fill('');
+      assert.ok(await h.page.locator('.ms-badge').count() > said.length);
+      clean(h);
+    } finally { await h?.close(); app.close(); }
+  });
 
   test('a trophy opens its own sheet: every step of its kind, won and to come', async () => {
     const h = await page(S, PHONE_SMALL);
