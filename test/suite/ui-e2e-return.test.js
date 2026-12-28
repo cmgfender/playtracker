@@ -99,15 +99,17 @@ describe('coming back to a page left open', UI, () => {
   });
 
   // a page that is never out of sight, and then it is another day
+  // (from noon to the next noon: 26 hours after 9:58 PM is just before a second midnight)
+  const noon = (days = 0) => { const d = new Date(); d.setDate(d.getDate() + days); return d.setHours(12, 0, 0, 0); };
   async function stayOpen(path, origin = S.origin) {
     const h = await openPage(browser, origin, { viewport: PHONE });
-    await h.page.clock.install({ time: Date.now() });
+    await h.page.clock.install({ time: noon() });
     await h.page.goto(origin + path); await waitView(h.page);
     await h.page.waitForLoadState('networkidle');
     await h.page.evaluate(() => { window.left = document.querySelector('#view'); });
     return { ...h, kept: () => h.page.evaluate(() => window.left === document.querySelector('#view')) };
   }
-  const nextDay = (page) => page.clock.setSystemTime(Date.now() + 26 * 60 * MIN);
+  const nextDay = (page) => page.clock.setSystemTime(noon(1));
   const turned = (page) => page.waitForFunction(() => window.left !== document.querySelector('#view'), null, { timeout: 5000 });
 
   test('a page that stays open past midnight turns over by itself, once', async () => {
