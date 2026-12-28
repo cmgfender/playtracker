@@ -4123,6 +4123,7 @@ html.big-type .tidy-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2p
 .capture-server p, .capture-detail p, .capture-setup li { color:var(--muted); line-height:1.55; margin:6px 0 }
 .capture-server > [data-folder] > p { margin:0 }
 .capture-setup { padding:clamp(16px,4vw,32px); max-width:740px }
+.capture-setup + .capture-server { margin-top:24px }
 .capture-setup ul { padding-inline-start:22px; margin-block:14px }
 .capture-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .capture-bar .btn { white-space:normal; height:auto; min-height:42px }

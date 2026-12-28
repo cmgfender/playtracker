@@ -176,6 +176,24 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  test('the days around today reach over New Year, and count the years from there', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await page.clock.setFixedTime(new Date(2030, 11, 30, 15));
+    // January 1 of this very year is two days and a year ago; January 4 is too far, and so is last week
+    const times = [new Date(2030, 0, 1, 9), new Date(2029, 0, 2, 23), new Date(2029, 0, 4, 1), new Date(2030, 11, 27, 9), new Date(2028, 11, 28, 9)];
+    await page.route('**/api/v1/captures', async (route) => {
+      const reply = await route.fetch(), body = await reply.json();
+      body.items = body.items.filter((f) => f.assigned).slice(0, 5).map((f, i) => ({ ...f, time: times[i].getTime() }));
+      await route.fulfill({ response: reply, json: body });
+    });
+    await page.goto(`${origin}/captures`);
+    await page.waitForSelector('.capture-memory');
+    assert.equal(await page.locator('.capture-memory h3').innerText(), 'This week in earlier years');
+    assert.deepEqual(await page.locator('.capture-memory .capture-strip strong').allInnerTexts(), ['A year ago', '2 years ago', '2 years ago']);
+    await ctx.close();
+  });
+
   test('a game is an album; its captures open large and the arrow keys step through them, round the end', async () => {
     const { page, errors, done } = await open('/captures');
     await page.waitForSelector('.capture-grid article');
