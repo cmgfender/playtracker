@@ -184,7 +184,10 @@ function libraryRows(db, now) {
       FROM e LEFT JOIN r ON r.game_id = e.game_id`).all(d14, d3, d60)
       .map(({ game_id, ...sum }) => [game_id, { ...sum, last_day: days.get(game_id)?.last ?? null, ach_total: lists.get(game_id)?.total ?? null, ach_unlocked: lists.get(game_id)?.unlocked ?? null }]));
     });
-    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at,
+    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.rating, g.favorite, g.hidden, g.created_at,
+        -- (a finish or drop date says so for a game never given a status)
+        CASE WHEN g.status <> 'unset' THEN g.status WHEN g.completed_on IS NOT NULL THEN 'completed' WHEN g.beaten_on IS NOT NULL THEN 'beaten'
+          WHEN g.dropped_on IS NOT NULL THEN 'dropped' ELSE 'unset' END status,
         COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main
       FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY g.id`).all()
       .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
