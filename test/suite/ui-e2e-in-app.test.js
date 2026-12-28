@@ -313,6 +313,18 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('typing in a step of a sheet: no Save in the header until the last step has one', async () => {
+    const { page, close } = await inApp('/library');
+    try {
+      await page.locator('#view a[href^="/game/"]').first().tap();
+      await page.getByRole('button', { name: 'Add past play' }).first().tap();
+      await page.locator('.overlay .ap-opt', { hasText: 'Something else' }).tap();
+      await page.locator('.overlay .modal input:visible').first().focus();
+      assert.equal(await page.locator('.overlay .modal .mf [data-save]').isVisible(), false, 'nothing to save yet');
+      assert.equal(await page.locator('.overlay .modal .mh-go').isVisible(), false, 'nor in the header');
+    } finally { await close(); }
+  });
+
   test('outside the app nothing changes: the logo stays and links keep their underline', async () => {
     const h = await openPage(browser, S.origin, { viewport: PHONE, colorScheme: 'light' });
     try {

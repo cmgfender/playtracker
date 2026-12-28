@@ -207,6 +207,25 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  test('on a phone a guess keeps its title on one line, with the reason under it', async () => {
+    const { page, errors, done } = await open('/', 390, { touch: true });
+    await page.route((u) => u.pathname === '/api/v1/captures', async (r) => {
+      const res = await r.fetch(); const j = await res.json();
+      const celeste = j.games.find((g) => g.title === 'Celeste').id;
+      for (const f of j.items) f.suggestions = [{ id: celeste, reason: 'near', start: Date.now() - 864e5, end: Date.now() - 864e5 + 36e5 }];
+      await r.fulfill({ response: res, json: j });
+    });
+    await page.goto(origin + '/captures');
+    await page.locator('.capture-grid article', { hasText: 'IMG_0001' }).locator('[data-open]').click();
+    const row = page.locator('.capture-choice.why');
+    const [title, why, sheet] = await Promise.all([row.locator('strong').boundingBox(), row.locator('span').boundingBox(), page.locator('.capture-detail').boundingBox()]);
+    assert.ok(title.height < 30, `the title's height: ${title.height}`);
+    assert.ok(why.y >= title.y + title.height - 1, 'the reason is under it');
+    assert.ok(why.x + why.width <= sheet.x + sheet.width + 1, 'and inside the sheet');
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
   test('a capture without a game goes straight to choosing one', async () => {
     const { page, done } = await open('/captures');
     await page.waitForSelector('.capture-grid article');

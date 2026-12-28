@@ -887,6 +887,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     const why = r.plays.flatMap((p) => p.why);
     const asks = r.asks.map((a) => {
       if (a.kind === 'duration') return '<p class="say-ask">I found two lengths of play. Give one total, or separate sessions with “then”, like “1h yesterday, then 30m today”.</p>';
+      if (a.kind === 'minus') return '<p class="say-ask">This adds play, it can’t take any away. To lower a game’s hours, use “Fix a game” in Library › Tidy up.</p>';
       if (a.kind === 'on') return `<div class="say-ask"><span class="small">Where did you play it?</span><div class="chips">${a.options.map((o) => chip(`data-say-on="${esc(o)}"`, o)).join('')}</div>${a.options.length ? '' : '<span class="tiny muted">Add “on” and the console to what you typed, like “on PS2”.</span>'}</div>`;
       if (a.kind === 'year') return `<div class="say-ask"><span class="small">Which ${esc(a.words)}?</span><div class="chips">${a.options.map((y) => chip(`data-say-year="${y}"`, a.words === 'winter' ? `${y}–${String(y + 1).slice(2)}` : String(y))).join('')}</div><span class="tiny muted">Or add the year to what you typed.</span></div>`;
       if (a.kind === 'day') return a.options.length ? `<div class="say-ask"><span class="small">Which day is ${esc(a.text)}?</span><div class="chips">${a.options.map((d) => chip(`data-say-day="${d}" data-day-text="${esc(a.text)}"`, dayWords(d))).join('')}</div></div>` : `<p class="say-ask">There is no such day as “${esc(a.text)}”. Check the date.</p>`;
@@ -989,6 +990,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
   const problem = () => {
     if (!state.res) return null;
     if (state.res.asks.some(a => a.kind === 'duration')) return 'Give one total or separate the sessions with “then”.';
+    if (state.res.asks.some((a) => a.kind === 'minus')) return 'Say the hours you played, without a minus.';
     if (state.res.asks.some((a) => a.kind === 'future')) return 'Pick a day that has already happened.';
     if (state.res.asks.some((a) => a.kind === 'day' && !a.options.length)) return 'Check the date you typed.';
     if (state.res.asks.length) return 'Answer the question under what you typed.';

@@ -1110,7 +1110,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     twin.className = 'btn sm primary mh-go';
     twin.tabIndex = -1;
     twin.setAttribute('aria-hidden', 'true'); // the footer button stays the one assistive tech uses
-    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
+    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; twin.hidden = go.hidden; };
     copy();
     new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
     twin.addEventListener('mousedown', (e) => e.preventDefault()); // it shows only while a field has the focus: keep it there until the click

@@ -370,7 +370,7 @@ export async function captures(view, stale) {
     const currentReview = () => ticket === revision && !stale() && activeSession();
     const one = items.length === 1 ? items[0] : null;
     const current = games.get(one?.assigned);
-    const choice = (game, detail) => `<button class="item capture-choice" data-game="${game.id}">
+    const choice = (game, detail, why = '') => `<button class="item capture-choice${why}" data-game="${game.id}">
       <strong>${label(game)}</strong><span>${esc(detail)}</span></button>`;
     const shared = !one && games.get(items[0].likely) && items.every(f => unsorted(f) && f.likely === items[0].likely) ? games.get(items[0].likely) : null;
     // (a mixed selection can hold captures that have a game: then nothing is offered for all of them)
@@ -380,7 +380,8 @@ export async function captures(view, stale) {
     }, new Map())].sort((a,b) => b[1] - a[1]).slice(0,5);
     const hints = one?.suggestions.filter(s => games.has(s.id) && s.id !== current?.id) || [];
     // a moment is one time, a session two
-    const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + when(s.start) + (s.end > s.start ? ' – ' + when(s.end) : '');
+    const at = t => when(t).replaceAll(' ', '\u00a0'); // (a date stays on one line)
+    const span = s => !s.start || s.reason === 'day' ? '' : ' · ' + at(s.start) + (s.end > s.start ? ' – ' + at(s.end) : '');
     modal({title:one ? 'Which game is this?' : 'Which game are these '+items.length+' captures from?',wide:true,
       body:`<div class="capture-detail">${one ? `${one.video ?
         `<video controls playsinline preload="metadata" src="${media(one)}"></video>` :
@@ -389,11 +390,11 @@ export async function captures(view, stale) {
         <p>${one.timeSource === 'filename' ? 'Time from the file’s name' : 'Time the file was last saved, which may not be when it was taken'} · ${esc(when(one.time))}</p>
         ${current ? `<p>${one.manual ? 'You chose' : 'Matched automatically'} · <a href="/game/${current.id}" data-link>${label(current)}</a></p>` : ''}
         ${hints.length ? '<h3>Is this the game?</h3>' : ''}
-        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s))).join('')}` :
+        ${hints.map(s => choice(games.get(s.id), 'Confirm · ' + reason[s.reason] + span(s), ' why')).join('')}` :
           `<div class="capture-strip">${items.slice(0,60).map(f => `<span title="${esc(f.name)}">${shot(f)}<small>${esc(when(f.time))}</small></span>`).join('')}</div>
           ${items.length > 60 ? `<p>The first 60 of ${items.length} are shown.</p>` : ''}
           ${shared ? `<h3>Are these all from this game?</h3>${choice(shared,'Yes, all '+items.length)}` : ''}
-          ${common.length ? `<h3>Is it one of these?</h3>${common.map(([id,fits]) => choice(games.get(id), `Fits ${fits === items.length ? 'all' : `${fits} of ${items.length}`} · choose for all`)).join('')}` : ''}
+          ${common.length ? `<h3>Is it one of these?</h3>${common.map(([id,fits]) => choice(games.get(id), `Fits ${fits === items.length ? 'all' : `${fits} of ${items.length}`} · choose for all`, ' why')).join('')}` : ''}
           ${items.every(unsorted) ? '' : '<p>This changes the game for every selected item, including previous matches.</p>'}`}
         <label>Choose a game<input class="input" type="search" placeholder="Title or platform, e.g. GoldenEye N64" data-search></label>
         <div data-results></div>
