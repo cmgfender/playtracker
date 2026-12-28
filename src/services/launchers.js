@@ -2,7 +2,7 @@
 // Libraries other launchers and front ends keep in files: RetroArch, Batocera / ES-DE, LaunchBox,
 // Playnite, GOG Galaxy (its database, or its export script), Heroic, Lutris, Cemu, Prism / MultiMC, NX Activity Log,
 // Grouvee, Gamery, HowLongToBeat, Savepoint and Slaanesh, and play trackers' own files: Gaming Gaiden, Vaultime, Onion, LiveSplit,
-// GameDiary and the Steam Deck's PlayTime plugin. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
+// GameDiary, the Steam Deck's PlayTime plugin and Activision's report of your Call of Duty matches. Each is read into the same rows a spreadsheet gives (importer.js importRows), so an account that already tracks a game keeps its
 // total, time only grows, and importing a newer copy of the file adds only what is new.
 //
 // A front end lists every ROM and every game you own. Only games with something to say come in
@@ -15,6 +15,7 @@ import { playedOn, PLAYED_ON } from './playedon.js';
 import { isSqlite, readSqlite } from './sqlitefile.js';
 import { emulatorRows, emulatorsIn } from './emulators.js';
 import { galaxy, isGalaxy } from './galaxy.js';
+import { callOfDuty, isActivisionReport } from './callofduty.js';
 
 const MAX_FILES = 20_000;
 const MAX_TEXT = 64 * 1024 * 1024;
@@ -727,6 +728,7 @@ export function appFiles(files, { person } = {}) {
   const emulators = emulatorsIn(files);
   const lists = named(/^gamelist.*\.xml$/i);
   const splits = named(/\.lss$/i);
+  const reports = named(/\.html?$/i).filter((f) => isActivisionReport(f.text));
   const boxes = named(/\.xml$/i).filter((f) => /<LaunchBox[\s>]/.test(f.text.slice(0, 2000)));
   const wiiu = named(/^settings\.xml$/i).filter((f) => f.text.includes('<GameCache>'));
   const instances = named(/^instance\.cfg$/i);
@@ -741,6 +743,7 @@ export function appFiles(files, { person } = {}) {
     gog && ['GOG Galaxy', () => galaxy(gog, person)],
     miyoo && ['Onion', () => onion(miyoo)],
     deck.length && ['PlayTime for Steam Deck', () => deckPlayTime(deck)],
+    reports.length && ['Call of Duty', () => callOfDuty(reports)],
     splits.length && ['LiveSplit', () => liveSplit(splits)],
     lrtl.length && ['RetroArch', () => retroarch(lrtl)],
     lists.length && ['Batocera or EmulationStation', () => gamelists(lists)],
