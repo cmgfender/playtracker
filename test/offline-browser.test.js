@@ -40,6 +40,28 @@ function worker(entries = new Map(), waitForLifetime = true) {
   };
 }
 
+test('Household migration never replays the solo library, even when browser cleanup fails', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  assert.equal((await run('/games/1', disconnected)).status, 200);
+  const marked = body => Response.json(body, { headers: { 'X-Vestigo-Household':'1' } });
+  cache.delete = () => { throw new Error('Storage unavailable'); };
+  const setup = await run('/household/setup', () => marked({ device:'new-device' }), 'POST');
+  assert.deepEqual(await setup.json(), { device:'new-device' });
+  for (const path of ['/games/1','/auth/status']) {
+    assert.equal((await run(path, disconnected)).status, 503);
+  }
+  delete cache.delete;
+  await run('/auth/status', () => marked({ authenticated:true, household:{} }));
+  assert.equal(cache.size, 0);
+  const restarted = worker(cache);
+  assert.equal((await restarted('/auth/status', disconnected)).status, 503);
+  await restarted('/auth/status', ok);
+  await restarted('/games/1', game);
+  assert.equal((await restarted('/games/1', disconnected)).status, 200);
+});
+
 const householdReply = (status = 200) => Response.json(status === 200 ? { ok:true } : { error:'Unlock your library.' },
   { status, headers:{ 'X-Vestigo-Household':'1' } });
 
@@ -89,6 +111,19 @@ test('late solo replies cannot bring back an offline copy after a household resp
   assert.equal((await next('/games/1', disconnected)).status, 503);
   await next('/games/1', game);
   assert.equal((await next('/games/1', disconnected)).status, 200);
+});
+
+test('when storage cleanup fails, the first marked game response still blocks old copies', async () => {
+  const cache = new Map(), run = worker(cache);
+  await run('/auth/status', ok);
+  await run('/games/1', game);
+  cache.delete = () => { throw new Error('Storage unavailable'); };
+  assert.equal((await run('/games/1', () => householdReply(401))).status, 401);
+  assert.equal((await run('/games/1', disconnected)).status, 503);
+  assert.equal((await worker(cache)('/games/1', disconnected)).status, 503, 'the saved session was retired across restart');
+  delete cache.delete;
+  await run('/auth/status', ok);
+  assert.equal((await run('/games/1', disconnected)).status, 503);
 });
 
 test('returning browser reopens saved data after restart with just the offline status it needs', async () => {

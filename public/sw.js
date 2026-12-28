@@ -47,6 +47,7 @@ async function trim(cache) {
 const SESSION = '/.vestigo-offline-session';
 const LABEL = 'X-Vestigo-Library';
 let generation = 0;
+let householdLive = false;
 let libraryRevision = 0;
 let restoring = 0;
 let pending = Promise.resolve();
@@ -65,7 +66,11 @@ async function savedSession(cache) {
 }
 
 async function revoke(cache) {
-  await cache.delete(SESSION);
+  try { await cache.delete(SESSION); }
+  catch {
+    // Some stores can overwrite a record even when removal fails.
+    await cache.put(SESSION, Response.json({}));
+  }
   const keys = await cache.keys();
   await Promise.all(keys.filter(r => new URL(r.url).pathname.startsWith('/api/')).map(r => cache.delete(r)));
 }
@@ -161,10 +166,11 @@ async function apiResponse(e, url) {
   let res;
   try {
     res = restoresLibrary(req, url) ? await fetchRestore(req) : await fetch(req);
-    // Setup can happen on another device. Any marked reply may be the first one
-    // this tab sees, including a failed read or logout. Retire pending solo reads
-    // before trying the offline fallback, even if the reply is a non-JSON error.
+    // Another device may have enabled Households. A game or summary response
+    // can be the first notice, including a non-JSON error from the server.
     if (res.headers.get('X-Vestigo-Household') === '1') {
+      // Failed setup attempts can carry the marker even on a solo server.
+      if (res.ok || !url.pathname.startsWith('/api/v1/household/')) householdLive = true;
       generation++;
       await updateCache(revoke);
       return res;
@@ -172,17 +178,22 @@ async function apiResponse(e, url) {
     if (req.method === 'GET' && globalThis.vestigoServerAway(res)) throw new TypeError('Only a proxy answered');
   } catch (err) {
     if (req.method !== 'GET') throw err;
-    return status || keep ? fromCache(req, status, epoch, revision) : unavailable();
+    return !householdLive && (status || keep) ? fromCache(req, status, epoch, revision) : unavailable();
   }
   const auth = (status || logout) && res.ok ? await res.clone().json().catch(() => null) : null;
   if (epoch !== generation) return res;
+  const returningSolo = householdLive;
+  if (returningSolo) {
+    if (!status || typeof auth?.authenticated !== 'boolean' || auth.household) return res;
+    householdLive = false;
+  }
   const denied = res.status === 401 && (status || !url.pathname.startsWith('/api/v1/auth/'));
   if (denied || (logout && auth?.ok === true) || (status && auth?.authenticated === false)) {
     generation++;
     await updateCache(revoke);
   } else if (status && auth?.authenticated === true) {
     await updateCache(async cache => {
-      const old = await savedSession(cache);
+      const old = returningSolo ? null : await savedSession(cache);
       const label = old?.label || crypto.randomUUID();
       await cache.put(SESSION, Response.json({ label, at: Date.now(), authEnabled: auth.auth_enabled === true }));
     });
