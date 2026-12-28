@@ -1,7 +1,7 @@
 // Personal discoveries live alongside the milestone shelves. Each one has
 // two clues. Its name and the games behind it only leave here once earned.
 import { statementRows } from '../util.js';
-import { addDays, dayKey, memo, parseDay } from './stats.js';
+import { addDays, dayKey, libraryMemo, parseDay } from './stats.js';
 import { calendar, collections } from './secret-cards.js';
 import { titlePatterns } from './secret-titles.js';
 
@@ -18,8 +18,13 @@ export function secretTrophies(db, now = Date.now()) {
   const today = dayKey(now);
   // A dated session entered just ahead of the clock must become eligible
   // when it ends, even without another write.
-  return memo(db, 'secret-trophies:' + today, () => collect(db, now, today),
-    { valid: result => now >= result.at && (result.next == null || now < result.next) }).deck;
+  let result, after = '';
+  do {
+    result = libraryMemo(db, 'secret-trophies:' + today + after, () => collect(db, now, today));
+    after = ':' + result.next;
+  } while (result.next != null && now >= result.next);
+  // (a clock set back: an answer worked out later may know of a session that has not ended yet)
+  return (now < result.at ? collect(db, now, today) : result).deck;
 }
 
 const monthNumber = day => Number(day.slice(0,4)) * 12 + Number(day.slice(5,7)) - 1;

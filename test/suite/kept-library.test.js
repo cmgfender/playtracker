@@ -23,7 +23,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-library-'));
 const file = path.join(dir, 'library.db');
 const PAGES = ['/summary', '/stats?range=all', '/stats?range=year:2025&platform=steam', '/stats/lifetime', '/stats/year/2025', '/stats/years', '/stats/heatmap?year=2025',
   '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings?range=all', '/stats/timeline?range=all', '/stats/punchcard', '/stats/library', '/stats/tags',
-  '/stats/pace', '/stats/platforms', '/stats/backlog', '/stats/session-lengths', '/stats/year-over-year', '/stats/style?range=all', '/stats/trophy-case', '/stats/achievements',
+  '/stats/pace', '/stats/platforms', '/stats/backlog', '/stats/session-lengths', '/stats/year-over-year', '/stats/style?range=all', '/stats/trophy-case', '/stats/secret-trophies', '/stats/achievements',
   '/achievements/overview', '/legends', '/legends/career/all', '/franchises', '/franchises/halo', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/glance', '/games/1', '/games/1/stats', '/games/1/stats?group=week&estimates=exclude', '/stats?range=all&game_id=1', '/stats/heatmap?year=2025&game_id=1', '/games?limit=5', '/games?limit=5&sort=trending&played=true', '/games/2/checkup',
   '/librarian', '/librarian/checkup', '/statuses/suggestions'];
 const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|now|as_of|server_time)$/.test(k) ? undefined : x));

@@ -18,8 +18,7 @@ import { copyVersion, absenceVersion } from './copy-review.js';
 // Vestigo knows about it and where each fact comes from.
 // =====================================================================
 import { keptMemo, playedGameIds, keptUnmarkedMemo } from './stats.js';
-import { dayOf, compareDates, checkDates, DATE_FIELDS } from './statusdates.js';
-import { entrySummaries, combineSummaries } from './achievements.js';
+import { dayOf, compareDates, checkDates, completedByAchievements, DATE_FIELDS } from './statusdates.js';
 import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
@@ -165,15 +164,14 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
   } else if (check === 'completed-dates') {
     // Completed with every achievement: the day the last one came (or the Platinum)
     const games = gameRows(db, `g.hidden = 0 AND g.status = 'completed' AND g.completed_on IS NULL${one}`, args);
+    const done = completedByAchievements(db);
     for (const g of games) {
-      const entries = db.prepare('SELECT id, ach_v, ach_at, ach_total, meta FROM entries WHERE game_id = ? AND excluded = 0').all(g.id);
-      const s = entrySummaries(db, entries);
-      const sum = combineSummaries(entries.map((e) => s.get(e.id) ?? null));
-      if (!sum?.completed || !sum.completed_at) continue;
+      const at = done.get(g.id)?.at;
+      if (!at) continue;
       // an unlock with no time could be the last one: then the day is not known
       const undated = db.prepare(`SELECT COUNT(*) n FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = ? AND e.excluded = 0 AND a.unlocked = 1 AND a.unlocked_at IS NULL`).get(g.id).n;
       if (undated) continue;
-      push(g, dayOf(sum.completed_at), true, 'achievements', sum.completed_at);
+      push(g, dayOf(at), true, 'achievements', at);
     }
   } else if (check === 'dropped-dates') {
     for (const g of gameRows(db, `g.hidden = 0 AND g.status = 'dropped' AND g.dropped_on IS NULL${one}`, args)) {

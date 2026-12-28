@@ -251,7 +251,7 @@ export function summaryOf(r, fetchedAt = null, reported = null) {
   };
 }
 
-const summaryRows = (db, where, ...args) => new Map(db.prepare(`${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
+const summaryRows = (db, where, ...args) => new Map(prepared(db, `${SUMMARY} ${where} GROUP BY a.entry_id`).all(...args).map((r) => [r.entry_id, r]));
 /** Every list's aggregate row, added up once until one changes (each time on a very small heap: a row a copy is a lot to hold there): Map entry id -> row. */
 const everySummary = (db) => (SMALL ? summaryRows(db, '') : listMemo(db, 'ach-summaries', () => summaryRows(db, '')));
 

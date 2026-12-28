@@ -58,13 +58,26 @@ function encode(g, clues) {
   return out;
 }
 
+/**
+ * encode() for these clues, each game worked out once: learning looks at every rated game ten times over.
+ * @param {{ score: boolean, tags: Record<string, number> }} clues
+ */
+function encoder(clues) {
+  const known = new Map();
+  return (g) => {
+    let list = known.get(g);
+    if (!list) known.set(g, list = encode(g, clues));
+    return list;
+  };
+}
+
 /** Ridge regression by coordinate descent, so clues that go together share what they explain. */
-function fit(rows, clues) {
+function fit(rows, clues, coded = encoder(clues)) {
   const base = mean(rows.map((r) => r.rating));
   const left = Float64Array.from(rows, (r) => r.rating - base);
   const known = new Map();
   rows.forEach((r, i) => {
-    for (const [key, x] of encode(r, clues)) {
+    for (const [key, x] of coded(r)) {
       let f = known.get(key);
       if (!f) known.set(key, f = { at: [], xs: [], penalty: key === 'score' ? OPEN : PENALTY, norm: 0, beta: 0 });
       f.at.push(i); f.xs.push(x); f.norm += x * x;
@@ -84,10 +97,10 @@ function fit(rows, clues) {
       for (let j = 0; j < f.at.length; j++) left[f.at[j]] -= f.xs[j] * step;
     }
   }
-  return (g) => {
+  return (g, code = null) => {
     let value = base + shift;
     const by = [];
-    for (const [key, x] of encode(g, clues)) {
+    for (const [key, x] of code ? code(g) : encode(g, clues)) {
       const f = known.get(key);
       if (!f?.beta) continue;
       value += f.beta * x;
@@ -98,12 +111,12 @@ function fit(rows, clues) {
 }
 
 /** Forecasts for games held out of what they were learned from, beside the usual rating's answer. */
-function test(rounds, clues) {
+function test(rounds, clues, coded) {
   const out = [];
   for (const [train, held] of rounds) {
-    const predict = fit(train, clues);
+    const predict = fit(train, clues, coded);
     const usual = middle(train.map((r) => r.rating));
-    for (const g of held) { const p = predict(g); if (p.by.length) out.push({ rating: g.rating, value: p.value, usual }); }
+    for (const g of held) { const p = predict(g, coded); if (p.by.length) out.push({ rating: g.rating, value: p.value, usual }); }
   }
   return out;
 }
@@ -139,7 +152,8 @@ export function learn(rated) {
 
   let best = null;
   for (const clues of CLUES) {
-    const a = test(mixed, clues); const b = test(later, clues);
+    const coded = encoder(clues);
+    const a = test(mixed, clues, coded); const b = test(later, clues, coded);
     // clues most rated games lack cannot be judged
     if (a.length < Math.max(MIN_RATINGS, rows.length / 2) || b.length < MIN_RATINGS / 4) continue;
     if (error(a) > BETTER * error(a, 'usual') || error(b) > BETTER * error(b, 'usual')) continue;
