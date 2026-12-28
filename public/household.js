@@ -334,6 +334,10 @@ function add(refresh) {
   };
 }
 
+let showTab = null;
+/** Settings search: the tab of the household's card to show. */
+export const householdTab = (name) => showTab?.(name);
+
 export function mountHousehold(host, auth, api) {
   if (!host) return;
   if (!family) {
@@ -352,6 +356,7 @@ export function mountHousehold(host, auth, api) {
   let tab='Members';
   try { tab=sessionStorage.getItem('hh-tab') || tab; sessionStorage.removeItem('hh-tab'); } catch { /* optional */ }
   let model;
+  showTab = name => { tab=name; if (model) draw(); };
   const person = id => model.members.find(m=>m.id===id);
   async function refresh() {
     try {
@@ -404,7 +409,9 @@ export function mountHousehold(host, auth, api) {
         button('revoke',d.id===model.device?'Sign out':'Revoke access',false,d.id))).join('')+
         (adult ? button('pair','Pair device',true) : details('Ask an adult to pair another device.'));
     }
-    if (tab==='Privacy') content=`<h3>Private by default</h3>${details(notice)}
+    if (tab==='Privacy') content=`<h3>Your password</h3>${details('Opens your library, and only yours. Forgotten it? Your recovery code sets a new one.')}
+      <div class="hh-actions">${button('password','Change password')}${button('code','New recovery code')}</div>
+      <h3>Private by default</h3>${details(notice)}
       ${details('Use a shared picker only on a device everyone here can use. It shows names and avatars. Each person must still unlock their library.')}
       <div class="hh-actions">${adult ? button('privacy',model.shared?'Make this device personal':'Use shared picker'):''}${button('lock','Lock')}</div>`;
     host.innerHTML=`<div class="card-h"><h2>Household</h2><span class="badge accent">${clean(model.me.role)}</span></div>
@@ -437,6 +444,10 @@ export function mountHousehold(host, auth, api) {
       };
       confirm(key,m.id,...effects[key]);
     });
+  }
+  function say(text) {
+    const status=host.querySelector('[role=status]');
+    if (status) status.textContent=text;
   }
   async function give(key,id) {
     const invite=await request(key,{id});
@@ -471,12 +482,30 @@ export function mountHousehold(host, auth, api) {
     }
     if (key==='acceptOwner') return confirm(key,id,'Accept ownership','You will manage invitations, devices and members.',true);
     if (key==='share') return share(model,api,refresh);
+    if (key==='password') {
+      const dialog=sheet('Change password',details('Your other devices are signed out, and full-access API tokens stop working. This device stays signed in.')+current+
+        field('password','New password · 8 or more characters','password')+field('again','New password again','password'),'Change password',async (k,_,{again,...data})=>{
+        if (data.password!==again) throw new Error('The new passwords don’t match.');
+        const r=await request(key,data);
+        dialog.close();
+        await refresh();
+        say('Password changed.'+(r.tokens_revoked?' Make new API tokens for the apps that used one.':''));
+      });
+      return;
+    }
+    if (key==='code') {
+      const dialog=sheet('New recovery code',details('The code you saved before stops working.')+current,'Show new code',async (k,_,data)=>{
+        const {recovery}=await request(key,data);
+        dialog.close();
+        const shown=sheet('Keep your recovery code',details('Save this code somewhere private. It is shown only once.')+`<code class="hh-code">${clean(recovery)}</code>`,'I’ve saved it',()=>shown.close(),{cancel:false});
+      });
+      return;
+    }
     if (['unshare','save','decline'].includes(key)) {
       await request(key,{offer:id});
       if (model.me.role==='Child' && key==='save') { await childHome(); return; }
       await refresh();
-      const status=host.querySelector('[role=status]');
-      if (status) status.textContent=key==='save' ? 'Saved in '+model.me.name+'’s library.' : key==='decline' ? 'Declined. Your history is unchanged.' : 'No longer shared.';
+      say(key==='save' ? 'Saved in '+model.me.name+'’s library.' : key==='decline' ? 'Declined. Your history is unchanged.' : 'No longer shared.');
     }
   });
   refresh();

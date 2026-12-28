@@ -97,6 +97,50 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   assert.deepEqual(mobile.pageErrors,[]);
 });
 
+test('Household • settings search leads to your own password and recovery code, which can be changed', {skip:skipReason || false,timeout:60000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-password-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  page.setDefaultTimeout(9000);
+  const click=(host,name)=>host.getByRole('button',{name,exact:true}).click();
+  const pop=page.locator('dialog[open]');
+  await page.goto(server.origin+'/settings#household');
+  await page.locator('#login-password').fill('home server');
+  await page.locator('#login-form button').click();
+  await click(page,'Set up household');
+  for (const [name,value] of [['household','The Back Row'],['name','Alex'],['current','home server'],['password','Example personal']]) await pop.locator(`[name=${name}]`).fill(value);
+  await click(pop,'Set up household');
+  await click(pop,'I’ve saved it');
+  await page.locator('#household .hh-tabs').waitFor();
+  await page.goto(server.origin+'/settings');
+  await page.locator('#set-q').fill('password');
+  await page.locator('.set-hit',{hasText:'Your password and recovery code'}).click();
+  await click(page,'Change password');
+  await pop.locator('[name=current]').fill('Example personal');
+  await pop.locator('[name=password]').fill('Another personal');
+  await pop.locator('[name=again]').fill('Another persona');
+  await click(pop,'Change password');
+  await pop.getByText('The new passwords don’t match.').waitFor();
+  await pop.locator('[name=again]').fill('Another personal');
+  await pop.locator('[name=current]').fill('wrong one');
+  await click(pop,'Change password');
+  await pop.getByText('That isn’t your current personal password.').waitFor();
+  await pop.locator('[name=current]').fill('Example personal');
+  await click(pop,'Change password');
+  await page.getByText('Password changed.').waitFor();
+  await click(page,'New recovery code');
+  await pop.locator('[name=current]').fill('Another personal');
+  await click(pop,'Show new code');
+  assert.match(await pop.locator('.hh-code').textContent(),/^[\w-]{24}$/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await click(pop,'I’ve saved it');
+  await page.reload();
+  await page.locator('#household .hh-tabs').waitFor();
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
 test('Household • on-device handoff, children see only approved games, and a second phone needs approval', {skip:skipReason || false,timeout:60000}, async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-child-'));
   const server=await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});

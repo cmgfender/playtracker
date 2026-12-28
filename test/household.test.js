@@ -224,6 +224,41 @@ test('switch clears grants, a stale tab cannot write, recovery and pause never r
   assert.equal((await another.act('view')).me.role,'Owner');
 });
 
+test('a member changes their own password and recovery code, on this device, with the current password',async t=>{
+  const {alex,client} = await fixture(t);
+  await alex.setup();
+  const s = client();
+  const joined = await alex.add(s);
+  const tablet = client();
+  await tablet.act('unlock',{...sam,device:'Tablet'});
+  const make = scope => s.request('tokens',{name:scope,scope});
+  const full = await make('full'), read = await make('read');
+  const next = 'Sam has a new one';
+  await s.act('password',{current:'not it',password:next},403);
+  await s.act('password',{password:next},403);
+  await s.act('password',{current:sam.password,password:'short'},400);
+  await tablet.request('games');
+  const r = await s.act('password',{current:sam.password,password:next,id:'someone else'});
+  assert.equal(r.tokens_revoked,1);
+  await s.request('games');
+  await tablet.request('games',null,401);
+  await alex.request('games');
+  const names = (await s.request('tokens')).map(x=>x.name);
+  assert.ok(names.includes('read') && !names.includes('full'), JSON.stringify([full,read].map(x=>x.name)));
+  await client().act('unlock',sam,403);
+  await tablet.act('unlock',{...sam,password:next});
+  // the recovery code is not touched by a new password, and is replaced only on request
+  await s.act('code',{current:sam.password},403);
+  const {recovery} = await s.act('code',{current:next});
+  assert.ok(recovery && recovery!==joined.recovery);
+  await client().act('recover',{...sam,code:joined.recovery},403);
+  const back = client();
+  await back.act('recover',{...sam,code:recovery});
+  await back.request('games');
+  await s.request('games',null,401);
+  await alex.act('view');
+});
+
 test('an archived library restores in a separate data folder without its old grants or anyone else’s games',async t=>{
   const {alex,client,restart,stop,dbFile,dir}=await fixture(t);
   await alex.setup();

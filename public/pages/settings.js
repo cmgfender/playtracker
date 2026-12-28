@@ -1,4 +1,4 @@
-import { mountHousehold, family } from '../household.js';
+import { mountHousehold, householdTab, family } from '../household.js';
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
@@ -266,7 +266,7 @@ function savedTick(at, what) {
 export const SETTINGS_INDEX = [
   ['', [['ios-app', `${DEVICE} app`, 'settings', '#8e8e93', 'server library icloud device']]],
   ['People', [
-    ['household', 'Household', 'home', '#7656ff', 'members invitations devices privacy profiles switch family child pair account'],
+    ['household', 'Household', 'home', '#7656ff', 'members invitations devices privacy profiles switch family child children kids partner share people user pair account'],
   ]],
   ['Display', [
     ['appearance', 'Appearance', 'theme', BRAND.accent, 'theme dark light black auto mode night colour color accent density compact time format hours week monday sunday start page install app'],
@@ -299,6 +299,7 @@ export const SETTINGS_INDEX = [
 ];
 /** What people look for in Settings that lives elsewhere: found here too, and opened where it is. */
 const ELSEWHERE = [
+  { id: 'my-password', title: 'Your password and recovery code', sub: 'Household', ic: 'lock', c: '#6b7280', kw: 'change my personal password forgot recovery code login', when: () => !!family?.me, go: (open) => { householdTab('Privacy'); open('household'); } },
   { id: 'captures', title: 'Captures', sub: 'Its own page', ic: 'captures', c: '#06b6d4', kw: 'capture captures screenshot screenshots clips videos photos pictures album folder match', when: () => state.runtime !== 'ios', go: () => navigate('/captures') },
   { id: 'timer', title: 'Start a timer', sub: 'Times a game while you play it', ic: 'clock', c: '#14b8a6', kw: 'play timer stopwatch live now playing', when: () => !window.vestigoApp?.readOnly, go: () => startTimerSheet() },
 ];
@@ -479,7 +480,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, bk, reports, home, 
   hits.addEventListener('click', (e) => {
     const b = e.target.closest('[data-hit]');
     const x = b && found[b.dataset.hit];
-    if (x) x.go ? x.go() : open(x.pane, x.el);
+    if (x) x.go ? x.go(open) : open(x.pane, x.el);
   });
   backBtn.addEventListener('click', back);
   // a link within the page to another section (#metadata) opens it in place
