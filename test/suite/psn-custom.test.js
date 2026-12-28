@@ -2131,3 +2131,70 @@ describe('Catalogue, API description and joining imported PSN data', () => {
     assertHealthy(t);
   });
 });
+
+describe('PS3 and PS Vita games, from the list of trophy sets', () => {
+  const EARNED = [local(2010, 5, 3, 21), local(2010, 5, 4, 22), local(2010, 6, 1, 20)];
+  const set = (comm, name, platform, earned, last = EARNED.at(-1)) => ({
+    npServiceName: 'trophy', npCommunicationId: comm, trophyTitleName: name, trophyTitlePlatform: platform, trophyTitleIconUrl: `https://image.example/${comm}.png`,
+    definedTrophies: { bronze: 10, silver: 1, gold: 1, platinum: 1 }, earnedTrophies: { bronze: earned, silver: 0, gold: 0, platinum: 0 }, hiddenFlag: false, lastUpdatedDateTime: iso(last),
+  });
+  function world() {
+    const psn = fakePsn(psnTitle({ id: 'CUSA00001_00', name: 'Both Of Them', category: 'ps4_game', minutes: 600, first: T0 - 100 * DAY, last: T0 - 5 * DAY, count: 10, concept: 1 }));
+    psn.setList = [set('NPWR00100_00', 'Resistance 3', 'PS3', 3), set('NPWR00200_00', 'Gravity Rush', 'PSVITA', 1), set('NPWR00300_00', 'Both Of Them', 'PS4,PSVITA', 5),
+      set('NPWR00400_00', 'Never Earned', 'PS3', 0), set('NPWR00500_00', 'A PS5 Game', 'PS5', 4)];
+    psn.trophySets.set('NPWR00100_00', { service: 'trophy', trophies: [...EARNED.map((at, i) => trophy(i + 1, at)), trophy(4, null)] });
+    psn.trophySets.set('NPWR00200_00', { service: 'trophy', trophies: [trophy(1, EARNED[2])] });
+    return psn;
+  }
+  const older = (t) => t.db.prepare("SELECT * FROM entries WHERE ext_id LIKE 'NPWR%' ORDER BY ext_id").all();
+
+  test('they arrive with their trophies and no play time, and nothing else does', async (tc) => {
+    const t = await fresh(tc); const psn = world(); psn.setPage = 2;
+    const acc = await linkPsn(t);
+    assert.equal((await t.syncNow(acc.id)).status, 200);
+    assert.deepEqual(older(t).map((e) => [e.ext_id, e.title, e.playtime_min, e.last_played_at, JSON.parse(e.meta).category]), [
+      ['NPWR00100_00', 'Resistance 3', 0, EARNED[2], 'ps3_game'], ['NPWR00200_00', 'Gravity Rush', 0, EARNED[2], 'psvita_game']]);
+    assert.equal(psn.of('setList').length, 3, 'every page is read');
+    const a = (await t.api('GET', `/games/${older(t)[0].game_id}`)).body.achievements;
+    assert.deepEqual([a.total, a.unlocked], [4, 3]);
+    assert.ok(!psn.of('trophyTitles').some((c) => c.ids.some((id) => id.startsWith('NPWR'))), 'a set id is never asked for as a title');
+    assert.equal(await lifetimeTotal(t), 600);
+    assertHealthy(t);
+
+    // assumed hours, when they are on, are dated by those trophies
+    await t.api('PATCH', '/settings', { assumed_hours: true });
+    const s = (await t.api('GET', '/history/assumed')).body;
+    assert.equal(s.games, 2);
+    assert.ok(s.minutes > 0);
+  });
+
+  test('read once a day; between, and when Sony does not answer, they stay as they were', async (tc) => {
+    const t = await fresh(tc); const psn = world();
+    const acc = await linkPsn(t);
+    await t.syncNow(acc.id);
+    const before = JSON.stringify(older(t).map((e) => [e.id, e.playtime_min, e.last_played_at, e.missing_since, e.meta]));
+    clock.advance(2 * HOUR); await t.syncNow(acc.id);
+    assert.equal(psn.of('setList').length, 1);
+    clock.advance(DAY); psn.on.setList = () => new Response('{"error":{}}', { status: 503 });
+    assert.equal((await t.syncNow(acc.id)).status, 200);
+    psn.on.setList = () => new Response('{"trophyTitles":[],"totalItemCount":5}', { headers: { 'content-type': 'application/json' } });
+    assert.equal((await t.syncNow(acc.id)).status, 200);
+    assert.equal(JSON.stringify(older(t).map((e) => [e.id, e.playtime_min, e.last_played_at, e.missing_since, e.meta])), before);
+    psn.on.setList = null; psn.setList[1] = set('NPWR00200_00', 'Gravity Rush', 'PSVITA', 2, T0 + DAY);
+    await t.syncNow(acc.id);
+    assert.equal(older(t)[1].last_played_at, T0 + DAY, 'a trophy earned since moves its last played day');
+    assert.equal(playRows(t, older(t)[1].id).length, 0);
+    assertHealthy(t);
+  });
+
+  test('hours a file already gave such a game stay', async (tc) => {
+    const t = await fresh(tc); world();
+    const r = await t.api('POST', '/import', { games: [{ title: 'Resistance 3', platform: 'psn', account: 'GameTrack', playtime_minutes: 720, last_played: '2010-06-01' }] });
+    assert.equal(r.status, 200, r.text);
+    const acc = await linkPsn(t); await t.syncNow(acc.id);
+    assert.equal(await lifetimeTotal(t), 600 + 720);
+    clock.advance(DAY + HOUR); await t.syncNow(acc.id);
+    assert.equal(await lifetimeTotal(t), 600 + 720, 'at the next read too');
+    assertHealthy(t);
+  });
+});

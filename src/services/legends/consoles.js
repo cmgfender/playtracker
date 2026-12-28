@@ -101,6 +101,8 @@ export function copyConsoles(platform, meta) {
     const c = String(m.category || '');
     if (/^ps5/.test(c)) return { ...none, keys: ['ps5'] };
     if (/^ps4/.test(c)) return { ...none, keys: ['ps4'] };
+    if (/^ps3/.test(c)) return { ...none, keys: ['ps3'] };
+    if (/^psvita/.test(c)) return { ...none, keys: ['vita'] };
     if (/pspc|pc_game/.test(c)) return { ...none, place: 'pc' };
     return { ...none, keys: ['ps4', 'ps5'] };
   }

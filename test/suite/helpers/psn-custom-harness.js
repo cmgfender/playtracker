@@ -118,6 +118,7 @@ export class FakePSN {
     this.playing = [];          // basicPresences gameTitleInfoList
     this.presenceById = true;   // users/{accountId}/basicPresences answers (else 404 -> 'me')
     this.trophyTitles = new Map(); // npTitleId -> [{ npCommunicationId, npServiceName? }]
+    this.setList = [];             // every trophy set of the player (PS3 and Vita games are only here)
     this.trophySets = new Map();   // npCommunicationId -> { service, trophies: [...] } | { status }
     this.calls = [];
     this.queued = {};
@@ -173,6 +174,7 @@ export class FakePSN {
     if (u.host === 'm.np.playstation.com') {
       if (p === '/api/gamelist/v2/users/me/titles') return 'gamelist';
       if (/^\/api\/userProfile\/v1\/internal\/users\/[^/]+\/basicPresences$/.test(p)) return 'presence';
+      if (p === '/api/trophy/v1/users/me/trophyTitles') return 'setList';
       if (p === '/api/trophy/v1/users/me/titles/trophyTitles') return 'trophyTitles';
       if (/^\/api\/trophy\/v1\/users\/me\/npCommunicationIds\/[^/]+\/trophyGroups\/all\/trophies$/.test(p)) return 'trophies';
       if (/^\/api\/trophy\/v1\/npCommunicationIds\/[^/]+\/trophyGroups\/all\/trophies$/.test(p)) return 'trophyList';
@@ -245,6 +247,12 @@ export class FakePSN {
           primaryPlatformInfo: { onlineStatus: this.playing.length ? 'online' : 'offline', platform: 'PS5', lastOnlineDate: new Date(Date.now()).toISOString() },
           ...(this.playing.length ? { gameTitleInfoList: this.playing.map((p) => ({ npTitleId: p.id, titleName: p.title, format: p.format || 'PS5', launchPlatform: p.format || 'PS5', conceptIconUrl: 'https://image.api.playstation.com/x.png' })) } : {}),
         } });
+      }
+      case 'setList': {
+        if (!this.bearerOk(headers)) return json(401, { error: { code: 2241025, message: 'Invalid token' } });
+        const from = Number(rec.params.offset) || 0; const size = Math.min(this.setPage || 800, Number(rec.params.limit) || 100);
+        const page = this.setList.slice(from, from + size);
+        return json(200, { trophyTitles: page, totalItemCount: this.setList.length, ...(from + size < this.setList.length ? { nextOffset: from + size } : {}) });
       }
       case 'trophyTitles': {
         if (!this.bearerOk(headers)) return json(401, { error: { code: 2241025, message: 'Invalid token' } });
