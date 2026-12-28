@@ -244,7 +244,7 @@ function guideOf(r, items, byEntry, { isPlayed, inPlayed, now }) {
     };
   }
   if (!g && !pace && !you) return null;
-  return { about: g?.about || null, start: g?.start || null, pace, lines, you,
+  return { about: g?.about || null, start: g?.start || null, links: g?.links || [], pace, lines, you,
     // how its games are played, where that is not buy-and-finish: Warzone free to play, XIV an MMO
     plays: items.filter((it) => it.play).map((it) => ({ key: it.key, title: it.title, play: it.play })) };
 }

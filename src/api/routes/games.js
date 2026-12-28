@@ -57,6 +57,7 @@ function coverField(body) {
 
 export function register(r, app, ctx) {
   const { clamp, arr, db, settings, sync, dry, gameTitle, fix, FIX_Q, FIX_RET, getGame } = ctx;
+  const { gameStats } = app;
 
   // ---------- dashboard ----------
   r.get('/api/v1/summary', () => {
@@ -356,6 +357,18 @@ export function register(r, app, ctx) {
       + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise } | null, session_kind: 'tracked' | 'history' | null }] }. `
       + 'expansions: what each add-on took, oldest first, only where the platform groups the list by add-on (PlayStation) and something of it is unlocked: [{ entry_id, platform, key, group_id, name | null (not read yet), number (its place among the copy\'s add-ons), achievements: { unlocked, total }, first_unlock_at, last_unlock_at, completed_at | null, minutes | null (an estimate: the sittings from its first unlock to its last that hold its unlocks or lie nearest to one that does; null when no sitting holds any), sessions, basis: tracked | history | mixed | null }]. '
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
+  });
+
+  r.get('/api/v1/game-stats', async (c) => {
+    const ids = [...new Set(String(c.query.games || '').split(',').map((x) => Number(x)).filter((x) => Number.isSafeInteger(x) && x > 0))].slice(0, 100);
+    if (!ids.length) throw new HttpError(400, 'games: the ids of 1 to 100 games, comma-separated');
+    let playing = {};
+    if (c.query.fresh === 'true') [playing] = await Promise.all([gameStats.playing(ids), gameStats.read(ids)]);
+    return { ...gameStats.of(ids), playing };
+  }, {
+    summary: 'What games themselves counted about you, from Xbox (a game\'s "hero" stats) and Steam: matches won, enemies beaten and the like, in each game\'s own words. Not hours, and nothing Vestigo worked out',
+    query: { games: 'game ids, comma-separated (up to 100)', fresh: 'true: first read up to 3 copies that were never read or were played since, and ask Steam how many people play each game now. Without it, only what is kept is answered' },
+    returns: '{ games: [{ game_id, copies: [{ entry_id, platform, account_name, title, read_at, stats: [{ label, value, format: number|percent|minutes|text }] }] }] (games with none are left out), waiting (copies still to be read), playing: { game id: people playing it on Steam now } }',
   });
 
   // when you gave a rating (an imported one has no day of its own): what a forecast is graded against

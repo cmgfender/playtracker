@@ -16,6 +16,7 @@ import { datesCard, datesSheet, bindDates, dateWords, DATE_ROWS } from './status
 import { BRAND } from '../brand.js';
 import { thumb, watchThumbs } from './capture-thumbs.js';
 import { shows, shownStories } from '../show.js';
+import { gameStats } from '../gamestats.js';
 
 // =====================================================================
 // Game detail
@@ -456,6 +457,7 @@ export async function game(view, id, stale) {
     </div>
     ${strip}
     <div id="g-captures" hidden></div>
+    <div id="g-counts" data-info="gamestats" hidden></div>
     <div class="grid grid-main game-cols">${columns()}</div>
     ${fixPanel(g)}`;
   /** The two columns and where each one's last card ends; null where they are stacked (a narrow screen). */
@@ -542,6 +544,7 @@ export async function game(view, id, stale) {
   // (a phone opens on the story's first three chapters; the button is hidden where there is room for all)
   $('#g-story-more')?.addEventListener('click', (e) => { $('#g-story').classList.add('all'); e.currentTarget.remove(); });
   balance();
+  if (shows('gamestats')) gameStats($('#g-counts', view), g, stale);
   // Its newest captures, when the server has a captures folder: drawn once they are known, under the summary.
   if (state.runtime !== 'ios' && shows('captures')) {
     api(`/captures/game/${g.id}`, { live: true }).then((r) => {

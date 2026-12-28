@@ -64,9 +64,10 @@ for (const f of FRANCHISES) {
   // the guide: plain sentences, and lines (2 or more entries each, in release order) naming entries
   if (f.guide) {
     const gd = f.guide;
-    for (const k of Object.keys(gd)) if (!['about', 'start', 'lines'].includes(k)) say(f, `guide: unknown field ${k}`);
+    for (const k of Object.keys(gd)) if (!['about', 'start', 'lines', 'links'].includes(k)) say(f, `guide: unknown field ${k}`);
     for (const k of ['about', 'start']) if (gd[k] != null && (typeof gd[k] !== 'string' || !/[.!?]$/.test(gd[k].trim()) || gd[k].length > 320)) say(f, `guide.${k}: a sentence or two ending in a full stop, at most 320 characters`);
     if (!gd.about) say(f, 'guide.about is required');
+    for (const [name, url, note] of gd.links || []) if (!name || !/^https:\/\/[^\s"<>]+$/.test(url || '') || !note) say(f, `guide link ${name}: [name, https address, what is there]`);
     const names = new Set();
     for (const l of gd.lines || []) {
       const [name, note, ts] = Array.isArray(l) ? l : [];
