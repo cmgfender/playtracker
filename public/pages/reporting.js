@@ -31,6 +31,7 @@ function progress(st) {
   else if (st.snapshot) did = `Last sent ${ago(l.at)}.`;
   else did = l.sent ? `Sent ${plural(l.sent, st.unit)} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
   if (!st.busy && l?.ok && l.passed) did += ` ${plural(l.passed, st.unit)} had no match in ${esc(st.label)}.`;
+  if (!st.busy && l?.ok && l.refused) did += ` <span style="color:var(--bad-ink)">${plural(l.refused, st.unit)} did not go: ${esc(l.why)}.</span>`;
   const waits = !st.busy && st.pending && !st.snapshot ? ` ${plural(st.pending, st.unit)} waiting.` : '';
   const left = st.unmatched ? `<p class="tiny muted" style="margin:6px 0 0">${plural(st.unmatched, 'game')} left out: no IGDB match yet. <a class="link" href="#metadata">Game details</a> finds more.</p>` : '';
   return `<p style="margin:0"${st.busy ? ' class="pulse"' : ''}>${did}${waits}</p>${left}

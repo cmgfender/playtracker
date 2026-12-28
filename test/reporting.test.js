@@ -7,7 +7,7 @@ import { SyncService } from '../src/services/sync.js';
 import { Settings } from '../src/services/settings.js';
 import { Reporting } from '../src/services/reporting.js';
 import { takeSecrets } from '../src/services/secrets.js';
-import { ReportError } from '../src/reporting/common.js';
+import { ReportError, each } from '../src/reporting/common.js';
 import { homeassistant, snapshot } from '../src/reporting/homeassistant.js';
 import { ryot } from '../src/reporting/ryot.js';
 import { targets } from '../src/reporting/index.js';
@@ -270,4 +270,42 @@ test('Ryot: a finished game whose answer is lost is never added twice', async ()
     assert.equal(there.seen, sent.seen, `${how}: added once`);
     assert.equal(there.listed > 0, sent.listed > 0, how);
   }
+});
+
+test('one game a service will not take holds up no other, and says why', async () => {
+  const { db, add, settings } = library(); for (const x of 'ABCDEFG') add(x);
+  const asked = []; let no = new Set(['A', 'E']);
+  const t = shelf({ batch: 3, async send(rows) { return each(rows, async (r) => { asked.push(r.title); if (no.has(r.title)) throw new ReportError(`Shelf won’t hold ${r.title}`); }); } });
+  const r = new Reporting({ db, settings, targets: [t] }); setUp(r);
+  const last = await r.send('shelf');
+  assert.deepEqual([last.ok, last.sent, last.refused, last.why], [true, 5, 2, 'Shelf won’t hold A']);
+  assert.equal(r.status('shelf').pending, 2);
+  add('H'); asked.length = 0; await r.send('shelf');
+  assert.deepEqual(asked, ['A', 'E', 'H'], 'the same batch, in its own order');
+  assert.equal(r.status('shelf').last.sent, 1);
+  // nothing but refusals is a failure, looked at again within half an hour however often it fails
+  for (let i = 0; i < 6; i++) await assert.rejects(r.send('shelf'), /won’t hold A/);
+  assert.ok(r.retry.get('shelf').at - Date.now() <= 30 * 60_000);
+  no = new Set(); assert.equal((await r.send('shelf')).sent, 2);
+  assert.equal(r.status('shelf').last.refused, undefined);
+});
+
+test('a batch turned down whole goes last next time; a service that is away is left alone at once', async () => {
+  const { db, add, settings } = library(); for (const x of 'ABCDEF') add(x);
+  let calls = []; let err = null;
+  const t = shelf({ async send(rows) { calls.push(rows.map((r) => r.title).join('')); if (err) throw err; if (rows.some((r) => 'AC'.includes(r.title))) throw new ReportError('Shelf did not accept that'); return rows.map((r) => r.key); } });
+  const r = new Reporting({ db, settings, targets: [t] }); setUp(r);
+  await assert.rejects(r.send('shelf')); assert.deepEqual(calls, ['AB', 'CD'], 'two in a row: it stops');
+  calls = []; assert.equal((await r.send('shelf')).sent, 2); assert.deepEqual(calls.slice(0, 1), ['EF']);
+  calls = []; err = new ReportError('Could not reach Shelf', { whole: true }); await assert.rejects(r.send('shelf')); assert.equal(calls.length, 1);
+});
+
+test('a service that is slow to answer keeps no other one waiting', async () => {
+  const { db, add, settings } = library(); add('A'); let open;
+  const slow = shelf({ id: 'slow', send: (rows) => new Promise((ok) => { open = () => ok(rows.map((r) => r.key)); }) }); const quick = shelf();
+  const r = new Reporting({ db, settings, targets: [slow, quick] });
+  for (const id of ['slow', 'shelf']) r.configure(id, { config: { url: 'https://shelf.test/', token: 'T' }, on: true });
+  const round = r.tick(); await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(quick.got.length, 1); open(); await round;
+  assert.equal(r.status('slow').last.sent, 1);
 });
