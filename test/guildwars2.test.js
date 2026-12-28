@@ -114,3 +114,15 @@ test('a character whose made time is written another way is still the same one',
     assert.deepEqual(plays().map((p) => p.minutes), [60]);
   });
 });
+
+test('a new character with a deleted one\'s name adds its hours to the deleted one\'s, however long it was played', async () => {
+  const s = api(); s.make('Tybalt', 10, Date.now() - 20 * DAY, '2020-05-01T00:00:00Z');
+  const { svc, id, entry, earlier } = service();
+  await on(s, async () => {
+    await svc.sync(id);
+    // (deleted, made again and played for longer than the first, all between two syncs)
+    s.characters = []; s.make('Tybalt', 20, Date.now() - HOUR, '2024-05-01T00:00:00Z');
+    earlier(); await svc.sync(id);
+    assert.equal(entry().playtime_min, 30 * 60);
+  });
+});
