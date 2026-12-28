@@ -39,6 +39,7 @@ export function missingSignIn({ platform, config = {}, state = {} }) {
     case 'steam':
     case 'retroachievements':
     case 'guildwars2':
+    case 'bungie':
     case 'xbox': return !config.api_key;
     case 'drop':
     case 'gamescrobbler':

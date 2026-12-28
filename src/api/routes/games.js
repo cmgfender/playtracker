@@ -366,7 +366,7 @@ export function register(r, app, ctx) {
     if (c.query.fresh === 'true') [playing] = await Promise.all([gameStats.playing(ids), gameStats.read(ids)]);
     return { ...gameStats.of(ids), playing };
   }, {
-    summary: 'What games themselves counted about you, from Xbox (a game\'s "hero" stats) and Steam: matches won, enemies beaten and the like, in each game\'s own words. Not hours, and nothing Vestigo worked out',
+    summary: 'What games themselves counted about you, from Xbox (a game\'s "hero" stats), Steam and, for Destiny 2, Bungie: matches won, enemies beaten and the like, in each game\'s own words. Not hours, and nothing Vestigo worked out',
     query: { games: 'game ids, comma-separated (up to 100)', fresh: 'true: first read up to 3 copies that were never read or were played since, and ask Steam how many people play each game now. Without it, only what is kept is answered' },
     returns: '{ games: [{ game_id, copies: [{ entry_id, platform, account_name, title, read_at, stats: [{ label, value, format: number|percent|minutes|text }] }] }] (games with none are left out), waiting (copies still to be read), playing: { game id: people playing it on Steam now } }',
   });
