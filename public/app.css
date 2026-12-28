@@ -719,6 +719,9 @@ a > svg.ic-inline:last-child { margin-left: .25em; }
 .legend .lg-fine, .chart[data-fine] + .legend .lg-kind { display: none; }
 .chart[data-fine] + .legend .lg-fine { display: inline-flex; }
 #g-curve ~ .legend .dot[style*="--accent2"] { background: var(--mark2) !important; } /* (Sessions, as the bars under the curve are drawn) */
+/* (a game "By month" draws no strips of sessions and unlocks, and thin bars show all history as one shade) */
+#g-curve:not(:has(.curve)) ~ .legend span:has(> .dot:is([style*="--accent2"], [style*="--star"])) { display: none; }
+#g-curve:has([data-fine]) ~ .legend .dot[class*="basis-"] { background: color-mix(in srgb, var(--accent-mark) 48%, var(--panel)); }
 .basis-fine { background: color-mix(in srgb, var(--muted) 48%, var(--panel)); }
 .chart.heat { overflow-x: auto; scrollbar-width: thin; padding-bottom: 4px; }
 .chart.heat:focus-visible { outline-offset: 4px; border-radius: 6px; }
