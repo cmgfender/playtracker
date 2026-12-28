@@ -1,7 +1,7 @@
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
-import { keepRowEdit, leaveOut, reinferMany } from '../../services/inference.js';
+import { forgetRow, keepRowEdit, leaveOut, reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { checkDuplicate } from '../../services/duplicates.js';
 import { correctHours } from './librarian.js';
@@ -504,7 +504,9 @@ export function register(r, app, ctx) {
     rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     changeDuration(s, -s.minutes, pending);
-    // (these minutes were history too: left in it, the next time it is dated they would be back)
+    // (these minutes were history too: left in it, the next time it is dated they would be back.
+    // Its days are remembered, or the rest of the history would be spread over them again)
+    forgetRow(db, s);
     if (s.source === 'inferred') db.prepare('UPDATE entries SET baseline_min = MAX(0, baseline_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
     updateManualLastPlayed(s);
     return 'deleted';

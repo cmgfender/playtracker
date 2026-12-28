@@ -13,7 +13,7 @@ import { playerOf } from './accountmerge.js';
 import { fileOwner } from './fileowner.js';
 import { flushRollups } from './rollup.js';
 import { importAchievements } from './achievements.js';
-import { evidenceFor, mergeEvidence, reinferMany, KEEP_SPANS } from './inference.js';
+import { evidenceFor, mergeEvidence, reinferMany, keptChunks, keptStretches, KEEP_SPANS } from './inference.js';
 import { loggedSince, newDays, savedFile } from './newer-file.js';
 import { copyFamily, CONSOLE_META, familyOf, markSamePlay as markSame, NO_PLATFORM, beyondRounding, canonicalPlatform } from './platforms.js';
 import { readPlaythrough, insertPlaythrough } from './playthroughs.js';
@@ -766,23 +766,24 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   };
 
   /**
-   * What you changed on single rows of the history the file has (taken out of the charts, a note, times of
-   * your own), for an entry with none of its own here, dated as it was there. True if any was applied.
+   * What you changed on single rows of the history the file has (taken out of the charts, deleted, a note,
+   * times of your own), for an entry with none of its own here, dated as it was there. True if any was applied.
    */
   const fillRows = (entryId, row, { typed = false } = {}) => {
-    const out = []; const edits = [];
+    const out = []; const edits = []; const removed = [];
     for (const x of listOf(row.history_rows, KEEP_SPANS)) {
       const from = past(x?.from); const to = past(x?.to);
       if (!from || !(to >= from)) continue;
       if (x.left_out === true) out.push([from, to]);
+      if (Number.isSafeInteger(x.removed) && x.removed > 0) { removed.push([from, to, x.removed]); continue; }
       const start = past(x.started_at); const end = past(x.ended_at);
       const edit = { ...(typeof x.note === 'string' ? { note: x.note.slice(0, 2000) } : {}), ...(start && end > start ? { started_at: start, ended_at: end } : {}) };
       if (Object.keys(edit).length) edits.push([from, to, edit]);
     }
-    if (!out.length && !edits.length) return false;
+    if (!out.length && !edits.length && !removed.length) return false;
     const e = st.getEntry.get(entryId);
     const h = JSON.parse(e?.hist || '{}');
-    if (!e?.baseline_min || h.left_out || h.row_edits) return false;
+    if (!e?.baseline_min || h.left_out || h.row_edits || h.removed_rows) return false;
     // other dates chosen here: the file's rows are not these
     const x = row.history && typeof row.history === 'object' && !Array.isArray(row.history) ? row.history : {};
     const same = (h.mode === 'undated') === (str(x.mode ?? row.history_mode).toLowerCase() === 'undated')
@@ -790,6 +791,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (!typed && !same) return false;
     if (out.length) h.left_out = out;
     if (edits.length) h.row_edits = edits;
+    if (removed.length) h.removed_rows = removed;
     st.setHist.run(JSON.stringify(h), entryId);
     toInfer.add(entryId);
     return true;
@@ -1580,9 +1582,10 @@ export function* exportChunks(db, format = 'json') {
   const historyOf = (r) => {
     const h = JSON.parse(r.hist || '{}');
     const m = h.manual;
-    const win = m && (m.start || m.end) ? { start: iso(m.start), end: iso(m.end) } : {};
+    const parts = keptStretches(h);
+    const win = m && (m.start || m.end) ? { start: iso(parts[0]?.[0] ?? m.start), end: iso(parts.at(-1)?.[1] ?? m.end) } : {};
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
-      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
+      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && keptChunks(h).length ? { chunks: keptChunks(h).map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(parts.length ? { stretches: parts.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
@@ -1596,10 +1599,11 @@ export function* exportChunks(db, format = 'json') {
       ...(h.recent_min > 0 && !h.dated_seen ? { recent_minutes: h.recent_min, recent_days: h.recent_days || 14 } : {}),
       first_played: (r.account_id == null && r.ext_id?.startsWith('import:') && filePeriod(h)) || iso(h.first_played_at), date_added: iso(h.date_added), history: choice, ...(h.tracking_start ? { tracked_from: iso(h.tracking_start) } : {}), ...(h.last_played_at ? { played_before: iso(h.last_played_at) } : {}) };
   };
-  // what you changed on single rows of that history: taken out of the charts, a note, times of your own
+  // what you changed on single rows of that history: taken out of the charts, deleted, a note, times of your own
   const rowsOf = (r) => {
     const h = JSON.parse(r.hist || '{}');
     const list = [...(h.left_out || []).map(([a, b]) => ({ from: iso(a), to: iso(b), left_out: true })),
+      ...(h.removed_rows || []).map(([a, b, n]) => ({ from: iso(a), to: iso(b), removed: n })),
       ...(h.row_edits || []).map(([a, b, x]) => ({ from: iso(a), to: iso(b), ...(x.note != null ? { note: x.note } : {}), ...(x.started_at && x.ended_at ? { started_at: iso(x.started_at), ended_at: iso(x.ended_at) } : {}) }))];
     return list.length ? { history_rows: list } : {};
   };
