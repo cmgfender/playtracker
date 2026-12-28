@@ -9,7 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -1039,6 +1039,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (unsaved()) {
       asking = true;
       m.style.transform = '';
+      ov.style.removeProperty('--shown');
       const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
       asking = false;
       if (!go) { watchBack(); return; }
@@ -1095,22 +1096,17 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   let drag = null;
   mh.addEventListener('pointerdown', (e) => {
     if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button, a, input, select, textarea')) return;
-    drag = { y: e.clientY, t: performance.now(), dy: 0 };
+    drag = { y: e.clientY, sheet: sheetFollow(m) };
     mh.setPointerCapture?.(e.pointerId);
     m.classList.add('dragging');
   });
-  mh.addEventListener('pointermove', (e) => {
+  mh.addEventListener('pointermove', (e) => { if (drag) drag.sheet.move(e.clientY - drag.y); });
+  const release = (e) => {
     if (!drag) return;
-    drag.dy = Math.max(0, e.clientY - drag.y);
-    m.style.transform = drag.dy ? `translateY(${drag.dy}px)` : '';
-  });
-  const release = () => {
-    if (!drag) return;
-    const { dy, t } = drag;
+    const { sheet } = drag;
     drag = null;
     m.classList.remove('dragging');
-    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
-    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); leave(); } else m.style.transform = '';
+    if (sheet.release(e.type === 'pointercancel')) { haptic('light'); leave(); }
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);

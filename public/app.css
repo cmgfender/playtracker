@@ -4690,10 +4690,14 @@ html.in-app .toast.bad { background: var(--bad-solid); color: #fff; }
 html.in-app .toast-act { border: 0; color: var(--accent-ink); font-weight: 600; }
 html.in-app .toast.bad .toast-act { color: #fff; }
 /* sheets: the page dims behind them and stays sharp */
-html.in-app .overlay { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgb(0 0 0 / .35); }
+html.in-app .overlay { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgb(0 0 0 / calc(.35 * var(--shown, 1))); transition: background-color .25s; }
+/* (--shown: how much of a sheet under a finger is still up; touch.js) */
+html.in-app .overlay:has(> .modal.dragging) { transition: none; }
 @media (max-width: 600px) {
   html.in-app .modal:not(.palette) { border: 0; border-radius: 34px 34px 0 0; animation: sheet-in .4s cubic-bezier(.32, .72, 0, 1); }
-  html.in-app .overlay.closing .modal:not(.palette) { animation: down .25s cubic-bezier(.4, 0, 1, 1) forwards; }
+  /* let go on its way down, it goes on at the finger's speed; below its edge it is the same sheet, for a pull upward */
+  html.in-app .overlay.closing .modal:not(.palette) { animation: down var(--out-ms, .25s) var(--out-ease, cubic-bezier(.4, 0, 1, 1)) forwards; }
+  html.in-app .modal:not(.palette) { box-shadow: 0 60px 0 var(--panel); }
   html.in-app .modal .mh::before { top: 6px; width: 36px; height: 5px; margin-left: -18px; background: color-mix(in srgb, var(--text) 25%, transparent); }
   html.in-app .modal .mh .btn.icon { background: var(--panel2); }
   html.in-app .modal.dragging { transition: none; }
