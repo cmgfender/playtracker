@@ -109,6 +109,8 @@ export function register(r, app, ctx) {
   const DEVICE = '{ device (its own id), name, console?, state: on|off, at? }';
   r.post('/api/v1/homeassistant/device', (c) => {
     const b = c.body;
+    // A device signal alone cannot identify a player in a household.
+    if (app.consoleReport) return app.consoleReport(b);
     const key = consoleKey(b.console || b.name);
     const fam = key && familyOf(key);
     const linked = !fam ? [] : db.prepare('SELECT id, platform FROM accounts WHERE enabled = 1').all().filter((a) => familyOf(a.platform) === fam && !providers[a.platform]?.push);

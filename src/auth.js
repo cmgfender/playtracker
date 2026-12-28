@@ -17,7 +17,7 @@ export function hashPassword(pw) {
   return `scrypt:${salt}:${hash}`;
 }
 
-function verifyPassword(pw, stored) {
+export function verifyPassword(pw, stored) {
   const [, salt, hash] = String(stored).split(':');
   if (!salt || !hash) return false;
   const got = crypto.scryptSync(pw, salt, 32);
