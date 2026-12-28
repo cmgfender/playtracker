@@ -14,6 +14,7 @@ import { shows, shownReasons } from './show.js';
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
 export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60, '1h', '1 hour'], [120, '2h', '2 hours'], ['long', 'Long', 'A long session']];
 export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['tried', 'Give it a real try'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me'], ['outside', 'Not in my library']];
+const WHO = [['', 'Anyone'], ['solo', 'Just me'], ['couch', 'Couch'], ['online', 'Online']];
 const SNOOZE_DAYS = 7;
 const LONG_DAYS = 30; // "Too long for now"
 const TIME_HOLDS = 6 * 3_600_000; // the time you have is about now: after this it starts from what you usually play at the hour
@@ -29,11 +30,11 @@ function prefs() {
     at: Number(p.at) || 0, // when the time was last chosen
   };
 }
-function savePrefs(p) { try { localStorage.setItem(LS, JSON.stringify({ ...p, q: undefined })); } catch { /* private mode */ } }
+function savePrefs(p) { try { localStorage.setItem(LS, JSON.stringify({ ...p, q: undefined, who: undefined })); } catch { /* private mode */ } }
 
 // Home's round in progress, kept across re-renders of the page (seed, games already shown, the answer)
 let homeRound = null;
-const roundKey = (p) => `${p.minutes}|${p.mode}|${p.platform}|${p.chase}|${p.q || ''}`;
+const roundKey = (p) => `${p.minutes}|${p.mode}|${p.platform}|${p.chase}|${p.q || ''}|${p.who || ''}`;
 
 /** A typical length as said aloud: to the nearest 5 minutes from half an hour up. */
 export const about = (m) => fmtMin(m >= 30 ? Math.round(m / 5) * 5 : m);
@@ -59,6 +60,7 @@ const skeleton = '<div class="sg-main sg-skel" aria-hidden="true"><div class="co
 export function mountSuggest(host, { card = true, platforms = [], close = null } = {}) {
   let p = prefs();
   p.q = (card && homeRound?.q) || ''; // what was typed: for this visit, not kept as a choice
+  p.who = (card && homeRound?.who) || ''; // who is here is about now, too
   let seq = 0;
   const hid = card ? 'sg-h' : null;
   host.innerHTML = `${card ? `<div class="card-h"><h2 id="${hid}">What should I play?</h2><span class="tiny muted sg-count" data-sg-count></span></div>` : ''}
@@ -66,6 +68,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       <div class="seg sg-time" aria-label="Time you have">${TIMES.map(([v, l, full]) => `<button type="button" data-sg-min="${v}" class="${String(p.minutes) === String(v) ? 'on' : ''}" aria-label="${full}">${l}</button>`).join('')}</div>
       <select class="input sg-sel" data-sg-mode aria-label="Mood">${MODES.map(([v, l]) => `<option value="${v}" ${p.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       ${platforms.length > 1 ? `<select class="input sg-sel" data-sg-plat aria-label="Platform"><option value="">All platforms</option>${platforms.map((x) => `<option value="${esc(x)}" ${p.platform === x ? 'selected' : ''}>${esc(plat(x).label)}</option>`).join('')}</select>` : ''}
+      <select class="input sg-sel" data-sg-who aria-label="Who’s playing">${WHO.map(([v, l]) => `<option value="${v}" ${p.who === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <button type="button" class="chip${p.chase ? ' on' : ''}" data-sg-chase ${p.mode === 'finish' ? '' : 'hidden'} title="Also beaten games that have achievements left">Include beaten</button>
       <form class="sg-ask" role="search" data-sg-ask><input class="input" type="search" name="q" maxlength="160" autocomplete="off" enterkeyhint="search" aria-label="Say what you’re after" placeholder="Or say it: “rainy night”" value="${esc(p.q)}"><button type="submit" class="btn icon" aria-label="Find">${icon('search')}</button></form>
     </div>
@@ -83,7 +86,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   const live = host.querySelector('[data-sg-live]');
   const say = (t) => { live.textContent = ''; requestAnimationFrame(() => { live.textContent = t; }); };
 
-  const fresh = () => ({ q: p.q, key: roundKey(p), seed: null, first: null, seen: [], data: null, order: null });
+  const fresh = () => ({ q: p.q, who: p.who, key: roundKey(p), seed: null, first: null, seen: [], data: null, order: null });
   const told = new Set(); // games this page has said were on screen
   let looking = null;
   let watcher = null;
@@ -99,6 +102,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (p.platform) q.platform = p.platform;
     if (p.chase && p.mode === 'finish') q.chase = 'true';
     if (p.q) q.q = p.q;
+    if (p.who) q.who = p.who;
     if (round.seed != null) q.seed = String(round.seed);
     if (round.seen.length) q.exclude = round.seen.join(',');
     try {
@@ -149,7 +153,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const mood = !d.tonight ? '' : `<p class="small muted sg-note" data-sg-tonight><span>Not in the mood for ${d.tonight.games.map((g) => esc(g.title)).join(', ')}. Back to normal at ${new Date(d.tonight.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span> <button class="link linkbtn" data-sg-act="cheer">Reset</button></p>`;
     if (!picks.length) {
       const ex = d.excluded_counts;
-      const why = [ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`,
+      const why = [ex.not_who && `${plural(ex.not_who, 'game')} not known to be for ${{ solo: 'playing alone', couch: 'playing together on the couch', online: 'playing online' }[p.who] || 'that'}`, ex.platform && `${plural(ex.platform, 'game')} on other platforms`, setAside && `${plural(setAside, 'game')} set aside`, ex.completed + ex.dropped + ex.beaten && `${plural(ex.completed + ex.dropped + ex.beaten, 'game')} finished or dropped`,
         ex.ruled_out && `${plural(ex.ruled_out, 'game')} of a kind you never want (Your taste)`, ex.just_played && 'the game you are in the middle of', ex.wishlist && `${plural(ex.wishlist, 'game')} on your wishlist`, ex.hidden && plural(ex.hidden, 'hidden game')].filter(Boolean);
       body.innerHTML = `${asked}${mood}<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b>${why.length ? ` Left out: ${why.join(', ')}.` : ' Add games or connect an account, and picks appear here.'}</p></div>${foot}`;
       return;
@@ -159,8 +163,8 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     // steam:// starts a game on a computer: on a phone, and in the iPhone app, the button did nothing
     const launch = state.runtime !== 'ios' && !window.vestigoApp && matchMedia('(any-pointer: fine)').matches ? m.launch_url : null;
     // an alternate's line: what sets it apart (the time fit and the status say little next to the main pick), else what it is
-    const line = (a) => (a.reasons.find((r) => ['vibe', 'forecast', 'series_next', 'like_liked', 'edition', 'last_sitting'].includes(r.id))?.text || a.about
-      || a.reasons.find((r) => !['fit', 'fit_long', 'series_before', 'reviews_worse', 'status', 'passed', 'taste', 'tonight'].includes(r.id))?.text || a.reasons[0]?.text || '');
+    const line = (a) => (a.reasons.find((r) => ['vibe', 'before_sequel', 'forecast', 'series_next', 'like_liked', 'edition', 'last_sitting'].includes(r.id))?.text || a.about
+      || a.reasons.find((r) => !['fit', 'fit_long', 'series_before', 'reviews_worse', 'busy_long', 'status', 'passed', 'taste', 'tonight'].includes(r.id))?.text || a.reasons[0]?.text || '');
     body.innerHTML = `${asked}${mood}${m.mode_match ? '' : `<p class="small muted sg-nomatch">Nothing in your library fits “${esc(label)}” yet; this is the closest.</p>`}
       <div class="sg-main">
         <a class="sg-cover" href="/game/${m.game_id}" data-link tabindex="-1" aria-hidden="true">${cover(m)}</a>
@@ -169,7 +173,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
           <div class="sg-meta small muted">${metaLine(m)}</div>
           ${m.about ? `<p class="sg-about small">${esc(m.about)}</p>` : ''}
           <ul class="sg-why">${m.reasons.map((r) => {
-            const info = r.id === 'fit_long' || r.id === 'series_before' || r.id === 'reviews_worse' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
+            const info = r.id === 'fit_long' || r.id === 'series_before' || r.id === 'reviews_worse' || r.id === 'busy_long' || r.id === 'alike' || r.id === 'passed' || r.id === 'taste' || r.id === 'tonight' || (r.id === 'fit' && m.typical_session_source !== 'game');
             return `<li class="${info ? 'neg' : ''}" data-r="${esc(r.id)}">${icon(info ? 'info' : 'check', 'ic-16')}<span>${esc(r.text)}${r.id === 'series_before' ? ` <a class="link" href="/game/${r.value}" data-link>See it</a>` : ''}</span></li>`;
           }).join('')}</ul>
         </div>
@@ -201,7 +205,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const empty = (b, text) => { body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>${b}</b> ${text}</p></div>`; };
     if (d.needs === 'igdb') return empty('This needs game details from IGDB.', 'Vestigo only knows the games in your library by itself. IGDB is free: <a class="link" href="/settings#metadata" data-link>set it up in Settings</a>.');
     if (d.needs === 'platform') return empty('Vestigo can’t tell which games you could play.', p.platform ? 'It doesn’t know what this platform runs. Choose another one.' : 'Connect an account, or add a game and say what you played it on.');
-    if (!picks.length) { body.innerHTML = `${asked}<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b> ${d.asked ? 'No well-known game you don’t have fits those words.' : 'You have every well-known game here, or set it aside.'}</p></div>${foot}`; return; }
+    if (!picks.length) { body.innerHTML = `${asked}<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b> ${d.asked ? 'No game IGDB rates fits those words that you don’t have.' : d.who ? 'No well-known game you don’t have is known to be for that.' : 'You have every well-known game here, or set it aside.'}</p></div>${foot}`; return; }
     const n = d.no_forecast;
     const best = 'These are the ones IGDB’s players rate highest.';
     const how = !shows('ratings') ? '' : d.forecast ? `Highest guess first, from the ${d.forecast.ratings.toLocaleString()} games you rated. On those, a guess is off by about ${Math.round(d.forecast.error * 5) / 10} stars.`
@@ -344,7 +348,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       p.mode = e.target.value;
       controls();
       changed();
-    } else if (e.target.matches('[data-sg-plat]')) { p.platform = e.target.value; changed(); }
+    } else if (e.target.matches('[data-sg-plat]')) { p.platform = e.target.value; changed(); } else if (e.target.matches('[data-sg-who]')) { p.who = e.target.value; changed(); }
   });
   host.querySelector('[data-sg-ask]').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -563,6 +567,7 @@ async function tuneModal(game, p, onChange) {
         if (p.minutes != null && p.mode !== 'outside') body.minutes = p.minutes;
         if (p.platform) body.platform = p.platform;
         if (p.q) body.q = p.q;
+        if (p.who) body.who = p.who;
         try {
           const r = await api('/suggest/taste/preview', { method: 'POST', body });
           if (my !== seq || !el.isConnected) return;

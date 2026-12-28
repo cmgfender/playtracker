@@ -6,6 +6,7 @@
 // (Final Fantasy's numbered games), so an unplayed predecessor is only said, with a way to it, and moves nothing.
 import { memo, dayKey } from './stats.js';
 import { franchiseIndex } from './franchises.js';
+import { upcomingReleases, span, spoken } from './upcoming.js';
 
 const PLAYED = new Set(['finished', 'playing', 'played', 'dropped']);
 const LIKED = 8; // out of 10
@@ -60,3 +61,40 @@ function work(db, now) {
 /** "Next after Mass Effect 2, which you rated 4.5 of 5" */
 export const afterText = ({ title, rating }) => `Next after ${title}, which you ${rating != null ? `rated ${rating / 2} of 5` : 'finished'}`;
 export const isLiked = ({ rating }) => rating >= LIKED;
+
+// ---------------------------------------------------------------- before the next one comes out
+const SOON = 180; // days
+const DAY = 86_400_000;
+const NUMBER = /\s+(?:\d{1,2}|[ivx]{1,5})$/i;
+/** What a series' games share of their names: "Hades II" and "Hades", "Hollow Knight: Silksong" and "Hollow Knight". */
+export function stemOf(title) {
+  const t = String(title || '').replace(/[™®©]/g, '').split(/\s*[:–—]\s*|\s+-\s+/)[0].replace(NUMBER, '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/^the\s+/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return t.length >= 3 ? t : null;
+}
+/**
+ * The games to finish before the next in their series, one you wish for, comes out within half a year:
+ * Map(game id -> { title, on, date (as said) }). For each only the last one before it that you have, and only
+ * while you have not finished or dropped it. Series are told by name: IGDB's take in far more (all of Mario).
+ */
+export function beforeSequel(db, now = Date.now()) {
+  return memo(db, `suggest-sequel:${dayKey(now)}`, () => {
+    const out = new Map(); const today = dayKey(now); const last = dayKey(now + SOON * DAY);
+    const soon = upcomingReleases(db, now).releases.filter((r) => !r.out && span(r.on).last >= today && span(r.on).first <= last && stemOf(r.title));
+    if (!soon.length) return out;
+    const by = new Map();
+    for (const g of db.prepare(`SELECT g.id, g.title, g.status, m.release_date released FROM games g LEFT JOIN game_meta m ON m.game_id = g.id
+      WHERE g.hidden = 0 AND g.status <> 'wishlist' AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) ORDER BY m.release_date, g.id`).iterate()) {
+      const stem = stemOf(g.title);
+      if (stem) by.set(stem, [...(by.get(stem) || []), g]);
+    }
+    for (const r of soon) {
+      // (with no release date the order is not known: only the one game of the name will do)
+      const all = by.get(stemOf(r.title)) || [];
+      const prev = all.every((g) => g.released != null) || all.length === 1 ? all.at(-1) : null;
+      if (!prev || ['beaten', 'completed', 'dropped'].includes(prev.status) || out.has(prev.id)) continue;
+      const date = r.precision === 'day' ? `on ${new Date(`${r.on}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}` : `in ${spoken(r.on)}`;
+      out.set(prev.id, { title: r.title, on: r.on, date });
+    }
+    return out;
+  });
+}

@@ -2,7 +2,8 @@
 // highest first.
 //
 // The games come from IGDB: some 1,500 of the best rated and best known on what you play on, asked for by
-// platform alone (nothing about your library is sent) and kept in memory for half a day. Left out are games
+// platform alone (nothing about your library is sent) and kept in memory for half a day. Words you type are
+// looked for in all of IGDB (widened()). Left out are games
 // you have in any edition, hidden, played or wished for; bundles, add-ons, demos and editions; what is not
 // out yet; and what you said is not for you.
 //
@@ -19,11 +20,11 @@ import { systemIds } from './classics.js';
 import { playedOn, PLAYED_ON } from './playedon.js';
 import { familyOf, MANY_CONSOLES } from './platforms.js';
 import { tuned, lean, traits, NEVER, LEAN_CAP } from './gametaste.js';
-import { vibeText } from './vibes.js';
+import { VIBES, vibeText } from './vibes.js';
 import { tagsOfIgdb } from './steamtags.js';
 import { reviewsOfIgdb } from './steamreviews.js';
 import { forecastsOutside, ratedGames, MIN_RATINGS } from './enjoyment.js';
-import { parseAsk, fitting, libraryFacts, addTag } from './ask-games.js';
+import { parseAsk, fitting, fold, libraryFacts, addTag, playsWith, WHO } from './ask-games.js';
 import { seriesSteps, afterText } from './suggest-order.js';
 import { workOf, twoGames, reviewWhy, forecastWhy, forecastSummary, firstSentence, NOT_A_GAME } from './suggest.js';
 
@@ -97,16 +98,16 @@ function read(g) {
 
 const pools = new WeakMap(); // igdb -> Map(platform ids -> { at, games: Promise })
 /** The games on these platforms. One request at a time for each; an answer that fails is asked for again next time. */
-async function gamesOn(igdb, ids, now) {
+const gamesOn = (igdb, ids, now) => list(igdb, ids.join(','), now, () => igdb.wellKnown(ids));
+async function list(igdb, key, now, ask) {
   if (!pools.has(igdb)) pools.set(igdb, new Map());
   const kept = pools.get(igdb);
-  const key = ids.join(',');
   const had = kept.get(key);
   if (had && now - had.at < KEEP && now >= had.at) return had.games;
-  const next = { at: now, games: igdb.wellKnown(ids).then((list) => list.map(read).filter(Boolean)) };
+  const next = { at: now, games: ask().then((found) => found.map(read).filter(Boolean)) };
   kept.delete(key);
   kept.set(key, next);
-  while (kept.size > 4) kept.delete(kept.keys().next().value);
+  while (kept.size > 8) kept.delete(kept.keys().next().value);
   try { return await next.games; } catch (err) {
     if (kept.get(key) === next) kept.delete(key);
     if (had) { kept.set(key, had); return had.games; } // (this morning's list beats none)
@@ -179,6 +180,27 @@ function likeText(loved, g) {
   return null;
 }
 
+/**
+ * The well-known games, and with words typed those of all of IGDB that fit them. What words mean to IGDB is
+ * asked for (genres, years, and words left over, which it looks for in names and summaries); the rest,
+ * like how a game feels, is judged here.
+ */
+async function widened(db, igdb, pool, ids, q, now) {
+  if (!q || typeof igdb.matching !== 'function') return pool;
+  const like = q.like ? libraryLike(db, q.like) : null;
+  const what = { groups: [...q.any, ...q.vibes.map((v) => VIBES[v].igdb).filter((names) => names.length), ...(like?.length ? [like] : [])], from: q.from, to: q.to, terms: q.terms };
+  if (!what.groups.length && !what.from && !what.to && !what.terms.length) return pool;
+  try {
+    const more = await list(igdb, `${ids.join(',')}|${JSON.stringify(what)}`, now, () => igdb.matching(ids, what));
+    return [...new Map([...pool, ...more].map((g) => [g.id, g])).values()];
+  } catch { return pool; } // (the well-known ones still answer)
+}
+/** The genres and themes of the library's game of that name. */
+function libraryLike(db, name) {
+  const g = db.prepare('SELECT id, title FROM games WHERE hidden = 0').all().filter((x) => fold(x.title) === name || fold(x.title).startsWith(`${name} `)).sort((a, b) => a.title.length - b.title.length || a.id - b.id)[0];
+  return g ? db.prepare("SELECT name FROM game_tags WHERE game_id = ? AND kind IN ('genre', 'theme') AND name <> 'Indie'").all(g.id).map((t) => t.name) : null;
+}
+
 /** How long these take, asked for once a game; an IGDB that cannot say is asked again next time. */
 async function mainStories(igdb, games) {
   const unasked = games.filter((g) => g.main === undefined);
@@ -206,21 +228,23 @@ const praise = (g) => (g.score - 75) * Math.sqrt(g.votes / (g.votes + 20));
  */
 export async function suggestOutside(db, igdb, opts = {}) {
   const now = opts.now ?? Date.now();
+  const who = opts.who || null;
+  if (who && !Object.hasOwn(WHO, who)) throw new HttpError(400, `who must be one of ${Object.keys(WHO).join(', ')}`);
   const wanted = new Set(String(opts.platform || '').split(',').map((x) => x.trim()).filter(Boolean));
   const out = {
     mode: 'outside', mode_label: 'Not in my library', platform: wanted.size ? [...wanted].join(',') : null, count: opts.count ?? 3, needs: null, picks: [], considered: 0,
-    excluded_counts: { in_library: 0, not_for_me: 0, ruled_out: 0, unreleased: 0, shown: 0, not_asked: 0 }, asked: null, forecast: null, no_forecast: null,
+    excluded_counts: { in_library: 0, not_for_me: 0, ruled_out: 0, unreleased: 0, shown: 0, not_asked: 0, not_who: 0 }, who, asked: null, forecast: null, no_forecast: null,
   };
   if (!igdb?.configured()) return { ...out, needs: 'igdb' };
   const ids = platformIds(db, wanted);
   if (!ids.length) return { ...out, needs: 'platform' };
   const ask = opts.q != null && opts.q !== '' ? parseAsk(opts.q, new Date(now).getFullYear()) : null;
-  const pool = await gamesOn(igdb, ids, now);
+  const pool = await widened(db, igdb, await gamesOn(igdb, ids, now), ids, ask, now);
   const set = opts.taste ?? tuned(db);
   if (ask?.min || ask?.max || set.dial.length) await mainStories(igdb, pool);
   // how games feel is only asked for when it matters, the best rated first
   const says = opts.steam?.tags?.on() !== false;
-  const feels = ask?.vibes.length || ask?.unvibes.length || Object.keys(set.vibe).length;
+  const feels = ask?.vibes.length || ask?.unvibes.length || Object.keys(set.vibe).length || who === 'couch'; // (IGDB seldom says a game splits the screen)
   const byPraise = pool.map((g) => [praise(g), g.id]).sort((a, b) => b[0] - a[0]).map(([, id]) => id);
   const steam = !says ? new Map() : feels && opts.steam?.tags ? await opts.steam.tags.outside(byPraise) : tagsOfIgdb(db, byPraise);
 
@@ -239,6 +263,11 @@ export async function suggestOutside(db, igdb, opts = {}) {
     if (reason) out.excluded_counts[reason]++; else left.push(g);
   }
 
+  if (who) {
+    const all = left.length;
+    left = left.filter((g) => playsWith(who, { kinds: new Set([...g.tags.mode, ...g.tags.genre]), steam: steam.get(g.id) }));
+    out.excluded_counts.not_who = all - left.length;
+  }
   let felt = new Map();
   if (ask) {
     const fits = asked(db, ask, left, steam);

@@ -30,7 +30,7 @@ function fakeIgdb() {
       const ids = list('where id');
       if (ids) return send(200, f.catalog.filter((g) => ids.includes(g.id)));
       const on = list('platforms'); const types = list('game_type');
-      const [, sort] = body.match(/sort (\w+) desc/); const offset = Number(body.match(/offset (\d+)/)[1]);
+      const [, sort] = body.match(/sort (\w+) desc/); const offset = Number(body.match(/offset (\d+)/)?.[1] || 0);
       send(200, f.catalog.filter((g) => g.platforms.some((p) => on.includes(p.id)) && types.includes(g.game_type) && !g.version_parent && g.total_rating && g.total_rating_count >= 20 && g.first_release_date)
         .sort((a, b) => b[sort] - a[sort]).slice(offset, offset + 500));
     });
@@ -107,7 +107,7 @@ describe('not in my library', () => {
     assert.deepEqual([titles(more), more.excluded_counts.shown], [['Fine', 'Middling'], 2]);
   });
 
-  test('a few plain words narrow the games, read here and never sent', async () => {
+  test('a few plain words narrow the games; IGDB is asked for them, and never for a game of yours', async () => {
     const RPG = [{ id: 12, name: 'Role-playing (RPG)' }]; const co = [{ id: 3, name: 'Co-operative' }];
     known('Old Quest', 90, { genres: RPG, first_release_date: secs(1997) });
     const short = known('New Quest', 85, { genres: RPG, game_modes: co, summary: 'A small quest about owls. And more.' });
@@ -125,7 +125,8 @@ describe('not in my library', () => {
     assert.deepEqual(titles(await get({ q: 'like Old Quest' })).sort(), ['Endless Quest', 'New Quest'], 'one you do not have');
     r = await get({ q: 'zzyzx' });
     assert.deepEqual([r.picks, r.asked.ignored], [[], ['zzyzx']]);
-    assert.ok(!fake.bodies.some((b) => /owls|zzyzx|My Quest/i.test(b)));
+    assert.ok(fake.bodies.some((b) => b.includes('summary ~ *"owls"*')));
+    assert.ok(!fake.bodies.some((b) => /My Quest/i.test(b)), 'its genres are, its name is not');
   });
 
   test('the next in a series you finished says so', async () => {
