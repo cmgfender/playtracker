@@ -10,7 +10,7 @@
 // category at a time.
 import { esc, fmtDate, fmtMin, bigTime, icon, api, plural, cover, imgSrc, monogram } from '../app.js';
 import { emptyState, shareButton, bindShare, fmtRarity, dayKey } from './shared.js';
-import { secretDoor, secretsPage } from './secret-trophies.js';
+import { secretDoor } from './secret-trophies.js';
 import { BRAND } from '../brand.js';
 import { shows, shownTrophies } from '../show.js';
 
@@ -212,7 +212,6 @@ function firstsRow(m) {
 
 export async function milestonesPage(view, stale) {
   const q = new URLSearchParams(location.search);
-  if (q.get('view') === 'secrets') return secretsPage(view, stale, q);
   const st = { cat: CAT[q.get('category')] ? q.get('category') : '', every: q.get('show') === 'all' };
   const [all, life, rec] = await Promise.all([
     api('/stats/milestones?all=true&limit=1000'),

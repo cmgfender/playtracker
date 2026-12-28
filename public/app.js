@@ -1449,7 +1449,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', secrets: 'Secret trophies', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   captures: 'Captures', month: 'Month in review', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
@@ -1620,7 +1620,7 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
+const PARENT = { secrets: '/milestones', tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1629,7 +1629,7 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
+const PARENT_LABEL = { '/milestones': 'Trophy case', '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -1830,9 +1830,11 @@ export async function route({ focus = false } = {}) {
   const view = beginView();
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
-  for (const [re, name] of ROUTES) {
+  for (const [re, routeName] of ROUTES) {
     const m = re.exec(p);
     if (!m) continue;
+    // Secret trophies share the Trophy case's address, but are a page of their own: named, with Back to the case
+    const name = routeName === 'milestones' && new URLSearchParams(location.search).get('view') === 'secrets' ? 'secrets' : routeName;
     state.view = name;
     setTitle(name === 'wrapped' ? `${m[1]} in review` : PAGE_TITLES[name]);
     // a page that answers within 150ms replaces the old one directly: no skeleton flash
