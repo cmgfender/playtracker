@@ -90,7 +90,7 @@ function cards(list) {
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
     <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you already use. All of this is optional, and nothing is sent until you set one up and turn it on.</p>
-    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This couldn’t be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */
