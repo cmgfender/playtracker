@@ -3481,6 +3481,20 @@ html.big-type .sp-hero .lg-stand .badge { display: block; padding: 6px 14px; bor
 html.big-type .sl-card .ttl { max-width: none; font-size: min(1.3125rem, 11vw); }
 html.big-type .sl-next { -webkit-line-clamp: none; }
 /* the games stand in a list: a small cover, and its name beside it */
+/* forms with two boxes side by side: under each other, or a date and a month's name are cut ("12/28/2", "Septembe") */
+html.big-type .say-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "on" "from" "to" "hours"; }
+html.big-type .say-session .say-grid { grid-template-areas: "from" "hours"; }
+@media (max-width: 350px) { /* (the smallest phones, too) */
+  .say-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "on" "from" "to" "hours"; }
+  .say-session .say-grid { grid-template-areas: "from" "hours"; }
+  .ag-hist .seg { display: flex; }
+  .ag-hist .seg button { flex: 1 1 auto; padding-inline: 8px; white-space: normal; }
+}
+html.big-type #era-f .grid-2 .row { flex-wrap: wrap; }
+html.big-type #era-f .grid-2 .row > select { width: 100%; }
+html.big-type .add-alt .link { text-align: start; }
+/* (the longest label, "Everything", in one piece) */
+html.big-type .ttb .mrow { grid-template-columns: 5.6em minmax(20px, 1fr) auto; }
 html.big-type :is(.sp-wall, .sp-nums) { grid-template-columns: minmax(0, 1fr); }
 html.big-type :is(.sp-wall, .sp-nums) .sp-t { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 14px; align-content: start; }
 html.big-type :is(.sp-wall, .sp-nums) .sp-art { grid-row: 1 / 4; align-self: start; }
