@@ -180,7 +180,7 @@ export async function accountModal(platforms, existing = null, label = existing?
         </ol></div>`}
         <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${info.about ? `<p class="small muted">${esc(info.notes)}</p>` : ''}${capabilityTable(info)}</details>
       </form>`,
-      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Unlink account" title="Unlink account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : connect}</button>`,
+      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Disconnect account" title="Disconnect account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : connect}</button>`,
       onMount(el, close) {
         bindScheduleFields(el, 'a_');
         bindAddressHints(el, info.label);
@@ -357,10 +357,10 @@ export async function accountModal(platforms, existing = null, label = existing?
           const hidden = a.hidden_games ? ` This account includes ${plural(a.hidden_games,'hidden game')}.` : '';
           const pause = !a.push && a.enabled ? ' To stop automatic checks and keep everything, cancel and choose Pause.' : '';
           const message = info.group === 'stats' ? `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong><br><br>Its numbers leave your game pages. Your games, hours and history stay. Connect it again to bring the numbers back.`
-            : `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
+            : `<strong>Disconnect <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
             `This removes ${time ? `<strong>${time}</strong>, plus ` : ''}this account’s sessions, session notes and achievements. Reconnecting may only restore totals.${pause}<br><br>` +
             'Your other accounts and manual plays stay. Games with your own status, dates, rating, game notes, favorite, custom name or chosen IGDB match stay too.';
-          if (!(await confirmBox(message, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(message, { ok: 'Disconnect & delete', danger: true, title: 'Disconnect account?' }))) return;
           ++revision;
           el.inert=true;
           try {

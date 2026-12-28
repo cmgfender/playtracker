@@ -328,7 +328,7 @@ describe('insights on a hand-built library', () => {
       'Biggest day: 5h on March 10, 2026.',
       'Best week: 7h in the week of March 9, 2026.',
       'Longest streak: 4 days in a row (March 14, 2026 to March 17, 2026).',
-      'Alpha was 49% of your play time (14h).',
+      'Alpha was 49% of your playtime (14h).',
       'You play most on Tuesdays (49% of tracked play).',
       'Most of your timed play is in the evening (6 PM to midnight): 78%.',
       'First tracked session: Gamma on March 18, 2025.',

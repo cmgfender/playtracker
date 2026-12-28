@@ -465,7 +465,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.match(await sec('yoy').locator('.ins-lead').innerText(), /so far/);
       assert.ok(await n('library', '.mrow') >= 4, 'status and platform rows');
       assert.equal(await n('library', '.chart.scatter svg'), 1, 'completion vs hours');
-      assert.equal(await page.locator('#view .ins-none', { hasText: 'Could not load' }).count(), 0);
+      assert.equal(await page.locator('#view .ins-none', { hasText: 'Couldn’t load' }).count(), 0);
       const charts = await chartReport(page);
       assert.ok(charts.length >= 9, `${charts.length} charts`);
       assert.deepEqual(chartProblems('/insights', charts), []);

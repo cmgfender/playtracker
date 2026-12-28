@@ -100,7 +100,7 @@ test('when you start: weeknights and weekends apart when they differ; a start af
     }
     w.done();
     const f = find(w.d, '365d', 'starts');
-    assert.equal(text(f), 'You usually start around 7 p.m. on weeknights and around midnight on Friday and Saturday.');
+    assert.equal(text(f), 'You usually start around 7 PM on weeknights and around midnight on Friday and Saturday.');
   } finally { w.a.close(); }
 });
 

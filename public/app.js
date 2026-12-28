@@ -591,7 +591,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached && (live || state.household || householdNeedsLiveStatus())) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached && (live || state.household || householdNeedsLiveStatus())) throw Object.assign(new Error('Couldn’t confirm your sign-in'), { offline: true });
   if (cached) {
     if (view) view.saved = true;
     setOffline(Number(cached) || Date.now());
@@ -610,7 +610,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
       throw new Error('Couldn’t confirm the password change. Check Settings before trying again.');
     }
     if (path === '/auth/login' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-in. Check your connection and try again.');
-    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Could not confirm logout');
+    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-out');
     if (stale || !data || typeof data !== 'object') throw new Error('Couldn’t confirm the change. Check your library before trying again.');
   }
   if (game && (method === 'PUT' || method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
@@ -1483,7 +1483,7 @@ function shell() {
 function syncShell() {
   const foot = $('#app .side-foot');
   const out = foot?.querySelector('[data-action="logout"]');
-  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Log out</button>`);
+  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Sign out</button>`);
   if (!state.authEnabled) {
     foot?.querySelector('.logout-warning')?.remove();
     out?.remove();
@@ -1633,7 +1633,7 @@ const offlineState = () => {
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
       : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>
-  <button class="btn" data-action="retry">Retry</button></div>`;
+  <button class="btn" data-action="retry">Try again</button></div>`;
 };
 /** A sign-in page in front of the server wants to be seen first, and only a full page load shows it. */
 const proxySignInState = () => `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Sign in again</h2>
@@ -2193,7 +2193,7 @@ function render() {
       try {
         await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
       } catch (err) {
-        error.textContent = err.message || 'Could not sign in. Try again.';
+        error.textContent = err.message || 'Couldn’t sign in. Try again.';
         submit.disabled = false;
         form.password.setAttribute('aria-invalid', 'true');
         form.password.focus();
@@ -2223,7 +2223,7 @@ function paintOffline() {
   if (!bar) return;
   const t = state.offline;
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
-  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
+  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Try again</button>` : '';
 }
 // The 'online' event fires only when the device's own network returns, never when an unreachable
 // server comes back (asleep, restarting, out of reach away from home). While the offline bar shows,
@@ -2702,7 +2702,7 @@ document.addEventListener('click', (e) => {
     api('/auth/logout', { method: 'POST' }).catch(() => {
       if (!current()) return;
       act.disabled = false;
-      const message = 'Could not confirm logout. Check your connection, then choose Log out again.';
+      const message = 'Couldn’t confirm sign-out. Check your connection, then choose Sign out again.';
       if (!act.isConnected || !act.getClientRects().length) {
         fail(new Error(message));
         return;
@@ -2912,7 +2912,7 @@ const ACTIONS = () => [
   { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
-  ...(state.authEnabled ? [{ label: 'Log out', kw: 'sign out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Could not confirm logout. Check your connection, then try again.', { bad: true })) }] : []),
+  ...(state.authEnabled ? [{ label: 'Sign out', kw: 'log out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Couldn’t confirm sign-out. Check your connection, then try again.', { bad: true })) }] : []),
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
@@ -3205,7 +3205,7 @@ async function boot({ focus = false, afterLogin = false, link = takeHouseholdLin
       st = { auth_enabled: true, authenticated: false };
     } else {
       setTitle('Check connection');
-      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Couldn’t check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
       retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin, link }).catch(fail); };
       if (link && error.proxySignIn) {

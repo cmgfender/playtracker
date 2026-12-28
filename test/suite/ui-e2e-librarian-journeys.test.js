@@ -632,12 +632,12 @@ journey('Connect, cancel removal, unlink and reconnect without duplicating a sav
     const first=(await s.ok('/games')).items[0];
     await s.ok('/games/'+first.id,{method:'PATCH',body:{notes:'Played together'}});
     await p.locator('[data-edit="'+account.id+'"]').filter({hasText:'Edit'}).click();
-    await button('Unlink account').click();
+    await button('Disconnect account').click();
     await p.getByText(/Reconnecting may only restore totals/).waitFor();
-    await p.locator('.modal').filter({has:button('Unlink & delete')}).getByRole('button',{name:'Cancel'}).click();
+    await p.locator('.modal').filter({has:button('Disconnect & delete')}).getByRole('button',{name:'Cancel'}).click();
     assert.equal((await s.ok('/accounts')).length,1);
-    await button('Unlink account').click();
-    await button('Unlink & delete').click();
+    await button('Disconnect account').click();
+    await button('Disconnect & delete').click();
     await p.locator('[data-edit="'+account.id+'"]').first().waitFor({state:'detached'});
     assert.equal((await s.ok('/games/'+first.id)).minutes,0);
     const next=await connect();
