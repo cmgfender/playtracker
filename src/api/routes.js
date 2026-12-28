@@ -70,7 +70,9 @@ function context(app) {
   const isLoopback = (a) => a == null || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
   // a database copy is the whole library, the platform keys in it too: with no password, anyone on
   // the network could take them. Then a copy leaves the server only for a request from this machine.
-  const canDownload = (c) => runtime !== 'server' || auth.enabled() || isLoopback(c.req.socket?.remoteAddress);
+  // (a reverse proxy on this machine connects from here too: what it passes on came from somewhere else)
+  const passedOn = (req) => ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via'].some((h) => req.headers[h] != null);
+  const canDownload = (c) => runtime !== 'server' || auth.enabled() || (isLoopback(c.req.socket?.remoteAddress) && !passedOn(c.req));
   const NEEDS_PASSWORD = 'Set a password to download backups: a backup holds your account keys, and without a password anyone on your network could take them. The backups themselves are still made and kept.';
   const dry = (c) => c.query.dry_run === 'true' || c.query.dry_run === '1';
   const gameTitle = (id) => db.prepare('SELECT title FROM games WHERE id = ?').get(id)?.title || 'a game';

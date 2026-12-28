@@ -116,7 +116,13 @@ async function post(url, text, json) {
   else if (/hooks\.slack\.com/.test(url)) body = { text };
   else body = json;
   // SEC-6: a redirect is not followed (it could point the POST at a host inside the network)
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
+  // (never the address: whoever has a Discord or Slack one can post with it)
+  catch (e) {
+    if (/^https?:\/\/[^/?#]*@/i.test(url)) throw new Error('leave the username and password out of the webhook address');
+    throw new Error(e?.name === 'TimeoutError' ? 'webhook did not answer in time' : 'webhook could not be reached');
+  }
   if (res.status >= 300 && res.status < 400) throw new Error(`webhook redirected (${res.status}); use the final address`);
   if (!res.ok) throw new Error(`webhook responded ${res.status}`);
 }

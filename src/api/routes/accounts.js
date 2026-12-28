@@ -5,6 +5,7 @@ import { freeName, namesake } from '../../services/accountnames.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { identityOf } from '../../providers/serveruser.js';
+import { baseUrl } from '../../providers/address.js';
 import { parseAccount, safeJson } from '../../services/sync.js';
 import { familyOf } from '../../services/platforms.js';
 import { unlinkCopyDecisions } from '../../services/copy-review.js';
@@ -185,8 +186,10 @@ export function register(r, app, ctx) {
     const enabled = 'enabled' in b ? boolField(b, 'enabled') : (a.enabled ? 1 : 0);
     objectField(b, 'schedule');
     const changed = new Set();
+    const given = new Set();
     for (const [k, v] of Object.entries(cleanFields(a.platform, objectField(b, 'config') || {}))) {
       if (typeof v === 'string' && v.startsWith('••••••') && v === mask(a.config[k])) continue;
+      given.add(k);
       if (v !== a.config[k]) changed.add(k);
       config[k] = v;
     }
@@ -199,6 +202,11 @@ export function register(r, app, ctx) {
     }
     if (providers[a.platform]?.fields.some(f => changed.has(f.key) && (f.required || f.type === 'password'))) {
       requireFields(a.platform, config);
+    }
+    // SEC: a saved sign-in goes only to the server it was saved for. (The same address typed another way is no move.)
+    if (changed.has('url') && a.config.url && baseUrl(config.url) !== baseUrl(a.config.url)) {
+      const kept = providers[a.platform]?.fields.find((f) => f.type === 'password' && a.config[f.key] && !given.has(f.key));
+      if (kept) throw new HttpError(400, `Type the ${kept.label} again for the new address`, { field: kept.key });
     }
     if (a.platform==='steam' && config.steam_id!==a.config.steam_id) {
       checkSteam(config,a.id);
