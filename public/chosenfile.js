@@ -15,16 +15,22 @@ export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/
 
 /** A page Activision made of what it knows about you: "SAR/123-ACTIVISION_ACCOUNT.html". */
 export const isPage = (name) => /\.html?$/i.test(name);
+/** Where a closing tag begins, or -1. (Not looked for in a lower case copy: "İ" is longer there, and every place after it is off.) */
+function tagEnd(html, tag, from) {
+  const shut = new RegExp(`</${tag}`, 'gi');
+  shut.lastIndex = from;
+  return shut.exec(html)?.index ?? -1;
+}
 /**
  * Of that page, only what says when you played: each game's name and, from its lists of matches, the times and the
  * console. The rest (your address, purchases, where you signed in from) never leaves the browser.
  */
 export function matchTimes(html) {
-  const out = []; const low = html.toLowerCase(); let list = '';
+  const out = []; let list = '';
   const open = /<(h1|h2|table)(?=[\s>])[^>]*>/gi;
   for (let m = open.exec(html); m; m = open.exec(html)) {
     const tag = m[1].toLowerCase();
-    const end = low.indexOf(`</${tag}`, open.lastIndex);
+    const end = tagEnd(html, tag, open.lastIndex);
     if (end < 0) break;
     const inside = html.slice(open.lastIndex, end);
     open.lastIndex = end;

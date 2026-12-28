@@ -30,6 +30,7 @@ describe('Activision’s report', () => {
     for (const n of [1, 3, 60]) {
       const cities = `<h1>Sign ins</h1><h2>Places</h2>${table(['City'], Array(n).fill(['İstanbul']))}`;
       assert.deepEqual(short(read(page(cities, BO6, WARZONE)).rows), short(read(page(BO6, WARZONE)).rows), `${n} of them`);
+      assert.equal(matchTimes(page(cities, BO6, WARZONE)).replace('<h1>Sign ins</h1>', ''), matchTimes(page(BO6, WARZONE)), `${n} of them, in the browser`);
     }
   });
   test('each console and PC store is a copy of its own', () => {
