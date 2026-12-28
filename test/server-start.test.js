@@ -663,3 +663,42 @@ test('a live Household status retires solo phone answers even before a new page 
   assert.match(cold.main.innerHTML, /Try again/);
   assert.deepEqual(cold.calls, ['/auth/status']);
 });
+
+for (const html of [false, true]) {
+  test(`a marked ${html ? 'plain text' : 'JSON'} game error retires solo phone access before a status check`, async () => {
+    const stores = { db: new Map(), storage: new Map() };
+    const game = { items: [{ title: 'Saved game' }] };
+    let send = path => path === '/games' ? { body: game } : ok(path);
+    const phone = client({ ...stores, send: path => send(path) });
+    await phone.boot();
+    await phone.api('/games');
+    await tick();
+    send = offline;
+    assert.deepEqual(await phone.api('/games'), game);
+    send = () => ({ headers: { 'X-Vestigo-Household': '1' }, status: 503,
+      ...(html ? { text: 'Server unavailable' } : { body: { error: 'Try again' } }) });
+    await assert.rejects(phone.api('/games'));
+    send = offline;
+    await assert.rejects(phone.api('/games'), e => e.offline === true);
+    const cold = client({ ...stores, send: offline });
+    await cold.boot();
+    assert.match(cold.main.innerHTML, /Try again/);
+    assert.deepEqual(cold.calls, ['/auth/status']);
+  });
+}
+
+test('an older solo status arriving after the first Household game response cannot reopen phone storage', async () => {
+  const stores = { db: new Map(), storage: new Map() };
+  let send = ok;
+  const phone = client({ ...stores, send: path => send(path) });
+  await phone.boot();
+  const reply = Promise.withResolvers();
+  send = path => path === '/auth/status' ? reply.promise
+    : { headers: { 'X-Vestigo-Household': '1' }, status: 503, body: { error: 'Try again' } };
+  const pending = phone.api('/auth/status');
+  await assert.rejects(phone.api('/games'));
+  reply.resolve({ body: { ...allowed.body, runtime: 'server' } });
+  await assert.rejects(pending, /Session changed/);
+  assert.equal(stores.storage.has('vestigo-offline-library'), false);
+  assert.equal(stores.storage.get('vestigo-household-live'), '1');
+});
