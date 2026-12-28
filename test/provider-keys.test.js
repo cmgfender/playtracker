@@ -49,4 +49,8 @@ test('a sign-in reply cut off on the way is told without the token it was bringi
   }
   const list = await failure(t, () => new Response('{"titles":[{"name":"Monkey Island","minutes":90', { status: 200 }), 'https://example.com/titles');
   assert.match(list, /Monkey Island/, 'a game list cut off is still quoted');
+  // one long piece of text, a page and not a list, is looked through in no time
+  const t0 = performance.now();
+  await failure(t, () => new Response(`"${'your session key is not a password token '.repeat(12_000)}`, { status: 200 }), 'https://example.com/page');
+  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
 });
