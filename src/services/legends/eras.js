@@ -292,7 +292,7 @@ export function lifeEras(months, today) {
   const sorted = span.map((x) => x.m).sort((a, b) => a - b);
   const usual = sorted[Math.floor(sorted.length / 2)];
   if (!(usual >= 5 * 60)) return [];
-  const h = (m) => `${Math.round(m / 60)} hours`;
+  const h = (m) => { const n = Math.round(m / 60); return `${n.toLocaleString('en-US')} hour${n === 1 ? '' : 's'}`; };
   const nowYm = ym(today.slice(0, 7));
   const out = [];
   const runs = (test) => {

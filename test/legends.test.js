@@ -9,7 +9,7 @@ import { MAKERS } from '../src/data/legends/makers.js';
 import { TRENDS } from '../src/data/legends/trends.js';
 import { GENRES } from '../src/data/legends/genres.js';
 import { generationOf, makersOf, trendsOf, genresOf } from '../src/services/legends/catalog.js';
-import { hrs } from '../src/services/legends/story.js';
+import { hrs, tell } from '../src/services/legends/story.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 
 const NOW = local(2026, 3, 18, 15);
@@ -68,6 +68,30 @@ describe('the curated side of Legends', () => {
     assert.deepEqual(genresOf(['shooter'], ['science fiction', 'Horror']).map((g) => g.id), ['shooters', 'horror', 'sci-fi']);
     assert.deepEqual(genresOf(['Adventure', 'Indie'], ['Action']), [], 'nearly every game is an adventure: no legend in that');
     assert.deepEqual(genresOf(), []);
+  });
+
+  test('counts of one, rates near nothing and shares near all read as they are', () => {
+    const game = (id, title, minutes, from, to) => ({ id, title, minutes, platforms: ['steam'], plat: new Map([['steam', minutes]]), state: 'played', first_day: `${from}-01-05`, last_day: `${to}-01-05` });
+    const plays = (list) => list.map(([id, title, minutes, year]) => ({
+      game: game(id, title, minutes, year, year), minutes, dated: minutes, years: [{ year, minutes, estimated: 0, first: `${year}-01-05`, last: `${year}-01-05` }],
+      first: `${year}-01-05`, last: `${year}-01-05`, firstEstimated: false, plat: new Map([['steam', minutes]]),
+    }));
+    const said = (L, id) => { const c = tell({ today: '2026-03-18', seriesNames: new Map(), ...L }).chapters.find((x) => x.id === id); return c ? text(c.parts) : null; };
+    // one main game in a collection
+    const mainline = { total: 4, owned: 3, played: 2, in_played: 1, played_in: ['The Collection'], finished: 0 };
+    const series = (m) => said({ kind: 'series', id: 'x', name: 'X', plays: plays([[1, 'One', 600, 2025]]), series: { mainline: m, eras: [], next: null, items: [] } }, 'place');
+    assert.match(series(mainline), /remasters\. 1 more is in The Collection, which you played/);
+    assert.match(series({ ...mainline, in_played: 2 }), /remasters\. 2 more are in The Collection/);
+    // a minute of something else is not nothing
+    const two = { kind: 'career', id: 'all', name: 'All', plays: plays([[1, 'One', 60_000, 2025], [2, 'Two', 1, 2024]]) };
+    assert.match(said(two, 'peak'), /99% of the time that has a date/);
+    assert.match(said(two, 'defined'), /99% of the total\. Then Two/);
+    // an era with a few minutes in it
+    const era = (minutes, recent) => ({ kind: 'era', id: '1', name: 'Now', plays: plays([[1, 'One', minutes, 2026]]).map((p) => ({ ...p, months: new Map() })),
+      window: { from: '2025-01-01', to: '2026-03-18' }, era: { from: '2025-01-01', to: null }, allFirst: new Map(), careerWeekly: 1, pace: { days: 30, recent } });
+    assert.match(said(era(20, 0.01), 'new'), /^It comes to under 0\.1 hours a week, against 1 hour across the whole record\.$/);
+    assert.equal(said(era(20, 0.01), 'pace'), null, 'both next to nothing: no comparison');
+    assert.equal(said(era(20, 1), 'pace'), 'The last 30 days: 1 hour a week, above the era\'s average of under 0.1 hours: it is picking up.');
   });
 
   test('hours in prose', () => {
@@ -238,7 +262,7 @@ describe('legends in a library', () => {
     const t = await h.get('/legends/era/2');
     assert.deepEqual([t.window.to, t.months.length, t.months[0].key, chapter(t, 'now')], ['2026-03-18', 15, '2025-01', 'It is still going: you last played Transistor on <2026-03-12:day>.']);
     // and says how the last 30 days compare with the era so far (260 minutes in 30 days; 1,660 in 63 weeks)
-    assert.equal(chapter(t, 'pace'), 'The last 30 days: 1 hours a week, above the era\'s 0.4: it is picking up.');
+    assert.equal(chapter(t, 'pace'), 'The last 30 days: 1 hour a week, above the era\'s average of 0.4 hours: it is picking up.');
     // changed
     assert.deepEqual(await h.patch('/legends/eras/1', { name: 'University', to: '2012' }), { id: 1, name: 'University', from: '2011-01-01', to: '2012-12-31', note: 'Dorm room, shared 360' });
     assert.equal((await h.get('/legends/era/1')).totals.minutes, 1140);
