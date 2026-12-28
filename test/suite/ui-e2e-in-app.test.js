@@ -512,7 +512,7 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     const pick=page.locator('.mem-review .mem-line');
     await pick.getByRole('button',{name:'Edit SSX',exact:true}).waitFor();
     assert.equal(await pick.locator('b').innerText(),'SSX');
-    for (const text of ['PlayStation 2','You beat it.','2000 · 7h 30m in all. Finish date unknown.']) {
+    for (const text of ['PlayStation 2','You beat it.','Finish date unknown.',/^7h 30m goes in your total\. We don’t know the day it came out/]) {
       await pick.getByText(text,{exact:true}).waitFor();
     }
     await page.getByRole('button', { name:'Save 1 game' }).click();
