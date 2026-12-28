@@ -14,18 +14,19 @@ const TITLE = 'Guild Wars 2';
 const time = (v) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) && t > 0 ? t : null; };
 /** A character is its name and the moment it was made: a name given to a new one is another character. */
 const keyOf = (c) => `${c.name}|${c.created ?? ''}`;
+const SAME_MOMENT = 60_000;
 const nameIn = (k) => k.slice(0, k.lastIndexOf('|'));
 const madeIn = (k) => time(k.slice(k.lastIndexOf('|') + 1));
 /**
  * The key a character had before, when it is no longer listed and not older in play: under an earlier
  * name, made at the same moment (written in any form: "…Z" or "….000Z"), or under its own name with its
- * moment written differently. (A new character given a deleted one's name starts again from no time,
- * so it is younger than the one kept, and stays apart.)
+ * moment written differently: unreadable, or a little apart. (A new character given a deleted one's name
+ * was made at another time altogether, and stays apart: the deleted one's hours are yours too.)
  */
 const earlierKey = (c, kept, here) => {
   const made = time(c.created);
   const gone = Object.keys(kept).filter((k) => !here.has(k) && kept[k] <= c.age);
-  return gone.find((k) => madeIn(k) === made) ?? gone.find((k) => nameIn(k) === c.name);
+  return gone.find((k) => madeIn(k) === made) ?? gone.find((k) => nameIn(k) === c.name && (madeIn(k) == null || Math.abs(madeIn(k) - made) <= SAME_MOMENT));
 };
 
 export const guildwars2 = {

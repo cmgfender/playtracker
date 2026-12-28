@@ -51,7 +51,8 @@ export function keyHider(url, headers) {
   return (text) => keys.reduce((t, k) => t.replaceAll(k, '…'), String(text ?? ''));
 }
 
-const SECRET_FIELD = /"([^"]*(token|secret|password|npsso|session|cookie|key)[^"]*)"\s*:\s*"[^"]*"?/gi;
+// (a field's name is short: without a limit, one long piece of text naming these over and over held the server for seconds)
+const SECRET_FIELD = /"([^"]{0,60}(token|secret|password|npsso|session|cookie|key)[^"]{0,60})"\s*:\s*"[^"]*"?/gi;
 
 /**
  * A reply cut off mid-way is quoted in the error, which goes to the sync log and notifications: a
