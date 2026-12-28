@@ -1,5 +1,5 @@
 // The game page of a long career, end to end: every year can be picked under Activity and opens on
-// the weeks that were played, "By month" says when it leaves months out, time added with no date is
+// the weeks that were played, "By month" pages back through the months that do not fit, time added with no date is
 // folded away, and achievements from before tracking are grouped by month.
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,16 +62,29 @@ describe('the game page of a long career', UI, () => {
     assert.deepEqual(seen, [true]);
   }, { viewport: PHONE }));
 
-  test('"By month" says so when it leaves the first months out', async () => {
+  test('"By month" pages back through the months that do not fit', async () => {
     await open('long', async (page) => {
-      const note = page.locator('#g-curve-note');
-      assert.equal(await note.isVisible(), false);
+      const nav = page.locator('#g-curve-pages'); const [earlier, later] = [nav.locator('[data-cp="1"]'), nav.locator('[data-cp="-1"]')];
+      const year = new Date().getFullYear();
+      assert.equal(await nav.isVisible(), false);
       await page.locator('[data-cm="month"]').click();
-      assert.match(await note.innerText(), /^Only the latest months fit here\./);
+      assert.equal(await later.isDisabled(), true);
+      const latest = await nav.locator('span').innerText();
+      assert.match(latest, new RegExp(`– ${year - 1}$`));
+      // back to the first months, which were left out before
+      await earlier.click();
+      assert.equal(await later.isDisabled(), false);
+      await earlier.click();
+      assert.match(await nav.locator('span').innerText(), new RegExp(`^${year - 8} –`));
+      assert.match(await page.locator('#g-curve').innerHTML(), new RegExp(`January ${year - 8}: 1h`));
+      assert.equal(await earlier.isDisabled(), true);
+      await later.click(); await later.click();
+      assert.equal(await nav.locator('span').innerText(), latest);
+      assert.equal(await later.isDisabled(), true);
       await page.locator('[data-cm="total"]').click();
-      assert.equal(await note.isVisible(), false);
+      assert.equal(await nav.isVisible(), false);
     });
-    await open('short', async (page) => { await page.locator('[data-cm="month"]').click(); assert.equal(await page.locator('#g-curve-note').isVisible(), false); });
+    await open('short', async (page) => { await page.locator('[data-cm="month"]').click(); assert.equal(await page.locator('#g-curve-pages').isVisible(), false); });
   });
 
   test('many additions with no date are one line, opened for the rows and their edit buttons', () => open('long', async (page) => {

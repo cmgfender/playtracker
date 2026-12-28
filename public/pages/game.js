@@ -64,16 +64,23 @@ function popover(btn, { title, html, onMount }) {
   el.querySelector('button, input, a[href]')?.focus();
 }
 
-/** "By month" draws this many columns, the latest; a game with play in more years than this picks its year from a menu. */
+/** "By month" draws this many columns at a time, the latest first; Earlier and Later page through the rest. */
 const MONTHS_SHOWN = 36;
+/** The columns of one page of "By month" (0 is the latest), and how many pages there are. */
+function monthPage(series, page = 0) {
+  const all = monthColumns(series, { limit: Infinity });
+  const end = Math.max(Math.min(all.length, MONTHS_SHOWN), all.length - page * MONTHS_SHOWN);
+  return { cols: all.slice(Math.max(0, end - MONTHS_SHOWN), end), pages: Math.ceil(all.length / MONTHS_SHOWN) };
+}
+/** A game with play in more years than this picks its Activity year from a menu. */
 const SEG_YEARS = 4;
 /** The game's curve: the running total (tracked over hatched history, sessions and unlocks below) or minutes per month. */
-function gameCurve(series, mode, g) {
+function gameCurve(series, mode, g, page = 0) {
   if (mode === 'month') {
     // tracked live solid; imported sessions and each kind of history in its own pattern
     const parts = (x) => (x.by_basis ? BASIS.map(([k, l]) => [k, l, x.by_basis[k] || 0]) : [['estimated', 'Before tracking', x.estimated || 0]]).filter(([, , m]) => m > 0);
     // up to its last play, a long pause as one empty column ("4 yrs"): a game played in 2011 shows 2011
-    const cols = monthColumns(series, { limit: MONTHS_SHOWN });
+    const { cols } = monthPage(series, page);
     const short = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'short' });
     const long = (k) => new Date(`${k}-01T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     return barChart(cols.map((c, i) => {
@@ -524,7 +531,7 @@ export async function game(view, id, stale) {
     const curveCard = series.some((x) => x.minutes > 0) ? `<div class="card"><div class="card-h"><h2>Playtime over time</h2><div class="seg" id="g-curve-mode" aria-label="Show"><button data-cm="total" class="on">Running total</button><button data-cm="month">By month</button></div></div>
           <div id="g-curve">${gameCurve(series, 'total', g)}</div>
           <div class="legend">${series.some((x) => x.tracked > 0) ? '<span><i class="dot" style="background:var(--accent-mark)"></i>Tracked</span>' : ''}${curveKinds(series)}${series.some((x) => x.sessions) ? '<span><i class="dot" style="background:var(--accent2)"></i>Sessions</span>' : ''}${series.some((x) => x.unlocked) ? '<span><i class="dot" style="background:var(--star)"></i>Unlocks</span>' : ''}</div>
-          <p class="tiny muted" id="g-curve-note" style="margin:8px 0 0" hidden></p>
+          <div class="row between" id="g-curve-pages" style="margin:8px 0 0" hidden><button type="button" class="btn sm ghost" data-cp="1">${icon('back')}Earlier</button><span class="tiny muted whole" aria-live="polite"></span><button type="button" class="btn sm ghost" data-cp="-1">Later${icon('chevR')}</button></div>
           ${curve.totals.baseline_minutes ? `<p class="tiny muted" style="margin:8px 0 0">${fmtMin(curve.totals.baseline_minutes)} has no date: it counts toward lifetime, not on the curve.</p>` : ''}</div>` : '';
     // (never moved to the narrow column: a year of days squeezed there is cut to its last months)
     const heatCard = years.length ? `<div class="card" id="g-activity" data-either><div class="card-h"><h2>Activity</h2>${years.length > SEG_YEARS ? `<select class="input sm" id="g-hm-year" aria-label="Activity year" style="width:auto">${years.map((y) => `<option value="${y}">${y}</option>`).join('')}</select>`
@@ -849,16 +856,33 @@ export async function game(view, id, stale) {
   });
   const deleteGame = () => openFix(g, 'remove', { pick: 'delete' });
   // running total or month by month
+  // (a long career has more months than fit: Earlier and Later page through them, the latest first)
+  let curvePage = 0;
+  const drawCurve = () => {
+    const mode = $('#g-curve-mode .on').dataset.cm;
+    $('#g-curve').innerHTML = gameCurve(series, mode, g, curvePage);
+    mountCharts($('#g-curve'));
+    const nav = $('#g-curve-pages'); const { cols, pages } = monthPage(series, curvePage);
+    nav.hidden = mode !== 'month' || pages < 2;
+    if (nav.hidden) return;
+    const year = (c) => (c.kind === 'gap' ? [c.from, c.to] : [c.s.key, c.s.key]).map((k) => k.slice(0, 4));
+    const [from, to] = [year(cols[0])[0], year(cols.at(-1))[1]];
+    nav.querySelector('span').textContent = from === to ? from : `${from} – ${to}`;
+    nav.querySelector('[data-cp="1"]').disabled = curvePage >= pages - 1;
+    nav.querySelector('[data-cp="-1"]').disabled = curvePage <= 0;
+  };
   $('#g-curve-mode')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cm]');
     if (!b || b.classList.contains('on')) return;
     $$('#g-curve-mode button').forEach((x) => x.classList.toggle('on', x === b));
-    $('#g-curve').innerHTML = gameCurve(series, b.dataset.cm, g);
-    mountCharts($('#g-curve'));
-    // (a long career shows its last months only: said, with where the rest is)
-    const note = $('#g-curve-note'); const cut = b.dataset.cm === 'month' && monthColumns(series, { limit: Infinity }).length > MONTHS_SHOWN;
-    note.hidden = !cut;
-    note.textContent = cut ? 'Only the latest months fit here. Running total has all of them, and Activity shows any year by day.' : '';
+    curvePage = 0;
+    drawCurve();
+  });
+  $('#g-curve-pages')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cp]');
+    if (!b || b.disabled) return;
+    curvePage += Number(b.dataset.cp);
+    drawCurve();
   });
   // the year's activity, drawn once the page is up (it sits below the fold)
   const heatHost = $('#g-heat');
