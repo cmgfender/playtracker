@@ -9,6 +9,7 @@ import { importRows, exportChunks } from '../src/services/importer.js';
 import { applyItems, parseAccount } from '../src/services/sync.js';
 import { reinferPending, reinferMany, mergeEvidence } from '../src/services/inference.js';
 import { flushRollups } from '../src/services/rollup.js';
+import { readPlaythrough, insertPlaythrough } from '../src/services/playthroughs.js';
 import { findDuplicates } from '../src/services/duplicates.js';
 
 const unlock = (id, unlocked_at) => ({ id, name: `Unlock ${id}`, unlocked: true, unlocked_at });
@@ -204,4 +205,65 @@ test('an empty library takes the settings its numbers rest on from the export, a
   await chosen.call('/import', 'POST', { ...file, settings: { ...file.settings, week_starts_on: 99, theme: 'black' } });
   const c = await chosen.call('/settings');
   assert.deepEqual([c.history_max_day_minutes, c.assumed_hours, c.week_starts_on, c.theme], [300, false, 1, 'auto'], 'a value that cannot be is no setting, and none of it is taken then');
+});
+
+// A game synced from an account, with a playthrough of it on the console it first came out for.
+function withPlaythrough(t) {
+  const now = Date.UTC(2026, 9, 22, 12);
+  const items = [{ extId: '900', title: 'Bear Quest', playtimeMin: 300, lastPlayedAt: Date.UTC(2020, 1, 1) }];
+  const signedIn = () => {
+    const db = openDb(':memory:'); t.after(() => db.close());
+    db.prepare("INSERT INTO accounts(platform, name, state, created_at) VALUES ('xbox', 'Xbox', ?, ?)").run(JSON.stringify({ xuid: '77' }), now);
+    applyItems(db, parseAccount(db.prepare('SELECT * FROM accounts').get()), items, { settings: new Settings(db).all(), now, initial: true });
+    return db;
+  };
+  const from = signedIn();
+  const game = from.prepare('SELECT id FROM games').get().id;
+  insertPlaythrough(from, game, readPlaythrough(from, null, { platform: 'n64', first_played_at: '1998-07', last_played_at: '1998-10', coarse: true, minutes: 1200 }, { now }), { now, settings: new Settings(from).all() });
+  const file = JSON.parse([...exportChunks(from)].join(''));
+  const shape = (db) => db.prepare('SELECT game_id, platform, playtime_min, account_id IS NOT NULL synced FROM entries ORDER BY platform').all().map((e) => Object.values(e).join('|'));
+  return { file, signedIn, shape, now };
+}
+
+test('signed in before the import: a playthrough stays in the game its synced copy is in, whichever the file lists first', (t) => {
+  const m = withPlaythrough(t);
+  for (const rows of [m.file.games, [...m.file.games].reverse()]) {
+    const to = m.signedIn();
+    const res = importRows(to, rows, { settings: new Settings(to).all(), ownExport: true, now: m.now + 60_000 });
+    assert.deepEqual(m.shape(to), ['1|n64|1200|0', '1|xbox|300|1'], 'one game, the hours of both, the account copy counted once');
+    assert.equal(res.merged_synced, 1);
+    assert.equal(importRows(to, rows, { settings: new Settings(to).all(), ownExport: true, now: m.now + 120_000 }).unchanged, 2, 'the same file again changes nothing');
+  }
+  // imported first, it was one game already
+  const empty = openDb(':memory:'); t.after(() => empty.close());
+  importRows(empty, m.file.games, { settings: new Settings(empty).all(), ownExport: true, now: m.now + 60_000 });
+  assert.equal(empty.prepare('SELECT COUNT(*) n FROM games').get().n, 1);
+});
+
+test('signed in before the import: a file that is not our export never moves a playthrough onto another console\'s game', (t) => {
+  const m = withPlaythrough(t);
+  const to = m.signedIn();
+  importRows(to, m.file.games.map(({ vestigo_title_id, vestigo_account, ...row }) => row), { settings: new Settings(to).all(), now: m.now + 60_000 });
+  assert.equal(to.prepare("SELECT COUNT(DISTINCT game_id) n FROM entries WHERE platform IN ('n64', 'xbox') AND (account_id IS NOT NULL OR platform = 'n64')").get().n, 2);
+});
+
+test('signed in before the import: two sessions of the file that touch or overlap both come back, as into an empty library', (t) => {
+  const now = Date.UTC(2026, 9, 22, 12);
+  const s = (from, to, minutes) => ({ started_at: from, ended_at: to, minutes, source: 'sync' });
+  const sessions = [s('2026-09-11T14:29:25.000Z', '2026-09-11T14:59:25.000Z', 30), s('2026-09-11T14:59:23.000Z', '2026-09-11T15:11:23.000Z', 12), s('2026-09-12T10:00:00.000Z', '2026-09-12T11:00:00.000Z', 60), s('2026-09-12T10:10:00.000Z', '2026-09-12T10:30:00.000Z', 20)];
+  const file = [{ title: 'Lantern', platform: 'steam', account: 'Steam', vestigo_title_id: '77', playtime_minutes: 500, last_played: '2026-09-12T11:00:00.000Z', tracked_from: '2026-09-01T12:00:00.000Z', sessions }];
+  const plays = (db) => db.prepare("SELECT minutes FROM sessions WHERE kind = 'play' ORDER BY COALESCE(started_at, window_start)").all().map((r) => r.minutes);
+  const empty = openDb(':memory:'); const to = openDb(':memory:');
+  t.after(() => { empty.close(); to.close(); });
+  importRows(empty, file, { settings: new Settings(empty).all(), ownExport: true, now });
+  to.prepare("INSERT INTO accounts(platform, name, created_at) VALUES ('steam', 'Steam', ?)").run(now);
+  applyItems(to, parseAccount(to.prepare('SELECT * FROM accounts').get()), [{ extId: '77', title: 'Lantern', playtimeMin: 500, lastPlayedAt: Date.parse('2026-09-12T11:00:00.000Z') }], { settings: new Settings(to).all(), now, initial: true });
+  importRows(to, file, { settings: new Settings(to).all(), ownExport: true, now: now + 60_000 });
+  assert.deepEqual(plays(empty), [30, 12, 60, 20]);
+  assert.deepEqual(plays(to), plays(empty));
+  assert.equal(to.prepare('SELECT playtime_min FROM entries').get().playtime_min, 500, 'and the total stays what the account says');
+  // the same file again adds none of them twice, and another file's session over play already here is still left out
+  importRows(to, file, { settings: new Settings(to).all(), ownExport: true, now: now + 120_000 });
+  importRows(to, [{ ...file[0], vestigo_title_id: undefined, tracked_from: undefined, sessions: [s('2026-09-12T10:40:00.000Z', '2026-09-12T10:50:00.000Z', 10)] }], { settings: new Settings(to).all(), now: now + 180_000 });
+  assert.deepEqual(plays(to), plays(empty));
 });

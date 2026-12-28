@@ -321,6 +321,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     getEntry: db.prepare('SELECT * FROM entries WHERE id = ?'),
     // same key the export writes (start, else the window), so re-imports are recognised
     existing: db.prepare("SELECT COALESCE(started_at, window_start, window_end) started_at, minutes FROM sessions WHERE entry_id = ? AND kind = 'play'"),
+    playSpans: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play'"),
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
@@ -818,6 +819,26 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return '';
   };
+  // Our own export lists a game's copies under one title and, with no group number, as one game. Where
+  // an account signed in here already holds one of them, the others (a playthrough on the console it
+  // first came out for) belong with it, whichever comes first in the file - not in a second game.
+  if (ownExport) {
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const titleId = str(row.vestigo_title_id).trim().slice(0, 200);
+      const system = titleId && canonicalPlatform(row.platform || row.source);
+      if (!system) continue;
+      // (of several games with one title the file numbers each: a number goes with the game that holds its copy)
+      const group = Number(row.vestigo_group);
+      const key = Number.isSafeInteger(group) && group > 0 ? `${group}:${normalizeTitle(titleOf(row))}` : null;
+      for (const a of accountsOf(system, str(row.account).trim().toLowerCase(), str(row.vestigo_account).trim())) {
+        const held = st.linkedById.get(a.id, system, titleId);
+        if (!held) continue;
+        if (!key) fromFile.add(held.game_id);
+        else if (!groups.has(key) && belongs(key, held.game_id)) bind(key, held.game_id);
+      }
+    }
+  }
   const fileHand = new Set();
   for (const row of rows) {
     if (row && typeof row === 'object' && String(row.platform || row.source || '').toLowerCase() === 'manual') fileHand.add(normalizeTitle(titleOf(row)));
@@ -1214,12 +1235,16 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const existing = sessions.length ? st.existing.all(se.id) : [];
         const replay = sessions.length ? sessionReplay(h, existing, sessions) : null;
         const have = new Set(existing.map((x) => `${x.started_at}:${x.minutes}`));
+        // (our own export is one library's record: two of its sessions that touch or overlap were both in
+        // it, and both come back, as they do into an empty library. Only play already here stands in the way.)
+        const here = ownExport ? st.playSpans.all(se.id) : null;
+        const taken = (start, end) => (here ? here.some((x) => x.s < end && x.e > start) : !!st.overlaps.get(se.id, end, start));
         for (const s of sessions) {
           const start = toTime(s.started_at || s.date || s.start);
           const minutes = lengthOf(s, start);
           if (minutes <= 0 || !start || minutes > room) continue;
           const end = endOf(s, start, minutes);
-          if (end > trackedFrom || have.has(`${start}:${minutes}`) || st.overlaps.get(se.id, end, start)) continue;
+          if (end > trackedFrom || have.has(`${start}:${minutes}`) || taken(start, end)) continue;
           if (replay?.conflict(s, start, minutes)) {
             res.kept_sessions = (res.kept_sessions || 0) + 1;
             const titles = res.kept_session_titles ||= [];
