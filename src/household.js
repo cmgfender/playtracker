@@ -213,7 +213,7 @@ export class Household {
     check(!this.store, 'This household has already been set up.', 409);
     check(this.dir, 'Choose a persistent data folder before setting up a household.');
     check(c.auth.ok && c.auth.via === 'cookie' && auth.enabled(), 'Set a server password in Settings and sign in before setting up a household.', 403);
-    this.verify(c, () => typeof b.current === 'string' && b.current.length <= 1024 && auth.checkPassword(b.current));
+    this.verify(c, () => 'server', () => typeof b.current === 'string' && b.current.length <= 1024 && auth.checkPassword(b.current));
     check(validName(b.household), 'Enter a household name.');
     check(validName(b.name), 'Enter your name.');
     check(b.password !== b.current, 'Choose a personal password different from the server password.');
@@ -256,19 +256,31 @@ export class Household {
     return { ...this.session(c, this.member(key)), recovery };
   }
 
-  verify(c, fn) {
+  /**
+   * Refuses a wrong password or code, and any while its sender has to wait: a minute after five wrong ones
+   * within 15 minutes, then longer each time. `who`: the member it is for. Getting in forgives only the wrong
+   * ones for that member, or anyone here could sign in between guesses at someone else's and never wait.
+   */
+  verify(c, who, fn) {
     const ip = clientAddress(c.req);
     const now = Date.now();
     let record = this.failures.get(ip);
-    if (!record || record.until < now) record = { count:0, until:now + 60000 };
-    check(record.count < 5, 'Too many attempts. Try again in a minute.', 429);
-    if (!fn()) {
-      record.count++;
-      this.failures.set(ip, record);
-      if (this.failures.size > 4096) this.failures.delete(this.failures.keys().next().value);
-      throw new HttpError(403, 'Check the name and personal password or recovery code.');
+    if (!record || now - record.last > 15 * 60000) record = { wrong:new Map(), until:0 };
+    const minutes = Math.ceil((record.until - now) / 60000);
+    check(minutes <= 0, minutes === 1 ? 'Too many attempts. Try again in a minute.' : `Too many attempts. Try again in ${minutes} minutes.`, 429);
+    if (fn()) {
+      record.wrong.delete(who());
+      return;
     }
-    this.failures.delete(ip);
+    const key = who();
+    record.wrong.set(key, (record.wrong.get(key) || 0) + 1);
+    record.last = now;
+    const count = [...record.wrong.values()].reduce((a, n) => a + n, 0);
+    if (count >= 5) record.until = now + Math.min(15, 2 ** (count - 5)) * 60000;
+    this.failures.delete(ip); // re-added last: the oldest are let go when there are too many
+    this.failures.set(ip, record);
+    if (this.failures.size > 4096) this.failures.delete(this.failures.keys().next().value);
+    throw new HttpError(403, 'Check the name and personal password or recovery code.');
   }
 
   device(cookies) {
@@ -445,7 +457,7 @@ export class Household {
     if (action === 'unlock' || action === 'recover') {
       const matches = b.id ? [this.member(b.id)].filter(active) : this.all("SELECT * FROM members WHERE name=? COLLATE NOCASE AND state='active'", String(b.name || '').trim());
       let m, recovery;
-      this.verify(c, () => {
+      this.verify(c, () => m?.id ?? (matches.length === 1 ? matches[0].id : ''), () => {
         const valid = matches.filter(x => action === 'recover' ? x.recovery === digest(b.code) :
           typeof b.password === 'string' && b.password.length <= 256 && verifyPassword(b.password, x.password));
         m = valid.length === 1 && valid[0];
@@ -466,7 +478,7 @@ export class Household {
     const me = this.member(d.member);
     const owner = me.role === 'Owner';
     const target = b.id && this.member(b.id);
-    const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
+    const confirm = () => this.verify(c, () => me.id, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
     if (action.startsWith('console-')) return consoleAction(this,me,action.slice(8),b);
     if (action === 'view' || action === 'requestExport' || action === 'approveExport' || action === 'cancelExport') {
       for (const [key,item] of this.childExports) {
