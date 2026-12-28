@@ -705,3 +705,20 @@ test('only the household’s own copy is used, and one from a newer Vestigo is n
   await a.restart();
   await a.alex.act('unlock', { name:'Alex', password:owner.password });
 });
+
+test('the copy before an upgrade of a member’s library stays in that member’s folder, also with a backup folder set', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
+  await alex.setup();
+  const { me } = await alex.add(client());
+  stop();
+  const library = new DatabaseSync(path.join(dir, me.id, 'library.db'));
+  const { user_version:version } = library.prepare('PRAGMA user_version').get();
+  library.exec('PRAGMA user_version=' + (version-1));
+  library.close();
+  const shared = path.join(dir, '..', 'shared');
+  process.env.VESTIGO_BACKUP_DIR = shared;
+  try { await restart(); } finally { delete process.env.VESTIGO_BACKUP_DIR; }
+  const upgrades = folder => fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => /before-v/.test(f)) : [];
+  assert.equal(upgrades(path.join(dir, me.id, 'backups')).length, 1);
+  assert.deepEqual(upgrades(shared), []);
+});
