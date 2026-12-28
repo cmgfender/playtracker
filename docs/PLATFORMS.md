@@ -364,6 +364,20 @@ Vestigo is not affiliated with Lishogi.
 
 Vestigo is not affiliated with Bungie.
 
+## itch.io
+
+**Calls per sync:** `GET /profile`, the pages of `GET /profile/owned-keys`, your collections, and one `GET /profile/game-sessions/summaries/{game}` for each game asked about, at most 240 and five a second. These are the calls itch.io's own app makes ([go-itchio](https://github.com/itchio/go-itchio)); its public API pages do not describe them.
+
+- **Total and last played** come from the itch app, which reports how long each game ran.
+- **Taking turns:** the 100 games played last are asked about in every sync, new ones right away, and the others 60 at a time. A game that gives no answer three times takes turns too. A total that grew since a game was last asked about is play from in between, ending when itch.io says the last session did.
+
+**Limitations:**
+- Only play started from the itch app counts: not the browser, and not a download you run yourself.
+- itch.io lists what you bought or claimed. A free game is found when it is in one of your collections.
+- Tools, assets, books, comics and soundtracks are left out.
+
+Vestigo is not affiliated with itch.io.
+
 ## Tachi (Kamaitachi and Bokutachi)
 
 **Calls per sync:** 2. `GET /api/v1/users/{name}` and `GET /api/v1/users/{name}/sessions/calendar`, which lists every session of every game. No key.
