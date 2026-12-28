@@ -1,8 +1,8 @@
 # Households in Vestigo
 
-A server can keep a separate game library for each person at home. People can play the same game and keep different playtime, achievements, ratings and notes. Household setup is optional. An existing solo installation opens as usual.
+A Household is a server you run for friends and family. Everyone you invite gets a private game library. They can live anywhere, as long as their device can reach your server. People can play the same game and keep different playtime, achievements, ratings and notes. Household setup is optional. An existing solo installation opens as usual.
 
-## Set up on your home network
+## Set up the server
 
 1. Use the current web app from the same address you normally use for Vestigo. Prefer HTTPS on networks other people can access. A local HTTP connection carries passwords and links in clear text.
 2. In **Settings → Password**, set a server password if needed. Sign in with it, then choose **Settings → Household → Set up household**.
@@ -23,7 +23,7 @@ The new member chooses a personal password and gets an empty library. Have each 
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |
 
-A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
+On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
 
 ## Permissions and sharing
 
@@ -32,6 +32,16 @@ A new membership and a second device are different actions. A TV uses the existi
 - **Child** can accept an approved game and log play. An owner pairs additional devices and chooses games to offer. A child cannot browse adult suggestions, publish titles, import accounts or manage the server.
 
 **Share with household** shares the title of a game you choose. Saving it makes an independent copy. Unsharing leaves that copy alone. For co-op, choose another adult and a session. That person sees the title, duration and available session time. **Confirm play** records play in their library. **Decline** changes no play history. Check whether a platform already logged the session before confirming.
+
+## Shared consoles
+
+A console reporting when it turns on and off cannot tell who played. Vestigo keeps this time separate until someone confirms it. Personal platform accounts continue to sync into the member’s own library. If two sign-ins resolve to the same player, the second import stops.
+
+1. The person who connected the console opens **Household → Devices**. Under **Console play**, choose **Who played?** and send the time for review. Nobody is preselected. The owner has no automatic access to another member’s console.
+2. The player opens **Review console play**, selects **Choose game**, picks a game from their own library and chooses **Confirm play**. Only that library gains time. The sender never sees the game through this flow. Use **Dismiss** if the session was already counted or the console was just left on.
+3. For a console used by one player, choose **Change player** under **Future play**. The other person can accept or decline. New sessions wait for assignment until they accept. Every session still needs confirmation. Use **Ask each time** to share the console again.
+
+A change applies to sessions that start after acceptance. It leaves earlier suggestions and saved history in place. A recipient can stop receiving future play. For a child, the owner selects the child and the child chooses from approved games.
 
 ## Lost access and membership changes
 

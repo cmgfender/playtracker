@@ -46,7 +46,11 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(dialog,'Continue');
   const link = await dialog.getByLabel('Private link').inputValue();
   assert.ok(link.startsWith(server.origin+'/#join='));
+  await phone.route('**/household/inspect',route=>route.abort(),{times:1});
   await phone.goto(link);
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  assert.equal(await phone.getByText(title).count(),0);
+  await click(phone,'Try again');
   await phone.getByText(/The Back Row/).waitFor();
   await phone.locator('[name=password]').fill('Sam’s example');
   await click(phone,'Join household');
@@ -61,11 +65,17 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await click(page,'Switch member');
   await page.getByText('Who’s here?').waitFor();
   assert.equal(await page.getByText(title).count(),0);
+  const began=Date.now();
   await click(page,'Sam, Ocean');
   await page.locator('[name=password]').fill('Sam’s example');
   await click(page,'Unlock');
   await page.locator('.shell').waitFor();
   const games = p => p.evaluate(async ()=>(await (await fetch('/api/v1/games')).json()).items.map(g=>g.title));
+  assert.deepEqual(await games(page),[]);
+  t.diagnostic('Warm switch through personal library read '+(Date.now()-began)+' ms on loopback');
+  await page.reload();
+  await page.locator('.shell').waitFor();
+  assert.equal(await page.getByText(title).count(),0);
   assert.deepEqual(await games(page),[]);
   await page.getByRole('button',{name:'Sam, account menu'}).first().click();
   await click(dialog,'Switch member');
@@ -156,6 +166,84 @@ test('Household • on-device handoff, children see only approved games, and a s
   await phone.getByRole('heading',{name:'Lee’s games'}).waitFor();
   assert.equal(await phone.getByText('Adult private game').count(),0);
   assert.equal(await phone.getByRole('button',{name:'Add member'}).count(),0);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(other.pageErrors,[]);
+});
+
+test('Household • two phones assign console play, confirm it privately, then lock the shared screen', {skip:skipReason || false, timeout:60000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-console-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page:a,rec}=await openPage(browser,server.origin,{viewport:{width:360,height:800}});
+  const {page:b,rec:other}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  const click=(page,name)=>page.getByRole('button',{name,exact:true}).click();
+  const dialog=page=>page.locator('dialog[open]');
+  const headers=new Map();
+  async function post(page,path,data) {
+    const res=await page.request.post(server.origin+'/api/v1/'+path,{
+      data,headers:{'X-Vestigo-Household':'1',...headers.get(page)},
+    });
+    assert.equal(res.status(),200,path);
+    const out=await res.json();
+    if (out.device) headers.set(page,{'X-Vestigo-Device':out.device});
+    return out;
+  }
+  await post(a,'auth/login',{password:'solo example'});
+  await post(a,'household/setup',{household:'Test club',name:'Alex',current:'solo example',password:'my owner pass'});
+  const {token}=await post(a,'household/add',{name:'Sam',role:'Member',color:1});
+  await post(b,'household/accept',{token,password:'my member pass'});
+  await post(b,'games',{title:'Sam’s private choice'});
+  const now=Date.now();
+  for (const [state,minutes] of [['on',50],['off',5]]) {
+    await post(a,'homeassistant/device',{state,at:now-minutes*60000,device:'plug',name:'Den console'});
+  }
+  for (const page of [a,b]) {
+    page.setDefaultTimeout(7500);
+    await page.goto(server.origin+'/settings#household');
+    await page.locator('#household .hh-tabs').waitFor();
+    await page.evaluate(()=>{document.documentElement.style.fontSize='20px';});
+  }
+  await click(a,'Review console play');
+  await click(a,'Who played?');
+  await dialog(a).getByLabel('Player').selectOption({label:'Sam · Ocean'});
+  await click(dialog(a),'Send for review');
+  await a.getByText('Sent for review.').waitFor();
+  await click(a,'Change player');
+  await dialog(a).getByLabel('Player').selectOption({label:'Sam · Ocean'});
+  await click(dialog(a),'Save assignment');
+  await a.getByText('Waiting for Sam').waitFor();
+  await click(b,'Devices');
+  assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await click(b,'Accept');
+  await click(dialog(b),'Accept console');
+  await b.getByText('For Sam',{exact:true}).waitFor();
+  await click(b,'Choose game');
+  await dialog(b).getByRole('combobox',{name:'Game',exact:true}).selectOption({label:'Sam’s private choice'});
+  await click(dialog(b),'Confirm play');
+  await b.getByText('Play saved.').waitFor();
+  await click(a,'Devices');
+  assert.equal(await a.getByText('Sam’s private choice').count(),0);
+  for (const [who,minutes] of [[a,0],[b,45]]) {
+    const result=await who.request.get(server.origin+'/api/v1/games');
+    assert.equal((await result.json()).total_minutes,minutes);
+  }
+  await click(b,'Privacy');
+  await click(b,'Use shared picker');
+  await b.getByRole('button',{name:'Make this device personal'}).waitFor();
+  await b.evaluate(()=>{
+    const now=Date.now;
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    if (document.body.style.visibility!=='hidden') throw new Error('Background screen still visible');
+    Date.now=()=>now()+65000;
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await b.getByText('Who’s here?').waitFor();
+  await b.reload();
+  await b.getByText('Who’s here?').waitFor();
+  assert.equal(await b.getByText('Sam’s private choice').count(),0);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(other.pageErrors,[]);
 });

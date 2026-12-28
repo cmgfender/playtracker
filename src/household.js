@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword } from './auth.js';
-import { signInKeys } from './services/accountmerge.js';
+import { signInKeys, samePlayer, playerOf } from './services/accountmerge.js';
 import { parseAccount } from './services/sync.js';
 import { snapshot } from './services/backup.js';
 import { tx } from './db.js';
 import { HttpError } from './util.js';
 import { clientAddress } from './api/routes/common.js';
+import { consoleReport, consoleAction, consoleView, detachConsoles, prepareConsoles } from './household-console.js';
 import { contributions } from './household-sharing.js';
 
 const id = () => crypto.randomBytes(18).toString('base64url');
@@ -55,7 +56,7 @@ function matchesLibrary(db, key) {
 export class Household {
   constructor(app, open, schedule) {
     this.root = app;
-    app.checkMemberSource = (platform, config) => this.checkSource(app, platform, config);
+    this.guardSources(app);
     this.open = open;
     this.schedule = schedule;
     this.libraries = new Map();
@@ -72,6 +73,8 @@ export class Household {
           throw new Error('Household unavailable. Restore the matching household directory and original library.');
         }
         this.name = this.one('SELECT name FROM household').name;
+        prepareConsoles(this.store);
+        app.consoleReport = body => consoleReport(this, original.id, body);
         this.originalPaused = !active(original);
         for (const m of this.all("SELECT * FROM members WHERE original=0 AND state='active'")) {
           try { this.library(m); } catch { app.log.warn('A household library is unavailable. Restore its data folder.'); }
@@ -96,10 +99,17 @@ export class Household {
 
   // Use the platform's existing identity comparison. Don't duplicate
   // credentials in the directory or identify the other member to the caller.
-  checkSource(app, platform, config) {
+  guardSources(app) {
+    app.checkMemberSource = (platform, config, state) => this.checkSource(app, platform, config, state);
+    app.sync.checkMemberSource = account => this.checkSource(app,account.platform,account.config,account.state);
+  }
+
+  checkSource(app, platform, config, state = {}) {
     if (!this.store) return;
     const keys = new Set(signInKeys(platform, config));
-    if (!keys.size) return;
+    const account = { platform,config,state };
+    const player = playerOf(account);
+    if (!keys.size && !player) return;
     for (const m of this.all("SELECT * FROM members WHERE state IN ('active','paused')")) {
       const other = m.original ? this.root : this.libraries.get(m.id)?.app;
       if (app === other) continue;
@@ -108,6 +118,7 @@ export class Household {
       try {
         db = other?.db || new DatabaseSync(file, {readOnly:true});
         if (!other) check(matchesLibrary(db,m.id), 'Cannot verify source ownership. Check the library folders.', 503);
+        if (player) check(!samePlayer(db,account).length,'This source already has a member. Check the player before importing.',409);
         for (const row of db.prepare('SELECT config,state FROM accounts WHERE platform=?').all(platform)) {
           const a = parseAccount(row);
           const overlap = signInKeys(platform,a.config).some(key=>keys.has(key)) ||
@@ -122,7 +133,10 @@ export class Household {
   }
 
   library(m, create = false) {
-    if (m.original) return this.root;
+    if (m.original) {
+      check(!this.dir || fs.statSync(this.root.dbFile,{throwIfNoEntry:false})?.size>0,'Library unavailable. Restore the original library.',503);
+      return this.root;
+    }
     const folder = this.dir && path.join(this.dir, m.id);
     const file = folder ? path.join(folder, 'library.db') : ':memory:';
     if (create && folder) fs.mkdirSync(folder, { mode:0o700 });
@@ -140,7 +154,8 @@ export class Household {
         }
         child = this.open(file);
         if (create) tx(child.app.db, () => bindLibrary(child.app.db,m.id));
-        child.app.checkMemberSource = (platform,config) => this.checkSource(child.app,platform,config);
+        child.app.consoleReport = body => consoleReport(this, m.id, body);
+        this.guardSources(child.app);
         this.libraries.set(m.id, child);
       } catch {
         child?.close();
@@ -164,7 +179,7 @@ export class Household {
     const key = id(), recovery = id();
     // Publish only a complete directory. The original database stays in place.
     const stage = this.dir + '.' + id();
-    let registry;
+    let registry, published=false;
     try {
       fs.mkdirSync(stage, { mode:0o700 });
       const dest = path.join(stage, 'before-household.db');
@@ -175,6 +190,7 @@ export class Household {
       } finally { copy.close(); }
       registry = new DatabaseSync(path.join(stage, 'members.db'));
       registry.exec(schema);
+      prepareConsoles(registry);
       registry.prepare('INSERT INTO household VALUES(?)').run(b.household.trim());
       registry.prepare("INSERT INTO members VALUES(?,?,0,'Owner','active',1,?,?,NULL)").run(key, b.name.trim(), hash, digest(recovery));
       registry.close();
@@ -183,13 +199,16 @@ export class Household {
         bindLibrary(db,key);
         db.exec('DELETE FROM login_sessions');
         fs.renameSync(stage, this.dir);
+        published=true;
       });
     } catch {
       registry?.close();
+      if (published) fs.renameSync(this.dir,stage);
       fs.rmSync(stage, { recursive:true, force:true });
       throw new HttpError(409, 'Could not verify a recovery copy. Check storage and retry. Your library is unchanged.');
     }
     this.store = new DatabaseSync(this.file);
+    this.root.consoleReport = body => consoleReport(this, key, body);
     this.name = b.household.trim();
     this.root.pairings.clear();
     return { ...this.session(c, this.member(key)), recovery };
@@ -228,7 +247,7 @@ export class Household {
     this.run('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?)', key, m.id, label, digest(secret), digest(browser), now + days*1000, now, +shared);
     c.setCookie(cookie, secret, shared ? null : days);
     c.setCookie(screen, browser, days);
-    return { me:visible(m), device:key };
+    return { me:visible(m), device:key, shared };
   }
 
   // Public status never enumerates a household. A picker is available only
@@ -238,9 +257,17 @@ export class Household {
     const shared = cookies[screen] && this.one('SELECT 1 FROM devices WHERE screen=? AND shared=1 AND expires>?', digest(cookies[screen]), Date.now());
     const people = shared ? this.all("SELECT id,name,color FROM members WHERE state='active' ORDER BY rowid") : [];
     const member = d && this.member(d.member);
+    let unavailable=false;
+    if (member) {
+      try { this.library(member); } catch { unavailable=true; }
+    }
     return { authenticated:!!d, auth_enabled:true, via:d ? 'cookie' : null, runtime:'server',
-      household:{ me:member && visible(member), device:d?.id, shared:!!shared, people,
+      household:{ unavailable, me:member && visible(member), device:d?.id, shared:!!shared, people,
         multiple:!!d && this.one("SELECT COUNT(*) n FROM members WHERE state='active'").n > 1 } };
+  }
+
+  librariesMatch(member, app) {
+    return member.original ? app===this.root : this.libraries.get(member.id)?.app===app;
   }
 
   // A bearer key has exactly one issuing store. Never substitute a cookie
@@ -254,9 +281,12 @@ export class Household {
         let app;
         try { app = this.library(m); } catch { continue; }
         const who = link ? null : app.auth.identify(req, {}, url);
-        if (link ? app.db.prepare('SELECT 1 FROM api_tokens WHERE token_hash=?').get(link[1]+':'+digest(link[2])) : who?.ok && who.via === 'token') {
-          return { app, member:m, who, valid:() => active(this.member(m.id)) && (!who || !!app.db.prepare('SELECT 1 FROM api_tokens WHERE id=?').get(who.token_id)) };
-        }
+        const hash = link ? link[1]+':'+digest(link[2]) : who?.ok && who.via==='token' &&
+          app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(who.token_id)?.token_hash;
+        if (!hash) continue;
+        const valid = () => active(this.member(m.id)) && this.librariesMatch(m,app) &&
+          !!app.db.prepare('SELECT 1 FROM api_tokens WHERE token_hash=?').get(hash);
+        if (valid()) return { app, member:m, who, valid };
       }
       throw new HttpError(link ? 404 : 401, 'Access unavailable.');
     }
@@ -270,7 +300,7 @@ export class Household {
     const app = this.library(m);
     if (m.role === 'Child') {
       const read = ['GET','HEAD'].includes(req.method);
-      const games = pathname === '/api/v1/games' && read;
+      const games = ['/api/v1/games','/api/v1/games/names'].includes(pathname) && read;
       const play = pathname === '/api/v1/sessions' && (read || req.method==='POST');
       check(games || play, 'Ask an adult to manage this setting.', 403);
     }
@@ -281,7 +311,7 @@ export class Household {
     const token = id(), expires = Date.now() + ttl;
     this.run('DELETE FROM invitations WHERE member=? AND kind=?', m.id, kind);
     this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', id(), m.id, digest(token), expires, kind, device);
-    return { member:visible(m), token, expires, kind };
+    return { household:this.name, member:visible(m), token, expires, kind };
   }
 
   invitation(token) {
@@ -376,12 +406,14 @@ export class Household {
     const owner = me.role === 'Owner';
     const target = b.id && this.member(b.id);
     const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
+    if (action.startsWith('console-')) return consoleAction(this,me,action.slice(8),b);
     if (action === 'view') {
       return { household:this.name, me:visible(me), device:d.id, shared:!!d.shared,
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),
         invitations:this.all('SELECT id,member,expires,kind,label,approved,CASE WHEN issuer=? THEN code END AS code FROM invitations WHERE issuer=? OR ?', d.id, d.id, +owner),
         transfer:this.one("SELECT name FROM members WHERE successor=? AND role='Owner'", me.id)?.name,
+        consoles:consoleView(this,me),
         sharedGames:contributions(this, me, 'list', {}) };
     }
     if (action === 'logout') { this.logout(c); c.setCookie(screen,'',0); return {ok:true}; }
@@ -450,6 +482,7 @@ export class Household {
     if ((action === 'pause' && active(target)) || (action === 'archive' && ['active','paused'].includes(target.state))) {
       if (action === 'archive') confirm();
       this.endAccess(target);
+      detachConsoles(this,target.id,action === 'archive');
       this.run('UPDATE members SET successor=NULL WHERE successor=?', target.id);
       this.run('DELETE FROM offers WHERE author=? OR recipient=?', target.id, target.id);
       this.run('UPDATE members SET state=? WHERE id=?', action === 'pause' ? 'paused' : 'archived', target.id);
@@ -460,8 +493,8 @@ export class Household {
       }
     } else if ((action === 'resume' && target.state === 'paused') || (action === 'restore' && target.state === 'archived')) {
       this.library(target);
-      if (target.original) this.schedule(true);
       this.run("UPDATE members SET state='active' WHERE id=?", target.id);
+      if (target.original) this.schedule(true);
     } else throw new HttpError(409, 'This action is no longer available.');
     this.event(target, action);
     return { ok:true };

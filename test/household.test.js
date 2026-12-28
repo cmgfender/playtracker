@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { providers } from '../src/providers/index.js';
 import { createApp } from '../src/server.js';
 
 const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
@@ -114,6 +115,7 @@ test('separate stores, overlapping IDs, imports, tokens, backups, TV approval an
   const f = path.join(dir, me.id, 'library.db');
   fs.renameSync(f, f+'.missing');
   await s.request('games', null, 503);
+  assert.equal((await s.request('auth/status')).household.unavailable,true);
   assert.equal(fs.existsSync(f),false);
   assert.equal((await alex.request('games')).total_minutes,45);
   fs.renameSync(f+'.missing',f);
@@ -200,6 +202,7 @@ test('switch clears grants, a stale tab cannot write, recovery and pause never r
   await alex.act('lock');
   await alex.act('unlock',owner);
   await alex.act('pause',{id:me.id},403);
+  await alex.act('archive',{id:me.id,current:owner.password},403);
   await alex.act('pause',{id:joined.me.id});
   await s.request('games',null,401);
   await alex.act('resume',{id:joined.me.id});
@@ -321,4 +324,137 @@ test('same display name keeps distinct profiles and passwords. Household actions
   const stranger=client();
   for(let i=0;i<5;i++) await stranger.act('unlock',{name:'Alex',password:'wrong'},403);
   await stranger.act('unlock',owner,429);
+});
+
+test('shared console play waits for a player and a private game, ignores replay, and keeps old assignments across restart',async t=>{
+  const {alex,client,dir,restart}=await fixture(t);
+  const {me:a}=await alex.setup();
+  const s=client(), other=client();
+  const {me:b}=await alex.add(s);
+  await alex.add(other,{...sam,name:'Another'});
+  const ga=await alex.request('games',{title:'Owner game'});
+  const gb=await s.request('games',{title:'Sam game'});
+  const view=async who=>(await who.act('view')).consoles;
+  const base=Date.now()-3600000*6;
+  const send=(state,minute)=>alex.request('homeassistant/device',{device:'plug',name:'Living room',state,at:base+minute*60000});
+  const save=(play,game)=>({id:play.id,version:play.version,game:game.id,title:game.title});
+  const totals=async (x,y)=>{
+    assert.equal((await alex.request('games')).total_minutes,x);
+    assert.equal((await s.request('games')).total_minutes,y);
+  };
+  await send('on',0);
+  await send('off',45);
+  const {sources:[source],plays:[first]}=await view(alex);
+  assert.equal(first.player,null);
+  assert.equal((await view(s)).plays.length,0);
+  await totals(0,0);
+  await alex.act('console-save',save(first,ga),409);
+  await other.act('console-send',{...first,player:b.id},409);
+  await alex.act('console-send',{...first,player:a.id});
+  const [own]=(await view(alex)).plays;
+  await alex.act('console-save',save(own,ga));
+  await alex.act('console-save',save(own,ga),409);
+  await send('on',0);
+  await send('off',45);
+  await totals(45,0);
+  assert.equal((await view(alex)).plays.length,0);
+  await alex.act('console-assign',{...source,player:a.id});
+  // Advance the simulated household clock. No real sleep or outside provider.
+  const approveTime=minute=>{
+    const db=new DatabaseSync(path.join(dir,'members.db'));
+    try { db.prepare('UPDATE consoles SET since=?').run(base+minute*60000); } finally { db.close(); }
+  };
+  approveTime(46);
+  await send('on',60);
+  await alex.act('console-assign',{...(await view(alex)).sources[0],player:b.id});
+  await send('off',80);
+  assert.equal((await view(alex)).plays[0].player,a.id);
+  await send('on',90);
+  await send('off',110);
+  const offer=(await view(s)).sources[0];
+  assert.equal(offer.proposed,b.id);
+  await other.act('console-accept',offer,409);
+  await s.act('console-accept',offer);
+  await s.act('console-accept',offer,409);
+  approveTime(120);
+  await send('on',150);
+  await restart();
+  await send('off',170);
+  await send('off',170);
+  const [play]=(await view(s)).plays;
+  assert.equal(play.player,b.id);
+  assert.equal((await view(alex)).plays.filter(p=>!p.player).length,1);
+  assert.equal((await view(other)).sources.length,0);
+  await alex.act('console-save',save(play,ga),409);
+  await s.act('console-save',save(play,ga),409);
+  await totals(45,0);
+  await s.act('console-save',save(play,gb));
+  await totals(45,20);
+  assert.equal(JSON.stringify(await alex.act('view')).includes(gb.title),false);
+  await s.act('console-stop',(await view(s)).sources[0]);
+  await send('on',190);
+  await send('off',210);
+  assert.equal((await view(s)).plays.length,0);
+  assert.equal((await view(alex)).plays.filter(p=>!p.player).length,2);
+  await totals(45,20);
+});
+
+test('two custom sources with overlapping IDs keep independent totals on replay',async t=>{
+  const {alex,client,restart}=await fixture(t);
+  const s=client();
+  await alex.setup();
+  await alex.add(s);
+  const push=async (who,minutes,label)=>{
+    const {id}=await who.request('accounts',{platform:'custom',name:label,config:{platform_label:label}});
+    return ()=>who.request('accounts/'+id+'/report',{games:[{id:'100',title:'The same game',playtime_minutes:minutes}]});
+  };
+  const a=await push(alex,45,'Console A'), b=await push(s,20,'Console B');
+  await a(); await b(); await restart(); await a(); await b();
+  assert.equal((await alex.request('games')).total_minutes,45);
+  assert.equal((await s.request('games')).total_minutes,20);
+});
+
+test('pause during a fetch invalidates the old job, even after immediate resume of the original library',async t=>{
+  const {alex,client,root}=await fixture(t);
+  const {me}=await alex.setup();
+  const s=client();
+  const joined=await alex.add(s);
+  const {id}=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  const prior=providers.steam.fetchLibrary;
+  t.after(()=>{providers.steam.fetchLibrary=prior;});
+  let release;
+  providers.steam.fetchLibrary=()=>new Promise(resolve=>{release=resolve;});
+  const inflight=root.sync.sync(id);
+  await alex.act('transfer',{id:joined.me.id,current:owner.password});
+  await s.act('acceptOwner',{current:sam.password});
+  await s.act('pause',{id:me.id});
+  assert.equal(root.sync.closed,true);
+  await s.request('games',{title:'Still active'});
+  await s.act('resume',{id:me.id});
+  release({items:[{extId:'1',title:'Stale game',playtimeMin:90}]});
+  await assert.rejects(inflight,err=>err.superseded===true);
+  await alex.request('games',null,401);
+  await alex.act('unlock',owner);
+  assert.equal((await alex.request('games')).total,0);
+  assert.equal((await s.request('games')).total,1);
+  const account=await alex.request('accounts',{platform:'custom',name:'Offline',config:{platform_label:'Console'}});
+  await alex.request('accounts/'+account.id+'/report',{games:[{id:'1',title:'My own game',playtime_minutes:70}]});
+  assert.equal((await alex.request('games')).total_minutes,70);
+});
+
+test('the same player resolved from two different sign-ins is rejected before importing',async t=>{
+  const {alex,client,root}=await fixture(t);
+  await alex.setup();
+  const s=client();
+  await alex.add(s);
+  const connect=(who,n)=>who.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:n},sync:false});
+  const a=await connect(alex,'76561197960287930');
+  const b=await connect(s,'76561197960287931');
+  const prior=providers.steam.fetchLibrary;
+  t.after(()=>{providers.steam.fetchLibrary=prior;});
+  providers.steam.fetchLibrary=async()=>({items:[{extId:'1',title:'Private import',playtimeMin:45}],state:{steamid64:'76561197960287930'}});
+  await root.sync.sync(a.id);
+  await s.request('accounts/'+b.id+'/sync',{wait:true},409);
+  assert.equal((await s.request('games')).total,0);
+  assert.equal((await alex.request('games')).total_minutes,45);
 });

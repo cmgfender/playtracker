@@ -3158,7 +3158,7 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       st = { auth_enabled: true, authenticated: false };
     } else {
       setTitle('Check connection');
-      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Server unavailable. Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
       retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
       return;

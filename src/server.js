@@ -8,7 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
+import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
 import { noteLeft } from './services/filecheck.js';
 import { Backups, backupBeforeUpgrade } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
@@ -665,12 +665,27 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // request could already be waiting on such a connection: it was cut off instead of answered.
   server.keepAliveTimeout = 75_000;
   app.dispatch = handler;
-  let running = false;
+  let running;
   const schedule = on => {
-    if (!scheduler || running === on) return;
+    if (running === on) return;
+    if (!on) {
+      // The original database stays open after ownership moves. Outstanding
+      // work must stay invalid even if the member resumes immediately.
+      libraryReplaced(db);
+      sync.stop();
+      sync.running.clear();
+      sync.libraryRestored();
+      for (const {id} of db.prepare('SELECT id FROM accounts').all()) {
+        sync.generation.set(id,(sync.generation.get(id) || 0)+1);
+      }
+    } else if (running === false) {
+      sync.closed = sync.stopping = false;
+      reporting.stopped = igdb.stopped = false;
+    }
     running = on;
+    if (!scheduler) return;
     for (const job of [sync, backups, weekly, alerts, igdb, prepare, reporting, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
-      if (on) job.start(); else job.stop();
+      if (on) job.start(); else if (job!==sync) job.stop();
     }
   };
   if (runtime === 'server' && !memberLibrary) {

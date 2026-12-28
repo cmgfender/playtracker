@@ -45,14 +45,21 @@ window.addEventListener('storage',e => {
 });
 
 async function request(action, body={}) {
-  const r = await fetch('/api/v1/household/'+action,{
-    method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
-    headers:{ 'Content-Type':'application/json', 'X-Vestigo-Household':'1',
-      ...(family?.device ? { 'X-Vestigo-Device':family.device } : {}) },
-    body:JSON.stringify(body),
-  });
-  if (r.status === 401 && family?.me) leaveHousehold();
-  const data = await r.json();
+  let r,data;
+  try {
+    r = await fetch('/api/v1/household/'+action,{
+      method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
+      signal:globalThis.AbortSignal?.timeout?.(action==='setup'?120000:15000),
+      headers:{ 'Content-Type':'application/json', 'X-Vestigo-Household':'1',
+        ...(family?.device ? { 'X-Vestigo-Device':family.device } : {}) },
+      body:JSON.stringify(body),
+    });
+    if (r.status === 401 && family?.me) leaveHousehold();
+    data = await r.json();
+    if (data?.error==='offline') throw new Error();
+  } catch {
+    throw Object.assign(new Error('Server unavailable. Check your connection to '+location.host+' and try again.'),{offline:true});
+  }
   if (!r.ok) throw new Error(data.error || 'Please try again.');
   return data;
 }
@@ -131,7 +138,7 @@ export function startHousehold(st) {
   family=st.household;
   if (!family) return false;
   const token = /^#join=([\w-]{24})$/.exec(location.hash)?.[1];
-  if (token || !family.me) {
+  if (token || !family.me || family.unavailable) {
     scrub();
     history.replaceState(null,'','/');
     const host = document.querySelector('#app');
@@ -145,7 +152,7 @@ export function startHousehold(st) {
     };
     if (token) {
       page('Checking invitation…','','',()=>{});
-      request('inspect',{token}).then(({member,kind,household}) => {
+      const inspect = () => request('inspect',{token}).then(({member,kind,household}) => {
         page(kind==='join' ? 'Join this household' : 'Pair this device',
           line(member, member.role+' · '+household+' · '+location.host) + details(notice) +
           (kind==='join' ? secret : '') + device + button('cancel','Cancel'),kind==='join' ? 'Join household' : 'Pair device',
@@ -162,7 +169,17 @@ export function startHousehold(st) {
                 finish(claim);
               });
           });
-      }).catch(err => page('Invitation unavailable', details(err.message)+button('back','Back to Vestigo'),'',()=>leaveHousehold()));
+      }).catch(err => {
+        if (err.offline) page('Server unavailable',details(err.message)+button('back','Cancel'),'Try again',
+          key=>key==='back'?leaveHousehold():inspect());
+        else page('Invitation unavailable', details(err.message)+button('back','Back to Vestigo'),'',()=>leaveHousehold());
+      });
+      inspect();
+      return true;
+    }
+    if (family.unavailable) {
+      page('Library unavailable',details('Check the library folder on the server. Your games will stay private while you wait.')+
+        button('logout','Sign out'),'Try again',key=>key==='logout'?signOut():location.reload());
       return true;
     }
     function picker() {
@@ -188,21 +205,41 @@ export function startHousehold(st) {
   window.addEventListener('pagehide',()=>{ document.body.style.visibility='hidden'; });
   window.addEventListener('pageshow',e=>{ if(e.persisted) leaveHousehold('/',false); });
   document.addEventListener('click',e=>{ if(e.target.closest('[data-hh-menu]')) menu(); });
-  let checking=false;
+  let checking=false, hiddenAt=0;
   async function check() {
     if (leaving || changing || checking || document.hidden) return;
     checking=true;
     try {
-      const r=await fetch('/api/v1/auth/status',{cache:'no-store'});
+      const r=await fetch('/api/v1/auth/status',{cache:'no-store',signal:globalThis.AbortSignal?.timeout?.(9000)});
       const current = (await r.json()).household;
-      if (current?.device !== family.device) leaveHousehold('/',false);
-      else { family=current; document.body.style.visibility=''; }
-    } catch { /* A disconnected screen stays hidden until it can revalidate. */ }
+      if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
+      if (document.hidden || leaving || changing) return;
+      if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) {
+        await request('lock');
+        return leaveHousehold();
+      }
+      family=current;
+      hiddenAt=0;
+      document.querySelector('#hh-retry')?.remove();
+      document.body.style.visibility='';
+    } catch {
+      if (hiddenAt && !document.hidden && !document.querySelector('#hh-retry')) {
+        const retry=document.createElement('main');
+        retry.id='hh-retry';
+        retry.className='login';
+        retry.style.visibility='visible';
+        retry.innerHTML='<div class="card hh-stack"><h2>Server unavailable</h2>'+details('Reconnect to verify your library.')+button('retry','Try again',true)+'</div>';
+        retry.onclick=check;
+        document.body.append(retry);
+      }
+    }
     finally { checking=false; }
   }
   document.addEventListener('visibilitychange',()=>{
-    if (document.hidden && family.shared) document.body.style.visibility='hidden';
-    else if (!document.hidden) check();
+    if (document.hidden) {
+      hiddenAt ||= Date.now();
+      document.body.style.visibility='hidden';
+    } else check();
   });
   setInterval(check,15000);
   if (family.me.role==='Child') {
@@ -218,7 +255,7 @@ function line(person, sub, actions='') {
 function invitation(result, refresh) {
   const url = location.origin+'/#join='+result.token;
   const dialog = sheet(result.kind==='join'?'Invite a device':'Pair device',
-    line(result.member,result.member.role+' · '+location.host)+details('Open this link on the home network. It works once and expires at '+time(result.expires)+'.')+
+    line(result.member,result.member.role+' · '+result.household+' · '+location.host)+details('Open this link on a device that can reach the server. It works once and expires at '+time(result.expires)+'.')+
     `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}`,
     'Done',async key=>{
       if (key==='copy') {
@@ -299,7 +336,9 @@ export function mountHousehold(host, auth, api) {
       family.multiple=model.members.filter(m=>m.state==='active').length>1;
       family.shared=model.shared;
       if (host.isConnected) draw();
-    } catch(err) { host.textContent=err.message; }
+    } catch(err) {
+      host.innerHTML='<div class="hh-stack">'+details(err.message)+button('retry','Try again')+'</div>';
+    }
   }
   function draw() {
     const owner=model.me.role==='Owner';
@@ -312,6 +351,9 @@ export function mountHousehold(host, auth, api) {
           owner ? button('manage',m.state==='pending'?'Invitation':'Manage',false,m.id) : '';
         return line(m,m.role+(m.state==='active'?'':' · '+m.state),actions);
       }).join('')+`<div class="hh-actions">${owner ? button('add','Add member',true):''}${family.multiple?button('switch','Switch member'):''}</div>`;
+      if (model.consoles.plays.length || model.consoles.sources.some(s=>s.proposed===model.me.id)) {
+        content+=button('tab','Review console play',false,'Devices');
+      }
       if (model.transfer) content+=details(model.transfer+' would like you to manage this household.')+button('acceptOwner','Accept ownership');
       if (!adult && model.sharedGames.length) content+='<h3>Approved games</h3>'+model.sharedGames.map(g=>
         line({name:g.title},'Approved by the owner',button('save','Add game',true,g.id)+button('decline','Decline',false,g.id))).join('');
@@ -335,7 +377,7 @@ export function mountHousehold(host, auth, api) {
       if(owner) content+=button('add','Add member',true);
     }
     if (tab==='Devices') {
-      content=model.devices.map(d=>line({name:d.label},person(d.member).name+' · '+(d.id===model.device?'This device':time(d.seen)),
+      content=consolePanel(model,person)+(model.consoles.plays.length || model.consoles.sources.length ? '<h3>Signed-in devices</h3>' : '')+model.devices.map(d=>line({name:d.label},person(d.member).name+' · '+(d.id===model.device?'This device':time(d.seen)),
         button('revoke',d.id===model.device?'Sign out':'Revoke access',false,d.id))).join('')+
         (adult ? button('pair','Pair device',true) : details('Ask an adult to pair another device.'));
     }
@@ -379,7 +421,9 @@ export function mountHousehold(host, auth, api) {
     invitation(invite,refresh);
   }
   bind(host,async (key,id)=>{
+    if (key==='retry') return refresh();
     if (key==='tab') { tab=id; await refresh(); host.querySelector('[aria-pressed="true"]')?.focus(); return; }
+    if (key.startsWith('console-')) return consoleDialog(key,id,model,api,refresh);
     if (key==='add') return add(refresh);
     if (key==='manage') return manage(person(id));
     if (key==='privacy') { await request(key,{shared:!model.shared}); return refresh(); }
@@ -416,7 +460,7 @@ export function mountHousehold(host, auth, api) {
 }
 
 async function share(model,api,refresh) {
-  const games=(await api('/games?limit=5000&sort=title')).items;
+  const games=(await api('/games/names')).items.sort((a,b)=>a.title.localeCompare(b.title));
   if (!games.length) throw new Error('Add your first game before sharing.');
   const choices=model.members.filter(m=>m.id!==model.me.id && (m.role!=='Child' || model.me.role==='Owner') && m.state==='active');
   const gameList=games.map(g=>`<option value="${g.id}">${clean(g.title)}</option>`).join('');
@@ -461,7 +505,7 @@ async function childHome() {
   const me=family.me;
   history.replaceState(null,'','/');
   const api=async (path, body) => {
-    const res=await fetch('/api/v1/'+path,{
+    const res=await fetch('/api/v1/'+path.replace(/^\//,''),{
       method:body?'POST':'GET',cache:'no-store',
       headers:{'X-Vestigo-Device':family.device,'Content-Type':'application/json'},
       body:body && JSON.stringify(body),
@@ -503,4 +547,65 @@ async function childHome() {
     }
   };
   await show();
+}
+
+function consolePanel(model,person) {
+  const {sources,plays}=model.consoles;
+  if (!sources.length && !plays.length) return '';
+  const me=model.me.id;
+  let content='<div class="hh-divider"><h3>Console play</h3>'+
+    details('Only the player chooses a game. Time stays out of their library until they confirm it.')+'</div>';
+  for (const play of plays) {
+    const label=play.player?'Choose game':'Who played?';
+    content+=line(play,playWindow(play),button(play.player?'console-save':'console-send',label,true,play.id)+button('console-dismiss','Dismiss',false,play.id));
+  }
+  if (sources.length) content+='<h3>Future play</h3>';
+  for (const s of sources) {
+    const mine=s.reporter===me, invited=s.proposed===me;
+    const status=invited ? person(s.reporter).name+' wants to send you future play for review.' :
+      s.proposed ? 'Waiting for '+person(s.proposed).name : s.player ? 'For '+person(s.player).name : 'Ask each time';
+    const actions=invited ? button('console-accept','Accept',true,s.id)+button('console-decline','Decline',false,s.id) :
+      mine ? button('console-assign','Change player',false,s.id) : button('console-stop','Stop receiving',false,s.id);
+    content+=line(s,status,actions);
+  }
+  return content;
+}
+function playWindow(play) {
+  return time(play.start)+' · '+Math.round((play.end-play.start)/60000)+' min';
+}
+async function consoleDialog(key,id,model,api,refresh) {
+  const action=key.slice(8);
+  const play=model.consoles.plays.find(p=>p.id===id);
+  const row=play || model.consoles.sources.find(s=>s.id===id);
+  const titles={send:'Who played?',assign:'Change player',decline:'Decline console',accept:'Accept console',
+    stop:'Stop receiving play',save:'Choose game',dismiss:'Dismiss play'};
+  let submit=titles[action], games=[];
+  let body=line(row,play?playWindow(play):'Future play');
+  if (action==='send' || action==='assign') {
+    const people=model.members.filter(m=>m.state==='active' && (m.role!=='Child' || model.me.role==='Owner'));
+    const options=people.map(m=>`<option value="${m.id}">${clean(m.name)} · ${colors[m.color]}${m.id===model.me.id?' (you)':''}</option>`).join('');
+    const choice=play?'':'<option value="ask">Ask each time</option>';
+    body+=`<label class="hh-field">Player<select class="input" name="player" required><option value="">Choose a player</option>${choice}${options}</select></label>`+
+      details(play?'The player sees the console name, time and duration. They choose the game and confirm the play.':
+        'This changes future play only. Another member must accept. Until then, new play waits here for you to assign.');
+    submit=play?'Send for review':'Save assignment';
+  } else if (action==='save') {
+    games=(await api('/games/names')).items;
+    if (!games.length) throw new Error('Add a game to your library first. Your console time will wait here.');
+    body+=`<label class="hh-field">Game<select class="input" name="game" required><option value="">Choose your game</option>${games.map(g=>`<option value="${g.id}">${clean(g.title)}</option>`).join('')}</select></label>`+
+      details('Only '+model.me.name+'’s playtime will change. The title stays private.');
+    submit='Confirm play';
+  } else {
+    body+=details(action==='dismiss'?'Remove this suggestion without adding time to a library.':
+      action==='accept'?'Future sessions will come to you for review. Each one needs your confirmation.':'Future sessions will wait for another player. Your saved play stays here.');
+  }
+  sheet(titles[action],body,submit,async (_,__,data,dialog)=>{
+    await request(key,{id,version:row.version,player:data.player==='ask'?null:data.player,
+      game:data.game,title:games.find(g=>g.id===Number(data.game))?.title});
+    dialog.close();
+    if (model.me.role==='Child' && action==='save') return childHome();
+    await refresh();
+    const status=document.querySelector('#household .hh-feedback');
+    if (status) status.textContent=({save:'Play saved.',send:'Sent for review.',dismiss:'Play dismissed.',assign:'Assignment updated.'})[action] || 'Future play updated.';
+  });
 }
