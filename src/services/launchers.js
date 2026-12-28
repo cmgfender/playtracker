@@ -415,7 +415,7 @@ function switchLog(users) {
   // one console, several people: only the one who played most comes in, never a family's hours as one
   const people = users.map((u) => {
     const titles = Array.isArray(u?.titles) ? u.titles : [];
-    return { name: String(u?.name || 'one user').slice(0, 40), titles, seconds: titles.reduce((a, t) => a + (Number(t?.summary?.playtime) || 0), 0) };
+    return { name: (typeof u?.name === 'string' && u.name.trim() ? u.name.trim() : 'one user').slice(0, 40), titles, seconds: titles.reduce((a, t) => a + (Number(t?.summary?.playtime) || 0), 0) };
   }).sort((a, b) => b.seconds - a.seconds);
   const me = people[0];
   const others = people.slice(1).filter((p) => p.seconds > 0);
@@ -514,10 +514,11 @@ function sessionsRow(title, platform, list, { total = 0, ...more } = {}) {
   const sessions = []; let sum = 0; let last = null;
   for (const s of list) {
     const seconds = Number(s.seconds) || 0;
-    if (seconds <= 0) continue;
+    if (!(seconds > 0 && seconds < Infinity)) continue;
     sum += seconds;
     const start = typeof s.start === 'number' ? s.start : Date.parse(s.start);
-    if (!(start >= EARLIEST && start < 1e14) || seconds < 30) continue;
+    // (a session that would end past any date there is, a fault in the file, has no days to give: its time still counts)
+    if (!(start >= EARLIEST && start < 1e14) || seconds < 30 || !(start + seconds * 1000 < 8.64e15)) continue;
     sessions.push({ started_at: new Date(start).toISOString(), minutes: minutes(seconds), ...(s.note ? { note: s.note } : {}) });
     last = Math.max(last ?? 0, start + seconds * 1000);
   }

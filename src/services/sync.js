@@ -238,6 +238,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // (seconds with a fraction, as a script's clock gives them, are not whole milliseconds)
     for (const k of ['lastPlayedAt', 'firstPlayedAt']) if (it[k] && !Number.isInteger(it[k])) it = { ...it, [k]: Math.floor(it[k]) };
     if (it.playCount != null) it = { ...it, playCount: launchCount(it.playCount) };
+    // a name or a picture is text: anything else (true, a list) is a fault in that part of the reply,
+    // and stopping the whole sync on it (SQLite takes no object) left every game unread
+    if (it.title != null && typeof it.title !== 'string') it = { ...it, title: typeof it.title === 'number' ? String(it.title) : '' };
+    for (const k of ['iconUrl', 'coverUrl']) if (it[k] != null && typeof it[k] !== 'string') it = { ...it, [k]: null };
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
