@@ -26,7 +26,8 @@ function server({ token = 'rmm_good', born = Date.UTC(2024, 0, 1) } = {}) {
     assert.equal(opts.redirect, 'manual');
     const u = new URL(url); const path = u.pathname.slice('/romm/api'.length);
     s.asked.push(path);
-    const f = s.fail?.(path); if (f) return reply({ detail: 'no' }, f, f === 301 ? { location: 'https://elsewhere.test/' } : {});
+    const f = s.fail?.(path); if (f?.page) return new Response(f.page, { status: f.status, headers: { 'content-type': 'text/html' } });
+    if (f) return reply({ detail: 'no' }, f, f === 301 ? { location: 'https://elsewhere.test/' } : {});
     if (opts.headers.Authorization !== `Bearer ${token}`) return reply({ detail: 'Not authenticated' }, 401);
     if (path === '/users/me') return reply({ id: 7, username: 'player', created_at: s.born ? iso(s.born) : 'soon' });
     if (path === '/play-sessions') {
@@ -198,6 +199,9 @@ test('what is wrong is said plainly', async () => {
     await assert.rejects(read('rmm_bad'), (e) => e.auth && e.field === 'token' && /turned down/.test(e.message));
     s.fail = (p) => (p === '/play-sessions' ? 403 : 0);
     await assert.rejects(read(), (e) => e.auth && /devices\.read/.test(e.message));
+    // a page from something in front of RomM (a proxy's or network's block) says nothing of the token
+    s.fail = (p) => (p === '/play-sessions' ? { status: 403, page: '<html><title>Access denied | Cloudflare</title></html>' } : 0);
+    await assert.rejects(read(), (e) => !e.auth && e.blocked && !/token/i.test(e.message));
     s.fail = (p) => (p === '/play-sessions' ? 404 : 0);
     await assert.rejects(read(), /Update RomM/);
     s.fail = () => 301;

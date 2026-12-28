@@ -101,3 +101,16 @@ test('a key that does not work is said plainly', async () => {
     await assert.rejects(read('good'), (e) => e.auth && /“characters” ticked/.test(e.message));
   });
 });
+
+test('a character whose made time is written another way is still the same one', async () => {
+  const s = api(); const a = s.make('Tybalt', 100, Date.now() - 20 * DAY, '2014-01-01T00:00:00Z'); s.make('Rytlock', 40, Date.now() - 30 * DAY, '2015-05-05T10:00:00Z');
+  const { svc, id, entry, plays, earlier } = service();
+  await on(s, async () => {
+    await svc.sync(id);
+    // the same moment with its milliseconds, and one moved by the service: their hours count once
+    a.created = '2014-01-01T00:00:00.000Z'; s.characters[1].created = '2015-05-05T10:00:01Z'; a.age += 3600; a.last_modified = iso(Date.now() - HOUR);
+    earlier(); await svc.sync(id);
+    assert.equal(entry().playtime_min, 141 * 60);
+    assert.deepEqual(plays().map((p) => p.minutes), [60]);
+  });
+});

@@ -837,3 +837,24 @@ for (const offset of [0, 500, 999, 1000]) for (const reverse of [false, true]) {
     });
   });
 }
+
+test('a change it gives no time for is read again later, not lost', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house(); const { svc, id, plays } = service('sensor.pc');
+  s.play('sensor.pc', NOW - 2 * DAY, 30, 'Control');
+  await on(s, async () => {
+    await svc.sync(id); assert.equal(plays().length, 1);
+    s.play('sensor.pc', NOW + 2 * HOUR, 40, 'Celeste');
+    t.mock.timers.tick(6 * HOUR);
+    const good = s.fetch;
+    s.fetch = async (url, o) => {
+      const res = await good(url, o); if (!new URL(url).pathname.includes('/history/')) return res;
+      const rows = await res.json(); for (const r of rows.flat()) if (r.state === 'Celeste') delete r.last_changed;
+      return Response.json(rows);
+    };
+    globalThis.fetch = s.fetch;
+    await assert.rejects(svc.sync(id), /does not know/);
+    s.fetch = good; globalThis.fetch = good; await svc.sync(id);
+    assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Control', 30], ['Celeste', 40]]);
+  });
+});

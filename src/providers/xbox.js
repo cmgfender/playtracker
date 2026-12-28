@@ -35,6 +35,16 @@ function otherPlayer(obj, xuid) {
   return (player != null && String(player) !== String(xuid)) || (grouped != null && String(grouped) !== String(xuid));
 }
 
+/** Is this a reply with a list of stats (empty or not), and not an empty or error answer in its place? */
+export function statsReply(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return false;
+  for (const [k, v] of Object.entries(obj)) {
+    if (/^(statlistscollection|groups|stats)$/i.test(k) && Array.isArray(v)) return true;
+    if (v && typeof v === 'object' && statsReply(v, depth + 1)) return true;
+  }
+  return false;
+}
+
 /** Find the requested player's minutes, distinguishing a mismatched reply from a missing stat. */
 export function findMinutesPlayed(obj, xuid = null, titleId = null) {
   let mismatch = false;
@@ -792,6 +802,9 @@ export const xbox = {
         else {
           stats = await ctx.http(`${API}/achievements/stats/${encodeURIComponent(extId)}`, { headers }, { retries: 1, leftMs: readMs, bodyStatus: envelopeCode });
           minutes = findMinutesPlayed(stats, xuidNow, extId);
+          // an empty reply, or one with no list of stats at all, is no answer, not a title without a
+          // playtime stat: read it again
+          if (minutes == null && !statsReply(stats)) throw new ProviderError('Xbox sent an empty answer for this game\'s playtime');
           delete echoedAt[extId]; // answered one at a time: a later batch may ask again
         }
       } catch (err) {

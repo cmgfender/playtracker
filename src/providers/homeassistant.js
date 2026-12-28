@@ -140,7 +140,10 @@ export const homeassistant = {
       const from = Math.max(previous || 0, upto - BACK);
       const history = async (a, upto) => {
         const r = await ask(`/history/period/${new Date(a).toISOString()}?${new URLSearchParams({ filter_entity_id: s.entity, end_time: new Date(Math.min(a + STEP, upto)).toISOString(), significant_changes_only: '0' })}&minimal_response&no_attributes`);
-        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string'))) throw unknown();
+        // (a change without a time it can be placed at would be passed over, and the play it began lost
+        // for good: this part is read again next time instead)
+        const placed = (y) => { const t = time(y?.last_changed ?? y?.last_updated); return t != null && t <= Date.now() + DAY; };
+        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string' || !placed(y)))) throw unknown();
         // (each part begins with the state at its start, which the part before it has too)
         // Minimal responses may omit the id after the first change, but must never name another sensor.
         if (r.length > 1 || r.some((x) => x.some((y) => y.entity_id != null && y.entity_id !== s.entity))) throw unknown();

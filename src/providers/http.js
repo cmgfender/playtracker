@@ -51,6 +51,15 @@ export function keyHider(url, headers) {
   return (text) => keys.reduce((t, k) => t.replaceAll(k, '…'), String(text ?? ''));
 }
 
+const SECRET_FIELD = /"([^"]*(token|secret|password|npsso|session|cookie|key)[^"]*)"\s*:\s*"[^"]*"?/gi;
+
+/**
+ * A reply cut off mid-way is quoted in the error, which goes to the sync log and notifications: a
+ * sign-in reply's own token ("access_token": "…") must not go with it.
+ * @param {string} text
+ */
+export const hideReplySecrets = (text) => String(text ?? '').replace(SECRET_FIELD, '"$1":"…"');
+
 /**
  * fetch + JSON with timeout, retries on 429/5xx (honouring Retry-After), readable errors,
  * and an optional `onResult` hook used for per-account API usage accounting.
@@ -109,7 +118,7 @@ export async function httpJson(url, opts = {}, { retries = 2, timeoutMs = 30_000
       }
       if (!res.ok || status >= 400) throw httpError(host, status, hide(text), res.headers.get('content-type'));
       if (data === undefined) {
-        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(hide(text), res.headers.get('content-type'), 120)}`, { status });
+        throw new ProviderError(`${host} returned invalid JSON: ${readableBody(hideReplySecrets(hide(text)), res.headers.get('content-type'), 120)}`, { status });
       }
       return data;
     } catch (err) {
