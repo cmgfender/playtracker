@@ -214,7 +214,7 @@ for(const runtime of ['server','ios']){
   });
 }
 
-for (const format of ['csv','json']) test(format+' • restoring a year with no known launch day keeps the year and leaves the chart blank',async t=>{
+for (const format of ['csv','json']) test(format+' • restoring a year with no known launch day keeps the year and its place on the chart',async t=>{
   const s=await setups(t,'server');
   const target=await setups(t,'ios');
   await s.ok(bulk,post({remember:true,rows:[
@@ -234,9 +234,9 @@ for (const format of ['csv','json']) test(format+' • restoring a year with no 
     assert.equal(g.entries[0].year_options?.year,ssx?2000:2001,title);
     assert.equal(g.entries[0].playtime_min,ssx?450:60);
     assert.equal(g.dates.beaten.on,null);
-    const chart=target.db.prepare('SELECT min(day) first, sum(minutes) n FROM play_days WHERE game_id=?').get(id);
-    assert.equal(chart.n,ssx?null:60);
-    if(!ssx)assert.ok(chart.first>='2001-12-03');
+    const chart=target.db.prepare('SELECT min(day) first, max(day) last, sum(minutes) n FROM play_days WHERE game_id=?').get(id);
+    assert.equal(chart.n,ssx?450:60);
+    assert.ok(ssx ? chart.first>='2000-01-01' && chart.last<='2000-12-31' : chart.first>='2001-12-03' && chart.last<='2001-12-31',JSON.stringify(chart));
   }
 });
 
@@ -247,7 +247,8 @@ for (const format of ['json','csv']) for (const shift of [-22,22]) {
     const s=await setups(t,'server');
     const target=await setups(t,'ios');
     const start=new Date(2001,11,3).getTime();
-    const end=new Date(2002,0,1).getTime()-1;
+    // (25.5 hours from December 3 run on into January: two days for each hour)
+    const end=new Date(2002,0,23).getTime()-1;
     const moved=ms=>new Date(ms+shift*3600000).toISOString();
     const stamp=Date.UTC(2020,5,20,10,42);
     await s.ok(bulk,post({remember:true,rows:[{...melee,minutes:1530,year:2001}]}));
@@ -268,7 +269,7 @@ for (const format of ['json','csv']) for (const shift of [-22,22]) {
     assert.equal(row.playtime_min,1530);
     const chart=target.db.prepare('SELECT min(day) first,max(day) last,sum(minutes) n FROM play_days WHERE game_id=?').get(row.game_id);
     assert.equal(chart.n,1530);
-    assert.ok(chart.first>='2001-12-03' && chart.last<='2001-12-31');
+    assert.ok(chart.first>='2001-12-03' && chart.last>'2001-12-31' && chart.last<='2002-01-22',JSON.stringify(chart));
     if (format==='json') {
       const sessions=target.db.prepare("SELECT ended_at,minutes FROM sessions WHERE kind='play'").all();
       assert.deepEqual(sessions.map(x=>[x.ended_at,x.minutes]),[[stamp,37]]);

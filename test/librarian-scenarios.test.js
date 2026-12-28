@@ -146,6 +146,19 @@ for (const runtime of ['server','ios']) {
       assert.ok(d.first>='1996-01-01' && d.last>'1998-01-01' && d.last<='1998-12-31',JSON.stringify(d));
       assert.equal(memorySpan(memoryWindow({year:1996,release_on:null},1996,600,new Date(),1998),1996),'from 1996 to 1998');
     });
+    // an export and import (the move between this iPhone and a server) keeps the part, the last year and the dates
+    for (const format of ['json','csv']) {
+      const made = await s.ok(bulk,save({...wave,part:'late',until:1998},{...smash,minutes:80*60,status_year:2002},{title:'Pilotwings 64',platform:'n64',year:1996,minutes:300,until:1996}));
+      const was = s.db.prepare("SELECT title, first_played_at a, last_played_at b, json_extract(meta,'$.memory.part') part, json_extract(meta,'$.memory.until') until FROM entries ORDER BY title").all();
+      const file = [...exportChunks(s.db,format)].join('');
+      await s.ok('/changes/'+made.change.id+'/undo',post({}));
+      assert.equal(s.db.prepare('SELECT count(*) n FROM entries').get().n,0);
+      await s.ok('/import',post(format==='csv' ? {csv:file} : JSON.parse(file)));
+      const now = s.db.prepare("SELECT title, first_played_at a, last_played_at b, json_extract(meta,'$.memory.part') part, json_extract(meta,'$.memory.until') until FROM entries ORDER BY title").all();
+      assert.deepEqual(now.map(x=>({...x})),was.map(x=>({...x})),format);
+      assert.deepEqual(now.map(x=>[x.part,x.until,iso(x.b)]),[[null,null,'1996-12-31'],[null,null,'2002-05-11'],['late',1998,'1998-12-31']],format);
+      s.db.exec('DELETE FROM sessions; DELETE FROM entries; DELETE FROM games; DELETE FROM play_days');
+    }
     // what cannot be meant is refused, and nothing is saved
     for (const bad of [{until:1995},{until:2999},{part:'spring'},{until:1998,status:'beaten',status_year:1999},{status:'beaten',status_year:1995},{status:'beaten',status_year:1997}]) {
       assert.equal((await s.api(bulk,save({...wave,...bad}))).status,400,JSON.stringify(bad));
