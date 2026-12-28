@@ -429,6 +429,27 @@ test('same display name keeps distinct profiles and passwords. Household actions
   await stranger.act('unlock',owner,429);
 });
 
+test('signing in as yourself forgives your own wrong passwords, never the ones tried at someone else’s library',async t=>{
+  const {alex,client} = await fixture(t);
+  await alex.setup();
+  await alex.add(client());
+  const again=client();
+  for(let i=0;i<4;i++) await again.act('unlock',{name:sam.name,password:'mistyped'},403);
+  await again.act('unlock',sam);
+  // one member's own sign-in between guesses at another's password
+  for(let i=0;i<4;i++) await client().act('unlock',{name:owner.name,password:'guess '+i},403);
+  await client().act('unlock',sam);
+  await client().act('unlock',{name:owner.name,password:'guess 4'},403);
+  t.mock.timers.enable({ apis:['Date'], now:Date.now() });
+  assert.match((await client().act('unlock',owner,429)).error,/in a minute/);
+  // the wait passes, and the next wrong one costs more
+  t.mock.timers.tick(61000);
+  await client().act('unlock',{name:owner.name,password:'guess 5'},403);
+  assert.match((await client().act('unlock',owner,429)).error,/in 2 minutes/);
+  t.mock.timers.tick(121000);
+  await client().act('unlock',owner);
+});
+
 test('shared console play waits for a player and a private game, ignores replay, and keeps old assignments across restart',async t=>{
   const {alex,client,dir,restart}=await fixture(t);
   const {me:a}=await alex.setup();
