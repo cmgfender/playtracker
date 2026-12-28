@@ -930,7 +930,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           norm, p.platform, row.tracked_from, p.minutes, said.first_played_at, said.last_played_at, copy
         ])).digest('hex') : undefined;
         const id = knownPlay(p.platform, playId);
-        const sameWindow = h => (h.manual?.start ?? null) === p.start && (h.manual?.end ?? null) === p.end;
+        // (a playthrough keeps only the dates it has: a 0 in the file is no date, as it was saved)
+        const sameWindow = h => (h.manual?.start || null) === (p.start || null) && (h.manual?.end || null) === (p.end || null);
         let had = id && byPlay.get(id);
         if (!had) {
           const pool = st.playthroughs.all(norm, p.platform).filter(e => {
