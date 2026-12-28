@@ -92,10 +92,10 @@ export function moreMilestones(db, { rows, tracked, done, finished, lifeGame, to
       if (MARKS.game_years.includes(++years[g])) { const id = rows.games[g]; hit('game_years', years[g], when(i), titles.get(id), gameRef(id)); }
     }
     if (rows.basis[i] > EXACT) continue;
-    // (nearly every time the game was played this year or last: too soon for any mark, so no dates to work out)
     if (shares && rows.m[i] <= (shares.get(groupKey(rows.games[g], rows.plats[rows.plat[i]], rows.basis[i])) || 0) + 1e-6) continue;
-    if (seenDay[g] === on && year - Number(rows.days[before].slice(0, 4)) >= MARKS.comeback[0]) continue;
+    if (seenDay[g] === on) continue;
     const before = previous[g];
+    // (nearly every time the game was played this year or last: too soon for any mark, so no dates to work out)
     if (before >= 0) {
       const then = rows.days[before];
       const elapsed = year - Number(then.slice(0, 4));

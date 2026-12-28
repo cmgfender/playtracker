@@ -8,6 +8,7 @@ import { againstSteam } from '../../services/steamreviews.js';
 import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
 import { milestones, milestonesKept, MARKS, CATEGORIES } from '../../services/milestones.js';
+import { hiddenKinds } from '../../services/show.js';
 import { secretTrophies } from '../../services/secret-trophies.js';
 import { trophyCase } from '../../services/trophies.js';
 import { franchiseIndex, franchiseList, franchiseDetail, franchisesToFind } from '../../services/franchises.js';
@@ -218,8 +219,8 @@ export function register(r, app, ctx) {
     returns: '{ minutes, games, platforms: [{ platform, name, minutes, games }] (most played first), achievements, gamerscore, platinums, completed, '
       + 'rarest: { name, description, icon_url, rarity (%), unlocked_at, game_id, title, platform } | null, top_game: { game_id, title, cover_url, minutes, share } | null }',
   });
-  r.get('/api/v1/stats/secret-trophies', () => secretTrophies(db), {
-    summary: 'Personal discoveries from dated play and exact game dates. Hidden games and excluded copies are left out.',
+  r.get('/api/v1/stats/secret-trophies', () => secretTrophies(db, Date.now(), hiddenKinds(settings.get('hide_info'))), {
+    summary: 'Personal discoveries from dated play and exact game dates. Hidden games, excluded copies and categories hidden in Settings are left out.',
     tag: 'stats',
     returns: '{ found: [{ id, theme, rarity (common | uncommon | rare | epic | legendary: how hard it is to earn, judged by hand), name, day, since, note, games: [{ id, title, cover_url }] }], hints: [{ theme, rarity, hint, clue, today, close }] }',
   });

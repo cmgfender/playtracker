@@ -194,3 +194,20 @@ test('a hunt that ends with a shelf of games stays the size of a card, and Exper
   assert.equal(await page.locator('.sc-tile .on').count(),1);
   assert.deepEqual(errors,[]);
 });
+
+test('the phone leaves hidden themes out of secret trophies and their help', ui, async t => {
+  const { page, server, visit, errors } = await open(t,{viewport:PHONE,reducedMotion:'reduce'});
+  const hide = hide_info => server.ok('/settings', { method:'PUT', body:{hide_info} });
+  await hide('achievements,devices');
+  await visit('/milestones?view=secrets');
+  await page.locator('[data-sc-theme="Calendar"]').waitFor();
+  for (const name of ['Sagas','Crossovers','Unlocks','Hardware']) {
+    assert.equal(await page.locator(`[data-sc-theme="${name}"]`).count(),0);
+  }
+  assert.doesNotMatch(await page.locator('.sc-how').textContent(),/Sagas|Unlocks|Hardware/);
+  await hide('');
+  await visit('/milestones?view=secrets');
+  await page.locator('[data-sc-theme="Unlocks"]').waitFor();
+  assert.equal(await page.locator('[data-sc-theme="Hardware"]').count(),1);
+  assert.deepEqual(errors,[]);
+});
