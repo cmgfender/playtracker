@@ -63,7 +63,7 @@ describe('Vestigo web UI, Destiny 2 from Bungie', { skip: skipReason || false },
         await page.goto(`${S.origin}/accounts`); await waitView(page);
         await card.locator('[data-edit]').click(); await page.locator('#acc-del').click();
         await page.getByText('Your games, hours and history stay').last().waitFor(); await shot('unlink');
-        await page.getByRole('button', { name: 'Unlink & delete' }).click(); await card.waitFor({ state: 'detached' });
+        await page.getByRole('button', { name: 'Disconnect & delete' }).click(); await card.waitFor({ state: 'detached' });
         assert.equal(S.app.db.prepare('SELECT SUM(playtime_min) m FROM entries').get().m, 6000);
         assert.deepEqual(h.rec.pageErrors, []);
       } finally { await h.close(); }
