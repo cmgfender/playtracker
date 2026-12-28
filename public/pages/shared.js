@@ -289,7 +289,7 @@ export function sessionItem(s, { showGame = true, selectable = false, selected =
       ${sessionAchLine(s)}
     </div>
     <div class="amt">${fmtMin(s.minutes)}</div>
-    ${selectable ? '' : `<button class="btn ghost sm icon" data-edit-session="${s.id}" aria-label="Edit session">${icon('edit')}</button>`}
+    ${selectable ? '' : `<button class="btn ghost sm icon" data-edit-session="${s.id}" data-takes="${s.source !== 'sync' && !(s.source === 'inferred' && s.account_id) ? 'Delete' : 'Remove'}" aria-label="Edit session">${icon('edit')}</button>`}
   </div>`;
 }
 
@@ -1159,7 +1159,8 @@ export async function restoreSession(s) {
   return n;
 }
 
-async function editSessionModal(id, onDone = rerender) {
+/** `remove`: straight to the question the sheet's Delete asks (a row's swipe action in the iOS app). */
+async function editSessionModal(id, onDone = rerender, { remove: removing = false } = {}) {
   const wanted = stillWanted();
   let s;
   try { s = await api(`/sessions/${id}`); } catch (e) { return fail(e); }
@@ -1177,6 +1178,15 @@ async function editSessionModal(id, onDone = rerender) {
   const linkedImport = s.source === 'import' && s.account_id != null;
   // pre-tracking history keeps its minutes and is never counted as tracked play
   const inferred = s.source === 'inferred';
+  const askRemove = () => fixSheet({
+    title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
+    lead: linkedImport ? `${esc(s.title)}, ${esc(sessionWhen(s))}. This deletes the imported session and its note. Your account still counts these minutes. They return to the game’s play history.`
+      : local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
+      : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
+    choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(path, { method: 'DELETE' }) }],
+    onDone,
+  });
+  if (removing) return askRemove();
   const counts = (v, label, desc) => `<label class="fx-choice"><input type="radio" class="sr-only" name="count" value="${v}" ${s.kind === v || (v === 'play' && s.kind !== 'baseline') ? 'checked' : ''}><span class="fx-radio" aria-hidden="true"></span><span class="grow"><span class="fx-label">${label}</span><span class="fx-desc">${desc}</span></span></label>`;
   const m = modal({
     title: esc(s.title),
@@ -1320,17 +1330,7 @@ async function editSessionModal(id, onDone = rerender) {
         changeToast(r.change, onDone, b.kind === 'baseline' ? 'Kept in your lifetime total only' : b.kind === 'play' ? 'Counts everywhere again' : 'Session updated');
         onDone();
       });
-      remove.addEventListener('click', () => {
-        close();
-        fixSheet({
-          title: local ? `Delete this ${fmtMin(s.minutes)} session?` : `Take this ${fmtMin(s.minutes)} out of charts?`,
-          lead: linkedImport ? `${esc(s.title)}, ${esc(sessionWhen(s))}. This deletes the imported session and its note. Your account still counts these minutes. They return to the game’s play history.`
-            : local ? `${esc(s.title)}, ${esc(sessionWhen(s))}. Its minutes leave the game and your totals.`
-            : `${esc(s.title)}, ${esc(sessionWhen(s))}. ${esc(plat(s.platform).label)} still reports these hours, so they stay in your lifetime total; they come off days, weeks and streaks.`,
-          choices: [{ id: 'del', danger: local, label: '', cta: local ? 'Delete session' : 'Take out of charts', request: fixCall(path, { method: 'DELETE' }) }],
-          onDone,
-        });
-      });
+      remove.addEventListener('click', () => { close(); askRemove(); });
     },
   });
   return m;
@@ -1338,8 +1338,8 @@ async function editSessionModal(id, onDone = rerender) {
 
 export function bindSessionEdits(root, onDone) {
   root.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-edit-session]');
-    if (b) editSessionModal(b.dataset.editSession, onDone);
+    const b = e.target.closest('[data-edit-session], [data-remove-session]');
+    if (b) editSessionModal(b.dataset.editSession || b.dataset.removeSession, onDone, { remove: !b.dataset.editSession });
   });
 }
 

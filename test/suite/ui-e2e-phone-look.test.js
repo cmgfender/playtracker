@@ -113,17 +113,61 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a session swiped to the left opens to edit; a small or upright drag does nothing', async () => {
+  test('a session swiped to the left shows Edit and Delete, which stay; a small or upright drag does nothing', async () => {
     const h = await inApp('/sessions');
     try {
       const row = '#s-list .sess:has([data-edit-session])';
       await drag(h.page, row, -40, 0, 12);
       await drag(h.page, row, -10, 120);
       await h.page.waitForTimeout(350);
-      assert.equal(await h.page.locator('.modal, .sess-act').count(), 0);
-      await drag(h.page, row, -190, 0);
+      assert.equal(await h.page.locator('.modal, .sess-acts').count(), 0);
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(450);
+      // open, as wide as its two actions, and nothing was opened or asked
+      assert.equal(await h.page.locator('.modal').count(), 0);
+      const at = await h.page.evaluate((sel) => {
+        const r = document.querySelector(sel); const acts = r.querySelector('.sess-acts');
+        const box = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), Math.round(b.height)]; };
+        return { moved: Math.round(new DOMMatrix(getComputedStyle(r).transform).m41), words: [...acts.children].map((x) => x.textContent),
+          edit: box(acts.children[0]), del: box(acts.children[1]), row: box(r), clip: getComputedStyle(r.closest('.card')).overflowX, wide: document.documentElement.scrollWidth - innerWidth };
+      }, row);
+      assert.equal(at.moved, -152);
+      assert.equal(at.words[0], 'Edit');
+      assert.match(at.words[1], /^(Delete|Remove)$/);
+      assert.equal(at.edit[0], at.row[1], 'Edit starts where the row ends');
+      assert.equal(at.del[0], at.edit[1]);
+      assert.ok(at.edit[2] >= 44 && at.row[2] - at.edit[2] <= 1, 'as tall as the row (above its hairline)');
+      assert.equal(at.clip, 'clip');
+      assert.equal(at.wide, 0, 'the page is no wider for it');
+      // a touch anywhere else closes it, and opens nothing
+      await drag(h.page, '.page-h, h1', 0, 0, 1);
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(await h.page.locator('.modal').count(), 0);
+      // Edit is the session's sheet
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-edit').click();
+      await h.page.waitForSelector('.modal #s-save');
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+    } finally { await h.close(); }
+  });
+
+  test('a session swiped most of the way across asks what its Delete asks, and deletes nothing by itself', async () => {
+    const h = await inApp('/sessions');
+    try {
+      const row = '#s-list .sess:has([data-edit-session])';
+      const before = S.app.db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-del').click();
       await h.page.waitForSelector('.modal');
-      await waitUntil(async () => await h.page.locator('.sess-act').count() === 0, { message: 'the row is back' });
+      const asked = await h.page.locator('.modal h2, .modal .mh').first().innerText();
+      assert.match(asked, /Delete this .+ session\?|Take this .+ out of charts\?/);
+      await h.page.locator('.modal button[data-close]:visible').first().click();
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'closed' });
+      await drag(h.page, row, -260, 0);
+      await h.page.waitForSelector('.modal');
+      assert.match(await h.page.locator('.modal h2, .modal .mh').first().innerText(), /Delete this .+ session\?|Take this .+ out of charts\?/);
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(S.app.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, before);
     } finally { await h.close(); }
   });
 
