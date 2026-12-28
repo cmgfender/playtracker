@@ -61,6 +61,38 @@ const offline = () => { throw new Error('offline'); };
 const ok = path => path === '/auth/status' ? allowed : {body:{ok:true}};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('invitation and address links clear the fragment before checking the server, even on retry', async () => {
+  for (const [kind, heading] of [['join', 'Invitation unavailable'], ['check-household', 'Check the address']]) {
+    const location = new URL('https://example.test/#' + kind + '=' + 'a'.repeat(24));
+    const replacements = [], requests = [];
+    const history = { replaceState(_state, _title, path) {
+      replacements.push(path);
+      location.href = new URL(path, location).href;
+    } };
+    const c = client({ location, history, send(path, options) {
+      requests.push([path, location.hash, options.cache, options.redirect]);
+      return requests.length === 1 ? offline() : allowed;
+    } });
+    await c.boot();
+    assert.match(c.main.innerHTML, /Try again/);
+    c.main.onclick();
+    await tick();
+    assert.ok(c.main.innerHTML.includes(heading), c.main.innerHTML);
+    assert.deepEqual(replacements, ['/']);
+    assert.deepEqual(requests, Array(2).fill(['/auth/status', '', 'no-store', 'manual']));
+    assert.deepEqual(c.calls, ['/auth/status', '/auth/status']);
+  }
+});
+
+test('an offline status cannot stand in for a fresh household link check', async () => {
+  const location = new URL('https://example.test/#join=' + 'b'.repeat(24));
+  const c = client({ location, history: { replaceState() { location.hash = ''; } },
+    send: () => ({ ...allowed, headers: { 'X-Vestigo-Offline': '1' } }) });
+  await c.boot();
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
+
 test('startup without an auth answer does not assume sign-in or start library requests', async () => {
   for (const send of [offline, () => ({ status:503 }), () => ({ body:{} })]) {
     const c = client({send});
