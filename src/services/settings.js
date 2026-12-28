@@ -134,6 +134,7 @@ export class Settings {
     delete s.weekly_summary_sent; // the last week summarized
     delete s.title_rules; // bookkeeping (db.js titleRules)
     delete s.values_checked; // (db.js impossibleValues)
+    delete s.old_times_fixed; // (services/old-times.js)
     delete s.last_account_id;
     delete s.retired_change_id;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)

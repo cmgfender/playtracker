@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { tx, migrate, titleRules, impossibleValues, libraryReplaced } from '../db.js';
+import { fixRestoredTimes } from './old-times.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
@@ -289,6 +290,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       });
       // Never retire current work on preview, failed safety copy or rollback.
       libraryReplaced(db);
+      try { fixRestoredTimes(db); } catch { /* the times it has stay */ }
       app.sync?.libraryRestored?.();
       app.reporting?.libraryRestored?.();
       return result;
