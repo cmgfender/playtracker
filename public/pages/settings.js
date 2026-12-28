@@ -13,7 +13,7 @@ import { homePane, bindHome, homeValue } from './homeassistant.js';
 import { correction, fixSheet } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
-import { appFile, gameTrackFiles, isPage, matchTimes, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
+import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
 import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
@@ -728,7 +728,7 @@ Celeste,PC,1:30</pre>
             <p><b>OpenEmu</b> · Close OpenEmu, then choose the <code>Game Library</code> folder.</p>
             <p><b>Prism Launcher and MultiMC</b> · Choose the <code>instances</code> folder. Your instances are added up as one Minecraft.</p>
           </details>
-          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Call of Duty, Gaming Gaiden, Vaultime, LiveSplit…</span></summary>
+          <details class="imp-guide"><summary>Moving from a play time tracker <span class="muted"><span class="imp-dot">· </span>Call of Duty, Overwatch, Gaming Gaiden, Vaultime, LiveSplit…</span></summary>
             <p>Each session comes in with its date. Close the app before you copy its file.</p>
             <p><b>Gaming Gaiden</b> · Choose <code>GamingGaiden.db</code> from its folder, <code>%ALLUSERSPROFILE%\\GamingGaiden</code>.</p>
             <p><b>Vaultime</b> · Export your sessions as JSON or CSV and choose the file.</p>
@@ -736,6 +736,7 @@ Celeste,PC,1:30</pre>
             <p><b>PlayTime on a Steam Deck</b> · Choose the plugin’s <code>storage.db</code>. Steam’s own games stay out, because your Steam account has them.</p>
             <p><b>LiveSplit</b> · Choose your <code>.lss</code> files, or the folder with them. Attempts close together become one session. A game an account already counts stays out.</p>
             <p><b>Call of Duty</b> · Ask Activision for a copy of your data on <a class="link" href="https://support.activision.com/privacy" target="_blank" rel="noopener">its privacy page</a>. When it arrives, choose the ZIP or the page inside it. Every match has its start and end, Warzone included when Activision lists it. Only the match times and the console leave your browser. Hours your accounts already count aren’t added again.</p>
+            <p><b>Overwatch</b> · Ask Blizzard for a copy of your data on <a class="link" href="https://www.blizzard.com/en-us/privacy" target="_blank" rel="noopener">its privacy page</a>, with your account in English. Choose the web page it sends. Your heroes, wins and eliminations show on Overwatch’s page. Only those leave your browser, not the chats or purchases also in the page. Hours your accounts already count are not added again.</p>
             <p><b>GameDiary on a PSP</b> · Make a backup in GameDiary and choose <code>backup.json</code>.</p>
           </details>
           <details class="imp-guide"><summary>Moving from another tracker <span class="muted"><span class="imp-dot">· </span>GameTrack, HowLongToBeat, Grouvee, Yamtrack…</span></summary>
@@ -927,7 +928,7 @@ Celeste,PC,1:30</pre>
   // a preview names what it would add, so a wrong file is seen before it is imported
   const fileNames = (r) => (!r.dry_run || !r.titles?.length ? '' : `<p class="small" style="margin:8px 0 0"><b>${r.games === 1 ? 'The game' : 'The games'}:</b> ${r.titles.map(esc).join(', ')}${r.games > r.titles.length ? ` and ${plural(r.games - r.titles.length, 'more', 'more')}` : ''}</p>`)
     + (!r.dry_run || !r.unread_columns?.length ? '' : `<p class="small" style="margin:6px 0 0;color:var(--warn-ink)">${icon('info', 'ic-inline')} Only the names can be used. This file has nothing about playing: its other columns are ${r.unread_columns.map((x) => `“${esc(x)}”`).join(', ')}. Check that these are games.</p>`);
-  const fileSummary = (r) => `${r.source_app ? `<p class="small" style="margin:8px 0 0">Read as a <b>${esc(r.source_app)}</b> library.</p>` : ''}${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
+  const fileSummary = (r) => `${r.source_app ? `<p class="small" style="margin:8px 0 0">Read as ${/^[aeio]/i.test(r.source_app) ? 'an' : 'a'} <b>${esc(r.source_app)}</b> library.</p>` : ''}${fileNames(r)}<ul class="small" style="margin:6px 0 0;padding-left:18px">
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'game')} with no play left out</span>`)}
       ${(r.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}
       ${li(r.merged_synced, `${plural(r.merged_synced, 'game')} already tracked by a linked account.${r.raised_synced ? '' : r.merged_synced === 1 ? ' Its hours stay the same.' : ' Their hours stay the same.'}`)}
@@ -1210,7 +1211,7 @@ Celeste,PC,1:30</pre>
       name = to.file.name.split('/').pop();
     }
     const text = readText(bytes);
-    if (isPage(name)) return doApp(name, JSON.stringify({ files: [{ name, text: matchTimes(text) }] }), 'application/json');
+    if (isPage(name)) return doApp(name, JSON.stringify({ files: [{ name, text: ofPage(text) }] }), 'application/json');
     return isYamtrack(text) ? doYamtrack(text, name) : doImport(text, name);
   });
   pasted.addEventListener('input', () => {

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
+import { PHONE_SMALL, chromium, installFetchGuard, startApp, openPage, waitView, skipReason } from './helpers/ui-e2e-harness.js';
 
 const lrtl = (runtime) => JSON.stringify({ version: '1.0', runtime, last_played: '2024-05-01 20:15:00' });
 
@@ -110,6 +110,32 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
+
+  for (const [name, options] of [['desktop', {}], ['a small phone', { viewport: PHONE_SMALL }]]) {
+    test(`Blizzard’s page: Overwatch’s numbers alone leave the browser, and show on its page, on ${name}`, async () => {
+      const row = (tag, list) => `<tr>${list.map((x) => `<${tag}>${x}</${tag}>`).join('')}</tr>`;
+      const hero = (h, type, season, stat, n) => row('td', [h, type, season, stat, n]);
+      const html = `<html><body><h2>Overwatch Chat</h2><table>${row('th', ['Text'])}${row('td', ['a private message'])}</table><h2>Player Map Stat</h2><table>${row('th', ['Stat Context Type', 'Stat Context Name', 'Map', 'Stat', 'Amount'])}${row('td', ['UNRANKED', '', 'Ilios', 'Map Rpl {0}:Enter:Enters;', '1361'])}${row('td', ['UNRANKED', '', 'Ilios', 'Map Rpl {0}:Win:Wins;', '702'])}</table>
+        <h2>Hero Stat</h2><table>${row('th', ['Hero', 'Stat Context Type', 'Stat Context Name', 'Stat', 'Amount'])}${hero('Wrecking Ball', 'UNRANKED', '', 'Time Played', '936000')}${hero('Ana', 'RANKED', 'Season 30', 'Time Played', '436000')}${hero('Ana', 'RANKED', 'Season 30', 'Rpl {0}:Elimination:Eliminations;', '20391')}${hero('Ana', 'RANKED', 'Season 30', 'Healing Done', '9331000.5')}</table></body></html>`;
+      const h = await openPage(browser, S.origin, options); const { page } = h;
+      try {
+        const sent = [];
+        page.on('request', (r) => { if (r.url().includes('/import/apps')) sent.push(r.postData()); });
+        await page.goto(`${S.origin}/settings#import`); await waitView(page);
+        await page.locator('#imp-file').setInputFiles({ name: 'blizzard_data.html', mimeType: 'text/html', buffer: Buffer.from(html) });
+        await page.getByText('Read as an Overwatch').waitFor();
+        await page.locator('#imp-apply').click(); await page.getByText('Imported blizzard_data.html').waitFor();
+        assert.equal(sent.length, 2); for (const body of sent) assert.ok(body.includes('Wrecking Ball') && !body.includes('private message'));
+        const { id } = S.app.db.prepare("SELECT id FROM games WHERE title = 'Overwatch 2'").get();
+        await page.goto(`${S.origin}/game/${id}`); await waitView(page);
+        const card = page.locator('#g-counted'); await card.waitFor(); await card.scrollIntoViewIfNeeded();
+        assert.match(await card.textContent(), /Most played heroWrecking Ball[\s\S]*Matches won702[\s\S]*20,391[\s\S]*From Battle\.net/);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.deepEqual(h.rec.pageErrors, []);
+        if (process.env.SHOTS) await card.screenshot({ path: `${process.env.SHOTS}/overwatch-${name.split(' ').at(-1)}.png` });
+      } finally { await h.close(); }
+    });
+  }
 
   test('on a phone width the steps for each app fit, and the folder button stays out', async () => {
     const h = await openPage(browser, S.origin, { viewport: { width: 390, height: 844 } });

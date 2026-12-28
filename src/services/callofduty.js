@@ -10,13 +10,13 @@ const LONGEST = 6 * 3_600_000; // no match goes on longer: a broken end
 const EARLIEST = Date.UTC(2015, 0, 1);
 const APP_FROM = Date.UTC(2022, 9, 27); // Modern Warfare II, the first game played from the Call of Duty app
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-const plain = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&(#\d{1,7}|\w+);/g, (all, e) => (e[0] === '#' ? (Number(e.slice(1)) <= 0x10ffff ? String.fromCodePoint(Number(e.slice(1))) : '') : ENTITIES[e] ?? all)).replace(/\s+/g, ' ').trim();
+export const plain = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&(#\d{1,7}|\w+);/g, (all, e) => (e[0] === '#' ? (Number(e.slice(1)) <= 0x10ffff ? String.fromCodePoint(Number(e.slice(1))) : '') : ENTITIES[e] ?? all)).replace(/\s+/g, ' ').trim();
 
 /** Whether a page is Activision's report (it opens with its name). */
 export const isActivisionReport = (text) => /<h[12][^>]*>[^<]*(match data|activision sar report)/i.test(text);
 
 /** The elements of these names in their order, as [name, what is inside]. One left open ends the reading. */
-function* elements(html, names) {
+export function* elements(html, names) {
   const open = new RegExp(`<(${names.join('|')})(?=[\\s>])[^>]*>`, 'gi');
   // (searched as it is: lower case can be longer, "İ" is two characters then, and every place after it is off)
   const closing = new Map(names.map((n) => [n, new RegExp(`</${n}`, 'gi')]));
@@ -31,7 +31,7 @@ function* elements(html, names) {
   }
 }
 /** A row's cells (a cell need not be closed). */
-const cells = (row) => row.split(/<t[dh](?=[\s>])[^>]*>/i).slice(1).map((x) => plain(x.replace(/<\/t[dhr][\s\S]*$/i, '')));
+export const cells = (row) => row.split(/<t[dh](?=[\s>])[^>]*>/i).slice(1).map((x) => plain(x.replace(/<\/t[dhr][\s\S]*$/i, '')));
 
 /** A moment as the report writes it: "2024-12-06 22:13:58", in UTC. */
 function moment(text) {
