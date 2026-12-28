@@ -268,12 +268,27 @@ export const playingLately = (db) => memo(db, `now-playing:${recentFromDay()}`, 
   return gamesOf(db, db.prepare(`${gameOrderSQL('', where)} ${where} ORDER BY agg.last_session DESC, g.id LIMIT 12`).all(recentFromDay()).map((g) => g.id));
 });
 
+const LAST_PLAY = 'MAX(agg.last_session, agg.last_played_entry)';
+const FINISHED_ON = 'COALESCE(g.beaten_on, g.completed_on)';
+const metaField = (field) => `(SELECT ${field} FROM game_meta WHERE game_id = g.id)`;
 export const GAME_SORTS = {
-  recent: 'MAX(agg.last_session, agg.last_played_entry) DESC, agg.minutes DESC, g.id',
+  recent: `${LAST_PLAY} DESC, agg.minutes DESC, g.id`,
   playtime: 'agg.minutes DESC, g.id', title: 'g.title COLLATE NOCASE ASC, g.id', added: 'g.created_at DESC, g.id',
   rating: 'COALESCE(g.rating, -1) DESC, agg.minutes DESC, g.id', trending: 'recent_minutes DESC, agg.minutes DESC, g.id',
   reviews: `${REVIEW_SCORE} IS NULL, ${REVIEW_SCORE} DESC, g.id`,
-  released: '(SELECT release_date FROM game_meta WHERE game_id = g.id) IS NULL, (SELECT release_date FROM game_meta WHERE game_id = g.id) DESC, g.id',
+  released: `${metaField('release_date')} IS NULL, ${metaField('release_date')} DESC, g.id`,
+  finished: `${FINISHED_ON} IS NULL, ${FINISHED_ON} DESC, ${LAST_PLAY} DESC, g.id`,
+  igdb: `${metaField('rating')} IS NULL, ${metaField('rating')} DESC, g.id`,
+};
+/** The same sorts the other way round. A game without the thing they go by still comes last. */
+export const GAME_SORTS_REVERSED = {
+  recent: `${LAST_PLAY} = 0, ${LAST_PLAY}, agg.minutes DESC, g.id`,
+  playtime: 'agg.minutes = 0, agg.minutes, g.id', title: 'g.title COLLATE NOCASE DESC, g.id', added: 'g.created_at, g.id',
+  rating: 'g.rating IS NULL, g.rating, agg.minutes DESC, g.id', trending: 'recent_minutes = 0, recent_minutes, g.id',
+  released: `${metaField('release_date')} IS NULL, ${metaField('release_date')}, g.id`,
+  finished: `${FINISHED_ON} IS NULL, ${FINISHED_ON}, ${LAST_PLAY} DESC, g.id`,
+  igdb: `${metaField('rating')} IS NULL, ${metaField('rating')}, g.id`,
+  reviews: `${REVIEW_SCORE} IS NULL, ${REVIEW_SCORE}, g.id`,
 };
 
 export function sessionRow(s) {
