@@ -232,7 +232,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     releaseAt: realTime(e.releaseAt), accountCreatedAt: realTime(e.accountCreatedAt), anchors: (e.anchors || []).filter((a) => realTime(a) != null),
     manual: man && (man.start != null || man.end != null) ? man : null,
   };
-  if (e.placed) return e.placed; // (dated from the platform's own months: monthhours.js)
+  if (e.placed && e.placed.minutes === e.minutes) return e.placed; // (dated from the platform's own months: monthhours.js)
   // a period you answered is spread evenly over it: no burst after its first day
   const coarse = !!(e.manual && (e.manual.coarse ?? looksCoarse(e.manual)));
   // learned player style (see learnStyle): blended with the default shape by evidence size
@@ -726,10 +726,13 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   if (style === undefined) style = settings?.history_learn === false ? null : styleOf(db);
   // a platform that says which months it was played in: only their days are estimated
   if (h.months && !manual && ev.mode === 'auto') {
-    ev.placed = inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, {
+    // (a row deleted by hand took its hours with it: its month is placed as it was, and that row then passed over)
+    const minutes = ev.minutes + (h.removed_rows || []).reduce((a, x) => a + x[2], 0);
+    ev.placed = inferMonths({ ...ev, minutes }, { months: h.months, from: h.months_from, to: h.months_to }, {
       tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
       infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: load && !entry.excluded && !free ? (t) => load.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
     });
+    if (ev.placed) ev.placed.minutes = minutes;
   }
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it
