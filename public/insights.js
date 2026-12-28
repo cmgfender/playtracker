@@ -1,6 +1,6 @@
 import { $, $$, esc, fmtMin, bigTime, fmtHours, fmtDate, plat, platDot, cover, icon, api, state, plural, STATUSES, a11y, tagHref, outdated, untilTouched, knownYears } from './app.js';
 import { mountCharts, punchcard, histogram, areaChart, swimlanes, scatterChart, lineChart, barChart, dayName, chart, registerChart, textWidth } from './charts.js';
-import { seriesLabel, seriesName, hourLabel, emptyState, kpi, rarityText, achIcon } from './pages.js';
+import { seriesLabel, seriesName, hourLabel, emptyState, addPlaySheet, hoursVal, kpi, rarityText, achIcon } from './pages.js';
 import { checkFirstImport, prose, money, periodAxis } from './pages/shared.js';
 import { BRAND } from './brand.js';
 import { shows, shownStories } from './show.js';
@@ -59,7 +59,9 @@ export async function insights(view, stale) {
   if (stale()) return;
   // genres and the rest appear once IGDB has matched games (or while it is matching them)
   const shown = ([id]) => !(id === 'ach' && !shows('achievements')) && !(id === 'genres' && !shows('genres')) && !(id === 'yoy' && !shows('comparisons'));
-  const SECS = (ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : [...SECTIONS]).filter(shown);
+  // before any play only what is about the library itself has something to say: no row of "nothing in this range"
+  const unplayed = lt.games && !lt.total_minutes && !lt.games_played && !lt.excluded_minutes;
+  const SECS = (ig && (ig.coverage.matched || ig.running) ? [...SECTIONS.slice(0, 4), ['genres', 'Genres, makers & engines', 'From IGDB · a game counts in each of its genres', 900], ...SECTIONS.slice(4)] : [...SECTIONS]).filter(shown).filter(([id]) => !unplayed || id === 'library');
   if (money0 && shows('cost') && (money0.games.length || money0.subscriptions.some((x) => x.monthly != null))) SECS.push(['cost', 'What an hour cost', 'From the prices you typed · whatever the range', 420]);
   // the two years compared unless asked: this one joins with its first play
   const pair = (years.length > 2 && !state.playedYears?.includes(years[0]) && state.playedYears?.length ? years.slice(1, 3) : years.slice(0, 2)).reverse();
@@ -67,7 +69,7 @@ export async function insights(view, stale) {
   // Back: every section as tall as it was, so the place you left is there before they are drawn
   const was = history.state?.y > 0 && Array.isArray(history.state.list?.tall) ? history.state.list : null;
   const tall = SECS.map(([, , , ph], i) => (was?.wide === innerWidth && was.tall.length === SECS.length && Number(was.tall[i])) || ph);
-  const head = `<div class="page-h"><div><h1>Insights</h1><p>${lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
+  const head = `<div class="page-h"><div><h1>Insights</h1><p>${unplayed ? plural(lt.games, 'game') : lt.games ? `${lt.games.toLocaleString()} game${lt.games === 1 ? '' : 's'} · ${fmtMin(lt.total_minutes,{precise:true})} lifetime · ${fmtMin(lt.tracked_minutes,{precise:true})} tracked` : 'When, what and how you play'}</p></div>
     <a class="btn ghost desk-only" href="/stats" data-link>${icon('stats')}Activity</a></div>`;
   if (!lt.games) {
     const pending = await checkFirstImport();
@@ -77,7 +79,8 @@ export async function insights(view, stale) {
   }
   const yearOpts = [...years.map((y) => [`year:${y}`, String(y)]), ['all', 'All time']];
   view.innerHTML = `${head}
-    <div class="toolbar"><div class="row wrap">
+    ${unplayed ? `<div class="card" style="margin-bottom:16px">${emptyState('stats', 'Nothing played yet', 'Your games are saved. When, what and how you play shows here from your first play on.', `<button class="btn primary" id="in-log">${icon('plus')}Add play</button>`)}</div>` : ''}
+    <div class="toolbar"${unplayed ? ' hidden' : ''}><div class="row wrap">
       <div class="row wrap" style="gap:8px">
         <div class="seg" id="in-range" aria-label="Range">${RANGES.map(([v, l, sh]) => `<button data-r="${v}" class="${f.range === v ? 'on' : ''}" title="Last ${l}"><span class="lg">${l}</span><span class="sm">${sh}</span></button>`).join('')}</div>
         <select class="input" id="in-year" aria-label="More ranges" style="width:auto"><option value="">More…</option>${yearOpts.map(([v, l]) => `<option value="${v}" ${f.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -85,7 +88,7 @@ export async function insights(view, stale) {
       <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before ${BRAND.name} started tracking, with estimated dates (hatched in charts)"><span class="switch"><input type="checkbox" id="in-est" ${f.estimates !== 'exclude' ? 'checked' : ''}><span></span></span>Hours before ${BRAND.name}</label>
       <select class="input" id="in-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${f.platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
-    <div class="chips ins-toc" role="group" aria-label="Jump to a section">${SECS.map(([id, t]) => `<button class="chip" data-quick data-jump="${id}">${t}</button>`).join('')}</div>
+    <div class="chips ins-toc" role="group" aria-label="Jump to a section"${SECS.length > 1 ? '' : ' hidden'}>${SECS.map(([id, t]) => `<button class="chip" data-quick data-jump="${id}">${t}</button>`).join('')}</div>
     ${SECS.map(([id, t, sub], i) => `<section class="ins-sec" id="ins-${id}" data-sec="${id}" aria-labelledby="ins-h-${id}">
       <div class="ins-sh"><h2 id="ins-h-${id}">${t}</h2>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>
       <div class="ins-body"><div class="ins-ph" style="height:${tall[i]}px" aria-hidden="true"></div></div></section>`).join('')}`;
@@ -162,7 +165,7 @@ export async function insights(view, stale) {
         ${kpi('Median', fmtMin(sl.median_minutes), plural(sl.sessions, 'session'))}
         ${kpi('90% under', fmtMin(sl.p90_minutes), `mean ${fmtMin(sl.mean_minutes)}`)}
         ${kpi('Longest', L ? fmtMin(L.minutes) : '—', L ? `<a class="link" href="/game/${L.game_id}" data-link>${esc(L.title)}</a>` : '')}
-        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions.toLocaleString()} of ${sl.sessions.toLocaleString()} sessions timed exactly` : 'all exact')}
+        ${kpi('In total', fmtMin(sl.total_minutes, { short: sl.total_minutes >= 6000 }), sl.exact_sessions < sl.sessions ? `${sl.exact_sessions.toLocaleString()} of ${plural(sl.sessions, 'session')} timed exactly` : 'all exact')}
       </div>${histogram({ buckets: sl.buckets, median: sl.median_minutes, p90: sl.p90_minutes }, { keys: 'Sessions by length; arrow keys read each bar' })}`
       : none('No tracked sessions in this range.');
     return `<div class="grid grid-2 ins-grid">
@@ -431,7 +434,7 @@ export async function insights(view, stale) {
     return `<div class="kpis k4">
         ${kpi('Games', l.games.toLocaleString(), l.hidden_included ? 'hidden included' : 'hidden left out')}
         ${kpi('Played', `${playedPct}<small>%</small>`, `${l.played.toLocaleString()} played · ${l.never_played.toLocaleString()} never`, `<div class="split-bar" style="margin-top:8px"><i style="width:${playedPct}%;background:var(--accent-mark)"></i></div>`)}
-        ${kpi('Lifetime', `${fmtHours(l.minutes)}<small>h</small>`, `${fmtHours(l.tracked_minutes)}h tracked · ${fmtHours(l.history_minutes)}h history`)}
+        ${kpi('Lifetime', hoursVal(l.minutes), l.minutes < 60 ? `${fmtMin(l.tracked_minutes)} tracked · ${fmtMin(l.history_minutes)} history` : `${fmtHours(l.tracked_minutes)}h tracked · ${fmtHours(l.history_minutes)}h history`)}
         ${kpi('Backlog', String(b.count), b.count ? `median ${waited(b.median_days || 0)} waiting` : 'nothing waiting')}
       </div>
       <div style="margin-top:16px">${cols([
@@ -469,6 +472,7 @@ export async function insights(view, stale) {
     }
   };
   const near = (el) => { const r = el.getBoundingClientRect(); return r.top < innerHeight + 600 && r.bottom > -600; };
+  $('#in-log')?.addEventListener('click', () => addPlaySheet());
   $('#in-range').addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (!b) return; f.range = b.dataset.r; $$('#in-range button').forEach((x) => x.classList.toggle('on', x === b)); $('#in-year').value = ''; go(); });
   $('#in-year').addEventListener('change', (e) => { if (!e.target.value) return; f.range = e.target.value; $$('#in-range button').forEach((x) => x.classList.remove('on')); go(); });
   $('#in-plat').addEventListener('change', (e) => { f.platform = e.target.value; go(); });
@@ -519,10 +523,10 @@ export async function insights(view, stale) {
   }
   watch();
   // the first section is part of the page's first render (no empty card flashing in)
-  await load('when');
+  if (!unplayed) await load('when');
   // a link to a section (/insights#ins-genres): load it and go there
   const hashSec = /^#ins-(\w+)$/.exec(location.hash)?.[1];
-  if (hashSec && RENDER[hashSec] && $(`#ins-${hashSec}`) && !stale()) {
+  if (hashSec && sel(hashSec) && RENDER[hashSec] && $(`#ins-${hashSec}`) && !stale()) {
     await load(hashSec);
     $(`#ins-${hashSec}`)?.scrollIntoView({ block: 'start' });
   }

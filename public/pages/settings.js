@@ -96,7 +96,7 @@ export function backupBox(b) {
 function igdbBadge(st) {
   if (!st.configured) return '<span class="badge">Off</span>';
   if (st.running) return '<span class="badge accent">Matching…</span>';
-  return st.last_error ? '<span class="badge bad">Error</span>' : `<span class="badge good">${st.coverage.matched.toLocaleString()} games</span>`;
+  return st.last_error ? '<span class="badge bad">Error</span>' : `<span class="badge good">${plural(st.coverage.matched, 'game')}</span>`;
 }
 
 /** What IGDB has done: matched so far, the pass running now, the last error. */
@@ -378,7 +378,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, ho
     detection: `Shortest ${st.min_session_minutes} min`,
     assumed: st.assumed_hours ? 'On' : 'Off',
     export: !bk ? 'Status unknown' : !bk.dir ? 'Backups unavailable' : { daily: 'Daily backups', weekly: 'Weekly backups', off: 'Backups off' }[st.backup_mode] || '',
-    metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : `${ig.coverage.matched.toLocaleString()} games`,
+    metadata: !ig ? '' : !ig.configured ? 'Off' : ig.last_error ? warn('Error') : plural(ig.coverage.matched, 'game'),
     yamtrack: !yt?.configured ? 'Not set up' : st.yamtrack_auto ? 'Auto-send on' : 'Auto-send off',
     gametrack: !gt?.configured ? 'Not set up' : gt.last && !gt.last.ok ? warn('Not read') : esc(gt.username),
     homeassistant: homeValue(home),
@@ -963,7 +963,7 @@ Celeste,PC,1:30</pre>
       ${li(r.already_imported, `${r.already_imported} game${r.already_imported === 1 ? '' : 's'} from an earlier GameTrack import: unchanged`)}
       ${li(r.anchors, `${r.anchors?.toLocaleString()} achievement, trophy, diary and start dates place earlier hours${r.anchored_entries ? ` of ${plural(r.anchored_entries, 'game')}` : ''}`)}
       ${li(r.achievements_imported, `${r.achievements_imported?.toLocaleString()} achievements and trophies added to games that had none listed yet`)}
-      ${li(r.statuses || r.ratings || r.covers, `${r.statuses} statuses, ${r.ratings} ratings, ${r.covers} covers filled in where empty`)}
+      ${li(r.statuses || r.ratings || r.covers, `${plural(r.statuses, 'status', 'statuses')}, ${plural(r.ratings, 'rating')}, ${plural(r.covers, 'cover')} filled in where empty`)}
       ${li(r.dates, `${plural(r.dates, 'start or finish date')} filled in where empty`)}
       ${li(r.matches, `${r.matches} game${r.matches === 1 ? '' : 's'} matched to the IGDB entry GameTrack has ${r.matches === 1 ? 'for it' : 'for them'} (details arrive with the next IGDB lookup)`)}
       ${li(r.wishlist_added, `${r.wishlist_added} wish-listed games added`)}
@@ -1110,7 +1110,7 @@ Celeste,PC,1:30</pre>
       ${li(r.hours_raised, `${plural(r.hours_raised, 'game')} gain${r.hours_raised === 1 ? 's' : ''} the Xbox time Xbox no longer reports (${exactPlaytime(r.history_minutes)} in all, as history: dated from your unlocks, never as play this week)`)}
       ${li(r.joined_imported, `${plural(r.joined_imported, 'game')} an earlier import brought in gain ${r.joined_imported === 1 ? 'its' : 'their'} achievement list`)}
       ${li(r.created, `${plural(r.created, 'game')} Xbox no longer lists added as Xbox games`)}
-      ${li(r.achievements_imported || r.achievements_updated, `${r.achievements_imported} achievements added, ${r.achievements_updated} given an unlock or detail`)}
+      ${li(r.achievements_imported || r.achievements_updated, `${plural(r.achievements_imported, 'achievement')} added, ${r.achievements_updated} given an unlock or detail`)}
       ${li(r.skipped, `<span class="muted">${plural(r.skipped, 'game')} you own but never played left out</span>`)}
       ${li(r.skipped_apps, `<span class="muted">${plural(r.skipped_apps, 'app')} (Netflix and the like) left out</span>`)}
       ${li(r.left_out, `<span class="muted">${plural(r.left_out, 'Xbox One / Series game')} not found under ${r.left_out === 1 ? 'its' : 'their'} TrueAchievements name left out, so no hours are counted twice: your Xbox account lists ${r.left_out === 1 ? 'it' : 'them'} under another name</span>`)}
