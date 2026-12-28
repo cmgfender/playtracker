@@ -19,6 +19,7 @@ describe('Vestigo web UI, Destiny 2 from Bungie', { skip: skipReason || false },
       const u = new URL(url);
       if (u.hostname !== 'www.bungie.net') return guarded(url, opts);
       if (badKey) return reply(undefined, 2101);
+      if (u.pathname.startsWith('/d1/')) return reply(undefined, 1601);
       return u.pathname.includes('Search') ? reply([{ membershipType: 3, membershipId: '4611686018467284386', crossSaveOverride: 0 }]) : reply(STATS);
     };
     browser = await chromium.launch(); S = await startApp();

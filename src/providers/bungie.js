@@ -1,14 +1,15 @@
 import { ProviderError, readText } from './http.js';
 
-// What Destiny 2 counts about a player, from Bungie's own service (github.com/Bungie-net/api), with a key you
+// What Destiny 2 and the first Destiny count about a player, from Bungie's own service (github.com/Bungie-net/api), with a key you
 // make on bungie.net. No play comes from here: Destiny's hours are already counted by Steam, Xbox or
 // PlayStation, where it was started. So this account has no games, and keeps its numbers in its state.
 const HOST = 'www.bungie.net';
 const API = `https://${HOST}/Platform`;
+const FIRST = `https://${HOST}/d1/Platform`; // the first Destiny's, which still answers
 const PAGE = 'https://www.bungie.net/en/Application';
 const WAIT = 30_000;
-/** The titles whose pages show these numbers (services/gamestats.js), and Destiny 2 on Steam. */
-export const DESTINY = { title: 'Destiny 2', steam: '1085660' };
+/** The games whose pages show these numbers (services/gamestats.js), and where the account's state keeps each. */
+export const DESTINY = [{ title: 'Destiny 2', steam: '1085660', key: 'stats' }, { title: 'Destiny', steam: '', key: 'first_stats' }];
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const BAD_KEY = new Set([2101, 2102, 2125, 2126]);
@@ -39,7 +40,7 @@ function unwrap(status, text) {
 
 // ---------- the numbers ----------
 const count = (r, key) => { const n = r?.[key]?.basic?.value; return typeof n === 'number' && Number.isFinite(n) && n > 0 && n < 1e15 ? n : 0; };
-const WEAPONS = { AutoRifle: 'Auto rifle', BeamRifle: 'Beam rifle', Bow: 'Bow', Glaive: 'Glaive', FusionRifle: 'Fusion rifle', HandCannon: 'Hand cannon', TraceRifle: 'Trace rifle', MachineGun: 'Machine gun',
+const WEAPONS = { AutoRifle: 'Auto rifle', BeamRifle: 'Beam rifle', Bow: 'Bow', Glaive: 'Glaive', FusionRifle: 'Fusion rifle', HandCannon: 'Hand cannon', TraceRifle: 'Trace rifle', MachineGun: 'Machine gun', Machinegun: 'Machine gun',
   PulseRifle: 'Pulse rifle', RocketLauncher: 'Rocket launcher', ScoutRifle: 'Scout rifle', Shotgun: 'Shotgun', Sniper: 'Sniper rifle', Submachinegun: 'Submachine gun', SideArm: 'Sidearm', Sword: 'Sword', GrenadeLauncher: 'Grenade launcher' };
 /** The kind of weapon with the most kills. (Bungie's own weaponBestType names another one.) */
 function weapon(...parts) {
@@ -52,7 +53,7 @@ const allTime = (reply, mode) => { const t = reply?.mergedAllCharacters?.results
 const seconds = (reply) => count(allTime(reply, 'allPvE'), 'secondsPlayed') + count(allTime(reply, 'allPvP'), 'secondsPlayed');
 
 /** All of a player's characters together, deleted ones too: [{ label, value, format }], as services/gamestats.js keeps them. */
-export function destinyStats(reply) {
+export function destinyStats(reply, power = 'Highest Power') {
   const pve = allTime(reply, 'allPvE'); const pvp = allTime(reply, 'allPvP');
   const n = (r, key, label) => ({ label, value: Math.round(count(r, key)), format: 'number' });
   const matches = count(pvp, 'activitiesEntered'); const won = count(pvp, 'activitiesWon');
@@ -63,7 +64,7 @@ export function destinyStats(reply) {
     n(pvp, 'activitiesWon', 'PvP matches won'),
     n(pvp, 'kills', 'Guardians defeated'),
     { label: 'Most used weapon', value: weapon(pve, pvp), format: 'text' },
-    { label: 'Highest Power', value: Math.max(count(pve, 'highestLightLevel'), count(pvp, 'highestLightLevel')), format: 'number' },
+    { label: power, value: Math.max(count(pve, 'highestLightLevel'), count(pvp, 'highestLightLevel')), format: 'number' },
     n(pve, 'precisionKills', 'Precision kills'),
     n(pve, 'longestKillSpree', 'Most enemies in one life'),
     n(pve, 'publicEventsCompleted', 'Public events finished'),
@@ -82,19 +83,20 @@ export function destinyStats(reply) {
 
 /** A Bungie name in its own spelling: "Name#0042". */
 const NAME = /^([^#]{1,60})#(\d{1,4})$/;
+const usable = (cards) => (Array.isArray(cards) ? cards : []).filter((c) => isObject(c) && Number.isInteger(c.membershipType) && c.membershipType > 0 && /^\d{1,20}$/.test(String(c.membershipId)));
 /** The player's Destiny accounts. With cross save on, only the one the others now play as counts. */
 function membersOf(cards) {
-  const good = (Array.isArray(cards) ? cards : []).filter((c) => isObject(c) && Number.isInteger(c.membershipType) && c.membershipType > 0 && /^\d{1,20}$/.test(String(c.membershipId)));
+  const good = usable(cards);
   const active = good.filter((c) => !c.crossSaveOverride || c.crossSaveOverride === c.membershipType);
   return (active.length ? active : good).slice(0, 5);
 }
 
 export const bungie = {
   id: 'bungie',
-  label: 'Destiny 2 (Bungie)',
+  label: 'Destiny (Bungie)',
   group: 'stats',
   fields: [
-    { key: 'username', label: 'Your Bungie name', type: 'text', required: true, placeholder: 'Guardian#1234', help: 'With the # and the numbers after it. It is on your profile at bungie.net, and in Destiny 2 beside your character’s name.' },
+    { key: 'username', label: 'Your Bungie name', type: 'text', required: true, placeholder: 'Guardian#1234', help: 'With the # and the numbers after it. It is on your profile at bungie.net, and in Destiny 2, beside your character’s name.' },
     { key: 'api_key', label: 'API key', type: 'password', required: true,
       steps: [
         `Open ${PAGE} and sign in.`,
@@ -105,8 +107,8 @@ export const bungie = {
   ],
   need: 'Your Bungie name and a free API key from bungie.net',
   minutes: 3,
-  about: 'What Destiny 2 counted about you: activities finished, enemies defeated, matches won. They show on Destiny 2’s page and on the Destiny series page.',
-  notes: 'Destiny 2’s own numbers about you. No games and no hours come from here: those come from Steam, Xbox or PlayStation. Vestigo is not affiliated with Bungie.',
+  about: 'What Destiny 2 and the first Destiny counted about you: activities finished, enemies defeated, matches won. They show on each game’s page and on the Destiny series page.',
+  notes: 'Both Destiny games’ own numbers about you. No games and no hours come from here: those come from Steam, Xbox or PlayStation. Vestigo is not affiliated with Bungie.',
   profile: { history: { update: 'on-exit', last_played: 'end', complete_library: false } },
   capabilities: {
     lifetime: null,
@@ -118,11 +120,12 @@ export const bungie = {
     presence: null,
     history_anchors: null,
     achievements: null,
-    rate_limit: 'Vestigo makes 2 requests a sync, one more for each further platform you play Destiny on',
+    rate_limit: 'Vestigo makes about 4 requests a sync, more if you play Destiny on several platforms',
     limitations: [
-      'Destiny 2’s page shows the numbers once a connected account or you have added play of the game.',
+      'A game’s page shows the numbers once a connected account or you have added play of the game.',
       'Without cross save, the platform you played on the most is shown.',
-      'Gambit, and what you did in the first Destiny, are not in these numbers.',
+      'Gambit is not in these numbers.',
+      'The first Destiny’s numbers come from your PlayStation or Xbox, whichever you played it on the most.',
     ],
   },
 
@@ -134,9 +137,9 @@ export const bungie = {
   },
   checkConfig: (config) => (NAME.test(config.username ?? '') ? null : { field: 'username', message: 'A Bungie name ends with # and numbers, like Guardian#1234' }),
 
-  async ask(account, ctx, path, body = null) {
+  async ask(account, ctx, path, body = null, root = API) {
     const headers = { 'X-API-Key': String(account.config.api_key).trim(), Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) };
-    const res = await ctx.http(`${API}${path}`, { headers, raw: true, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }, { retries: 0, timeoutMs: WAIT });
+    const res = await ctx.http(`${root}${path}`, { headers, raw: true, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) }, { retries: 0, timeoutMs: WAIT });
     // (its errors say what is wrong in a code of their own, whatever the HTTP status)
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new ProviderError(`Request to ${HOST} timed out after ${WAIT / 1000}s`)), WAIT); });
@@ -151,23 +154,52 @@ export const bungie = {
     if (!Array.isArray(cards)) throw new ProviderError('Bungie returned an incomplete answer. Your saved numbers are unchanged. Try again later.');
     const members = membersOf(cards);
     if (!members.length) throw new ProviderError(`Bungie knows no Destiny 2 player called ${account.config.username}. Check the name and the numbers after the #`, { field: 'username' });
+    const kept = account.state || {};
+    const first = await this.first(account, ctx, cards, members[0]);
+    const now = await this.most(account, ctx, members, (m) => [`/Destiny2/${m.membershipType}/Account/${m.membershipId}/Stats/`]);
+    if (!now.best && !first?.length) throw now.refused;
+    const stats = now.best ? destinyStats(now.best.reply) : [];
+    if (!stats.length && !first?.length) ctx.warn('Bungie has no Destiny play for this name yet');
+    // (an empty answer after a full one is a service that forgot, not a player who did)
+    const state = { ...kept, persona: displayName };
+    if (stats.length) Object.assign(state, { stats, stats_at: Date.now() });
+    if (first?.length) Object.assign(state, { first_stats: first, first_stats_at: Date.now() });
+    return { items: [], state, complete: false, info: { stats: stats.length + (first?.length || 0) } };
+  },
+
+  /** The history with the most play among these accounts: { best: { reply } | null, refused: why the last had none }. */
+  async most(account, ctx, members, call) {
     let best = null; let refused = null;
     for (const m of members) {
       let reply;
-      try { reply = await this.ask(account, ctx, `/Destiny2/${m.membershipType}/Account/${m.membershipId}/Stats/`); } catch (err) {
+      try { reply = await this.ask(account, ctx, ...call(m)); } catch (err) {
         if (!err.none) throw err; // (any other failure says nothing about which platform is the main one)
         refused ??= err; continue;
       }
       if (!isObject(reply?.mergedAllCharacters)) throw new ProviderError('Bungie returned an incomplete answer. Your saved numbers are unchanged. Try again later.');
-      if (!best || seconds(reply) > seconds(best.reply)) best = { reply, id: `${m.membershipType}:${m.membershipId}` };
+      if (!best || seconds(reply) > seconds(best.reply)) best = { reply };
     }
-    if (!best) throw refused;
-    const stats = destinyStats(best.reply);
-    // (an empty answer after a full one is a service that forgot, not a player who did)
-    if (!stats.length) {
-      ctx.warn('Bungie has no Destiny 2 play for this name yet');
-      return { items: [], state: { ...account.state }, complete: false, info: { stats: 0 } };
+    return { best, refused };
+  },
+
+  /**
+   * The first Destiny's numbers, or null when they could not be read now. It was only on Xbox and PlayStation,
+   * each with its own characters: cross save, which came later, moved none of them. So the accounts it left
+   * behind are looked up too. Whatever goes wrong here, Destiny 2 is still read.
+   */
+  async first(account, ctx, cards, main) {
+    try {
+      let all = cards;
+      if (main.crossSaveOverride) {
+        const linked = await this.ask(account, ctx, `/Destiny2/${main.membershipType}/Profile/${main.membershipId}/LinkedProfiles/?getAllMemberships=true`);
+        all = [...cards, ...(Array.isArray(linked?.profiles) ? linked.profiles : []), ...(Array.isArray(linked?.profilesWithErrors) ? linked.profilesWithErrors.map((p) => p?.infoCard) : [])];
+      }
+      const consoles = new Map(usable(all).filter((c) => c.membershipType <= 2).map((c) => [String(c.membershipId), c]));
+      const { best } = await this.most(account, ctx, [...consoles.values()].slice(0, 4), (m) => [`/Destiny/Stats/Account/${m.membershipType}/${m.membershipId}/`, null, FIRST]);
+      return best ? destinyStats(best.reply, 'Highest Light') : [];
+    } catch (err) {
+      if (!(err instanceof ProviderError) || err.rateLimited || err.auth) throw err;
+      return null;
     }
-    return { items: [], state: { ...account.state, persona: displayName, bungie_player: best.id, stats, stats_at: Date.now() }, complete: false, info: { stats: stats.length } };
   },
 };
