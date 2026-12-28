@@ -322,8 +322,77 @@ test('Household • a stalled lock hides both tabs, survives reload and finishes
   await page.locator('[name=password]').fill('my owner pass');
   await click('Unlock');
   await page.locator('.shell').waitFor();
+  // The lock was reloaded mid-request above. This second reload verifies
+  // the completed unlock. Let WebKit finish the new member's initial reads.
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await page.locator('.shell').waitFor();
+  await page.getByRole('button',{name:'Alex, account menu'}).first().waitFor();
   assert.equal((await page.request.get(server.origin+'/api/v1/games')).status(),200);
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
+test('Household • a replacement invitation retires the old link and a blocked clipboard still lets the owner copy', {skip:skipReason || false,timeout:45000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-link-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'home server'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:360,height:640}});
+  page.setDefaultTimeout(8000);
+  const url=server.origin+'/settings#household';
+  const click=(host,name)=>host.getByRole('button',{name,exact:true}).click();
+  const dialog=page.locator('dialog[open]');
+  // A phone an hour ahead must use the server's lifetime for both the
+  // invitation list and the replacement QR.
+  await page.clock.install({time:new Date(Date.now()+3600000)});
+  await page.goto(url);
+  await page.locator('#login-password').fill('home server');
+  await page.locator('#login-form button').click();
+  await click(page,'Set up household');
+  await dialog.getByLabel('Household name').fill('The Back Row');
+  await dialog.locator('[name=name]').fill('Alex');
+  await dialog.locator('[name=current]').fill('home server');
+  await dialog.locator('[name=password]').fill('Example personal');
+  await click(dialog,'Set up household');
+  await click(dialog,'I’ve saved it');
+  await click(page,'Add member');
+  await dialog.locator('[name=name]').fill('Sam');
+  await dialog.locator('[name=method]').selectOption({label:'Invite a device'});
+  await click(dialog,'Continue');
+  const first=await dialog.getByLabel('Private link').inputValue();
+  const second=await page.context().newPage();
+  second.setDefaultTimeout(8000);
+  await second.goto(url);
+  await click(second,'Invitations');
+  await second.getByRole('button',{name:'Invitations',pressed:true}).waitFor();
+  assert.match(await second.locator('.hh-line').filter({hasText:'Sam'}).innerText(),/Invitation · Ends/);
+  await click(second,'Members');
+  await click(second,'Invitation');
+  await click(second,'Create new invitation');
+  const replacement=second.locator('dialog[open]');
+  const fresh=replacement.getByLabel('Private link');
+  assert.notEqual(await fresh.inputValue(),first);
+  await page.bringToFront();
+  await page.getByRole('dialog',{name:'Link replaced'}).waitFor();
+  assert.equal(await dialog.locator('.hh-qr, input').count(),0);
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Done');
+  await click(dialog,'Done');
+  await second.bringToFront();
+  await second.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+    writeText:async ()=>{throw new DOMException('Clipboard blocked','NotAllowedError');},
+  }}));
+  await click(replacement,'Copy link');
+  await replacement.getByRole('status').filter({hasText:/copy/i}).waitFor();
+  assert.equal(await fresh.evaluate(el=>el.selectionStart===0 && el.selectionEnd===el.value.length),true);
+  assert.equal(await replacement.locator('.hh-error').innerText(),'');
+  // A disconnected phone must clear the QR even when the next status poll fails.
+  await second.route('**/household/view',r=>r.abort());
+  const offline=second.waitForEvent('requestfailed',r=>r.url().endsWith('/household/view'));
+  await second.clock.fastForward(5000);
+  await offline;
+  assert.equal(await fresh.isVisible(),true);
+  await second.clock.fastForward(596000);
+  await second.getByRole('dialog',{name:'Link expired'}).waitFor();
+  assert.equal(await replacement.locator('.hh-qr, input').count(),0);
   assert.deepEqual(rec.pageErrors,[]);
 });

@@ -319,10 +319,10 @@ export class Household {
   }
 
   invite(c, m, kind, device) {
-    const token = id(), expires = Date.now() + ttl;
+    const token = id(), invitation = id(), serverTime = Date.now(), expires = serverTime + ttl;
     this.run('DELETE FROM invitations WHERE member=? AND kind=?', m.id, kind);
-    this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', id(), m.id, digest(token), expires, kind, device);
-    return { household:this.name, member:visible(m), token, expires, kind };
+    this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', invitation, m.id, digest(token), expires, kind, device);
+    return { household:this.name, member:visible(m), invitation, token, expires, serverTime, kind };
   }
 
   invitation(token) {
@@ -446,7 +446,7 @@ export class Household {
         }
         return { ok:true };
       }
-      return { household:this.name, me:visible(me), device:d.id, shared:!!d.shared,
+      return { household:this.name, serverTime:Date.now(), me:visible(me), device:d.id, shared:!!d.shared,
         exports:owner ? [...this.childExports.values()] : [this.childExports.get(d.id)].filter(Boolean),
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),

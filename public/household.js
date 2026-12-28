@@ -308,43 +308,78 @@ export function startHousehold(st) {
 function line(person, sub, actions='') {
   return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong>${clean(person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
 }
+// Display server deadlines in the phone's clock, even if the two disagree.
+// Older servers only supplied absolute deadlines. Enforcement is always server-side.
+const clockOffset = result => Number.isFinite(result.serverTime) ? Date.now()-result.serverTime : 0;
 function invitation(result, refresh) {
   const url = location.origin+'/#join='+result.token;
+  const until = result.expires+clockOffset(result);
   const dialog = sheet(result.kind==='join'?'Invite a device':'Pair device',
-    line(result.member,result.member.role+' · '+result.household+' · '+location.host)+details('Open this link on a device that can reach the server. It works once and expires at '+time(result.expires)+'.')+
-    `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}`,
+    line(result.member,result.member.role+' · '+result.household+' · '+location.host)+details('Open this link on a device that can reach the server. It works once and expires at '+time(until)+'.')+
+    `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}<p class="hh-feedback" role="status"></p>`,
     'Done',async key=>{
-      if (key==='copy') {
-        const input=dialog.querySelector('input');
+      if (key!=='copy') { dialog.close(); return; }
+      const input=dialog.querySelector('input');
+      const feedback=dialog.querySelector('[role="status"]');
+      try {
+        await navigator.clipboard.writeText(url);
+        feedback.textContent='Link copied';
+      } catch {
+        // Clipboard permission is optional, especially on a local network.
+        if (!input.isConnected) return;
+        input.focus();
         input.select();
-        if (navigator.clipboard) { await navigator.clipboard.writeText(url); dialog.querySelector('[data-hh="copy"]').textContent='Copied'; }
-        else dialog.querySelector('[data-hh="copy"]').textContent='Link selected · copy now';
-      } else { dialog.close(); }
+        input.setSelectionRange(0,input.value.length);
+        feedback.textContent='Link selected. Choose Copy to share it.';
+      }
     },{cancel:false,close:refresh});
-  // The waiting screen confirms the actual recipient or directs the
-  // trusted device to check the pairing code. Nothing is auto-approved.
-  let busy=false;
-  const poll=setInterval(async ()=>{
-    if (!dialog.open) { clearInterval(poll); return; }
+  let busy=false, ended=false;
+  function stop() {
+    ended=true;
+    clearInterval(poll);
+    clearTimeout(expiry);
+    document.removeEventListener('visibilitychange',checkLink);
+  }
+  function finishLink(title,message) {
+    if (ended || !dialog.open || !dialog.isConnected) return;
+    stop();
+    dialog.setAttribute('aria-label',title);
+    dialog.querySelector('form').innerHTML=`<h2>${clean(title)}</h2><p role="status">${clean(message)}</p><div class="hh-actions"><button class="btn primary">Done</button></div>`;
+    dialog.querySelector('button').focus();
+  }
+  function expire() {
+    finishLink('Link expired',result.kind==='join'?'Create a new invitation in Invitations.':'Choose Pair device again to get a new link.');
+  }
+  async function checkLink() {
+    if (!dialog.open || !dialog.isConnected) { stop(); return; }
+    if (Date.now()>=until) { expire(); return; }
     if (busy || document.hidden) return;
     busy=true;
     try {
       const view=await request('view');
-      if (!dialog.open) return;
+      if (ended || !dialog.open || !dialog.isConnected) return;
       const pending=view.invitations.find(i=>i.member===result.member.id && i.kind===result.kind);
-      if (pending?.code) { dialog.close(); return; }
-      if (!pending || pending.expires<=Date.now()) {
-        const member=view.members.find(m=>m.id===result.member.id);
-        const joined=member?.state==='active' && result.kind==='join';
-        const device=view.devices.find(d=>d.member===member?.id);
-        const message=joined ? member.name+' joined on '+(device?.label||'their device')+'.' : 'The link has expired or was cancelled. Create a new one in Invitations.';
-        dialog.querySelector('form').innerHTML=`<h2>${joined?'Welcome to the household':'Link unavailable'}</h2>${details(message)}<button class="btn primary">Done</button>`;
-        clearInterval(poll);
+      if (pending) {
+        // Renewing in another tab replaces this person's link. Never
+        // display the obsolete QR or act on the newer pairing request.
+        if (result.invitation ? pending.id!==result.invitation : pending.expires!==result.expires) {
+          finishLink('Link replaced','Use the latest link. This one no longer works.');
+        } else if (pending.expires<=view.serverTime) expire();
+        else if (pending.code) dialog.close();
+        return;
       }
-    } catch { /* a later poll or a manual refresh can retry */ }
+      const member=view.members.find(m=>m.id===result.member.id);
+      if (member?.state==='active' && result.kind==='join') {
+        const device=view.devices.find(d=>d.member===member.id);
+        finishLink('Welcome to the household',member.name+' joined on '+(device?.label||'their device')+'.');
+      } else finishLink('Link unavailable','This link is no longer active.');
+    } catch { /* another poll can retry, and expiry still works offline */ }
     finally { busy=false; }
-  },2500);
-  dialog.addEventListener('close',()=>clearInterval(poll),{once:true});
+  }
+  const poll=setInterval(checkLink,2500);
+  const expiry=setTimeout(expire,Math.max(0,until-Date.now()));
+  document.addEventListener('visibilitychange',checkLink);
+  dialog.addEventListener('close',stop,{once:true});
 }
 function add(refresh) {
   const body = `<div class="hh-preview">${avatar({name:'?',color:1})}</div>${field('name','Name')}
@@ -382,11 +417,12 @@ export function mountHousehold(host, auth, api) {
   const tabs=['Members','Invitations','Devices','Privacy'];
   let tab='Members';
   try { tab=sessionStorage.getItem('hh-tab') || tab; sessionStorage.removeItem('hh-tab'); } catch { /* optional */ }
-  let model;
+  let model, offset;
   const person = id => model.members.find(m=>m.id===id);
   async function refresh() {
     try {
       model=await request('view');
+      offset=clockOffset(model);
       family.multiple=model.members.filter(m=>m.state==='active').length>1;
       family.shared=model.shared;
       if (host.isConnected) draw();
@@ -398,7 +434,7 @@ export function mountHousehold(host, auth, api) {
     const items=model.exports || [];
     if (model.me.role==='Owner' && items.length) {
       return '<div class="hh-divider"><h3>Child export requests</h3></div>'+items.map(item=>
-        line(person(item.member),item.label+' · '+(item.approved?'Approved':'Waiting')+' · Ends '+time(item.expires),
+        line(person(item.member),item.label+' · '+(item.approved?'Approved':'Waiting')+' · Ends '+time(item.expires+offset),
           (item.approved?'':button('approveExport','Approve export',true,item.id))+
           button('cancelExport',item.approved?'Revoke approval':'Decline',false,item.id))).join('');
     }
@@ -408,7 +444,7 @@ export function mountHousehold(host, auth, api) {
     if (!item) return title+details('Ask the owner to allow one download here. Approval does not send your file to the owner.')+
       button('requestExport','Request export',true);
     return title+details((item.approved?'Save your games and play history only on a device you trust.':
-      'Ask the owner to open Household → Privacy on their device.')+' This request ends at '+time(item.expires)+'.')+
+      'Ask the owner to open Household → Privacy on their device.')+' This request ends at '+time(item.expires+offset)+'.')+
       '<div class="hh-actions">'+(item.approved?button('downloadExport','Download my library',true,item.id):button('retry','Check approval',true))+
       button('cancelExport','Cancel export',false,item.id)+'</div>';
   }
@@ -463,10 +499,10 @@ export function mountHousehold(host, auth, api) {
     }
     if (tab==='Invitations') {
       content = model.invitations.map(i=>{
-        const expired = i.expires<Date.now();
+        const expired = i.expires+offset<=Date.now();
         if (i.code && !expired) return line(person(i.member), i.label+' · '+(i.approved?'Approved':i.code),
           (i.approved?'':button('approve','Review',true,i.id))+button('cancelInvite','Cancel',false,i.id));
-        return line(person(i.member), (i.kind==='join'?'Invitation':'Pairing') + (expired?' expired':' · Ends '+time(i.expires)),
+        return line(person(i.member), (i.kind==='join'?'Invitation':'Pairing') + (expired?' expired':' · Ends '+time(i.expires+offset)),
           (expired && i.kind==='join' ? button('renew','Create new invitation',false,i.member):'')+button('cancelInvite','Cancel',false,i.id));
       }).join('') || details('No pending invitations.');
       if(owner) content+=button('add','Add member',true);
