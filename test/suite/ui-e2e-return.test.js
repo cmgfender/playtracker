@@ -8,6 +8,8 @@ import { chromium, skipReason, installFetchGuard, startApp, openPage, waitView, 
 
 const UI = { skip: skipReason || false };
 const MIN = 60_000;
+// The page's clock starts now, but not in the day's last minutes: a test that lets a few pass would end on another day.
+const start = () => Math.min(Date.now(), new Date().setHours(23, 50, 0, 0));
 let browser; let guard; let S;
 before(async () => {
   if (skipReason) return;
@@ -22,7 +24,7 @@ after(async () => { await browser?.close(); guard?.restore(); S?.close(); });
 async function leaveAndReturn(path, ms, { away, ready = () => {} } = {}) {
   const h = await openPage(browser, S.origin, { viewport: PHONE });
   const { page } = h;
-  await page.clock.install({ time: Date.now() });
+  await page.clock.install({ time: start() });
   await page.goto(S.origin + path); await waitView(page);
   await page.waitForLoadState('networkidle');
   await ready(page);
@@ -35,7 +37,7 @@ async function leaveAndReturn(path, ms, { away, ready = () => {} } = {}) {
   const asked = [];
   // (always asked for: the sample's timer, and the page itself, to see whether the server was updated)
   page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p !== '/api/v1/timer' && p !== '/') asked.push(p); });
-  await page.clock.setSystemTime(Date.now() + ms);
+  await page.clock.setSystemTime(start() + ms);
   await page.evaluate(() => {
     delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));
@@ -101,13 +103,14 @@ describe('coming back to a page left open', UI, () => {
   // a page that is never out of sight, and then it is another day
   async function stayOpen(path, origin = S.origin) {
     const h = await openPage(browser, origin, { viewport: PHONE });
-    await h.page.clock.install({ time: Date.now() });
+    await h.page.clock.install({ time: start() });
     await h.page.goto(origin + path); await waitView(h.page);
     await h.page.waitForLoadState('networkidle');
     await h.page.evaluate(() => { window.left = document.querySelector('#view'); });
     return { ...h, kept: () => h.page.evaluate(() => window.left === document.querySelector('#view')) };
   }
-  const nextDay = (page) => page.clock.setSystemTime(Date.now() + 26 * 60 * MIN);
+  // (noon: 26 hours from 10 in the evening is just before the midnight after)
+  const nextDay = (page) => page.clock.setSystemTime(new Date(start() + 24 * 60 * MIN).setHours(12, 0, 0, 0));
   const turned = (page) => page.waitForFunction(() => window.left !== document.querySelector('#view'), null, { timeout: 5000 });
 
   test('a page that stays open past midnight turns over by itself, once', async () => {
