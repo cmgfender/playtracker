@@ -144,6 +144,7 @@ test('Household • on-device handoff, children see only approved games, and a s
   await click(page,'Share with household');
   await pop.locator('select[name=game]').selectOption({label:'A family game'});
   await pop.locator('select[name=recipient]').selectOption({label:'Lee · approve title only'});
+  assert.equal(await pop.locator('.hh-preview-text').innerText(),'A family game');
   await click(pop,'Share');
   await click(page,'Manage');
   await click(pop,'Pair device');
@@ -165,6 +166,20 @@ test('Household • on-device handoff, children see only approved games, and a s
   await phone.getByLabel('Minutes played').fill('20');
   await click(phone,'Save play');
   await phone.getByText('20 min',{exact:true}).waitFor();
+  await click(phone,'Privacy');
+  await click(phone,'Request export');
+  await phone.getByRole('button',{name:'Check approval'}).waitFor();
+  await click(page,'Privacy');
+  await click(page,'Approve export');
+  await pop.locator('[name=current]').fill('Example personal');
+  await click(pop,'Approve export');
+  await pop.waitFor({state:'hidden'});
+  await click(phone,'Check approval');
+  const [download]=await Promise.all([phone.waitForEvent('download'),click(phone,'Download my library')]);
+  const file=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+  assert.deepEqual(file.games.map(g=>g.title),['A family game']);
+  assert.equal(JSON.stringify(file).includes('Adult private game'),false);
+  await phone.getByRole('button',{name:'Request export'}).waitFor();
   await phone.goto(server.origin+'/accounts');
   await phone.getByRole('heading',{name:'Lee’s games'}).waitFor();
   assert.equal(await phone.getByText('Adult private game').count(),0);
@@ -249,4 +264,66 @@ test('Household • two phones assign console play, confirm it privately, then l
   assert.equal(await b.getByText('Sam’s private choice').count(),0);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(other.pageErrors,[]);
+});
+
+test('Household • a stalled lock hides both tabs, survives reload and finishes only for the outgoing device', {skip:skipReason || false, timeout:45000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-stalled-switch-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:360,height:800}});
+  const other=await page.context().newPage();
+  const title='Personal game on a shared tablet';
+  let device;
+  async function post(route,data) {
+    const res=await page.request.post(server.origin+'/api/v1/'+route,{
+      data,headers:{'X-Vestigo-Household':'1',...(device?{'X-Vestigo-Device':device}:{})},
+    });
+    assert.equal(res.status(),200,route);
+    const out=await res.json();
+    if (out.device) device=out.device;
+  }
+  await post('auth/login',{password:'solo example'});
+  await post('household/setup',{household:'Home',name:'Alex',current:'solo example',password:'my owner pass'});
+  await post('games',{title});
+  await post('household/privacy',{shared:true});
+  for (const tab of [page,other]) {
+    tab.setDefaultTimeout(6000);
+    await tab.goto(server.origin+'/library');
+    await tab.getByText(title,{exact:true}).filter({visible:true}).first().waitFor();
+  }
+  const click=name=>page.getByRole('button',{name,exact:true}).first().click();
+  const lock='**/api/v1/household/lock';
+  let intercepted;
+  const stalled=new Promise(resolve=>{intercepted=resolve;});
+  await page.route(lock,route=>intercepted(route),{times:1});
+  await click('Alex, account menu');
+  await click('Lock');
+  const blocked=await stalled;
+  try {
+    for (const tab of [page,other]) {
+      await tab.getByText('Locking your library…').waitFor({timeout:2500});
+      assert.equal(await tab.getByText(title,{exact:true}).count(),0);
+      assert.equal(await tab.title(),'Vestigo');
+    }
+  } finally { await blocked.abort(); }
+  await page.getByRole('button',{name:'Try again'}).waitFor();
+  await page.route(lock,route=>route.abort(),{times:1});
+  await page.reload();
+  await page.getByRole('button',{name:'Try again'}).waitFor();
+  assert.equal(await page.getByText(title,{exact:true}).count(),0);
+  await click('Try again');
+  for (const tab of [page,other]) {
+    await tab.getByText('Who’s here?').waitFor();
+    assert.equal(await tab.getByText(title,{exact:true}).count(),0);
+  }
+  assert.equal((await page.request.get(server.origin+'/api/v1/games')).status(),401);
+  await click('Alex, Violet');
+  await page.locator('[name=password]').fill('my owner pass');
+  await click('Unlock');
+  await page.locator('.shell').waitFor();
+  await page.reload();
+  await page.locator('.shell').waitFor();
+  assert.equal((await page.request.get(server.origin+'/api/v1/games')).status(),200);
+  assert.deepEqual(rec.pageErrors,[]);
 });
