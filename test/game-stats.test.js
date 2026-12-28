@@ -114,6 +114,12 @@ describe('GET /game-stats', () => {
     assert.deepEqual([short(r.body.games[0].copies[0].stats), r.body.playing], [[['Mechanical bosses slain', 3, 'number']], { [id]: 31234 }]);
     const n = asked.length; await get(`/game-stats?games=${id}&fresh=true`); assert.equal(asked.length, n);
   });
+  test('a paused Steam account’s games are not asked about, not even how many play them now', async () => {
+    account('steam', [{ extId: '105600', title: 'Terraria', playtimeMin: 90 }], { steamid64: '76561190000000000' });
+    db.exec('UPDATE accounts SET enabled = 0');
+    const r = await get(`/game-stats?games=${idOf('Terraria')}&fresh=true`);
+    assert.deepEqual([asked, r.body.playing], [[], {}]);
+  });
   test('two pages at once ask once; the counts go with the account; no other answer is made afresh', async () => {
     const acc = halo(); answers['xbox:219630713'] = hero(HALO5);
     await Promise.all([get(`${h5()}&fresh=true`), get(`${h5()}&fresh=true`)]);
