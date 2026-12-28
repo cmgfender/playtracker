@@ -223,6 +223,7 @@ export function looksCoarse(m) {
 }
 
 export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
+  if (e.placed) return e.placed; // (dated from the platform's own months: monthhours.js)
   // placeholders (Steam's 1970 last played) are no evidence at all
   // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
   const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
@@ -723,17 +724,18 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     }
   }
   if (style === undefined) style = settings?.history_learn === false ? null : styleOf(db);
+  // a platform that says which months it was played in: only their days are estimated
+  if (h.months && !manual && ev.mode === 'auto') {
+    ev.placed = inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, {
+      tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
+      infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: load && !entry.excluded && !free ? (t) => load.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
+    });
+  }
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it
   const shared = entry.excluded ? null : load;
-  // (a platform that says which months it was played in: only their days are estimated)
-  const byMonth = h.months && !manual && ev.mode === 'auto' ? inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, {
-    tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
-    infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: shared && !free ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
-  }) : null;
   let res;
-  if (byMonth) res = byMonth;
-  else if (manual?.chunks?.length && ev.mode !== 'undated' && manual.chunks.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
+  if (manual?.chunks?.length && ev.mode !== 'undated' && manual.chunks.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
     const chunks = manual.chunks.map(([start, end, minutes, why]) => ({ start, end, minutes, confidence: 'high', why, basis: 'confirmed' }));
     const reasons = ['You confirmed this estimate', ...(h.inference?.reasons || []).filter((r) => r !== 'You confirmed this estimate')];
     res = { chunks, undated: manual.undated || 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
