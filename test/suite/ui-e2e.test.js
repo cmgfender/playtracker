@@ -2259,6 +2259,15 @@ describe('Vestigo web UI (no password)', UI, () => {
       assert.ok(diag.system && Array.isArray(diag.logs) && Array.isArray(diag.syncs), 'bundle has system, logs and syncs');
       assert.ok(diag.logs.some((l) => /simulated sync failure/.test(l.message)));
       assert.ok(diag.syncs.length >= 2, 'both reports of the custom account are in the sync history');
+      assert.ok(!('background_wake_ups' in diag), 'only the iPhone app has any');
+
+      // in the iPhone app the file also says when iOS woke it in the background; without an answer it still downloads
+      for (const [app, want] of [["async () => ['woke']", ['woke']], ["async () => { throw new Error('no'); }", undefined]]) {
+        await page.evaluate((f) => { window.vestigoApp = { wakeUps: eval(f) }; }, app);
+        const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#sys-dl').click()]);
+        await page.evaluate(() => { delete window.vestigoApp; });
+        assert.deepEqual(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).background_wake_ups, want);
+      }
 
       const lt0 = await S.ok('/stats/lifetime');
       await page.locator('#sys-reinfer').click();

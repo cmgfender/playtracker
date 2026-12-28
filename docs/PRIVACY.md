@@ -63,7 +63,8 @@ If something goes wrong you can send diagnostics from the iPhone app (App settin
 
 - the app's version and build, the iOS version and device model, your time zone, and whether your library is on a server or on the iPhone;
 - iCloud status;
-- on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed.
+- on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed;
+- when iOS woke the app in the background to sync, and how each time ended. The app keeps this list on the iPhone.
 
 Before you see it, the app removes keys, tokens, passwords, cookies, web and server addresses, IP addresses, email addresses, account ids and file paths. Error messages may still name a game; you can see that in the preview and remove it. We use a report only to answer you and fix the problem, and delete it when the conversation is over.
 
