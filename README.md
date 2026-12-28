@@ -22,7 +22,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - **Consoles and stores:** Steam, Xbox, PlayStation and Nintendo Switch.
   - **Retro games and your own servers:** RetroAchievements, RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo (MiSTer and handhelds) and muOS handhelds.
   - **Single games:** Lichess, Lishogi, Chess.com, Online-Go, TETR.IO, Guild Wars 2, and rhythm games through Tachi.
-  - **PC games from other stores:** GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
+  - **PC games from other stores:** itch.io, GameScrobbler (Epic, GOG, EA, Ubisoft and Battle.net) and ActivityWatch or RescueTime (any game on your own PC). Home Assistant adds any game one of its sensors sees.
   - **Anything else:** a **custom account** you push totals to over the API.
   - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two people own is one page with the sum.
 - **Add a game by hand:** Vestigo looks the title up in your library and on IGDB as you type (cover, release date, platforms), and takes where you played it and the hours you played before: over a year or period you give (an N64 game played 1997–1998), on exact dates, or left undated when you are not sure.
@@ -571,6 +571,7 @@ Don't forward port 7720 straight from your router. The connection would not be e
 | **RetroAchievements** | Your username and the Web API Key from your [settings page](https://retroachievements.org/settings) | For retro games played in an emulator that is signed in to RetroAchievements. Reads time played, last played, the console and your achievements. A large first import takes a few syncs, two minutes apart. |
 | **RomM** | Your server's address and a client API token (RomM's menu → Client API Tokens) with `me.read`, `roms.read`, `roms.user.read` and `devices.read` | For retro games played through your own [RomM](https://github.com/rommapp/romm) server. Reads every play session with its real start and end, the console, covers and what you are playing now. |
 | **GameVault** | Your server's address and your username and password there | For DRM-free PC games started from the [GameVault](https://gamevau.lt) app. Reads time played, last played and covers. Vestigo signs out after each check. |
+| **itch.io** | An API key from your [itch.io settings](https://itch.io/user/settings/api-keys) | Games started from the [itch app](https://itch.io/app): time played and last played. Play in the browser or outside the app is not timed. A free game is found when it is in one of your collections. From a server only, not the iPhone app. |
 | **Lichess** | Your username | All your chess on [lichess.org](https://lichess.org) as one game: total time playing, your last game and whether you are in one now. No key or password: it is on your public profile. |
 | **Chess.com** | Your username | Every live game on [Chess.com](https://www.chess.com), with its real start and end, as one game. No key or password. Daily games are left out. Vestigo is not affiliated with Chess.com. |
 | **Online-Go** | Your username | Every live game of Go on [Online-Go.com](https://online-go.com), with its real start and end, as one game. No key or password. Correspondence games are left out. |
@@ -943,7 +944,7 @@ LONGRUN_REPORT=1 LONGRUN_TZ=Europe/London node --test test/longrun.test.js   # p
 The app is plain Node 22 with no dependencies and no build step:
 - `src/services/sync.js` is the session engine; `src/services/*` holds the rest (stats, insights, history, imports, legends).
 - `src/api/routes.js` registers every `/api/v1` route: the files in `src/api/routes/` hold them by area (games, sessions, stats, accounts, …) and `routes/common.js` the helpers they share. `src/services/sync.js` reads an account (`applyItems`), in phases kept in `src/services/sync/` (`run.js`: set up and finish; `delta.js`: new minutes into sessions). `src/db.js` holds the schema and its migrations.
-- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi and Tachi clients.
+- `src/providers/*` contains the Steam, Xbox, PSN, Nintendo, RetroAchievements, RomM, GameVault, Lichess, Guild Wars 2, Questarr, Chess.com, ActivityWatch, GameScrobbler, TETR.IO, Drop, Gaseous, Online-Go, Home Assistant, RescueTime, Zaparoo, muOS, Lishogi, Tachi and itch.io clients.
 - `public/` holds the vanilla-JS single-page app.
 
 The same `src/` also runs inside the iPhone and Apple TV apps (bundled for JavaScriptCore by the private `vestigo-ios` repo). CI builds that bundle and runs its tests on every push when the `VESTIGO_IOS_READ` secret is set, so a change that would break the phone fails here first.
