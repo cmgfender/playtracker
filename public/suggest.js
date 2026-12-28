@@ -5,13 +5,15 @@
 // pick. A game already has a status and a rating, so most of it sets those (I want to play this:
 // Backlog; I played it already: Beaten, Completed, Dropped or Playing); only "Not for me" and "Too
 // long for now" are kept by the picker itself.
+// "Not in my library" shows games you do not have instead (IGDB's, by what you might rate them): no
+// session to fit and no status to set, so it has a card of its own (outside()).
 import { esc, fmtMin, plural, platDot, plat, STATUSES, cover, icon, api, toast, fail, modal, navigate, state, stillWanted } from './app.js';
-import { logSessionModal, addPlaySheet } from './pages.js';
+import { logSessionModal, addPlaySheet, addGameModal, changeToast } from './pages.js';
 import { shows, shownReasons } from './show.js';
 
 const LS = 'vg-suggest'; // this device's last time / mood / platform choice
 export const TIMES = [[15, '15m', '15 minutes'], [30, '30m', '30 minutes'], [60, '1h', '1 hour'], [120, '2h', '2 hours'], ['long', 'Long', 'A long session']];
-export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['tried', 'Give it a real try'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me']];
+export const MODES = [['auto', 'Best match'], ['quick', 'Quick fix'], ['keep', 'Keep going'], ['finish', 'Finish something'], ['new', 'Start something new'], ['tried', 'Give it a real try'], ['rediscover', 'Rediscover'], ['surprise', 'Surprise me'], ['outside', 'Not in my library']];
 const SNOOZE_DAYS = 7;
 const LONG_DAYS = 30; // "Too long for now"
 
@@ -33,6 +35,8 @@ const roundKey = (p) => `${p.minutes}|${p.mode}|${p.platform}|${p.chase}|${p.q |
 
 /** A typical length as said aloud: to the nearest 5 minutes from half an hour up. */
 export const about = (m) => fmtMin(m >= 30 ? Math.round(m / 5) * 5 : m);
+
+const idOf = (x) => x.game_id ?? x.igdb_id;
 
 /** Platform, status, typical session and achievements of a pick, for its meta line. */
 function metaLine(p) {
@@ -67,6 +71,12 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     <div class="vh" aria-live="polite" data-sg-live></div>`;
   if (p.platform && !platforms.includes(p.platform)) p.platform = '';
   const body = host.querySelector('[data-sg-body]');
+  /** The choices that mean something in this mood: a game you do not have has no session to fit, and is not searched for in words. */
+  const controls = () => {
+    host.querySelector('[data-sg-chase]').hidden = p.mode !== 'finish';
+    for (const k of ['.sg-time', '.sg-ask']) host.querySelector(k).hidden = p.mode === 'outside';
+  };
+  controls();
   const live = host.querySelector('[data-sg-live]');
   const say = (t) => { live.textContent = ''; requestAnimationFrame(() => { live.textContent = t; }); };
 
@@ -81,10 +91,10 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     const my = ++seq;
     body.setAttribute('aria-busy', 'true');
     const q = { mode: p.mode, count: '3' };
-    if (p.minutes != null) q.minutes = String(p.minutes);
+    if (p.minutes != null && p.mode !== 'outside') q.minutes = String(p.minutes);
     if (p.platform) q.platform = p.platform;
     if (p.chase && p.mode === 'finish') q.chase = 'true';
-    if (p.q) q.q = p.q;
+    if (p.q && p.mode !== 'outside') q.q = p.q;
     if (round.seed != null) q.seed = String(round.seed);
     if (round.seen.length) q.exclude = round.seen.join(',');
     try {
@@ -119,6 +129,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     body.removeAttribute('aria-busy');
     const count = host.querySelector('[data-sg-count]');
     if (count) count.textContent = d.considered ? `${plural(d.considered, 'game')} considered` : '';
+    if (d.mode === 'outside') { outside(d, picks); restoreFocus(keep); return; }
     const setAside = d.excluded_counts.snoozed + d.excluded_counts.never + (d.excluded_counts.not_for_me || 0);
     const foot = `<p class="sg-foot tiny muted"><span>Picks include games you may need to install${p.platform ? ` on ${esc(plat(p.platform).label)}` : ''}.</span>${setAside ? ` <button class="link linkbtn" data-sg-act="manage">${plural(setAside, 'game')} set aside</button>` : d.taken_up || d.forecast ? ' <button class="link linkbtn" data-sg-act="manage">How picks turned out</button>' : ''} <button class="link linkbtn" data-sg-act="taste">Your taste</button></p>`;
     const quoted = (list) => list.map((w) => `“${esc(w)}”`).join(', ');
@@ -168,6 +179,59 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
       ${foot}`;
     restoreFocus(keep);
     look(m);
+  }
+
+  /** Games you do not have: the guess at your rating, what it rests on, and a way onto the wish list. */
+  function outside(d, picks) {
+    const no = d.excluded_counts.not_for_me;
+    const foot = `<p class="sg-foot tiny muted"><span>Games from IGDB${p.platform ? ` for ${esc(plat(p.platform).label)}` : ' for what you play on'}. Ones you have or wished for are left out.</span>${no ? ` <button class="link linkbtn" data-sg-act="manage">${plural(no, 'game')} set aside</button>` : ''}${d.excluded_counts.ruled_out ? ` <button class="link linkbtn" data-sg-act="taste">${plural(d.excluded_counts.ruled_out, 'game')} of a kind you never want</button>` : ''}</p>`;
+    const empty = (b, text) => { body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>${b}</b> ${text}</p></div>`; };
+    if (d.needs === 'igdb') return empty('This needs game details from IGDB.', 'Vestigo only knows the games in your library by itself. IGDB is free: <a class="link" href="/settings#metadata" data-link>set it up in Settings</a>.');
+    if (d.needs === 'platform') return empty('Vestigo can’t tell which games you could play.', p.platform ? 'It doesn’t know what this platform runs. Choose another one.' : 'Connect an account, or add a game and say what you played it on.');
+    if (!picks.length) { body.innerHTML = `<div class="sg-empty"><p class="small" style="margin:0"><b>Nothing to suggest with these choices.</b> You have every well-known game here, or set it aside.</p></div>${foot}`; return; }
+    const n = d.no_forecast;
+    const best = 'These are the ones IGDB’s players rate highest.';
+    const how = !shows('ratings') ? '' : d.forecast ? `Highest guess first, from the ${d.forecast.ratings.toLocaleString()} games you rated. On those, a guess is off by about ${Math.round(d.forecast.error * 5) / 10} stars.`
+      : n.why === 'few' ? `Vestigo can’t guess your ratings yet: that takes ${n.needs} rated games, and you have ${n.rated}. ${best}`
+        : `Vestigo can’t guess your ratings: tested on the ${n.rated.toLocaleString()} games you rated, its guesses weren’t good enough to go by. ${best}`;
+    const [m, ...alts] = picks;
+    const link = (inner, more = '') => (m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener"${more}>${inner}</a>` : inner);
+    body.innerHTML = `${how ? `<p class="small muted sg-note" data-sg-how><span>${how}</span></p>` : ''}
+      <div class="sg-main">
+        <div class="sg-cover">${cover(m)}</div>
+        <div class="sg-info">
+          <h3 class="sg-title">${link(esc(m.title))}</h3>
+          <div class="sg-meta small muted"><span>${m.year}</span>${m.played_on.length ? `<span>${m.played_on.map(esc).join(', ')}</span>` : ''}${m.genres.length && shows('genres') ? `<span>${m.genres.map(esc).join(', ')}</span>` : ''}</div>
+          <ul class="sg-why">${m.reasons.map((r) => `<li data-r="${esc(r.id)}">${icon('check', 'ic-16')}<span>${esc(r.text)}</span></li>`).join('')}</ul>
+        </div>
+        <div class="sg-act">
+          <div class="sg-act-go"><button type="button" class="btn primary" data-sg-act="wish">${icon('plus')}Add to wishlist</button></div>
+          <div class="sg-act-more">
+            <button type="button" class="btn" data-sg-act="again">${icon('shuffle')}Pick again</button>
+            <button type="button" class="btn ghost" data-sg-act="had" title="Add it to your library">${icon('check')}I’ve played it</button>
+            <button type="button" class="btn ghost" data-sg-act="no" title="Never suggest this game">${icon('ban')}Not for me</button>
+            ${m.url ? `<a class="btn ghost" href="${esc(m.url)}" target="_blank" rel="noopener">${icon('info')}See on IGDB</a>` : ''}
+          </div>
+        </div>
+      </div>
+      ${alts.length ? `<div class="sg-alts"><div class="eyebrow" id="sg-or-${hid || 'd'}">Or try</div><ul class="sg-alt-list" aria-labelledby="sg-or-${hid || 'd'}">${alts.map((a, i) => `<li><button type="button" class="sg-alt" data-sg-swap="${i + 1}">
+        ${cover(a).replace('<div class="cover', '<div aria-hidden="true" class="cover')}<span class="grow"><span class="ttl ellipsis">${esc(a.title)}</span><span class="sub">${esc(a.reasons[0]?.text || String(a.year))}</span></span>${icon('chevR', 'ic-16')}</button></li>`).join('')}</ul></div>` : ''}
+      ${foot}`;
+  }
+
+  /** wish: onto the wish list. no: not for me. Both can be taken back from the toast. */
+  let sending = false;
+  async function answer(act, game) {
+    if (sending) return;
+    sending = true;
+    const say = (action) => api('/suggest/outside', { method: 'POST', body: { igdb_id: game.igdb_id, action } });
+    const reload = () => host.isConnected && load({ announce: true });
+    try {
+      const r = await say(act === 'wish' ? 'wishlist' : 'less');
+      if (act === 'wish') changeToast(r.change, reload, `${game.title} is on your wishlist`);
+      else toast(`${game.title} will not be suggested again`, { action: { label: 'Undo', run: async () => { try { await say('reset'); toast('Undone'); reload(); } catch (e) { fail(e); } } } });
+      await load({ announce: true });
+    } catch (e) { fail(e); } finally { sending = false; }
   }
 
   // the main pick, on screen for a moment: one shown day after day and never taken up moves down
@@ -239,9 +303,11 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
     if (act === 'taste') return tasteModal(() => host.isConnected && load({ announce: true }));
     if (act === 'manage') return manageModal(() => host.isConnected && load({ announce: true }));
     if (!m) return;
+    if (act === 'wish' || act === 'no') return answer(act, m);
+    if (act === 'had') { close?.(); return addGameModal({ title: m.title, note: 'Say roughly when and how long you played it, and how it went.' }).catch(fail); }
     if (['log', 'play', 'tell'].includes(act)) taken(m);
     if (act === 'again') {
-      round.seen.push(...round.data.picks.map((x) => x.game_id));
+      round.seen.push(...round.data.picks.map(idOf));
       round.seed += 1;
       return load({ announce: true, again: true });
     }
@@ -257,7 +323,7 @@ export function mountSuggest(host, { card = true, platforms = [], close = null }
   host.addEventListener('change', (e) => {
     if (e.target.matches('[data-sg-mode]')) {
       p.mode = e.target.value;
-      host.querySelector('[data-sg-chase]').hidden = p.mode !== 'finish';
+      controls();
       changed();
     } else if (e.target.matches('[data-sg-plat]')) { p.platform = e.target.value; changed(); }
   });
@@ -407,16 +473,19 @@ async function manageModal(onChange) {
   let list;
   try { list = await api('/suggest/feedback'); } catch (e) { return fail(e); }
   if (!wanted()) return;
-  const row = (f) => `<div class="item" data-fb="${f.game_id}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : f.action === 'less' ? 'Not for you' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${f.game_id}" aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
+  const aside = [...list.items, ...(list.outside || [])];
+  const row = (f) => `<div class="item" data-fb="${f.game_id ?? `x${f.igdb_id}`}">${cover(f, '', 'width:36px')}<div class="grow"><div class="ttl ellipsis">${esc(f.title)}</div><div class="sub">${f.action === 'never' ? 'Never suggested' : f.action === 'less' ? 'Not for you' : `Not now, until ${new Date(f.until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</div></div><button type="button" class="btn sm" data-fb-reset="${idOf(f)}"${f.game_id ? '' : ' data-fb-outside'} aria-label="Allow again: ${esc(f.title)}">Allow again</button></div>`;
   modal({
     title: 'Set aside',
-    body: `${list.outcomes?.wanted ? `<p class="small" data-fb-came style="margin:0 0 12px">${esc(cameOf(list.outcomes))}</p>` : ''}${list.forecasts?.saved ? `<p class="small" data-fb-graded style="margin:0 0 12px">${esc(graded(list.forecasts))}</p>` : ''}${list.items.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${list.items.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>'}`,
+    body: `${list.outcomes?.wanted ? `<p class="small" data-fb-came style="margin:0 0 12px">${esc(cameOf(list.outcomes))}</p>` : ''}${list.forecasts?.saved ? `<p class="small" data-fb-graded style="margin:0 0 12px">${esc(graded(list.forecasts))}</p>` : ''}${aside.length ? `<p class="small muted" style="margin:0 0 10px">Games left out of “What should I play?”.</p><div class="list">${aside.map(row).join('')}</div>` : '<p class="muted" style="margin:0">Nothing is set aside.</p>'}`,
     onMount(el) {
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-fb-reset]');
         if (!b) return;
         try {
-          await api('/suggest/feedback', { method: 'POST', body: { game_id: Number(b.dataset.fbReset), action: 'reset' } });
+          const id = Number(b.dataset.fbReset);
+          if ('fbOutside' in b.dataset) await api('/suggest/outside', { method: 'POST', body: { igdb_id: id, action: 'reset' } });
+          else await api('/suggest/feedback', { method: 'POST', body: { game_id: id, action: 'reset' } });
           const r = b.closest('[data-fb]');
           toast(`${r.querySelector('.ttl').textContent} can be suggested again`);
           (r.nextElementSibling?.querySelector('button') || r.previousElementSibling?.querySelector('button') || el.querySelector('.mh h2'))?.focus();

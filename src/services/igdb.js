@@ -712,6 +712,35 @@ export class Igdb {
     return games;
   }
 
+  /**
+   * Well-known games on these platforms, for picks from outside the library (suggest-outside.js): the best
+   * rated and the ones most people rated, some 1,500 in three requests. Main games only, no editions. Only
+   * platform ids are sent, nothing about the library.
+   */
+  async wellKnown(platforms) {
+    const ask = (sort, offset) => this.query('games', 'fields name,url,first_release_date,total_rating,total_rating_count,game_type,game_status.status,parent_game,bundles,remasters,ports,expanded_games,'
+      + 'alternative_names.name,release_dates.platform,release_dates.date,platforms.name,platforms.abbreviation,cover.image_id,genres.name,themes.name,game_modes.name,player_perspectives.name,franchises.name,'
+      + `involved_companies.developer,involved_companies.publisher,involved_companies.company.name; where platforms = (${platforms.join(',')}) & game_type = (0,4,8,9,10,11) & version_parent = null`
+      + ` & total_rating != null & total_rating_count >= 20 & first_release_date != null; sort ${sort} desc; limit 500; offset ${offset};`);
+    const lists = await Promise.all([ask('total_rating', 0), ask('total_rating', 500), ask('total_rating_count', 0)]);
+    if (!lists.every(Array.isArray)) throw new ProviderError('IGDB did not return a list of games');
+    return [...new Map(lists.flat().filter((g) => Number.isSafeInteger(g?.id) && typeof g.name === 'string' && g.name.trim()).map((g) => [g.id, g])).values()];
+  }
+
+  /** IGDB's typical times for these games, in minutes: Map(id -> main story), or null when it did not answer. */
+  async mainStories(ids) {
+    const out = new Map();
+    if (!ids.length) return out;
+    try {
+      for (const t of await this.query('game_time_to_beats', `fields game_id,hastily,normally,completely; where game_id = (${ids.join(',')}); limit 500;`) || []) {
+        const min = (s) => (Number(s) > 0 ? Math.round(Number(s) / 60) : null);
+        const { main } = saneTimes({ main: min(t.hastily), extra: min(t.normally), complete: min(t.completely) });
+        if (main) out.set(typeof t.game_id === 'object' ? t.game_id?.id : t.game_id, main);
+      }
+    } catch { return null; } // (a pick does without)
+    return out;
+  }
+
   /** Details for IGDB ids: Map(id -> record), each with ttb (seconds) when IGDB has it. */
   async details(ids) {
     const out = new Map();

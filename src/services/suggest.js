@@ -95,10 +95,10 @@ const NEAR_TIE = 0.02; // of the 0..1 score: as far as the seeded jitter alone c
 const NEAR_STARS = 0.5; // out of 10: how much lower a forecast may be
 const SAME_RELEASE = 2 * 365 * DAY; // two games of one name further apart than this are two games (Prey, 2006 and 2017)
 // store entries that are no game to start: a demo, a beta, a test or dedicated server, a soundtrack
-const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
+export const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
 // "BioShock Remastered" is BioShock again, not a game new to you
 const EDITION = /\s*[-–—:(]*\s*(?:the )?(?:(?:hd )?remaster(?:ed)?|redux|hd|goty|director'?s cut|(?:definitive|game of the year|enhanced|complete|special|anniversary|legendary|deluxe|ultimate|gold) edition)\)?$/i;
-function workOf(title) {
+export function workOf(title) {
   let t = String(title || '');
   for (let i = 0; i < 2; i++) { const cut = t.replace(EDITION, '').trim(); if (!cut || cut === t) break; t = cut; }
   return baseOf({ title: t });
@@ -266,6 +266,9 @@ function likeness(db, ids, others) {
   return out;
 }
 
+/** Two games that share a name ({ title, released }), not two editions of one: Prey, 2006 and 2017. */
+export const twoGames = (a, b) => !isEdition(a.title) && !isEdition(b.title) && a.released != null && b.released != null && Math.abs(a.released - b.released) > SAME_RELEASE;
+
 /**
  * Other copies and editions of the games left out by what you said about them: game id -> that action.
  * "Not for me" is about the game, so its remaster is not the next pick. One you play, rated, made a
@@ -281,7 +284,6 @@ function otherEditions(rows, fb) {
   }
   const out = new Map();
   if (!said.size) return out;
-  const twoGames = (a, b) => !isEdition(a.title) && !isEdition(b.title) && a.released != null && b.released != null && Math.abs(a.released - b.released) > SAME_RELEASE;
   for (const g of rows) {
     if (fb.has(g.id) || g.status === 'playing' || g.m14 >= 1 || g.rating != null || g.favorite) continue;
     const no = said.get(g.work)?.find((x) => !twoGames(x.g, g));
@@ -447,8 +449,11 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, commitment, lastAt: lastAt || null };
 }
 
+/** What an answer says of the forecast behind it, or null without one. */
+export const forecastSummary = (ahead) => ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks };
+
 /** What a forecast says, when it is a reason to play: only clearly above the usual rating (a quarter star). */
-function forecastWhy(f, all) {
+export function forecastWhy(f, all) {
   if (f.value < all.usual + 0.5) return null;
   const stars = Math.round(f.value) / 2; // to the half star: it is no closer than that
   const [key, gain] = f.by.reduce((a, b) => (b[1] > a[1] ? b : a));
@@ -627,7 +632,7 @@ export function suggest(db, opts = {}) {
     tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)
-    forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
+    forecast: forecastSummary(ahead),
     note: `${BRAND.name} cannot see what is installed: picks come from every game you own on the chosen platforms.`,
   };
 }
@@ -690,7 +695,7 @@ export function wishlistRanked(db) {
     };
   });
   if (ahead) items.sort((a, b) => (b.forecast ?? -1) - (a.forecast ?? -1)); // stable: ties stay newest first
-  return { forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks }, items };
+  return { forecast: forecastSummary(ahead), items };
 }
 
 // ---------------------------------------------------------------- feedback

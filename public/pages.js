@@ -28,6 +28,8 @@ import { fixesPage } from './pages/fixes.js';
 import { tidyPage, checkPage, gameCheckupPage } from './pages/tidy.js';
 
 export { hourLabel, seriesLabel, seriesName, kpi, emptyState, RARE, fmtRarity, rarityText, achIcon, logSessionModal, addPlaySheet } from './pages/shared.js';
+export { addGameModal } from './pages/when.js';
+export { changeToast } from './pages/fix.js';
 export { layoutModal } from './pages/dashboard.js';
 export const pages = { captures, dashboard, library, librarian: librarianHome, libraryReview, remember: rememberGames, game, sessions, stats, insights, wrapped, month, duplicates, accounts, settings, apidocs, more, system, history: historyPage, milestones: milestonesPage, achievements: achievementsPage, legends: legendsPage, legend: legendPage, franchises, you, fixes: fixesPage,
   tidy: tidyPage, tidycheck: checkPage, tidygame: gameCheckupPage,
