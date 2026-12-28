@@ -13,6 +13,7 @@ import { HttpError } from './util.js';
 import { clientAddress } from './api/routes/common.js';
 import { consoleReport, consoleAction, consoleView, detachConsoles, prepareConsoles } from './household-console.js';
 import { contributions } from './household-sharing.js';
+import { saveDirectory, bringBackDirectory } from './household-backup.js';
 
 const id = () => crypto.randomBytes(18).toString('base64url');
 const digest = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
@@ -45,6 +46,8 @@ const schema = `
 
 // The directory's own version, apart from a library's: a later Vestigo tells by it what to add.
 const VERSION = 1;
+// What changes who is in the household, or how they sign in: the directory is copied at once
+const COPIED = new Set(['setup','accept','recover','acceptOwner','pause','archive','resume','restore']);
 /** The directory of members. (The recovery command writes to it too: one waits for the other.) */
 function openDirectory(file) {
   const store = new DatabaseSync(file);
@@ -82,6 +85,11 @@ export class Household {
     this.file = this.dir && path.join(this.dir, 'members.db');
     this.store = null;
     const marked = app.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vestigo_household'").get();
+    if (this.file && marked) {
+      const name = bringBackDirectory(this.file, { dir:app.backups.dir, version:VERSION, original:app.db.prepare('SELECT member FROM vestigo_household').get()?.member });
+      if (name) app.log.warn(`The household directory was missing or damaged and was brought back from ${name}. Everyone signs in again on each device.`);
+    }
+    app.backups.onSaved = () => this.keepCopy();
     if (this.file && fs.existsSync(this.file)) {
       this.store = openDirectory(this.file);
       try {
@@ -94,7 +102,7 @@ export class Household {
         app.consoleReport = body => consoleReport(this, original.id, body);
         this.originalPaused = !active(original);
         for (const m of this.all("SELECT * FROM members WHERE original=0 AND state='active'")) {
-          try { this.library(m); } catch { app.log.warn('A household library is unavailable. Restore its data folder.'); }
+          try { this.library(m); } catch (err) { app.log.warn(err.cause ? `A household library could not be opened: ${err.cause.message}` : 'A household library is unavailable. Restore its data folder.'); }
         }
       } catch (err) {
         this.close();
@@ -108,6 +116,14 @@ export class Household {
   run(sql, ...args) { return this.store.prepare(sql).run(...args); }
   member(key) { return this.one('SELECT * FROM members WHERE id=?', String(key)); }
   event(m, action) { this.run('INSERT INTO events VALUES(?,?,?)', m.id, action, Date.now()); }
+  /** A copy of the directory beside the original library's backups: with each of those, and when members change. */
+  keepCopy() {
+    const { backups, log } = this.root;
+    if (!this.store || !this.dir || !backups.dir) return;
+    try {
+      saveDirectory(this.store, { dir:backups.dir, original:this.one('SELECT id FROM members WHERE original=1').id, keep:backups.keep() });
+    } catch (err) { log.warn(`The household directory could not be copied to the backups: ${err.message}`); }
+  }
   close() {
     for (const library of this.libraries.values()) library.close();
     this.libraries.clear();
@@ -180,9 +196,9 @@ export class Household {
         child.app.consoleReport = body => consoleReport(this, m.id, body);
         this.guardSources(child.app);
         this.libraries.set(m.id, child);
-      } catch {
+      } catch (err) {
         child?.close();
-        throw new HttpError(503, 'Library unavailable. Check the data folder.');
+        throw Object.assign(new HttpError(503, 'Library unavailable. Check the data folder.'), { cause:err });
       }
     }
     return this.libraries.get(m.id).app;
@@ -363,6 +379,14 @@ export class Household {
   }
 
   manage(c) {
+    const { action } = c.params;
+    const done = this.act(c);
+    // (accepting to pair a device changes no member)
+    if (COPIED.has(action) && (action !== 'accept' || done.recovery)) this.keepCopy();
+    return done;
+  }
+
+  act(c) {
     const { action } = c.params, b = c.body;
     check(c.req.headers['x-vestigo-household'] === '1' && !c.req.headers.authorization && !c.req.headers['x-api-key'] && !c.query.api_key, 'Use the household page.', 403);
     if (action === 'setup') return this.setup(c);

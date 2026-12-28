@@ -605,3 +605,103 @@ test('the only owner cannot be removed, and transfer preserves both histories ac
     assert.ok(!data.includes(other));
   }
 });
+
+const copiesIn = folder => fs.readdirSync(folder).filter(f => f.startsWith('vestigo-household-')).sort();
+
+test('the member directory is copied with the library’s backups and when members change, and never through the API', async t => {
+  const {alex, client, dbFile, dir, root} = await fixture(t);
+  const backups = path.join(path.dirname(dbFile), 'backups');
+  root.backups.run();
+  assert.deepEqual(copiesIn(backups), [], 'no household yet');
+  await alex.setup();
+  assert.equal(copiesIn(backups).length, 1);
+  await alex.add(client());
+  assert.equal(copiesIn(backups).length, 2);
+  const newest = path.join(backups, copiesIn(backups).at(-1));
+  assert.equal(fs.statSync(newest).mode & 0o077, 0);
+  const copy = new DatabaseSync(newest, { readOnly:true });
+  try { assert.deepEqual(copy.prepare('SELECT name,state FROM members ORDER BY rowid').all().map(m => m.name+' '+m.state), ['Alex active','Sam active']); } finally { copy.close(); }
+
+  root.settings.set({ backup_keep:3 });
+  for (let i = 0; i < 3; i++) root.backups.run();
+  await root.backups.runAsync();
+  assert.equal(copiesIn(backups).length, 3);
+  assert.doesNotMatch(JSON.stringify(await alex.request('backups')), /vestigo-household-/);
+  await alex.request('backups/'+copiesIn(backups)[0], null, 404);
+
+  // a copy that can't be made stops nothing, and costs no older copy
+  const before = copiesIn(backups);
+  fs.renameSync(backups, backups+'-away');
+  fs.writeFileSync(backups, 'in the way');
+  const { members } = await alex.act('view');
+  await alex.act('pause', { id:members.find(m => m.name === 'Sam').id });
+  fs.unlinkSync(backups);
+  fs.renameSync(backups+'-away', backups);
+  assert.deepEqual(copiesIn(backups), before);
+  assert.ok(fs.existsSync(path.join(dir, 'members.db')));
+});
+
+test('a lost or damaged member directory comes back from the newest copy, and everyone signs in again', async t => {
+  const {alex, client, restart, stop, dir, dbFile} = await fixture(t);
+  const backups = path.join(path.dirname(dbFile), 'backups'), file = path.join(dir, 'members.db');
+  await alex.setup();
+  await alex.request('games', { title:'Kept Game' });
+  const phone = client();
+  await alex.add(phone);
+  await phone.request('games', { title:'Only Sam' });
+  const invite = await alex.act('add', { name:'Robin', color:2, role:'Member' });
+  const unlocked = async () => {
+    await phone.request('games', null, 401);
+    await client().act('inspect', { token:invite.token }, 410);
+    await alex.act('unlock', { name:'Alex', password:owner.password });
+    await phone.act('unlock', sam);
+    assert.equal((await alex.request('games')).total, 1);
+    assert.equal((await phone.request('games')).items[0].title, 'Only Sam');
+  };
+
+  stop();
+  fs.unlinkSync(file);
+  await restart();
+  await unlocked();
+
+  // the newest copy unreadable: the one before it. The damaged directory is kept
+  stop();
+  fs.writeFileSync(file, 'not a database at all, and long enough to be read as one'.repeat(20));
+  fs.writeFileSync(path.join(backups, copiesIn(backups).at(-1).replace(/\d{4}-\d{2}-\d{2}/, '2001-01-01')), 'older, never reached');
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const today = [now.getFullYear(), pad(now.getMonth()+1), pad(now.getDate())].join('-');
+  const prefix = copiesIn(backups).at(-1).slice(0, 'vestigo-household-12345678-'.length);
+  fs.writeFileSync(path.join(backups, `${prefix}${today}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}_000009.db`), 'cut short');
+  await restart();
+  await unlocked();
+  assert.equal(fs.readdirSync(dir).filter(f => f.startsWith('members.db.damaged-')).length, 1);
+  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.partial')), []);
+});
+
+test('only the household’s own copy is used, and one from a newer Vestigo is not passed over for an older one', async t => {
+  const a = await fixture(t), b = await fixture(t);
+  await a.alex.setup();
+  await b.alex.setup();
+  const folder = f => path.join(path.dirname(f.dbFile), 'backups');
+  const [mine] = copiesIn(folder(a)), [theirs] = copiesIn(folder(b));
+  const kept = fs.readFileSync(path.join(folder(a), mine));
+  a.stop();
+  fs.unlinkSync(path.join(a.dir, 'members.db'));
+  fs.unlinkSync(path.join(folder(a), mine));
+  // another household's, under its own name and then under this one's
+  fs.copyFileSync(path.join(folder(b), theirs), path.join(folder(a), theirs));
+  fs.copyFileSync(path.join(folder(b), theirs), path.join(folder(a), mine));
+  await assert.rejects(a.restart(), /Household unavailable/);
+  assert.ok(!fs.existsSync(path.join(a.dir, 'members.db')));
+
+  fs.writeFileSync(path.join(folder(a), mine), kept);
+  const later = path.join(folder(a), mine.replace('.db', '_000001.db'));
+  fs.writeFileSync(later, kept);
+  const newer = new DatabaseSync(later);
+  newer.exec('PRAGMA user_version=2');
+  newer.close();
+  await assert.rejects(a.restart(), /Household unavailable/);
+  fs.unlinkSync(later);
+  await a.restart();
+  await a.alex.act('unlock', { name:'Alex', password:owner.password });
+});
