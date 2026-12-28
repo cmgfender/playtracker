@@ -68,6 +68,11 @@ export function parseSteamAchievements(player, schema = null, percentages = null
   });
 }
 
+/** Steam keeps this player's achievements to itself ("Game details" is not Public): it says so for every game alike. */
+const notPublic = (err) => err.status === 403 && /not public/i.test(err.message);
+/** This many games said so and none was read: it is the profile, not a game or two marked as private. */
+export const PRIVATE_AFTER = 5;
+
 /** Is this Steam's answer for a game? (Now and then it sends an empty one, which says nothing about its achievements.) */
 const answered = (r) => !!r?.playerstats && typeof r.playerstats === 'object';
 
@@ -331,6 +336,9 @@ export const steam = {
     // their pace, and every title of a run (at most 400 asked) gets its details
     const details = { calls: 0, max: 800 };
     let dates = null;
+    // private "Game details": nothing is known about any game's achievements, so none is stored as having
+    // none. Release dates are still read; sync.js dates everything again once Steam answers (ach_private)
+    const refused = []; let answers = 0; let hidden = false;
     for (const [i, e] of entries.entries()) {
       if (ctx.stopped?.()) break;
       if (i % 100 === 0) {
@@ -341,14 +349,15 @@ export const steam = {
       const u = { entryId: e.id, anchors: [], release_at: undefined, done: true };
       const meta = JSON.parse(e.meta || '{}');
       if (meta.has_stats === false) u.achievements = null; // no stats, no achievements
-      if (meta.has_stats !== false && steamid && calls < 400) {
+      if (hidden && meta.has_stats !== false) u.away = 'private';
+      else if (meta.has_stats !== false && steamid && calls < 400) {
         await apiGap();
         if (ctx.stopped?.()) break;
         calls++;
         let r = null;
         try {
           r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
-          if (!answered(r)) { r = null; u.done = false; u.away = true; }
+          if (!answered(r)) { r = null; u.done = false; u.away = true; } else answers++;
           for (const a of r?.playerstats?.achievements || []) if (a.achieved && a.unlocktime > 0) u.anchors.push(a.unlocktime * 1000);
         } catch (err) {
           // a rejected key says nothing about the game: stop, and leave every title to read again
@@ -357,6 +366,11 @@ export const steam = {
           if (err.blocked || err.rateLimited) { u.done = false; u.away = 'all'; updates.push(u); break; }
           // 400/403 = game has no stats or stats are private: nothing to learn, not an error
           if (!(err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
+          if (notPublic(err)) refused.push(u);
+          if (!answers && refused.length >= PRIVATE_AFTER) {
+            hidden = true;
+            for (const x of refused) { delete x.achievements; x.away = 'private'; }
+          }
         }
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
       }
@@ -377,7 +391,7 @@ export const steam = {
       }
       updates.push(u);
     }
-    return { updates };
+    return { updates, ...(hidden ? { state: { ach_private: Date.now() } } : {}) };
   },
 
   /**
@@ -421,6 +435,8 @@ export const steam = {
     const updates = [];
     const details = { calls: 0, max: maxCalls };
     let calls = 0;
+    const refused = []; let answers = 0;
+    const was = account.state.ach_private;
     for (const e of entries) {
       // a title takes up to 3 requests: never start one the budget can't finish
       if (ctx.stopped?.() || calls + details.calls + 3 > maxCalls) break;
@@ -434,16 +450,26 @@ export const steam = {
       } catch (err) {
         if (err.badKey || err.rateLimited || err.status === 401) break;
         if (err.blocked) { updates.push({ entryId: e.id, done: false, away: 'all' }); break; }
-        if (err.status === 400 || err.status === 403) { updates.push({ entryId: e.id, achievements: null, done: true }); continue; }
+        if (err.status === 400 || err.status === 403) {
+          const u = { entryId: e.id, achievements: null, done: true };
+          updates.push(u);
+          if (notPublic(err)) refused.push(u);
+          if (!answers && refused.length >= PRIVATE_AFTER) {
+            for (const x of refused) { delete x.achievements; x.done = false; x.away = 'private'; }
+            return { updates, ...(was ? {} : { state: { ach_private: Date.now() } }) };
+          }
+          continue;
+        }
         updates.push({ entryId: e.id, done: false, away: noAnswer(err) });
         continue;
       }
       if (!answered(r)) { updates.push({ entryId: e.id, done: false, away: true }); continue; }
+      answers++;
       details.max = maxCalls - calls;
       const achievements = await this.achievementDetails(account, e, r, ctx, gap, details);
       if (ctx.stopped?.()) break;
       updates.push({ entryId: e.id, achievements, done: true });
     }
-    return { updates };
+    return { updates, ...(was && answers ? { state: { ach_private: 0 } } : {}) };
   },
 };

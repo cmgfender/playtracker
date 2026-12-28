@@ -4,6 +4,7 @@ import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
+import { PRIVATE_AFTER } from '../providers/steam.js';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { countedBy, connectedTwice } from './accountmerge.js';
 import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
@@ -1266,6 +1267,8 @@ export class SyncService {
    * 'all': it turns every request away.
    */
   countsAsTry(accountId, updates) {
+    // (hidden by the player's own privacy setting: never held against a title, and cheap to ask, steam.js)
+    if (updates.some((u) => u.away === 'private')) return false;
     const all = updates.length >= 3 && updates.every((u) => u.away);
     if (!all && !updates.some((u) => u.away === 'all')) return true;
     const last = this.awayAt.get(accountId); const now = Date.now();
@@ -1327,6 +1330,7 @@ export class SyncService {
     const db = this.db;
     const pace = ACH_PACE[account.platform] || ACH_PACE.steam;
     if (account.platform === 'xbox' && !(account.state?.ach_fix >= XBOX_ACH_FIX)) this.rereadShortXbox(account);
+    if (account.platform === 'steam' && account.state?.ach_private === undefined) this.rereadHiddenSteam(account);
     const t0 = Date.now();
     const hour = Math.floor(t0 / HOUR);
     const todo = db.prepare(`SELECT COALESCE(SUM(ach_v < ?), 0) pending, COALESCE(SUM(${PLAYED_SINCE_SQL}), 0) due FROM entries
@@ -1366,6 +1370,11 @@ export class SyncService {
       const isBack = new Set(back.map((e) => e.id));
       const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
+      if (account.state?.ach_private && state?.ach_private === 0) {
+        // Steam shows them again: every title's history is dated with them, which reads them too
+        db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ? AND baseline_min > 0').run(account.id);
+        this.log.info(`${account.platform}/${account.name} shows its achievements again: reading them`);
+      }
       const updates = this.stillThere(account.id, [...played, ...back], replies);
       const counts = this.countsAsTry(account.id, updates);
       tx(db, () => {
@@ -1395,6 +1404,25 @@ export class SyncService {
       } else if (progressed) retryIn = pace.every;
     }
     return { read, backfilled, pending: left.pending, played_since: left.due, api_calls: counters.calls, retry_in: retryIn };
+  }
+
+  /**
+   * Once per Steam account (state.ach_private, not set yet): a private "Game details" used to be stored as
+   * "no achievements" for every title. A library where no title has any is asked again: if Steam still
+   * refuses, that is remembered; if it answers, its history is dated with them.
+   */
+  rereadHiddenSteam(account) {
+    const db = this.db;
+    const n = db.prepare(`SELECT COUNT(*) n FROM entries WHERE account_id = ? AND ach_v > 0 AND ${PLAYED_SQL}
+      AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1`).get(account.id).n;
+    const some = db.prepare('SELECT 1 FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.account_id = ? LIMIT 1').get(account.id);
+    if (!n && !some) return; // nothing was read yet
+    const hidden = !some && n >= PRIVATE_AFTER ? Date.now() : 0;
+    account.state = { ...account.state, ach_private: hidden };
+    tx(db, () => {
+      db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ach_private: hidden }), account.id);
+      if (hidden) db.prepare("UPDATE entries SET ach_v = 0 WHERE account_id = ? AND ach_v > 0 AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1").run(account.id);
+    });
   }
 
   /**

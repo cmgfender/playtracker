@@ -18,6 +18,7 @@ const CREATED = local(2012, 5, 1, 12); // Steam account creation (GetPlayerSumma
 const HADES = 1145360; const ELDEN = 1245620; const CELESTE = 504230; const PORTAL2 = 620; const PORTAL = 400;
 const LIBRARY_TOTAL = 6000 + 12000 + 750 + 0 + 300;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 const steamDate = (t) => { const d = new Date(t); return `${d.getDate()} ${MON[d.getMonth()]}, ${d.getFullYear()}`; };
 
 before(() => { clock.install(); installFetch(); });
@@ -1542,5 +1543,75 @@ describe('release dates come 100 titles at a time, with the start of early acces
     const n = fake.calls.length;
     assert.deepEqual(await h.sync.rereadReleases(id), { checked: 0, redated: 0 });
     assert.equal(fake.calls.length, n);
+  });
+});
+
+// =====================================================================================
+describe('a private "Game details" is not "these games have no achievements"', () => {
+  const IDS = [101, 102, 103, 104, 105, 106, 107];
+  const T = local(2026, 11, 1, 12);
+  const unlock = T - 300 * DAY;
+  const list = [{ apiname: 'A', achieved: 1, unlocktime: unix(unlock) }, { apiname: 'B', achieved: 0, unlocktime: 0 }];
+  let h; let fake; let id;
+  const enriched = () => waitFor(async () => expect200(await h.api.get('/history/summary')).pending_enrichment === 0, 30_000, 'enrichment');
+  const run = async () => { clock.advance(HOUR); expect200(await h.api.post(`/accounts/${id}/sync?wait=true`)); await h.settle(); };
+  const stored = () => h.db.prepare('SELECT COUNT(DISTINCT entry_id) n FROM achievements').get().n;
+  const state = () => JSON.parse(h.db.prepare('SELECT state FROM accounts WHERE id = ?').get(id).state);
+  before(async () => {
+    clock.freeze(); clock.set(T);
+    fake = new FakeSteam();
+    useExternal(fake);
+    for (const appid of IDS) {
+      fake.game(appid, { name: `Game ${appid}`, playtime_forever: 3000, rtime_last_played: unix(T - 10 * DAY) });
+      fake.achievements.set(appid, { status: 403 });
+      fake.on.appdetails = (u) => json({ [u.searchParams.get('appids')]: { success: true, data: { release_date: { coming_soon: false, date: '3 Mar, 2015' } } } });
+    }
+    h = await startApp({ backgroundEnrichment: true });
+    clock.flow();
+    id = expect200(await h.api.post('/accounts', { platform: 'steam', config: { api_key: KEY, steam_id: VANITY } })).id;
+    await h.sync.running.get(id)?.catch(() => {});
+    await enriched();
+    await h.settle();
+  });
+  after(async () => { await h.close(); useExternal(null); });
+
+  test('nothing is stored as read, the rest of the library is not asked, release dates still arrive, and the account says why', async () => {
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v > 0').get().n, 0);
+    assert.ok(fake.calls.filter((c) => c.ep === 'achievements').every((c) => Number(c.params.appid) !== 106 && Number(c.params.appid) !== 107));
+    assert.equal(h.db.prepare("SELECT COUNT(*) n FROM entries WHERE json_extract(hist, '$.release_at') IS NOT NULL").get().n, IDS.length);
+    assert.equal((await h.account(id)).achievements_private, true);
+  });
+
+  test('however long it stays private, no title is given up', async () => {
+    for (let i = 0; i < 5; i++) { clock.advance(8 * HOUR); await run(); }
+    assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v > 0').get().n, 0);
+  });
+
+  test('made public: every title is read and its history dated by its unlocks', async () => {
+    for (const appid of IDS) fake.achievements.set(appid, list);
+    await run();
+    await h.sync.enrich(id);
+    await enriched();
+    await h.settle();
+    assert.equal(stored(), IDS.length);
+    for (const appid of IDS) assert.deepEqual(JSON.parse(h.entry(id, appid).hist).anchors, [unlock]);
+    assert.equal((await h.account(id)).achievements_private, undefined);
+    assert.equal(state().ach_private, 0);
+    assert.deepEqual(violations(h.db), []);
+  });
+
+  test('a library read before this, stored as having none, is asked again once', async () => {
+    const s = state(); delete s.ach_private;
+    h.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify(s), id);
+    h.db.exec("DELETE FROM achievements; UPDATE entries SET ach_v = 1, hist = json_remove(hist, '$.anchors')");
+    await run();
+    await h.sync.enrich(id);
+    await enriched();
+    await h.settle();
+    assert.equal(stored(), IDS.length);
+    for (const appid of IDS) assert.deepEqual(JSON.parse(h.entry(id, appid).hist).anchors, [unlock]);
+    const n = fake.count('achievements');
+    await run();
+    assert.equal(fake.count('achievements'), n, 'once');
   });
 });
