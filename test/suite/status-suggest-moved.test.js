@@ -1,4 +1,4 @@
-// A game in the Backlog or On hold that you have taken up again (play on 3 days in the last 3 weeks,
+// A game in the Backlog or Paused that you have taken up again (play on 3 days in the last 3 weeks,
 // the last this week) is suggested as Playing, in the same list as the other suggested statuses
 // (Charles, 2026-12-11: "yes but with other suggestions"). Accepting moves it; nothing else does.
 import './helpers/sync-gaps-tz.js';
@@ -8,7 +8,7 @@ import { DAY, clock, setup } from './helpers/xbox-sync-harness.js';
 
 const at = (d, h) => new Date(2026, 10, d, h).getTime();
 
-test('Backlog and On hold games played lately are suggested as Playing; accepting moves them', async () => {
+test('Backlog and Paused games played lately are suggested as Playing; accepting moves them', async () => {
   const h = await setup({ now: at(20, 9) });
   try {
     const add = async (title, status, days) => {
@@ -30,7 +30,7 @@ test('Backlog and On hold games played lately are suggested as Playing; acceptin
     assert.equal(by[taken].from, 'backlog');
     assert.match(by[taken].why, /In your Backlog, but played on 3 days/);
     assert.equal(by[resumed]?.from, 'paused');
-    assert.match(by[resumed].why, /^On hold/);
+    assert.match(by[resumed].why, /^Paused/);
     for (const id of [twice, old, hidden]) assert.equal(by[id], undefined);
     assert.equal(s.counts.playing, 2);
     // what the home page asks: the same counts, and only the games it may name

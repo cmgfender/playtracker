@@ -113,7 +113,10 @@ describe('IGDB metadata in the UI', UI, () => {
       await m.waitFor();
       // no IGDB credentials in this test: the search says so instead of failing silently
       await waitUntil(async () => /IGDB is not set up/.test(await m.locator('#mm-r').innerText()), { message: 'a plain error' });
-      await m.locator('[data-close]').first().click();
+      // and leads to where IGDB is set up
+      await m.locator('#mm-r a').click();
+      await page.locator('#metadata').waitFor();
+      await m.waitFor({ state: 'detached' });
       clean(h, [422]);
     } finally { await h.close(); }
   });

@@ -468,7 +468,7 @@ function sessionAchLine(s) {
   const rare = !shows('rarity') ? [] : a.items.filter((x) => x.rarity != null && x.rarity < RARE);
   const rarest = Math.min(...rare.map((x) => x.rarity));
   const names = a.items.map((x) => x.name).filter(Boolean);
-  return `<div class="ach-line" title="${esc(names.join(', ') + (a.count > names.length ? '…' : ''))}">${a.items.slice(0, 3).map((x) => achIcon(x, { size: 16 })).join('')}<span><span class="whole">${plural(a.count, 'achievement')}</span>${rare.length ? ` · <span class="whole">${rare.length} rare (${fmtRarity(rarest)})</span>` : ''}</span></div>`;
+  return `<div class="ach-line" title="${esc(names.join(', ') + (a.count > names.length ? '…' : ''))}">${a.items.slice(0, 3).map((x) => achIcon(x, { size: 16 })).join('')}<span><span class="whole">${plural(a.count, 'achievement')}${rare.length ? ' ·' : ''}</span>${rare.length ? ` <span class="whole">${rare.length} rare (${fmtRarity(rarest)})</span>` : ''}</span></div>`;
 }
 
 // ---------- session edit / log ----------
@@ -1402,7 +1402,7 @@ export function prose(parts) {
     if (typeof p === 'string') return esc(p);
     if (p.g) return `<a class="link" href="/game/${p.g}" data-link>${esc(p.t)}</a>`;
     if (p.l) return `<a class="link" href="${esc(p.l)}" data-link>${esc(p.t)}</a>`;
-    if (p.d) return esc(p.p === 'day' ? fmtDate(at(p.d), { year: 'numeric', month: 'long', day: 'numeric' }) : p.p === 'month' ? fmtDate(at(p.d), { month: 'long', year: 'numeric' }) : p.d.slice(0, 4));
+    if (p.d) return `<span class="whole">${esc(p.p === 'day' ? fmtDate(at(p.d), { year: 'numeric', month: 'long', day: 'numeric' }) : p.p === 'month' ? fmtDate(at(p.d), { month: 'long', year: 'numeric' }) : p.d.slice(0, 4))}</span>`;
     if (p.b) return `<b>${esc(p.b)}</b>`;
     return '';
   }).join('');
