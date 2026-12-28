@@ -71,9 +71,12 @@ test('a reused session ID on another game or an explicitly moved play is no cloc
   const other = h.sitting(e, from, at(2, 10, 12), 34, { ext: 'b' });
   const moved = h.sitting(e, at(3, 9, 47), at(3, 10, 12), 34);
   h.db.prepare("UPDATE sessions SET basis = 'moved' WHERE id = ?").run(moved);
+  const placed = h.sitting(e, at(4, 9, 47), at(4, 10, 12), 34);
+  h.db.prepare("UPDATE sessions SET basis = 'moved:1:2' WHERE id = ?").run(placed);
   assert.deepEqual(fixRestoredTimes(h.db), { sessions: 0, plays: 0 });
   assert.equal(h.start(other), from);
   assert.equal(h.start(moved), at(3, 9, 47));
+  assert.equal(h.start(placed), at(4, 9, 47));
 });
 
 test('a playthrough says it was first and last played when its hours are charted', (t) => {
