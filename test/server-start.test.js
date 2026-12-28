@@ -36,7 +36,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
   } }) };
   const body = [
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
-    "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
+    "const setOffline = t => { state.offline = t; }, setTitle = () => {}, takeHouseholdLink = () => undefined, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
     'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
     "const sessionStorage = localStorage, location = window.location, current = () => location.pathname, route = () => { main.innerHTML = 'library'; };",
     'const tapWaits = () => () => {};',
