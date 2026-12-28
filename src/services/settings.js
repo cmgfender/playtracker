@@ -174,7 +174,7 @@ const VALID_MODES = ['off', 'hourly', 'hours', 'daily', 'days', 'weekly', 'month
 
 /** A GameTrack username as typed (or @name, or the profile's address), or null when it can't be one. */
 export function gameTrackName(raw) {
-  const name = String(raw ?? '').trim().replace(/^(https?:\/\/)?(www\.)?gametrack\.app\/user\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+  const name = String(raw ?? '').trim().replace(/^(https?:\/\/)?(www\.)?gametrack\.app\/users?\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
   return /^[^\s\\%]{1,60}$/.test(name) && !/^\.+$/.test(name) ? name : null;
 }
 

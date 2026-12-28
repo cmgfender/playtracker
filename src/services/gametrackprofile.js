@@ -10,12 +10,14 @@
 //    rating changed in GameTrack comes along only while the one here is still GameTrack's
 //  - The profile doesn't say whether a finish was the story or everything: it counts as beaten
 //  - A game's start is not taken: GameTrack gives the day it was added where it has none
+//  - A profile can go on listing games you stopped long ago, even ones the app itself has as abandoned:
+//    one becomes Playing here only when it was started there, or played here, in the last PLAYING_DAYS
 import { tx, libraryLease } from '../db.js';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { unmemoized } from './stats.js';
 import { gameTrackName } from './settings.js';
 import { statusWriters, profileKey, dayIn, t } from './gametrack.js';
-import { importedStatus } from './status.js';
+import { lastPlayOf, PLAYING_DAYS } from './status.js';
 import { fillDates } from './statusdates.js';
 import { normalizeTitle } from './titles.js';
 import { HttpError } from '../util.js';
@@ -36,6 +38,7 @@ function gamesIn(data, list) {
     title: g.title.trim(),
     year: Number.isInteger(g.release_year) ? g.release_year : null,
     finished: t(g.finished_at),
+    started: t(g.started_at),
     rating: Number(g.rating) > 0 ? Math.min(10, Number(g.rating)) : null,
   }));
 }
@@ -93,8 +96,9 @@ export function takeProfile(db, { finished, playing }, { seen = {}, now = Date.n
     res.ratings += changed;
     return changed;
   };
-  const play = (cur) => {
-    const taken = importedStatus(db, cur.id, 'playing', { now }) ? setStatus.run('playing', now, cur.id, 'playing').changes : 0;
+  const play = (game, cur) => {
+    if (now - Math.max(game.started || 0, lastPlayOf(db, cur.id) || 0) > PLAYING_DAYS * 24 * EVERY) return 0;
+    const taken = setStatus.run('playing', now, cur.id, 'playing').changes;
     res.statuses += taken;
     return taken;
   };
@@ -135,8 +139,9 @@ export function takeProfile(db, { finished, playing }, { seen = {}, now = Date.n
     take(game, (cur, before, had) => {
       // (a wish with no copy here: nothing says you have it yet)
       if (before.p || (cur.status === 'wishlist' && !held.get(cur.id))) return 0;
-      had.p = 1;
-      return play(cur);
+      const taken = play(game, cur);
+      if (taken || cur.status !== 'unset') had.p = 1; // (an old one can still be played again)
+      return taken;
     });
   }
   res.games = changed.size;

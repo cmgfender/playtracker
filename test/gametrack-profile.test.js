@@ -121,10 +121,15 @@ describe('a GameTrack profile', () => {
 
   test('a game being played becomes Playing only where nothing is set, and never by a date that may be the day it was added', async () => {
     const { live, site, add, game } = setup();
-    const ids = [add('A', { igdb: 1, played: ago(2) }), add('B', { igdb: 2, status: 'backlog' }), add('C', { igdb: 3, status: 'wishlist' }), add('D', { igdb: 4, played: ago(300) })];
-    site.playing = ['A', 'B', 'C', 'D'].map((title, i) => ({ igdb_id: i + 1, title, started_at: new Date(ago(5)).toISOString(), hours_played: 1, completion: 5 }));
+    const ids = [add('A', { igdb: 1, played: ago(2) }), add('B', { igdb: 2, status: 'backlog' }), add('C', { igdb: 3, status: 'wishlist' }), add('D', { igdb: 4, played: ago(300) }), add('E', { igdb: 5 })];
+    // (a real profile went on listing games their owner had given up a year before)
+    site.playing = ['A', 'B', 'C', 'D', 'E'].map((title, i) => ({ igdb_id: i + 1, title, started_at: new Date(ago(i === 4 ? 5 : 390)).toISOString(), hours_played: 0, completion: 5 }));
     await live.read();
-    assert.deepEqual(ids.map((id) => game(id).status), ['playing', 'backlog', 'wishlist', 'unset']);
+    assert.deepEqual(ids.map((id) => game(id).status), ['playing', 'backlog', 'wishlist', 'unset', 'playing']);
+    live.db.prepare('UPDATE entries SET last_played_at = ? WHERE game_id = ?').run(ago(1), ids[3]);
+    live.db.prepare("UPDATE games SET status = 'unset' WHERE id = ?").run(ids[0]);
+    await live.read();
+    assert.deepEqual([game(ids[3]).status, game(ids[0]).status], ['playing', 'unset'], 'played again; and one you cleared stays cleared');
     assert.ok(ids.every((id) => !game(id).started_on));
   });
 
@@ -202,7 +207,7 @@ describe('a GameTrack profile', () => {
   });
 
   test('usernames as people type them', () => {
-    for (const typed of ['joe', ' @joe ', 'gametrack.app/user/joe', 'https://gametrack.app/user/joe/', 'https://www.gametrack.app/user/joe?x=1']) assert.equal(gameTrackName(typed), 'joe');
+    for (const typed of ['https://gametrack.app/users/joe/', 'joe', ' @joe ', 'gametrack.app/user/joe', 'https://gametrack.app/user/joe/', 'https://www.gametrack.app/user/joe?x=1']) assert.equal(gameTrackName(typed), 'joe');
     for (const typed of ['', '@', '..', 'joe smith', null, 'a'.repeat(61)]) assert.equal(gameTrackName(typed), null);
   });
 });
