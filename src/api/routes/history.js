@@ -4,7 +4,7 @@ import { samePlayReview } from '../../services/platforms.js';
 import { prepareSession, loggedAlready } from './sessions.js';
 import { knownLaunch } from '../../services/release-evidence.js';
 import { compareDates, dayOf, STATUS_DATE } from '../../services/statusdates.js';
-import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear } from '../../services/classics.js';
+import { manualDestination, manualGame, checkMemories, dateMemory, dateTypedPlay, setMemoryYear, MEMORY_PARTS } from '../../services/classics.js';
 import { tx } from '../../db.js';
 import { providers } from '../../providers/index.js';
 import { memo, sessionMemo, countedSessionMemo } from '../../services/stats.js';
@@ -301,10 +301,17 @@ export function register(r, app, ctx) {
         // milestone. Omission preserves legacy dated playthroughs.
         if (b.status_year !== undefined) {
           if (!p.year_only || !Object.hasOwn(STATUS_DATE,p.status) ||
-              (b.status_year !== null && b.status_year !== Number(b.year))) {
+              (b.status_year !== null && b.status_year !== Number(b.until ?? b.year))) {
             throw new HttpError(400,'Confirm the result for the selected year, or leave its date unknown.');
           }
           p.status_year = b.status_year;
+        }
+        // "played it until 2004": the last year of a remembered play that began in `year`
+        if (b.until != null && (c.body.remember !== true || !p.year_only || !Number.isInteger(b.until) || b.until < Number(b.year) || b.until > new Date(now).getFullYear())) {
+          throw new HttpError(400,'Choose a last year from the year you started, up to this year.');
+        }
+        if (b.part != null && (c.body.remember !== true || !p.year_only || !Object.hasOwn(MEMORY_PARTS,b.part))) {
+          throw new HttpError(400,'Choose a part of the year, or the whole year.');
         }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
         return { title, p };
@@ -333,7 +340,7 @@ export function register(r, app, ctx) {
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: "early"|"mid"|"late") | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (year or null), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

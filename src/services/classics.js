@@ -284,29 +284,30 @@ export function checkMemories(db, rows, igdb) {
 }
 
 // Keep the precision of the memory distinct from the interval usable by the chart.
+/** The thirds of a year a remembered play can be put in: first and last month. */
+export const MEMORY_PARTS = { early:[1,4], mid:[5,8], late:[9,12] };
 export function dateMemory(p, game, row, now) {
-  p.memory = { platform:game.platform, year:row.year || null, release_on:game.release_on, release_year:game.year };
+  // until: "I kept playing it until 2004", the last year of a play that began in `year`.
+  // part: the third of the year it was played in. Asked where the launch day is unknown, with the
+  // whole year as the answer when nobody says.
+  const until = row.year && row.until > row.year ? row.until : null;
+  const part = row.year ? MEMORY_PARTS[row.part] || null : null;
+  p.memory = { platform:game.platform, year:row.year || null, ...(until ? {until} : {}), ...(part ? {part:row.part} : {}), release_on:game.release_on, release_year:game.year };
   if (!p.start && !p.end) p.undated = true;
-  if (row.year === game.year) {
-    if (!game.release_on) {
-      p.start = p.end = null;
-      p.undated = true;
-      return;
+  const launch = row.year === game.year && !!game.release_on;
+  if (row.year) {
+    p.start = localDay(row.year+'-'+String(part ? part[0] : 1).padStart(2,'0')+'-01');
+    if (launch) p.start = Math.max(p.start,localDay(game.release_on));
+    const last = new Date(until || row.year, until || !part ? 12 : part[1], 1).getTime()-1;
+    // (from a launch day or within a part of a year, many hours run on: launchPlayEnd)
+    p.end = Math.min(now, launch || part ? launchPlayEnd(p.start,p.minutes,last) : last);
+    if (p.start <= now && p.minutes > Math.floor((p.end-p.start+1)/60000)) {
+      throw new HttpError(400, game.title+' has more hours than fit in '+(until ? row.year+' to '+until : row.year)+'. Check the hours, or choose Not sure to count them without dates.');
     }
-    p.start = localDay(game.release_on);
-  } else if (row.year) {
-    p.start = localDay(row.year+'-01-01');
   } else if (!p.start && p.end && game.release_on) {
     p.start = localDay(game.release_on);
   }
-  if (row.year) {
-    const yearEnd = localDay((row.year+1)+'-01-01')-1;
-    p.end = Math.min(now, row.year === game.year ? launchPlayEnd(p.start,p.minutes,yearEnd) : yearEnd);
-    if (p.minutes > Math.floor((p.end-p.start+1)/60000)) {
-      throw new HttpError(400, game.title+' has more hours than fit in '+row.year+'. Check the hours, or choose Not sure to count them without dates.');
-    }
-  }
-  if (p.start > now) throw new HttpError(400,'This release is still in the future.');
+  if (p.start > now) throw new HttpError(400,row.part ? 'That part of the year has not come yet.' : 'This release is still in the future.');
 }
 
 // A year on a remembered play is a personal recollection. It is separate

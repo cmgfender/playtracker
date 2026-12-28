@@ -1120,9 +1120,8 @@ function editPlayYear(g, e) {
   const preview=year=>{
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
-    if (year===launch && o.release.length===4) return 'Played in '+year+'. We don’t know the release day, so the hours stay off your calendar.';
     // (many hours of a game out late in the year run on into the next: memoryWindow)
-    const w=memoryWindow({year:launch,release_on:o.release},year,e.baseline_min,new Date(e.first_seen_at || Date.now()));
+    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()));
     return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({

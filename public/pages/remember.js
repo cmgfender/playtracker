@@ -1,7 +1,7 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml, uncertainSave } from './fix.js';
-import { memoryKey as fold, memorySearch, memoryRows, memorySpan, memoryWindow, retroClues, yearAnswer, yearQuestion, yearSummary } from '../memories.js';
+import { lastYear, MEMORY_PARTS, memoryKey as fold, memorySearch, memoryRows, memorySpan, memoryWindow, retroClues, yearAnswer, yearQuestion, yearSummary } from '../memories.js';
 import { BRAND } from '../brand.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -26,12 +26,12 @@ function totals(r) {
 }
 // One plain sentence: what will be saved, and where the hours go.
 const minutesOf = hours => { const m = Math.round(Number(hours)*60); return Number.isFinite(m) && m > 0 ? m : 0; };
-function timing(g,year,minutes) {
-  if (!minutes) return year ? 'Saved under '+esc(year)+'. No hours added.' : 'Not sure when or how long? Leave these as they are.';
+function timing(g,year,minutes,until,part) {
+  const last = lastYear(year,until);
+  if (!minutes) return year ? 'Saved under '+esc(year)+(last===year ? '' : ' to '+esc(last))+'. No hours added.' : 'Not sure when or how long? Leave these as they are.';
   const time = exactPlaytime(minutes);
   if (!year) return time+' goes in your total, with no dates.';
-  const w = memoryWindow(g,year,minutes);
-  if (!w) return time+' goes in your total. We don’t know the day it came out, so it stays off your calendar.';
+  const w = memoryWindow(g,year,minutes,new Date(),until,part);
   return time+', spread '+esc(memorySpan(w,year))+'.';
 }
 const otherCopy = (g,labels) => g.also_on?.length ? `<p class="mem-copy">Adds a separate ${esc(labels[g.platform])} copy. Your ${esc(g.also_on.join(', '))} hours stay the same.</p>` : '';
@@ -116,23 +116,34 @@ export async function rememberGames(view, stale) {
     back.textContent = reviewing ? 'Back' : onlyPicked ? 'Browse' : 'View picks';
     go.textContent = inspectSave ? 'Check recent fixes' : busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
   }
+  const partOf = pick => `<label class="mem-progress">What part of ${esc(pick.year)}?<select class="input" data-part>
+    ${option('','The whole year',!pick.part)}${Object.entries(MEMORY_PARTS).map(([k,v])=>option(k,v[2],k===pick.part)).join('')}</select></label>`;
+  // The usual time to beat it, offered as a start when you beat it and don't remember the hours.
+  function typical(g,pick) {
+    const n = (String(g.hours || '').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    if (!n.length || pick.hours || !finished(pick.status)) return '';
+    const mid = n.reduce((a,x)=>a+x,0)/n.length, h = mid < 5 ? Math.round(mid*2)/2 : Math.round(mid);
+    return `<button type="button" class="link linkbtn mem-typical" data-typical="${h}">Not sure? Use about ${h} ${h===1?'hour':'hours'}, the usual time to beat it</button>`;
+  }
   function confirmation(pick) {
-    const label = yearQuestion(pick.status,pick.year);
+    const label = yearQuestion(pick.status,lastYear(pick.year,pick.until));
     return label ? `<label><input type="checkbox" data-confirm-year ${pick.confirmed?'checked':''}>${esc(label)}</label>` : '';
   }
-  const said = pick => outcome({status:pick.status,kept_playing:pick.kept,...(pick.confirmed ? yearAnswer(pick.status,pick.year,true) : {})});
+  const said = pick => outcome({status:pick.status,kept_playing:pick.kept,...(pick.confirmed ? yearAnswer(pick.status,lastYear(pick.year,pick.until),true) : {})});
   function resetYearConfirmation(row,pick) {
     pick.confirmed=false;
   }
   function describe(row,pick) {
     row.querySelector('.mem-milestone').innerHTML=confirmation(pick);
     row.querySelector('.mem-result-note').textContent=said(pick);
-    row.querySelector('.mem-window').innerHTML=timing(pick.game,pick.year,minutesOf(pick.hours));
+    row.querySelector('.mem-window').innerHTML=timing(pick.game,pick.year,minutesOf(pick.hours),pick.until,pick.part);
   }
   function card(g, i) {
     const pick = picks.get(key(g));
     const years = Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1);
     const year = pick?.year;
+    // (no launch day to start from: ask which part of the year, the whole year unless they say)
+    const dayUnknown = !!year && Number(year)===g.year && !g.release_on;
     const clue = clues.get(g.platform + ':' + g.title);
     const meta = [labels[g.platform],releaseLabel(g),g.igdb_id ? 'IGDB' : ''].filter(Boolean).join(' · ');
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
@@ -160,11 +171,16 @@ export async function rememberGames(view, stale) {
             ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
           <label>How many hours?<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Not sure" value="${esc(pick.hours)}"></label>
         </div>
+        ${dayUnknown ? partOf(pick) : ''}
         <div class="mem-finish mem-milestone">${confirmation(pick)}</div>
         <div class="mem-result-note" role="status">${said(pick)}</div>
-        <p class="mem-window" role="status">${timing(g,year,minutesOf(pick.hours))}</p>
+        ${typical(g,pick)}
+        <p class="mem-window" role="status">${timing(g,year,minutesOf(pick.hours),pick.until,pick.part)}</p>
         <details class="mem-details" ${pick.open ? 'open' : ''}>
           <summary><span>More</span> <small>Optional</small></summary>
+          ${year && !dayUnknown && !(Number(year)===g.year && g.release_on) ? partOf(pick) : ''}
+          ${year && Number(year) < current ? `<label class="mem-progress">Played it until<select class="input" data-until>
+            ${option('','The same year',!(Number(pick.until) > Number(year)))}${Array.from({length:current-Number(year)},(_,n)=>Number(year)+n+1).map(y=>option(y,y,String(y)===String(pick.until))).join('')}</select></label>` : ''}
           ${finished(pick.status) ? `<div class="mem-finish">
             <label><input type="checkbox" data-after ${pick.kept?'checked':''}>I kept playing after I beat it</label>
             <label><input type="checkbox" data-complete ${pick.status==='completed'?'checked':''}>I got 100%</label>
@@ -337,13 +353,22 @@ export async function rememberGames(view, stale) {
     if (e.target.matches('[data-after]')) pick.kept = e.target.checked;
     if (e.target.matches('[data-complete]')) pick.status = e.target.checked ? 'completed' : 'beaten';
     if (e.target.matches('[data-progress]')) pick.status = e.target.value || null;
-    if (e.target.matches('[data-when]')) pick.year = e.target.value;
-    if (e.target.matches('[data-complete],[data-progress],[data-when]')) resetYearConfirmation(row,pick);
+    if (e.target.matches('[data-until]')) pick.until = e.target.value;
+    if (e.target.matches('[data-part]')) pick.part = e.target.value;
+    if (e.target.matches('[data-when]')) { pick.year = e.target.value; pick.until = pick.part = ''; }
+    if (e.target.matches('[data-complete],[data-progress],[data-when],[data-until]')) resetYearConfirmation(row,pick);
     if (e.target.matches('[data-hours]')) {
       e.target.removeAttribute('aria-invalid');
       e.target.removeAttribute('aria-describedby');
       pick.hours = e.target.value;
       pick.invalid = !e.target.validity.valid;
+    }
+    // (the list of later years, and the offer of the usual hours, follow the year and the hours)
+    if (e.target.matches('[data-when]') || (e.target.matches('[data-hours]') && !pick.hours)) {
+      const i = Number(row.dataset.i), sel = e.target.matches('[data-when]') ? '[data-when]' : '[data-hours]';
+      row.outerHTML = card(pick.game,i);
+      q(`[data-i="${i}"] ${sel}`)?.focus({preventScroll:true});
+      return void (error.textContent = '');
     }
     describe(row,pick);
     error.textContent = '';
@@ -375,6 +400,14 @@ export async function rememberGames(view, stale) {
     const row = b.closest('[data-i]');
     if (!row) return;
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
+    if (b.dataset.typical) {
+      previous.hours = b.dataset.typical;
+      previous.invalid = false;
+      row.outerHTML = card(game,i);
+      q(`[data-i="${i}"] [data-hours]`).focus({preventScroll:true});
+      error.textContent = '';
+      return;
+    }
     if (b.dataset.pick) {
       const check=row.querySelector('[data-separate]');
       if (check && !check.checked) {
@@ -387,7 +420,7 @@ export async function rememberGames(view, stale) {
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
       picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,confirmed:same && !!previous?.confirmed,
-        year:previous?.year || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
+        year:previous?.year || '',until:previous?.until || '',part:previous?.part || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
       picks.delete(id);
       if (stalePick===id) return rerender();
@@ -476,7 +509,7 @@ export async function rememberGames(view, stale) {
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}</div>
-            ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes)+'</p>':''}</div>`
+            ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>
           <p>You can undo this in Recent fixes.</p>
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;
