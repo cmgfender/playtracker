@@ -93,8 +93,16 @@ test('Household • a phone joins, the tablet locks, each opens only their own g
   await page.goto(server.origin+'/settings#household');
   await click(page,'Devices');
   await click(page,'Revoke access');
+  await phone.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await click(dialog,'Revoke access');
-  await phone.reload();
+  await dialog.waitFor({state:'hidden'});
+  await phone.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:false});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
   await phone.getByRole('heading',{name:'Unlock your library'}).waitFor();
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(mobile.pageErrors,[]);
@@ -479,7 +487,17 @@ test('Household • an owner checks a phone route, chooses it for one invite and
     });
     await route.fulfill({response:forwarded});
   });
-  await phone.goto(probe);
+  // A gateway may answer successfully without ever reaching the household.
+  const replies=[{json:{code:'123456'}},{headers:{'X-Vestigo-Household':'1'},json:{ok:true}}];
+  for (const [index,response] of replies.entries()) {
+    await phone.route(address+'/api/v1/household/answer-check',route=>route.fulfill(response),{times:1});
+    if (index===0) await phone.goto(probe);
+    else await click(phone,'Try again');
+    await phone.locator('h1').filter({hasNotText:/Checking/}).waitFor();
+    assert.equal(await phone.locator('h1').innerText(),'Couldn’t confirm this address');
+    assert.equal(await phone.locator('.hh-code').count(),0);
+  }
+  await click(phone,'Try again');
   const code=await phone.locator('.hh-code').innerText();
   assert.match(code,/^\d{6}$/);
   assert.equal(new URL(phone.url()).hash,'');
@@ -515,4 +533,87 @@ test('Household • an owner checks a phone route, chooses it for one invite and
   assert.equal(new URL(await link.inputValue()).origin,server.origin);
   assert.equal(await dialog.getByLabel('Invitation address').count(),0);
   assert.deepEqual([...rec.pageErrors,...mobile.pageErrors,...rec.external,...mobile.external],[]);
+});
+
+test('Household • a gateway interruption never spends the invitation or sends a password to the sign-in page', {skip:skipReason || false,timeout:45000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-gateway-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page:owner}=await openPage(browser,server.origin);
+  const {page:phone,rec}=await openPage(browser,server.origin,{viewport:{width:320,height:568}});
+  phone.setDefaultTimeout(5000);
+  const headers={'X-Vestigo-Household':'1'};
+  async function post(path,data) {
+    const res=await owner.request.post(server.origin+'/api/v1/'+path,{data,headers});
+    assert.equal(res.status(),200,path);
+    const out=await res.json();
+    if (out.device) headers['X-Vestigo-Device']=out.device;
+    return out;
+  }
+  await post('auth/login',{password:'solo example'});
+  await post('household/setup',{household:'My home',name:'Alex',current:'solo example',password:'my owner pass'});
+  const {token}=await post('household/add',{name:'Sam',role:'Member',color:1});
+  const link=server.origin+'/#join='+token;
+  const click=name=>phone.getByRole('button',{name,exact:true}).click();
+  const interrupt=(path,response)=>phone.route('**/api/v1/'+path,route=>route.fulfill(response),{times:1});
+  const signIn=phone.getByRole('link',{name:'Open sign-in'});
+  const redirected=[];
+  await phone.route('**/gateway-login',route=>{
+    redirected.push(route.request().method());
+    return route.fulfill({status:200,contentType:'text/html',body:'Sign in'});
+  });
+  await interrupt('auth/status',{status:401,json:{error:'gateway refused'}});
+  await phone.goto(link);
+  await signIn.waitFor();
+  assert.equal(new URL(phone.url()).hash,'');
+  assert.equal(await signIn.getAttribute('href'),'/');
+  assert.equal(await signIn.getAttribute('target'),'_blank');
+  assert.match(await signIn.getAttribute('rel'),/noreferrer/);
+  await interrupt('household/inspect',{status:503,json:{error:'gateway unavailable'}});
+  await click('Try again');
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  await interrupt('household/inspect',{status:403,contentType:'text/html',body:'Sign in'});
+  await click('Try again');
+  await signIn.waitFor();
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.doesNotMatch(await phone.locator('body').innerText(),/Sam|Alex|My home|gateway refused/);
+  await click('Try again');
+  await phone.getByText(/My home/).waitFor();
+  await phone.locator('[name=password]').fill('my member pass');
+  await interrupt('household/accept',{status:307,headers:{location:'/gateway-login'}});
+  await click('Join household');
+  await signIn.waitFor();
+  assert.deepEqual(redirected,[]);
+  assert.equal(await phone.locator('[name=password]').inputValue(),'my member pass');
+  await click('Join household');
+  await click('I’ve saved it');
+  await phone.locator('.shell').waitFor();
+  // Returning to a phone with a sheet open must leave the retry controls usable.
+  await phone.getByRole('button',{name:'Sam, account menu'}).first().click();
+  const menu=phone.locator('dialog[open]').first();
+  await menu.waitFor();
+  await interrupt('auth/status',{status:401,json:{error:'gateway refused'}});
+  await phone.evaluate(()=>{
+    for (const value of [true,false]) {
+      Object.defineProperty(document,'hidden',{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  });
+  await phone.locator('#hh-retry').waitFor();
+  assert.equal(await menu.isVisible(),false);
+  await signIn.waitFor();
+  await interrupt('auth/status',{status:503,json:{error:'gateway unavailable'}});
+  await click('Try again');
+  await phone.getByRole('heading',{name:'Server unavailable'}).waitFor();
+  assert.equal(await menu.isVisible(),false);
+  await click('Try again');
+  await menu.waitFor();
+  assert.equal(await phone.locator('#hh-retry').count(),0);
+  // A response from Vestigo rejecting the spent invitation is final.
+  await phone.goto(server.origin+'/settings');
+  await phone.goto(link);
+  await phone.getByRole('heading',{name:'Invitation unavailable'}).waitFor();
+  assert.equal(await phone.getByRole('button',{name:'Try again'}).count(),0);
+  assert.deepEqual(rec.pageErrors,[]);
 });

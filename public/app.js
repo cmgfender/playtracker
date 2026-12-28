@@ -1,7 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
-import { family, startHousehold, profile, leaveHousehold, signOut } from './household.js';
+import { family, gatewayLink, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
@@ -3151,12 +3151,10 @@ export function applyTheme(s) {
 }
 
 let themeWatch = false;
-async function boot({ focus = false, afterLogin = false } = {}) {
+async function boot({ focus = false, afterLogin = false, link = takeHouseholdLink() } = {}) {
   let st;
-  const checkingHousehold = /^#check-household=[\w-]{24}$/.test(window.location?.hash || '');
-  const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin || joining || checkingHousehold });
+    st = link ? await householdStatus() : await api('/auth/status', { live: afterLogin });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3167,27 +3165,28 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       setTitle('Check connection');
       $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
-      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
-      if (joining) {
+      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin, link }).catch(fail); };
+      if (link && error.proxySignIn) {
+        $('#app [role="alert"]').textContent = error.message;
+        retry.insertAdjacentHTML('beforebegin', gatewayLink);
+      } else if (link?.token) {
         $('#app [role="alert"]').textContent = 'Server unavailable. Reconnect to the server to check this invitation.';
       }
       return;
     }
   }
-  if (checkingHousehold && !st.household) {
-    history.replaceState(null,'','/');
+  if (link?.probe && !st.household) {
     $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Check the address</h1><p>This server has no household. Check the destination on the original device.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
     return;
   }
-  if (joining && !st.household) {
-    history.replaceState(null,'','/');
+  if (link?.token && !st.household) {
     $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Invitation unavailable</h1><p>This server cannot accept that invitation. Check the address with the person who invited you.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
     return;
   }
   state.household = st.household;
   if (st.household) {
     endSession(false);
-    if (startHousehold(st)) { state.needLogin = true; return; }
+    if (startHousehold(st,link)) { state.needLogin = true; return; }
   }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:
