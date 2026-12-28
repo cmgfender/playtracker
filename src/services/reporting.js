@@ -131,9 +131,12 @@ export class Reporting {
   }
 
   /** Forget the sign-in and what was sent. What the service already has stays there. */
-  remove(id) {
+  remove(id, { disconnect = false } = {}) {
     const t = this.target(id);
-    if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
+    // Dropping a Home Assistant connection cannot wait for its webhook.
+    // Keep the send in the map until it settles, so a new link cannot take
+    // its place before the old reply has been discarded.
+    if (this.sending.has(id) && !(disconnect && id === 'homeassistant')) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
     tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.#forget(t); });
     this.retry.delete(id);
   }
@@ -167,7 +170,10 @@ export class Reporting {
   }
 
   async #run(t, all, quiet) {
+    const linked = t.id === 'homeassistant' && !!this.saved(t.id);
+    const disconnected = () => this.stopped || (linked && !this.saved(t.id));
     await null; // (so the caller has the promise before anything can fail)
+    if (disconnected()) return null;
     const config = this.#config(t, null);
     // (no start noted: this library is an older copy, and what was posted since is not known)
     if (t.fromNow && !this.db.prepare("SELECT 1 FROM reports_sent WHERE target = ? AND key = 'since'").get(t.id)) tx(this.db, () => this.#begin(t, config));
@@ -178,7 +184,7 @@ export class Reporting {
         const part = rows.slice(i, i + t.batch);
         this.#mark(`${t.id}:trying`, part.filter((r) => !r.once), Date.now());
         const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
-        if (this.stopped) return null;
+        if (disconnected()) return null;
         const got = part.filter((r) => settled.has(r.key));
         this.#mark(t.id, got.map((r) => ({ ...r, sig: settled.get(r.key).sig ?? r.sig })), Date.now());
         const answered = this.db.prepare('DELETE FROM reports_sent WHERE target = ? AND key = ?');
@@ -187,7 +193,7 @@ export class Reporting {
         sent += went.length; passed += got.length - went.length; gone.push(...went.map((r) => r.title));
       }
     } catch (err) {
-      if (this.stopped) return null;
+      if (disconnected()) return null;
       const failures = (this.retry.get(t.id)?.failures || 0) + 1;
       const wait = Math.max((err.retryAfter || 0) * 1000, Math.min(360, 5 * 2 ** (failures - 1)) * MIN);
       this.retry.set(t.id, { failures, at: Date.now() + wait });
