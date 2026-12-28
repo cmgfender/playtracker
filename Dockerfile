@@ -1,9 +1,11 @@
 # Vestigo Play Tracker (formerly PlayTracker) - zero-dependency Node app (built-in SQLite, bundled ICU time zones).
 # No packages are installed: the image builds offline and starts with no configuration.
 
+# The base image is one exact build, by its digest: Dependabot moves both lines to a newer one each week.
+
 # The web files compressed and the source made smaller in memory: the same for every processor, so done
 # once, on the builder's own (scripts/prepare-image.js).
-FROM --platform=$BUILDPLATFORM node:26-alpine AS prepared
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS prepared
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
@@ -11,7 +13,7 @@ COPY public ./public
 COPY scripts/prepare-image.js ./scripts/
 RUN node --disable-warning=ExperimentalWarning scripts/prepare-image.js files packed
 
-FROM node:26-alpine
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # The data folder default keeps its PlayTracker name on purpose: the app reads VESTIGO_DATA first,
 # so a VESTIGO_DATA baked in here would silently beat the PLAYTRACKER_DATA of an existing install.

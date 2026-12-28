@@ -65,13 +65,13 @@ describe('Vestigo web UI, notifications', { skip: skipReason || false }, () => {
       await page.locator('[data-str="webhook_url"]').press('Tab');
       await saved;
       const s = await S.ok('/settings');
-      assert.deepEqual([s.webhook_kind, s.webhook_url, s.webhook_ready], ['webhook', 'https://hooks.example.test/x', true]);
+      assert.deepEqual([s.webhook_kind, s.webhook_url, s.webhook_ready], ['webhook', 'https://hooks.example.test/••••••', true], 'the private part is not sent back');
       for (const kind of ['ntfy', 'gotify', 'telegram', 'apprise', 'webhook']) {
         await page.locator('#nt-kind').selectOption(kind);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), kind);
         if (kind === 'telegram' && process.env.SHOT) await page.locator('#notifications').screenshot({ path: process.env.SHOT });
       }
-      assert.equal(await page.locator('[data-str="webhook_url"]').inputValue(), 'https://hooks.example.test/x');
+      assert.equal(await page.locator('[data-str="webhook_url"]').inputValue(), 'https://hooks.example.test/••••••');
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });
