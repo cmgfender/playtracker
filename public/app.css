@@ -2468,7 +2468,7 @@ html.big-type .sess .sub .badge, html.big-type .list.dated > .sess .sub .badge {
 }
 .fx-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .fx-li { display: flex; align-items: center; gap: 10px; }
-.fx-li .cover { width: 28px; height: 38px; flex: none; }
+.fx-li .cover { width: 28px; height: 38px; flex: none; border-radius: 6px; }
 .fx-li .cover .full { display: none; }
 .fx-li .cover .ini { font-size: 10px; }
 .fx-lead .dot { margin-right: 6px; }
