@@ -474,7 +474,7 @@ export async function game(view, id, stale) {
       </div>
       <div class="hero-act">
         <span class="sd-status"><select class="input" id="g-status-sel" aria-label="Status">${Object.entries(STATUSES).filter(([k]) => k !== 'wishlist' || g.status === 'wishlist' || !(g.minutes > 0)).map(([k, v]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${v.long || v.label}</option>`).join('')}</select><button type="button" class="btn icon ghost sm" data-status-guide-hero aria-label="What the statuses mean">${icon('info')}</button></span>
-        <div class="stars" id="g-stars" data-info="ratings" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div>
+        <div class="stars" id="g-stars" data-info="ratings" role="radiogroup" aria-label="${ratingName(rating)}">${[1, 2, 3, 4, 5].map((i) => `<button data-r="${i * 2}" class="${rating >= i * 2 ? 'on' : ''}" role="radio" aria-checked="${rating === i * 2}" aria-label="Rate ${i} of 5">${icon('star')}${Math.floor(rating) === i * 2 - 1 ? halfStar() : ''}</button>`).join('')}</div>
         <button class="btn icon ghost${g.favorite ? ' fav-on' : ''}" id="g-fav" aria-label="Favorite" aria-pressed="${!!g.favorite}">${icon(g.favorite ? 'heartFill' : 'heart')}</button>
         <button class="btn icon ghost${g.notes ? ' note-on' : ''}" id="g-note-go" data-info="notes" aria-label="${g.notes ? 'Your notes' : 'Write a note or review'}" title="${g.notes ? 'Your notes' : 'Write a note or review'}">${icon('edit')}</button>
         <span class="grow"></span>
@@ -672,7 +672,16 @@ export async function game(view, id, stale) {
   };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
   const stars = $$('#g-stars button');
-  const showRating = (r) => stars.forEach((x) => { x.classList.toggle('on', !!r && Number(x.dataset.r) <= r); x.setAttribute('aria-checked', String(Number(x.dataset.r) === r)); });
+  const showRating = (r) => {
+    $('#g-stars').setAttribute('aria-label', ratingName(r));
+    stars.forEach((x) => {
+      const n = Number(x.dataset.r);
+      x.classList.toggle('on', !!r && n <= r);
+      x.setAttribute('aria-checked', String(n === r));
+      x.querySelector('.half-star')?.remove();
+      if (r && Math.floor(r) === n - 1) x.insertAdjacentHTML('beforeend', halfStar());
+    });
+  };
   $('#g-stars').addEventListener('click', (e) => {
     const b = e.target.closest('[data-r]'); if (!b) return;
     const r = Number(b.dataset.r) === (g.rating || 0) ? null : Number(b.dataset.r);
@@ -938,6 +947,9 @@ export async function game(view, id, stale) {
 // of the game, the release it is, and what its hours rest on (tracked, history from before
 // tracking, hours assumed). "Fix this game" below the columns holds every correction, and nothing else.
 // ---------------------------------------------------------------------
+/** Ratings go up to 10, the stars to 5: an odd one (from an import or another app) ends in half a star, and no star's own button is the one chosen. */
+const halfStar = () => icon('star', 'half-star');
+const ratingName = (r) => (r % 2 ? `Rating, ${r / 2} of 5` : 'Rating');
 const DAYF = { year: 'numeric', month: 'short', day: 'numeric' };
 const MONF = { year: 'numeric', month: 'short' };
 /** Hours assumed for a copy its platform reports no time for (services/assumed.js). */
