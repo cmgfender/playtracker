@@ -221,7 +221,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
-  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart } = env;
+  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
 
 
   for (let it of items) {
@@ -293,12 +293,21 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // platform was slow to report): when presence saw that play, those sittings are tracked
       // sessions at their real times (with the usual slack for presence's poll gaps), not history.
       // Only what presence did not see is history. (Play since the last sync is handled below.)
-      if (playedBeforeWindow && !initial && !it.backfill) {
-        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0);
+      const listedLate = playedBeforeWindow && !initial;
+      const isImport = initial || !prevSync || it.backfill || playedBeforeWindow;
+      const elapsed = Math.floor((we - ws) / MIN); // (whole minutes: half a one was counted on both sides)
+      const allNew = !isImport && !startedBeforeWindow && playtime <= model.capacityMin(ws, we) + overage;
+      // The same for a first total that holds older hours and says nothing of how much is new: an
+      // account's first report, or a tracker's first word of a game. Left in the history, a sitting
+      // presence watched stayed open, and the next one's minutes were credited to it.
+      if (!it.backfill && !allNew && (isImport || !(model.recent && recent))) {
+        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => listedLate || sp.ended_at <= we);
         if (watched.length) {
           current.ext = extId;
           const lens = watched.map((sp) => Math.max(1, (sp.ended_at - sp.started_at) / MIN));
-          const covered = Math.min(playtime, Math.round(lens.reduce((a, x) => a + x, 0) * 1.25 + 5));
+          const saw = lens.reduce((a, x) => a + x, 0);
+          // (beyond a poll's worth of slack for each sitting, the rest of such a total is older play)
+          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
           intSplit(covered, lens).forEach((m, i) => {
             const sp = watched[i];
             if (m <= 0) return;
@@ -306,18 +315,17 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
             if (id) linkSpan.run(id, sp.id);
           });
           stats.games_changed++;
-          if (playtime > covered) history(entry, playtime - covered, it, { tracking_start: watched[0].started_at });
+          const recentLeft = useRecent && it.recentMin > covered ? Math.min(it.recentMin, playtime) - covered : undefined;
+          if (playtime > covered) history(entry, playtime - covered, it, { tracking_start: watched[0].started_at, ...(listedLate ? {} : { recent_min: recentLeft }) });
           continue;
         }
       }
-      const isImport = initial || !prevSync || it.backfill || playedBeforeWindow;
       if (isImport) {
         // first sight of existing playtime -> history (dated by inference, never a burst today)
         history(entry, playtime, it);
         continue;
       }
-      const elapsed = Math.floor((we - ws) / MIN); // (whole minutes: half a one was counted on both sides)
-      if (!startedBeforeWindow && playtime <= model.capacityMin(ws, we) + overage) {
+      if (allNew) {
         // brand-new game, all of it played since the last report: its launch and per-device
         // counters started at zero
         recordDelta(model.play_count && it.playCount != null ? { ...entry, play_count: 0 } : entry, it, playtime,
