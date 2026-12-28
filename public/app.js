@@ -3148,7 +3148,7 @@ export function applyTheme(s) {
 let themeWatch = false;
 async function boot({ focus = false, afterLogin = false } = {}) {
   let st;
-  const joining = /^#join=[\w-]{24}$/.test(location.hash || '');
+  const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
     st = await api('/auth/status', { live: afterLogin || joining });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
