@@ -8,9 +8,12 @@ export class ReportError extends Error {
    *   field: the box it is about, by its key, or 'address' or 'sign-in' for the one the service has for that;
    *   unsure: it may have arrived all the same (no answer, or one from something in between);
    *   page: a web page came back where an answer should be
+   *   whole: the service itself is the trouble (away, or the sign-in), so nothing else would go either
    */
-  constructor(message, { status = 502, retryAfter, unsure = false, field, page = false } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; this.field = field; this.page = page; }
+  constructor(message, { status = 502, retryAfter, unsure = false, field, page = false, whole = false } = {}) { super(message); this.name = 'ReportError'; this.status = status; this.retryAfter = retryAfter; this.unsure = unsure; this.field = field; this.page = page; this.whole = whole; }
 }
+/** Can this be about the one thing that was sent, so that others may still go? */
+export const aboutOne = (err) => !(err?.whole || err?.unsure || err?.page || err?.field || err?.retryAfter);
 
 /** The host of an address, for messages: a webhook's path is its password, so it is never repeated. */
 export const hostOf = (url) => { try { return new URL(url).host; } catch { return 'the address'; } };
@@ -43,30 +46,36 @@ export async function request(url, { method = 'POST', headers = {}, body, name, 
     text = await res.text();
   } catch (err) {
     const unsure = !/ECONNREFUSED|ENOTFOUND/.test(err?.cause?.code || '');
-    throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`, { unsure });
+    throw new ReportError(err?.name === 'TimeoutError' ? `${name} at ${hostOf(url)} took too long to answer` : `Could not reach ${name} at ${hostOf(url)}`, { unsure, whole: true });
   }
   if (fine.includes(res.status)) return null;
   const data = () => { if (raw) return text; try { return text ? JSON.parse(text) : null; } catch { return text; } };
   if (also?.includes(res.status)) return { status: res.status, data: data(), etag: res.headers.get('etag') };
-  if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`);
-  if (res.status === 401) throw new ReportError(`${name} turned down the sign-in`);
-  if (res.status === 403) throw new ReportError(`${name} doesn’t allow that sign-in to do this`);
+  if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new ReportError(`${hostOf(url)} sent ${name}'s address somewhere else. Use the address it ends up at`, { whole: true });
+  if (res.status === 401) throw new ReportError(`${name} turned down the sign-in`, { whole: true });
+  if (res.status === 403) throw new ReportError(`${name} doesn’t allow that sign-in to do this`, { whole: true });
   if (res.status === 404) throw new ReportError(`${name} was not found at that address`);
-  if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { retryAfter: Number(res.headers.get('retry-after')) || undefined });
-  if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`, { unsure: res.status >= 500 && res.status !== 503 });
+  if (res.status === 429) throw new ReportError(`${name} asked to slow down`, { whole: true, retryAfter: Number(res.headers.get('retry-after')) || undefined });
+  if (!res.ok) throw new ReportError(`${name} answered with an error (${res.status})`, { unsure: res.status >= 500 && res.status !== 503, whole: res.status === 503 });
   if (/text\/html/i.test(res.headers.get('content-type') || '')) throw new ReportError(`${hostOf(url)} answered with a web page, not ${name}. A sign-in page may be in front of it`, { page: true });
   return also ? { status: res.status, data: data(), etag: res.headers.get('etag') } : data();
 }
 
 /**
- * One row at a time: the keys `one` finished (it answers false to leave a row for later). A failure
- * after some have gone keeps those, so a service that stops answering halfway is not sent them again.
+ * One row at a time: the keys `one` finished (it answers false to leave a row for later). One the service
+ * won't take is noted on the row (refused) and the others still go, unless three in a row are turned down
+ * or the service itself is the trouble. It throws only when nothing went.
  */
 export async function each(rows, one) {
-  const done = [];
+  const done = []; let failed = null; let inRow = 0;
   for (const r of rows) {
-    try { if (await one(r) !== false) done.push(r.key); } catch (err) { if (!done.length) throw err; break; }
+    try { if (await one(r) !== false) done.push(r.key); inRow = 0; } catch (err) {
+      r.refused = err;
+      if (!failed || !aboutOne(err)) failed = err;
+      if (!aboutOne(err) || ++inRow === 3) break;
+    }
   }
+  if (failed && !done.length) throw failed;
   return done;
 }
 
