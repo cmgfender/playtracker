@@ -118,7 +118,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     const h = safeJson(old.hist, {});
     mergeEvidence(db, entry.id, {
       anchors: h.anchors?.length ? h.anchors : undefined, first_played_at: h.first_played_at ?? undefined, date_added: h.date_added ?? undefined,
-      release_at: h.release_at ?? undefined, manual: h.manual ?? undefined, mode: h.mode ?? undefined,
+      release_at: h.release_at ?? undefined, early_at: h.early_at ?? undefined, manual: h.manual ?? undefined, mode: h.mode ?? undefined,
     });
     if (old.excluded) db.prepare('UPDATE entries SET excluded = 1 WHERE id = ?').run(entry.id);
     // keep the game you organised (status, rating, notes) when the titles grouped differently

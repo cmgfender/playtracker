@@ -14,7 +14,7 @@
 //                                    Xbox achievements                   actually happened)
 //   date added / purchased           CSV date_added, first seen in a     lower bound for the start
 //                                    later sync
-//   release date                     Steam store appdetails              lower bound (can't play earlier)
+//   release date                     Steam store (early access first)    lower bound (can't play earlier)
 //   account created                  Steam GetPlayerSummaries            lower bound
 //   manual override                  user (game page)                    replaces start/end
 //
@@ -29,6 +29,7 @@ import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease, statsOutgrown } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
+import { inferMonths } from './monthhours.js';
 import { spreadByDay, dayCalendar } from './stats.js';
 
 export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
@@ -231,6 +232,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     releaseAt: realTime(e.releaseAt), accountCreatedAt: realTime(e.accountCreatedAt), anchors: (e.anchors || []).filter((a) => realTime(a) != null),
     manual: man && (man.start != null || man.end != null) ? man : null,
   };
+  if (e.placed) return e.placed; // (dated from the platform's own months: monthhours.js)
   // a period you answered is spread evenly over it: no burst after its first day
   const coarse = !!(e.manual && (e.manual.coarse ?? looksCoarse(e.manual)));
   // learned player style (see learnStyle): blended with the default shape by evidence size
@@ -643,7 +645,7 @@ export function evidenceFor(entry, account, trackingStart) {
     anchors: h.anchors || [],
     recent: h.recent_min && !h.dated_seen ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
     dateAdded: h.date_added ?? null,
-    releaseAt: h.release_at ?? null,
+    releaseAt: h.early_at ?? h.release_at ?? null, // (playable from early access on)
     accountCreatedAt: account?.state?.account_created_at ?? h.account_created_at ?? null,
     manual: h.manual || null,
     mode: h.mode || 'auto',
@@ -722,6 +724,13 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     }
   }
   if (style === undefined) style = settings?.history_learn === false ? null : styleOf(db);
+  // a platform that says which months it was played in: only their days are estimated
+  if (h.months && !manual && ev.mode === 'auto') {
+    ev.placed = inferMonths(ev, { months: h.months, from: h.months_from, to: h.months_to }, {
+      tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
+      infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: load && !entry.excluded && !free ? (t) => load.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
+    });
+  }
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it
   const shared = entry.excluded ? null : load;

@@ -71,7 +71,8 @@ export function steamReleaseStart(entry) {
   const known = knownLaunch(entry);
   if (known) return localDay(known.length === 4 ? known + '-01-01' : known);
   if (originalPlay(JSON.parse(entry.meta || '{}'))) return null;
-  const stamp = JSON.parse(entry.hist || '{}')?.release_at;
+  const h = JSON.parse(entry.hist || '{}');
+  const stamp = h?.early_at ?? h?.release_at; // (playable from early access on)
   if (!(Number.isFinite(stamp) && stamp > 0 && stamp <= 8640000000000000)) return null;
   // The store sends a calendar date. Date.parse may give UTC midnight.
   if (stamp % 86400000 === 0) return localDay(calendarDay(stamp));

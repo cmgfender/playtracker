@@ -18,6 +18,25 @@ function parseReleaseDate(s) {
 const DAY = 86_400_000;
 
 /**
+ * When a store item came out: { release_at, early_at }, the first moment of each day here. release_at is
+ * the date the store shows; early_at the day early access began, when that was before it (Steam keeps
+ * showing the full release's date, and years of play can come before that). Null: not said, or not out.
+ */
+export function steamReleases(release) {
+  if (!release || release.is_coming_soon) return null;
+  const at = (seconds) => {
+    const day = steamDate({ steam_release_date: seconds });
+    if (!day) return undefined;
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d).getTime();
+  };
+  const out = at(release.steam_release_date);
+  const early = at(release.original_steam_release_date);
+  if (out === undefined && early === undefined) return null;
+  return { release_at: out ?? early, early_at: early < out ? early : undefined };
+}
+
+/**
  * Achievement rows from the player's list (GetPlayerAchievements with l=english: unlock state and
  * time, names), the game's schema (GetSchemaForGame: full list, icons, hidden flag) and global
  * unlock percentages (GetGlobalAchievementPercentagesForApp). Each part may be missing; a whole
@@ -48,6 +67,14 @@ export function parseSteamAchievements(player, schema = null, percentages = null
     };
   });
 }
+
+/** Steam keeps this player's achievements to itself ("Game details" is not Public): it says so for every game alike. */
+const notPublic = (err) => err.status === 403 && /not public/i.test(err.message);
+/**
+ * This many games said so and none was read: then as many others are asked (showsAny), because the games
+ * asked first can be a few marked as private on a public profile.
+ */
+export const PRIVATE_AFTER = 5;
 
 /** Is this Steam's answer for a game? (Now and then it sends an empty one, which says nothing about its achievements.) */
 const answered = (r) => !!r?.playerstats && typeof r.playerstats === 'object';
@@ -95,7 +122,8 @@ export const steam = {
     lifetime: 'GetOwnedGames.playtime_forever (minutes)',
     recent: 'playtime_2weeks - minutes in the last 14 days',
     last_played: 'rtime_last_played (unix time)',
-    first_played: null,
+    first_played: 'ClientGetLastPlayedTimes.first_playtime, when Steam gives it to the key (undocumented)',
+    monthly: 'GetUserYearInReview - minutes per game per month since 2022, for the key\'s own account (undocumented)',
     play_count: null,
     per_device: 'playtime_windows/mac/linux/deck_forever + playtime_disconnected (offline)',
     presence: 'GetPlayerSummaries.gameid while in-game',
@@ -103,11 +131,11 @@ export const steam = {
     achievements: 'GetPlayerAchievements (unlocks, English names) + GetSchemaForGame (icons, hidden flag; cached per app) + GetGlobalAchievementPercentagesForApp (rarity)',
     rate_limit: '100,000 Web API calls per day per key; store API ~200 requests / 5 minutes',
     limitations: [
-      'No session history, purchase date or "date added" - only lifetime totals.',
+      'No session history, purchase date or "date added" - only lifetime totals, and hours per month from Steam\'s Year in Review.',
       'Playtime is written when a game exits; a game left running shows up on the sync after it closes.',
       'Offline play is reported when the client reconnects (tracked as playtime_disconnected).',
       'Private profiles / private "Game details" return no games; presence needs a public profile.',
-      'Family Sharing borrowed games and non-Steam shortcuts are not included.',
+      'Games borrowed through Steam Families are included once you have played them. Non-Steam shortcuts are not.',
       'Minute granularity.',
     ],
   },
@@ -177,7 +205,7 @@ export const steam = {
       ids.add(id);
     }
     if (count !== undefined && Number(count) !== games.length) throw incomplete();
-    const items = games.map((g) => ({
+    const row = (g) => ({
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
       playtimeMin: minutesValue(g.playtime_forever),
@@ -197,8 +225,95 @@ export const steam = {
         store: `https://store.steampowered.com/app/${g.appid}`,
         has_stats: !!g.has_community_visible_stats,
       },
-    }));
+    });
+    const items = games.map(row);
+    items.push(...await this.sharedGames(account, ctx, state, url, ids, row));
     return { items, state };
+  },
+
+  /**
+   * Games played through Steam Families without owning them: what the same list holds only when asked
+   * for family licenses too. Unplayed ones are the family's, not yours, so they stay out. Without an
+   * answer the ones already here stay as they were, and so does the sync. Asked at every sync once
+   * there is one, and once a day until then.
+   */
+  async sharedGames(account, ctx, state, url, own, row) {
+    const before = (state.shared || []).filter((id) => !own.has(id));
+    let games = null;
+    const due = before.length || !(Date.now() - state.shared_at < DAY);
+    if (due && !ctx.onDevice?.()) {
+      try {
+        const r = (await ctx.http(`${url}&include_family_licenses=1`, {}, { retries: 1 }))?.response;
+        // (a list without your own games is not the whole one)
+        const listed = new Set((Array.isArray(r?.games) ? r.games : []).map((g) => String(g?.appid ?? '')));
+        if (listed.size && [...own].every((id) => listed.has(id)) && (r.game_count === undefined || Number(r.game_count) === r.games.length)) games = r.games;
+      } catch (err) { ctx.warn?.(`Family sharing: ${err.message}`); }
+    }
+    const items = []; const seen = new Set(own);
+    for (const g of games || []) {
+      const id = String(g?.appid ?? '');
+      if (!/^[1-9][0-9]*$/.test(id) || seen.has(id) || !(minutesValue(g.playtime_forever) > 0)) continue;
+      seen.add(id);
+      const it = row(g);
+      // (the first read finds play from any time before it: history, not play since the last sync)
+      items.push({ ...it, meta: { ...it.meta, shared: true }, ...(!state.shared && !ctx.getEntry?.(id) ? { backfill: true } : {}) });
+    }
+    // (one that is no longer shared, or was not answered for, keeps its hours)
+    for (const id of before) {
+      const e = seen.has(id) ? null : ctx.getEntry?.(id);
+      if (e) items.push({ extId: id, title: e.title, playtimeMin: e.playtime_min, cachedPlaytime: true, lastPlayedAt: e.last_played_at, iconUrl: e.icon_url, coverUrl: e.cover_url, meta: JSON.parse(e.meta || '{}') });
+    }
+    if (games) Object.assign(state, { shared: items.map((it) => it.extId), shared_at: Date.now() });
+    return items;
+  },
+
+  /**
+   * When each game was first started: Map of appid (text) to { first, last }, in ms. This list
+   * (ClientGetLastPlayedTimes) is what the Steam app itself reads. It is not documented, it always
+   * answers for the key's own account and names nobody, so the caller checks whose it is.
+   */
+  async firstPlays(account, ctx) {
+    const r = await ctx.http(`${API}/IPlayerService/ClientGetLastPlayedTimes/v1/?key=${encodeURIComponent(account.config.api_key)}&min_last_played=0`, {}, { retries: 0 });
+    const at = (v) => (Number(v) > 31_536_000 ? Number(v) * 1000 : null);
+    const out = new Map();
+    for (const g of Array.isArray(r?.response?.games) ? r.response.games : []) {
+      if (g?.appid != null) out.set(String(g.appid), { first: at(g.first_playtime), last: at(g.last_playtime) });
+    }
+    return out;
+  },
+
+  monthsSince: 2022, // Steam's first Year in Review
+
+  /**
+   * How long each game was played in each month of a year: Map of appid (text) to { 'YYYY-MM': minutes }.
+   * This is Steam's Year in Review (GetUserYearInReview), which is not documented. It answers only for
+   * the key's own account, with nothing where Steam has no review of that year or it is not to be
+   * shared: null then, and for an answer about anyone else.
+   */
+  async monthlyHours(account, ctx, year) {
+    const id = account.state.steamid64;
+    if (!id) return null;
+    const r = await ctx.http(`${API}/ISaleFeatureService/GetUserYearInReview/v1/?key=${encodeURIComponent(account.config.api_key)}&steamid=${id}&year=${year}`, {}, { retries: 0, timeoutMs: 60_000 });
+    const stats = r?.response?.stats;
+    const said = stats?.playtime_stats;
+    if (!said || Number(stats.year) !== year || (stats.account_id != null && BigInt.asUintN(32, BigInt(id)) !== BigInt(Number(stats.account_id) || 0))) return null;
+    const out = new Map();
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+    const put = (appid, month, seconds) => {
+      const t = Number(month); const s = Number(seconds);
+      if (!/^[1-9][0-9]*$/.test(String(appid)) || !(t > 0) || !(s >= 30) || s > 31 * 86_400) return;
+      // (a month begins at midnight somewhere: half a day on, it is that month everywhere)
+      const d = new Date((t + 43_200) * 1000);
+      if (d.getUTCFullYear() !== year) return;
+      const key = `${year}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const of = out.get(String(appid)) || {};
+      of[key] = Math.max(of[key] || 0, Math.round(s / 60));
+      out.set(String(appid), of);
+    };
+    // (each game with its months, or each month with its games: both have been seen)
+    for (const g of list(said.games)) for (const m of list(g.months)) put(g.appid, m.rtime_month, m.stats?.total_playtime_seconds);
+    for (const m of list(said.months)) for (const g of list(m.appid)) put(g.appid, m.rtime_month, g.stats?.total_playtime_seconds);
+    return out;
   },
 
   async presence(account, ctx) {
@@ -276,8 +391,30 @@ export const steam = {
   },
 
   /**
+   * Release dates (IStoreBrowseService/GetItems, 100 apps per request): Map of appid (text) to
+   * { release_at, early_at }, with only the apps Steam gave a date for. Throws when Steam does not answer.
+   */
+  async releases(appids, ctx) {
+    const out = new Map();
+    const ids = appids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+    for (let i = 0; i < ids.length; i += 100) {
+      if (ctx.stopped?.()) break;
+      const input = { ids: ids.slice(i, i + 100).map((appid) => ({ appid })), context: { language: 'english', country_code: 'US' }, data_request: { include_release: true } };
+      const r = await ctx.http(`${API}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`, {}, { retries: 1 });
+      if (!Array.isArray(r?.response?.store_items)) throw new ProviderError('Steam returned no release dates');
+      for (const it of r.response.store_items) {
+        const dates = steamReleases(it?.release);
+        if (dates) out.set(String(it.appid ?? it.id), dates);
+      }
+    }
+    return out;
+  },
+
+  /**
    * Date pre-tracking history: achievement unlock times (when play actually happened) and
    * store release dates (lower bound). Largest histories first; spaced to respect limits.
+   * The dates come 100 titles at a time; only a title missing there is asked of the store itself,
+   * which allows one request every 1.6 seconds.
    */
   async enrich(account, entries, ctx) {
     const key = encodeURIComponent(account.config.api_key);
@@ -289,19 +426,29 @@ export const steam = {
     // schema / rarity lookups (at most 2 per title) are capped on their own: the dating calls keep
     // their pace, and every title of a run (at most 400 asked) gets its details
     const details = { calls: 0, max: 800 };
-    for (const e of entries) {
+    let dates = null;
+    // private "Game details": nothing is known about any game's achievements, so none is stored as having
+    // none. Release dates are still read; sync.js dates everything again once Steam answers (ach_private)
+    const refused = []; let answers = 0; let hidden = false;
+    for (const [i, e] of entries.entries()) {
       if (ctx.stopped?.()) break;
+      if (i % 100 === 0) {
+        // (no answer: each title is asked of the store instead)
+        dates = await this.releases(entries.slice(i, i + 100).map((x) => x.ext_id), ctx).catch(() => null);
+        if (ctx.stopped?.()) break;
+      }
       const u = { entryId: e.id, anchors: [], release_at: undefined, done: true };
       const meta = JSON.parse(e.meta || '{}');
       if (meta.has_stats === false) u.achievements = null; // no stats, no achievements
-      if (meta.has_stats !== false && steamid && calls < 400) {
+      if (hidden && meta.has_stats !== false) u.away = 'private';
+      else if (meta.has_stats !== false && steamid && calls < 400) {
         await apiGap();
         if (ctx.stopped?.()) break;
         calls++;
         let r = null;
         try {
           r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${key}&steamid=${steamid}&appid=${e.ext_id}&l=english`, {}, { retries: 1 });
-          if (!answered(r)) { r = null; u.done = false; u.away = true; }
+          if (!answered(r)) { r = null; u.done = false; u.away = true; } else answers++;
           for (const a of r?.playerstats?.achievements || []) if (a.achieved && a.unlocktime > 0) u.anchors.push(a.unlocktime * 1000);
         } catch (err) {
           // a rejected key says nothing about the game: stop, and leave every title to read again
@@ -310,10 +457,23 @@ export const steam = {
           if (err.blocked || err.rateLimited) { u.done = false; u.away = 'all'; updates.push(u); break; }
           // 400/403 = game has no stats or stats are private: nothing to learn, not an error
           if (!(err.status === 400 || err.status === 403)) { u.done = false; u.away = noAnswer(err); ctx.warn?.(`Achievements for ${e.title}: ${err.message}`); } else u.achievements = null;
+          if (notPublic(err)) refused.push(u);
+          if (!answers && refused.length >= PRIVATE_AFTER) {
+            const shows = await this.showsAny(account, entries.slice(0, i + 1).map((x) => x.id), ctx, apiGap);
+            if (shows) answers++; // a public profile: these games alone are private
+            else {
+              for (const x of refused) { delete x.achievements; x.away = 'private'; x.done = shows === false; }
+              if (shows === null) { updates.push(u); break; } // not known: the same titles again next time
+              hidden = true;
+            }
+          }
         }
         if (r) u.achievements = await this.achievementDetails(account, e, r, ctx, apiGap, details);
       }
-      if (calls < 400) {
+      u.releases = !!dates; // (read whole: nothing earlier is left to ask for)
+      const known = dates?.get(String(e.ext_id));
+      if (known) Object.assign(u, known);
+      else if (calls < 400) {
         if (ctx.stopped?.()) break;
         await storeGap();
         if (ctx.stopped?.()) break;
@@ -327,7 +487,7 @@ export const steam = {
       }
       updates.push(u);
     }
-    return { updates };
+    return { updates, ...(hidden ? { state: { ach_private: Date.now() } } : {}) };
   },
 
   /**
@@ -359,6 +519,26 @@ export const steam = {
   },
 
   /**
+   * Does Steam show this player's achievements for any other game than those that were refused? True or
+   * false; null when Steam did not say (no answer, turned away).
+   */
+  async showsAny(account, refused, ctx, gap) {
+    for (const appid of ctx.otherTitles?.(refused, PRIVATE_AFTER) || []) {
+      await gap();
+      if (ctx.stopped?.()) return null;
+      try {
+        const r = await ctx.http(`${API}/ISteamUserStats/GetPlayerAchievements/v1/?key=${encodeURIComponent(account.config.api_key)}&steamid=${account.state.steamid64}&appid=${encodeURIComponent(appid)}&l=english`, {}, { retries: 1 });
+        if (!answered(r)) return null;
+        return true;
+      } catch (err) {
+        // (400: a game without stats says nothing either way)
+        if (!notPublic(err) && err.status !== 400) return null;
+      }
+    }
+    return false;
+  },
+
+  /**
    * Read titles' achievements again (played since they were read, or never read): one
    * GetPlayerAchievements call per title plus the cached schema / rarity lookups, spaced like
    * enrichment, at most `maxCalls` requests.
@@ -371,6 +551,8 @@ export const steam = {
     const updates = [];
     const details = { calls: 0, max: maxCalls };
     let calls = 0;
+    const refused = []; let answers = 0;
+    const was = account.state.ach_private;
     for (const e of entries) {
       // a title takes up to 3 requests: never start one the budget can't finish
       if (ctx.stopped?.() || calls + details.calls + 3 > maxCalls) break;
@@ -384,16 +566,28 @@ export const steam = {
       } catch (err) {
         if (err.badKey || err.rateLimited || err.status === 401) break;
         if (err.blocked) { updates.push({ entryId: e.id, done: false, away: 'all' }); break; }
-        if (err.status === 400 || err.status === 403) { updates.push({ entryId: e.id, achievements: null, done: true }); continue; }
+        if (err.status === 400 || err.status === 403) {
+          const u = { entryId: e.id, achievements: null, done: true };
+          updates.push(u);
+          if (notPublic(err)) refused.push(u);
+          if (!answers && refused.length >= PRIVATE_AFTER) {
+            const shows = await this.showsAny(account, updates.map((x) => x.entryId), ctx, gap);
+            if (shows) { answers++; continue; } // a public profile: these games alone are private
+            for (const x of refused) { delete x.achievements; x.done = false; x.away = 'private'; }
+            return { updates, ...(was || shows === null ? {} : { state: { ach_private: Date.now() } }) };
+          }
+          continue;
+        }
         updates.push({ entryId: e.id, done: false, away: noAnswer(err) });
         continue;
       }
       if (!answered(r)) { updates.push({ entryId: e.id, done: false, away: true }); continue; }
+      answers++;
       details.max = maxCalls - calls;
       const achievements = await this.achievementDetails(account, e, r, ctx, gap, details);
       if (ctx.stopped?.()) break;
       updates.push({ entryId: e.id, achievements, done: true });
     }
-    return { updates };
+    return { updates, ...(was && answers ? { state: { ach_private: 0 } } : {}) };
   },
 };
