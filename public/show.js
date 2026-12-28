@@ -68,6 +68,6 @@ export function shownStories(list) {
 }
 
 // (a pick's reasons that say something about one of the kinds, by the ids GET /suggest gives them)
-const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
+const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', busy: 'lengths', busy_long: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
 /** Why a game is suggested ([{ id, text }]), without the reasons about something hidden. */
 export const shownReasons = (list) => list.filter((r) => !REASON_KIND[r.id] || shows(REASON_KIND[r.id]));

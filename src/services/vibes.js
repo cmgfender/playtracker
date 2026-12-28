@@ -6,7 +6,7 @@
 // it. A game with no Steam page goes by its IGDB genres and themes and a few words of its summary, which
 // say less, so it can never fit as well.
 //
-// Fixed lists, no language model, and what you type goes nowhere.
+// Fixed lists and no language model.
 
 /** The Steam tags that are read, by Steam's own number for them. */
 export const STEAM_TAGS = {
@@ -19,6 +19,7 @@ export const STEAM_TAGS = {
   'Choices Matter': 6426, 'Hand-drawn': 6815, 'Party Game': 7178, 'Base Building': 7332, 'Local Multiplayer': 7368, Lovecraftian: 7432, Narrative: 7702, Investigation: 8369, 'Bullet Hell': 4885,
   'Life Sim': 10235, Snow: 9803, Supernatural: 10808, Experimental: 13782, Management: 12472, Nostalgia: 14720, Philosophical: 15277, Fishing: 15564, 'Split Screen': 10816, Cats: 17894,
   Nature: 30358, 'Souls-like': 29482, 'Jump Scare': 42089, 'Action Roguelike': 42804, 'Farming Sim': 87918, Cozy: 97376, Clicker: 379975, Automation: 255534, Wholesome: 552282, Idler: 615955,
+  Singleplayer: 4182, 'Online Co-Op': 3843, 'Massively Multiplayer': 128, '4 Player Local': 4840,
   'Bullet Heaven': 723991, 'Boomer Shooter': 1023537, Decorating: 889937,
 };
 const NAMES = new Map(Object.entries(STEAM_TAGS).map(([name, id]) => [id, name]));

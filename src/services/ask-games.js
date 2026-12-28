@@ -1,5 +1,6 @@
 // A few plain words for "What should I play?": "90s RPGs", "short co-op", "something like Hades but not
-// horror". Fixed rules, no language model and nothing sent anywhere: the words only narrow the library.
+// horror". Fixed rules and no language model: the words only narrow the games. (Outside the library they are also
+// looked for at IGDB: suggest-outside.js.)
 // How a game feels ("cozy", "rainy night") is read by vibes.js. What was understood is said back, and so is any word nothing in the library matches.
 import { HttpError } from '../util.js';
 import { readVibes, vibesOf } from './vibes.js';
@@ -50,7 +51,17 @@ const TAGS = [
 const FILLER = new Set(('a an the and or of in on at to for from with by about that which is are was were be it its this some any something anything '
   + 'i im me my we us you want wanna need find give get gimme recommend suggest pick please play playing tonight now really very quite kind sort bit little '
   + 'more most lot stuff thing things one ones good game games videogame videogames mood feel feeling like there have not but no made what should can could lets just').split(' '));
-const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** Who is playing: the IGDB modes that say a game is for that, and Steam's players' words for it. */
+export const WHO = {
+  solo: { modes: ['Single player'], tags: ['Singleplayer'] },
+  couch: { modes: ['Split screen'], tags: ['Local Co-Op', 'Split Screen', 'Local Multiplayer', '4 Player Local', 'Party Game'] },
+  online: { modes: ['Multiplayer', 'Co-operative', 'Massively Multiplayer Online (MMO)', 'Battle Royale'], tags: ['Online Co-Op', 'Multiplayer', 'Massively Multiplayer'] },
+};
+const SAID = 0.15; // of its strongest tag: fewer, and it is a slip
+/** Is this a game for that? One nothing is known of is not. game: { kinds: Set of IGDB names, steam } */
+export const playsWith = (who, { kinds, steam }) => WHO[who].modes.some((m) => kinds?.has(m)) || WHO[who].tags.some((t) => (steam?.get(t) || 0) >= SAID);
 
 /** -> { vibes, unvibes: [name in vibes.js], whole (all that was typed), from, to (years), min, max (minutes of a typical main story), any: [[tags]], without: [tag], like, terms, chips: [text] } */
 export function parseAsk(raw, year) {
