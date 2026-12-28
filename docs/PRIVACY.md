@@ -1,6 +1,6 @@
 # Privacy policy: Vestigo Play Tracker
 
-_Last updated: December 24, 2026_
+_Last updated: December 28, 2026_
 
 This policy covers Vestigo Play Tracker (the iPhone and iPad app, and the Apple TV app) and the Vestigo server.
 
@@ -29,7 +29,7 @@ There is no Vestigo account, and nothing about you or your games is sent to the 
 - **The platforms you connect**, to read your own library and playtime, and the release dates of games on your Steam wishlist: Valve (Steam), OpenXBL (Xbox), Sony (PlayStation), Nintendo, RetroAchievements, Lichess, Lishogi, Chess.com, GameScrobbler, TETR.IO, Online-Go.com, Tachi (Kamaitachi or Bokutachi) and ArenaNet (Guild Wars 2), and RescueTime, which is asked only for the programs you name. Each has its own privacy policy. A RomM, GameVault, Drop, Gaseous, Questarr, Zaparoo or muOS device or server you connect is your own, at the address you give, and so is ActivityWatch on your PC, which is asked only for the programs you name, and Home Assistant, which is asked only for the sensors you name.
 - **IGDB** (by Twitch), only if you add your own IGDB keys, to look up game details such as covers and release dates.
 - **Wikidata** (by the Wikimedia Foundation), only if you turn it on, to look for games IGDB has no match for: their titles and Steam app ids.
-- **Apple**, for iCloud (your library copy) and the App Store (subscriptions).
+- **Apple**, for iCloud (your library copy).
 
 ### Images
 
@@ -62,16 +62,12 @@ The app asks for Local Network access so it can find a Vestigo server on your ho
 If something goes wrong you can send diagnostics from the iPhone app (App settings › Help › Send diagnostics). Nothing is sent automatically. The app first shows you the whole report, and it is sent as an ordinary email from your own Mail app to help@charleschuckcharlie.com, so you can read, change or cancel it before it goes. The report holds:
 
 - the app's version and build, the iOS version and device model, your time zone, and whether your library is on a server or on the iPhone;
-- iCloud and subscription status (active or not, never payment details);
+- iCloud status;
 - on the iPhone, recent errors and warnings and the last syncs: when, which platform, whether they worked and how many games and minutes they changed.
 
 Before you see it, the app removes keys, tokens, passwords, cookies, web and server addresses, IP addresses, email addresses, account ids and file paths. Error messages may still name a game; you can see that in the preview and remove it. We use a report only to answer you and fix the problem, and delete it when the conversation is over.
 
 On a Vestigo server, System › Diagnostics downloads a similar file for you to look over and attach yourself.
-
-## Subscriptions
-
-Purchases are handled by Apple. The developer receives no payment details. You can manage or cancel a subscription in Settings › [your name] › Subscriptions.
 
 ## Children
 
