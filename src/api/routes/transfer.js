@@ -130,13 +130,14 @@ export function register(r, app, ctx) {
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
-  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false }) => importBatch(c, () => {
+  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false, place = null }) => importBatch(c, () => {
     // a timer beside the game times what an account may already count, whatever console the file names
     const counted = once ? new Set(db.prepare('SELECT DISTINCT g.title FROM entries e JOIN games g ON g.id = e.game_id WHERE e.account_id IS NOT NULL AND e.playtime_min > 0').all().map((g) => normalizeTitle(g.title))) : null;
-    const rows = counted ? all.filter((x) => !counted.has(normalizeTitle(x.title))) : all;
-    const twice = all.length - rows.length;
+    const placed = place?.(db, all); // (a game an account counts under another name)
+    const rows = placed ? placed.rows : counted ? all.filter((x) => !counted.has(normalizeTitle(x.title))) : all;
+    const twice = placed ? 0 : all.length - rows.length;
     const left_out = unplayed + twice;
-    const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : said;
+    const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : placed ? [...placed.notes, ...said] : said;
     const res = importRows(db, rows, { settings: settings.all(), app: counts ? source_app : null });
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
     return { ...res, source_app, left_out, notes, skipped: res.skipped + unread, ...(dry(c) ? { titles: describeFile(rows).titles } : {}) };
@@ -158,7 +159,7 @@ export function register(r, app, ctx) {
     return importApp(c, appFiles(files));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), the report Activision sends of your Call of Duty matches (.html), and the databases of Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
     body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });

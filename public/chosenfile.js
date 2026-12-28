@@ -4,6 +4,7 @@
 // by chance.
 
 const MAX_FILE = 64 * 1024 * 1024; // what the server unpacks at most, too
+const MAX_PAGE = 512 * 1024 * 1024; // (Activision's page, of which little is sent)
 const last = (name) => name.slice(name.lastIndexOf('/') + 1);
 const folder = (name) => name.slice(0, name.lastIndexOf('/') + 1);
 // (what macOS adds to a ZIP beside the files)
@@ -11,6 +12,31 @@ const extra = (name) => name.endsWith('/') || name.startsWith('__MACOSX/') || la
 
 /** What the server reads of another app's folder: never a ROM, a save or a sign-in. */
 export const appFile = (name) => /\.lrtl$|\.lss$|(^|\/)gamelist[^/]*\.xml$|(^|\/)platforms\/[^/]+\.xml$|(^|\/)timestamp\.json$|(^|\/)(legendary|gog|nile)_library\.json$|(^|\/)sideload_apps\/library\.json$|(^|\/)settings\.xml$|(^|\/)instance\.cfg$|(^|\/)gaminggaiden\.db$|(^|\/)play_activity_db\.sqlite$|(^|\/)storage\.db$|(^|\/)(playtime\.dat|gamelist\.cache|timeplayed\.ini|ppsspp\.ini|persistent_settings\.dat|games\.yml|param\.sfo|library\.storedata(-wal)?)$/i.test(name);
+
+/** A page Activision made of what it knows about you: "SAR/123-ACTIVISION_ACCOUNT.html". */
+export const isPage = (name) => /\.html?$/i.test(name);
+/**
+ * Of that page, only what says when you played: each game's name and, from its lists of matches, the times and the
+ * console. The rest (your address, purchases, where you signed in from) never leaves the browser.
+ */
+export function matchTimes(html) {
+  const out = []; const low = html.toLowerCase(); let list = '';
+  const open = /<(h1|h2|table)(?=[\s>])[^>]*>/gi;
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const tag = m[1].toLowerCase();
+    const end = low.indexOf(`</${tag}`, open.lastIndex);
+    if (end < 0) break;
+    const inside = html.slice(open.lastIndex, end);
+    open.lastIndex = end;
+    if (tag === 'h1') { list = ''; out.push(`<h1>${inside}</h1>`); continue; }
+    if (tag === 'h2') { list = inside; continue; }
+    if (!/match data/i.test(list)) continue;
+    const rows = inside.split(/<tr(?=[\s>])[^>]*>/i).slice(1).map((r) => r.split(/<t[dh](?=[\s>])[^>]*>/i).slice(1).map((c) => c.replace(/<\/t[dhr][\s\S]*$/i, '').trim()));
+    const keep = (rows[0] || []).flatMap((c, i) => (/^(match (start|end)|device type|platform|account type)/i.test(c) ? [i] : []));
+    out.push('<h2>Match Data</h2><table>', ...rows.map((r) => `<tr>${keep.map((i) => `<td>${r[i] ?? ''}</td>`).join('')}</tr>`), '</table>');
+  }
+  return out.join('');
+}
 
 const isGames = (name) => /^games\.csv$/i.test(last(name));
 const isBeside = (name) => /^(playthroughs|diary|game_lists|steam_games|xbox_games|playstation_games|nintendo_games)\.csv$/i.test(last(name));
@@ -55,6 +81,8 @@ export function zipImporter(files) {
   const names = files.map((f) => f.name);
   if (gameTrackFiles(names).length) return 'gametrack';
   if (names.some((n) => appFile(n) || /\.xml$/i.test(n))) return 'apps';
+  const page = files.filter((f) => isPage(f.name)).sort((a, b) => b.size - a.size)[0];
+  if (page && !page.locked && [0, 8].includes(page.method) && page.size <= MAX_PAGE) return { file: page };
   const lists = files.filter((f) => /\.(csv|tsv|json)$/i.test(f.name));
   const one = lists.length ? lists : files.filter((f) => /\.txt$/i.test(f.name));
   return one.length === 1 && !one[0].locked && [0, 8].includes(one[0].method) && one[0].size <= MAX_FILE ? { file: one[0] } : 'apps';
