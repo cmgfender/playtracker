@@ -4585,7 +4585,7 @@ html.native-refresh .ptr { display: none; }
 /* a link that is one line of words answers over a finger's height; the words stay where they were */
 @media (pointer: coarse) {
   #app .main :is(a.ttl, a.link-plain, a.ellipsis, .play-open) { position: relative; padding-block: 11px; margin-block: -11px; }
-  #app .main .list:not(.dated) > .day-h + .sess { padding-top: 9px; } /* (the day's heading sits on top of the first title's upper edge) */
+  #app .main .list:not(.dated) > .day-h + .sess { padding-block: 9px 5px; } /* (the day’s heading sits on top of the first title’s upper edge) */
   #app .main :is(.tc-what, .ms-t, .tc-capt, .fr-none) > a.link { position: relative; padding-block: 12px; }
   #app .main a:is(.tidy-back, .link.tiny, .lr-back) { position: relative; }
   #app .main a:is(.tidy-back, .link.tiny, .lr-back)::after { content: ""; position: absolute; inset: -13px -8px; }
