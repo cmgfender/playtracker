@@ -40,8 +40,64 @@ export function leaveHousehold(path='/', notify=true) {
   history.replaceState(null,'',path);
   location.reload();
 }
+// A local lock is immediate even if the server cannot be reached. Persist
+// only the action and the public device stamp, never the session or join URL.
+// A retry from an old tab must never lock a subsequently unlocked library.
+const pendingExit = 'vestigo-household-pending-exit';
+function pendingAction() {
+  if (!family?.device) return;
+  let value;
+  try { value=localStorage.getItem(pendingExit); } catch { /* storage disabled */ }
+  value ||= history.state?.householdExit;
+  const [device, action]=String(value || '').split(':');
+  if (device===family.device && ['lock','switch','logout'].includes(action)) return action;
+}
+
+function closeScreen(action, path='/', follow=false) {
+  if (changing || leaving) return;
+  changing=true;
+  const marker=family.device+':'+action;
+  conceal();
+  history.replaceState({householdExit:marker},'','/');
+  try { localStorage.setItem(pendingExit,marker); } catch { /* retry from history on reload */ }
+  document.body.style.visibility='';
+  const host=document.createElement('main');
+  host.className='login';
+  document.body.append(host);
+  const title=action==='logout'?'Signing out…':'Locking your library…';
+  const show=(message, retry=false)=>{
+    host.innerHTML='<div class="card hh-stack"><h1 role="status">'+clean(message)+'</h1>'+
+      (retry?details('Your library is hidden here. Reconnect to finish on the server.')+button('retry','Try again',true):'')+'</div>';
+    host.querySelector('button')?.focus();
+  };
+  async function finishExit() {
+    show(title);
+    try {
+      const result=await request(action);
+      if (!result?.ok) throw new Error();
+      try {
+        if (localStorage.getItem(pendingExit)===marker) localStorage.removeItem(pendingExit);
+      } catch { /* no storage */ }
+      leaveHousehold(path);
+    } catch {
+      if (!leaving) show('Server unavailable',true);
+    }
+  }
+  host.onclick=e=>{ if (e.target.closest('[data-hh="retry"]')) finishExit(); };
+  if (follow) {
+    show(title);
+    // The initiating tab may have closed or lost its connection.
+    setTimeout(()=>{ if (!leaving && host.isConnected) show('Finish locking this device',true); },16000);
+    return;
+  }
+  return finishExit();
+}
 window.addEventListener('storage',e => {
   if (e.key === boundary) leaveHousehold('/',false);
+  if (e.key === pendingExit && e.newValue) {
+    const action=pendingAction();
+    if (action) closeScreen(action,'/',true);
+  }
 });
 
 async function request(action, body={}) {
@@ -118,8 +174,7 @@ export function profile(compact=false) {
   return `<button class="hh-profile${compact?' hh-compact':''}" type="button" data-hh-menu aria-label="${clean(m.name)}, account menu">${avatar(m)}${compact?'':`<span>${clean(m.name)}</span>`}</button>`;
 }
 export async function signOut() {
-  await request('logout');
-  leaveHousehold();
+  return closeScreen('logout');
 }
 function menu() {
   const me = family.me;
@@ -130,13 +185,15 @@ function menu() {
       try { sessionStorage.setItem('hh-tab','Devices'); } catch { /* private tab */ }
       history.replaceState(null,'','/settings#household');
       location.reload();
-    } else { await request(key); leaveHousehold(); }
+    } else return closeScreen(key);
   });
 }
 
 export function startHousehold(st) {
   family=st.household;
   if (!family) return false;
+  const pending=pendingAction();
+  if (pending) { closeScreen(pending); return true; }
   const token = /^#join=([\w-]{24})$/.exec(location.hash)?.[1];
   if (token || !family.me || family.unavailable) {
     scrub();
@@ -208,22 +265,20 @@ export function startHousehold(st) {
   let checking=false, hiddenAt=0;
   async function check() {
     if (leaving || changing || checking || document.hidden) return;
+    if (family.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
     checking=true;
     try {
       const r=await fetch('/api/v1/auth/status',{cache:'no-store',signal:globalThis.AbortSignal?.timeout?.(9000)});
       const current = (await r.json()).household;
       if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
       if (document.hidden || leaving || changing) return;
-      if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) {
-        await request('lock');
-        return leaveHousehold();
-      }
+      if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
       family=current;
       hiddenAt=0;
       document.querySelector('#hh-retry')?.remove();
       document.body.style.visibility='';
     } catch {
-      if (hiddenAt && !document.hidden && !document.querySelector('#hh-retry')) {
+      if (!leaving && !changing && hiddenAt && !document.hidden && !document.querySelector('#hh-retry')) {
         const retry=document.createElement('main');
         retry.id='hh-retry';
         retry.className='login';
@@ -236,6 +291,7 @@ export function startHousehold(st) {
     finally { checking=false; }
   }
   document.addEventListener('visibilitychange',()=>{
+    if (changing || leaving) return;
     if (document.hidden) {
       hiddenAt ||= Date.now();
       document.body.style.visibility='hidden';
@@ -300,9 +356,7 @@ function add(refresh) {
     const result=await request('add',data);
     if (data.method==='Invite a device') { dialog.close(); invitation(result,refresh); }
     else {
-      await request('switch');
-      dialog.close();
-      leaveHousehold('/#join='+result.token);
+      return closeScreen('switch','/#join='+result.token);
     }
   });
   dialog.oninput=()=>{
@@ -427,7 +481,7 @@ export function mountHousehold(host, auth, api) {
     if (key==='add') return add(refresh);
     if (key==='manage') return manage(person(id));
     if (key==='privacy') { await request(key,{shared:!model.shared}); return refresh(); }
-    if (key==='lock'||key==='switch') { await request(key); return leaveHousehold(); }
+    if (key==='lock'||key==='switch') return closeScreen(key);
     if (key==='approve') {
       const pair=model.invitations.find(i=>i.id===id);
       const prompt=sheet('Pair '+pair.label+' with '+person(pair.member).name+'?',

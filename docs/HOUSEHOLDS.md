@@ -23,7 +23,7 @@ The new member chooses a personal password and gets an empty library. Have each 
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |
 
-On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
+Lock, Switch member and Sign out hide your library immediately in this browser. If the server cannot confirm the change, keep the device with you, reconnect and choose **Try again**. Wait for the picker or unlock screen before handing it over. Other devices retain their own sessions. On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
 
 ## Permissions and sharing
 
