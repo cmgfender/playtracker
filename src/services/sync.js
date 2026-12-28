@@ -1099,6 +1099,7 @@ export class SyncService {
       if (this.holdExtras(account)) return result;
       if (provider.enrich) this.enrich(account.id).catch((e) => this.log.error(`Enrichment failed for ${label}`, e));
       if (provider.wishlist) this.readWishlist(account.id).catch((e) => this.log.warn(`Wishlist not read for ${label}: ${e.message}`));
+      if (provider.firstPlays) this.readFirstPlays(account.id).catch((e) => this.log.warn(`First played dates for ${label}: ${e.message}`));
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
@@ -1514,6 +1515,49 @@ export class SyncService {
     }
     if (redated) this.log.info(`Dated ${redated} ${account.platform} titles again from the start of their early access`);
     return { checked: todo.length, redated };
+  }
+
+  /**
+   * When each title was first played, from a platform that says so only on the side (Steam's is
+   * undocumented, so nothing depends on it). Kept only when the list is this account's own: most of the
+   * games in both must have been last played at the very same second. Asked once a week while that
+   * holds, and once a month otherwise. Hours from before tracking are then dated from that day on.
+   */
+  async readFirstPlays(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.firstPlays || this.onDevice || this.holdExtras(account)) return null;
+    const had = account.state.first_plays;
+    if (had && now >= had.at && now - had.at < (had.ok ? 7 : 30) * DAY) return null;
+    const live = this.lease(accountId);
+    const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+    let said = null;
+    try { said = await provider.firstPlays(account, ctx); } catch (e) { this.log.info(`${provider.label} did not say when games were first played: ${e.message}`); }
+    if (!live() || ctx.stopped?.()) return null;
+    const mine = this.db.prepare('SELECT id, ext_id, last_played_at, first_played_at, baseline_min, hist FROM entries WHERE account_id = ? AND last_played_at IS NOT NULL').all(accountId)
+      .filter((e) => said?.get(e.ext_id)?.last);
+    const same = mine.filter((e) => said.get(e.ext_id).last === e.last_played_at);
+    const ok = same.length > 0 && same.length * 2 > mine.length;
+    const redate = [];
+    tx(this.db, () => {
+      const put = this.db.prepare('UPDATE entries SET first_played_at = ? WHERE id = ?');
+      for (const e of ok ? mine : []) {
+        const { first, last } = said.get(e.ext_id);
+        if (!first || first < EARLIEST || first > Math.min(last, now)) continue;
+        const h = JSON.parse(e.hist || '{}');
+        // (an unlock before it is play too: the list can start later than the play did)
+        const at = Math.min(first, h.first_played_at ?? Infinity, ...(h.anchors || []).slice(0, 1));
+        if (!(e.first_played_at <= at) || e.first_played_at == null) put.run(at, e.id);
+        if (e.baseline_min > 0 && h.first_played_at !== at && !(h.tracking_start && at > h.tracking_start)) { mergeEvidence(this.db, e.id, { first_played_at: at }); redate.push(e.id); }
+      }
+      flushRollups(this.db);
+      reinferMany(this.db, redate, { account, settings: this.settings.all() });
+      flushRollups(this.db);
+      unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ first_plays: { at: now, ok } }), accountId));
+    });
+    if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles from the day they were first played`);
+    return { ok, redated: redate.length };
   }
 
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
@@ -1940,6 +1984,7 @@ export class SyncService {
       for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
         if (this.manualOnly(parseAccount(a))) continue;
         if (providers[a.platform]?.releases) this.rereadReleases(a.id).catch((e) => this.log.warn(`Release dates: ${e.message}`));
+        if (providers[a.platform]?.firstPlays) this.readFirstPlays(a.id).catch((e) => this.log.warn(`First played dates: ${e.message}`));
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }

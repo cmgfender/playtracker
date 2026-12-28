@@ -122,7 +122,7 @@ export const steam = {
     lifetime: 'GetOwnedGames.playtime_forever (minutes)',
     recent: 'playtime_2weeks - minutes in the last 14 days',
     last_played: 'rtime_last_played (unix time)',
-    first_played: null,
+    first_played: 'ClientGetLastPlayedTimes.first_playtime, when Steam gives it to the key (undocumented)',
     play_count: null,
     per_device: 'playtime_windows/mac/linux/deck_forever + playtime_disconnected (offline)',
     presence: 'GetPlayerSummaries.gameid while in-game',
@@ -134,7 +134,7 @@ export const steam = {
       'Playtime is written when a game exits; a game left running shows up on the sync after it closes.',
       'Offline play is reported when the client reconnects (tracked as playtime_disconnected).',
       'Private profiles / private "Game details" return no games; presence needs a public profile.',
-      'Family Sharing borrowed games and non-Steam shortcuts are not included.',
+      'Games borrowed through Steam Families are included once you have played them. Non-Steam shortcuts are not.',
       'Minute granularity.',
     ],
   },
@@ -204,7 +204,7 @@ export const steam = {
       ids.add(id);
     }
     if (count !== undefined && Number(count) !== games.length) throw incomplete();
-    const items = games.map((g) => ({
+    const row = (g) => ({
       extId: String(g.appid),
       title: g.name || `App ${g.appid}`,
       playtimeMin: minutesValue(g.playtime_forever),
@@ -224,8 +224,61 @@ export const steam = {
         store: `https://store.steampowered.com/app/${g.appid}`,
         has_stats: !!g.has_community_visible_stats,
       },
-    }));
+    });
+    const items = games.map(row);
+    items.push(...await this.sharedGames(account, ctx, state, url, ids, row));
     return { items, state };
+  },
+
+  /**
+   * Games played through Steam Families without owning them: what the same list holds only when asked
+   * for family licenses too. Unplayed ones are the family's, not yours, so they stay out. Without an
+   * answer the ones already here stay as they were, and so does the sync. Asked at every sync once
+   * there is one, and once a day until then.
+   */
+  async sharedGames(account, ctx, state, url, own, row) {
+    const before = (state.shared || []).filter((id) => !own.has(id));
+    let games = null;
+    const due = before.length || !(Date.now() - state.shared_at < DAY);
+    if (due && !ctx.onDevice?.()) {
+      try {
+        const r = (await ctx.http(`${url}&include_family_licenses=1`, {}, { retries: 1 }))?.response;
+        // (a list without your own games is not the whole one)
+        const listed = new Set((Array.isArray(r?.games) ? r.games : []).map((g) => String(g?.appid ?? '')));
+        if (listed.size && [...own].every((id) => listed.has(id)) && (r.game_count === undefined || Number(r.game_count) === r.games.length)) games = r.games;
+      } catch (err) { ctx.warn?.(`Family sharing: ${err.message}`); }
+    }
+    const items = []; const seen = new Set(own);
+    for (const g of games || []) {
+      const id = String(g?.appid ?? '');
+      if (!/^[1-9][0-9]*$/.test(id) || seen.has(id) || !(minutesValue(g.playtime_forever) > 0)) continue;
+      seen.add(id);
+      const it = row(g);
+      // (the first read finds play from any time before it: history, not play since the last sync)
+      items.push({ ...it, meta: { ...it.meta, shared: true }, ...(!state.shared && !ctx.getEntry?.(id) ? { backfill: true } : {}) });
+    }
+    // (one that is no longer shared, or was not answered for, keeps its hours)
+    for (const id of before) {
+      const e = seen.has(id) ? null : ctx.getEntry?.(id);
+      if (e) items.push({ extId: id, title: e.title, playtimeMin: e.playtime_min, cachedPlaytime: true, lastPlayedAt: e.last_played_at, iconUrl: e.icon_url, coverUrl: e.cover_url, meta: JSON.parse(e.meta || '{}') });
+    }
+    if (games) Object.assign(state, { shared: items.map((it) => it.extId), shared_at: Date.now() });
+    return items;
+  },
+
+  /**
+   * When each game was first started: Map of appid (text) to { first, last }, in ms. This list
+   * (ClientGetLastPlayedTimes) is what the Steam app itself reads. It is not documented, it always
+   * answers for the key's own account and names nobody, so the caller checks whose it is.
+   */
+  async firstPlays(account, ctx) {
+    const r = await ctx.http(`${API}/IPlayerService/ClientGetLastPlayedTimes/v1/?key=${encodeURIComponent(account.config.api_key)}&min_last_played=0`, {}, { retries: 0 });
+    const at = (v) => (Number(v) > 31_536_000 ? Number(v) * 1000 : null);
+    const out = new Map();
+    for (const g of Array.isArray(r?.response?.games) ? r.response.games : []) {
+      if (g?.appid != null) out.set(String(g.appid), { first: at(g.first_playtime), last: at(g.last_playtime) });
+    }
+    return out;
   },
 
   async presence(account, ctx) {

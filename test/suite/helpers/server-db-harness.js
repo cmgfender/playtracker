@@ -206,7 +206,7 @@ export function installSteamMock({ games = () => [], delayMs = 0, persona = 'Tes
     calls.total++;
     if (url.hostname === 'api.steampowered.com') {
       if (url.pathname.includes('GetOwnedGames')) {
-        calls.owned++;
+        if (!url.searchParams.get('include_family_licenses')) calls.owned++;
         if (state.gate) await state.gate;
         if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
         const list = state.games();

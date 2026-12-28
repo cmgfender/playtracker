@@ -64,7 +64,8 @@ function endpointOf(u) {
   if (u.host === 'api.steampowered.com') {
     if (p.startsWith('/ISteamUser/ResolveVanityURL/')) return 'resolve';
     if (p.startsWith('/ISteamUser/GetPlayerSummaries/')) return 'summaries';
-    if (p.startsWith('/IPlayerService/GetOwnedGames/')) return 'owned';
+    if (p.startsWith('/IPlayerService/GetOwnedGames/')) return u.searchParams.get('include_family_licenses') ? 'family' : 'owned';
+    if (p.startsWith('/IPlayerService/ClientGetLastPlayedTimes/')) return 'lastplayed';
     if (p.startsWith('/ISteamUserStats/GetPlayerAchievements/')) return 'achievements';
     if (p.startsWith('/IStoreBrowseService/GetItems/')) return 'items';
     if (p.startsWith('/IWishlistService/GetWishlist/')) return 'wishlist';
@@ -85,6 +86,8 @@ export class FakeSteam {
     this.vanities = new Map([[vanity, steamid]]);
     this.player = { steamid, personaname: persona, communityvisibilitystate: visibility, timecreated: unix(timecreated), avatarfull: 'https://avatars.example/full.jpg' };
     this.games = new Map();
+    this.shared = new Map(); // appid -> a row only family sharing lists
+    this.firstPlays = null; // rows of ClientGetLastPlayedTimes (null: the empty answer a plain key may get)
     this.gameDetailsPrivate = false;
     this.achievements = new Map(); // appid -> [{ apiname, achieved, unlocktime }] | { status, body }
     this.appdetails = new Map(); // appid -> { release_date: { coming_soon, date } } | { status }
@@ -147,9 +150,11 @@ export class FakeSteam {
         if (p && p.communityvisibilitystate !== 3) { delete p.gameid; delete p.gameextrainfo; delete p.timecreated; }
         return json(200, { response: { players: p ? [p] : [] } });
       }
+      case 'lastplayed': return json(200, { response: this.firstPlays ? { games: this.firstPlays } : {} });
+      case 'family':
       case 'owned': {
         if (params.steamid !== this.steamid || this.gameDetailsPrivate || this.player.communityvisibilitystate !== 3) return json(200, { response: {} });
-        const games = [...this.games.values()].map((g) => {
+        const games = [...this.games.values(), ...(ep === 'family' ? this.shared.values() : [])].map((g) => {
           const o = { ...g };
           if (o.playtime_2weeks === undefined || o.playtime_2weeks === 0) delete o.playtime_2weeks; // Steam omits it
           return o;

@@ -1075,26 +1075,26 @@ describe('API usage accounting and failures', () => {
   test('every Steam call is counted per account; a follow-up sync costs one call; the profile is refreshed weekly', () => scenario(async ({ h, api, id, fake }) => {
     await realSleep(20); // the cover lookup that follows the import
     const first = expect200(await api.get(`/syncs?account_id=${id}`))[0];
-    assert.equal(first.details.api.calls, 3, 'vanity + profile + owned games');
-    assert.equal(first.details.api.hosts['api.steampowered.com'], 3);
+    assert.equal(first.details.api.calls, 4, 'vanity + profile + owned games + the family’s');
+    assert.equal(first.details.api.hosts['api.steampowered.com'], 4);
     let a = await h.account(id);
     assert.equal(a.api_usage_hour.calls, fake.calls.length, 'everything sent to Steam this hour is counted');
     assert.equal(a.api_usage_hour.errors, 0);
     const before = fake.calls.length;
-    let res = await syncAt(h, id, T0 + DAY);
+    let res = await syncAt(h, id, T0 + DAY - HOUR);
     assert.equal(res.api_calls, 1, 'a follow-up sync is one GetOwnedGames call');
     await realSleep(20); // (the wishlist is read after a sync, twice a day at most)
     assert.deepEqual(fake.calls.slice(before).map((c) => c.ep), ['owned', 'wishlist']);
     res = await syncAt(h, id, T0 + 8 * DAY);
     await realSleep(20);
-    assert.equal(res.api_calls, 2, 'the profile is refreshed after a week');
-    assert.deepEqual(fake.calls.slice(-3).map((c) => c.ep), ['summaries', 'owned', 'wishlist']);
+    assert.equal(res.api_calls, 3, 'the profile is refreshed after a week, the family’s games after a day');
+    assert.deepEqual(fake.calls.slice(-4).map((c) => c.ep), ['summaries', 'owned', 'family', 'wishlist']);
     a = await h.account(id);
-    assert.equal(a.api_usage_hour.calls, 3);
+    assert.equal(a.api_usage_hour.calls, 4);
     const sys = expect200(await api.get('/system'));
-    assert.equal(sys.accounts[0].api_usage_24h.calls, 3);
+    assert.equal(sys.accounts[0].api_usage_24h.calls, 4);
     const syncs = expect200(await api.get(`/syncs?account_id=${id}`));
-    assert.deepEqual(syncs.map((s) => s.details.api.calls), [2, 1, 3]);
+    assert.deepEqual(syncs.map((s) => s.details.api.calls), [3, 1, 4]);
   }));
 
   test('a 5xx answer is retried (honouring Retry-After) and counted as a failed call; the sync still succeeds and counts the delta once', () => scenario(async ({ h, id, fake }) => {
@@ -1652,4 +1652,83 @@ describe('five games marked private on a public Steam profile', () => {
       assert.equal(h.db.prepare('SELECT COUNT(*) n FROM entries WHERE ach_v = 0').get().n, 5);
     } finally { await h.close(); useExternal(null); }
   });
+});
+
+describe('games played through Steam Families', () => {
+  const SHARED = 1086940; const FAMILY_ONLY = 570;
+  const borrow = (fake, at) => {
+    fake.shared.set(SHARED, { appid: SHARED, name: 'Baldur’s Gate 3', playtime_forever: 900, rtime_last_played: unix(at - 30 * DAY), playtime_windows_forever: 900, family_shared: true });
+    fake.shared.set(FAMILY_ONLY, { appid: FAMILY_ONLY, name: 'Dota 2', playtime_forever: 0, rtime_last_played: 0, family_shared: true });
+  };
+
+  test('a borrowed game counts once it was played, and later play in it is a session', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    borrow(fake, T0);
+    await syncAt(h, id, T0 + HOUR);
+    assert.equal(h.entry(id, SHARED), undefined, 'asked once a day until there is one');
+    await syncAt(h, id, T0 + 25 * HOUR);
+    const e = h.entry(id, SHARED);
+    assert.equal(e.playtime_min, 900);
+    assert.equal(e.baseline_min, 900, 'play from before is history');
+    assert.equal(h.entry(id, FAMILY_ONLY), undefined, 'a game only the family has is not yours');
+    const g = fake.shared.get(SHARED);
+    g.playtime_forever += 45; g.playtime_2weeks = 45; g.rtime_last_played = unix(T0 + 26 * HOUR);
+    await syncAt(h, id, T0 + 27 * HOUR);
+    assert.equal(plays(h, id, SHARED).reduce((n, s) => n + s.minutes, 0), 45);
+  }));
+
+  test('no answer, or a list cut short, leaves the borrowed games as they were', () => scenario({ library: (f, at) => { standardLibrary(f, at); borrow(f, at); } }, async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    fake.on.family = () => new Response('{}', { status: 500 });
+    await syncAt(h, id, T0 + HOUR);
+    fake.on.family = () => json({ response: { game_count: 1, games: [{ appid: SHARED, name: 'x', playtime_forever: 1 }] } });
+    await syncAt(h, id, T0 + 2 * HOUR);
+    const e = h.entry(id, SHARED);
+    assert.equal(e.playtime_min, 900);
+    assert.equal(e.missing_since, null);
+    assert.equal(plays(h, id, SHARED).length, 0);
+  }));
+});
+
+describe('when Steam says a game was first played', () => {
+  const FIRST = local(2020, 9, 20, 20);
+  const answer = (fake, shift = 0) => { fake.firstPlays = [...fake.games.values()].filter((g) => g.rtime_last_played).map((g) => ({ appid: g.appid, last_playtime: g.rtime_last_played + shift, first_playtime: g.appid === HADES ? unix(FIRST) : 0, playtime_forever: g.playtime_forever })); };
+  const again = async (h, id, at) => { h.db.prepare("UPDATE accounts SET state = json_remove(state, '$.first_plays') WHERE id = ?").run(id); return h.sync.readFirstPlays(id, { now: at }); };
+
+  test('its hours from before tracking start that day', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    answer(fake);
+    assert.deepEqual(await again(h, id, T0), { ok: true, redated: 1 });
+    assert.equal(h.entry(id, HADES).first_played_at, FIRST);
+    assert.ok(earliestEstimate(h, e.id) >= startOfDay(FIRST), 'nothing is dated before it');
+    assert.ok(earliestEstimate(h, e.id) < FIRST + DAY, 'and the first hours are of that day');
+    assert.equal(h.entry(id, HADES).playtime_min, 6000);
+    assert.deepEqual(violations(h.db), []);
+    assert.deepEqual(await again(h, id, T0), { ok: true, redated: 0 }, 'the same answer changes nothing');
+    assert.equal(await h.sync.readFirstPlays(id, { now: T0 + 6 * DAY }), null, 'asked once a week');
+  }));
+
+  test('an unlock from before it moves it back', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const e = h.entry(id, HADES);
+    h.db.prepare("UPDATE entries SET hist = json_set(hist, '$.anchors', json(?)) WHERE id = ?").run(JSON.stringify([FIRST - 40 * DAY]), e.id);
+    answer(fake);
+    await again(h, id, T0);
+    assert.equal(h.entry(id, HADES).first_played_at, FIRST - 40 * DAY);
+  }));
+
+  test('another account’s list, an empty one and a refusal change nothing', () => scenario(async ({ h, fake, id }) => {
+    await syncAt(h, id);
+    const was = h.entry(id, HADES).hist;
+    answer(fake, 77);
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    fake.firstPlays = null;
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    fake.on.lastplayed = () => new Response('no', { status: 403 });
+    assert.deepEqual(await again(h, id, T0), { ok: false, redated: 0 });
+    assert.equal(h.entry(id, HADES).hist, was);
+    assert.equal(await h.sync.readFirstPlays(id, { now: T0 + 29 * DAY }), null, 'not asked again for a month');
+    assert.equal((await h.account(id)).last_error ?? null, null);
+  }));
 });

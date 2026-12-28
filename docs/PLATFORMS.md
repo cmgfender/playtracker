@@ -6,7 +6,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 |---|---|---|---|---|---|---|---|---|---|
 | Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ `UserTotalPlaytime` (1 request per game played) | the sum of its sessions | ✅ `minutes_played` | ✅ | Deltas between syncs → sessions |
 | Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | ✅ `LastPlayed` | ✅ end of the latest session | ✅ `last_played_at` | optional | Pins the end of a session; upper bound for history |
-| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
+| First played time | when Steam gives it to your key | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
 | Launch count | ❌ | ✅ `playCount` | ❌ | days played only | ❌ | ❌ | ❌ | optional | Splits one sync's delta into *n* sessions; shapes history |
 | Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | ❌ | ❌ | ❌ | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
 | Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | console of each game | console of each game | ❌ | optional | Tags each session with the device it was played on; flags offline play |
@@ -21,6 +21,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 
 **Calls per sync:**
 - **Owned games:** 1 call to `IPlayerService/GetOwnedGames` for your whole library.
+- **Family games:** the same list once more with `include_family_licenses`, once a day, or at every sync when you play a borrowed game. The server asks for it; Vestigo on a phone alone does not. A game the family has and you never started is left out.
 - **Profile:** 1 call to `ISteamUser/GetPlayerSummaries`, at most once a week. It gives your account creation date, persona name and privacy state.
 
 **Presence:**
@@ -29,6 +30,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 
 **Enrichment (runs once per game in the background, after the first import):**
 - `ISteamUserStats/GetPlayerAchievements` returns the unlock time of every achievement. These are real timestamps of when you were playing, and they anchor the history estimate. Calls are spaced 250 ms apart.
+- `IPlayerService/ClientGetLastPlayedTimes` returns the day each game was first played. The Steam app uses it and Steam does not document it, so nothing depends on it: when Steam gives your key nothing, or answers for another account (it answers for the key's own), it is ignored and asked again a month later.
 - `IStoreBrowseService/GetItems` returns release dates, 100 games per request, with the day early access began when a game had it. Hours can be dated from that day on; the full release is still shown as the release date. A game missing there is asked of the store's `appdetails`, spaced 1.6 s apart, which is within the store's limit of about 200 requests per 5 minutes.
 - Games with the most pre-tracking hours are processed first, up to 400 games per run. Runs continue until every game is done.
 - The achievements themselves are kept too: `GetPlayerAchievements` is asked with `l=english` (names, descriptions), `GetSchemaForGame` adds icons and the hidden flag (once per app, cached for a day, skipped once stored), and `GetGlobalAchievementPercentagesForApp` the rarity (no key, cached per app for a day). Games without stats answer errors or empty lists and simply have none.
@@ -43,7 +45,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - **Playtime is written when the game exits.** A game left running shows up on the sync after it closes.
 - **Offline play** is reported when the client reconnects. It's tracked through `playtime_disconnected`, and sessions are tagged "includes offline play". If the delta is larger than the real time since the last sync, the excess is filed as undated history instead of an impossible session.
 - **Privacy:** your profile and "Game details" must be **Public**. Presence also needs a public profile; private profiles get a clear warning.
-- **Family Sharing:** borrowed games and non-Steam shortcuts are not reported.
+- **Non-Steam shortcuts** are not reported. Games borrowed through Steam Families are, once you have played them.
 
 ## PlayStation (PlayStation App private API)
 
