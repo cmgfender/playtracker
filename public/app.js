@@ -984,6 +984,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const top = () => [...document.querySelectorAll('.overlay:not(.closing)')].pop() === ov;
   const close = () => {
     if (!ov.isConnected || ov.classList.contains('closing')) return;
+    // (its save went through while it asked whether to discard: the question goes with it)
+    if (asking) for (const s of sheets.slice(sheets.indexOf(sheet) + 1).reverse()) s.close();
     document.removeEventListener('keydown', onKey);
     if (sheets.includes(sheet)) sheets.splice(sheets.indexOf(sheet), 1);
     sheet.drop();
@@ -1030,7 +1032,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   };
   // Back on an Android phone closes the sheet, not the page under it (elsewhere: the popstate listener)
   let watcher = null;
-  const sheet = { leave, drop: () => watcher?.destroy() };
+  const sheet = { leave, close, drop: () => watcher?.destroy() };
   const watchBack = () => {
     if (typeof window.CloseWatcher !== 'function' || !matchMedia('(pointer: coarse)').matches || !ov.isConnected || ov.classList.contains('closing')) return;
     sheet.drop();
@@ -1051,7 +1053,10 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0]; const last = f[f.length - 1];
     const a = document.activeElement;
-    if (!m.contains(a)) { if (!a?.closest('#toasts')) { e.preventDefault(); first.focus(); } return; }
+    if (!m.contains(a)) {
+      if (!a?.closest('#toasts')) { e.preventDefault(); (f.includes(held) ? held : first).focus(); }
+      return;
+    }
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
   // (words selected with the mouse and let go beside the sheet are no tap beside it, and on a phone the
@@ -1062,7 +1067,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     typing = e.pointerType !== 'mouse' && unsaved() && !!document.activeElement?.matches(WRITTEN) && m.contains(document.activeElement);
   });
   ov.addEventListener('click', (e) => {
-    const beside = e.target === ov && (!down || down === ov);
+    // (a sheet that is saving is inert: a second tap on its button lands here, and is no tap beside it)
+    const beside = e.target === ov && (!down || down === ov) && !m.inert;
     down = null;
     if (e.target.closest('[data-close]')) close();
     else if (beside && typing) document.activeElement?.blur?.();
@@ -1105,6 +1111,9 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
       if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help')) { field.blur(); b.focus({ preventScroll: true }); }
     }, true);
   }
+  // (a button that is off while it works, such as Test, loses the focus: Tab goes on from it, not from the top)
+  let held = null;
+  m.addEventListener('focusin', (e) => { held = e.target; });
   document.addEventListener('keydown', onKey);
   sheets.push(sheet);
   document.body.append(ov);

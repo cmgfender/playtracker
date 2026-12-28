@@ -213,6 +213,8 @@ html.has-timer { --under-bars: 100px; }
   html.has-timer .main:has(.fab) { --under-bars: calc(var(--nav-h) + var(--safe-b) + 160px); }
 }
 :where(.main :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: calc(var(--chrome-top) + var(--toolbar-h, 0px) + 12px) var(--under-bars); }
+/* (in a sheet: clear of its title and its buttons, which stay in view over it) */
+:where(.modal .mb :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible) { scroll-margin-block: 76px 96px; }
 
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
