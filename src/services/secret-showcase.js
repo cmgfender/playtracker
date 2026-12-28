@@ -5,10 +5,6 @@ import { RARITIES } from './secret-rarity.js';
 import { secretTrophies } from './secret-trophies.js';
 import { bigCover } from './showcase.js';
 
-// Themes read from achievements, and cards about days in a row: gone when those are not to be shown.
-const ACHIEVEMENT_THEMES = new Set(['Sagas', 'Unlocks', 'Crossovers']);
-const STREAK_CARDS = new Set(['unbroken', 'moon', 'uWeek', 'uFortnight', 'vHoneymoon', 'vTwoLoves', 'vFortnight', 'vCenturion']);
-
 const tally = (cards, field) => {
   const out = new Map();
   for (const { card, found } of cards) {
@@ -26,9 +22,7 @@ const riddle = ({ theme, rarity, hint, close }) => ({ theme, rarity, hint, close
 
 /** `hide` holds the kinds of information turned off in Settings (show.js). */
 export function secretShowcase(db, { now = Date.now(), hide = new Set() } = {}) {
-  const deck = secretTrophies(db, now);
-  const shown = card => !(hide.has('achievements') && ACHIEVEMENT_THEMES.has(card.theme)) && !(hide.has('streaks') && STREAK_CARDS.has(card.id));
-  const found = deck.found.filter(shown), hints = deck.hints.filter(shown);
+  const { found, hints } = secretTrophies(db, now, hide);
   const cards = [...found.map(card => ({ card, found: true })), ...hints.map(card => ({ card, found: false }))];
   const rarities = tally(cards, 'rarity');
   return {
