@@ -1062,10 +1062,13 @@ export const xbox = {
     const headers = this.headers(account);
     const gap = spacer(1000);
     const updates = [];
-    // screenshots + game clips: two requests for the whole library, moments of real play
-    const captures = new Map();
+    // screenshots + game clips: two requests for the whole library, moments of real play (kept for an
+    // hour, read or not: the phone reads its titles in many small runs)
+    const capturesKey = `xbox:captures:${xuid}`;
+    const kept = ctx.cache?.get(capturesKey);
+    const captures = kept?.value ?? new Map();
     const reserve = Math.ceil(this.hourlyLimit(account) * 0.3);
-    for (const kind of ['screenshots', 'gameclips']) {
+    for (const kind of kept ? [] : ['screenshots', 'gameclips']) {
       if ((ctx.remainingBudget?.(this.hourlyLimit(account)) ?? 0) <= reserve) return { updates };
       try {
         await gap();
@@ -1075,6 +1078,7 @@ export const xbox = {
         ctx.warn?.(`Xbox ${kind}: ${err.message}`);
       }
     }
+    if (!kept) ctx.cache?.set(capturesKey, captures, 3_600_000);
     const pages = { ...(account.state.ach_pages || {}) };
     for (const e of entries) {
       if (ctx.stopped?.()) break;
