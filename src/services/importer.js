@@ -1500,7 +1500,7 @@ export function* exportChunks(db, format = 'json') {
     const m = h.manual;
     const win = m && (m.start || m.end) ? { start: iso(m.start), end: iso(m.end) } : {};
     const choice = h.mode === 'undated' ? { mode: 'undated', ...win }
-      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.ack ? { acknowledged: true } : {}), ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
+      : win.start || win.end ? { mode: 'auto', ...win, confirmed: !!m.confirmed, ...(m.confirmed && m.chunks?.length ? { chunks: m.chunks.map(([a, b, n, why]) => [iso(a), iso(b), n, why]), undated: m.undated || 0 } : {}), ...(m.stretches?.length ? { stretches: m.stretches.map(([a, b, n]) => [iso(a), iso(b), n]) } : {}) }
         : null;
     // (ENGINE-1: when tracking began, and the last-played date known from before it: a restore dates
     // history from the same evidence, never into weeks Vestigo was already watching)
@@ -1551,7 +1551,7 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed, ...(m.ack ? { acknowledged: true } : {}) } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -1599,6 +1599,8 @@ export function* exportChunks(db, format = 'json') {
       excluded: !!r.excluded, cover_url: r.cover_url, ...matchOf(r), ...datesOf(r), ...haveOf(r), ...historyOf(r), ...rowsOf(r), ...playthroughOf(r),
       sessions: sessions.all(r.id).map((s) => ({ ...sessionOf(s), ...sessionOrigin(revisions,s) })),
     };
+    // (dates you said are right, although something speaks against them)
+    if (rec.history && JSON.parse(r.hist || '{}').manual?.ack) rec.history = { ...rec.history, acknowledged: true };
     // (a list of its own: read as sessions, older versions would put them in the charts)
     const apart = uncharted.all(r.id).map(s => ({ ...sessionOf(s), ...sessionOrigin(revisions, s) }));
     if (apart.length) rec.uncharted_sessions = apart;
