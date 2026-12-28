@@ -8,7 +8,7 @@ import { httpJson, ProviderError } from '../providers/http.js';
 import { countedBy, connectedTwice } from './accountmerge.js';
 import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
-import { familyOf } from './platforms.js';
+import { familyOf, RETELLS } from './platforms.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
@@ -1083,6 +1083,9 @@ export class SyncService {
       // a session this sync recorded may be the same play another account's presence already counted
       const doubled = dropDoubledPresence(db);
       if (doubled) this.log.info(`Removed ${doubled} presence session${doubled > 1 ? 's' : ''} another account already counts`);
+      // or one a tracker told of first: a new game no account had yet
+      const retold = dropRetold(db, account, stats.new_sessions.map((x) => x.id));
+      if (retold) this.log.info(`Removed ${retold} session${retold > 1 ? 's' : ''} a tracker had told of before ${label}`);
       this.relearn();
       this.assume();
       const result = { sync_id: syncId, account_id: account.id, initial, ...stats, api_calls: counters.calls, duration_ms: Date.now() - startedAt };
@@ -2042,4 +2045,34 @@ export function dropDoubledPresence(db) {
     }
   });
   return remove.size;
+}
+
+/**
+ * A tracker that is told of play (a Home Assistant sensor, ActivityWatch) leaves a game to the account
+ * it is played on, once that account has it. A new game's first sitting can reach the tracker first,
+ * and was then counted by both. `ids`: the sessions this sync wrote; the tracker's session of the same
+ * sitting gives way to them, as it would have had it come second (see `told` in sync/exact.js). Only
+ * untouched ones: with a note or times of yours it stays. Undo brings it back for good, since only the
+ * sync that writes the platform's session looks.
+ */
+export function dropRetold(db, account, ids) {
+  if (!ids.length || RETELLS.has(account.platform)) return 0;
+  const rows = db.prepare(`SELECT DISTINCT r.id, r.minutes, r.entry_id, e.game_id
+    FROM json_each(?) n JOIN sessions s ON s.id = n.value JOIN entries mine ON mine.id = s.entry_id
+      JOIN entries e ON e.game_id = mine.game_id AND e.id != mine.id JOIN sessions r ON r.entry_id = e.id
+    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0
+      AND e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
+      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
+      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes
+      AND s.minutes * 2 >= r.minutes
+      AND (MIN(s.ended_at, r.ended_at) - MAX(s.started_at, r.started_at)) * 2 >= MIN(s.ended_at - s.started_at, r.ended_at - r.started_at)`)
+    .all(JSON.stringify(ids), JSON.stringify([...RETELLS]));
+  if (!rows.length) return 0;
+  correction(db, { kind: 'duplicate_play', label: 'Removed duplicate play confirmed by another account', scope: { games: [...new Set(rows.map((r) => r.game_id))] } }, () => {
+    for (const r of rows) {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(r.id);
+      db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(r.minutes, r.entry_id);
+    }
+  });
+  return rows.length;
 }
