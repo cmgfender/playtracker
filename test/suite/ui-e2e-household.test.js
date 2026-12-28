@@ -244,6 +244,138 @@ test('Household • on-device handoff, children see only approved games, and a s
   assert.deepEqual(other.pageErrors,[]);
 });
 
+test('Household • a scanned pairing opens code review and a cancelled request clears the code', {skip:skipReason || false,timeout:35000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-review-pair-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:375,height:750}});
+  const {page:phone,rec:other}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  for (const p of [page,phone]) p.setDefaultTimeout(7000);
+  const click=(p,name)=>p.getByRole('button',{name,exact:true}).click();
+  const dialog=page.locator('dialog[open]');
+  await page.request.post(server.origin+'/api/v1/auth/login',{data:{password:'solo example'}});
+  const setup=await page.request.post(server.origin+'/api/v1/household/setup',{
+    headers:{'X-Vestigo-Household':'1'},data:{household:'Game night',name:'Alex',current:'solo example',password:'my owner pass'},
+  });
+  assert.equal(setup.status(),200);
+  await page.goto(server.origin+'/settings#household');
+  await click(page,'Devices');
+  await click(page,'Pair device');
+  await phone.goto(await dialog.getByLabel('Private link').inputValue());
+  await phone.locator('[name=device]').fill('Kitchen tablet');
+  await click(phone,'Pair device');
+  const code=await phone.locator('.hh-code').innerText();
+  await dialog.getByRole('heading',{name:'Pair Kitchen tablet with Alex?'}).waitFor();
+  assert.equal(await dialog.locator('.hh-code').innerText(),code);
+  assert.equal(await dialog.getByLabel('Private link').count(),0);
+  await click(phone,'Check approval');
+  await phone.getByText(/Waiting for approval/).waitFor();
+  await click(dialog,'Cancel');
+  const row=page.locator('#household .hh-line').filter({hasText:'Kitchen tablet'});
+  await click(row,'Cancel');
+  await row.waitFor({state:'hidden'});
+  await click(phone,'Check approval');
+  await phone.getByRole('heading',{name:'Pairing ended'}).waitFor();
+  assert.equal(await phone.locator('.hh-code').count(),0);
+  assert.equal((await phone.request.get(server.origin+'/api/v1/games')).status(),401);
+  await click(page,'Devices');
+  await click(page,'Pair device');
+  const {page:tablet,rec:last}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  tablet.setDefaultTimeout(7000);
+  await tablet.goto(await dialog.getByLabel('Private link').inputValue());
+  await click(tablet,'Pair device');
+  assert.equal(await tablet.locator('.hh-code').innerText(),await dialog.locator('.hh-code').innerText());
+  await click(dialog,'Codes match');
+  await dialog.waitFor({state:'hidden'});
+  await click(tablet,'Check approval');
+  await tablet.locator('.shell').waitFor();
+  assert.deepEqual([...rec.pageErrors,...other.pageErrors,...last.pageErrors],[]);
+});
+
+test('Household • namesakes get distinct choices on a shared screen and private co-op invitations', {skip:skipReason || false,timeout:45000},async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-names-'));
+  const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
+  const browser=await chromium.launch();
+  t.after(async ()=>{await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const {page,rec}=await openPage(browser,server.origin,{viewport:{width:320,height:640}});
+  page.setDefaultTimeout(5500);
+  const devices=new Map();
+  const call=async (client,route,data)=>{
+    const res=await client.request.post(server.origin+'/api/v1/'+route,{
+      data,headers:{'X-Vestigo-Household':'1',...devices.get(client)},
+    });
+    assert.equal(res.status(),200,route);
+    const out=await res.json();
+    if (out.device) devices.set(client,{'X-Vestigo-Device':out.device});
+    return out;
+  };
+  const owner=(route,data)=>call(page,route,data);
+  await owner('auth/login',{password:'solo example'});
+  await owner('household/setup',{household:'Friday games',name:'Alex',current:'solo example',password:'my owner pass'});
+  async function invite(password) {
+    const other=await browser.newPage();
+    const {token}=await owner('household/add',{name:'Sam',role:'Member',color:1});
+    const {me}=await call(other,'household/accept',{token,password,device:'Phone'});
+    return {other,me};
+  }
+  const ocean=await invite('first member pass');
+  const violet=await invite('second member pass');
+  const game=await owner('games',{title:'Bridge Club'});
+  for (const minutes of [20,45]) await owner('sessions',{game_id:game.id,minutes,note:'Private play note'});
+  await page.goto(server.origin+'/settings#household');
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await click('Share with household');
+  const dialog=page.locator('dialog[open]');
+  const recipients=dialog.locator('[name=recipient]');
+  await recipients.waitFor();
+  assert.deepEqual((await recipients.locator('option').allTextContents()).slice(1),['Sam · Ocean','Sam · Violet']);
+  const submit=dialog.getByRole('button',{name:'Share',exact:true});
+  await page.route('**/api/v1/sessions?game_id=*',route=>route.abort(),{times:1});
+  await recipients.selectOption(ocean.me.id);
+  await dialog.getByText(/Couldn’t load sessions/).waitFor();
+  assert.equal(await submit.isDisabled(),true);
+  await click('Try again');
+  const sessions=dialog.locator('[name=session]');
+  await sessions.waitFor();
+  await recipients.selectOption(violet.me.id);
+  await sessions.waitFor();
+  const preview=dialog.locator('.hh-share-summary');
+  for (const minutes of [20,45]) {
+    const option=sessions.locator('option').filter({hasText:minutes+' min'});
+    await sessions.selectOption(await option.getAttribute('value'));
+    const summary=await preview.innerText();
+    assert.ok(summary.includes('Sam · Violet') && summary.includes(minutes+' min'));
+    assert.doesNotMatch(summary,/Private play note|Sam · Ocean/);
+  }
+  await click('Share');
+  await dialog.waitFor({state:'hidden'});
+  const offers=async p=>(await call(p,'household/view',{})).sharedGames;
+  assert.deepEqual(await offers(ocean.other),[]);
+  const [offer]=await offers(violet.other);
+  assert.equal(offer.minutes,45);
+  assert.doesNotMatch(JSON.stringify(offer),/Private play note/);
+  await call(violet.other,'household/save',{offer:offer.id});
+  await click('Switch member');
+  await page.getByRole('heading',{name:'Who’s here?'}).waitFor();
+  await page.addStyleTag({content:'html { font-size: 150% !important; }'});
+  for (const color of ['Ocean','Violet']) {
+    const tile=page.getByRole('button',{name:'Sam, '+color,exact:true});
+    assert.ok((await tile.innerText()).includes(color));
+  }
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.doesNotMatch(await page.locator('body').innerText(),/Bridge Club|Private play note/);
+  await page.getByRole('button',{name:'Sam, Violet'}).press('Enter');
+  await page.getByText('Sam · Violet',{exact:true}).waitFor();
+  await page.locator('[name=password]').fill('second member pass');
+  await click('Unlock');
+  await page.locator('.shell').waitFor();
+  const minutes=async p=>(await (await p.request.get(server.origin+'/api/v1/games')).json()).total_minutes;
+  assert.equal(await minutes(page),45);
+  assert.equal(await minutes(ocean.other),0);
+  assert.deepEqual(rec.pageErrors,[]);
+});
+
 test('Household • two phones assign console play, confirm it privately, then lock the shared screen', {skip:skipReason || false, timeout:60000}, async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'vestigo-console-'));
   const server=await startApp({dbFile:path.join(dir,'library.db'),password:'solo example'});
