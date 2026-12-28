@@ -1,12 +1,14 @@
 // What a game itself counted about you: matches won in Halo, headshots in Counter-Strike. Xbox calls them a
 // game's "hero" stats and shows them on its page; Steam keeps them beside the achievements. They are read with
 // the key you connected the account with, when a page that shows them is opened, and again only after you
-// played. Destiny's come with the syncs of a Bungie account (providers/bungie.js). Vestigo adds nothing of its
+// played. Destiny's come with the syncs of a Bungie account (providers/bungie.js), and Overwatch's from Blizzard's file
+// (services/overwatch.js). Vestigo adds nothing of its
 // own to them and counts no hours from them.
 import { ProviderError, httpJson, noAnswer, spacer } from '../providers/http.js';
 import { unwrap, envelopeCode } from '../providers/xbox.js';
 import { providers } from '../providers/index.js';
 import { DESTINY } from '../providers/bungie.js';
+import { overwatchKept } from './overwatch.js';
 import { normalizeTitle } from './titles.js';
 import { TtlCache, cached } from './achievements.js';
 import { parseAccount } from './sync.js';
@@ -140,7 +142,7 @@ export class GameStats {
       const stats = parse(c.stats, []);
       if (stats.length) byGame.get(c.game_id).push({ entry_id: c.entry_id, platform: c.platform, account_name: c.account_name, title: c.title, read_at: c.read_at, stats });
     }
-    for (const { game_id, ...copy } of this.destiny(ids)) byGame.get(game_id).unshift(copy);
+    for (const { game_id, ...copy } of [...this.destiny(ids), ...overwatchKept(this.db, ids)]) byGame.get(game_id).unshift(copy);
     return { games: [...byGame].filter(([, copies]) => copies.length).map(([game_id, copies]) => ({ game_id, copies })), waiting };
   }
 

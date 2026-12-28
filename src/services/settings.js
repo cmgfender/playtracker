@@ -139,6 +139,7 @@ export class Settings {
     delete s.old_times_fixed; // (services/old-times.js)
     delete s.last_account_id;
     delete s.retired_change_id;
+    delete s.overwatch_stats;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
     s.webhook_token_set = !!s.webhook_token;
