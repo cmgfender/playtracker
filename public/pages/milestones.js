@@ -226,7 +226,7 @@ function recordsGrid(life, r) {
 
 /** The firsts of a career, oldest first: the first game, achievement, rare unlock, platinum, launch-day game. */
 function firstsRow(m) {
-  const xs = m.reached.filter((x) => x.value === 1 && FIRST_KINDS.includes(x.kind) && x.day).sort((a, b) => (a.day < b.day ? -1 : 1));
+  const xs = m.reached.filter((x) => x.value === 1 && FIRST_KINDS.includes(x.kind) && x.day).sort((a, b) => a.day.localeCompare(b.day) || (b.kind === 'games') - (a.kind === 'games')); // (the first game before what was done in it)
   if (xs.length < 2) return '';
   return `<section class="tc-sec" id="tc-firsts"><h2>Firsts</h2><ol class="tc-firsts">${xs.map((x) => `<li><span class="tc-dot"></span><div><div class="tc-what">${words(x)}</div>${x.detail ? `<div class="small muted">${esc(x.detail)}</div>` : ''}<div class="tiny muted">${esc(whenReached(x))}</div></div></li>`).join('')}</ol></section>`;
 }

@@ -780,6 +780,7 @@ function almostCard(m) {
     // (and, at the last 30 days' pace, around when: the server's eta)
     const eta = x.eta ? ` · ~${new Date(`${x.eta}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
     if (/hours$/.test(x.kind)) return (n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`) + eta;
+    if (x.kind === 'career_years') return n < 1 ? 'under a year to go' : `${plural(Math.ceil(n), 'year')} to go`;
     return ['streak', 'weeks'].includes(x.kind) ? `${plural(Math.ceil(n), x.kind === 'weeks' ? 'week' : 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
   };
   const what = (x) => (x.game_id && x.title ? esc(x.text).replace(esc(x.title), `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : esc(x.text));
