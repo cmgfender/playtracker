@@ -92,6 +92,19 @@ export function homeNews(db, now = Date.now()) {
   });
 }
 
+/**
+ * The game played last (of those on that day, the one played longest over all), of those not hidden. Asked for with every
+ * picture, every minute or so: the day comes from the end of the index, and only that day's games are added up.
+ */
+function lastPlayed(db) {
+  const day = db.prepare(`SELECT p.day FROM play_days p CROSS JOIN games g ON g.id = p.game_id
+    WHERE p.excluded = 0 AND p.estimated = 0 AND g.hidden = 0 ORDER BY p.day DESC LIMIT 1`).get()?.day;
+  if (!day) return null;
+  return { day, ...db.prepare(`SELECT g.id, g.title, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id
+    WHERE g.hidden = 0 AND g.id IN (SELECT game_id FROM play_days WHERE excluded = 0 AND estimated = 0 AND day = ?)
+    ORDER BY (SELECT SUM(p.minutes) FROM play_days p WHERE p.game_id = g.id AND p.excluded = 0 AND p.estimated = 0) DESC, g.id LIMIT 1`).get(day) };
+}
+
 /** The figures that change only with the library or the day. */
 function figures(db, weekStartsOn, now) {
   const today = dayKey(now);
@@ -144,8 +157,7 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
   const t = timerState(db, now);
   const tg = t.running && t.game ? game.get(t.game.id) : null;
   const g = glance(db, { weekStartsOn, now });
-  const last = db.prepare(`SELECT g.id, g.title, g.cover_url, m.cover_image, MAX(p.day) day FROM play_days p JOIN games g ON g.id = p.game_id LEFT JOIN game_meta m ON m.game_id = g.id
-    WHERE p.excluded = 0 AND p.estimated = 0 AND g.hidden = 0 GROUP BY g.id ORDER BY day DESC, SUM(p.minutes) DESC LIMIT 1`).get();
+  const last = lastPlayed(db);
   const streak = computeStreaks(streakDays(db), now);
   const home = homeSettings(db);
   return {

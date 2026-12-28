@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../src/server.js';
 import { LIBRARY_READS } from '../../src/db.js';
-import { libraryMemo, unmarkedMemo, listMemo, ownedMemo, sessionMemo, titleMemo } from '../../src/services/stats.js';
+import { libraryMemo, unmarkedMemo, listMemo, ownedMemo, sessionMemo, titleMemo, copyTitleMemo } from '../../src/services/stats.js';
 import { rebuildRollups, flushRollups } from '../../src/services/rollup.js';
 import { clock, local } from './helpers/sessions-stats-harness.js';
 
@@ -23,9 +23,9 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-library-'));
 const file = path.join(dir, 'library.db');
 const PAGES = ['/summary', '/stats?range=all', '/stats?range=year:2025&platform=steam', '/stats/lifetime', '/stats/year/2025', '/stats/years', '/stats/heatmap?year=2025',
   '/stats/facts?limit=50', '/stats/milestones?limit=200', '/stats/records', '/stats/findings?range=all', '/stats/timeline?range=all', '/stats/punchcard', '/stats/library', '/stats/tags',
-  '/stats/pace', '/stats/platforms', '/stats/backlog', '/stats/session-lengths', '/stats/year-over-year', '/stats/style?range=all', '/stats/trophy-case', '/stats/achievements',
+  '/stats/pace', '/stats/platforms', '/stats/backlog', '/stats/session-lengths', '/stats/year-over-year', '/stats/style?range=all', '/stats/trophy-case', '/stats/secret-trophies', '/stats/achievements',
   '/achievements/overview', '/legends', '/legends/career/all', '/franchises', '/franchises/halo', '/showcase', '/suggest?mode=auto&count=3&seed=4', '/glance', '/games/1', '/games/1/stats', '/games/1/stats?group=week&estimates=exclude', '/stats?range=all&game_id=1', '/stats/heatmap?year=2025&game_id=1', '/games?limit=5', '/games?limit=5&sort=trending&played=true', '/games/2/checkup',
-  '/librarian', '/librarian/checkup', '/statuses/suggestions'];
+  '/librarian', '/librarian/checkup', '/statuses/suggestions', '/duplicates'];
 const steady = (v) => JSON.stringify(v, (k, x) => (/^(generated_at|now|as_of|server_time)$/.test(k) ? undefined : x));
 
 let kept; let afresh;
@@ -132,7 +132,7 @@ test('a row taken away or added, in each of them', async () => {
 
 test('a note, a rating, a setting and a sync that finds nothing new keep them; what they read drops them', async () => {
   const { db } = kept;
-  const parts = { library: libraryMemo, unmarked: unmarkedMemo, owned: ownedMemo, lists: listMemo, titles: titleMemo, sessions: sessionMemo };
+  const parts = { library: libraryMemo, unmarked: unmarkedMemo, owned: ownedMemo, lists: listMemo, titles: titleMemo, sessions: sessionMemo, copyTitles: copyTitleMemo };
   const holds = (p) => { let ran = 0; parts[p](db, 'probe', () => { ran++; return 1; }); return !ran; };
   const dropped = (sql) => {
     for (const p of Object.keys(parts)) holds(p);
@@ -146,9 +146,10 @@ test('a note, a rating, a setting and a sync that finds nothing new keep them; w
   for (const sql of ["UPDATE games SET notes = 'n', rating = 4, favorite = 1, updated_at = 5 WHERE id = 2", "INSERT INTO settings(key, value) VALUES ('probe', '1')",
     'UPDATE entries SET playtime_min = playtime_min, meta = meta, last_synced_at = 9, ach_at = 9', 'UPDATE achievements SET name = name, unlocked = unlocked, updated_at = 9']) assert.deepEqual(dropped(sql), [], sql);
   assert.deepEqual(dropped("UPDATE games SET status = 'dropped' WHERE id = 1"), ['library']);
-  assert.deepEqual(dropped("UPDATE games SET title = 'Other' WHERE id = 1"), ['library', 'unmarked', 'titles']);
+  assert.deepEqual(dropped("UPDATE games SET title = 'Other' WHERE id = 1"), ['library', 'unmarked', 'titles', 'copyTitles']);
   assert.deepEqual(dropped("DELETE FROM game_tags WHERE game_id = 2"), ['library', 'unmarked', 'titles']);
   assert.deepEqual(dropped('UPDATE entries SET playtime_min = playtime_min + 1 WHERE id = 1'), ['library', 'unmarked', 'owned']);
+  assert.deepEqual(dropped('UPDATE entries SET game_id = 2 WHERE id = 1'), ['library', 'unmarked', 'owned', 'copyTitles']);
   assert.deepEqual(dropped("UPDATE sessions SET note = 'late' WHERE id = 3"), ['library', 'unmarked', 'sessions']);
   assert.deepEqual(dropped('UPDATE achievements SET unlocked = 1 - unlocked WHERE id = 7'), ['library', 'unmarked', 'owned', 'lists']);
 });

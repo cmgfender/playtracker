@@ -76,7 +76,7 @@ export function playedOnThisDay(db, { now = Date.now() } = {}) {
     const thisYear = Number(today.slice(0, 4));
     const mmdd = today.slice(5);
     const tracked = filter('p', { estimates: 'exclude' });
-    const rows = playRows(db, `SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.day, p.game_id HAVING m >= ?`, ...tracked.args, mmdd, `${thisYear}-01-01`, PLAYED_MIN);
+    const rows = playRows(db, `SELECT p.day, p.game_id, SUM(p.minutes) m ${tracked.sql} AND p.day IN (SELECT value FROM json_each(?)) GROUP BY p.day, p.game_id HAVING m >= ?`, ...tracked.args, inEarlierYears(db, mmdd, thisYear), PLAYED_MIN);
     const games = new Map(db.prepare('SELECT id, title, hidden FROM games').all().map((g) => [g.id, g]));
     const best = new Map();
     for (const x of rows) {
@@ -125,6 +125,14 @@ export function playedOnThisDay(db, { now = Date.now() } = {}) {
     };
     return [...best.values(), ...unlocked.values()].sort((a, b) => b.day.localeCompare(a.day)).map(said);
   });
+}
+
+/** This date (MM-DD) in every earlier year with tracked play, as JSON: looked up by day, where every day of play was gone through. */
+function inEarlierYears(db, md, thisYear) {
+  const first = db.prepare('SELECT MIN(day) d FROM play_days WHERE excluded = 0 AND estimated = 0').get().d;
+  const days = [];
+  for (let y = first ? Number(first.slice(0, 4)) : thisYear; y < thisYear; y++) days.push(`${String(y).padStart(4, '0')}-${md}`);
+  return JSON.stringify(days);
 }
 
 /**
@@ -179,7 +187,7 @@ function ranking(db, { now, today, weekStartsOn }) {
       }
     }
     // the biggest day of a game: looked up for the few games with a long day on this date
-    const long = playRows(db, `SELECT p.game_id, p.day, SUM(p.minutes) m ${tracked.sql} AND substr(p.day, 6) = ? AND p.day < ? GROUP BY p.game_id, p.day HAVING m >= ?`, ...tracked.args, md, `${thisYear}-01-01`, PEAK_MIN);
+    const long = playRows(db, `SELECT p.game_id, p.day, SUM(p.minutes) m ${tracked.sql} AND p.day IN (SELECT value FROM json_each(?)) GROUP BY p.game_id, p.day HAVING m >= ?`, ...tracked.args, inEarlierYears(db, md, thisYear), PEAK_MIN);
     const peakOf = db.prepare(`SELECT MAX(m) m FROM (SELECT SUM(p.minutes) m ${tracked.sql} AND p.game_id = ? GROUP BY p.day)`);
     for (const x of long) {
       const life = lives.get(x.game_id);

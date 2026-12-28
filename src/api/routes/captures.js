@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
-import { captureCatalog, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
+import { captureCatalog, captureCatalogText, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
 import { libraryMemo } from '../../services/stats.js';
 
@@ -229,7 +229,7 @@ export function registerCaptures(router,app) {
   router.get('/api/v1/captures/library',c=>{
     allowed(c);
     const identitiesOnly=c.query.scope==='games';
-    if (identitiesOnly || c.query.since==null) return captureCatalog(app.db,{identitiesOnly,manualLabels:true});
+    if (identitiesOnly || c.query.since==null) return captureCatalogText(app.db,{identitiesOnly,manualLabels:true});
     let fresh=null;
     const read=()=>fresh ??= slim(captureCatalog(app.db,{manualLabels:true}));
     const revision=libraryMemo(app.db,'captures-library',()=>createHash('sha256').update(JSON.stringify(read())).digest('base64url').slice(0,22));
