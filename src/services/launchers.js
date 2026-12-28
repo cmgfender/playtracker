@@ -123,8 +123,20 @@ const parts = (name) => String(name).replace(/\\/g, '/').split('/').filter(Boole
 /** A file of an upload: its bytes, and its text once somebody reads it. */
 export function appFile(name, data) {
   let text = null;
-  return { name, data, get text() { return text ??= data.toString('utf8'); } };
+  return { name, data, get text() { return text ??= textOf(data); } };
 }
+/** Text as a PC may save it: UTF-16 when it says so, UTF-8, or else the older Windows letters. */
+function textOf(b) {
+  if (b[0] === 0xff && b[1] === 0xfe) return b.subarray(2).toString('utf16le');
+  const s = b.toString('utf8');
+  if (!s.includes('\uFFFD')) return s;
+  let high = 0;
+  for (const x of b) if (x > 127) high++;
+  // (mostly other bytes: another alphabet, which these letters would only garble; a real "unknown letter" sign stays)
+  return high * 8 < b.length && !Buffer.from(s, 'utf8').equals(b) ? b.toString('latin1').replace(/[\x80-\x9f]/g, (c) => WINDOWS[c.charCodeAt(0) - 128]) : s;
+}
+// the letters Windows has at 128 to 159, where Latin-1 has none
+const WINDOWS = [...'€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ'];
 const sizeOf = (f) => f.data?.length ?? f.text.length;
 const readJson = (f) => { try { return JSON.parse(f.text.replace(/^\uFEFF/, '')); } catch { return null; } };
 /** 20240115T203000, the way EmulationStation writes a moment (local time). */
@@ -151,7 +163,11 @@ export function dateReader(values) {
     const s = String(v || '').trim();
     const m = re.exec(s);
     if (!m) return /^\d{4}-\d\d-\d\d/.test(s) ? s : undefined;
-    return day ? `${m[4]}-${pad(day === 1 ? m[3] : m[1])}-${pad(day === 1 ? m[1] : m[3])}` : undefined;
+    if (!day) return undefined;
+    // ("8:15 PM", "20:15:00": the time of day, when the file has it)
+    const t = /^[,\s]+(\d{1,2}):([0-5]\d)(?::[0-5]\d)?(?:\s*([ap])\.?m\.?)?$/i.exec(s.slice(m[0].length));
+    const hour = t && (t[3] ? (Number(t[1]) % 12) + (lower(t[3]) === 'p' ? 12 : 0) : Number(t[1]));
+    return `${m[4]}-${pad(day === 1 ? m[3] : m[1])}-${pad(day === 1 ? m[1] : m[3])}${t && hour < 24 ? `T${pad(hour)}:${t[2]}` : ''}`;
   };
 }
 

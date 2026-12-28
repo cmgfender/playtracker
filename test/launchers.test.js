@@ -4,6 +4,7 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
+import { appFile } from '../src/services/launchers.js';
 import { createApp } from '../src/server.js';
 import { startApp, guardNetwork, restoreNetwork, clock, local } from './suite/helpers/sessions-stats-harness.js';
 import { tx } from '../src/db.js';
@@ -42,9 +43,20 @@ describe('reading names, dates and XML', () => {
     for (const [name, key] of [['Super Nintendo Entertainment System', 'snes'], ['Sony Playstation 2', 'ps2'], ['Nintendo 64', 'n64'], ['Sega Genesis', 'genesis'], ['PC (Windows)', 'pc'], ['Windows', 'pc'],
       ['Steam', 'steam'], ['Epic', 'epic'], ['Epic Games Store', 'epic'], ['EA app', 'ea'], ['Neo Geo', 'neogeo'], ['', '']]) assert.equal(platformKey(name), key, name);
   });
+  test('a file saved in Windows’ own letters or in UTF-16 keeps its names', () => {
+    const list = '<gameList><game><name>Pokémon – Assassin’s Creed™</name><gametime>7260</gametime></game></gameList>';
+    const windows = Buffer.from([...list].map((c) => ({ '–': 0x96, '’': 0x92, '™': 0x99 })[c] ?? c.charCodeAt(0)));
+    const wide = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(list, 'utf16le')]);
+    for (const data of [Buffer.from(list), windows, wide]) assert.equal(appFiles([appFile('roms/gba/gamelist.xml', data)]).rows[0].title, 'Pokémon – Assassin’s Creed™');
+    assert.equal(appFile('x', Buffer.from('a real \uFFFD sign')).text, 'a real \uFFFD sign');
+  });
   test('slash dates: one day over 12 settles the file, and an unsettled file gives none', () => {
     assert.equal(dateReader(['3/4/2024', '25/12/2023'])('3/4/2024'), '2024-04-03');
-    assert.equal(dateReader(['3/4/2024 8:15 PM', '12/25/2023'])('3/4/2024 8:15 PM'), '2024-03-04');
+    assert.equal(dateReader(['3/4/2024 8:15 PM', '12/25/2023'])('3/4/2024 8:15 PM'), '2024-03-04T20:15');
+    assert.equal(dateReader([])('31.12.2023 0:05:09'), undefined);
+    assert.equal(dateReader(['31.12.2023'])('31.12.2023 0:05:09'), '2023-12-31T00:05');
+    assert.equal(dateReader(['31.12.2023'])('31.12.2023 12:05 AM'), '2023-12-31T00:05');
+    assert.equal(dateReader(['31.12.2023'])('31.12.2023 99:05'), '2023-12-31');
     assert.equal(dateReader(['3/4/2024'])('3/4/2024'), undefined);
     assert.equal(dateReader(['3.4.2024'])('3.4.2024'), '2024-04-03');
     assert.equal(dateReader([])('2024-04-03 10:00'), '2024-04-03 10:00');
