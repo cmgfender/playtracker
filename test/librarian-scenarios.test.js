@@ -292,7 +292,8 @@ for (const runtime of ['server','ios']) {
     const data=r.data || r.body;
     assert.match(data.error,/GoldenEye 007 is already in your library/);
     assert.equal(data.details.pickIndex,1);
-    assert.deepEqual(s.db.prepare('SELECT title FROM games').all().map(x=>x.title),[bond.title]);
+    // (a title with several releases on record is kept with the year of the one it is)
+    assert.deepEqual(s.db.prepare('SELECT title FROM games').all().map(x=>x.title),[`${bond.title} (${bond.year})`]);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }
