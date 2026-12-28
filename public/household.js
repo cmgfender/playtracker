@@ -29,6 +29,7 @@ function scrub() {
 function conceal() {
   document.title = 'Vestigo';
   document.body.replaceChildren();
+  document.body.classList.remove('hh-covered');
   scrub();
 }
 export function leaveHousehold(path='/', notify=true) {
@@ -109,24 +110,46 @@ window.addEventListener('storage',e => {
   }
 });
 
-async function request(action, body={}) {
-  let r,data;
+// A sign-in page can answer an API request, even with HTTP 200. Never
+// follow a redirect with a password, or trust a gateway's JSON as Vestigo.
+export const gatewayLink='<a class="btn" href="/" target="_blank" rel="noopener noreferrer">Open sign-in</a>';
+function unavailable() {
+  return Object.assign(new Error('Server unavailable. Check your connection to '+location.host+' and try again.'),{offline:true});
+}
+async function readHousehold(path,options) {
+  let r;
   try {
-    r = await fetch('/api/v1/household/'+action,{
-      method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
-      signal:globalThis.AbortSignal?.timeout?.(action==='setup'?120000:15000),
-      headers:{ 'Content-Type':'application/json', 'X-Vestigo-Household':'1',
-        ...(family?.device ? { 'X-Vestigo-Device':family.device } : {}) },
-      body:JSON.stringify(body),
+    r=await fetch('/api/v1/'+path,{
+      credentials:'same-origin',cache:'no-store',redirect:'manual',...options,
     });
-    if (r.status === 401 && family?.me) leaveHousehold();
-    data = await r.json();
-    if (data?.error==='offline') throw new Error();
-  } catch {
-    throw Object.assign(new Error('Server unavailable. Check your connection to '+location.host+' and try again.'),{offline:true});
+  } catch { throw unavailable(); }
+  const marked=r.headers.get('X-Vestigo-Household')==='1';
+  if (r.type==='opaqueredirect' || (!marked && (r.status===401 || r.status===403 ||
+      (r.ok && /text\/html/i.test(r.headers.get('Content-Type') || ''))))) {
+    throw Object.assign(new Error('Sign in to your gateway in a new tab. Then return here and try again.'),{proxySignIn:true});
   }
+  const status=path==='auth/status';
+  if (r.headers.has('X-Vestigo-Offline') || r.redirected || (!marked && !status)) throw unavailable();
+  if (!status && r.status===401 && family?.me) leaveHousehold();
+  const data=await r.json().catch(()=>null);
+  if (!data || data.error==='offline') throw unavailable();
+  if (status && (!r.ok || typeof data.authenticated!=='boolean' ||
+      typeof data.auth_enabled!=='boolean' || Boolean(data.household)!==marked)) throw unavailable();
   if (!r.ok) throw new Error(data.error || 'Please try again.');
   return data;
+}
+
+export function householdStatus() {
+  return readHousehold('auth/status',{signal:globalThis.AbortSignal?.timeout?.(9000)});
+}
+
+function request(action, body={}) {
+  return readHousehold('household/'+action,{
+    method:'POST',signal:globalThis.AbortSignal?.timeout?.(action==='setup'?120000:15000),
+    headers:{'Content-Type':'application/json','X-Vestigo-Household':'1',
+      ...(family?.device ? {'X-Vestigo-Device':family.device} : {})},
+    body:JSON.stringify(body),
+  });
 }
 
 function bind(host, run) {
@@ -140,7 +163,10 @@ function bind(host, run) {
     try { await run(key,id,form ? Object.fromEntries(new FormData(form)) : {}); }
     catch (err) {
       const alert = host.querySelector('.hh-error');
-      if (alert) alert.textContent = err.message || 'Server unavailable. Please try again.';
+      if (alert) {
+        alert.textContent = err.message || 'Server unavailable. Please try again.';
+        if (err.proxySignIn) alert.insertAdjacentHTML('beforeend',' '+gatewayLink);
+      }
     } finally { busy=false; host.removeAttribute('aria-busy'); }
   }
   host.onclick = e => {
@@ -209,13 +235,19 @@ function menu() {
   });
 }
 
-export function startHousehold(st) {
+// Clear the fragment before the first request. Only the retry closure needs it.
+export function takeHouseholdLink() {
+  const match=/^#(join|check-household)=([\w-]{24})$/.exec(window.location?.hash || '');
+  if (!match) return;
+  history.replaceState(null,'','/');
+  return match[1]==='join'?{token:match[2]}:{probe:match[2]};
+}
+
+export function startHousehold(st,{token,probe}={}) {
   family=st.household;
   if (!family) return false;
   const pending=pendingAction();
   if (pending) { closeScreen(pending); return true; }
-  const token = /^#join=([\w-]{24})$/.exec(location.hash)?.[1];
-  const probe = /^#check-household=([\w-]{24})$/.exec(location.hash)?.[1];
   if (probe || token || !family.me || family.unavailable) {
     scrub();
     history.replaceState(null,'','/');
@@ -234,10 +266,11 @@ export function startHousehold(st) {
         page('Checking connection…','','',()=>{});
         try {
           const {code}=await request('answer-check',{id:probe});
+          if (typeof code!=='string' || !/^\d{6}$/.test(code)) throw unavailable();
           page('Connection confirmed',details('Enter this code on the device that started the check.')+
             '<code class="hh-code">'+clean(code)+'</code>'+details('This checks the route to '+location.host+'. It does not sign you in or join a household.'),'Done',done);
         } catch (err) {
-          page('Couldn’t confirm this address',details(err.message)+button('back','Back to Vestigo'),'Try again',key=>key==='back'?done():answer());
+          page('Couldn’t confirm this address',details(err.message)+(err.proxySignIn?gatewayLink:'')+button('back','Back to Vestigo'),'Try again',key=>key==='back'?done():answer());
         }
       };
       answer();
@@ -263,7 +296,8 @@ export function startHousehold(st) {
               });
           });
       }).catch(err => {
-        if (err.offline) page('Server unavailable',details(err.message)+button('back','Cancel'),'Try again',
+        if (err.offline || err.proxySignIn) page(err.proxySignIn?'Sign in to your gateway':'Server unavailable',
+          details(err.message)+(err.proxySignIn?gatewayLink:'')+button('back','Cancel'),'Try again',
           key=>key==='back'?leaveHousehold():inspect());
         else page('Invitation unavailable', details(err.message)+button('back','Back to Vestigo'),'',()=>leaveHousehold());
       });
@@ -306,7 +340,11 @@ export function startHousehold(st) {
   }
 
   // Avoid showing a previous document from the browser's back-forward cache.
-  window.addEventListener('pagehide',()=>{ document.body.style.visibility='hidden'; });
+  function cover() {
+    document.body.style.visibility='hidden';
+    document.body.classList.add('hh-covered');
+  }
+  window.addEventListener('pagehide',cover);
   window.addEventListener('pageshow',e=>{ if(e.persisted) leaveHousehold('/',false); });
   document.addEventListener('click',e=>{ if(e.target.closest('[data-hh-menu]')) menu(); });
   let checking=false, hiddenAt=0;
@@ -315,25 +353,39 @@ export function startHousehold(st) {
     if (family.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
     checking=true;
     try {
-      const r=await fetch('/api/v1/auth/status',{cache:'no-store',signal:globalThis.AbortSignal?.timeout?.(9000)});
-      const current = (await r.json()).household;
+      const current = (await householdStatus()).household;
       if (current?.device !== family.device || current?.unavailable) return leaveHousehold('/',false);
       if (document.hidden || leaving || changing) return;
       if (current.shared && hiddenAt && Date.now()-hiddenAt>=60000) return closeScreen('lock');
       family=current;
       hiddenAt=0;
       document.querySelector('#hh-retry')?.remove();
+      document.body.classList.remove('hh-covered');
       document.body.style.visibility='';
-    } catch {
-      if (!leaving && !changing && hiddenAt && !document.hidden && !document.querySelector('#hh-retry')) {
-        const retry=document.createElement('main');
+    } catch (err) {
+      if (leaving || changing || document.hidden || (!hiddenAt && !err.proxySignIn)) return;
+      hiddenAt ||= Date.now();
+      cover();
+      // A modal sheet may already be open. Keep the retry controls above it.
+      let retry=document.querySelector('#hh-retry');
+      if (!retry) {
+        retry=document.createElement('dialog');
         retry.id='hh-retry';
-        retry.className='login';
+        retry.className='hh-dialog';
         retry.style.visibility='visible';
-        retry.innerHTML='<div class="card hh-stack"><h2>Server unavailable</h2>'+details('Reconnect to verify your library.')+button('retry','Try again',true)+'</div>';
-        retry.onclick=check;
+        retry.setAttribute('aria-labelledby','hh-retry-title');
+        retry.oncancel=e=>e.preventDefault();
+        retry.onclick=e=>{ if (e.target.closest('[data-hh="retry"]')) check(); };
         document.body.append(retry);
       }
+      const reason=err.proxySignIn?'gateway':'offline';
+      if (retry.open && retry.dataset.reason===reason) return;
+      retry.dataset.reason=reason;
+      const title=err.proxySignIn?'Sign in to your gateway':'Server unavailable';
+      retry.innerHTML='<div class="hh-stack"><h2 id="hh-retry-title">'+title+'</h2>'+
+        (err.proxySignIn?details(err.message)+gatewayLink:details('Reconnect to verify your library.'))+
+        button('retry','Try again',true)+'</div>';
+      if (!retry.open) retry.showModal();
     }
     finally { checking=false; }
   }
@@ -341,7 +393,7 @@ export function startHousehold(st) {
     if (changing || leaving) return;
     if (document.hidden) {
       hiddenAt ||= Date.now();
-      document.body.style.visibility='hidden';
+      cover();
     } else check();
   });
   setInterval(check,15000);
