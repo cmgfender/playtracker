@@ -6,8 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import { providers } from '../src/providers/index.js';
 import { createApp } from '../src/server.js';
+import { SCHEMA_VERSION } from '../src/db.js';
 
 const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
 const sam = { name:'Sam', password:'Sam plays here', device:'Phone' };
@@ -809,19 +811,61 @@ test('only the household’s own copy is used, and one from a newer Vestigo is n
   await a.alex.act('unlock', { name:'Alex', password:owner.password });
 });
 
-test('the copy before an upgrade of a member’s library stays in that member’s folder, also with a backup folder set', async t => {
+/** Everything goes to another disk while `run` does its work. */
+async function onDisk(folder, run) {
+  process.env.VESTIGO_BACKUP_DIR = folder;
+  try { return await run(); } finally { delete process.env.VESTIGO_BACKUP_DIR; }
+}
+
+test('the copy before an upgrade of a member’s library goes to a folder of their own, also with a backup folder set', async t => {
   const {alex, client, restart, stop, dir} = await fixture(t);
   await alex.setup();
   const { me } = await alex.add(client());
-  stop();
-  const library = new DatabaseSync(path.join(dir, me.id, 'library.db'));
-  const { user_version:version } = library.prepare('PRAGMA user_version').get();
-  library.exec('PRAGMA user_version=' + (version-1));
-  library.close();
+  const upgrades = folder => fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => /before-v/.test(f)).length : 0;
+  const older = () => {
+    stop();
+    const library = new DatabaseSync(path.join(dir, me.id, 'library.db'));
+    library.exec('PRAGMA user_version=' + (SCHEMA_VERSION-1));
+    library.close();
+  };
+  const own = path.join(dir, me.id, 'backups'), shared = path.join(dir, '..', 'shared');
+  older();
+  await restart();
+  assert.equal(upgrades(own), 1);
+  older();
+  await onDisk(shared, restart);
+  assert.equal(upgrades(own), 1);
+  assert.equal(upgrades(path.join(shared, 'household', me.id)), 1);
+  assert.equal(upgrades(shared), 0);
+});
+
+test('members’ backups go to the chosen backup folder, seen by nobody else, and bring a lost household back', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
   const shared = path.join(dir, '..', 'shared');
-  process.env.VESTIGO_BACKUP_DIR = shared;
-  try { await restart(); } finally { delete process.env.VESTIGO_BACKUP_DIR; }
-  const upgrades = folder => fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => /before-v/.test(f)) : [];
-  assert.equal(upgrades(path.join(dir, me.id, 'backups')).length, 1);
-  assert.deepEqual(upgrades(shared), []);
+  await onDisk(shared, restart);
+  await alex.setup();
+  const phone = client();
+  const { me } = await onDisk(shared, () => alex.add(phone));
+  await phone.request('games', { title:'Only Sam' });
+  const saved = await phone.request('backups', {});
+  const own = path.join(shared, 'household', me.id);
+  assert.deepEqual(fs.readdirSync(own), [saved.name]);
+  assert.ok(!fs.existsSync(path.join(dir, me.id, 'backups')));
+  assert.match(JSON.stringify(await phone.request('backups')), new RegExp(saved.name));
+  assert.doesNotMatch(JSON.stringify(await alex.request('backups')), new RegExp(saved.name));
+  await alex.request('backups/'+saved.name, null, 404);
+
+  // the household's folder gone: the list comes back by itself, the library from its backup as HOUSEHOLDS.md says
+  stop();
+  fs.rmSync(dir, { recursive:true });
+  await onDisk(shared, restart);
+  await alex.act('unlock', { name:'Alex', password:owner.password });
+  await phone.act('unlock', sam, 503);
+  stop();
+  fs.mkdirSync(path.join(dir, me.id));
+  const packed = fs.readFileSync(path.join(own, saved.name));
+  fs.writeFileSync(path.join(dir, me.id, 'library.db'), saved.name.endsWith('.gz') ? gunzipSync(packed) : packed);
+  await onDisk(shared, restart);
+  await phone.act('unlock', sam);
+  assert.equal((await phone.request('games')).items[0].title, 'Only Sam');
 });

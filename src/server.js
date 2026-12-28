@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
 import { noteLeft } from './services/filecheck.js';
-import { Backups, backupBeforeUpgrade } from './services/backup.js';
+import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
 import { Igdb } from './services/igdb.js';
 import { sendSummary } from './services/webhook.js';
@@ -349,7 +349,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       fs.existsSync(dbFile+'.household/members.db') && !fs.statSync(dbFile,{throwIfNoEntry:false})?.size) {
     throw new Error('Original household library unavailable. Restore the data folder before starting.');
   }
-  const privateBackups = memberLibrary && dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'backups') : undefined;
+  const privateBackups = memberLibrary ? memberBackupDir(dbFile) ?? undefined : undefined;
   backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server' });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
