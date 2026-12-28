@@ -396,6 +396,17 @@ function countUnlocks(db, now) {
   });
 }
 
+/** Of the sessions with play from 3 to 8 am: those begun before 4 (`late`), and the first begun from 5 on of each day (`early`, when it began). */
+function nightAndMorning(rows) {
+  const late = []; const early = []; let last = '';
+  for (const { started_at, ended_at, confidence } of statementRows(rows)) {
+    const h = new Date(started_at).getHours();
+    if (h < 4 || h > 7) late.push({ started_at, ended_at });
+    else if (h > 4 && confidence === 'exact') { const day = dayKey(started_at); if (day !== last) { last = day; early.push(started_at); } }
+  }
+  return { late, early };
+}
+
 function career(db, now, today, { names: series, notAGame }, marked, finished) {
   {
     // (a big library asks for the day of the same moments hundreds of thousands of times: each answer is
@@ -674,10 +685,8 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
           marks: !due.length ? [] : db.prepare(`SELECT i + ${before} i, t FROM (SELECT s.sort_time t, ROW_NUMBER() OVER (${inOrder}) i ${some} ${inOrder} LIMIT ${due.at(-1)})
             WHERE i IN (${due.join(',')}) ORDER BY i`).all(),
           long: MARKS.long_session.map((h) => (longest >= h * 60 ? first.get(h * 60) : undefined)),
-          late: db.prepare(`SELECT s.started_at, s.ended_at ${some} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-            AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (3, 4)) ${inOrder}`).all(),
-          early: db.prepare(`SELECT s.started_at t ${some} AND s.confidence = 'exact' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-            AND s.id IN (SELECT session_id FROM play_hours WHERE hour IN (5, 6, 7)) ${inOrder}`).all().map((s) => s.t),
+          ...nightAndMorning(db.prepare(`SELECT s.started_at, s.ended_at, s.confidence ${some} AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
+            AND s.id IN (SELECT session_id FROM play_hours WHERE hour BETWEEN 3 AND 7) ${inOrder}`)),
         };
       });
       return {

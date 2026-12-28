@@ -39,9 +39,9 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   assert.equal(await card.locator('.sc-clue').count(),0);
   const theme = name => page.locator(`[data-sc-theme="${name}"]`);
   assert.equal(await page.locator('[data-sc-theme]').count(),21);
-  for (const [name,n] of [['Clock',20],['Stopwatch',20],['Rituals',22],['Credits',22],['100%',19],['Variety',19],['Wordplay',20],['Title pairs',20],['Calendar',23],['Expert',34],
-    ['Sagas',46],['Unlocks',45],['Perfect timing',30],['Scavenger hunts',25],['Release dates',20],['Hardware',15],
-    ['Crossovers',20],['Treasure maps',20],['Strange dates',20],['Dares',20],['Devotion',20]]) {
+  for (const [name,n] of [['Clock',23],['Stopwatch',24],['Rituals',22],['Credits',25],['100%',21],['Variety',19],['Wordplay',20],['Title pairs',30],['Calendar',27],['Expert',38],
+    ['Sagas',60],['Unlocks',50],['Perfect timing',40],['Scavenger hunts',25],['Release dates',20],['Hardware',15],
+    ['Crossovers',34],['Treasure maps',30],['Strange dates',30],['Dares',24],['Devotion',23]]) {
     await theme(name).click();
     assert.equal(await page.locator('[data-sc-theme][aria-pressed=true]').count(),1);
     assert.equal(await theme(name).locator('circle').count(),n);
