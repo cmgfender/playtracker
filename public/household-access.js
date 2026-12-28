@@ -40,7 +40,7 @@ function recipes(host,port) {
     tailscale:{
       group:'private',name:'Tailscale · Unraid',guide:'https://docs.unraid.net/unraid-os/system-administration/secure-your-server/tailscale/',
       steps:['In Unraid → Docker, edit Vestigo. Enable Use Tailscale and give this container its own name.',
-        'Choose Serve and check that the internal HTTP port is 7720. Apply. Open the sign-in link in the container log to approve it.',
+        'Set Tailscale Serve to Serve and Tailscale Serve Port to 7720. Apply. Approve the container from the sign-in link in its log.',
         'Share only this machine with each person. Have them connect Tailscale on their phone. Use the container’s HTTPS address ending in .ts.net.'],
       copy:['Container port','7720'],hint:'Serve stays private. Funnel would put the entire app on the public internet.',
     },
@@ -112,34 +112,57 @@ function recipes(host,port) {
 
 // The public host may already be a proxy. Never suggest it as an upstream
 // or paste arbitrary input into a command or configuration fragment.
-export function mountAccessGuide(dialog,access,initial,clean) {
+// Accept only an HTTP origin with an explicit host port. Values here go
+// into examples the owner may paste in a terminal or a proxy configuration.
+function destination(value) {
+  const match=/^(?:http:\/\/)?([a-z0-9.-]+):(\d{1,5})\/?$/i.exec(value.trim());
+  if (!match || +match[2]<1 || +match[2]>65535) return null;
+  const host=match[1].toLowerCase();
+  if (host.length>253 || host.split('.').some(s=>!s || s.length>63 || s.startsWith('-') || s.endsWith('-'))) return null;
+  try {
+    if (new URL('http://'+host).hostname!==host || /(^|\.)localhost$|^(127\.|0\.)/.test(host)) return null;
+  } catch { return null; }
+  return {host,port:String(+match[2])};
+}
+
+export function mountAccessGuide(dialog,access,initial,clean,previous) {
   const root=dialog.querySelector('.hh-guide');
   const local=location.protocol==='http:' && !['localhost','127.0.0.1','0.0.0.0'].includes(location.hostname)
     && /^(?:[\w-]+|[\w.-]+\.(?:lan|local|home\.arpa)|10\.[\d.]+|192\.168\.[\d.]+|172\.(?:1[6-9]|2\d|3[01])\.[\d.]+)$/i.test(location.hostname);
-  const host=local?location.hostname:'tower';
-  const port=local?location.port || '80':'7720';
-  const ways=recipes(host,port);
+  const suggested=local ? location.hostname+':'+(location.port || '80') : '';
+  const ways=recipes('tower','7720');
   root.innerHTML='<div class="hh-paths" role="group" aria-label="How will they connect?">'+groups.map(([key,title])=>
     '<button type="button" data-route="'+key+'">'+title+'</button>').join('')+'</div>'+
     '<p class="small muted" data-intro></p><label class="hh-field">Set up with<select class="input" name="way"></select></label>'+
+    '<div class="hh-target"><label class="hh-field">Server and port<input name="destination" class="input" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="tower:7720" maxlength="268" aria-describedby="hh-target-help"></label>'+
+    '<p id="hh-target-help" class="small muted">Use the server name or LAN IP and the host port from Unraid → Docker → Vestigo → Edit → WebUI Port.</p></div>'+
     '<div class="hh-recipe"></div>';
+  const field=root.querySelector('[name=destination]');
+  field.value=previous ?? suggested;
+  field.addEventListener('keydown',e=>{ if (e.key==='Enter') { e.preventDefault(); field.blur(); } });
   const way=root.querySelector('[name=way]');
   const snippet=(label,value)=>'<div class="hh-snippet"><div><strong>'+clean(label)+'</strong>'+
     '<button type="button" class="btn" data-copy-setting aria-label="Copy '+clean(label)+'">Copy</button></div>'+
     '<code tabindex="0">'+clean(value)+'</code><span role="status" class="hh-feedback"></span></div>';
   const show=()=>{
-    const item=ways[way.value];
+    const fixed=['tailscale','traefik'].includes(way.value);
+    field.closest('.hh-target').hidden=fixed;
+    const input=destination(field.value);
+    const item=input ? recipes(input.host,input.port)[way.value] : ways[way.value];
+    const example=!fixed && !input;
+    field.setAttribute('aria-invalid',String(example && !!field.value));
     const caution=item.group==='private'?'':'This route reaches the whole app. Keep access restricted. Never forward the app port through your router.';
     root.querySelector('.hh-recipe').innerHTML=
       '<p data-provider>'+clean(item.name)+'</p><ol>'+item.steps.map(s=>'<li>'+clean(s)+'</li>').join('')+'</ol>'+
-      snippet(...item.copy)+
-      (!local && !['tailscale','traefik'].includes(way.value)?'<p class="small muted">Example values use tower and port 7720. Substitute the server name and mapped port where needed.</p>':'')+
+      (example ? '<p class="hh-route small" role="status">'+
+        (field.value?'Enter a server and port like tower:7720. Leave out passwords and paths.':'These steps use tower:7720 as an example. Enter your server and port above to get copyable settings.')+'</p>' :
+        snippet(...item.copy))+
       (item.hint?'<p class="small muted">'+clean(item.hint)+'</p>':'')+
       (caution?'<p class="small muted">'+caution+'</p>':'')+
       '<a class="link" href="'+clean(item.guide)+'" rel="noreferrer noopener" target="_blank">Open '+clean(item.name.split(' · ')[0])+' guide ↗</a>'+
       '<details><summary>Server and container settings</summary>'+
       '<p class="small muted">Use the LAN address and the port mapped to 7720. On the same Docker network, use the container name and internal port 7720. Avoid localhost across containers.</p>'+
-      '<p class="small muted">In Unraid → Docker, edit Vestigo. Add each variable by name and value, then apply and restart. Confirm HTTPS works at home first.</p>'+
+      '<p class="small muted">In Unraid → Docker → Vestigo → Edit, expand the advanced settings. Check Secure cookie and Trust proxy before adding new variables. Apply to restart. Confirm HTTPS works at home first.</p>'+
       snippet('Secure cookies · '+(access.secureCookie?'On':'Off'),'VESTIGO_SECURE_COOKIE=true')+
       '<p class="small muted">Requires HTTPS for sign-in, including at home.</p>'+
       snippet('Trust proxy · '+(access.trustProxy?'On':'Off'),'VESTIGO_TRUST_PROXY=true')+
@@ -153,6 +176,7 @@ export function mountAccessGuide(dialog,access,initial,clean) {
     show();
   };
   way.onchange=show;
+  field.addEventListener('input',show);
   root.addEventListener('click',async e=>{
     const group=e.target.closest('[data-route]')?.dataset.route;
     if (group) { choose(group); return; }
@@ -169,5 +193,5 @@ export function mountAccessGuide(dialog,access,initial,clean) {
     }
   });
   choose(ways[initial].group,initial);
-  return way;
+  return {way,field};
 }
