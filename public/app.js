@@ -512,6 +512,17 @@ export function api(path, options = {}) {
   return saving.get(key);
 }
 
+/** What the API says of a field, in the words of the form it came from ("ended_at" is no box on the screen). */
+const FIELD_SAID = {
+  'started_at is not a valid time': 'Check the start time.',
+  'ended_at is not a valid time': 'Check the end time.',
+  'ended_at must be after started_at': 'Choose an end time after the start time.',
+  'first_played_at is not a valid time': 'Check the day you started playing.',
+  'last_played_at is not a valid time': 'Check the day you last played.',
+  'last_played_at must be after first_played_at': 'Choose a last day after the first.',
+  'cover_url must start with http://, https:// or data:image/': 'The cover’s address must start with https://',
+};
+
 async function send(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only.'), { status: 403 });
@@ -605,7 +616,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
     const edit = game.confirm(method, res.status, data);
     if (edit) await reviseSavedGames(edit);
   }
-  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
+  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : FIELD_SAID[data?.error] || data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (restore) {
     if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
@@ -988,6 +999,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const top = () => [...document.querySelectorAll('.overlay:not(.closing)')].pop() === ov;
   const close = () => {
     if (!ov.isConnected || ov.classList.contains('closing')) return;
+    // (its save went through while it asked whether to discard: the question goes with it)
+    if (asking) for (const s of sheets.slice(sheets.indexOf(sheet) + 1).reverse()) s.close();
     document.removeEventListener('keydown', onKey);
     if (sheets.includes(sheet)) sheets.splice(sheets.indexOf(sheet), 1);
     sheet.drop();
@@ -1034,7 +1047,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   };
   // Back on an Android phone closes the sheet, not the page under it (elsewhere: the popstate listener)
   let watcher = null;
-  const sheet = { leave, drop: () => watcher?.destroy() };
+  const sheet = { leave, close, drop: () => watcher?.destroy() };
   const watchBack = () => {
     if (typeof window.CloseWatcher !== 'function' || !matchMedia('(pointer: coarse)').matches || !ov.isConnected || ov.classList.contains('closing')) return;
     sheet.drop();
@@ -1055,7 +1068,10 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0]; const last = f[f.length - 1];
     const a = document.activeElement;
-    if (!m.contains(a)) { if (!a?.closest('#toasts')) { e.preventDefault(); first.focus(); } return; }
+    if (!m.contains(a)) {
+      if (!a?.closest('#toasts')) { e.preventDefault(); (f.includes(held) ? held : first).focus(); }
+      return;
+    }
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
   // (words selected with the mouse and let go beside the sheet are no tap beside it, and on a phone the
@@ -1066,7 +1082,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     typing = e.pointerType !== 'mouse' && unsaved() && !!document.activeElement?.matches(WRITTEN) && m.contains(document.activeElement);
   });
   ov.addEventListener('click', (e) => {
-    const beside = e.target === ov && (!down || down === ov);
+    // (a sheet that is saving is inert: a second tap on its button lands here, and is no tap beside it)
+    const beside = e.target === ov && (!down || down === ov) && !m.inert;
     down = null;
     if (e.target.closest('[data-close]')) close();
     else if (beside && typing) document.activeElement?.blur?.();
@@ -1098,8 +1115,20 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
   if (window.vestigoApp) dragSheet(m, leave, haptic);
-  // (a field left as the finger comes down puts the keyboard away and moves the sheet: × would slip from under it)
-  if (window.vestigoApp) mh.addEventListener('mousedown', (e) => { if (e.target.closest('[data-close]')) e.preventDefault(); });
+  // a field left as the finger comes down puts the keyboard away and moves the sheet: the button would
+  // slip from under it and the tap be lost. So the field keeps the focus until the click, and is left then.
+  if (window.vestigoApp) {
+    const typingIn = () => { const a = document.activeElement; return a?.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])') && m.contains(a) ? a : null; };
+    const pressed = (e) => (e.target.closest('input, select, textarea') ? null : e.target.closest('button, summary, a[href]'));
+    m.addEventListener('mousedown', (e) => { if (pressed(e) && typingIn()) e.preventDefault(); });
+    m.addEventListener('click', (e) => {
+      const b = e.isTrusted && pressed(e); const field = b && typingIn();
+      if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help')) { field.blur(); b.focus({ preventScroll: true }); }
+    }, true);
+  }
+  // (a button that is off while it works, such as Test, loses the focus: Tab goes on from it, not from the top)
+  let held = null;
+  m.addEventListener('focusin', (e) => { held = e.target; });
   document.addEventListener('keydown', onKey);
   sheets.push(sheet);
   document.body.append(ov);
@@ -1125,7 +1154,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     twin.className = 'btn sm primary mh-go';
     twin.tabIndex = -1;
     twin.setAttribute('aria-hidden', 'true'); // the footer button stays the one assistive tech uses
-    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
+    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; twin.hidden = go.hidden; };
     copy();
     new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
     twin.addEventListener('mousedown', (e) => e.preventDefault()); // it shows only while a field has the focus: keep it there until the click

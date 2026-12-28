@@ -34,7 +34,7 @@ export function checkTracked(db, gameId, p) {
   // play after an account began tracking it is tracked (or was missed: a session, not a playthrough)
   const after = synced.find((e) => (p.end || p.start) && (p.end || p.start) > tracked(e));
   if (after) {
-    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}, so play after that is already counted. Add play for any it missed.`);
+    throw new HttpError(400, `${BRAND.name} has tracked ${after.account_name} since ${new Date(tracked(after)).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}, so play after that is already counted. If it missed some, add it day by day, with its hours.`);
   }
   return synced;
 }
@@ -96,6 +96,9 @@ export function readPlaythrough(db, gameId, b, { now = Date.now() } = {}) {
     const d = new Date(rel); d.setMonth(d.getMonth() + 3);
     start = rel; end = Math.min(now, d.getTime());
   }
+  // ("26" typed for the year is the year 26: kept, the play stood there as "26")
+  const first = new Date(1950, 0, 1).getTime();
+  if ((start != null && start < first) || (end != null && end < first)) throw new HttpError(400, 'Check the year: play is dated 1950 or later.');
   if (start && end && end < start) throw new HttpError(400, 'last_played_at must be after first_played_at');
   if ((start && start > now + DAY) || (end && end > now + DAY)) throw new HttpError(400, 'A playthrough is play you did: its dates cannot be in the future');
   const minutes = b.minutes == null || b.minutes === '' ? 0 : Number(b.minutes);

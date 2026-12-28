@@ -61,7 +61,8 @@ export async function sessions(view, stale) {
   // cursor, and a deletion can let another game reuse its id. Never replace
   // a version the user selected with one from a later page.
   const displayed = new Map();
-  const range = () => periodRange(f.period, f);
+  // (the later day typed under From is no empty range: the days between the two, whichever is which)
+  const range = () => periodRange(f.period, f.period === 'custom' && f.from && f.to && f.from > f.to ? { from: f.to, to: f.from } : f);
   const fetchPage = (reset, limit = PAGE) => {
     const p = new URLSearchParams({ limit: String(limit), kind: f.kind, versions: '1' });
     if (!reset && cursor) p.set('before', cursor);
