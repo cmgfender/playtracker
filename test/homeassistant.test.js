@@ -8,7 +8,8 @@ import { SyncService } from '../src/services/sync.js';
 import { Settings } from '../src/services/settings.js';
 import { providers } from '../src/providers/index.js';
 import { dayKey } from '../src/services/stats.js';
-import { homeNews } from '../src/services/homeassistant.js';
+import { homeNews, homeState } from '../src/services/homeassistant.js';
+import { rebuildRollups } from '../src/services/rollup.js';
 
 const MIN = 60_000; const HOUR = 60 * MIN;
 const WEBHOOK = 'http://ha.test:8123/api/webhook/abc';
@@ -204,4 +205,36 @@ test('the same trophy earned by two accounts is news twice', () => {
   const ids = homeNews(db, now).filter((n) => n.type === 'trophy').map((n) => n.id);
   assert.equal(ids.length, 2);
   assert.equal(new Set(ids).size, 2);
+});
+
+test('the game played last: the latest tracked day not of a hidden game, and of two that day the one played longest', () => {
+  const db = openDb(':memory:');
+  try {
+    const now = new Date(2026, 5, 10, 12).getTime();
+    const play = (id, day, minutes, kind = 'play') => {
+      const at = new Date(2026, 5, day, 9).getTime();
+      db.prepare("INSERT INTO sessions(entry_id, kind, source, minutes, window_start, window_end, started_at, ended_at, created_at) VALUES (?, ?, 'manual', ?, ?, ?, ?, ?, ?)").run(id, kind, minutes, at, at + minutes * MIN, at, at + minutes * MIN, at);
+      rebuildRollups(db);
+    };
+    const last = () => homeState(db, { now }).last_played?.title ?? null;
+    ['Aster', 'Briar', 'Cedar'].forEach((title, i) => {
+      db.prepare('INSERT INTO games(id, title, norm_title, created_at, updated_at) VALUES (?, ?, ?, 1, 1)').run(i + 1, title, title.toLowerCase());
+      db.prepare("INSERT INTO entries(id, game_id, title, platform, ext_id, first_seen_at) VALUES (?, ?, ?, 'manual', ?, 1)").run(i + 1, i + 1, title, title);
+    });
+    assert.equal(last(), null);
+    play(1, 4, 300);
+    play(2, 4, 90);
+    assert.equal(last(), 'Aster');
+    play(2, 6, 20);
+    assert.equal(last(), 'Briar');
+    play(1, 6, 10);
+    assert.equal(last(), 'Aster', 'less of it that day, more of it over all');
+    play(3, 8, 30);
+    assert.equal(last(), 'Cedar');
+    db.exec('UPDATE games SET hidden = 1 WHERE id = 3');
+    assert.equal(last(), 'Aster');
+    db.exec('UPDATE entries SET excluded = 1 WHERE id = 1');
+    rebuildRollups(db);
+    assert.equal(last(), 'Briar');
+  } finally { db.close(); }
 });

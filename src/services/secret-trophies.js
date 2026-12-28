@@ -1,7 +1,8 @@
 // Personal discoveries live alongside the milestone shelves. Each one has
 // two clues. Its name and the games behind it only leave here once earned.
-import { statementRows } from '../util.js';
-import { addDays, dayKey, memo, parseDay } from './stats.js';
+import { scanRows, statementRows } from '../util.js';
+import { Columns } from './columns.js';
+import { addDays, dayKey, libraryMemo, nextDay, parseDay, sittingParts, startOfDay } from './stats.js';
 import { calendar, collections } from './secret-cards.js';
 import { titleFacts, titlePatterns } from './secret-titles.js';
 import { ago } from './secret-days.js';
@@ -23,8 +24,13 @@ export function secretTrophies(db, now = Date.now()) {
   const today = dayKey(now);
   // A dated session entered just ahead of the clock must become eligible
   // when it ends, even without another write.
-  return memo(db, 'secret-trophies:' + today, () => collect(db, now, today),
-    { valid: result => now >= result.at && (result.next == null || now < result.next) }).deck;
+  let result, after = '';
+  do {
+    result = libraryMemo(db, 'secret-trophies:' + today + after, () => collect(db, now, today));
+    after = ':' + result.next;
+  } while (result.next != null && now >= result.next);
+  // (a clock set back: an answer worked out later may know of a session that has not ended yet)
+  return (now < result.at ? collect(db, now, today) : result).deck;
 }
 
 const monthNumber = day => Number(day.slice(0,4)) * 12 + Number(day.slice(5,7)) - 1;
@@ -67,6 +73,35 @@ function collect(db, now, today) {
   found.sort((a, b) => b.day.localeCompare(a.day));
   hints.sort((a, b) => Number(b.today) - Number(a.today) || (b.close || '').localeCompare(a.close || ''));
   return { at: now, next, deck: { found, hints } };
+}
+
+const SITTING = { entry: 'int', id: 'int', a: 'num', b: 'num', minutes: 'num', exact: 'int' };
+/**
+ * Every sitting a story can be told of, by when its evidence starts (never by sync, insert or edit order): from `a`
+ * to `b`, `exact` when those are its own times and not a sync's. In one or two lists, those of before the last few
+ * months kept while they stand: a big library has tens of thousands, and reading them was most of the work.
+ */
+const sittings = (db) => sittingParts(db, 'story-sittings', (from, to) => new Columns(SITTING, scanRows(db, `SELECT * FROM (
+    SELECT s.entry_id entry, s.id, s.minutes, ${EXACT} exact, CASE WHEN ${EXACT} THEN s.started_at ELSE s.window_start END a, CASE WHEN ${EXACT} THEN s.ended_at ELSE s.window_end END b
+    FROM sessions s ${from == null ? 'NOT INDEXED' : ''} JOIN entries e ON e.id=s.entry_id
+    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') != 'gap' AND e.excluded=0
+      ${from == null ? '' : `AND s.sort_time >= ${from}`} ${to == null ? '' : `AND s.sort_time < ${to}`})
+  WHERE b > a ORDER BY a, id`)));
+const EXACT = `(s.confidence IS 'exact' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND s.ended_at > s.started_at
+  AND abs(s.ended_at - s.started_at - s.minutes * 60000) < 60000)`;
+
+/** Those lists gone through as one, in order: calls `each(list, n)`. */
+function inOrder(lists, each) {
+  const [x, y] = lists;
+  if (!y) { for (let n = 0; n < x.length; n++) each(0, n); return; }
+  const [xa, xi, ya, yi] = [x.field('a'), x.field('id'), y.field('a'), y.field('id')];
+  let i = 0;
+  for (let n = 0; n < y.length; n++) {
+    const a = ya(n);
+    while (i < x.length && (xa(i) < a || (xa(i) === a && xi(i) < yi(n)))) each(0, i++);
+    each(1, n);
+  }
+  while (i < x.length) each(0, i++);
 }
 
 function playStories(db, now, today, earn, close, odd) {
@@ -115,29 +150,25 @@ function playStories(db, now, today, earn, close, odd) {
     }
     solos.shift();
   }
-  // Sort by the start of the evidence, never by sync, insert or edit order.
-  const sessions = db.prepare(`SELECT e.id entry, e.game_id id, g.title, g.completed_on done,
-    CASE WHEN s.confidence = 'exact' AND s.ended_at > s.started_at
-      AND abs(s.ended_at - s.started_at - s.minutes * 60000) < 60000 THEN s.started_at END precise,
-    s.window_start, s.window_end, s.ended_at, s.minutes
-    FROM sessions s JOIN entries e ON e.id=s.entry_id JOIN games g ON g.id=e.game_id
-    WHERE s.kind='play' AND s.minutes > 0 AND s.source != 'inferred' AND COALESCE(s.basis, '') != 'gap'
-      AND e.excluded=0 AND g.hidden=0
-    ORDER BY COALESCE(precise, s.window_start), s.id`);
-  for (const row of statementRows(sessions)) {
-    const { id, title, precise } = row;
-    const a = precise ?? row.window_start;
-    const b = precise != null ? row.ended_at : row.window_end;
-    if (a == null || b == null || b <= a) continue;
-    if (b > now) { next = Math.min(next ?? b, b); continue; }
-    const day = dayKey(a);
-    const last = dayKey(b - 1);
+  const games = new Map(); // copy -> its game
+  for (const row of statementRows(db.prepare('SELECT e.id entry, g.id, g.title, g.completed_on done FROM entries e JOIN games g ON g.id=e.game_id WHERE e.excluded=0 AND g.hidden=0'))) games.set(row.entry, row);
+  const lists = sittings(db);
+  const [entryAt, aAt, bAt, minutesAt, exactAt] = ['entry', 'a', 'b', 'minutes', 'exact'].map((k) => lists.map((l) => l.field(k)));
+  let from = 0, to = 0, on = ''; // the day looked at last, from its midnight to the next
+  inOrder(lists, (list, n) => {
+    const of = games.get(entryAt[list](n));
+    if (!of) return;
+    const a = aAt[list](n), b = bAt[list](n), exact = !!exactAt[list](n);
+    if (b > now) { next = Math.min(next ?? b, b); return; }
+    if (a >= to || a < from) { from = startOfDay(a); to = nextDay(from); on = dayKey(a); }
+    const day = on;
     // A sync window proves a play day only if all its minutes fit on it.
-    if (precise == null && day !== last) continue;
+    if (!exact && b > to) return;
+    const { id, title } = of;
     if (group?.day !== day) {
       finishDay();
       yesterday = group?.day === ago(day, 1) ? group.games : null;
-      group = { day, weekday: new Date(a).getDay(), games: new Set(), rematch: [], reunions: new Map(),
+      group = { day, weekAgo: ago(day,7), weekday: new Date(a).getDay(), games: new Set(), rematch: [], reunions: new Map(),
         initials: new Map(), vowels: [], tokens: new Map(), titles: new Map(), subtitles: new Map(),
         sequels: new Map(), numbers: new Map(), lengths: new Map(), morning: new Set(),
         colours: [], openers: new Map(), closers: new Map(), newcomers: [], veteran: null, matches: new Map() };
@@ -159,7 +190,7 @@ function playStories(db, now, today, earn, close, odd) {
       monthDays: new Map(), recent: [], quarters: new Set(), blocks: new Set(),
     });
     const history = perGame.get(id);
-    if (row.done && row.done < day && fullDay(row.done)) earn('victory', day, [id], 'You returned to play after reaching 100%.', row.done);
+    if (of.done && of.done < day && fullDay(of.done)) earn('victory', day, [id], 'You returned to play after reaching 100%.', of.done);
     if (!group.games.has(id)) {
       const { games, rematch } = group;
       games.add(id);
@@ -177,13 +208,14 @@ function playStories(db, now, today, earn, close, odd) {
       master.visit(day, id, title, history);
       odd.visit(day, group.weekday, id, title, firstVisit);
     }
-    odd.copy(row.entry, id, day);
-    if (precise != null) {
-      timed(group, history, row, last, earn, close);
-      master.session(day, group.weekday, clock(precise), row);
-      odd.session(day, clock(precise), row);
+    odd.copy(of.entry, id, day);
+    if (exact) {
+      const row = { id, title, precise: a, ended_at: b, minutes: minutesAt[list](n) };
+      timed(group, history, row, b > to ? dayKey(b - 1) : day, earn, close);
+      master.session(day, group.weekday, clock(a), row);
+      odd.session(day, clock(a), row);
     }
-  }
+  });
   finishDay();
   finishMonth();
   return next;
@@ -354,7 +386,7 @@ function timed(group, history, row, last, earn, close) {
   if (minutes === 60) earn('hour', day, [id], 'This session lasted one whole hour.');
   if (minutes === 42) earn('answer', day, [id], 'Your session lasted 42 minutes.');
   if (clock(b) === 1439) earn('curfew', dayKey(b), [id], 'Your session ended at 11:59 pm.');
-  const weekAgo = ago(day,7);
+  const { weekAgo } = group;
   const appointments = history.appointments ??= new Map();
   for (const d of appointments.keys()) {
     if (d >= weekAgo) break;

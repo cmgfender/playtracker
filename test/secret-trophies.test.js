@@ -56,6 +56,22 @@ test('use the earliest qualifying day regardless of input order, once per discov
   assert.equal(read().found.length+read().hints.length,500);
 });
 
+test('play still to come counts once it has ended, with nothing written in between; a clock set back takes it away', t => {
+  const {db,play,read} = setup(t);
+  play(1,'2024-02-29');
+  play(2,'2024-10-31','10:45',10);
+  play(3,'2024-10-31','20:00',60);
+  const games = time => read(at('2024-10-31',time)).found.find(x => x.id === 'halloween')?.games.map(g => g.title) ?? null;
+  assert.equal(games('10:50'),null);
+  assert.deepEqual(games('10:55'),['Aurora']);
+  assert.deepEqual(games('21:30'),['Aurora']);
+  assert.equal(games('10:50'),null);
+  db.prepare('UPDATE games SET rating=5').run();
+  assert.deepEqual(games('21:30'),['Aurora']);
+  db.prepare('UPDATE games SET hidden=1 WHERE id=2').run();
+  assert.deepEqual(games('21:30'),['Ash']);
+});
+
 test('a sync window can establish a day but cannot earn a clock award', t => {
   const {play,read,found} = setup(t);
   play(1,'2024-02-29','06:05',5,{confidence:'pinned',start:at('2024-02-28')});

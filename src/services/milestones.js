@@ -17,7 +17,7 @@
 // career: of each kind, the three highest rungs this player has reached (and every career first).
 
 import { createHash } from 'node:crypto';
-import { statementRows } from '../util.js';
+import { statementRows, grouped } from '../util.js';
 import { dayKey, isKept, unnamedGames, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
 import { unlockList, achievementLists } from './ach-totals.js';
 import { franchiseIndex } from './franchises.js';
@@ -178,7 +178,7 @@ const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genr
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
 const platformName = (p) => PLATFORM[p] || PLAYED_ON[p] || (p ? p.replace(/^\w/, (c) => c.toUpperCase()) : p);
-const n = (x) => x.toLocaleString('en-US');
+const n = grouped;
 const ordinal = (x) => { const t = x % 100; return `${n(x)}${t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][x % 10] || 'th'}`; };
 /** "the 90s", "the 2000s", "the 2010s" */
 const decadeName = (y) => { const d = Math.floor(y / 10) * 10; return d >= 2000 ? `the ${d}s` : `the ${String(d).slice(2)}s`; };
@@ -439,38 +439,42 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
 
     // ---- playtime: in all, by year, by platform, in one game; and the decades with play
     const all = meter('hours');
-    const byYear = new Map(); const byPlat = new Map(); const byGame = new Map();
+    // (platforms and games by their place in the rows' own lists: a big library has a quarter of a million rows)
+    const byYear = new Map(); const byPlat = new Array(rows.plats.length); const byGame = new Array(rows.games.length);
     const lastPlat = new Map(); const lastGame = new Map();
     const decadesSeen = new Set();
     const own = rows.plats.map((p) => PLATFORM[p] || !['manual', 'import', 'imported', 'custom'].includes(p));
-    let on = -1; let year = null; let y = '';
+    let on = -1; let year = null; let y = ''; let dec = null; // (dec: a decade just begun)
     for (let i = 0; i < rows.length; i++) {
       const m = rows.m[i];
       if (rows.day[i] !== on) {
         on = rows.day[i]; const now4 = rows.days[on].slice(0, 4);
-        if (now4 !== y) { y = now4; year = byYear.get(y); if (!year) byYear.set(y, year = meter('year_hours')); }
+        if (now4 !== y) {
+          y = now4; year = byYear.get(y); if (!year) byYear.set(y, year = meter('year_hours'));
+          const d = Math.floor(Number(y) / 10); if (!decadesSeen.has(d)) decadesSeen.add(dec = d);
+        }
       }
       for (const h of pass(all, m)) hit('hours', h, when(i));
       for (const h of pass(year, m)) hit('year_hours', h, when(i), y);
       if (own[rows.plat[i]]) {
-        const p = rows.plats[rows.plat[i]];
-        let t = byPlat.get(p); if (!t) byPlat.set(p, t = meter('platform_hours'));
-        for (const h of pass(t, m)) hit('platform_hours', h, when(i), platformName(p));
-        lastPlat.set(p, rows.days[on]);
+        const t = byPlat[rows.plat[i]] ??= meter('platform_hours');
+        for (const h of pass(t, m)) hit('platform_hours', h, when(i), platformName(rows.plats[rows.plat[i]]));
+        t.last = on;
       }
-      const id = rows.games[rows.game[i]];
-      let g = byGame.get(id); if (!g) byGame.set(id, g = meter('game_hours'));
-      for (const h of pass(g, m)) hit('game_hours', h, when(i), titles.get(id), gameRef(id));
+      const g = byGame[rows.game[i]] ??= meter('game_hours');
+      for (const h of pass(g, m)) { const id = rows.games[rows.game[i]]; hit('game_hours', h, when(i), titles.get(id), gameRef(id)); }
       g.last = on;
-      const dec = Math.floor(Number(y) / 10);
-      if (!decadesSeen.has(dec)) { decadesSeen.add(dec); if (MARKS.decades.includes(decadesSeen.size)) hit('decades', decadesSeen.size, when(i), decadeName(Number(y))); }
+      if (dec != null) { if (MARKS.decades.includes(decadesSeen.size)) hit('decades', decadesSeen.size, when(i), decadeName(dec * 10)); dec = null; }
     }
     const total = all.m;
-    for (const [id, g] of byGame) lastGame.set(id, rows.days[g.last]);
+    // (every row counts one game; a platform has a total only where it is one of its own)
+    const gameMinutes = new Map(); const platMinutes = new Map();
+    byGame.forEach((g, i) => { gameMinutes.set(rows.games[i], g.m); lastGame.set(rows.games[i], rows.days[g.last]); });
+    byPlat.forEach((t, i) => { platMinutes.set(rows.plats[i], t.m); lastPlat.set(rows.plats[i], rows.days[t.last]); });
     // what only undated history reaches: reached, on no known day
     for (const h of crossed('hours', total / 60, lifeAll / 60)) hit('hours', h, null);
-    for (const [id, m] of lifeGame) for (const h of crossed('game_hours', (byGame.get(id)?.m || 0) / 60, m / 60)) hit('game_hours', h, null, titles.get(id), gameRef(id));
-    for (const [p, m] of lifePlat) if (PLATFORM[p]) for (const h of crossed('platform_hours', (byPlat.get(p)?.m || 0) / 60, m / 60)) hit('platform_hours', h, null, platformName(p));
+    for (const [id, m] of lifeGame) for (const h of crossed('game_hours', (gameMinutes.get(id) || 0) / 60, m / 60)) hit('game_hours', h, null, titles.get(id), gameRef(id));
+    for (const [p, m] of lifePlat) if (PLATFORM[p]) for (const h of crossed('platform_hours', (platMinutes.get(p) || 0) / 60, m / 60)) hit('platform_hours', h, null, platformName(p));
     ahead('hours', lifeAll / 60);
     ahead('year_hours', (byYear.get(today.slice(0, 4))?.m || 0) / 60, today.slice(0, 4));
 
