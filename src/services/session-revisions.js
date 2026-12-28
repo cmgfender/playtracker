@@ -2,6 +2,7 @@
 // start + duration as the importer. The index stays with the entry so
 // Undo, backup restore and a database snapshot also restore its decisions.
 import { createHash } from 'node:crypto';
+import { dayKey } from './stats.js';
 
 const stamp = (start, minutes) => createHash('sha256').update(start + ':' + minutes).digest('hex');
 const valid = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
@@ -20,6 +21,15 @@ export function rememberSessionEdit(db, previous, current) {
   index[before] = origin;
   if (after) index[after] = origin;
   db.prepare('UPDATE entries SET hist=? WHERE id=?').run(JSON.stringify(h),previous.entry_id);
+}
+
+// A date without a time is known by its noon. One read before noon is saved
+// earlier in the day, so the file's own time is its origin: the same file
+// read later, or an export of it, finds this sitting and adds no second one.
+export function rememberPlaced(history, named, start, minutes) {
+  const origin = stamp(named,minutes);
+  const index = history.session_revisions ||= {};
+  index[origin] = index[stamp(start,minutes)] = origin;
 }
 
 // Send only the opaque identity of an edited, still visible session. Never
@@ -80,6 +90,12 @@ export function sessionReplay(history, existing, incoming, { apart = false } = {
   const superseded = new Map();
   let changed = false;
   return {
+    /** Is it here as the file has it, only placed earlier in its day (rememberPlaced)? */
+    holds(start, minutes) {
+      const origin = stamp(start, minutes);
+      return known.has(origin) && existing.some(row => row.minutes === minutes && dayKey(row.started_at) === dayKey(start)
+        && index[stamp(row.started_at, row.minutes)] === origin);
+    },
     exact(start, minutes) {
       const key = stamp(start, minutes);
       const origin = index[key] || key;

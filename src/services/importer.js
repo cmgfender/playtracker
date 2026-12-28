@@ -4,6 +4,8 @@ import { copyPlatform, filePeriod, launchDay, localDay } from './release-evidenc
 import { importedStatus } from './status.js';
 import { fillDates } from './statusdates.js';
 import { tx } from '../db.js';
+import { nextDay, startOfDay } from './stats.js';
+import { rememberPlaced } from './session-revisions.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle, givenTitle, importedAccount } from './titles.js';
 import { scanRows, toTime, launchCount, HttpError, safeJson } from '../util.js';
@@ -313,6 +315,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     existing: db.prepare("SELECT COALESCE(started_at, window_start, window_end) started_at, minutes FROM sessions WHERE entry_id = ? AND kind = 'play'"),
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
+    dayLogged: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND basis = 'steam-day' AND started_at IS NULL AND window_start >= ? AND window_start < ? LIMIT 1"),
     insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
     savedSessions: db.prepare(`SELECT COALESCE(started_at, window_start, window_end) started_at, minutes, kind, note
       FROM sessions WHERE entry_id = ? AND (kind = 'play' OR (kind = 'baseline' AND source != 'inferred'))`),
@@ -515,7 +518,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     if (before) return before;
     const m = (byHand.get(norm) || []).filter((e) => !e.excluded);
     if (m.length !== 1) return null;
-    if (spans.some(([start, end]) => sameAsLogged(m[0].id, start, end))) return m[0];
+    if (spans.some(([start, end, , day]) => sameAsLogged(m[0].id, start, end, day))) return m[0];
     if (minutes && minutes > m[0].playtime_min * 1.05 + 60) return null;
     const first = firstLogged.get(m[0].id)?.t;
     return lastPlayed && first && lastPlayed < first - DAY ? null : m[0];
@@ -540,6 +543,24 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const room = Math.ceil((toTime(s.ended_at) - start) / MIN);
     return room > 0 && minutes > room + 1 ? room : minutes;
   };
+  // (a date and no time: the file knows the day, not the hour)
+  const dateAlone = (s) => /^\d{4}-\d{2}-\d{2}$/.test(str(s.started_at || s.date || s.start)) && !toTime(s.ended_at);
+  /**
+   * When a session was played. `named` is the time the file gives it, noon for a date alone, and what a later
+   * import knows it by. Before noon, "today" would lie ahead: it is placed in the day so far instead, like
+   * one you log without a time (routes/sessions.js placeInDay), and `moved` says so.
+   */
+  const spanOf = (s) => {
+    const named = toTime(s.started_at || s.date || s.start);
+    const minutes = lengthOf(s, named);
+    const end = endOf(s, named, minutes);
+    if (named && minutes && dateAlone(s) && end > now + 5 * MIN && startOfDay(named) <= now) {
+      const last = nextDay(named) - 1; // (an end at midnight reads as played on the next day)
+      const start = Math.max(startOfDay(named), Math.min(named, last + 1 - minutes * MIN, now - minutes * MIN));
+      return { named, minutes, start, end: Math.min(last, start + minutes * MIN), moved: true };
+    }
+    return { named, minutes, start: named, end, moved: false };
+  };
   // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
   // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
   // (day_only, or a date alone: the file knows the day and not the hour, so no hour is claimed. A date alone
@@ -547,12 +568,13 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
   const placed = (s, start, end, latest = Infinity) => {
     const by = ownExport && !toTime(s.ended_at) ? Math.min(toTime(s.window_end) || 0, latest) : 0;
     const loose = by >= start;
-    const dayAlone = /^\d{4}-\d{2}-\d{2}$/.test(str(s.started_at || s.date || s.start)) && !toTime(s.ended_at);
+    const dayAlone = dateAlone(s);
     const times = loose || dayAlone || s.day_only === true ? [null, null] : [start, end];
     return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null];
   };
-  // the same session as one already here: they overlap by at least half of the shorter one
-  const sameAsLogged = (entryId, start, end) => st.overlapping.all(entryId, end, start)
+  // the same session as one already here: they overlap by at least half of the shorter one, or both have
+  // only the day (one logged in the morning lies before noon, where the file's would be)
+  const sameAsLogged = (entryId, start, end, day = 0) => (!!day && !!st.dayLogged.get(entryId, startOfDay(day), nextDay(day))) || st.overlapping.all(entryId, end, start)
     .some((o) => Math.min(end, o.e) - Math.max(start, o.s) >= Math.min(end - start, o.e - o.s) / 2);
 
   const detailedGames = new Set();
@@ -862,7 +884,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const minutes = typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()))
           ? Math.round(Number(value)) : 0;
         const start = toTime(s?.started_at || s?.date || s?.start);
-        if (minutes > 0 && minutes <= MAX_ROW_MINUTES && start && endOf(s, start, minutes) <= now + 5 * MIN) return true;
+        if (minutes > 0 && minutes <= MAX_ROW_MINUTES && start && spanOf(s).end <= now + 5 * MIN) return true;
         res.skipped_sessions = (res.skipped_sessions || 0) + 1;
         const examples = res.skipped_session_titles ||= [];
         const example = title.slice(0, 80);
@@ -1203,7 +1225,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // 2) a manual / imported entry for this game is already here: join it
       let hand = null;
       if (!separate && !entry && !same && !key) {
-        const spans = sessions.map((s) => { const t = toTime(s?.started_at || s?.date || s?.start); const m = lengthOf(s, t); return m > 0 && t ? [t, endOf(s, t, m), m] : null; }).filter(Boolean);
+        const spans = sessions.map((s) => { const x = spanOf(s); return x.minutes > 0 && x.named ? [x.start, x.end, x.minutes, dateAlone(s) ? x.named : 0] : null; }).filter(Boolean);
         hand = handLoggedFor(platform, acc, norm, reported || spans.reduce((a, x) => a + x[2], 0), lastPlayed, fileHand.has(norm), spans);
       }
       if (hand) { entry = st.getEntry.get(hand.id); rememberJoin(hand.id, norm); }
@@ -1243,9 +1265,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // A Vestigo export lists individual sittings, including those kept
       // out of charts. A spreadsheet may instead repeat one line many times.
       const incoming = sessions.map(s => {
-        const start = toTime(s.started_at || s.date || s.start);
-        const minutes = lengthOf(s, start);
-        return { s, started_at: start, minutes, kind: 'play', note: str(s.note), end: endOf(s, start, minutes) };
+        const { named, minutes, start, end, moved } = spanOf(s);
+        return { s, started_at: named, minutes, kind: 'play', note: str(s.note), start, end, moved };
       });
       if (ownExport) for (const off of unchartedOf(row)) incoming.push(off);
       const existing = !existed || !incoming.length ? []
@@ -1261,14 +1282,21 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       }
       const uncharted = [];
       let latestNew = 0;
+      const placedNow = [];
+      let noted = false;
       for (const item of incoming) {
-        const { s, started_at: start, minutes, end, match, kind } = item;
-        const k = `${start}:${minutes}`;
+        const { s, started_at: named, minutes, start = named, end, moved, match, kind } = item;
+        const k = `${named}:${minutes}`;
         if (match?.kind === kind) continue;
-        if (have?.has(k)) { replay?.exact(start, minutes); continue; }
-        if (!match && kind === 'play' && hand && sameAsLogged(entry.id, start, end)) continue;
+        if (have && (have.has(k) || replay?.holds(named, minutes))) { replay?.exact(named, minutes); continue; }
+        if (dateAlone(s) && history.logged_days?.includes(k)) continue;
+        if (!match && kind === 'play' && hand && sameAsLogged(entry.id, start, end, dateAlone(s) ? named : 0)) {
+          // (read again this evening it would lie at noon, clear of the one you logged)
+          if (moved) { (history.logged_days ||= []).push(k); noted = true; }
+          continue;
+        }
         have?.add(k);
-        if (match || replay?.conflict(s, start, minutes)) {
+        if (match || replay?.conflict(s, named, minutes)) {
           // Keep the local chart choice, edit or deletion. Do not let
           // superseded minutes come back as history or reset the date.
           if (lastPlayed === end) lastPlayed = null;
@@ -1280,6 +1308,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         if (kind === 'baseline') { uncharted.push(item); continue; }
         latestNew = Math.max(latestNew,end);
         st.insPlay.run(entry.id, minutes, ...placed(s, start, end), now);
+        if (moved) placedNow.push([named, start, minutes]);
         sessionMinutes += minutes;
         earliestSession = Math.min(earliestSession, start);
         res.sessions++;
@@ -1289,7 +1318,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // the file's own total covers (an updated file listing one more session) take their
       // minutes from the history; without such a total they add to what is here.
       const tracked = entry.playtime_min - entry.baseline_min + sessionMinutes;
-      if (replay?.changed) st.setHist.run(JSON.stringify(history),entry.id);
+      for (const [named, start, minutes] of placedNow) rememberPlaced(history, named, start, minutes);
+      if (replay?.changed || placedNow.length || noted) st.setHist.run(JSON.stringify(history),entry.id);
       if (latestNew && !lastPlayed && lp) lastPlayed = latestNew;
       const adjustment = history.library_adjustment || 0;
       const raw = sourceMinutes(entry, adjustment);
