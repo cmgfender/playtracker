@@ -172,9 +172,9 @@ export async function libraryReview(view, stale) {
   view.innerHTML = `<div class="page-h"><h1>Check hours</h1><a class="btn sm" href="/librarian/fixes" data-link>${icon('history')}Recent fixes</a></div>
     ${repairs ? `<section class="card"><strong>Review earlier transfer totals</strong><p>An older undo changed your lifetime hours. Check the recorded totals before making a correction.</p><a class="btn" data-link href="/librarian/fixes?review=transfers">Review transfers (${repairs})</a></section>` : ''}
     <section class="lr-hero">${heading()}</section>
-    <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions…" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
+    <div class="lr-grid"><section><div class="search lr-filter">${icon('search')}<input type="search" class="input" id="lr-filter" placeholder="Filter suggestions" aria-label="Filter suggestions by game, platform or reason"></div><div id="lr-tabs"></div><div id="lr-list"></div></section>
     <div class="lr-side"><details class="card lr-aside"${matchMedia('(min-width:851px)').matches ? ' open' : ''}><summary>${icon('search')}Fix a game${icon('chevR')}</summary><p class="muted small">Adjust hours, move play between releases or fill in missing history.</p>
-      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix…" aria-label="Find a game"></div>
+      <div class="search">${icon('search')}<input class="input" type="search" id="lr-search" placeholder="Find a game to fix" aria-label="Find a game"></div>
       <div class="list" id="lr-results" aria-live="polite"></div>
       <div class="lr-shortcuts"><a href="/librarian/dates" data-link>${icon('history')}Date old games</a><a href="/librarian/duplicates" data-link>${icon('merge')}Compare copies</a><a href="/sessions" data-link>${icon('clock')}Edit sessions</a></div></details>
     <div class="lr-health">

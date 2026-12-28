@@ -36,7 +36,7 @@ test('the first total is history, what is added later is play', async () => {
 test('hidden time, a missing player and an odd answer change nothing and say why', async () => {
   const { s, sync, entries, error } = service(); await sync();
   for (const [answer, says] of [
-    [() => Response.json({ success: true, data: { ...s.user, gametime: -1 } }), /hides its play time/],
+    [() => Response.json({ success: true, data: { ...s.user, gametime: -1 } }), /hides its playtime/],
     [() => Response.json({ success: false, error: { msg: 'No such user! | Either you mistyped something, or the account no longer exists.' } }), /no player called/],
     [() => new Response('{}', { status: 404 }), /no player called/],
     [() => Response.json({ success: true, data: { _id: 'a1' } }), /did not say how long/],

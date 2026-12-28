@@ -2333,7 +2333,7 @@ describe('Vestigo web UI (no password)', UI, () => {
 
       await card('Playnite PC').locator('[data-edit]').click();
       await page.locator('.modal #acc-del').click();
-      await page.locator('.modal [data-ok]', { hasText: 'Unlink & delete' }).click();
+      await page.locator('.modal [data-ok]', { hasText: 'Disconnect & delete' }).click();
       await toast(page, 'Account removed');
       await waitUntil(async () => (await card('Playnite PC').count()) === 0, { message: 'card gone' });
       assert.ok(!(await S.ok('/accounts')).some((a) => a.id === acc.id));
@@ -2751,9 +2751,9 @@ describe('Vestigo web UI: navigation, status and feedback', UI, () => {
       await edit.click();
       await modalReady(page);
       await page.locator('.modal #acc-del').click();
-      await page.locator('.modal', { hasText: 'Unlink account?' }).waitFor();
+      await page.locator('.modal', { hasText: 'Disconnect account?' }).waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('.modal', { hasText: 'Unlink account?' }).waitFor({ state: 'detached' });
+      await page.locator('.modal', { hasText: 'Disconnect account?' }).waitFor({ state: 'detached' });
       assert.equal(await page.locator('.modal').count(), 1, 'the account dialog is still open');
       assert.equal(await focus(), 'acc-del', 'focus back on the delete button inside it');
       await page.keyboard.press('Escape');
@@ -3069,7 +3069,7 @@ describe('Offline: service worker cache and banner', UI, () => {
       await page.locator('#offline-bar').filter({ hasText: 'Offline' }).waitFor({ timeout: 10_000 });
       await waitView(page);
       assert.equal(await page.locator('#view h1').innerText(), shown, 'Home shows its last data');
-      assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Retry$/);
+      assert.match(await page.locator('#offline-bar').innerText(), /^Offline · showing data from \d{1,2}:\d{2}\s?[AP]M\s*Try again$/);
       assert.equal(await page.locator('#offline-bar').getAttribute('role'), 'status');
       await page.locator('.side a.nav-link', { hasText: 'Library' }).click();
       await page.locator('.subnav a', { hasText: 'Tidy up' }).click();

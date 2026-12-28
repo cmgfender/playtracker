@@ -117,7 +117,7 @@ export async function stats(view, stale) {
       <select class="input" id="st-plat" style="width:auto" aria-label="Platform"><option value="">All platforms</option>${lt.platforms.map((p) => `<option value="${esc(p.platform)}" ${platform === p.platform ? 'selected' : ''}>${esc(plat(p.platform).label)}</option>`).join('')}</select>
     </div></div>
     <div id="st-body">${loadingShape('stats')}</div>
-    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Activity</h2>${years.length > SEG_YEARS ? `<select class="input sm" id="hm-year" aria-label="Activity year" style="width:auto">${years.map((y) => `<option value="${y}" ${y === heatYear ? 'selected' : ''}>${y}</option>`).join('')}</select>` : `<div class="seg" id="hm-year" aria-label="Activity year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div>`}</div><div id="hm"></div></div>`;
+    <div class="card" style="margin-top:16px"><div class="card-h"><h2>Day by day</h2>${years.length > SEG_YEARS ? `<select class="input sm" id="hm-year" aria-label="Activity year" style="width:auto">${years.map((y) => `<option value="${y}" ${y === heatYear ? 'selected' : ''}>${y}</option>`).join('')}</select>` : `<div class="seg" id="hm-year" aria-label="Year">${years.map((y) => `<button data-y="${y}" class="${y === heatYear ? 'on' : ''}">${y}</button>`).join('')}</div>`}</div><div id="hm"></div></div>`;
   const body = $('#st-body');
   // the latest choice wins: an answer for an earlier range that arrives late is dropped
   let loadSeq = 0; let heatSeq = 0;
