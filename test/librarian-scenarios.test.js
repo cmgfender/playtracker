@@ -5,7 +5,7 @@ import { exportChunks } from '../src/services/importer.js';
 import { dateTypedPlay, systems } from '../src/services/classics.js';
 import { playedOn, PLAYED_ON } from '../src/services/playedon.js';
 import { startApp, invariantViolations } from './suite/helpers/ui-e2e-harness.js';
-import { memoryFinish, memorySpan, memoryWindow } from '../public/memories.js';
+import { memoryFinish, memoryRows, memorySpan, memoryWindow } from '../public/memories.js';
 import { respreadMemories, spreadOldMemories } from '../src/services/memory-spread.js';
 import { localDay } from '../src/services/release-evidence.js';
 
@@ -201,6 +201,22 @@ for (const runtime of ['server','ios']) {
     s.db.prepare("DELETE FROM settings WHERE key='memories_spread'").run();
     assert.equal(respreadMemories(s.db),0);
     assert.equal(iso(entry('Super Smash').last_played_at),'2001-12-31');
+  });
+  test(runtime+' • a rating given with a memory is saved with the game, and Undo takes it back', async t => {
+    const s = await setup(t,runtime);
+    const rows = memoryRows(new Map([['a',{game:{title:smash.title,platform:'gamecube',year:2001,release_on:'2001-12-03'},status:'beaten',year:'2001',hours:'10',rating:'8'}],
+      ['b',{game:{title:'Wave Race 64',platform:'n64',year:1996},status:null,year:'',hours:'',rating:''}]]));
+    assert.deepEqual(rows.map(r=>r.rating),[8,undefined]);
+    const r = await s.ok(bulk,post({remember:true,rows}));
+    const games = () => s.db.prepare('SELECT g.title, g.rating, d.rated_at FROM games g LEFT JOIN rating_dates d ON d.game_id=g.id ORDER BY g.title').all().map(x=>({...x}));
+    assert.deepEqual(games().map(g=>[g.title.slice(0,5),g.rating,g.rated_at!=null]),[['Super',8,true],['Wave ',null,false]]);
+    assert.equal((await s.ok('/games/'+r.game_ids[0])).rating,8);
+    await s.ok('/changes/'+r.change.id+'/undo',post({}));
+    assert.deepEqual(games(),[]);
+    assert.equal(s.db.prepare('SELECT count(*) n FROM rating_dates').get().n,0);
+    for (const rating of [11,-1,'8','x',true]) assert.equal((await s.api(bulk,save({...smash,rating}))).status,400,String(rating));
+    assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+    assert.deepEqual(invariantViolations(s.db),[]);
   });
   test(runtime+' • changing the year of a play keeps what I said about it, and never runs past its finish', async t => {
     const s = await setup(t,runtime);

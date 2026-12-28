@@ -52,9 +52,20 @@ for (const runtime of ['server','ios']) {
     assert.equal(await melee.locator('.mem-until-front [data-until]').count(),0);
     assert.equal(await melee.locator('.mem-until-more [data-until]').count(),1);
     assert.equal(await melee.getByLabel('I beat it in 2001').isChecked(),true);
+    // my rating: a star sets it, the same star takes it off, and it stays through a change of year
+    const star = n => melee.getByRole('radio',{name:'Rate '+n+' of 5',exact:true});
+    await star(3).click();
+    assert.equal(await star(3).getAttribute('aria-checked'),'true');
+    await star(3).click();
+    assert.equal(await melee.locator('.stars .on').count(),0);
+    await star(4).click();
+    await melee.locator('[data-when]').selectOption('2003');
+    await melee.locator('[data-when]').selectOption({label:'When it came out'});
+    assert.equal(await melee.locator('.stars .on').count(),4);
     await page.locator('[data-go]').click();
     await page.getByText('Check your memories').waitFor();
     assert.match(await page.locator('.mem-review').innerText(),/10h, all in Dec 2001\./);
+    assert.match(await page.locator('.mem-review').innerText(),/You rated it 4 of 5\./);
     await page.getByRole('button',{name:'Edit Super Smash Bros. Melee'}).click();
     assert.equal(await melee.locator('[data-hours]').inputValue(),'10');
     await page.locator('[data-go]').click();
@@ -64,6 +75,8 @@ for (const runtime of ['server','ios']) {
     await page.locator('[data-go]').click();
     await page.locator('#lr-remember').waitFor();
     assert.equal(n(),3);
+    assert.deepEqual(s.db.prepare('SELECT rating FROM games WHERE rating IS NOT NULL').all().map(g=>g.rating),[8]);
+    assert.equal(s.db.prepare("SELECT rating FROM games WHERE title LIKE 'Super Smash%'").get().rating,8);
     assert.equal((await s.ok('/games/'+xbox.id)).minutes,0);
     assert.ok(s.db.prepare('SELECT min(day) day FROM play_days').get().day >= '2001-12-03');
 

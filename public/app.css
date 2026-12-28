@@ -3811,6 +3811,7 @@ html.in-app .lr-nav > a[href="/librarian"] { display:none }
 .mem-edit .mem-finish label { display:flex; min-height:44px; gap:10px; align-items:center; cursor:pointer; color:var(--text); font-size:0.9375rem }
 .mem-details,.mem-progress,.mem-sentence,.mem-result-note { grid-column:1/-1; min-width:0 }
 .mem-until-front,.mem-until-more,.mem-milestone { grid-column:1/-1; min-width:0 }
+.mem-rate { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; min-width:0; color:var(--muted); font-size:0.875rem }
 .mem-until-front:empty,.mem-until-more:empty,.mem-milestone:empty { display:none }
 .mem-details { scroll-margin-block:100px 170px; border-top:1px solid var(--line) }
 .mem-details summary { color:var(--accent-ink); cursor:pointer; min-height:44px; padding:12px 0 6px; font-weight:600; font-size:0.9375rem }

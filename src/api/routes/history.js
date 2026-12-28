@@ -314,7 +314,10 @@ export function register(r, app, ctx) {
           throw new HttpError(400,'Choose a part of the year, or the whole year.');
         }
         if (c.body.remember !== true) dateTypedPlay(p,title,b,now);
-        return { title, p };
+        // your own rating of the game, given with the play (0-10, as PATCH /games takes it)
+        const rating = b.rating == null || b.rating === '' ? null : Number(b.rating);
+        if (rating !== null && !(typeof b.rating === 'number' && rating >= 0 && rating <= 10)) throw new HttpError(400,'rating must be a number from 0 to 10');
+        return { title, p, rating };
       } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
     });
     // Remember old games adds games, not "playthroughs": say it the way the shelf does.
@@ -325,7 +328,7 @@ export function register(r, app, ctx) {
     return fix(c, { kind: 'playthroughs', label, scope: {games:touched}, extraGames: (res) => res.game_ids }, () => tx(db, () => {
       const matches = c.body.remember === true ? checkMemories(db, rows, app.igdb) : null;
       const out = [];
-      for (const [i, { title, p }] of read.entries()) {
+      for (const [i, { title, p, rating }] of read.entries()) {
         const gid = matches ? findOrCreateGame(db,{title:matches[i].title},{autoMerge:false,now})
           : manualGame(db,manualDestination(db,title,p.label),null,now);
         if (matches) {
@@ -343,11 +346,15 @@ export function register(r, app, ctx) {
         if (matches?.[i].record) app.igdb.store(gid, matches[i].record, 'manual', { locked:true });
         try { checkPlaythrough(db, gid, { ...p, separate: p.separate || c.body.separate === true }); } catch (e) { throw new HttpError(e.status || 400, `Row ${i + 1} (${title}): ${e.message}`); }
         out.push({ game_id: gid, playthrough_id: insertPlaythrough(db, gid, p, { now: now + i, settings: settings.all(), statuses: STATUSES }) });
+        if (rating !== null) {
+          db.prepare('UPDATE games SET rating = ?, updated_at = ? WHERE id = ?').run(rating, now, gid);
+          db.prepare('INSERT INTO rating_dates(game_id, rated_at) VALUES (?, ?) ON CONFLICT(game_id) DO UPDATE SET rated_at = excluded.rated_at').run(gid, now);
+        }
       }
       return { items: out, game_ids: [...new Set(out.map((x) => x.game_id))] };
     }));
   }, { query: FIX_Q, summary: 'Add many playthroughs at once (your history from the 80s on): one fix, one Undo. Games are found by title or added',
-    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: "early"|"mid"|"late") | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
+    body: '{ rows: [{ title, platform, year? (on a remembered play, with until?: the last year, and part?: "early"|"mid"|"late") | first_played_at?, last_played_at?, minutes?, kept_playing?, status?, rating? (your rating of the game, 0-10), status_year? (the year of the result, from the first year of the play to its last; "end": its last year; null: no date), separate? }], separate?, remember? }', returns: `{ items: [{ game_id, playthrough_id }], game_ids }.${FIX_RET}` });
 
   // ---------- "Still playing?": games marked Playing with no play in 90 days ----------
   r.get('/api/v1/still-playing', () => ({ items: stillPlaying(db), days: STILL_PLAYING_DAYS }),

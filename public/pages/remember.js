@@ -126,6 +126,12 @@ export async function rememberGames(view, stale) {
     const mid = n.reduce((a,x)=>a+x,0)/n.length, h = mid < 5 ? Math.round(mid*2)/2 : Math.round(mid);
     return `<button type="button" class="link linkbtn mem-typical" data-typical="${h}" ${pick.hours ? 'hidden' : ''}>Not sure? Use about ${h} ${h===1?'hour':'hours'}, the usual time to beat it</button>`;
   }
+  // Your own rating, in the stars the game page uses (2 to 10 in steps of 2). Optional.
+  function stars(g,pick) {
+    const r = Number(pick.rating) || 0;
+    return `<div class="mem-rate"><span>Your rating</span><div class="stars" role="radiogroup" aria-label="Your rating for ${esc(g.title)}">${[1,2,3,4,5].map(i =>
+      `<button type="button" data-rate="${i*2}" class="${r >= i*2 ? 'on' : ''}" role="radio" aria-checked="${r === i*2}" aria-label="Rate ${i} of 5">${icon('star')}</button>`).join('')}</div></div>`;
+  }
   // The year the result is dated in follows the play, already ticked: untick it for "not sure".
   // A play that covers several years by your own word asks which of them (memoryFinish).
   function confirmation(pick) {
@@ -198,6 +204,7 @@ export async function rememberGames(view, stale) {
         ${dayUnknown ? partOf(pick) : ''}
         <div class="mem-until-front" data-html="${esc(until.front)}">${until.front}</div>
         <div class="mem-milestone">${confirmation(pick)}</div>
+        ${stars(g,pick)}
         <div class="mem-result-note" role="status">${said(pick)}</div>
         ${typical(g,pick)}
         <p class="mem-window" role="status">${timing(g,year,minutesOf(pick.hours),pick.until,pick.part)}</p>
@@ -427,6 +434,13 @@ export async function rememberGames(view, stale) {
     if (!row) return;
     const i = Number(row.dataset.i), game = visible[i], id = key(game), previous = picks.get(id);
     if (previous) previous.open = row.querySelector('.mem-details')?.open ?? previous.open;
+    // (a star: your rating, saved with the game. The same star again takes it off)
+    if (b.dataset.rate && previous) {
+      previous.rating = previous.rating === b.dataset.rate ? '' : b.dataset.rate;
+      row.querySelector('.mem-rate').outerHTML = stars(game,previous);
+      row.querySelector(`[data-rate="${b.dataset.rate}"]`)?.focus({preventScroll:true});
+      return;
+    }
     if (b.dataset.typical) {
       previous.hours = b.dataset.typical;
       previous.invalid = false;
@@ -446,7 +460,7 @@ export async function rememberGames(view, stale) {
       }
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
-      picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,finish:same ? previous?.finish : undefined,
+      picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,finish:same ? previous?.finish : undefined,rating:previous?.rating || '',
         year:previous?.year || '',until:previous?.until || '',part:previous?.part || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
       picks.delete(id);
@@ -535,7 +549,7 @@ export async function rememberGames(view, stale) {
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
             <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
-            <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}</div>
+            <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}${r.rating ? `<span>You rated it ${r.rating/2} of 5.</span>` : ''}</div>
             ${otherCopy(chosen[i],labels)}${r.minutes && r.year ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>
           <p>You can undo this in Recent fixes.</p>
