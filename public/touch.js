@@ -50,14 +50,16 @@ export function dragSheet(m, close, haptic) {
 }
 
 /**
- * Swipe a session to the left, as a row in an iOS list: Edit and Delete come out from under it and
- * stay until one is tapped or anything else is touched. Swiped most of the way across, it is the
- * outer one, Delete, which asks first as it does in the session's sheet.
+ * Swipe a row to the left, as a row in an iOS list: its actions come out from under it and stay until
+ * one is tapped or anything else is touched. Swiped most of the way across, it is the outer one.
+ * A session has Edit and Delete (which asks first, as it does in the session's sheet); a game in the
+ * Library's list has Add play and Favorite, done by `game(id, action)`.
  */
-export function swipeRows(haptic) {
+export function swipeRows(haptic, { game = null } = {}) {
   const EACH = 76; // one action's width
   let s = null; // the swipe under the finger
   let open = null; // the row left open: { row, acts }
+  let swallow = false; // the tap that only closes an open row opens nothing
   const ease = 'transform .3s cubic-bezier(.32, .72, 0, 1)';
   const shut = (o = open) => {
     if (!o) return;
@@ -66,33 +68,50 @@ export function swipeRows(haptic) {
     o.row.style.transform = '';
     setTimeout(() => { if (open?.row === o.row) return; o.acts.remove(); o.row.classList.remove('swiping'); o.row.style.transition = ''; }, 310);
   };
-  const actions = (row, edit) => {
-    const acts = document.createElement('div');
-    acts.className = 'sess-acts';
-    const takes = edit.dataset.takes || 'Remove';
-    acts.innerHTML = '<button type="button" class="sa-edit">Edit</button><button type="button" class="sa-del"></button>';
-    acts.firstChild.dataset.editSession = edit.dataset.editSession;
-    acts.lastChild.dataset.removeSession = edit.dataset.editSession;
-    acts.lastChild.textContent = takes;
-    // (the tap lands on the page's own listener as it bubbles; the row closes behind it)
-    acts.addEventListener('click', () => shut({ row, acts }));
-    row.append(acts);
-    return acts;
+  /** The row under a touch that has actions, and what makes them. */
+  const swipeable = (target) => {
+    const sess = target.closest?.('#view .sess');
+    const edit = sess?.querySelector('[data-edit-session]');
+    if (edit?.getClientRects().length) {
+      return { row: sess, make: (acts) => {
+        acts.innerHTML = '<button type="button" class="sa-edit">Edit</button><button type="button" class="sa-del"></button>';
+        acts.firstChild.dataset.editSession = edit.dataset.editSession;
+        acts.lastChild.dataset.removeSession = edit.dataset.editSession;
+        acts.lastChild.textContent = edit.dataset.takes || 'Remove';
+        // (the tap lands on the page's own listener as it bubbles; the row closes behind it)
+        acts.addEventListener('click', () => shut({ row: sess, acts }));
+      } };
+    }
+    const li = game && target.closest?.('#lib-items:not(.selecting) .lib-list > a.li[data-game]');
+    if (!li || document.documentElement.classList.contains('read-only')) return null;
+    return { row: li, make: (acts) => {
+      acts.innerHTML = `<button type="button" class="sa-play" data-act="play">Add play</button><button type="button" class="sa-fav" data-act="favorite">${li.dataset.fav ? 'Unfavorite' : 'Favorite'}</button>`;
+      // (inside the game's link: the tap is the action's alone)
+      acts.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const act = e.target.closest('[data-act]')?.dataset.act;
+        shut({ row: li, acts });
+        if (act) game(Number(li.dataset.game), act);
+      });
+    } };
   };
   document.addEventListener('touchstart', (e) => {
-    s = null;
+    s = null; swallow = false;
     if (open) {
       if (open.acts.contains(e.target)) return; // its own buttons
       const was = open.row;
       shut();
-      if (was.contains(e.target)) return; // a touch on the open row only closes it
+      if (was.contains(e.target)) { swallow = true; return; } // a touch on the open row only closes it
     }
-    const row = e.target.closest?.('#view .sess');
-    const edit = row?.querySelector('[data-edit-session]');
-    // (the left edge is the app's swipe back)
-    if (!edit || !edit.getClientRects().length || e.touches.length !== 1 || e.touches[0].clientX < 24 || row.classList.contains('swiping') || sideways(e.target, row.parentElement)) return;
-    s = { row, edit, x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dx: 0, on: false, full: false };
+    const found = e.touches.length === 1 && e.touches[0].clientX >= 24 && swipeable(e.target); // (the left edge is the app's swipe back)
+    if (!found || found.row.classList.contains('swiping') || sideways(e.target, found.row.parentElement)) return;
+    s = { ...found, x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now(), dx: 0, on: false, full: false };
   }, { passive: true });
+  document.addEventListener('click', (e) => {
+    if (!swallow) return;
+    swallow = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
   document.addEventListener('touchmove', (e) => {
     if (!s) return;
     const dx = e.touches[0].clientX - s.x; const dy = e.touches[0].clientY - s.y;
@@ -102,7 +121,10 @@ export function swipeRows(haptic) {
       s.on = true;
       s.row.classList.add('swiping');
       s.row.style.transition = '';
-      s.acts = actions(s.row, s.edit);
+      s.acts = document.createElement('div');
+      s.acts.className = 'sess-acts';
+      s.make(s.acts);
+      s.row.append(s.acts);
     }
     e.preventDefault();
     s.dx = Math.min(0, dx);
