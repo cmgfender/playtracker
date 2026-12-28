@@ -50,6 +50,38 @@
 .hh-qr svg { display:block; width:100%; border-radius:12px; }
 .hh-welcome { text-align:left; width:min(430px,100%); }
 .hh-brand { font-size:1.25rem; font-weight:750; letter-spacing:-.035em; }
+.hh-route, .hh-guide { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; overflow-wrap:anywhere; }
+.hh-route { padding:14px; border:1px solid var(--line); border-radius:16px; }
+.hh-guide ol { padding-left:1.3rem; margin:0; font-size:.875rem; line-height:1.5; }
+.hh-guide li+li { margin-top:6px; }
+.hh-guide summary { display:list-item; padding:12px 0; font-weight:600; cursor:pointer; }
+.hh-guide details>*+*, details.hh-guide>*+* { margin-top:8px; }
+.hh-guide code { display:block; padding:10px; background:var(--bg2); border-radius:8px; font-size:.8125rem; white-space:pre-wrap; user-select:all; }
+.hh-paths { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; padding:4px; border-radius:15px; background:var(--bg2); }
+.hh-paths button { border:0; border-radius:12px; min-height:46px; padding:5px; font:inherit; font-size:.8125rem; color:var(--muted); background:transparent; cursor:pointer; }
+.hh-paths [aria-pressed=true] { background:var(--panel2); color:var(--text); font-weight:650; box-shadow:0 1px 3px #0002; }
+.hh-recipe { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.hh-recipe .link { display:flex; align-items:center; min-height:44px; white-space:normal; overflow-wrap:anywhere; }
+.hh-snippet { background:var(--bg2); border-radius:12px; padding:8px 12px; font-size:.875rem; }
+.hh-snippet>div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.hh-snippet code { padding:6px 0; }
+.hh-field select { max-width:100%; text-overflow:ellipsis; }
+.hh-guide :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+div.hh-guide { container-type:inline-size; }
+.hh-dialog .hh-guide[hidden] { display:none; }
+.hh-target:not([hidden]) { display:grid; gap:8px; min-width:0; }
+.hh-target .input[aria-invalid=true] { border-color:var(--danger); }
+@container (max-width:18rem) {
+  .hh-paths { grid-template-columns:minmax(0,1fr); }
+  .hh-snippet>div { flex-wrap:wrap; }
+}
+.hh-guide [data-provider] { display:none; font-weight:600; }
+.hh-guide .hh-field { min-width:0; overflow:clip; padding:4px; margin:-4px; }
+.hh-guide .hh-field select { min-width:0; }
+@container (max-width:18rem) {
+  .hh-guide [data-provider] { display:block; }
+}
+.hh-dialog [data-hh="skip"] { background:none; border:0; color:var(--accent-ink); }
 .hh-picker { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100px,100%),1fr)); }
 .hh-picker button { display:flex; flex-direction:column; align-items:center; padding:14px 6px; gap:10px; font-weight:600; overflow-wrap:anywhere; border:1px solid var(--line); }
 @media(max-width:480px) {
@@ -63,3 +95,17 @@
 .hh-feedback:empty { display:none; }
 .hh-feedback { color:var(--good-ink); font-size:.875rem; }
 .hh-stack [role=alert]:not(:empty) { overflow-wrap:anywhere; }
+/* In the iPhone app a household's dialog is a sheet like every other: up from the bottom edge, over a
+   page that dims and stays sharp, with its buttons side by side across it. */
+html.in-app .hh-dialog::backdrop { background: rgb(0 0 0 / .35); backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (max-width: 600px) {
+  html.in-app .hh-dialog { margin: auto 0 0; width: 100%; max-width: 100%; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 8px); border: 0; border-radius: 34px 34px 0 0; padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px)); box-shadow: none; animation: sheet-in .4s cubic-bezier(.32, .72, 0, 1); }
+  html.in-app .hh-dialog h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; text-align: center; }
+  html.in-app .hh-dialog .hh-actions { flex-wrap: nowrap; }
+  html.in-app .hh-dialog .hh-actions .btn { flex: 1 1 0; min-height: 50px; }
+}
+@media (prefers-reduced-motion: reduce) { html.in-app .hh-dialog { animation: none; } }
+/* its sections are a segmented control, as the app's others are */
+html.in-app .hh-tabs { padding: 2px; gap: 0; background: color-mix(in srgb, var(--text) 9%, transparent); }
+html.in-app .hh-tabs button { color: var(--text); font-weight: 500; border-radius: 14px; }
+html.in-app .hh-tabs [aria-pressed=true] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / .14); }

@@ -4,7 +4,7 @@
 // kinds); the widgets and the Apple TV draw what one answer holds (/glance, /showcase), so those
 // two answers leave them out here. Every other API answer, export and alert stays whole.
 
-export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy', 'addons', 'have', 'cost'];
+export const INFO_KINDS = ['achievements', 'rarity', 'streaks', 'comparisons', 'devices', 'ratings', 'notes', 'lengths', 'genres', 'captures', 'tidy', 'addons', 'have', 'cost', 'gamestats'];
 
 /** Vestigo's own trophies that count achievements, and those that count days in a row (services/milestones.js). */
 const ACHIEVEMENT_TROPHIES = new Set(['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak']);
@@ -41,7 +41,7 @@ export function trimGlance(g, hide) {
 /** GET /showcase without what is hidden: the TV skips a frame whose part is missing. */
 export function trimShowcase(s, hide) {
   if (!hide.size) return s;
-  const out = { ...s, hide: [...hide], milestones: { reached: s.milestones.reached.filter(showsTrophy(hide)), coming: s.milestones.coming.filter(showsTrophy(hide)) } };
+  const out = { ...s, hide: [...hide], milestones: { ...s.milestones, reached: s.milestones.reached.filter(showsTrophy(hide)), coming: s.milestones.coming.filter(showsTrophy(hide)) } };
   if (hide.has('genres') && s.legends) out.legends = s.legends.filter(x => x.kind !== 'genre' && x.kind !== 'maker');
   const fact = showsFact(hide);
   out.facts = { ...s.facts, facts: s.facts.facts.filter(fact), on_this_day: s.facts.on_this_day.filter(fact) };

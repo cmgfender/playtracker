@@ -36,5 +36,5 @@ test('an empty library: the TV can read its showcase', async () => {
 test('the demo library: the TV can read its showcase, with every scene present', async () => {
   const s = await showcase((db) => seedDemo(db, {}));
   assert.deepEqual(violations(s), []);
-  for (const k of ['trophy_case', 'records', 'clock', 'unlocks', 'facts', 'milestones']) assert.ok(s[k] != null, `${k} is there`);
+  for (const k of ['trophy_case', 'records', 'clock', 'unlocks', 'facts', 'milestones', 'secret_trophies']) assert.ok(s[k] != null, `${k} is there`);
 });

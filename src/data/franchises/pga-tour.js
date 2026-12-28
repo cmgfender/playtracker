@@ -9,6 +9,7 @@ export default {
     ['Tiger Woods 99 PGA Tour Golf', 'Tiger Woods', "Tiger Woods's name on every game from 1998 to 2013"],
     ['Rory McIlroy PGA Tour', 'Frostbite', 'The Frostbite engine: Rory McIlroy PGA Tour, then EA Sports PGA Tour'],
   ],
+  annual: true,
   entries: [
     [1990, 'PGA Tour Golf'],
     [1993, 'PGA Tour Golf II'],

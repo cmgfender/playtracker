@@ -136,6 +136,8 @@ export const PLATFORMS = {
   lishogi: { label: 'Lishogi', color: 'var(--lishogi)', short: 'Li' },
   tachi: { label: 'Tachi', color: 'var(--tachi)', short: 'Ta' },
   itch: { label: 'itch.io', color: 'var(--itch)', short: 'It' },
+  // (the numbers Destiny 2 keeps: no game and no hour is this account's)
+  bungie: { label: 'Bungie', color: 'var(--bungie)', short: 'B' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -160,7 +162,7 @@ export const CONSOLE_NAMES = {
 };
 // their hues (close to the machine's own colours), and the letters on their badges; any other gets a hue from its name
 const CONSOLE_HUE = {
-  nes: 4, snes: 262, n64: 140, gamecube: 248, wii: 192, wiiu: 200, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
+  nes: 4, snes: 262, n64: 48, gamecube: 268, wii: 172, wiiu: 186, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
   dreamcast: 22, ps1: 218, ps2: 230, ps3: 206, ps4: 214, ps5: 222, psp: 196, vita: 204, xbox_og: 104, x360: 92, xone: 120, xsx: 132, atari2600: 28, atari5200: 36,
   atari7800: 44, lynx: 50, jaguar: 0, gamegear: 172, segacd: 222, sega32x: 48, tg16: 18, neogeo: 46, virtualboy: 356, colecovision: 200, intellivision: 32, c64: 242,
   amiga: 8, zxspectrum: 300,
@@ -181,7 +183,7 @@ export function plat(p) {
   if (Object.hasOwn(CONSOLE_HUE, p)) h = CONSOLE_HUE[p];
   const own = (names) => (Object.hasOwn(names, p) ? names[p] : '');
   const label = own(CONSOLE_NAMES) || own(STORES) || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
-  return { label, color: `hsl(${h} 70% 60%)`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
+  return { label, color: `hsl(${h} 70% var(--console-l, 60%))`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
@@ -1984,7 +1986,7 @@ const toolbarRO = typeof ResizeObserver === 'function'
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
 export function scrollHints(root) {
-  for (const el of root.querySelectorAll('.chips, .seg, .lib-row2')) {
+  for (const el of root.querySelectorAll('.chips, .seg, .fbtns')) {
     const on = el.querySelector('.on');
     if (on && el.scrollWidth > el.clientWidth) {
       const a = el.getBoundingClientRect();
@@ -1994,7 +1996,7 @@ export function scrollHints(root) {
     scrollHint(el);
   }
 }
-document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .lib-row2')) scrollHint(e.target); }, true);
+document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .fbtns')) scrollHint(e.target); }, true);
 window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(scrollHint));
 
 // Sideways rows (Jump back in, library shelves, the trophy case's shelves): with a mouse there is no
@@ -2752,7 +2754,14 @@ if (typeof window.vestigoApp?.gameMenu === 'function') {
   window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
   setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
-if (window.vestigoApp) { swipeRows(haptic); returnKeys(); scrollHidesKeyboard(); }
+if (window.vestigoApp) {
+  // (a game's swipe actions are the ones its held menu has, done the same way: pages/gamemenu.js)
+  swipeRows(haptic, { game: async (id, action) => {
+    const { gameMenu } = await import('./pages/gamemenu.js');
+    if (await gameMenu({ action: 'show', id })) await gameMenu({ action, id });
+  } });
+  returnKeys(); scrollHidesKeyboard();
+}
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
 const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
 if (nativePull) {
@@ -2850,7 +2859,7 @@ const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filte
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm itch itch.io indie lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm itch itch.io indie lishogi shogi destiny bungie muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -3181,9 +3190,10 @@ export function applyTheme(s) {
 let themeWatch = false;
 async function boot({ focus = false, afterLogin = false } = {}) {
   let st;
+  const checkingHousehold = /^#check-household=[\w-]{24}$/.test(window.location?.hash || '');
   const joining = /^#join=[\w-]{24}$/.test(window.location?.hash || '');
   try {
-    st = await api('/auth/status', { live: afterLogin || joining });
+    st = await api('/auth/status', { live: afterLogin || joining || checkingHousehold });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3200,6 +3210,11 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       }
       return;
     }
+  }
+  if (checkingHousehold && !st.household) {
+    history.replaceState(null,'','/');
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Check the address</h1><p>This server has no household. Check the destination on the original device.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
   }
   if (joining && !st.household) {
     history.replaceState(null,'','/');

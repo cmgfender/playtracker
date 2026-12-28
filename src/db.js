@@ -642,10 +642,50 @@ export function openDb(file, { version = null } = {}) {
   titleRules(db);
   platformNames(db);
   impossibleValues(db);
+  db.exec(ACH_PROGRESS_TABLE); // (no numbered step: an older version opens the library as before)
   plannerStats(db);
+  reviewTables(db);
+  db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
   trackPlay(db);
   return db;
 }
+
+/** What a game itself counted about you (services/gamestats.js). A row is one account's counts of one title; it goes with the account. */
+const GAME_STATS_TABLE = `
+  CREATE TABLE IF NOT EXISTS game_stats (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ext_id TEXT NOT NULL,
+    stats TEXT NOT NULL DEFAULT '[]',  -- [{ label, value, format }], as the game orders them
+    read_at INTEGER,                   -- when they were last read (null: never)
+    tried_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ext_id)
+  ) WITHOUT ROWID;
+`;
+
+
+/**
+ * What Steam's players say of a game (services/steamreviews.js): by Steam page, and which pages an IGDB game
+ * has. Nothing in them is yours or points at a game of yours, so they are no numbered step: an older version
+ * opens the library as before, and a restored one asks Steam again.
+ */
+const reviewTables = (db) => db.exec(`
+  CREATE TABLE IF NOT EXISTS steam_reviews (
+    appid INTEGER PRIMARY KEY, positive INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, score REAL, label TEXT,
+    recent_positive INTEGER, recent_total INTEGER, tries INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER, next_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS steam_tags (appid INTEGER PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS steam_pages (igdb_id INTEGER PRIMARY KEY, appids TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);`);
+
+/** How far along a locked achievement is, where the platform says (Xbox: 37 of 50). Gone once it unlocks. */
+const ACH_PROGRESS_TABLE = `
+  CREATE TABLE IF NOT EXISTS achievement_progress (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    ach_id TEXT NOT NULL,
+    current INTEGER NOT NULL,
+    target INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, ach_id)
+  );
+`;
 
 /**
  * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:

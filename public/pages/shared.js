@@ -87,6 +87,15 @@ export function seriesLabel(key, group) {
   return dateText(d, { day: 'numeric' });
 }
 
+/** The x axis of a run of periods: over a year of months, each January (and the first month) is its year. */
+export function periodAxis(keys, group, name = (k) => seriesName(k, group)) {
+  const long = group === 'month' && keys.length > 13;
+  return keys.map((k, i) => {
+    const year = long && (i === 0 || k.endsWith('-01'));
+    return { label: year ? k.slice(0, 4) : seriesLabel(k, group), name: name(k), ...(year ? { year } : {}) };
+  });
+}
+
 /** A bucket in words, for chart summaries: "Oct 2", "the week of Oct 2", "October 2026". */
 export function seriesName(key, group) {
   if (group === 'month') return dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
@@ -123,18 +132,18 @@ export function stackedSeries(stats) {
   const est = stats.series_estimated || [];
   // history in the colour of the platform it was played on (a month of Nintendo history is red, not the accent)
   const hist = stats.series_history_by_platform || null;
+  const axis = periodAxis(stats.series.map((s) => s.key), stats.range.group);
   return stats.series.map((s, i) => {
     const parts = by ? BASIS.map(([k, label]) => [k, label, by[k]?.[i] || 0]).filter(([, , v]) => v > 0) : (est[i] ? [['estimated', 'estimated from history', est[i]]] : []);
     const extra = parts.map(([, label, v]) => `${fmtMin(v)} ${label.toLowerCase()}`).join(', ');
     return {
-      label: seriesLabel(s.key, stats.range.group),
-      name: seriesName(s.key, stats.range.group),
+      ...axis[i],
       value: s.minutes,
       tip: seriesTip(s.key, stats.range.group, s.minutes) + (extra ? ` (${extra})` : ''),
       stack: [
         ...plats.map((p) => ({ key: p, value: Math.max(0, (stats.series_by_platform[p][i] || 0) - (imp[p]?.[i] || 0)), color: plat(p).color })),
         ...parts.flatMap(([k, , v]) => {
-          const split = hist ? Object.entries(hist).map(([p, bases]) => ({ key: k, value: bases[k]?.[i] || 0, color: historyFill(k, p) })).filter((x) => x.value > 0) : [];
+          const split = hist ? Object.entries(hist).map(([p, bases]) => ({ key: k, value: bases[k]?.[i] || 0, color: historyFill(k, p), flat: plat(p).color })).filter((x) => x.value > 0) : [];
           // (an answer without the split, or one that does not add up to the whole: one segment, in the accent)
           return split.length && Math.abs(split.reduce((a, x) => a + x.value, 0) - v) <= split.length ? split : [{ key: k, value: v, color: BASIS_FILL[k] }];
         }),
@@ -147,7 +156,11 @@ export function stackedSeries(stats) {
 export function estimatedLegend(stats) {
   const m = stats.minutes_by_basis;
   if (!m) return stats.estimated_minutes ? `<span title="${BASIS[3][2]}"><i class="dot hatch-dot"></i>Before tracking · ${fmtMin(stats.estimated_minutes, { short: true })}</span>` : '';
-  return BASIS.filter(([k]) => m[k] > 0).map(([k, label, why]) => `<span title="${esc(why)}"><i class="dot basis-${k}"></i>${label} · ${fmtMin(m[k], { short: true })}</span>`).join('');
+  const kinds = BASIS.filter(([k]) => m[k] > 0);
+  if (!kinds.length) return '';
+  // (a chart whose bars are too narrow for patterns draws them all as one paler shade: app.css shows .lg-fine then)
+  return kinds.map(([k, label, why]) => `<span class="lg-kind" title="${esc(why)}"><i class="dot basis-${k}"></i>${label} · ${fmtMin(m[k], { short: true })}</span>`).join('')
+    + `<span class="lg-fine"><i class="dot basis-fine"></i>Paler: history · ${fmtMin(kinds.reduce((a, [k]) => a + m[k], 0), { short: true })}</span>`;
 }
 
 const CONF = {
@@ -184,6 +197,9 @@ export function windowWords(a, b, short = false) {
   // rounded outward (a window from 3:45 reads "3:30", never "4"), and an end on a later day says so
   const from = roughTime(a, Math.floor); const to = roughTime(b, Math.ceil);
   const later = new Date(b).toDateString() !== new Date(a).toDateString();
+  // a whole day, midnight to midnight, is that day: "sometime between 12 AM and 12 AM" says nothing
+  const day = new Date(a); day.setHours(0, 0, 0, 0); const next = new Date(day); next.setDate(next.getDate() + 1);
+  if (!short && a - day < 1800e3 && Math.abs(next - b) <= 1800e3) return 'sometime that day';
   // a window most of a day long (a daily sync) says nothing a person can use as a time: "~3:30 AM–3:30 AM +1"
   if (short && b - a >= 12 * 3600e3) return 'time unknown';
   return short ? `~${from}–${to}${later ? ' +1' : ''}` : `sometime between ${from} and ${to}${later ? ' the next day' : ''}`;

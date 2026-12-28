@@ -1,5 +1,5 @@
 import { statusGuide } from './statusdates.js';
-import { $, $$, esc, fmtMin, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
+import { $, $$, esc, fmtMin, dateText, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE } from './shared.js';
 import { addGameModal } from './when.js';
@@ -7,12 +7,30 @@ import { addPlaySheet } from './shared.js';
 import { statusSuggestSheet, changeToast } from './fix.js';
 import { shows } from '../show.js';
 
+/** A finish date, short enough for a cover's line: the day this year, the month before that (or the year, all that is known). */
+const dayWords = (on) => (on.length === 4 ? on : dateText(new Date(`${on.slice(0, 7)}${on.slice(7) || '-01'}T12:00`),
+  on.length === 10 && on.startsWith(`${new Date().getFullYear()}-`) ? { month: 'short', day: 'numeric' } : { month: 'short', year: 'numeric' }));
+
 // =====================================================================
 // Library
 // =====================================================================
-const LIB_FLAGS = [['favorite', 'Favorites'], ['recent', 'Played in the last 2 weeks'], ['multi', 'Multiple copies']];
-function libState() {
-  const q = new URLSearchParams(location.search);
+const LIB_FLAGS = [['favorite', 'Favorites'], ['recent', 'Played in the last 2 weeks'], ['unfinished', 'Started, not finished'], ['idle', 'Not played in a year'], ['multi', 'Multiple copies']];
+// filters with a list of choices each, as GET /games names them
+const LENGTHS = { short: 'Under 5 hours', medium: '5 to 15 hours', long: '15 to 40 hours', huge: 'Over 40 hours' };
+const RATED = { good: '4 stars and up', fair: '3 to 3½ stars', poor: 'Under 3 stars', none: 'Not rated' };
+const ACHIEVED = { all: 'Every achievement', nearly: '80% or more, not all' };
+const PICKS = ['console', 'length', 'released', 'rated', 'achievements'];
+// each sort, and what it is called the other way round (none: it has no other way)
+const SORTS = {
+  recent: ['Recently played', 'Longest since played'], trending: ['Trending (2 wks)'], playtime: ['Most played', 'Least played'],
+  title: ['A–Z', 'Z–A'], added: ['Recently added', 'First added'], finished: ['Recently finished', 'First finished'],
+  rating: ['Top rated', 'Lowest rated'], length: ['Shortest', 'Longest'], achievements: ['Most achievements done', 'Fewest achievements done'],
+  released: ['Release date', 'Oldest releases'], igdb: ['Highest IGDB rating', 'Lowest IGDB rating'],
+  reviews: ['Best Steam reviews', 'Worst Steam reviews'],
+};
+/** What the page shows, from its address (or from a saved view's). */
+function libState(search = location.search) {
+  const q = new URLSearchParams(search);
   const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
   return {
     q: q.get('q') || '', platform: list('platform'), status: list('status'),
@@ -21,11 +39,13 @@ function libState() {
     // one account at a time: GET /games takes a single account_id
     account: q.get('account_id') || '',
     explicitSort:q.has('sort'), sort: q.get('sort') || state.settings?.default_library_sort || 'recent', // the URL keeps any other sort
+    reverse: q.get('reverse') === 'true',
     view: state.settings?.library_view || 'grid',
     // null follows the owner's preference. An explicit filter survives reloads.
     played: q.get('played'), hidden: q.get('hidden') || '',
     // how you have them: bought, subscription, borrowed, disc, or none (not said)
     have: (q.get('have') || '').split(',').filter((h) => h === 'none' || Object.hasOwn(HAVE, h)),
+    ...Object.fromEntries(PICKS.map((k) => [k, list(k)])),
     ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, q.get(k) === 'true'])),
   };
 }
@@ -34,19 +54,32 @@ export async function library(view, stale) {
   const st = libState();
   const back = history.state?.y > 0 && Number.isSafeInteger(history.state.list?.rows)
     ? { step: 120, ...history.state.list, y: history.state.y } : null;
-  const [platforms, linked, tags] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => [])]);
+  const [platforms, linked, tags, choices] = await Promise.all([api('/stats/lifetime'), api('/accounts').catch(() => null), api('/tags').catch(() => []), api('/games/filters').catch(() => null)]);
   const accounts = linked || [];
   if (stale()) return;
   const platList = platforms.platforms.map((p) => p.platform);
   const playedDef = state.settings?.library_hide_unplayed ? 'true' : '';
   // The setting applies to browsing. A deliberate title, source, shelf, status or hidden
   // lookup should find those games too, unless the person explicitly filtered play.
-  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.status.length || st.have.length || st.favorite || st.hidden ? '' : playedDef);
+  const playedFilter = () => st.played ?? (st.q || st.account || st.platform.length || st.console.length || st.status.length || st.have.length || st.length.length || st.rated.length || st.favorite || st.hidden ? '' : playedDef);
   // the Genre menu and the release sort appear once IGDB has tagged games
   const TAG_MENU = [['genre', 'Genre'], ['mode', 'Mode'], ['perspective', 'Perspective'], ['theme', 'Theme']];
   const tagList = (kind) => tags.filter((t) => t.kind === kind);
   const hasTags = TAG_MENU.some(([k]) => tagList(k).length) || st.tag.length;
-  const sortOpts = [['recent', 'Recently played'], ['trending', 'Trending (2 wks)'], ['playtime', 'Most played'], ['title', 'A–Z'], ['added', 'Recently added'], ...(shows('ratings') || st.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(hasTags || st.sort === 'released' ? [['released', 'Release date']] : [])];
+  const steamReviews = state.settings?.steam_reviews !== false && shows('genres') && (hasTags || platList.includes('steam'));
+  // a menu or a sort is offered where this library has something for it (and it isn't switched off)
+  const has = {
+    // (one console alone says no more than its platform)
+    console: (choices?.consoles?.length || 0) > 1,
+    length: shows('lengths') && Object.values(choices?.length || {}).some(Boolean),
+    released: shows('genres') && !!choices?.released?.length,
+    rated: shows('ratings'),
+    achievements: shows('achievements') && !!choices?.achievements,
+  };
+  const sorts = { rating: has.rated, length: has.length, achievements: has.achievements, released: hasTags || has.released, reviews: steamReviews, igdb: shows('genres') && !!choices?.igdb_rating };
+  const sortKeys = Object.keys(SORTS).filter((k) => sorts[k] ?? true);
+  if (Object.hasOwn(SORTS, st.sort) && !sortKeys.includes(st.sort)) sortKeys.push(st.sort);
+  const sortName = (k) => SORTS[k][st.reverse && st.sort === k && SORTS[k][1] ? 1 : 0];
   view.innerHTML = `
     <div class="page-h"><div><h1>Library</h1><p id="lib-count" role="status" tabindex="-1">&nbsp;</p><button type="button" class="link linkbtn hours-link" hidden id="lib-hours">See hours for hidden games</button><button type="button" class="link linkbtn hours-link" hidden id="lib-all" data-reveal="unplayed">Show games without playtime</button><div id="lib-private" class="small muted" hidden></div></div>
       <div class="row wrap h-acts"><button class="btn ${state.runtime === 'ios' || window.vestigoApp ? '' : 'desk-only'}" id="lib-add">${icon('plus')}Add game</button><button class="btn" id="lib-select" hidden>${icon('check')}Select</button><button class="btn primary desk-only" id="lib-play">${icon('plus')}Add play</button></div></div>
@@ -55,16 +88,18 @@ export async function library(view, stale) {
         <div class="search grow">${icon('search')}<input class="input" id="lib-q" type="search" autocorrect="off" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="${matchMedia('(max-width: 600px)').matches ? 'Search' : `Search ${platforms.games.toLocaleString()} games`}" value="${esc(st.q)}" aria-label="Search library"></div>
         ${window.vestigoApp ? `<button class="btn icon" id="lib-favorites" aria-label="Favorites only" aria-pressed="false" title="Favorites only">${icon('heart')}</button>` : ''}
         <span class="lib-sort-control"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4"/></svg>
-          <select class="input" id="lib-sort" style="width:auto" aria-label="Sort by">${sortOpts.map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
+          <select class="input" id="lib-sort" style="width:auto" aria-label="Sort by">${sortKeys.map((k) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${sortName(k)}</option>`).join('')}</select></span>
         <div class="seg desk-only" aria-label="View"><button data-view="grid" class="${st.view === 'grid' ? 'on' : ''}" aria-label="Covers">${icon('grid', 'ic-16')}</button><button data-view="list" class="${st.view === 'list' ? 'on' : ''}" aria-label="List">${icon('list', 'ic-16')}</button></div>
         <button class="btn icon mob-only" id="lib-view-t" aria-label="${st.view === 'grid' ? 'Show as a list' : 'Show as covers'}">${icon(st.view === 'grid' ? 'list' : 'grid')}</button>
       </div>
-      <div class="lib-row2" id="lib-filters" role="group" aria-label="Filters">
+      <div class="lib-row2" id="lib-filters" role="group" aria-label="Filters"><span class="fbtns">
         <button class="fbtn" data-menu="platform" aria-expanded="false" aria-haspopup="true"></button>
         <button class="fbtn" data-menu="status" aria-expanded="false" aria-haspopup="true"></button>
         ${hasTags ? '<button class="fbtn" data-menu="tag" aria-expanded="false" aria-haspopup="true"></button>' : ''}
+        ${has.length || st.length.length ? '<button class="fbtn" data-menu="length" aria-expanded="false" aria-haspopup="true"></button>' : ''}
+        ${has.released || st.released.length ? '<button class="fbtn" data-menu="released" aria-expanded="false" aria-haspopup="true"></button>' : ''}
         <button class="fbtn" data-menu="more" aria-expanded="false" aria-haspopup="true"></button>
-        <span class="pills" id="lib-pills"></span>
+        </span><span class="pills" id="lib-pills"></span>
       </div>
     </div>
     <div id="lib-bulk" class="card bulk-bar" role="region" aria-label="Selected games" hidden><div class="row wrap">
@@ -89,6 +124,11 @@ export async function library(view, stale) {
       select.querySelector('[value="match"]')?.remove();
       if (st.sort==='match') { st.sort=state.settings?.default_library_sort || 'recent';st.explicitSort=false; }
     }
+    for (const k of sortKeys) select.querySelector(`[value="${k}"]`).textContent = sortName(k);
+    // the last choice turns the order round, and says what that gives
+    select.querySelector('[value="reverse"]')?.remove();
+    const other = searchSort() !== 'match' && SORTS[st.sort]?.[st.reverse ? 0 : 1];
+    if (other) select.append(new Option(`Reverse: ${other}`, 'reverse'));
     select.value=searchSort();
     select.title='Sort by '+(select.selectedOptions[0]?.textContent || '');
   };
@@ -115,6 +155,17 @@ export async function library(view, stale) {
     : `<span class="lib-platform"><span aria-hidden="true">${platDot(g.platforms.find((p) => p !== 'manual') || 'manual')}</span><span>${esc(platformNames(g))}${edition(g)}</span></span>`;
   const displayTime = g => g.minutes ? fmtMin(g.minutes, { precise:true })
     : g.excluded_minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded';
+  // sorted by something a game's own line does not say: it says that, so the order can be read
+  const sortFact = (g) => {
+    const f = g.fact || {};
+    if (st.sort === 'finished' && f.finished_on) return `Finished ${dayWords(f.finished_on)}`;
+    if (st.sort === 'length' && f.length) return `About ${fmtMin(f.length < 300 ? f.length : Math.round(f.length / 60) * 60)} long`;
+    if (st.sort === 'achievements' && f.achievements) return `${f.achievements.percent}% of achievements`;
+    if (st.sort === 'igdb' && f.igdb_rating) return `IGDB ${f.igdb_rating} of 100`;
+    if (st.sort === 'released' && f.release_date) return `Released ${dateText(f.release_date, { year: 'numeric', month: 'short', timeZone: 'UTC' })}`;
+    if (st.sort === 'rating' && g.rating) return `${g.rating / 2} of 5 stars`;
+    return '';
+  };
   // ---- several games at once. A pick lasts while you search and filter, until Done
   const BULK_MAX = 1000;
   let selecting = false; let lastPick = null; let bulkBusy = false;
@@ -299,16 +350,18 @@ export async function library(view, stale) {
         (v) => applyBulk({ rating: v ? Number(v) : null }, (x) => (v ? `${x} rated ${Number(v) / 2} of 5` : `Rating cleared on ${x}`)));
     }
   });
+  // in order of Steam's reviews, a game says its own
+  const reviewWords = (g) => (g.steam_reviews ? `<span title="${esc(g.steam_reviews.label || 'Steam reviews')} · ${plural(g.steam_reviews.total, 'review')}">${g.steam_reviews.percent}% positive</span>` : 'No reviews');
   const render = (items, where = 'beforeend', host = box.firstElementChild) => {
     for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
-          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-game="${g.id}" data-link>${cover(g)}
+          <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${st.sort === 'reviews' ? reviewWords(g) : sortFact(g) || displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
+      : `<a class="li" href="/game/${g.id}" data-game="${g.id}"${g.favorite ? ' data-fav="1"' : ''} data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
-          <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
-          <div class="amt">${g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
+          <span class="lib-last small muted">${sortFact(g) ? sortFact(g) : g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
+          <div class="amt">${st.sort === 'reviews' ? reviewWords(g) : g.minutes ? displayTime(g) : !g.excluded_minutes && hasPlayed(g) ? 'No time recorded' : ''}</div></a>`).join(''));
     if (selecting) tiles().forEach(mark);
   };
   /** The filters as query parameters (the same names in the page URL and in GET /games). */
@@ -322,12 +375,14 @@ export async function library(view, stale) {
     for (const [k] of LIB_FLAGS) if (st[k]) p.set(k, 'true');
     if (st.hidden) p.set('hidden', st.hidden);
     if (st.have.length) p.set('have', st.have.join(','));
+    for (const k of PICKS) if (st[k].length) p.set(k, st[k].join(','));
     return p;
   };
   const params = (offset, limit = PAGE) => {
     const p = filterParams();
     if (st.platform.length || st.account) p.set('scope', 'source');
     p.set('limit', String(limit)); p.set('offset', String(offset)); p.set('sort', searchSort());
+    if (st.reverse) p.set('reverse', 'true');
     if (st.q) { p.set('identify','true'); p.set('close','true'); }
     if (playedFilter()) p.set('played', playedFilter());
     return p;
@@ -495,7 +550,7 @@ export async function library(view, stale) {
   const SHELVES = [
     ['playing', 'Playing', { status: 'playing', sort: 'recent' }, 1, () => { st.status = ['playing']; }],
     ['favorite', 'Favorites', { favorite: 'true', sort: 'recent' }, 2, () => { st.favorite = true; }],
-    ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.played = 'true'; st.sort = 'playtime'; $('#lib-sort').value = 'playtime'; }],
+    ['top', 'Most played', { sort: 'playtime', played: 'true' }, 4, () => { st.played = 'true'; st.sort = 'playtime'; st.reverse = false; }],
     ['backlog', 'Waiting in the backlog', { status: 'backlog', sort: 'added' }, 2, () => { st.status = ['backlog']; }],
     ['wishlist', 'Want to play', { status: 'wishlist', sort: 'added' }, 1, () => { st.status = ['wishlist']; }],
   ];
@@ -503,7 +558,7 @@ export async function library(view, stale) {
   // so they sit at the end of the grid where a new library's owner would never find them. There, and
   // wherever few wait, one line says so: a row of covers for one game pushed the library down the screen
   const SMALL_SHELVES = new Set(['backlog', 'wishlist']);
-  const plain = () => !st.q && !activeCount() && st.sort === (state.settings?.default_library_sort || 'recent');
+  const plain = () => !st.q && !activeCount() && !st.reverse && st.sort === (state.settings?.default_library_sort || 'recent');
   // a small library is the grid below, whole: shelves over it would show most games two or three times
   const SHELF_MIN = 40;
   const WAIT_MIN = 4;
@@ -570,12 +625,18 @@ export async function library(view, stale) {
     io.observe(el);
     if (!view.hidden && el.getBoundingClientRect().top < window.innerHeight + 800) more();
   };
-  const sync = () => {
-    if (stale()) return; // a search typed just before leaving the page
+  /** The page's address: its filters, search and sort. */
+  const pageParams = () => {
     const p = filterParams();
     if (st.played !== null) p.set('played', st.played);
-    showSort();
     if (st.sort !== (state.settings?.default_library_sort || 'recent') || (st.q && st.explicitSort)) p.set('sort', st.sort);
+    if (st.reverse) p.set('reverse', 'true');
+    return p;
+  };
+  const sync = () => {
+    if (stale()) return; // a search typed just before leaving the page
+    const p = pageParams();
+    showSort();
     history.replaceState(history.state, '', `/library${p.toString() ? `?${p}` : ''}`);
     drawFilters();
     shelving = shelves().catch(fail);
@@ -588,14 +649,22 @@ export async function library(view, stale) {
   const statusCount = (k) => platforms.status?.[k] || 0;
   const MORE = [...LIB_FLAGS, ['played', 'Played only'], ['never', 'No play recorded'], ...(playedDef ? [['unplayed', 'Include games with no recorded play']] : []), ['hidden-all', 'Include hidden'], ['hidden-only', 'Only hidden']];
   const moreOn = (k) => (k === 'played' ? st.played === 'true' : k === 'never' ? st.played === 'false' : k === 'unplayed' ? st.played === '' : k === 'hidden-all' ? st.hidden === 'all' : k === 'hidden-only' ? st.hidden === 'only' : st[k]);
-  const counts = () => ({ platform: st.platform.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length });
+  const counts = () => ({ platform: st.platform.length + st.console.length + (st.account ? 1 : 0), status: st.status.length, tag: st.tag.length, length: st.length.length, released: st.released.length, more: MORE.filter(([k]) => moreOn(k)).length + st.have.length + st.rated.length + st.achievements.length });
   const HAVE_OPTS = [...Object.entries(HAVE).map(([k, v]) => [k, v.label]), ['none', 'Not said']];
+  // the choices of a filter: [value, name, how many games (where it is known)]
+  const picks = (k) => (k === 'console' ? (choices?.consoles || []).map((c) => [c.console, c.name, c.games])
+    : k === 'length' ? Object.entries(LENGTHS).map(([v, l]) => [v, l, choices?.length?.[v]])
+    : k === 'released' ? (choices?.released || []).map((d) => [d.decade, d.decade, d.games])
+      : Object.entries(k === 'rated' ? RATED : ACHIEVED));
+  const pickName = (k, v) => picks(k).find(([x]) => x === v)?.[1] || v;
   const tagName = (t) => t.slice(t.indexOf(':') + 1);
   const activeCount = () => Object.values(counts()).reduce((a, b) => a + b, 0);
   const check = (name, value, on, label, extra = '', type = 'checkbox') => `<label class="opt"><input type="${type}" class="check${type === 'radio' ? ' radio' : ''}" name="${name}" value="${esc(value)}" ${on ? 'checked' : ''}><span class="grow">${label}</span>${extra}</label>`;
+  const pickList = (k) => picks(k).map(([v, l, n]) => check(k, v, st[k].includes(v), l, n == null ? '' : `<span class="tiny muted">${n}</span>`)).join('');
   const menuBody = (kind) => {
     if (kind === 'platform') {
       return `<fieldset><legend>Platforms</legend>${platList.map((p) => check('platform', p, st.platform.includes(p), `${platDot(p)}${esc(plat(p).label)}`, `<span class="tiny muted">${platforms.platforms.find((x) => x.platform === p)?.games ?? ''}</span>`)).join('')}</fieldset>
+        ${has.console ? `<fieldset><legend>Console</legend>${pickList('console')}</fieldset>` : ''}
         ${accounts.length > 1 ? `<fieldset><legend>Account</legend>${check('account', '', !st.account, 'Any account', '', 'radio')}${accounts.map((a) => check('account', a.id, String(st.account) === String(a.id), `${platDot(a.platform)}${esc(accName(a.id))}`, `<span class="tiny muted">${a.title_count ?? a.games ?? ''}</span>`, 'radio')).join('')}</fieldset>` : ''}`;
     }
     if (kind === 'tag') {
@@ -605,10 +674,84 @@ export async function library(view, stale) {
     }
     if (kind === 'status') return `<fieldset><legend>Status</legend>${Object.entries(STATUSES).map(([k, v]) => check('status', k, st.status.includes(k), esc(v.long || v.label), `<span class="tiny muted">${statusCount(k)}</span>`)).join('')}</fieldset>
       <div class="row wrap st-help" style="gap:4px 14px"><button type="button" class="link linkbtn tiny" data-status-guide>${icon('info', 'ic-inline')}What do these mean?</button>${statusCount('unset') ? `<button type="button" class="link linkbtn tiny" data-status-suggest>${icon('library', 'ic-inline')}Suggest statuses</button>` : ''}</div>`;
+    if (kind === 'views') { const on = currentView(); return `<div class="lv-pick">${views().map((v, i) => `<button type="button" class="opt" data-open-view="${i}" ${v === on ? 'aria-current="true"' : ''}><span class="grow">${esc(v.name)}</span>${v === on ? icon('check', 'ic-16') : ''}</button>`).join('')}</div>${readOnly ? '' : '<button type="button" class="link linkbtn small lv-edit" data-edit-views>Edit views</button>'}`; }
+    if (kind === 'length' || kind === 'released') return `<fieldset><legend>${kind === 'length' ? 'Main story' : 'First released'}</legend>${pickList(kind)}</fieldset>`;
     return `<fieldset><legend>Show</legend>${MORE.map(([k, l]) => check('more', k, moreOn(k), l)).join('')}</fieldset>
+      ${has.rated ? `<fieldset><legend>Your rating</legend>${pickList('rated')}</fieldset>` : ''}
+      ${has.achievements ? `<fieldset><legend>Achievements</legend>${pickList('achievements')}</fieldset>` : ''}
       <fieldset data-info="have"><legend>How you have it</legend>${HAVE_OPTS.map(([k, l]) => check('have', k, st.have.includes(k), l)).join('')}</fieldset>`;
   };
-  const LABELS = { platform: 'Platform', status: 'Status', tag: 'Genre', more: 'More' };
+  // ---- saved views: the filters, search and sort of the page under a name, kept in the settings
+  const readOnly = !!window.vestigoApp?.readOnly;
+  const viewsOf = (s) => { try { const v = JSON.parse(s?.library_views || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const views = () => viewsOf(state.settings);
+  /** This page as a view keeps it: its sort always said (the default can change), its choices in one order. */
+  const viewQuery = () => {
+    const p = pageParams();
+    if (searchSort() !== 'match') p.set('sort', st.sort);
+    for (const [k, v] of [...p]) if (k === 'tag') p.set(k, [...st.tag].sort().join('|')); else if (k !== 'q') p.set(k, v.split(',').sort().join(','));
+    p.sort();
+    return p.toString();
+  };
+  const currentView = () => { const q = viewQuery(); return views().find((v) => v.q === q); };
+  const openView = (v) => {
+    Object.assign(st, libState(v.q), { view: st.view });
+    $('#lib-q').value = st.q;
+    sync();
+    window.scrollTo({ top: 0 });
+  };
+  const keepViews = async (list) => { await saveSettings({ library_views: list.length ? JSON.stringify(list) : '' }); if (!stale()) drawFilters(); };
+  const saveView = () => {
+    const q = viewQuery();
+    // (a first name for it: what its filters say)
+    const said = [st.q && `“${st.q}”`, ...$$('#lib-pills .pill', view).map((b) => b.textContent.trim())].filter(Boolean).join(', ');
+    modal({ title: 'Save this view', autofocus: true,
+      body: `<div class="field"><label for="lv-name">Name</label><input class="input" id="lv-name" maxlength="40" autocomplete="off" value="${esc(said.length <= 40 ? said : '')}"></div><p class="small muted">Keeps these filters and this sort. Open them again under Views.</p>`,
+      foot: '<button class="btn ghost" data-close>Cancel</button><span class="grow"></span><button class="btn primary" data-save-view>Save</button>',
+      onMount(el, close) {
+        const name = el.querySelector('#lv-name'); const save = el.querySelector('[data-save-view]');
+        const ready = () => { save.disabled = !name.value.trim(); };
+        ready(); name.addEventListener('input', ready);
+        const go = async () => {
+          if (save.disabled) return;
+          save.disabled = true;
+          try {
+            // (another device may have saved one meanwhile; the same name again is the same view, changed)
+            const now = name.value.trim(); const same = (v) => v.name.toLowerCase() === now.toLowerCase();
+            const list = viewsOf(await api('/settings'));
+            if (list.some(same)) Object.assign(list.find(same), { name: now, q }); else list.push({ name: now, q });
+            await keepViews(list);
+            close();
+            toast(`Saved. “${now}” is under Views.`);
+          } catch (e) { fail(e); ready(); }
+        };
+        save.addEventListener('click', go);
+        name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      } });
+  };
+  const editViews = () => modal({ title: 'Edit views',
+    body: `<div class="lv-list">${views().map((v, i) => `<div class="row lv-row" data-i="${i}"><input class="input grow" maxlength="40" autocomplete="off" aria-label="Name of view ${i + 1}" value="${esc(v.name)}"><button type="button" class="btn icon ghost" data-drop aria-label="Remove ${esc(v.name)}">${icon('trash')}</button></div>`).join('')}</div>`,
+    foot: '<button class="btn ghost" data-close>Cancel</button><span class="grow"></span><button class="btn primary" data-save-views>Save</button>',
+    onMount(el, close) {
+      const was = views();
+      el.addEventListener('click', async (e) => {
+        const drop = e.target.closest('[data-drop]');
+        if (drop) {
+          drop.closest('.lv-row').remove();
+          (el.querySelector('[data-drop]') || el.querySelector('[data-save-views]')).focus();
+          if (!el.querySelector('.lv-row')) el.querySelector('.lv-list').innerHTML = '<p class="small muted">No views left. Save to finish.</p>';
+          return;
+        }
+        const save = e.target.closest('[data-save-views]');
+        if (!save) return;
+        save.disabled = true;
+        try {
+          await keepViews($$('.lv-row', el).map((r) => { const v = was[Number(r.dataset.i)]; return { ...v, name: r.querySelector('input').value.trim() || v.name }; }));
+          close();
+        } catch (err) { fail(err); save.disabled = false; }
+      });
+    } });
+  const LABELS = { views: 'Views', platform: 'Platform', status: 'Status', tag: 'Genre', length: 'Length', released: 'Released', more: 'More' };
   const star = $('#lib-favorites');
   star?.addEventListener('click', () => {
     haptic('selection');
@@ -622,10 +765,21 @@ export async function library(view, stale) {
       star.innerHTML = icon(st.favorite ? 'heartFill' : 'heart');
     }
     const c = counts();
+    // Views comes first, once there is one
+    const vb = $('#lib-filters [data-menu="views"]');
+    if (!views().length) vb?.remove();
+    else if (!vb) $('.fbtns', view).insertAdjacentHTML('afterbegin', '<button class="fbtn" data-menu="views" aria-expanded="false" aria-haspopup="true"></button>');
+    const open = views().length ? currentView() : null;
     for (const b of $$('[data-menu]', view)) {
       const k = b.dataset.menu;
       b.classList.toggle('on', !!c[k]);
       b.innerHTML = `${LABELS[k]}${c[k] ? ` <span class="fcount">· ${c[k]}</span>` : ''}${icon('chevD', 'ic-14')}`;
+      if (k === 'views') {
+        b.classList.toggle('on', !!open);
+        b.innerHTML = `<span class="lv-now">${esc(open?.name || 'Views')}</span>${icon('chevD', 'ic-14')}`;
+        b.setAttribute('aria-label', `Saved views${open ? `, ${open.name} open` : ''}`);
+        continue;
+      }
       b.setAttribute('aria-label', `${LABELS[k]} filter${c[k] ? `, ${c[k]} on` : ''}`);
     }
     const pills = [
@@ -635,12 +789,14 @@ export async function library(view, stale) {
       ...st.tag.map((t) => [`tag:${t}`, esc(tagName(t))]),
       ...MORE.filter(([k]) => moreOn(k)).map(([k, l]) => [`more:${k}`, esc(l)]),
       ...st.have.map((h) => [`have:${h}`, h === 'none' ? 'Not said how you have it' : esc(HAVE[h].label)]),
+      ...PICKS.flatMap((k) => st[k].map((v) => [`${k}:${v}`, esc(pickName(k, v))])),
     ];
     const buttons = pills.map(([k, l]) => `<button class="pill" data-rm="${esc(k)}" aria-label="Remove filter: ${esc(l.replace(/<[^>]+>/g, ''))}">${l}${icon('x', 'ic-14')}</button>`).join('');
-    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>` : '';
+    $('#lib-pills').innerHTML = pills.length ? `<span class="active-filters">${buttons}</span><button class="pill-clear" data-clear>Clear all</button>${open || readOnly ? '' : '<button class="pill-save" data-save-this>Save view</button>'}` : '';
+    $('.fbtns', view).dispatchEvent(new Event('scroll')); // (a count made a button wider: the row's fade is measured again)
   };
   const apply = (name, value, on) => {
-    if (name === 'platform' || name === 'status' || name === 'tag' || name === 'have') st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
+    if (name === 'platform' || name === 'status' || name === 'tag' || name === 'have' || PICKS.includes(name)) st[name] = on ? [...new Set([...st[name], value])] : st[name].filter((x) => x !== value);
     else if (name === 'account') st.account = on ? value : '';
     else if (value === 'played') st.played = on ? 'true' : null;
     else if (value === 'never') st.played = on ? 'false' : null;
@@ -651,7 +807,7 @@ export async function library(view, stale) {
     sync();
   };
   const clearAll = () => {
-    Object.assign(st, { platform: [], status: [], tag: [], have: [], account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+    Object.assign(st, { platform: [], status: [], tag: [], have: [], ...Object.fromEntries(PICKS.map((k) => [k, []])), account: '', played: null, hidden: '', ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
     sync();
   };
   let menu = null; // the open popover: { el, btn, close }
@@ -665,7 +821,10 @@ export async function library(view, stale) {
   const bindMenu = (root, kind) => {
     // (heard on the menu itself: a choice made in it draws these two anew)
     root.addEventListener('click', (e) => {
-      if (e.target.closest('[data-status-guide]')) statusGuide();
+      const v = e.target.closest('[data-open-view]');
+      if (v) { closeMenu(true); openView(views()[Number(v.dataset.openView)]); }
+      else if (e.target.closest('[data-edit-views]')) { closeMenu(); editViews(); }
+      else if (e.target.closest('[data-status-guide]')) statusGuide();
       else if (e.target.closest('[data-status-suggest]')) { closeMenu(); suggestStatuses(); }
     });
     root.addEventListener('change', (e) => {
@@ -680,11 +839,14 @@ export async function library(view, stale) {
   // the same choices as menuBody, for iOS's menu
   const menuItems = (kind) => {
     const item = (name, value, on, title, group = '') => ({ id: `${name}:${value}`, title, on, group, stay: true });
-    if (kind === 'platform') return [...platList.map((p) => item('platform', p, st.platform.includes(p), plat(p).label)),
+    const pickItems = (k, group = '') => picks(k).map(([v, l, n]) => ({ ...item(k, v, st[k].includes(v), l, group), ...(n == null ? {} : { sub: plural(n, 'game') }) }));
+    if (kind === 'platform') return [...platList.map((p) => item('platform', p, st.platform.includes(p), plat(p).label)), ...(has.console ? pickItems('console', 'Console') : []),
       ...(accounts.length > 1 ? [item('account', '', !st.account, 'Any account', 'Account'), ...accounts.map((a) => item('account', a.id, String(st.account) === String(a.id), accName(a.id), 'Account'))] : [])];
     if (kind === 'status') return [...Object.entries(STATUSES).map(([k, v]) => ({ ...item('status', k, st.status.includes(k), v.long || v.label), sub: plural(statusCount(k), 'game') })),
       { id: 'guide', title: 'What do these mean?', symbol: 'info.circle', group: 'help' }, ...(statusCount('unset') ? [{ id: 'suggest', title: 'Suggest statuses', symbol: 'wand.and.stars', group: 'help' }] : [])];
-    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
+    if (kind === 'views') { const on = currentView(); return [...views().map((v, i) => ({ id: `view:${i}`, title: v.name, on: v === on })), ...(readOnly ? [] : [{ id: 'edit', title: 'Edit views', symbol: 'pencil', group: 'edit' }])]; }
+    if (kind === 'length' || kind === 'released') return pickItems(kind);
+    if (kind === 'more') return [...MORE.map(([k, l]) => item('more', k, moreOn(k), l)), ...(has.rated ? pickItems('rated', 'Your rating') : []), ...(has.achievements ? pickItems('achievements', 'Achievements') : []), ...(shows('have') ? HAVE_OPTS : []).map(([k, l]) => item('have', k, st.have.includes(k), l, 'How you have it'))];
     return null; // (genres and themes: too many names for a menu)
   };
   const suggestStatuses = async () => {
@@ -697,6 +859,8 @@ export async function library(view, stale) {
   };
   const pickMenu = (kind) => (id) => {
     if (id === 'guide') { statusGuide(); return null; }
+    if (id === 'edit') { editViews(); return null; }
+    if (kind === 'views') { const v = views()[Number(id.slice(5))]; if (v) { haptic('selection'); openView(v); } return null; }
     if (id === 'suggest') { suggestStatuses(); return null; }
     const at = id.indexOf(':'); const name = id.slice(0, at); const value = id.slice(at + 1);
     const was = menuItems(kind).find((x) => x.id === id);
@@ -718,14 +882,15 @@ export async function library(view, stale) {
     btn.setAttribute('aria-expanded', 'true');
     if (matchMedia('(max-width: 600px)').matches) {
       // a phone: the menu is a sheet
-      const m = modal({ title: `${LABELS[kind]} filters`, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: '<button class="btn ghost" data-clear-menu>Clear</button><span class="grow"></span><button class="btn primary" data-close>Done</button>',
+      const m = modal({ title: kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: `${kind === 'views' ? '' : '<button class="btn ghost" data-clear-menu>Clear</button>'}<span class="grow"></span><button class="btn primary" data-close>Done</button>`,
         onMount(el) {
           bindMenu(el, kind);
-          el.querySelector('[data-clear-menu]').addEventListener('click', () => {
-            if (kind === 'platform') Object.assign(st, { platform: [], account: '' });
+          el.querySelector('[data-clear-menu]')?.addEventListener('click', () => {
+            if (kind === 'platform') Object.assign(st, { platform: [], console: [], account: '' });
             else if (kind === 'status') st.status = [];
             else if (kind === 'tag') st.tag = [];
-            else Object.assign(st, { played: null, hidden: '', have: [], ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
+            else if (kind === 'length' || kind === 'released') st[kind] = [];
+            else Object.assign(st, { played: null, hidden: '', have: [], rated: [], achievements: [], ...Object.fromEntries(LIB_FLAGS.map(([k]) => [k, false])) });
             sync();
             el.querySelector('.fbody').innerHTML = menuBody(kind);
           });
@@ -739,7 +904,7 @@ export async function library(view, stale) {
     el.className = 'fmenu card';
     el.id = `lib-menu-${kind}`;
     el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', `${LABELS[kind]} filters`);
+    el.setAttribute('aria-label', kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`);
     el.innerHTML = `<div class="fbody">${menuBody(kind)}</div>`;
     btn.setAttribute('aria-controls', el.id);
     btn.after(el);
@@ -749,7 +914,7 @@ export async function library(view, stale) {
     const r = el.getBoundingClientRect();
     if (r.right > innerWidth - 8) el.style.left = `${Math.max(0, btn.offsetLeft - (r.right - (innerWidth - 8)))}px`;
     bindMenu(el, kind);
-    el.querySelector('input')?.focus();
+    el.querySelector('input, .opt')?.focus();
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); } };
     const onDown = (e) => { if (!el.contains(e.target) && e.target !== btn && !btn.contains(e.target)) closeMenu(); };
     // WEB-1: a mouse press on an option's text moves focus to <main tabindex=-1> before the click
@@ -764,6 +929,7 @@ export async function library(view, stale) {
   $('#lib-filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-menu]');
     if (b) return openMenu(b);
+    if (e.target.closest('[data-save-this]')) return saveView();
     const rm = e.target.closest('[data-rm]');
     if (rm) {
       const [name, ...v] = rm.dataset.rm.split(':');
@@ -795,7 +961,10 @@ export async function library(view, stale) {
   drawFilters();
   let t;
   $('#lib-q').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); sync(); }, 180); });
-  $('#lib-sort').addEventListener('change', (e) => { st.sort = e.target.value; st.explicitSort = st.sort!=='match'; if (!st.explicitSort) st.sort=state.settings?.default_library_sort || 'recent'; sync(); });
+  $('#lib-sort').addEventListener('change', (e) => {
+    if (e.target.value === 'reverse') { st.reverse = !st.reverse; sync(); return; }
+    st.reverse = false;
+    st.sort = e.target.value; st.explicitSort = st.sort!=='match'; if (!st.explicitSort) st.sort=state.settings?.default_library_sort || 'recent'; sync(); });
   const setView = (v) => {
     st.view = v;
     $$('[data-view]', view).forEach((x) => x.classList.toggle('on', x.dataset.view === v));

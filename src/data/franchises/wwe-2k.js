@@ -12,6 +12,7 @@ export default {
     about: "Wrestling games, out nearly every year: from SmackDown! in 2000 through SmackDown vs. Raw to today's WWE 2K.",
     start: 'The newest one.',
   },
+  annual: true,
   entries: [
     [2000, 'WWF SmackDown!'],
     [2000, 'WWF SmackDown! 2: Know Your Role'],

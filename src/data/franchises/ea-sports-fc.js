@@ -17,6 +17,7 @@ export default {
       ['FIFA Street', 'Tricks and small-sided games on the street', ['FIFA Street', 'FIFA Street 2', 'FIFA Street 3', 'FIFA Street (2012)']],
     ],
   },
+  annual: true,
   entries: [
     [1993, 'FIFA International Soccer'],
     [1994, 'FIFA Soccer 95', 'main', { aka: ['FIFA 95'] }],

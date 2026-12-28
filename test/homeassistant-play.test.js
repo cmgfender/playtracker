@@ -1,5 +1,6 @@
 // Home Assistant as a synced account: its sensors' history as play, against a stand-in for its REST API.
 import { test } from 'node:test';
+import { startApp } from './suite/helpers/sessions-stats-harness.js';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { providers } from '../src/providers/index.js';
@@ -559,6 +560,172 @@ test('an empty first history is checked again when recording returns, including 
   });
 });
 
+// One account watches one screen from two sensors. History from the second
+// can reappear after the first pass has already saved the shorter sitting.
+for (const [offset, duration] of [[0, 20], [0, 60], [-10, 55], [15, 45], [25, 25], [-4, 10], [4, 10]]) {
+  test(`late sensor on the same account, starts ${offset} minutes later and runs ${duration} minutes`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.tv', at + offset * MIN, duration, 'Hades');
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      assert.deepEqual(plays().map(p => p.m), [30]);
+      const old = db.prepare("SELECT id FROM sessions WHERE kind = 'play'").get();
+      db.prepare("UPDATE sessions SET note = 'With Sam' WHERE id = ?").run(old.id);
+      globalThis.fetch = good;
+      t.mock.timers.tick(HOUR);
+      const result = await svc.sync(id);
+      const begin = at + Math.min(0, offset) * MIN;
+      const end = at + Math.max(30, offset + duration) * MIN;
+      const total = (end - begin) / MIN;
+      assert.equal(result.minutes_added, total - 30);
+      for (const retry of [false, true]) {
+        if (retry) {
+          db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(id);
+          t.mock.timers.tick(HOUR);
+          assert.equal((await svc.sync(id)).minutes_added, 0);
+        }
+        assert.deepEqual(plays(), [{ t: 'Hades', s: begin, m: total }]);
+        const row = db.prepare("SELECT id, note, ended_at FROM sessions WHERE kind = 'play'").get();
+        assert.deepEqual({ ...row }, { id: old.id, note: 'With Sam', ended_at: end });
+        assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, total);
+        assert.equal(db.prepare('SELECT playtime_min m FROM snapshots ORDER BY id DESC LIMIT 1').get().m, total);
+      }
+    });
+  });
+}
+
+for (const change of ['move', 'delete', 'pause']) {
+  test(`a delayed reading respects an earlier ${change}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.tv');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    if (change === 'pause') {
+      s.says('sensor.pc', at + 10 * MIN, 'idle');
+      s.says('sensor.pc', at + 13 * MIN, 'Hades');
+    }
+    s.play('sensor.tv', at, 60, 'Hades');
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      if (change === 'move') db.prepare('UPDATE sessions SET started_at = started_at - ?, ended_at = ended_at - ?').run(DAY, DAY);
+      if (change === 'delete') db.exec('DELETE FROM sessions; UPDATE entries SET playtime_min = 0');
+      const before = plays();
+      globalThis.fetch = good;
+      t.mock.timers.tick(HOUR);
+      await svc.sync(id);
+      assert.deepEqual(plays(), before);
+    });
+  });
+}
+
+test('a late sensor extends only its own player when someone else is playing too', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const s = house();
+  const { db, svc, id } = service('sensor.pc; sensor.tv');
+  t.after(() => db.close());
+  const other = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Other', ?, ?, '{}')")
+    .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.den' })).lastInsertRowid);
+  const at = NOW - 3 * HOUR;
+  s.play('sensor.pc', at, 30, 'Hades');
+  s.play('sensor.tv', at, 60, 'Hades');
+  s.play('sensor.den', at + 5 * MIN, 45, 'Hades');
+  const good = s.fetch;
+  s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+  await on(s, async () => {
+    await svc.sync(id);
+    await svc.sync(other);
+    globalThis.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await svc.sync(id);
+    const rows = db.prepare('SELECT account_id, playtime_min FROM entries ORDER BY account_id').all();
+    assert.deepEqual(rows.map(x => [x.account_id, x.playtime_min]), [[id, 60], [other, 45]]);
+  });
+});
+
+for (const order of [['early', 'late'], ['late', 'early']]) {
+  test('late sensor edges round once across syncs, first ' + order[0], async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id, plays } = service('sensor.pc; sensor.early; sensor.late');
+    t.after(() => db.close());
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.early', at - 20_000, 30, 'Hades');
+    s.play('sensor.late', at + 20_000, 30, 'Hades');
+    const good = s.fetch;
+    const wait = new Set(['sensor.early', 'sensor.late']);
+    s.fetch = async (url, o) => wait.has(new URL(url).searchParams.get('filter_entity_id')) ? Response.json([]) : good(url, o);
+    await on(s, async () => {
+      await svc.sync(id);
+      for (const name of order) {
+        wait.delete('sensor.' + name);
+        t.mock.timers.tick(HOUR);
+        await svc.sync(id);
+      }
+      assert.deepEqual(plays(), [{ t: 'Hades', s: at - 20_000, m: 31 }]);
+      assert.equal(db.prepare('SELECT ended_at z FROM sessions').get().z, at + 30 * MIN + 20_000);
+    });
+  });
+}
+
+for (const action of ['move', 'remove', 'baseline', 'bulk']) for (const offset of [-5, 0, 5]) {
+  test(`a second sensor ${offset} minutes out respects a session after ${action}`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const h = await startApp();
+    t.after(() => h.close());
+    const { db } = h;
+    const id = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Home', ?, ?, '{}')")
+      .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.pc; sensor.tv' })).lastInsertRowid);
+    const s = house();
+    const at = NOW - 3 * HOUR;
+    s.play('sensor.pc', at, 30, 'Hades');
+    s.play('sensor.tv', at + offset * MIN, 60, 'Hades');
+    const sync = () => on(s, () => h.inst.app.sync.sync(id));
+    const good = s.fetch;
+    s.fetch = async (url, o) => new URL(url).searchParams.get('filter_entity_id') === 'sensor.tv' ? Response.json([]) : good(url, o);
+    await sync();
+    const list = () => db.prepare('SELECT id, kind, started_at, ended_at, minutes, note FROM sessions ORDER BY id').all();
+    const [play] = list();
+    assert.equal(play.minutes, 30);
+    const path = '/sessions/' + play.id;
+    if (action === 'move') await h.patch(path, { started_at: at - DAY, ended_at: at - DAY + 30 * MIN, note: 'Actually yesterday' });
+    if (action === 'remove') await h.del(path);
+    if (action === 'bulk') await h.post('/sessions/bulk', { ids: [play.id], action: 'delete' });
+    if (action === 'baseline') await h.patch(path, { kind: 'baseline' });
+    const edited = list();
+    s.fetch = good;
+    t.mock.timers.tick(HOUR);
+    await sync();
+    assert.deepEqual(list(), edited, 'respect the original clock window');
+    assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, 30);
+    const [change] = (await h.get('/changes')).items;
+    const undone = await h.post('/changes/' + change.id + '/undo');
+    assert.deepEqual(list(), [play], 'undo after a delayed report');
+    await h.post('/changes/' + undone.change.id + '/undo');
+    assert.deepEqual(list(), edited, 'redo after a delayed report');
+    db.prepare("UPDATE accounts SET state = '{}' WHERE id = ?").run(id);
+    t.mock.timers.tick(HOUR);
+    await sync();
+    assert.deepEqual(list(), edited, 're-reading the entire history keeps the correction');
+    s.play('sensor.pc', NOW + 2 * HOUR, 20, 'Hades');
+    t.mock.timers.tick(2 * HOUR);
+    await sync();
+    assert.equal(list().length, 2, 'a separate evening still counts');
+    assert.equal(db.prepare('SELECT playtime_min m FROM entries').get().m, 50);
+  });
+}
+
 test('a missing history page cannot turn a few minutes into hours or lose the end of a game', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const s = house(); const { db, svc, id, plays } = service('sensor.pc');
@@ -666,3 +833,27 @@ test('a change it gives no time for is read again later, not lost', async (t) =>
     assert.deepEqual(plays().map((p) => [p.t, p.m]), [['Control', 30], ['Celeste', 40]]);
   });
 });
+for (const offset of [0, 500, 999, 1000]) for (const reverse of [false, true]) {
+  test(`separate Home Assistant accounts start the same game ${offset} ms apart, ${reverse ? 'den' : 'living room'} first`, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const s = house();
+    const { db, svc, id } = service('sensor.living');
+    t.after(() => db.close());
+    const second = Number(db.prepare("INSERT INTO accounts(platform, name, created_at, config, state) VALUES ('homeassistant', 'Second', ?, ?, '{}')")
+      .run(NOW - 2 * DAY, JSON.stringify({ url: 'ha.lan:8123', token: 'tok', sensors: 'sensor.den' })).lastInsertRowid);
+    const start = NOW - 2 * HOUR;
+    s.play('sensor.living', start, 45, 'Hades');
+    s.play('sensor.den', start + offset, 30, 'Hades');
+    s.play('sensor.living', start - DAY, 25, 'Control');
+    s.play('sensor.den', start - DAY, 25, 'Control');
+    const order = reverse ? [second, id] : [id, second];
+    await on(s, async () => {
+      for (const who of [...order, ...order]) await svc.sync(who);
+      const rows = db.prepare(`SELECT e.account_id a, e.title, s.minutes m FROM sessions s JOIN entries e ON e.id = s.entry_id
+        WHERE s.kind = 'play' ORDER BY a, e.title`).all();
+      assert.deepEqual(rows.map(x => [x.a, x.title, x.m]), [
+        [id, 'Control', 25], [id, 'Hades', 45], [second, 'Control', 25], [second, 'Hades', 30],
+      ]);
+    });
+  });
+}

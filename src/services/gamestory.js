@@ -55,7 +55,8 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   const rank = P.rank.get(id) || null;
   const share = rank && P.total ? Math.round((g.minutes / P.total) * 1000) / 10 : null;
   const yearPlaces = g.years.map((y) => { const l = P.years.get(y.year) || []; return { year: y.year, rank: l.slice(0, 10).findIndex((x) => x[0] === id) + 1, of: l.length, minutes: Math.round(y.minutes) }; })
-    .filter((y) => y.rank >= 1 && y.rank <= 10 && y.of >= 3).sort((a, b) => a.rank - b.rank || b.minutes - a.minutes);
+    // (a place in the upper half, or the first: 4th of the 4 games of a year is the least played one)
+    .filter((y) => y.rank >= 1 && y.rank <= 10 && y.of >= 3 && (y.rank === 1 || y.rank * 2 <= y.of)).sort((a, b) => a.rank - b.rank || b.minutes - a.minutes);
   // its platform: the one most of it was played on, when the library has more than one
   const top = [...g.plat].filter(([, min]) => min > 0).sort((a, b) => b[1] - a[1])[0];
   const pl = top && P.plats.size > 1 && PLATFORM[top[0]] ? P.plats.get(top[0]) : null;
@@ -95,7 +96,10 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     const late = days == null || firstEstimated ? '' : days >= 0 && days <= 1 ? ', the day it came out' : days > 1 && days <= 14 ? `, ${count(days, 'day')} after it came out`
       : days > 730 ? `, ${Math.floor(days / 365.25)} years after it came out` : days > 60 ? `, ${count(Math.round(days / 30.44), 'month')} after it came out` : '';
     const lateEst = firstEstimated && days != null && days > 730 ? `, some ${Math.floor(days / 365.25)} years after it came out` : '';
-    chapter('began', 'How it began', 'You first played it ', when(first, firstEstimated), late, lateEst, '.');
+    // (hours the platform counted before tracking began, with no date to them: play before the first day known)
+    const before = g.minutes - g.dated;
+    if (before >= 60 && !firstEstimated) chapter('began', 'How it began', 'The first play with a date is ', when(first, false).slice(1), '. ', B(hrs(before)), ' came at some time before it.');
+    else chapter('began', 'How it began', 'You first played it ', when(first, firstEstimated), late, lateEst, '.');
   } else if (unlocks.first) {
     chapter('began', 'How it began', 'Your first achievement in it came on ', { d: dayKey(unlocks.first), p: 'day' }, g.minutes ? '.' : ': the platform reported no playtime for it, so that is where the record starts.');
   }
@@ -140,15 +144,17 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
   } else if (g.dated >= 600 && span.months >= 2 && g.dated / span.months >= 120) {
     // (history an estimate spread thin over many years - 36 hours in 55 months - has no monthly pace worth telling)
     const per = g.dated / span.months;
+    // (hours you typed, or a guess from its achievements, are not the platform's)
+    const fromPlatform = !db.prepare('SELECT 1 FROM entries WHERE game_id = ? AND excluded = 0 AND account_id IS NULL AND playtime_min > 0 LIMIT 1').get(id);
     chapter('played', 'How you played it', B(hrs(g.dated)), ` over ${count(span.months, 'month')} with play`, span.years > 1 ? `, in ${count(span.years, 'year')}` : '', `: about ${hrs(per)} a month.`,
-      estimated >= g.dated * 0.5 ? ' The hours are the platform\'s; when they fell is estimated.' : '');
+      estimated < g.dated * 0.5 ? '' : fromPlatform ? ' The hours are the platform\'s; when they fell is estimated.' : ' When they fell is estimated.');
   }
 
   // what it left: achievements, the rarest of them
   if (unlocks.unlocked > 0) {
     const rare = db.prepare(`SELECT a.name, a.rarity FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.excluded = 0 AND e.game_id = ? AND a.unlocked = 1 AND a.rarity > 0 ORDER BY a.rarity, a.id LIMIT 1`).get(id);
     const all = unlocks.unlocked >= unlocks.total;
-    chapter('left', 'What it left', all ? ['Every one of its ', B(count(unlocks.total, 'achievement')), ' is yours.'] : [B(`${n(unlocks.unlocked)} of ${n(unlocks.total)}`), ' achievements unlocked.'],
+    chapter('left', 'What it left', all ? (unlocks.total === 1 ? ['Its one achievement is yours.'] : ['Every one of its ', B(count(unlocks.total, 'achievement')), ' is yours.']) : [B(`${n(unlocks.unlocked)} of ${n(unlocks.total)}`), ' achievements unlocked.'],
       rare && rare.name && rare.rarity <= 25 ? [' The rarest: ', B(rare.name), `, which ${rare.rarity < 0.1 ? 'under 0.1' : rare.rarity < 10 ? (Math.round(rare.rarity * 10) / 10).toFixed(1) : Math.round(rare.rarity)}% of players have.`] : '');
   }
 
@@ -167,7 +173,7 @@ export function gameStory(db, id, { now = Date.now() } = {}) {
     // (weeks, then full months: as the top of the page says it)
     chapter('now', 'Where it is now', quiet <= 14 && g.state === 'finished' ? 'You finished it, and still go back: ' : state,
       quiet <= 14 ? [g.state === 'finished' ? 'you' : 'It is still going: you', ' last played it ', when(l, false), '.']
-      : quiet <= 365 ? ['You last played it ', { d: l, p: 'month' }, `, ${quiet < 30 ? count(Math.round(quiet / 7), 'week') : count(Math.max(1, Math.floor(quiet / 30.44)), 'month')} ago.`]
+      : quiet <= 365 ? ['You last played it in ', { d: l, p: 'month' }, `, ${quiet < 30 ? count(Math.round(quiet / 7), 'week') : count(Math.max(1, Math.floor(quiet / 30.44)), 'month')} ago.`]
         : ['It has been quiet since ', { d: l, p: 'month' }, `: ${quiet >= 730 ? count(Math.floor(quiet / 365.25), 'year') : 'over a year'}.`]);
   } else if (g.state === 'finished') chapter('now', 'Where it is now', 'You finished it.');
   return { standing, span, chapters };

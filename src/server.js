@@ -9,13 +9,17 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
+import { GameStats } from './services/gamestats.js';
 import { noteLeft } from './services/filecheck.js';
-import { Backups, backupBeforeUpgrade } from './services/backup.js';
+import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
-import { Igdb } from './services/igdb.js';
+import { Igdb, tidyTimes } from './services/igdb.js';
+import { SteamReviews } from './services/steamreviews.js';
+import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
+import { GameTrackProfile } from './services/gametrackprofile.js';
 import { Reporting } from './services/reporting.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
@@ -36,6 +40,7 @@ import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
 import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
+import { fixOldTimes } from './services/old-times.js';
 import { spreadOldMemories } from './services/memory-spread.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
@@ -348,8 +353,8 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       fs.existsSync(dbFile+'.household/members.db') && !fs.statSync(dbFile,{throwIfNoEntry:false})?.size) {
     throw new Error('Original household library unavailable. Restore the data folder before starting.');
   }
-  const privateBackups = memberLibrary && dbFile !== ':memory:' ? path.join(path.dirname(dbFile), 'backups') : undefined;
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups);
+  const privateBackups = memberLibrary ? memberBackupDir(dbFile) ?? undefined : undefined;
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server' });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
@@ -363,22 +368,33 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
   const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log, onDevice: runtime === 'ios' });
+  const gameStats = new GameStats({ db, sync, log: log.scoped('game-stats') });
   // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
   // once, as a fix in Recent fixes (undoable there)
   if (!settings.get('accounts_folded')) {
     try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
   }
+  // times saved under older rules (sessions longer than their times, playthroughs re-dated in one place only), once
+  try {
+    const old = fixOldTimes(db);
+    if (old.sessions || old.plays) log.info?.(`Put right the times of ${old.sessions} older sessions and ${old.plays} playthroughs`);
+  } catch (e) { log.warn?.(`Looking through older times failed: ${e.message}`); }
   // plays remembered under the rules before 1.3.0 take the dates the same answer gets now, once
   try { spreadOldMemories(db, settings.all()); } catch (e) { log.warn?.(`Spreading remembered plays again failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
   if (privateBackups) backups.dir = privateBackups;
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
+  // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
+  try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
+  const steamReviews = new SteamReviews({ db, settings, log: log.scoped('steam-reviews'), igdb });
+  const steamTags = new SteamTags({ db, settings, log: log.scoped('steam-tags'), reviews: steamReviews });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
+  const gametrack = new GameTrackProfile({ db, settings, log: log.scoped('gametrack') });
   const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
   sync.onPresence = () => reporting.presence();
-  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
+  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); gametrack.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
@@ -392,7 +408,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, gameStats, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
   const rollupLog = log.scoped('rollup');
@@ -690,11 +706,11 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       }
     } else if (running === false) {
       sync.closed = sync.stopping = false;
-      reporting.stopped = igdb.stopped = false;
+      reporting.stopped = igdb.stopped = steamReviews.stopped = steamTags.stopped = false;
     }
     running = on;
     if (!scheduler) return;
-    for (const job of [sync, backups, weekly, alerts, igdb, prepare, reporting, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
+    for (const job of [sync, backups, weekly, alerts, igdb, steamReviews, steamTags, prepare, reporting, gametrack, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
       if (on) job.start(); else if (job!==sync) job.stop();
     }
   };
@@ -730,7 +746,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       weekly.stop();
       alerts.stop();
       igdb.stop();
+      steamReviews.stop();
+      steamTags.stop();
       yamtrack.stop();
+      gametrack.stop();
       reporting.stop();
       server.close();
       log.detachDb();

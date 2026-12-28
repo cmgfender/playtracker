@@ -20,11 +20,14 @@
 //     eras: [[title of the era's first entry, name, what defines it], ...]
 //     hubs: [{ title, from, ids: { steam: [...], xbox: [...] }, note }]
 //     entries: [[year, title, kind?, { aka?, of?, partial?, includes?, era? }], ...]
+//               also expansions: [titles sold on their own], complete: [what its Complete Edition also holds]
+//     annual / endless / strict: true   see franchises/README.md
 //     story: [entry titles in the order the story takes place, where that is not the release order]
 //     guide: {                    the big series only: how the series works, for its page
 //       about: 'one or two plain sentences: what it is, who makes it, how its games relate',
 //       start: 'where to start, and which games follow on from one another',
 //       lines: [[name, what it is, [entry titles, in release order]], ...]   sub-series that run side by side
+//       links: [[name, https address, what is there], ...]   where a player's own record of it can be seen
 //     }
 //     look: ['#1f7a4d', '#d8b04a']  the page's two colours: the first deep enough for white text on its dark half
 //     map: { kind, title, note, cols?, rows }   how its games really relate (see below)

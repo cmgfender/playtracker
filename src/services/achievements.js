@@ -73,6 +73,7 @@ function normalize(it, i) {
     unlocked: unlocked ? 1 : 0, unlocked_at: unlocked ? unlockTime(it.unlocked_at) : null,
     rarity: percent(it.rarity), points: amount(it.points), grade: GRADES.includes(grade) ? grade : null,
     hidden: bool(it.hidden) == null ? null : bool(it.hidden) ? 1 : 0, group_id: text(it.group, 100), sort: amount(it.sort) ?? i,
+    progress: !unlocked && amount(it.progress?.current) > 0 && amount(it.progress?.target) > amount(it.progress?.current) ? { current: amount(it.progress.current), target: amount(it.progress.target) } : null,
   };
 }
 
@@ -96,6 +97,21 @@ const UPSERT = `INSERT INTO achievements(entry_id, ach_id, name, description, ic
 export const nameKey = (v) => (text(v, 500) || '').toLowerCase().replace(/[‘’“”'"`™®©]/g, '').replace(/\s+/g, ' ').trim();
 /** The trophy set an id is scoped to ('<npCommunicationId>:<trophyId>' -> '<npCommunicationId>:'), or null. */
 const scopeOf = (id) => /^[^:]+:/.exec(id)?.[0] ?? null;
+
+/** Keep how far along these are, as this read says it: only what changed is written, and nothing for one unlocked before. */
+function storeProgress(db, entryId, rows) {
+  const had = new Map(db.prepare('SELECT ach_id, current, target FROM achievement_progress WHERE entry_id = ?').all(entryId).map((p) => [p.ach_id, p]));
+  if (!had.size && !rows.some((r) => r.progress)) return;
+  const done = new Set(db.prepare('SELECT ach_id FROM achievements WHERE entry_id = ? AND unlocked = 1').all(entryId).map((r) => r.ach_id));
+  const put = db.prepare('INSERT INTO achievement_progress(entry_id, ach_id, current, target) VALUES (?, ?, ?, ?) ON CONFLICT(entry_id, ach_id) DO UPDATE SET current = excluded.current, target = excluded.target');
+  const drop = db.prepare('DELETE FROM achievement_progress WHERE entry_id = ? AND ach_id = ?');
+  for (const { id, progress } of rows) {
+    const old = had.get(id);
+    const now = done.has(id) ? null : progress;
+    if (now && (old?.current !== now.current || old.target !== now.target)) put.run(entryId, id, now.current, now.target);
+    else if (!now && old) drop.run(entryId, id);
+  }
+}
 
 /**
  * Upsert one entry's achievements as a provider read them. Returns what changed:
@@ -162,6 +178,7 @@ export function storeAchievements(db, entryId, items, { now = Date.now(), comple
       if (!before.get(r.id) && r.unlocked) out.newly_unlocked++;
     }
   }
+  storeProgress(db, entryId, rows);
   return out;
 }
 
@@ -452,7 +469,8 @@ export function gameAchievements(db, gameId, { entryId = null, state = 'all' } =
     FROM entries e LEFT JOIN accounts ac ON ac.id = e.account_id WHERE e.game_id = ? ${ent} ORDER BY e.id`).all(...args);
   const sums = entrySummaries(db, entries);
   const st = state === 'unlocked' ? 'AND a.unlocked = 1' : state === 'locked' ? 'AND a.unlocked = 0' : '';
-  const rows = db.prepare(`SELECT a.*, e.platform FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.game_id = ? ${ent} ${st}
+  const rows = db.prepare(`SELECT a.*, e.platform, p.current, p.target FROM achievements a JOIN entries e ON e.id = a.entry_id
+    LEFT JOIN achievement_progress p ON p.entry_id = a.entry_id AND p.ach_id = a.ach_id AND a.unlocked = 0 WHERE e.game_id = ? ${ent} ${st}
     ORDER BY a.unlocked DESC, (a.unlocked = 1 AND a.unlocked_at IS NULL), a.unlocked_at DESC, a.entry_id, a.sort, a.id`).all(...args);
   const owners = ownersOf(db, rows);
   return {
@@ -462,7 +480,7 @@ export function gameAchievements(db, gameId, { entryId = null, state = 'all' } =
     total: rows.length,
     items: rows.map((r) => {
       const o = owners.get(r.id);
-      return { ...itemOf(r), session: o?.session ?? null, session_kind: o?.kind ?? null };
+      return { ...itemOf(r), progress: r.target ? { current: r.current, target: r.target } : null, session: o?.session ?? null, session_kind: o?.kind ?? null };
     }),
   };
 }

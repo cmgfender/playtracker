@@ -174,6 +174,8 @@ export const CATEGORY = {
 };
 export const CATEGORIES = ['playtime', 'library', 'genres', 'series', 'achievements', 'career', 'habits'];
 // kinds counted per year, platform, game, genre or series
+/** How far along, to a tenth, and never the target itself before it is reached (29.99 years of 30 are 29.9). */
+const soFar = (current, target) => { const v = Math.round(current * 10) / 10; return v >= target ? Math.floor(current * 10) / 10 : v; };
 const PER_SUBJECT = new Set(['year_hours', 'platform_hours', 'game_hours', 'genre_hours', 'genre_games', 'series_hours', 'series_games', 'series_years', 'year_games', 'year_completions', 'game_years']);
 
 const PLATFORM = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG' };
@@ -395,7 +397,7 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
       coming.push({
         id: `${kind}:${target}${extra.game_id ? `:${extra.game_id}` : subject ? `:${subject}` : ''}`, kind, category: CATEGORY[kind],
         text: TEXT[kind](target, ['games', 'platforms', 'genres', 'series', 'achievements', 'completions', 'platinums', 'release_decades', 'decades', 'retro', 'day_one'].includes(kind) ? null : subject),
-        target, grade: gradeOf(kind, target), current: Math.round(current * 10) / 10, percent: Math.min(99, Math.floor((current / target) * 100)), ...(subject ? { subject } : {}), ...extra,
+        target, grade: gradeOf(kind, target), current: soFar(current, target), percent: Math.min(99, Math.floor((current / target) * 100)), ...(subject ? { subject } : {}), ...extra,
       });
     };
     const titles = new Map(db.prepare('SELECT id, title FROM games').all().map((g) => [g.id, g.title]));
@@ -570,10 +572,12 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
     // ---- the career: its years since the first known play
     const start = played[0]?.[1] || null;
     if (start) {
+      let done = 0; // (counted by the calendar: 30 years to the day are 29.998 years of 365.25 days)
       for (const m of MARKS.career_years) {
         const d = new Date(start.t); d.setFullYear(d.getFullYear() + m);
-        if (d.getTime() > now) { ahead('career_years', (now - start.t) / YEAR); break; }
+        if (d.getTime() > now) { ahead('career_years', Math.max(done, (now - start.t) / YEAR)); break; }
         hit('career_years', m, at(dayKey(d.getTime()), start.precision, start.basis));
+        done = m;
       }
     }
 

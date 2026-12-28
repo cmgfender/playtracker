@@ -5,6 +5,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
+import { openDb } from '../src/db.js';
 import { milestones, MARKS } from '../src/services/milestones.js';
 import { reinferMany } from '../src/services/inference.js';
 import { flushRollups } from '../src/services/rollup.js';
@@ -270,5 +271,24 @@ test('milestone metals: bronze, silver, gold and platinum by kind', () => {
     const g = GRADE_MARKS[kind];
     assert.ok(g[0] < g[1] && g[1] < g[2], `${kind}: metals rise`);
     for (const v of g) assert.ok(marks.includes(v), `${kind}: ${v} is a mark on its ladder`);
+  }
+});
+
+test('years of gaming near an anniversary: never "30 of 30" before the day, and the next mark from the day itself', () => {
+  for (const [now, target, current, reached] of [
+    [new Date(2026, 11, 28, 15), 30, 29.9, false], // four days to go: 29.99 is not 30
+    [new Date(2027, 0, 1, 15), 40, 30, true], // thirty years to the day are 29.998 average years
+  ]) {
+    const db = openDb(':memory:');
+    try {
+      const t = new Date(1997, 0, 1, 12).getTime();
+      const g = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Plumber Land', 'plumber land', 1, 1)").run().lastInsertRowid);
+      db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, first_seen_at, first_played_at, last_played_at) VALUES (?, 'n64', 'x', 'Plumber Land', 1, ?, ?)").run(g, t, t);
+      const m = milestones(db, { all: true, now: now.getTime() });
+      const next = m.coming.filter((x) => x.kind === 'career_years');
+      assert.deepEqual(next.map((x) => [x.target, x.current]), [[target, current]]);
+      assert.ok(next[0].percent < 100);
+      assert.equal(m.reached.some((x) => x.kind === 'career_years' && x.value === 30), reached);
+    } finally { db.close(); }
   }
 });

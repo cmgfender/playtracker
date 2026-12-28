@@ -28,6 +28,7 @@ import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 import { placeExact, SITTING_GAP } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
+import { trimSyncs } from './sync/trim.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -305,17 +306,26 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // account's first report, or a tracker's first word of a game. Left in the history, a sitting
       // presence watched stayed open, and the next one's minutes were credited to it.
       if (!it.backfill && !allNew && (isImport || !(model.recent && recent))) {
-        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => listedLate || sp.ended_at <= we);
+        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => {
+          if (sp.ended_at != null) return listedLate || sp.ended_at <= we;
+          // A counter that includes live play can report its first total
+          // mid-session. Only count time already seen by that report.
+          return !listedLate && model.countsInProgress() && model.spanReported(sp, ws, we) &&
+            (!lastPlayedAt || lastPlayedAt >= sp.started_at - 2 * MIN) &&
+            sp.last_seen_at <= now && Math.min(we, sp.last_seen_at) - sp.started_at >= MIN;
+        });
         if (watched.length) {
           current.ext = extId;
-          const lens = watched.map((sp) => Math.max(1, (sp.ended_at - sp.started_at) / MIN));
+          const until = (sp) => sp.ended_at ?? Math.min(we, sp.last_seen_at);
+          const lens = watched.map((sp) => Math.max(1, (until(sp) - sp.started_at) / MIN));
           const saw = lens.reduce((a, x) => a + x, 0);
           // (beyond a poll's worth of slack for each sitting, the rest of such a total is older play)
-          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
+          const finished = watched.every((sp) => sp.ended_at != null);
+          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : finished && playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
           intSplit(covered, lens).forEach((m, i) => {
             const sp = watched[i];
             if (m <= 0) return;
-            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: sp.ended_at, started: sp.started_at, ended: sp.ended_at, confidence: 'exact', device: sp.device || null });
+            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: until(sp), started: sp.started_at, ended: until(sp), confidence: 'exact', device: sp.device || null });
             if (id) linkSpan.run(id, sp.id);
           });
           stats.games_changed++;
@@ -839,7 +849,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'itch'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'itch', 'bungie'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -2104,6 +2114,13 @@ export class SyncService {
     try { relearnStyle(this.db, { settings: this.settings.all(), log: this.log }); } catch (e) { this.log.error('Learning play style failed', e); }
   }
 
+  /** Once a day, between syncs: old syncs that changed nothing (sync/trim.js), a batch at a time. */
+  trim(now = Date.now()) {
+    if (this.closed || this.presencePaused || this.running.size || now < (this.trimAt ?? 0)) return;
+    this.trimAt = now + DAY;
+    try { if (trimSyncs(this.db, now)) this.trimAt = now; } catch (e) { this.log.warn(`Could not trim the sync history: ${e.message}`); }
+  }
+
   /** Hours assumed for games a platform reports no time for, kept in step with the library (services/assumed.js). */
   assume() {
     try { return reconcileAssumed(this.db, this.settings, { log: this.log }); } catch (e) { this.log.error('Assuming hours failed', e); return null; }
@@ -2192,6 +2209,7 @@ export class SyncService {
     // one tick at a time
     this.tickOnce = tick;
     const run = () => {
+      this.trim();
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
       if (this.ticking || this.presencePaused || this.closed) return;
@@ -2365,18 +2383,68 @@ export function dropDoubledPresence(db) {
  * untouched ones: with a note or times of yours it stays. Undo brings it back for good, since only the
  * sync that writes the platform's session looks.
  */
-export function dropRetold(db, account, ids) {
-  if (!ids.length || RETELLS.has(account.platform)) return 0;
-  const rows = db.prepare(`SELECT DISTINCT r.id, r.minutes, r.entry_id, e.game_id
+export function dropRetold(db, account, ids, now = Date.now()) {
+  if (RETELLS.has(account.platform)) return 0;
+  // A platform can credit a sitting in parts (23 of its 45 minutes, the rest on the next read). A part never
+  // takes the tracker's session, but is remembered with it: once the parts add up, that session gives way.
+  const open = new Map(db.prepare("SELECT id, hist FROM entries WHERE account_id = ? AND json_valid(hist) AND json_type(hist, '$.told_parts') = 'array'").all(account.id)
+    .map((e) => [e.id, safeJson(e.hist, {}).told_parts]));
+  if (!ids.length && !open.size) return 0;
+  const untouched = `e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
+      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
+      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes`;
+  const matches = db.prepare(`SELECT s.id reported, s.minutes got, mine.id mine, r.id, r.minutes, r.started_at start, r.entry_id, e.game_id,
+      ABS(s.started_at - r.started_at) + ABS(s.ended_at - r.ended_at) distance
     FROM json_each(?) n JOIN sessions s ON s.id = n.value JOIN entries mine ON mine.id = s.entry_id
       JOIN entries e ON e.game_id = mine.game_id AND e.id != mine.id JOIN sessions r ON r.entry_id = e.id
-    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0
-      AND e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
-      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
-      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes
-      AND s.minutes * 2 >= r.minutes
+    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0 AND ${untouched}
       AND (MIN(s.ended_at, r.ended_at) - MAX(s.started_at, r.started_at)) * 2 >= MIN(s.ended_at - s.started_at, r.ended_at - r.started_at)`)
     .all(JSON.stringify(ids), JSON.stringify([...RETELLS]));
+  // What you brought back with Undo stays, also when the account's next part arrives.
+  const kept = new Set(matches.length || open.size ? db.prepare("SELECT data FROM changes WHERE kind = 'duplicate_play' AND undone_at IS NOT NULL AND json_valid(data)").all()
+    .flatMap((c) => (safeJson(c.data, {}).sessions?.before || []).map((x) => `${x.entry_id}:${x.started_at}`)) : []);
+  const free = matches.filter((m) => !kept.has(`${m.entry_id}:${m.start}`));
+  // Two sensors can be two people. One platform session only accounts for
+  // one tracker session. If the closest times tie, don't guess between them.
+  const closest = (list) => {
+    const best = new Map();
+    for (const row of list) {
+      const prev = best.get(row.reported);
+      if (!prev || row.distance < prev.distance) best.set(row.reported, { ...row, tied: false });
+      else if (row.distance === prev.distance && row.id !== prev.id) prev.tied = true;
+    }
+    return best;
+  };
+  const isPart = (m, p) => p.id === m.id && p.start === m.start;
+  const later = new Set(free.filter((m) => open.get(m.mine)?.some((p) => isPart(m, p))).map((m) => m.reported));
+  const whole = closest(free.filter((m) => !later.has(m.reported) && m.got + CRUMB_MIN >= m.minutes));
+  const short = closest(free.filter((m) => (later.has(m.reported) ? open.get(m.mine).some((p) => isPart(m, p)) : !whole.has(m.reported))));
+  const gone = new Map([...whole.values()].filter((m) => !m.tied).map((m) => [m.id, m]));
+  for (const m of short.values()) {
+    if (m.tied) continue;
+    if (!open.has(m.mine)) open.set(m.mine, []);
+    const had = open.get(m.mine).find((p) => isPart(m, p));
+    if (!had) open.get(m.mine).push({ id: m.id, start: m.start, parts: [m.reported] });
+    else if (!had.parts.includes(m.reported)) had.parts.push(m.reported);
+  }
+  const told = db.prepare(`SELECT r.id, r.minutes, r.entry_id, e.game_id FROM sessions r JOIN entries e ON e.id = r.entry_id JOIN entries mine ON mine.id = ? AND mine.game_id = e.game_id AND mine.excluded = 0
+    WHERE r.id = ? AND r.started_at = ? AND ${untouched}`);
+  // (a last minute or two the account reports but no session holds yet counts too)
+  const credited = db.prepare(`SELECT COALESCE(SUM(s.minutes), 0) + COALESCE((SELECT json_extract(hist, '$.crumb') FROM entries WHERE id = ?1), 0) m
+    FROM sessions s WHERE s.entry_id = ?1 AND s.kind = 'play' AND s.source = 'sync' AND s.id IN (SELECT value FROM json_each(?2))`);
+  for (const [mine, list] of open) {
+    const wait = list.filter((p) => {
+      const r = !gone.has(p.id) && now - p.start < 7 * DAY && told.get(mine, p.id, p.start, JSON.stringify([...RETELLS]));
+      if (!r) return false; // (given way already, edited, removed, or no more is coming)
+      if (credited.get(mine, JSON.stringify(p.parts)).m + CRUMB_MIN < r.minutes) return true;
+      gone.set(r.id, r);
+      return false;
+    });
+    // (before the change below: Undo must not bring the waiting back with the session)
+    if (wait.length) db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.told_parts', json(?)) WHERE id = ? AND json_extract(hist, '$.told_parts') IS NOT json(?)").run(JSON.stringify(wait), mine, JSON.stringify(wait));
+    else db.prepare("UPDATE entries SET hist = json_remove(hist, '$.told_parts') WHERE id = ? AND json_type(hist, '$.told_parts') IS NOT NULL").run(mine);
+  }
+  const rows = [...gone.values()];
   if (!rows.length) return 0;
   correction(db, { kind: 'duplicate_play', label: 'Removed duplicate play confirmed by another account', scope: { games: [...new Set(rows.map((r) => r.game_id))] } }, () => {
     for (const r of rows) {
@@ -2403,10 +2471,17 @@ export function takeRetold(db, account, since, { settings = null } = {}) {
     FROM entries mine JOIN entries t ON t.game_id = mine.game_id AND t.id != mine.id
     WHERE mine.account_id = ? AND mine.first_seen_at >= ? AND mine.baseline_min > 0 AND mine.excluded = 0
       AND t.platform IN (SELECT value FROM json_each(?)) AND t.account_id IS NOT NULL AND t.excluded = 0 AND t.playtime_min > 0
+      -- Two accounts can be two people. A first total alone cannot tell which one it covers.
+      AND NOT EXISTS (SELECT 1 FROM entries other
+        WHERE other.game_id = t.game_id AND other.platform = t.platform AND other.account_id != t.account_id
+          AND other.excluded = 0 AND other.playtime_min > 0)
       AND json_extract(t.hist, '$.library_adjustment') IS NULL AND json_extract(t.hist, '$.manual') IS NULL
       AND json_extract(mine.hist, '$.same_play') IS NULL AND json_extract(mine.hist, '$.library_adjustment') IS NULL
     ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify(LEAVE_TO_SOURCE));
-  const sittings = db.prepare("SELECT id, minutes, started_at, ended_at FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'sync' AND started_at IS NOT NULL AND ended_at IS NOT NULL ORDER BY started_at DESC");
+  const sittings = db.prepare(`SELECT id, minutes, started_at, ended_at,
+      note IS NULL AND window_start = started_at AND window_end = ended_at adjustable
+    FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'sync'
+      AND started_at IS NOT NULL AND ended_at IS NOT NULL ORDER BY started_at DESC, id DESC`);
   const meets = db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND started_at < ? AND ended_at > ? LIMIT 1");
   const left = new Map(); const gone = new Set(); const jobs = [];
   for (const p of pairs) {
@@ -2416,26 +2491,34 @@ export function takeRetold(db, account, since, { settings = null } = {}) {
     const room = left.get(p.id) ?? p.base;
     if (!list.length || told - room > Math.max(10, 0.05 * room)) continue;
     if ((p.last && list[0].started_at > p.last + HOUR) || list.some((s) => meets.get(p.id, s.ended_at, s.started_at))) continue;
-    left.set(p.id, Math.max(0, room - told)); gone.add(p.tracker); jobs.push({ ...p, list });
+    // A rounding difference must never erase a short sitting. Reserve every
+    // note and edited clock in full and at least one minute per other play.
+    // If the total cannot hold them, leave both records for review.
+    let excess = told - p.before - room;
+    for (let i = list.length - 1; i >= 0 && excess > 0; i--) {
+      const s = list[i];
+      if (!s.adjustable || s.minutes <= 1) continue;
+      const trim = Math.min(s.minutes - 1, excess);
+      s.minutes -= trim;
+      excess -= trim;
+    }
+    if (excess > 0) continue;
+    left.set(p.id, Math.max(0, room - told)); gone.add(p.tracker); jobs.push({ ...p, list, told });
   }
   if (!jobs.length) return 0;
   correction(db, { kind: 'duplicate_play', label: 'Counted play once that a tracker and an account both had', scope: { games: [...new Set(jobs.map((j) => j.game_id))] } }, () => {
     for (const j of jobs) {
-      let room = db.prepare('SELECT baseline_min m FROM entries WHERE id = ?').get(j.id).m; let moved = 0;
+      let moved = 0;
       for (const s of j.list) {
-        // (a tracker's minutes can be a few more than the account's: the oldest sitting gives them up)
-        const m = Math.min(s.minutes, room - moved);
-        if (m > 0) db.prepare('UPDATE sessions SET entry_id = ?, minutes = ? WHERE id = ?').run(j.id, m, s.id);
-        else db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id);
-        moved += Math.max(0, m);
+        db.prepare('UPDATE sessions SET entry_id = ?, minutes = ? WHERE id = ?').run(j.id, s.minutes, s.id);
+        moved += s.minutes;
       }
       const first = j.list.at(-1).started_at;
       const h = safeJson(db.prepare('SELECT hist FROM entries WHERE id = ?').get(j.id).hist, {});
       Object.assign(h, { tracking_start: Math.min(h.tracking_start ?? first, first), last_played_at: Math.min(h.last_played_at ?? first, first) });
       delete h.recent_min;
       db.prepare('UPDATE entries SET baseline_min = baseline_min - ?, first_played_at = MIN(COALESCE(first_played_at, ?), ?), hist = ? WHERE id = ?').run(moved, first, first, JSON.stringify(h), j.id);
-      const told = j.before + j.list.reduce((a, s) => a + s.minutes, 0);
-      db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0 WHERE id = ?').run(told, j.tracker);
+      db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0 WHERE id = ?').run(j.told, j.tracker);
       // (play you added to that copy yourself stays in it)
       db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(j.tracker);
       db.prepare("DELETE FROM entries WHERE id = ? AND playtime_min <= 0 AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)").run(j.tracker);

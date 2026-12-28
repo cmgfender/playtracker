@@ -73,13 +73,18 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     const g = db.prepare(`SELECT g.id, g.title, g.status, g.beaten_on, g.completed_on, m.ttb_main, m.ttb_extra,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes,
         (SELECT COALESCE(SUM(e.playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND ${assumedSql('e')}) assumed,
-        (SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND e.last_played_at <= ${Number(now)}) last_at
+        (SELECT MAX(e.last_played_at) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND e.last_played_at <= ${Number(now)}) last_at,
+        EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id AND e.excluded = 0 AND (e.ext_id GLOB 'playthrough:*'
+          OR EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = e.id AND a.unlocked = 1))) known_played
       FROM games g LEFT JOIN game_meta m ON m.game_id = g.id WHERE g.id = ?`).get(gameId);
     if (!g) return null;
     const typical = g.ttb_main || g.ttb_extra || 0;
     if (DONE.has(g.status)) return { available: false, reason: 'finished', game_id: g.id };
     if (g.status === 'dropped') return { available: false, reason: 'dropped', game_id: g.id };
     if (!typical || catalogConflicts(db,gameId).has(gameId)) return { available: false, reason: 'no_typical_time', game_id: g.id };
+    // played for a time nobody knows (an Xbox 360 game with its achievements, a play remembered without
+    // its hours): how much of it is left can't be told, and it is not "not started" either
+    if (!g.minutes && g.known_played) return { available: false, reason: 'no_time', game_id: g.id };
     const pace = paceRatio(db);
     const expected = Math.round(typical * pace.ratio);
     // a replay (finished once, now played again) counts only the play after that finish: the first
@@ -117,7 +122,9 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
       last_played_day: lastDay, idle_days: idleDays, assumed_minutes: Math.round(g.assumed),
       quiet: null,
     };
-    if (out.state === 'idle') out.quiet = quietText(lastDay, idleDays);
+    // (nothing played is not "not played in the last four weeks": the game is still to be started)
+    const untouched = !g.minutes && !replay;
+    if (out.state === 'idle') out.quiet = untouched ? 'Not started.' : quietText(lastDay, idleDays);
     if (out.state === 'playing') {
       out.weeks = round1(remaining / weekly);
       out.finish_day = dayKey(now + out.weeks * WEEK);
@@ -126,6 +133,7 @@ export function finishForecast(db, gameId, { now = Date.now() } = {}) {
     // (hours assumed from achievements are a guess: a forecast resting mostly on them says so)
     const guess = !replay && played > 0 && g.assumed * 2 >= played ? (g.assumed >= played ? ' The time played is assumed from its achievements.' : ' Most of the time played is assumed from its achievements.') : '';
     out.text = (out.state === 'past' ? `Past the ${length}: ${fmtMinutes(played)} played.`
+      : out.state === 'idle' && untouched ? `Not started: about ${length}.`
       : out.state === 'idle' ? `About ${fmtMinutes(remaining)} left of ${length}. ${out.quiet}`
         : `${spanText(out.weeks).replace(/^./, (c) => c.toUpperCase())} to finish: ${fmtMinutes(remaining)} left of ${length}, at ${fmtMinutes(out.weekly_minutes)} a week.`) + guess;
     return out;

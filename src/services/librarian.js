@@ -18,7 +18,7 @@ import { copyVersion, absenceVersion } from './copy-review.js';
 // Vestigo knows about it and where each fact comes from.
 // =====================================================================
 import { keptMemo, playedGameIds, keptUnmarkedMemo, sittingParts, unlockMemo } from './stats.js';
-import { dayOf, compareDates, checkDates, completedByAchievements, DATE_FIELDS } from './statusdates.js';
+import { dayOf, compareDates, checkDates, completedByAchievements, lastPlayDate, DATE_FIELDS } from './statusdates.js';
 import { lastPlayOf, stillPlaying } from './status.js';
 import { statusSuggestions } from './statussuggest.js';
 import { findDuplicates } from './duplicates.js';
@@ -33,13 +33,32 @@ export const FILLS = {
   'start-dates': { col: 'started_on' },
   'completed-dates': { col: 'completed_on' },
   'dropped-dates': { col: 'dropped_on' },
+  'beaten-dates': { col: 'beaten_on' },
 };
 export const FINDINGS = ['before-release', 'finished-no-play', 'start-after-play', 'gone', 'too-long', 'no-details'];
-/** How far before its release a first play may fall before it is worth a look (time zones, a launch at midnight). */
-const RELEASE_SLACK = 2 * DAY;
+/**
+ * How far before its release a first play may fall before it is worth a look. Dearer editions, trials and
+ * subscriptions open a game days early (Forza Horizon 5: five, Battlefield V: eleven), early access and
+ * previews by years (Fortnite: nearly three), and IGDB may date a later edition. What a platform reports
+ * did happen, so only a gap of over three years counts: that is another game of the name (an unlock of 2009
+ * in "Flock", matched to the game of 2024). A date from you or a file could be a slip: it gets a week.
+ */
+const EARLY_ACCESS = 3 * 365 * DAY;
+const EARLY_ACCESS_TYPED = 7 * DAY;
+export const earlyAccess = (from) => (from === 'yours' || from === 'file' ? EARLY_ACCESS_TYPED : EARLY_ACCESS);
 /** Hours this many times a full playthrough (to 100% when known) look left running or counted twice. */
 const TOO_LONG = 5;
 const TOO_LONG_MIN = 20 * 60;
+/**
+ * Games with no end to reach: races, sports, matches, online worlds and sandboxes are played for as long
+ * as they are fun, and IGDB's times are of the story alone (Overwatch: 25 hours). By IGDB's own names.
+ */
+const OPEN_ENDED = {
+  genre: ['Racing', 'Sport', 'Fighting', 'Music', 'Simulator', 'Arcade', 'Pinball', 'MOBA'],
+  mode: ['Multiplayer', 'Massively Multiplayer Online (MMO)', 'Battle Royale'],
+  theme: ['Sandbox'],
+};
+const OPEN_ENDED_SQL = Object.entries(OPEN_ENDED).map(([kind, names]) => `(t.kind = '${kind}' AND t.name IN (${names.map((n) => `'${n}'`).join(', ')}))`).join(' OR ');
 
 const dismissedChecks = (db) => new Map(db.prepare("SELECT key,created_at FROM dismissed_duplicates WHERE key LIKE 'check:%'").all().map(r => [r.key,r.created_at]));
 
@@ -189,6 +208,12 @@ export function fillItems(db, check, { gameId = null, now = Date.now(), dismisse
       const last = lastPlayOf(db, g.id, { counted: true });
       if (last && last <= now + DAY) push(g, dayOf(Math.min(last, now)), false, 'last_play', last);
     }
+  } else if (check === 'beaten-dates') {
+    // Beaten with no finish date: likely the month of the last play (its year, when only that is known)
+    for (const g of gameRows(db, `g.hidden = 0 AND g.status = 'beaten' AND g.beaten_on IS NULL AND g.completed_on IS NULL${one}`, args)) {
+      const last = lastPlayOf(db, g.id, { counted: true });
+      if (last && last <= now + DAY) push(g, lastPlayDate(db, g.id, last)?.slice(0, 7), false, 'last_play', last);
+    }
   }
   return items.sort((a, b) => (b.sure - a.sure) || (a.at ?? 0) - (b.at ?? 0) || a.title.localeCompare(b.title));
 }
@@ -246,7 +271,7 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
       const c = e.unlocked && (!f || e.unlocked < f.t) ? {t:e.unlocked,from:'first_achievement'} : f;
       if (!c) continue;
       const released = copyRelease(e,e);
-      if (released && c.t < released - RELEASE_SLACK && !(hits.get(e.game_id)?.c.t <= c.t)) hits.set(e.game_id,{e,c,released});
+      if (released && c.t < released - earlyAccess(c.from) && !(hits.get(e.game_id)?.c.t <= c.t)) hits.set(e.game_id,{e,c,released});
     }
     for (const {e,c,released,repair} of hits.values()) {
       const alternative = !repair && regionalAlternative(e,e,c.t,released);
@@ -292,7 +317,8 @@ export function findingItems(db, check, { gameId = null, now = Date.now(), dismi
     const conflicts=catalogConflicts(db,gameId);
     for (const g of db.prepare(`SELECT g.id, g.title, g.cover_url, MAX(COALESCE(m.ttb_complete, 0), COALESCE(m.ttb_extra, 0), COALESCE(m.ttb_main, 0)) ttb,
         (SELECT COALESCE(SUM(playtime_min), 0) FROM entries e WHERE e.game_id = g.id AND e.excluded = 0) minutes
-        FROM games g JOIN game_meta m ON m.game_id = g.id WHERE g.hidden = 0 AND m.igdb_id IS NOT NULL${one}`).all(...args)) {
+        FROM games g JOIN game_meta m ON m.game_id = g.id WHERE g.hidden = 0 AND m.igdb_id IS NOT NULL${one}
+          AND NOT EXISTS (SELECT 1 FROM game_tags t WHERE t.game_id = g.id AND (${OPEN_ENDED_SQL}))`).all(...args)) {
       if (!conflicts.has(g.id) && g.ttb > 0 && g.minutes >= TOO_LONG_MIN && g.minutes > g.ttb * TOO_LONG) push(g, { minutes: g.minutes, typical: g.ttb, times: Math.round(g.minutes / g.ttb) });
     }
   } else if (check === 'no-details') {

@@ -32,9 +32,11 @@ export function build(r, now) {
   const eras = r.def?.eras || [];
   if (r.curated) {
     for (const e of r.def.entries) {
-      const gs = (r.matched.get(e.i) || []).sort((a, b) => b.minutes - a.minutes);
-      // two copies of one entry (a game the library keeps apart): the most played speaks for it
-      const g = gs[0] || null;
+      // two copies of one entry (a game the library keeps apart): the most played speaks for it, and
+      // it is as far along as the furthest of them (an unplayed Steam copy beside the one finished on Xbox)
+      const gs = (r.matched.get(e.i) || []).sort((a, b) => b.minutes - a.minutes || RANK[b.state] - RANK[a.state]);
+      const best = gs.reduce((a, x) => (RANK[x.state] > RANK[a] ? x.state : a), 'missing');
+      const g = gs[0] ? { ...gs[0], state: best } : null;
       items.push({ key: `e${e.i}`, year: e.year, title: e.title, kind: e.kind, curated: true, era: e.era, eraFixed: !!e.eraName, game: pub(g), others: gs.slice(1).map((x) => ({ id: x.id, title: x.title, minutes: x.minutes, first_day: x.first_day, last_day: x.last_day })),
         addons: (r.addons.get(e.i) || []).map((x) => ({ id: x.id, title: x.title, minutes: x.minutes, kind: x.addon })), state: g ? g.state : 'missing', own: g ? g.state : 'missing',
         via: null, of: [], versions: [], partial: e.partial, entry: e, ...(e.play ? { play: e.play } : {}) });
@@ -99,6 +101,19 @@ export function build(r, now) {
       }
     }
   }
+  // an edition that holds more than the game (Grand Theft Auto IV: The Complete Edition comes with its
+  // episodes): what else it holds is in your library through it
+  for (const it of items) {
+    if (!it.entry?.complete.length || !it.game) continue;
+    const copy = [it.game, ...it.others].find((x) => /\bcomplete edition\b/i.test(x.title));
+    if (!copy) continue;
+    for (const j of it.entry.complete) {
+      const x = byEntry.get(j);
+      if (!x || HAVE(x.state)) continue;
+      x.state = 'owned';
+      x.via = { game_id: copy.id, title: copy.title, kind: 'collection', year: it.year, key: it.key, ...(PLAYED.has(it.own) ? { played: true } : {}) };
+    }
+  }
   items.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || (a.curated && b.curated ? a.entry.i - b.entry.i : a.curated ? -1 : b.curated ? 1 : (a.release_at || 0) - (b.release_at || 0)));
   // the games of yours, each once (a beta or bonus content counts its time, not as a game)
   const games = new Map();
@@ -125,7 +140,9 @@ export function build(r, now) {
   const earlier = after ? [] : story.slice(0, Math.max(0, lastDone)).reverse().filter((it) => !isPlayed(it));
   // (of the same kind first: a part of the remake after a part of the remake)
   const before = earlier.find((it) => it.kind === story[lastDone]?.kind) || earlier[0] || null;
-  const nextItem = after || before || null;
+  // (each year's game of a yearly sports series replaces the last: only the newest is next)
+  const newest = story.at(-1);
+  const nextItem = r.def?.annual ? (newest && !isPlayed(newest) ? newest : null) : after || before || null;
   // the order you played it in: its games by first play, and how much of it followed the release order
   const yours = list.filter((g) => g.first_day).sort((a, b) => (a.first_day < b.first_day ? -1 : 1));
   // (a copy first played before it came out was played as the game it is a release of: the 2010
@@ -179,10 +196,10 @@ export function build(r, now) {
   };
   const pa = playAs(nextItem);
   r.next = nextItem ? { title: nextItem.title, year: nextItem.year, kind: nextItem.kind, game_id: nextItem.game?.id ?? nextItem.via?.game_id ?? null, owned: HAVE(nextItem.state),
-    via: nextItem.via?.title || null, ...(nextItem.via?.played ? { via_played: true } : {}), play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !!before } : null;
+    via: nextItem.via?.title || null, ...(nextItem.via?.played ? { via_played: true } : {}), play_as: pa && !nextItem.via ? { title: pa.title, year: pa.year, kind: pa.kind } : null, earlier: !r.def?.annual && !!before } : null;
   // how the series fits together, and what to play in it next (map.js)
   r.map = r.curated ? mapOf(r.def.map, byEntry) : null;
-  r.picks = r.curated ? picksOf(r.items, { lines: r.guide?.lines || [], next: r.next, now }) : [];
+  r.picks = r.curated ? picksOf(r.items, { lines: r.guide?.lines || [], next: r.next, now, annual: !!r.def.annual, endless: !!(r.def.endless || r.def.annual) }) : [];
   r.your_order = { games: yours.map((g) => ({ id: g.id, key: placeOf.get(g.uid), title: g.title, first_day: g.first_day, year: rel.get(g.uid) === 9999 ? null : rel.get(g.uid), ...(known.get(g.uid) ? { known_from: known.get(g.uid) } : {}) })), in_release_order: yours.length > 1 ? inOrder : null, pairs: Math.max(0, yours.length - 1) };
   r.story = r.def?.story ? r.def.story.map((t) => r.items.find((it) => it.curated && it.title === t)).filter(Boolean).map((it) => it.key) : null;
 }
@@ -237,14 +254,15 @@ function guideOf(r, items, byEntry, { isPlayed, inPlayed, now }) {
       first: { ...brief(mains[lo]), position: lo + 1 },
       latest: { ...brief(mains[hi]), position: hi + 1 },
       // between the first and the latest you played: the ones you did not (one in a collection you played may be played: not said)
-      skipped: mains.slice(lo, hi + 1).filter((it) => !isPlayed(it) && !inPlayed(it)).map(brief),
+      // (none of a yearly sports series: nobody goes back for an old season)
+      skipped: r.def.annual ? [] : mains.slice(lo, hi + 1).filter((it) => !isPlayed(it) && !inPlayed(it)).map(brief),
       // out after the latest you played
       since: mains.slice(hi + 1).map(brief),
       caught_up: hi === mains.length - 1,
     };
   }
   if (!g && !pace && !you) return null;
-  return { about: g?.about || null, start: g?.start || null, pace, lines, you,
+  return { about: g?.about || null, start: g?.start || null, links: g?.links || [], pace, lines, you,
     // how its games are played, where that is not buy-and-finish: Warzone free to play, XIV an MMO
     plays: items.filter((it) => it.play).map((it) => ({ key: it.key, title: it.title, play: it.play })) };
 }

@@ -149,8 +149,8 @@ for (const runtime of ['server','ios']) test('Search only offers available setti
   await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: Password'}).waitFor();
   assert.equal(await result.filter({hasText:'Settings: Password'}).count(),local ? 0 : 1);
   await input.fill('API tokens');
-  await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: API tokens'}).waitFor();
-  assert.equal(await result.filter({hasText:'Settings: API tokens'}).count(),local ? 0 : 1);
+  await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: TV, calendar & API tokens'}).waitFor();
+  assert.equal(await result.filter({hasText:'Settings: TV, calendar & API tokens'}).count(),local ? 0 : 1);
 });
 
 const routes = [

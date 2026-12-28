@@ -37,8 +37,20 @@ export const SHOWCASE = {
   'week_days?': [{ day: 'str', minutes: 'num', platform: 'str' }],
   'time_machine?': { games: [{ game_id: 'int', title: 'str', released: 'str', first_day: 'str', minutes: 'num', platform: 'str' }], 'late?': 'int' },
   'milestones?': {
-    reached: [{ text: 'str', 'day?': 'str', 'category?': 'str', 'game_id?': 'int' }],
-    coming: [{ text: 'str', 'percent?': 'num' }],
+    'total?': 'int', 'grades?': { 'bronze?': 'int', 'silver?': 'int', 'gold?': 'int', 'platinum?': 'int' },
+    reached: [{ text: 'str', 'day?': 'str', 'category?': 'str', 'game_id?': 'int', 'grade?': 'str', 'precision?': 'str' }],
+    'best?': [{ text: 'str', 'day?': 'str', 'category?': 'str', 'game_id?': 'int', 'grade?': 'str', 'precision?': 'str' }],
+    coming: [{ text: 'str', 'percent?': 'num', 'grade?': 'str' }],
+  },
+  'secret_trophies?': {
+    found: 'int', total: 'int', themes: [{
+      name: 'str', found: 'int', total: 'int',
+      'finds?': [{ id: 'str', name: 'str', 'rarity?': 'str', day: 'str', 'note?': 'str', 'game_id?': 'int', 'title?': 'str' }],
+      'riddle?': { theme: 'str', 'rarity?': 'str', hint: 'str', 'close?': 'bool' },
+    }],
+    rarities: [{ name: 'str', found: 'int', total: 'int' }],
+    recent: [{ id: 'str', name: 'str', theme: 'str', 'rarity?': 'str', day: 'str', 'note?': 'str', 'games?': [{ game_id: 'int', title: 'str', 'cover_url?': 'str' }] }],
+    'riddles?': [{ theme: 'str', 'rarity?': 'str', hint: 'str', 'close?': 'bool' }],
   },
   'trophy_case?': {
     minutes: 'num', games: 'int', achievements: 'int', 'gamerscore?': 'int', 'platinums?': 'int', 'completed?': 'int',

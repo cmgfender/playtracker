@@ -210,7 +210,7 @@ describe('phone polish', UI, () => {
       // a longer name wraps: neither it nor its value is cut, and they never meet
       const long = await page.locator('.set-row:has(.set-val)').evaluateAll((rows) => rows.filter((r) => r.offsetParent).map((r) => {
         const [t, v] = [r.querySelector('.ttl'), r.querySelector('.set-val')];
-        const was = t.textContent; t.textContent = 'API tokens, TV & calendar';
+        const was = t.textContent; t.textContent = 'TV, calendar & API tokens';
         const ok = t.scrollWidth <= t.clientWidth + 1 && v.scrollWidth <= v.clientWidth + 1 && t.getBoundingClientRect().right <= v.getBoundingClientRect().left;
         t.textContent = was;
         return ok ? null : v.textContent;

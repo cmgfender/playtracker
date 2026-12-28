@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dataVersion } from '../../services/stats.js';
 import path from 'node:path';
 import { personalSheet } from '../../services/spreadsheet.js';
-import { importRows, describeFile, plainTitles, exportChunks, parseCsv } from '../../services/importer.js';
+import { importRows, describeFile, plainTitles, exportChunks, parseCsv, COUNTING_SETTINGS } from '../../services/importer.js';
 import { relearnStyle } from '../../services/inference.js';
 import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
@@ -122,22 +122,39 @@ export function register(r, app, ctx) {
     const typed = (c.rawType === 'csv' || typeof c.body?.csv === 'string') && !(rows[0] && 'vestigo_group' in rows[0]);
     const sheet = typed ? personalSheet(rows) : { rows, warnings: [] };
     rows = sheet.rows;
-    return importBatch(c, () => {
-      const res = importRows(db, rows, { settings: settings.all(), ownExport: c.body?.format === 'playtracker-export' });
+    const ownExport = c.body?.format === 'playtracker-export';
+    const out = await importBatch(c, () => {
+      // An empty library takes the settings its numbers rest on from our own export: hours assumed for
+      // games with no time, the limits history is dated under. Any other library keeps its own.
+      const said = ownExport && c.body.settings && typeof c.body.settings === 'object' && !db.prepare('SELECT 1 FROM entries LIMIT 1').get() ? c.body.settings : {};
+      const stored = new Set(db.prepare('SELECT key FROM settings').all().map((x) => x.key));
+      const carried = validateSettings(Object.fromEntries(COUNTING_SETTINGS.filter((k) => Object.hasOwn(said, k) && !stored.has(k)).map((k) => [k, said[k]])));
+      const taken = carried.errors.length ? {} : carried.values;
+      const res = importRows(db, rows, { settings: { ...settings.all(), ...taken }, ownExport });
       if (sheet.warnings.length) res.warnings = [...sheet.warnings, ...(res.warnings || [])];
+      if (Object.keys(taken).length) {
+        res.settings = Object.keys(taken);
+        if (!dry(c)) {
+          settings.set(taken);
+          // (copies with achievements and no time get their estimate again at once; a synced copy, when its account is signed in again)
+          if (taken.assumed_hours === true) res.assumed = reconcileAssumed(db, settings, { log: app.log });
+        }
+      }
       res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
       return dry(c) ? { ...res, ...describeFile(rows) } : res;
-    }, rows.length > 0);
+    }, rows.length > 0).catch((e) => { settings.cache = null; throw e; });
+    return out;
   }, { query: importQuery, summary: 'Import games/history (CSV or JSON). Joins what is here: synced games keep their platform totals and gain dates / exact past sessions; manual and imported games are updated; empty details are filled, never overwritten. A copy of the library is saved first (backups/vestigo-before-import-…, the newest 3 kept); if it cannot be, nothing is imported.', body: 'CSV text or { games: [{ title, platform?, playtime_minutes|playtime_hours, last_played?, status?, rating?, notes?, sessions?: [{ date|started_at, minutes }] }] }', bodyType: ['text/csv'], bigBody: true });
 
   // (left_out: owned or listed there, and never played)
-  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false, person }) => importBatch(c, () => {
+  const importApp = (c, { rows: all, source_app, counts, left_out: unplayed, notes: said, unread = 0, once = false, person, place = null }) => importBatch(c, () => {
     // a timer beside the game times what an account may already count, whatever console the file names
     const counted = once ? new Set(db.prepare('SELECT DISTINCT g.title FROM entries e JOIN games g ON g.id = e.game_id WHERE e.account_id IS NOT NULL AND e.playtime_min > 0').all().map((g) => normalizeTitle(g.title))) : null;
-    const rows = counted ? all.filter((x) => !counted.has(normalizeTitle(x.title))) : all;
-    const twice = all.length - rows.length;
+    const placed = place?.(db, all); // (a game an account counts under another name)
+    const rows = placed ? placed.rows : counted ? all.filter((x) => !counted.has(normalizeTitle(x.title))) : all;
+    const twice = placed ? 0 : all.length - rows.length;
     const left_out = unplayed + twice;
-    const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : said;
+    const notes = twice ? [...said, `${twice} ${twice === 1 ? 'game was' : 'games were'} left out, because an account in Vestigo already counts ${twice === 1 ? 'its' : 'their'} hours.`] : placed ? [...placed.notes, ...said] : said;
     if (person && !dry(c)) { db.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES ('galaxy_person', ?)").run(JSON.stringify(person)); settings.cache = null; }
     const res = importRows(db, asBefore(db, rows, source_app), { settings: settings.all(), app: counts ? source_app : null });
     res.style_relearned = relearnStyle(db, { settings: settings.all(), log: app.log?.scoped?.('inference') });
@@ -160,7 +177,7 @@ export function register(r, app, ctx) {
     return importApp(c, appFiles(files, { person: settings.get('galaxy_person') }));
   }, {
     query: importQuery, bigBody: true, binary: true,
-    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), World of Warcraft add-ons (SavedVariables of Broker Played Time, SavedInstances and DataStore), and the databases of GOG Galaxy, Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
+    summary: 'Import the play time another app keeps in files: RetroArch runtime logs (.lrtl), Batocera / EmulationStation / ES-DE gamelist.xml, LaunchBox Data/Platforms/*.xml, Heroic\'s folder, Cemu settings.xml, Prism Launcher / MultiMC instance.cfg, the play times of PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3 and OpenEmu, LiveSplit splits (.lss), World of Warcraft add-ons (SavedVariables of Broker Played Time, SavedInstances and DataStore), the report Activision sends of your Call of Duty matches (.html), and the databases of GOG Galaxy, Gaming Gaiden, Onion and the PlayTime plugin of the Steam Deck. Which app it is, is read from the files. Games with no play, status or favourite are left out. (CSVs from Playnite, the GOG Galaxy export script, Grouvee, Gamery and HowLongToBeat, and JSON from Lutris, NX Activity Log, Vaultime and GameDiary, go to POST /import.)',
     body: 'a .zip of the folder, or { files: [{ name: "logs/Snes9x/Game.lrtl", text }] } (base64 instead of text for a database)',
     returns: 'the import summary plus { source_app, left_out (games with nothing to import), notes: [text], backup? }',
   });
@@ -244,6 +261,20 @@ export function register(r, app, ctx) {
     await app.yamtrack.send({ all: c.query.all === 'true' || c.query.all === '1', reason: 'manual' }).catch(ytFail);
     return app.yamtrack.status();
   }, { summary: 'Send the games that changed since the last send to Yamtrack now (?all=true: every game). Yamtrack imports them in the background, merging into what it has.', query: { all: 'true = every game' } });
+
+  // your public GameTrack profile: finishes, their dates and ratings, and what you are playing
+  r.get('/api/v1/gametrack/status', () => app.gametrack.status(), {
+    summary: 'Your GameTrack profile: whether one is set (setting gametrack_username), how the last look went and what it last brought',
+    returns: '{ configured, username, profile_url, last: { at, ok, error?, finished, playing, missing (games on it that are not here), missing_titles, news: { at, games, statuses, dates, ratings, titles } | null } | null, busy }',
+  });
+  r.post('/api/v1/gametrack/check', (c) => app.gametrack.check(c.body?.username), {
+    summary: 'Read a public GameTrack profile and say what it would fill in. Nothing is changed or saved.', body: '{ username }',
+    returns: '{ username, finished, playing, games, statuses, dates, ratings, titles, missing, missing_titles }',
+  });
+  r.post('/api/v1/gametrack/read', async () => {
+    await app.gametrack.read();
+    return app.gametrack.status();
+  }, { summary: 'Read your GameTrack profile now. Empty statuses, finish dates and ratings are filled in, and a game you were playing that you finished there since moves to Beaten. No hours and no games are added.' });
 
   r.get('/api/v1/export', async (c) => {
     const csv = c.query.format === 'csv';

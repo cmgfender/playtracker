@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { HouseholdAccess } from './household-access.js';
 import { hashPassword, verifyPassword } from './auth.js';
 import { signInKeys, samePlayer, playerOf } from './services/accountmerge.js';
 import { parseAccount } from './services/sync.js';
@@ -13,6 +14,7 @@ import { HttpError } from './util.js';
 import { clientAddress } from './api/routes/common.js';
 import { consoleReport, consoleAction, consoleView, detachConsoles, prepareConsoles } from './household-console.js';
 import { contributions } from './household-sharing.js';
+import { saveDirectory, bringBackDirectory } from './household-backup.js';
 
 const id = () => crypto.randomBytes(18).toString('base64url');
 const digest = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
@@ -45,6 +47,8 @@ const schema = `
 
 // The directory's own version, apart from a library's: a later Vestigo tells by it what to add.
 const VERSION = 1;
+// What changes who is in the household, or how they sign in: the directory is copied at once
+const COPIED = new Set(['setup','accept','recover','acceptOwner','pause','archive','resume','restore']);
 /** The directory of members. (The recovery command writes to it too: one waits for the other.) */
 function openDirectory(file) {
   const store = new DatabaseSync(file);
@@ -71,6 +75,7 @@ function matchesLibrary(db, key) {
 }
 
 export class Household {
+  access = new HouseholdAccess();
   constructor(app, open, schedule) {
     this.root = app;
     this.guardSources(app);
@@ -78,10 +83,18 @@ export class Household {
     this.schedule = schedule;
     this.libraries = new Map();
     this.failures = new Map();
+    // Owner-assisted child exports are short-lived grants for one browser.
+    // No export or approval is stored on disk or carried through a restore.
+    this.childExports = new Map();
     this.dir = app.dbFile === ':memory:' ? null : path.resolve(app.dbFile + '.household');
     this.file = this.dir && path.join(this.dir, 'members.db');
     this.store = null;
     const marked = app.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vestigo_household'").get();
+    if (this.file && marked) {
+      const name = bringBackDirectory(this.file, { dir:app.backups.dir, version:VERSION, original:app.db.prepare('SELECT member FROM vestigo_household').get()?.member });
+      if (name) app.log.warn(`The household directory was missing or damaged and was brought back from ${name}. Everyone signs in again on each device.`);
+    }
+    app.backups.onSaved = () => this.keepCopy();
     if (this.file && fs.existsSync(this.file)) {
       this.store = openDirectory(this.file);
       try {
@@ -94,7 +107,7 @@ export class Household {
         app.consoleReport = body => consoleReport(this, original.id, body);
         this.originalPaused = !active(original);
         for (const m of this.all("SELECT * FROM members WHERE original=0 AND state='active'")) {
-          try { this.library(m); } catch { app.log.warn('A household library is unavailable. Restore its data folder.'); }
+          try { this.library(m); } catch (err) { app.log.warn(err.cause ? `A household library could not be opened: ${err.cause.message}` : 'A household library is unavailable. Restore its data folder.'); }
         }
       } catch (err) {
         this.close();
@@ -108,6 +121,14 @@ export class Household {
   run(sql, ...args) { return this.store.prepare(sql).run(...args); }
   member(key) { return this.one('SELECT * FROM members WHERE id=?', String(key)); }
   event(m, action) { this.run('INSERT INTO events VALUES(?,?,?)', m.id, action, Date.now()); }
+  /** A copy of the directory beside the original library's backups: with each of those, and when members change. */
+  keepCopy() {
+    const { backups, log } = this.root;
+    if (!this.store || !this.dir || !backups.dir) return;
+    try {
+      saveDirectory(this.store, { dir:backups.dir, original:this.one('SELECT id FROM members WHERE original=1').id, keep:backups.keep() });
+    } catch (err) { log.warn(`The household directory could not be copied to the backups: ${err.message}`); }
+  }
   close() {
     for (const library of this.libraries.values()) library.close();
     this.libraries.clear();
@@ -180,9 +201,9 @@ export class Household {
         child.app.consoleReport = body => consoleReport(this, m.id, body);
         this.guardSources(child.app);
         this.libraries.set(m.id, child);
-      } catch {
+      } catch (err) {
         child?.close();
-        throw new HttpError(503, 'Library unavailable. Check the data folder.');
+        throw Object.assign(new HttpError(503, 'Library unavailable. Check the data folder.'), { cause:err });
       }
     }
     return this.libraries.get(m.id).app;
@@ -194,7 +215,7 @@ export class Household {
     check(!this.store, 'This household has already been set up.', 409);
     check(this.dir, 'Choose a persistent data folder before setting up a household.');
     check(c.auth.ok && c.auth.via === 'cookie' && auth.enabled(), 'Set a server password in Settings and sign in before setting up a household.', 403);
-    this.verify(c, () => typeof b.current === 'string' && b.current.length <= 1024 && auth.checkPassword(b.current));
+    this.verify(c, () => 'server', () => typeof b.current === 'string' && b.current.length <= 1024 && auth.checkPassword(b.current));
     check(validName(b.household), 'Enter a household name.');
     check(validName(b.name), 'Enter your name.');
     check(b.password !== b.current, 'Choose a personal password different from the server password.');
@@ -237,19 +258,31 @@ export class Household {
     return { ...this.session(c, this.member(key)), recovery };
   }
 
-  verify(c, fn) {
+  /**
+   * Refuses a wrong password or code, and any while its sender has to wait: a minute after five wrong ones
+   * within 15 minutes, then longer each time. `who`: the member it is for. Getting in forgives only the wrong
+   * ones for that member, or anyone here could sign in between guesses at someone else's and never wait.
+   */
+  verify(c, who, fn) {
     const ip = clientAddress(c.req);
     const now = Date.now();
     let record = this.failures.get(ip);
-    if (!record || record.until < now) record = { count:0, until:now + 60000 };
-    check(record.count < 5, 'Too many attempts. Try again in a minute.', 429);
-    if (!fn()) {
-      record.count++;
-      this.failures.set(ip, record);
-      if (this.failures.size > 4096) this.failures.delete(this.failures.keys().next().value);
-      throw new HttpError(403, 'Check the name and personal password or recovery code.');
+    if (!record || now - record.last > 15 * 60000) record = { wrong:new Map(), until:0 };
+    const minutes = Math.ceil((record.until - now) / 60000);
+    check(minutes <= 0, minutes === 1 ? 'Too many attempts. Try again in a minute.' : `Too many attempts. Try again in ${minutes} minutes.`, 429);
+    if (fn()) {
+      record.wrong.delete(who());
+      return;
     }
-    this.failures.delete(ip);
+    const key = who();
+    record.wrong.set(key, (record.wrong.get(key) || 0) + 1);
+    record.last = now;
+    const count = [...record.wrong.values()].reduce((a, n) => a + n, 0);
+    if (count >= 5) record.until = now + Math.min(15, 2 ** (count - 5)) * 60000;
+    this.failures.delete(ip); // re-added last: the oldest are let go when there are too many
+    this.failures.set(ip, record);
+    if (this.failures.size > 4096) this.failures.delete(this.failures.keys().next().value);
+    throw new HttpError(403, 'Check the name and personal password or recovery code.');
   }
 
   device(cookies) {
@@ -321,7 +354,15 @@ export class Household {
     if (stamp !== d.id && (stamp || !['GET','HEAD'].includes(req.method))) throw new HttpError(401, 'Unlock your library again.');
     const m = this.member(d.member);
     const app = this.library(m);
-    if (m.role === 'Child') {
+    const approval = req.headers['x-vestigo-export'];
+    if (approval) {
+      const ticket = this.childExports.get(d.id);
+      check(m.role === 'Child' && req.method === 'GET' && pathname === '/api/v1/export' && !url.search &&
+        stamp === d.id && ticket?.id === approval && ticket.member === m.id && ticket.approved && ticket.expires > Date.now(),
+        'Ask the owner to approve a new download.', 403);
+      // Consume before dispatch so two concurrent downloads cannot both run.
+      this.childExports.delete(d.id);
+    } else if (m.role === 'Child') {
       const read = ['GET','HEAD'].includes(req.method);
       const games = ['/api/v1/games','/api/v1/games/names'].includes(pathname) && read;
       const play = pathname === '/api/v1/sessions' && (read || req.method==='POST');
@@ -331,10 +372,11 @@ export class Household {
   }
 
   invite(c, m, kind, device) {
-    const token = id(), expires = Date.now() + ttl;
+    const token = id(), invitation = id(), serverTime = Date.now(), expires = serverTime + ttl;
     this.run('DELETE FROM invitations WHERE member=? AND kind=?', m.id, kind);
-    this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', id(), m.id, digest(token), expires, kind, device);
-    return { household:this.name, member:visible(m), token, expires, kind };
+    this.run('INSERT INTO invitations(id,member,token,expires,kind,issuer) VALUES(?,?,?,?,?,?)', invitation, m.id, digest(token), expires, kind, device);
+    const checkedAddress = kind==='join' ? this.access.checked(device) : null;
+    return { household:this.name, member:visible(m), invitation, token, expires, serverTime, kind, checkedAddress };
   }
 
   invitation(token) {
@@ -345,6 +387,9 @@ export class Household {
   }
 
   endAccess(m) {
+    for (const [key,item] of this.childExports) {
+      if (item.member === m.id || m.role === 'Owner') this.childExports.delete(key);
+    }
     this.run("DELETE FROM invitations WHERE member=? OR (kind='pair' AND issuer IN (SELECT id FROM devices WHERE member=?))", m.id,m.id);
     this.run('DELETE FROM devices WHERE member=?', m.id);
     const app = this.library(m);
@@ -363,12 +408,21 @@ export class Household {
   }
 
   manage(c) {
+    const { action } = c.params;
+    const done = this.act(c);
+    // (accepting to pair a device changes no member)
+    if (COPIED.has(action) && (action !== 'accept' || done.recovery)) this.keepCopy();
+    return done;
+  }
+
+  act(c) {
     const { action } = c.params, b = c.body;
     check(c.req.headers['x-vestigo-household'] === '1' && !c.req.headers.authorization && !c.req.headers['x-api-key'] && !c.query.api_key, 'Use the household page.', 403);
     if (action === 'setup') return this.setup(c);
     check(this.store, 'No household is set up.', 404);
     const d = this.device(c.cookies);
     if (d) check(c.req.headers['x-vestigo-device'] === d.id, 'This device has changed. Reload Vestigo.', 401);
+    if (action === 'answer-check') return this.access.answer(c.req,b.id);
     if (action === 'approve') {
       const pair = this.one("SELECT * FROM invitations WHERE id=? AND kind='pair' AND expires>?", String(b.invitation), Date.now());
       check(d && pair?.issuer === d.id && pair.code && pair.code === b.code, 'Verify the code on the original device.', 403);
@@ -407,7 +461,7 @@ export class Household {
     if (action === 'unlock' || action === 'recover') {
       const matches = b.id ? [this.member(b.id)].filter(active) : this.all("SELECT * FROM members WHERE name=? COLLATE NOCASE AND state='active'", String(b.name || '').trim());
       let m, recovery;
-      this.verify(c, () => {
+      this.verify(c, () => m?.id ?? (matches.length === 1 ? matches[0].id : ''), () => {
         const valid = matches.filter(x => action === 'recover' ? x.recovery === digest(b.code) :
           typeof b.password === 'string' && b.password.length <= 256 && verifyPassword(b.password, x.password));
         m = valid.length === 1 && valid[0];
@@ -428,16 +482,64 @@ export class Household {
     const me = this.member(d.member);
     const owner = me.role === 'Owner';
     const target = b.id && this.member(b.id);
-    const confirm = () => this.verify(c, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
+    const confirm = () => this.verify(c, () => me.id, () => typeof b.current === 'string' && b.current.length <= 256 && verifyPassword(b.current, me.password));
     if (action.startsWith('console-')) return consoleAction(this,me,action.slice(8),b);
-    if (action === 'view') {
-      return { household:this.name, me:visible(me), device:d.id, shared:!!d.shared,
+    if (['start-check','finish-check','forget-address'].includes(action)) {
+      check(owner,'Only the owner can manage invitation addresses.',403);
+      if (action==='start-check') return this.access.start(d.id,b.address);
+      if (action==='finish-check') return this.access.finish(d.id,b.id,b.code);
+      return this.access.forget();
+    }
+    if (action === 'view' || action === 'requestExport' || action === 'approveExport' || action === 'cancelExport') {
+      for (const [key,item] of this.childExports) {
+        if (item.expires <= Date.now() || !this.one('SELECT 1 FROM devices WHERE id=? AND member=? AND token IS NOT NULL AND expires>?', key,item.member,Date.now())) {
+          this.childExports.delete(key);
+        }
+      }
+      if (action === 'requestExport') {
+        check(me.role === 'Child','Use your own library export.',403);
+        if (!this.childExports.has(d.id)) {
+          this.childExports.set(d.id,{ id:id(), member:me.id, label:d.label, expires:Date.now()+ttl, approved:false });
+        }
+        return { ok:true };
+      }
+      if (action === 'approveExport' || action === 'cancelExport') {
+        const entry = [...this.childExports].find(([key,item]) => item.id === b.id && (owner || key === d.id));
+        check(entry, 'This export request has ended.', 404);
+        const [key,item] = entry;
+        if (action === 'cancelExport') this.childExports.delete(key);
+        else {
+          check(owner,'Only the owner can approve this download.',403);
+          confirm();
+          item.approved=true;
+        }
+        return { ok:true };
+      }
+      return { household:this.name, serverTime:Date.now(), me:visible(me), device:d.id, shared:!!d.shared,
+        ...(owner ? {access:this.access.view(d.id)} : {}),
+        exports:owner ? [...this.childExports.values()] : [this.childExports.get(d.id)].filter(Boolean),
         members:this.all(`SELECT ${fields} FROM members WHERE state!='archived' OR ? ORDER BY rowid`, +owner),
         devices:this.all('SELECT id,member,label,seen FROM devices WHERE expires>? AND token IS NOT NULL AND (member=? OR ?) ORDER BY seen DESC', Date.now(), me.id, +owner),
         invitations:this.all('SELECT id,member,expires,kind,label,approved,CASE WHEN issuer=? THEN code END AS code FROM invitations WHERE issuer=? OR ?', d.id, d.id, +owner),
         transfer:this.one("SELECT name FROM members WHERE successor=? AND role='Owner'", me.id)?.name,
         consoles:consoleView(this,me),
         sharedGames:contributions(this, me, 'list', {}) };
+    }
+    if (action === 'password' || action === 'code') {
+      const hash = action === 'password' && password(b.password);
+      try { confirm(); } catch (e) { throw e.status === 403 ? new HttpError(403, 'That isn’t your current personal password.') : e; }
+      this.event(me, action);
+      if (action === 'code') {
+        const recovery = id();
+        this.run('UPDATE members SET recovery=? WHERE id=?', digest(recovery), me.id);
+        return { ok:true, recovery };
+      }
+      // This device stays signed in. As with the server's own password, the others and full-access keys end.
+      this.run("DELETE FROM invitations WHERE kind='pair' AND member=?", me.id);
+      this.run('DELETE FROM devices WHERE member=? AND screen!=?', me.id, d.screen);
+      this.run('UPDATE members SET password=? WHERE id=?', hash, me.id);
+      const revoked = this.library(me).db.prepare("DELETE FROM api_tokens WHERE scope='full'").run().changes;
+      return { ok:true, tokens_revoked:Number(revoked) };
     }
     if (action === 'logout') { this.logout(c); c.setCookie(screen,'',0); return {ok:true}; }
     if (action === 'lock' || action === 'switch') {
@@ -480,6 +582,7 @@ export class Household {
         this.run("UPDATE members SET role='Member',successor=NULL WHERE role='Owner'");
         this.run("UPDATE members SET role='Owner' WHERE id=?", me.id);
       });
+      this.childExports.clear();
       return { ok:true };
     }
     check(owner, 'Only the owner can manage members.', 403);

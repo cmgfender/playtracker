@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { tx, migrate, titleRules, impossibleValues, libraryReplaced } from '../db.js';
+import { fixRestoredTimes, needsTimeRepair } from './old-times.js';
 import { spreadOldMemories } from './memory-spread.js';
 import { HttpError } from '../util.js';
 import { dataVersion } from './stats.js';
 import { flushRollups } from './rollup.js';
+import { tidyTimes } from './igdb.js';
 import { rememberSeparatePlays, repairPlatforms } from './platforms.js';
 import { backupVersion, isPacked, unpackBackup } from './backup.js';
 import { BRAND } from '../brand.js';
@@ -163,6 +165,14 @@ function replace(db, source) {
       cursor = rows.at(-1).cursor_id;
     }
   }
+  // How far along locked achievements are goes back with them. A copy from before that was kept has none.
+  if (source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='achievement_progress'").get()) {
+    const put = db.prepare('INSERT INTO achievement_progress(entry_id,ach_id,current,target) VALUES (?,?,?,?)');
+    const read = source.prepare('SELECT rowid AS cursor_id,entry_id,ach_id,current,target FROM achievement_progress WHERE rowid > ? ORDER BY rowid LIMIT 250');
+    for (let cursor = 0, rows; (rows = read.all(cursor)).length; cursor = rows.at(-1).cursor_id) {
+      for (const r of rows) put.run(r.entry_id, r.ach_id, r.current, r.target);
+    }
+  }
   rememberSeparatePlays(db, source);
   flushRollups(db);
   if (db.prepare('PRAGMA foreign_key_check').get() || JSON.stringify(summary(db)) !== JSON.stringify(summary(source)))
@@ -172,7 +182,7 @@ function replace(db, source) {
 // Only the working copy may be migrated. Keep the original read-only for
 // both preview and restore. A fresh copy must reproduce the approved hash.
 // A compressed copy is read from an unpacked one of its own, removed with the rest.
-async function openSource(file, current, log) {
+async function openSource(file, current, log, readable) {
   let db, work, unpacked;
   // The live transaction may have committed. A cleanup warning must never
   // tell someone that a restore failed and encourage them to repeat it.
@@ -189,13 +199,15 @@ async function openSource(file, current, log) {
     if (isPacked(file)) file = unpacked = await unpackBackup(file);
     db = new DatabaseSync(file, { readOnly:true });
     db.exec('PRAGMA trusted_schema=OFF');
-    const version = db.prepare('PRAGMA user_version').get().user_version;
+    const version = readable(() => db.prepare('PRAGMA user_version').get().user_version);
     if (version > current) refuse(`This backup needs a newer version of ${BRAND.name}. Update ${BRAND.name} and preview it again. Your library is unchanged.`);
     if (version < 1) refuse(`This file has no ${BRAND.name} database version. Choose another backup. Your library is unchanged.`);
-    if (version < current) {
-      if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
-        refuse('The saved copy failed its integrity check.');
-      }
+    if (version < current || readable(() => needsTimeRepair(db))) {
+      readable(() => {
+        if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok' || db.prepare('PRAGMA foreign_key_check').get()) {
+          refuse('The saved copy failed its integrity check.');
+        }
+      });
       const temp = file + '.' + randomUUID() + '.partial';
       // A backup can contain account settings. Create the temporary file
       // privately on the server. The embedded engine uses its app container.
@@ -210,11 +222,16 @@ async function openSource(file, current, log) {
       // The native engine must not mark an iCloud edit during a preview.
       db = new DatabaseSync(temp, /** @type {any} */ ({ uncounted: true }));
       db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=MEMORY');
+    }
+    if (version < current) {
       migrate(db);
       titleRules(db);
       tx(db, () => repairPlatforms(db)); // (the library restored into has had its own repaired, and is not looked at again)
       impossibleValues(db);
     }
+    // Preview, fingerprint and restore must see the same corrected times.
+    // replace() clears presence so old games never become live again.
+    if (work) fixRestoredTimes(db);
     db.exec('PRAGMA query_only=ON; BEGIN');
     return {source:db, upgraded:version < current, close};
   } catch (err) {
@@ -252,19 +269,19 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
     const preview = dry(c);
     const confirmed = () => preview || (pending && pending.token === c.body?.token && pending.until >= Date.now() && pending.version === version());
     if (!confirmed()) stale();
-    const {source, upgraded, close} = await openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log);
+    // Damage can surface on the first read, including the check for old session times.
+    const readable = (read) => {
+      try { return read(); } catch (err) {
+        if (err instanceof HttpError) throw err;
+        app.log?.warn(`Backup ${name} could not be read: ${err.message}`);
+        return refuse('The saved copy failed its integrity check.');
+      }
+    };
+    const {source, upgraded, close} = await openSource(file, db.prepare('PRAGMA user_version').get().user_version, app.log, readable);
     try {
       // (unpacking takes a moment: another confirmation, or a rotation, may have come first)
       if (!confirmed()) stale();
       checkFile();
-      // (a damaged file can open and only fail once its rows are read: that is the copy's fault, not a server error)
-      const readable = (read) => {
-        try { return read(); } catch (err) {
-          if (err instanceof HttpError) throw err;
-          app.log?.warn(`Backup ${name} could not be read: ${err.message}`);
-          return refuse('The saved copy failed its integrity check.');
-        }
-      };
       const before = summary(db);
       const after = readable(() => { check(db,source); return summary(source); });
       if (preview) {
@@ -294,6 +311,7 @@ export function restoreHandler(app, backupFile, canDownload, dry) {
       try { db.prepare("DELETE FROM settings WHERE key = 'memories_spread'").run(); spreadOldMemories(db, app.settings?.all?.() ?? null); } catch { /* the dates it has stay */ }
       app.sync?.libraryRestored?.();
       app.reporting?.libraryRestored?.();
+      try { tidyTimes(db); } catch { /* the lengths it has stay, until the next start */ }
       return result;
     } finally { close(); }
   };

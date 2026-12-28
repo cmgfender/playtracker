@@ -8,7 +8,7 @@ import { knownLaunch, calendarDay, localDay, copyPlatform, copyLabel, launchPlay
 import { familyOf } from './platforms.js';
 import { PLAYED_ON, playedOn, playedOnList } from './playedon.js';
 import { MORE_CONSOLES } from '../data/consoles.js';
-import { saneTimes } from './igdb.js';
+import { saneTimes, storyOnly, tagsOf } from './igdb.js';
 import { findOrCreateGame } from './library.js';
 import { scanRows, HttpError } from '../util.js';
 
@@ -176,7 +176,7 @@ function edition(g, platform) {
   const release = dates.sort((a,b) => rank(a) - rank(b) || a.y - b.y || (a.date || Infinity) - (b.date || Infinity))[0];
   if (!release) return null;
   const minutes = v => Math.round(v / 60);
-  const time = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely) }).main;
+  const time = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely), story:storyOnly(tagsOf(g)) }).main;
   const image = g.cover?.image_id;
   const title = g.name.trim();
   const local = classics().find(c => c.platform === platform && key(c.title) === key(title));

@@ -130,6 +130,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     }
     // achievements the copy brought (GameTrack): the synced entry's, joined with the platform's by its next read
     db.prepare('UPDATE OR IGNORE achievements SET entry_id = ? WHERE entry_id = ?').run(entry.id, old.id);
+    db.prepare('UPDATE OR IGNORE achievement_progress SET entry_id = ? WHERE entry_id = ?').run(entry.id, old.id);
     db.prepare('DELETE FROM entries WHERE id = ?').run(old.id);
     // the same play, counted once: the most the platform or the copy says (until you answer
     // "Same play?"); your recorded play is part of it, the rest is history
@@ -175,8 +176,9 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   const sessionRow = db.prepare("SELECT * FROM sessions WHERE id = ? AND kind = 'play'");
   const spansFor = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND started_at < ? AND COALESCE(ended_at, last_seen_at) > ? ORDER BY started_at');
   const linkSpan = db.prepare('UPDATE presence SET session_id = ? WHERE id = ?');
-  // finished presence spans of a title no session has used yet, since the account was linked
-  const unclaimedSpans = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL AND session_id IS NULL AND started_at >= ? ORDER BY started_at');
+  // The first total can arrive before the end. The caller decides whether
+  // this platform counts a game that is still running.
+  const unclaimedSpans = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND session_id IS NULL AND started_at >= ? ORDER BY started_at');
   // finished presence spans of a title that ended in (from, to), newest first
   const endedSpans = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ext_id = ? AND ended_at IS NOT NULL AND ended_at > ? AND ended_at < ? ORDER BY ended_at DESC');
   // when an entry's total first reached a value

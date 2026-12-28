@@ -12,6 +12,37 @@ A Household is a server you run for friends and family. Everyone you invite gets
 
 The new member chooses a personal password and gets an empty library. Have each person add their own platform accounts and import files from their own profile. Names are display labels. Two people can use the same name. Choose different colors and use distinct personal passwords.
 
+## Invite someone away from home
+
+At home, use **Add member → Invite a device** as usual. Links open at the address you used to reach Vestigo. If that address is only available on your home network, sending the link alone will not connect a friend across town.
+
+As the Owner, open **Settings → Household → Members → Access away from home → Get a link**. Choose who will connect, then pick the service you use. The guide shows the steps, values to copy and a link to the provider’s instructions. You make network changes in that service. Vestigo does not install software, start a tunnel, publish your server or ask for provider credentials.
+
+| What your guest needs | Choose | Options |
+|---|---|---|
+| A browser and permission to sign in at your gateway | Browser only | [NetBird web sign-in](https://docs.netbird.io/manage/reverse-proxy/authentication), [Cloudflare Tunnel with Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/), [Pangolin](https://docs.pangolin.net/manage/resources/understanding-resources), [ngrok with an email allowlist](https://ngrok.com/docs/gateway/examples/oauth-protection) |
+| A phone enrolled in your private network | Private network | [Tailscale on Unraid](https://docs.unraid.net/unraid-os/system-administration/secure-your-server/tailscale/), [Tailscale on the host](https://tailscale.com/docs/solutions/host-private-server-docker), [NetBird-Only](https://docs.netbird.io/manage/reverse-proxy/authentication), [WireGuard](https://docs.unraid.net/unraid-os/manual/security/vpn/), [Twingate](https://www.twingate.com/docs/resource-aliases), [ZeroTier](https://docs.zerotier.com/start/) |
+| Access to a protected HTTPS site you already manage | My proxy | [Nginx Proxy Manager](https://nginxproxymanager.com/), [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [NGINX](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) or [SWAG](https://docs.linuxserver.io/general/swag/), [Traefik](https://doc.traefik.io/traefik/reference/dynamic-configuration/docker/) |
+
+**Protect the whole site first.** The web port serves the entire app, including administration. Do not forward it directly from your router or publish it with an unrestricted tunnel. Limit access to the people you invite. A gateway login and a Household membership serve separate purposes. Confirm that someone outside the allowed group cannot reach Vestigo.
+
+**On Unraid**, open **Docker → Vestigo → Edit**. Check **WebUI Port**. If the host maps 18772 to 7720, enter `tower:18772` under **Server and port**. Replace `tower` with the name or LAN IP your proxy can reach. The examples and copy buttons update as you type. This field accepts an HTTP destination and stays in the guide. It changes no container settings.
+
+- **Tailscale in the Vestigo container** uses the internal port. Enable **Use Tailscale**, set **Tailscale Serve** to **Serve** and **Tailscale Serve Port** to **7720**. Apply and approve the container from its log. Give the intended devices access to this machine.
+- **Tailscale on the Unraid host** uses the mapped port. Confirm it works locally on the host before copying the command. A proxy on Vestigo’s Docker network can use the container name and internal port 7720.
+- **Existing installations** may already have **Secure cookie** and **Trust proxy** in the expanded container settings. Edit those entries if present. Avoid adding duplicate variables.
+
+Use your HTTPS hostname in **Address to check**. Keep the original Host header, including a nonstandard port, and disable API caching. Before setting `VESTIGO_SECURE_COOKIE=true`, verify that HTTPS also works at home. Set `VESTIGO_TRUST_PROXY=true` only if clients must pass through a trusted proxy that sets the visitor address. See the [server settings](../README.md#configuration).
+
+### Check the address before sending an invitation
+
+1. Enter your HTTPS hostname without any path, password or invitation. If you already have one, choose **I already have an address**. A private network that already reaches your regular LAN address can use that address directly.
+2. Choose **Check on phone**. Switch off Wi-Fi and connect the private network if needed. Scan the QR or open **Copy test link** on the phone within ten minutes. If the gateway asks you to sign in first, do so and reopen the test link if necessary.
+3. Enter the six digits on the original device. If the phone shows a different app or a Vestigo password prompt, stop and check the destination. A successful check confirms that phone reached this installation. Someone else’s access and the gateway’s restrictions need separate checks.
+4. Choose **Invite someone** on the success screen to use the checked address straight away. You can also go back later and choose **Add member → Invite a device**, then select the checked address. Both the private link and QR update. Send one to the intended person only. The test code cannot join the household. Creating a replacement invitation retires the earlier one.
+
+Ordinary invitations start with the current address. The **Invite someone** shortcut selects the address you just confirmed while it is still available. The checked address is available to the owner device for up to 24 hours, ending earlier on lock, sign-out or server restart. **Forget address** removes the choice. To cancel a pending invitation, go to **Invitations → Cancel**. To end access for a joined phone, revoke it under **Devices**. To close the network route, disable it at the gateway.
+
 ## Daily use
 
 | Control | What happens |
@@ -23,7 +54,7 @@ The new member chooses a personal password and gets an empty library. Have each 
 | **Privacy** | Choose whether a shared device can show names and avatars. Use a personal device if you want only your own library to open. |
 | **Sign out** | Ends this browser's access. Other browsers are unchanged. |
 
-On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
+Lock, Switch member and Sign out hide your library immediately in this browser. If the server cannot confirm the change, keep the device with you, reconnect and choose **Try again**. Wait for the picker or unlock screen before handing it over. Other devices retain their own sessions. On a shared screen, returning after a minute in the background requires another unlock. A new membership and a second device are different actions. A TV uses the existing read-only TV pairing flow. Approve it while signed into the intended library. Each TV key is tied to that library.
 
 ## Permissions and sharing
 
@@ -32,6 +63,12 @@ On a shared screen, returning after a minute in the background requires another 
 - **Child** can accept an approved game and log play. An owner pairs additional devices and chooses games to offer. A child cannot browse adult suggestions, publish titles, import accounts or manage the server.
 
 **Share with household** shares the title of a game you choose. Saving it makes an independent copy. Unsharing leaves that copy alone. For co-op, choose another adult and a session. That person sees the title, duration and available session time. **Confirm play** records play in their library. **Decline** changes no play history. Check whether a platform already logged the session before confirming.
+
+### Help a child export their library
+
+On the child’s device, open **Household → Privacy → Request export**. On the owner’s own device, open **Household → Privacy**, check the child and device names, then choose **Approve export** and confirm with the owner’s personal password. The owner can also decline or revoke approval here.
+
+The child chooses **Check approval → Download my library** to save a JSON file of their own games and play history. Only the requesting session gets one download. The request expires ten minutes after it was made. Locking, signing out or restarting the server ends it sooner. If the download is interrupted, request a new approval. Keep the file on a trusted device because anyone with the file can read it.
 
 ## Shared consoles
 
@@ -45,6 +82,8 @@ A change applies to sessions that start after acceptance. It leaves earlier sugg
 
 ## Lost access and membership changes
 
+To change your password, open **Settings → Household → Privacy → Change password**. Your other devices are signed out and full-access API tokens stop working. **New recovery code** in the same place replaces a code you lost.
+
 Use **Forgot password?** with your personal recovery code. Resetting it ends your sessions and invalidates your integration keys. Save the replacement code. If the owner loses the code too, the server operator can issue a replacement from a private terminal in the running server container.
 
 ```sh
@@ -57,7 +96,9 @@ Use the server's configured data directory. The command replaces the owner's pri
 
 ## Storage and recovery
 
-Preserve the original database and its adjacent `.household` directory together. For example, a server using `vestigo.db` keeps `vestigo.db.household/members.db`, `before-household.db` and a private folder per additional member. An older installation using `playtracker.db` keeps its original filename. Each member's scheduled database backups are local to that member's library. If a restored database belongs to a different member, Vestigo keeps it closed. Restore the matching folder before retrying. The server's configured captures folder belongs to the original library.
+Preserve the original database and its adjacent `.household` directory together. For example, a server using `vestigo.db` keeps `vestigo.db.household/members.db`, `before-household.db` and a private folder per additional member. An older installation using `playtracker.db` keeps its original filename. Each member's database backups go into a folder of their own: `backups` inside their folder, or `household/<member folder's name>` inside `VESTIGO_BACKUP_DIR` when that is set. Only that member sees them in Settings. If a restored database belongs to a different member, Vestigo keeps it closed. Restore the matching folder before retrying. The server's configured captures folder belongs to the original library.
+
+Vestigo copies `members.db`, the list of members and their sign-ins, into the original library's backup folder with each of that library's backups and whenever members change. The copies are named `vestigo-household-….db`, as many are kept as backups, and Settings doesn't list them because they hold password hashes. If `members.db` is missing or damaged when the server starts, Vestigo brings back the newest copy that belongs to the library, says so in the log and ends every device and invitation, so everyone signs in again. A damaged file is kept beside it as `members.db.damaged-…`. This brings back who is in the household, not the games of additional members: those are in their own folders inside `.household`. If such a folder is lost, the server still starts and the member's library is unavailable. To put it back, stop the server, make a folder inside `.household` with the same name as theirs in `VESTIGO_BACKUP_DIR/household`, unpack their newest backup into it as `library.db`, and start again. The log says when a library is unavailable.
 
 A personal export or database backup covers one library. For full-server recovery, stop the server and copy the complete data directory including SQLite side files and the adjacent household directory. Protect the copy as sensitive. Test a restore in a separate location before relying on it. Review access and revoke stale grants after restoring a whole server snapshot. Never start a pre-household build against an active household directory. To roll back, use an isolated copy of the pre-setup database and retain the newer data separately.
 

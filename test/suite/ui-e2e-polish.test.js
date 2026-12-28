@@ -108,7 +108,7 @@ describe('Vestigo web UI, polish', UI, () => {
     page.on('request', (r) => { if (r.url().includes('/api/v1/settings') && r.method() === 'GET') fetches.push(r.url()); });
     try {
       // the list, grouped, with each section's value; no section open
-      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['YOUR ACCOUNTS', 'PEOPLE', 'DISPLAY', 'TRACKING', 'YOUR DATA', 'ALERTS & ACCESS', 'HELP', 'ADVANCED']);
+      assert.deepEqual(await page.locator('#set-list .nav-group').allInnerTexts().then((t) => t.map((x) => x.trim().toUpperCase())), ['YOUR ACCOUNTS', 'PEOPLE', 'DISPLAY', 'TRACKING', 'YOUR DATA', 'CONNECTED APPS', 'ALERTS & ACCESS', 'HELP', 'ADVANCED']);
       assert.equal(await page.locator('.set-pane.on').count(), 0, 'a phone opens on the list');
       assert.match(await page.locator('[data-val="schedule"]').innerText(), /\S/, 'the sync row says the schedule');
       // The server's optional Household entry opens in place and returns
@@ -173,9 +173,11 @@ describe('Vestigo web UI, polish', UI, () => {
       await page.locator('.modal').waitFor({ state: 'detached' });
       // what is no setting is looked for everywhere, with the same words
       await page.locator('#set-q').fill('disconnect');
+      await page.locator('.set-hit', { hasText: /^Accounts/ }).waitFor();
+      await page.locator('#set-q').fill('legends');
       await page.locator('[data-search-all]').click();
-      assert.equal(await page.locator('#pal-q').inputValue(), 'disconnect');
-      await page.locator('.pal-opt', { hasText: 'Accounts' }).first().waitFor();
+      assert.equal(await page.locator('#pal-q').inputValue(), 'legends');
+      await page.locator('.pal-opt', { hasText: 'Legends' }).first().waitFor();
       await page.keyboard.press('Escape');
       await page.locator('.palette').waitFor({ state: 'detached' });
       await page.locator('#set-q').press('Escape');

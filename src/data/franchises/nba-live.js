@@ -7,6 +7,7 @@ export default {
     ['NBA Live 06', 'Xbox 360 and PS3', 'The HD games; NBA Elite 11 is cancelled after its demo'],
     ['NBA Live 14', 'PS4 and Xbox One', 'The return on PS4 and Xbox One, ending with NBA Live 19'],
   ],
+  annual: true,
   entries: [
     [1994, 'NBA Live 95'],
     [1995, 'NBA Live 96'],

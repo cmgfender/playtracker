@@ -63,6 +63,70 @@ describe('What should I play?', UI, () => {
   const reasons = (page, root = '#dash-suggest') => page.locator(`${root} .sg-why li`).allInnerTexts().then((x) => x.map((t) => t.trim()));
   const api = (q) => S.ok(`/suggest?${new URLSearchParams(q)}`);
 
+  test('Not in my library: games you do not have, onto the wish list or set aside, each undone', async () => {
+    const igdb = S.app.igdb;
+    const kept = { configured: igdb.configured, query: igdb.query };
+    const game = (id, name, score) => ({ id, name, url: `https://www.igdb.com/games/g${id}`, total_rating: score, total_rating_count: 900, first_release_date: 1_500_000_000, game_type: 0,
+      platforms: [6, 48, 49, 130, 167].map((x) => ({ id: x, name: `P${x}` })), genres: [{ name: 'Adventure' }], summary: id === 1 ? 'A harbor at night. You row.' : undefined });
+    const all = [game(1, 'Quiet Harbor', 95), game(2, 'Lantern Road', 90), game(3, 'Paper Moons', 85), game(4, 'Glass Orchard', 80)];
+    let h = await home({ viewport: PHONE_SMALL }, { mode: 'outside', minutes: 60 });
+    try {
+      assert.match(await card(h.page).locator('.sg-empty').innerText(), /This needs game details from IGDB/);
+      assert.equal(await card(h.page).getByRole('link', { name: 'set it up in Settings' }).getAttribute('href'), '/settings#metadata');
+      clean(h);
+      await h.close();
+      igdb.configured = () => true;
+      igdb.query = async (endpoint, body) => { const ids = body.match(/where id = \(([^)]*)\)/)?.[1].split(',').map(Number); return endpoint !== 'games' ? [] : ids ? all.filter((g) => ids.includes(g.id)) : / offset 0;/.test(body) ? all : []; };
+      h = await home({ viewport: PHONE_SMALL });
+      const { page } = h;
+      await card(page).getByRole('combobox', { name: 'Mood' }).selectOption('outside');
+      await card(page).locator('[data-sg-how]').waitFor();
+      assert.equal(await mainTitle(page), 'Quiet Harbor');
+      assert.match(await card(page).locator('[data-sg-how]').innerText(), /^Vestigo can’t guess your ratings yet: that takes 40 rated games, and you have \d+\. These are the ones IGDB’s players rate highest\.$/);
+      assert.ok(!(await card(page).getByRole('button', { name: '1 hour', exact: true }).isVisible()), 'no session to fit');
+      assert.equal(await card(page).locator('.sg-about').innerText(), 'A harbor at night.');
+      if (process.env.SHOTS) await card(page).screenshot({ path: `${process.env.SHOTS}/vestigo-outside.png` });
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      assert.deepEqual(await labelViolations(page), []);
+      const now = (title) => waitUntil(async () => (await mainTitle(page)) === title, { message: `the main pick is ${title}` });
+
+      await card(page).getByRole('button', { name: 'Add to wishlist' }).click();
+      await now('Lantern Road');
+      assert.equal(S.db.prepare("SELECT status FROM games WHERE title = 'Quiet Harbor'").get()?.status, 'wishlist');
+      await page.locator('.toast', { hasText: 'Quiet Harbor is on your wishlist' }).getByRole('button', { name: 'Undo' }).click();
+      await now('Quiet Harbor');
+      assert.equal(S.db.prepare("SELECT 1 FROM games WHERE title = 'Quiet Harbor'").get(), undefined);
+
+      await card(page).getByRole('button', { name: 'Not for me' }).click();
+      await now('Lantern Road');
+      await card(page).getByRole('button', { name: '1 game set aside' }).click();
+      await modalReady(page);
+      await page.getByRole('button', { name: 'Allow again: Quiet Harbor' }).click();
+      await page.keyboard.press('Escape');
+      await now('Quiet Harbor');
+
+      const box = card(page).getByRole('searchbox', { name: 'Say what you’re after' });
+      await box.fill('paper');
+      await page.keyboard.press('Enter');
+      await now('Paper Moons');
+      assert.match(await card(page).locator('[data-sg-asked]').innerText(), /^Looking for: “paper”/);
+      await card(page).getByRole('button', { name: 'Clear' }).click();
+      await now('Quiet Harbor');
+
+      await card(page).getByRole('button', { name: 'Pick again' }).click();
+      await now('Glass Orchard');
+      await card(page).getByRole('button', { name: 'I’ve played it' }).click();
+      await modalReady(page);
+      assert.equal(await page.locator('#ag-title').inputValue(), 'Glass Orchard');
+      clean(h);
+    } finally {
+      Object.assign(igdb, kept);
+      S.db.prepare("DELETE FROM settings WHERE key = 'suggest_outside'").run();
+      await h.close?.();
+    }
+  });
+
   test('plain words narrow the picks, and "Not in the mood tonight" says when it ends and can be reset', async () => {
     const h = await home({ viewport: PHONE_SMALL });
     const { page } = h;
@@ -139,6 +203,56 @@ describe('What should I play?', UI, () => {
     } finally { S.db.prepare("DELETE FROM settings WHERE key = 'suggest_taste'").run(); S.db.prepare("DELETE FROM game_tags WHERE name LIKE 'Test %'").run(); await h.close?.(); }
   });
 
+  test('Who’s playing: narrows the picks, says why there are none, and is not remembered', async () => {
+    S.db.prepare("INSERT OR IGNORE INTO game_tags(game_id, kind, name) VALUES (?, 'mode', 'Split screen')").run(D.ids.ori);
+    const h = await home({ viewport: PHONE_SMALL }, { mode: 'new' });
+    const { page } = h;
+    try {
+      const who = card(page).getByLabel('Who’s playing');
+      await who.selectOption('couch');
+      await waitUntil(async () => (await card(page).locator('.sg-alt').count()) === 0 && (await mainTitle(page)) === 'Ori and the Will of the Wisps', { message: 'only the one for a couch' });
+      await who.selectOption('online');
+      await card(page).locator('.sg-empty', { hasText: 'not known to be for playing online' }).waitFor();
+      const size = await overflow(page, PHONE_SMALL.width);
+      assert.ok(size.doc <= size.client, JSON.stringify(size));
+      await page.reload();
+      await card(page).locator('.sg-main .sg-title').waitFor();
+      assert.equal(await card(page).getByLabel('Who’s playing').inputValue(), '');
+      clean(h);
+    } finally { S.db.prepare("DELETE FROM game_tags WHERE name = 'Split screen' AND game_id = ?").run(D.ids.ori); await h.close(); }
+  });
+
+  test('More, Tune your picks: shows what the picks would be, keeps nothing until told to, and can be undone', async () => {
+    const h = await home({ viewport: PHONE }, { mode: 'new' });
+    const { page } = h;
+    const kept = async () => { const { tuned } = await S.ok('/suggest/taste'); return Object.assign({}, ...Object.values(tuned)); };
+    try {
+      const first = await mainTitle(page);
+      await card(page).locator('[data-sg-act=tell]').click();
+      await page.locator('[data-fb-say=tune]').click();
+      const dlg = page.locator('.modal.sg-tune');
+      await dlg.waitFor();
+      assert.ok(await dlg.locator('[data-tune-keep]').isDisabled());
+      await dlg.locator('[data-name=length][data-taste=less]').click();
+      await dlg.locator('.sg-next-list li').first().waitFor();
+      const would = await dlg.locator('.sg-next-list .nm').allInnerTexts();
+      assert.deepEqual(await kept(), {}, 'a look keeps nothing');
+      const box = await dlg.locator('.sg-next').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width && box.y + box.height <= PHONE.height, 'in view while you choose');
+      // back to where it was: nothing to keep
+      await dlg.locator('[data-name=length][data-taste=same]').click();
+      assert.ok(await dlg.locator('[data-tune-keep]').isDisabled());
+      await dlg.locator('[data-name=length][data-taste=less]').click();
+      await dlg.locator('[data-tune-keep]').click();
+      await dlg.waitFor({ state: 'detached' });
+      assert.deepEqual(await kept(), { length: 'less' });
+      await waitUntil(async () => (await mainTitle(page)) === would[0], { message: `the pick is ${would[0]}, as shown` });
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await waitUntil(async () => !Object.keys(await kept()).length && (await mainTitle(page)) === first, { message: 'undone' });
+      clean(h);
+    } finally { await S.ok('/suggest/taste', { method: 'POST', body: { clear: true } }); await h.close(); }
+  });
+
   test('Home card: the API\'s main pick and two alternates with their reasons; labelled controls; links to the game', async () => {
     const h = await home();
     const { page } = h;
@@ -159,7 +273,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await time.getAttribute('aria-label'), 'Time you have');
       assert.equal(await time.locator('[aria-checked=true]').innerText(), '1h');
       assert.equal(await card(page).locator('[data-sg-mode]').getAttribute('aria-label'), 'Mood');
-      assert.deepEqual(await card(page).locator('[data-sg-mode] option').allInnerTexts(), ['Best match', 'Quick fix', 'Keep going', 'Finish something', 'Start something new', 'Give it a real try', 'Rediscover', 'Surprise me']);
+      assert.deepEqual(await card(page).locator('[data-sg-mode] option').allInnerTexts(), ['Best match', 'Quick fix', 'Keep going', 'Finish something', 'Start something new', 'Give it a real try', 'Rediscover', 'Surprise me', 'Not in my library']);
       assert.match(await card(page).locator('.sg-foot').innerText(), /Picks include games you may need to install/);
       assert.match(await card(page).locator('[data-sg-count]').innerText(), /^\d+ games considered$/);
       assert.equal(await card(page).locator('[aria-live=polite]').count(), 1, 'a live region for rerolls');
@@ -277,7 +391,7 @@ describe('What should I play?', UI, () => {
       assert.equal(await mainTitle(page), ORI);
       // I want to play this: already in the backlog, so it is only noted, and the card leads to what came of it
       let dlg = await more();
-      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me'], 'never opened, no length known: nothing about trying it or its length');
+      assert.deepEqual(await dlg.locator('[data-fb-say] b').allInnerTexts(), ['I want to play this', 'I played this already', 'Not in the mood tonight', 'Not for me', 'Tune your picks'], 'never opened, no length known: nothing about trying it or its length');
       await dlg.locator('[data-fb-say=want]').click();
       assert.match(await toast(page, 'Noted'), /Ori and the Will of the Wisps is one you want to play/);
       assert.equal((await S.ok('/suggest/feedback')).outcomes.wanted, 1);

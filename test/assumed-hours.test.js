@@ -314,7 +314,8 @@ describe('assumed hours in a library', () => {
   test('not a double count, not exported, kept in step: real time from the platform or the setting off takes it away', async () => {
     assert.equal((await h.get('/duplicates')).counts.double_counted, 0);
     const exp = await h.get('/export');
-    assert.ok(!JSON.stringify(exp).includes('assumed'), 'an export holds what was reported and entered');
+    assert.ok(!JSON.stringify(exp.games).includes('assumed'), 'an export holds what was reported and entered');
+    assert.deepEqual(exp.settings, { assumed_hours: true }, 'and says that hours are assumed, so that they are worked out again');
     // "Looks right" keeps the hours assumed
     const e = assumedEntries()[0];
     await h.patch(`/entries/${e.id}/history`, { confirm: true });

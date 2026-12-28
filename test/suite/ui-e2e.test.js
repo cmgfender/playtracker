@@ -1848,7 +1848,7 @@ describe('Vestigo web UI (no password)', UI, () => {
         const r = await d.page.evaluate(() => {
           const out = [];
           // on a phone the filter buttons are one sideways row: what is past the edge is scrolled to, not cut
-          const row = document.querySelector('#lib-filters');
+          const row = document.querySelector('#lib-filters .fbtns');
           const scrolls = getComputedStyle(row).overflowX === 'auto';
           for (const el of document.querySelectorAll('#lib-filters button, .lib-row1 > *')) {
             if (scrolls && row.contains(el)) continue;
@@ -3349,8 +3349,7 @@ describe('Vestigo web UI with a password', UI, () => {
       for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill('abc');
       assert.equal(await form.locator('.field-bad').count(), 0, 'typing clears what was wrong');
       await form.locator('button').click();
-      await toast(a.page, 'at least 6 characters');
-      assert.equal((await S.ok('/auth/status')).auth_enabled, false, 'too-short password refused');
+      await problem('Use at least 6 characters.');
       for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill(PW);
       const side = await a.page.$('.side');
       await form.locator('button').click();

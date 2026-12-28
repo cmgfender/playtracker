@@ -4,6 +4,7 @@ import { monthInReview, latestMonth } from '../../services/month.js';
 import { achievementStats } from '../../services/achievements.js';
 import { punchcard, sessionLengths, platformSeries, timeline, gameCurve, libraryOverview, yearOverYear, playStyle, tagStats, paceStats, TAG_KIND_NAMES } from '../../services/insights.js';
 import { achievementOverview } from '../../services/achoverview.js';
+import { againstSteam } from '../../services/steamreviews.js';
 import { facts } from '../../services/facts.js';
 import { finishForecast, backlogReality } from '../../services/forecast.js';
 import { milestones, milestonesKept, MARKS, CATEGORIES } from '../../services/milestones.js';
@@ -193,6 +194,11 @@ export function register(r, app, ctx) {
     query: { limit: 'games listed (default 10)' },
     returns: '{ games, median_ratio (your time / typical; null without data), items: [{ game_id, title, minutes, typical_minutes, basis: main|extra, complete_minutes, ratio }] }',
   });
+  r.get('/api/v1/stats/reviews', (c) => (settings.get('steam_reviews') === false ? { compared: 0, needed: 20, above: [], below: [], unopened: [] } : memo(db, `steam-reviews:${clamp(c.query.limit, 5, 1, 50)}`, () => againstSteam(db, { limit: clamp(c.query.limit, 5, 1, 50) }))), {
+    summary: 'Your ratings against Steam\'s players: the games you liked more and less than most, by rank among the games you rated, and the best reviewed ones you never opened',
+    query: { limit: 'games in each list (default 5)' },
+    returns: '{ compared (rated games with reviews), needed (how many the comparison takes), above: [{ game_id, title, cover_url, rating, reviews: { appid, positive, negative, total, percent, score, label, recent, url } }], below: [...], unopened: [...] }',
+  });
   r.get('/api/v1/stats/facts', (c) => facts(db, { weekStartsOn: settings.get('week_starts_on'), limit: clamp(c.query.limit, 6, 1, 20) }), {
     summary: 'Facts for today, most notable first: what happened on this day in earlier years, round numbers passed, records set and games come back to this week, a streak under way',
     tag: 'stats',
@@ -332,7 +338,7 @@ export function register(r, app, ctx) {
   }, {
     summary: 'When a game will be finished at the pace it is played: IGDB\'s typical time, scaled by how your finished games compared with it, less what is played',
     tag: 'stats',
-    returns: '{ available: false, reason: finished|dropped|no_typical_time } | { available: true, typical_minutes, basis: main|extra, pace_ratio, personal_pace, expected_minutes, played_minutes, '
+    returns: '{ available: false, reason: finished|dropped|no_typical_time|no_time } | { available: true, typical_minutes, basis: main|extra, pace_ratio, personal_pace, expected_minutes, played_minutes, '
       + 'remaining_minutes, percent, weekly_minutes (tracked, last four weeks), weeks, finish_day (null unless state is playing), state: playing|idle|past, text }',
   });
 }

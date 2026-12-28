@@ -6,8 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import { providers } from '../src/providers/index.js';
 import { createApp } from '../src/server.js';
+import { SCHEMA_VERSION } from '../src/db.js';
 
 const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
 const sam = { name:'Sam', password:'Sam plays here', device:'Phone' };
@@ -142,6 +144,57 @@ test('a misplaced library is never opened as another member or as a solo install
   assert.throws(()=>createApp({dbFile,scheduler:false,log:quiet}),/Household unavailable/);
 });
 
+test('only the household owner can check an address, and a phone check never grants a visit',async t=>{
+  const {alex,client}=await fixture(t);
+  await alex.setup();
+  const member=client(), phone=client();
+  await alex.add(member);
+  const address='https://games.example.org';
+  for (const action of ['start-check','finish-check','forget-address']) {
+    await member.act(action,{address},403);
+    await phone.act(action,{address},401);
+  }
+  assert.equal('access' in await member.act('view'),false);
+  for (const invalid of ['http://games.example.org','https://localhost','https://user@example.org','https://example.org/path','https://example.org?key=x','https://example.org/#join=sample','https://example.org:999999','https://127.0.0.1']) {
+    await alex.act('start-check',{address:invalid},400);
+  }
+  const first=await alex.act('start-check',{address});
+  const second=await alex.act('start-check',{address:address+'/'});
+  assert.deepEqual(Object.keys(second).sort(),['id','origin']);
+  assert.equal(second.origin,address);
+  await phone.act('answer-check',{id:first.id},410);
+  await phone.act('answer-check',{id:second.id},400);
+  await alex.act('finish-check',{id:second.id,code:'123456'},400);
+  await phone.act('inspect',{token:second.id},410);
+  await phone.request('games',undefined,401);
+  assert.equal((await alex.act('view')).access.address,null);
+  await alex.act('forget-address');
+  await phone.act('answer-check',{id:second.id},410);
+});
+
+test('a checked household address is temporary and bound to the initiating owner device',async ()=>{
+  const {HouseholdAccess}=await import('../src/household-access.js');
+  const access=new HouseholdAccess();
+  const origin='https://games.example.org:8443';
+  const req={headers:{origin,host:'games.example.org:8443'}};
+  const owner='first tablet';
+  const {id}=access.start(owner,origin);
+  assert.throws(()=>access.answer({headers:{...req.headers,host:'other.example.org'}},id),/different address/);
+  const {code}=access.answer(req,id);
+  assert.throws(()=>access.finish('second tablet',id,code),/Check ended/);
+  access.finish(owner,id,code);
+  assert.equal(access.checked(owner),origin);
+  assert.equal(access.checked('second tablet'),null);
+  assert.throws(()=>access.finish(owner,id,code),/Check ended/);
+  const replacement=access.start(owner,'https://new.example.org');
+  access.pending.expires=0;
+  assert.throws(()=>access.answer(req,replacement.id),/Check ended/);
+  assert.equal(access.checked(owner),origin);
+  access.saved.until=0;
+  assert.equal(access.checked(owner),null);
+  assert.equal(new HouseholdAccess().checked(owner),null);
+});
+
 test('invite expiry, cancellation, replay, child restrictions and device-specific revocation', async t => {
   const {alex,client,dir} = await fixture(t);
   await alex.setup();
@@ -187,6 +240,106 @@ test('invite expiry, cancellation, replay, child restrictions and device-specifi
   assert.equal((await lee.request('games')).total_minutes,15);
 });
 
+test('only the requesting child device can use an owner-approved export, once and before expiry',async t=>{
+  const {alex,client,restart}=await fixture(t);
+  const lee=client(), other=client(), s=client();
+  await alex.setup();
+  await alex.add(s);
+  const {me}=await alex.add(lee,{...sam,name:'Lee'},'Child');
+  await alex.request('games',{title:'Only Alex'});
+  const game=await alex.request('games',{title:'Lee’s approved game'});
+  const share=await alex.act('share',{game:game.id,title:game.title,recipient:me.id});
+  await lee.act('save',{offer:share.id});
+  const pair=await alex.act('pair',{id:me.id});
+  const {proof,code}=await other.act('accept',{token:pair.token,device:'Other tablet'});
+  await alex.act('approve',{invitation:(await alex.act('view')).invitations[0].id,code});
+  await other.act('claim',{proof});
+  await s.act('requestExport',{},403);
+  const ask=async ()=>{
+    await lee.act('requestExport');
+    const [item]=(await alex.act('view')).exports;
+    assert.equal(item.member,me.id);
+    assert.equal(item.label,sam.device);
+    assert.equal(item.approved,false);
+    return item.id;
+  };
+  const approve=id=>alex.act('approveExport',{id,current:owner.password});
+  const download=(who,id,status)=>who.request('export',null,status,{'x-vestigo-export':id});
+  const id=await ask();
+  assert.deepEqual((await other.act('view')).exports,[]);
+  assert.deepEqual((await s.act('view')).exports,[]);
+  await lee.act('approveExport',{id,current:owner.password},403);
+  await s.act('approveExport',{id,current:sam.password},404);
+  await alex.act('approveExport',{id,current:'wrong password'},403);
+  await download(lee,id,403);
+  assert.deepEqual(await approve(id),{ok:true});
+  await download(other,id,403);
+  await download(alex,id,403);
+  const copy=await download(lee,id,200);
+  assert.deepEqual(copy.games.map(g=>g.title),['Lee’s approved game']);
+  await download(lee,id,403);
+  const cancelled=await ask();
+  await approve(cancelled);
+  await alex.act('cancelExport',{id:cancelled});
+  await download(lee,cancelled,403);
+  const expired=await ask();
+  await approve(expired);
+  const now=Date.now;
+  try {
+    Date.now=()=>now()+11*60_000;
+    await download(lee,expired,403);
+    assert.deepEqual((await alex.act('view')).exports,[]);
+  } finally { Date.now=now; }
+  const prior=await ask();
+  await approve(prior);
+  await restart();
+  await download(lee,prior,403);
+  const locked=await ask();
+  await approve(locked);
+  await lee.act('lock');
+  await lee.act('unlock',{name:'Lee',password:sam.password});
+  await download(lee,locked,403);
+  assert.deepEqual((await alex.act('view')).exports,[]);
+});
+
+// Import tests supply their own library. Keep the follow-up metadata work
+// local too, so an offline Unraid run never waits for provider timeouts.
+function localSteamFixture(t) {
+  t.mock.method(providers.steam,'wishlist',async()=>null);
+  t.mock.method(providers.steam,'enrich',async()=>({updates:[]}));
+  t.mock.method(providers.steam,'resolveCovers',async()=>({covers:{},checked:[]}));
+}
+
+test('a provider outage and restart preserve local play without duplicating a replayed import',async t=>{
+  const {alex,client,root,restart}=await fixture(t);
+  const s=client();
+  localSteamFixture(t);
+  const prior=providers.steam.fetchLibrary;
+  t.after(()=>{providers.steam.fetchLibrary=prior;});
+  let offline=false;
+  providers.steam.fetchLibrary=async()=>{
+    if (offline) throw new Error('offline fixture');
+    return {items:[{extId:'100',title:'Imported game',playtimeMin:45}],state:{steamid64:'76561197960287930'}};
+  };
+  await alex.setup();
+  await alex.add(s);
+  const account=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  await root.sync.sync(account.id);
+  assert.equal((await alex.request('games')).total_minutes,45);
+  offline=true;
+  await assert.rejects(root.sync.sync(account.id),/offline fixture/);
+  const game=await alex.request('games',{title:'LAN game'});
+  await alex.request('sessions',{game_id:game.id,minutes:20,note:'local marker'});
+  await restart();
+  assert.equal((await alex.request('games')).total_minutes,65);
+  offline=false;
+  for (let i=0;i<2;i++) await alex.request('accounts/'+account.id+'/sync',{wait:true});
+  assert.equal((await alex.request('games')).total_minutes,65);
+  assert.equal((await alex.request('games')).total,2);
+  assert.equal((await s.request('games')).total,0);
+  assert.ok(JSON.stringify(await alex.request('export')).includes('local marker'));
+});
+
 test('switch clears grants, a stale tab cannot write, recovery and pause never revive old sessions',async t=>{
   const {alex,client} = await fixture(t);
   const {me} = await alex.setup();
@@ -225,6 +378,41 @@ test('switch clears grants, a stale tab cannot write, recovery and pause never r
   assert.equal((await another.act('view')).me.role,'Owner');
 });
 
+test('a member changes their own password and recovery code, on this device, with the current password',async t=>{
+  const {alex,client} = await fixture(t);
+  await alex.setup();
+  const s = client();
+  const joined = await alex.add(s);
+  const tablet = client();
+  await tablet.act('unlock',{...sam,device:'Tablet'});
+  const make = scope => s.request('tokens',{name:scope,scope});
+  const full = await make('full'), read = await make('read');
+  const next = 'Sam has a new one';
+  await s.act('password',{current:'not it',password:next},403);
+  await s.act('password',{password:next},403);
+  await s.act('password',{current:sam.password,password:'short'},400);
+  await tablet.request('games');
+  const r = await s.act('password',{current:sam.password,password:next,id:'someone else'});
+  assert.equal(r.tokens_revoked,1);
+  await s.request('games');
+  await tablet.request('games',null,401);
+  await alex.request('games');
+  const names = (await s.request('tokens')).map(x=>x.name);
+  assert.ok(names.includes('read') && !names.includes('full'), JSON.stringify([full,read].map(x=>x.name)));
+  await client().act('unlock',sam,403);
+  await tablet.act('unlock',{...sam,password:next});
+  // the recovery code is not touched by a new password, and is replaced only on request
+  await s.act('code',{current:sam.password},403);
+  const {recovery} = await s.act('code',{current:next});
+  assert.ok(recovery && recovery!==joined.recovery);
+  await client().act('recover',{...sam,code:joined.recovery},403);
+  const back = client();
+  await back.act('recover',{...sam,code:recovery});
+  await back.request('games');
+  await s.request('games',null,401);
+  await alex.act('view');
+});
+
 test('an archived library restores in a separate data folder without its old grants or anyone else’s games',async t=>{
   const {alex,client,restart,stop,dbFile,dir}=await fixture(t);
   await alex.setup();
@@ -257,14 +445,26 @@ test('a recommendation copies only a title. Co-op requires consent and can be sa
   const s = client();
   const {me} = await alex.add(s);
   const game = await alex.request('games',{title:'Shared game'});
+  await alex.request('games/'+game.id,{rating:8,notes:'Private rating notes'},200,{},'PATCH');
   const played = await alex.request('sessions',{game_id:game.id,minutes:45,note:'Private words'});
+  const original=await alex.request('export');
+  assert.equal(original.games[0].rating,8);
+  assert.ok(JSON.stringify(original).includes('Private rating notes'));
   const share = {game:game.id,title:'Shared game'};
   const item = await alex.act('share',share);
-  assert.equal(JSON.stringify(await s.act('view')).includes('Private words'),false);
+  const visible=(await s.act('view')).sharedGames[0];
+  assert.deepEqual(Object.keys(visible).sort(),['author','id','minutes','played','recipient','title']);
+  assert.equal(visible.minutes,null);
+  assert.equal(visible.played,null);
   await s.act('save',{offer:item.id});
   await alex.act('unshare',{offer:item.id});
   assert.equal((await s.request('games')).total,1);
   assert.equal((await s.request('games')).total_minutes,0);
+  const copy=await s.request('export');
+  assert.equal(copy.games[0].title,game.title);
+  assert.ok(copy.games[0].rating==null);
+  assert.ok(!JSON.stringify(copy).includes('Private words'));
+  assert.ok(!JSON.stringify(copy).includes('Private rating notes'));
   const coop = {...share, recipient:me.id, session:played.id, minutes:45};
   await s.act('decline',{offer:(await alex.act('share',coop)).id});
   assert.equal((await s.request('games')).total_minutes,0);
@@ -325,6 +525,27 @@ test('same display name keeps distinct profiles and passwords. Household actions
   const stranger=client();
   for(let i=0;i<5;i++) await stranger.act('unlock',{name:'Alex',password:'wrong'},403);
   await stranger.act('unlock',owner,429);
+});
+
+test('signing in as yourself forgives your own wrong passwords, never the ones tried at someone else’s library',async t=>{
+  const {alex,client} = await fixture(t);
+  await alex.setup();
+  await alex.add(client());
+  const again=client();
+  for(let i=0;i<4;i++) await again.act('unlock',{name:sam.name,password:'mistyped'},403);
+  await again.act('unlock',sam);
+  // one member's own sign-in between guesses at another's password
+  for(let i=0;i<4;i++) await client().act('unlock',{name:owner.name,password:'guess '+i},403);
+  await client().act('unlock',sam);
+  await client().act('unlock',{name:owner.name,password:'guess 4'},403);
+  t.mock.timers.enable({ apis:['Date'], now:Date.now() });
+  assert.match((await client().act('unlock',owner,429)).error,/in a minute/);
+  // the wait passes, and the next wrong one costs more
+  t.mock.timers.tick(61000);
+  await client().act('unlock',{name:owner.name,password:'guess 5'},403);
+  assert.match((await client().act('unlock',owner,429)).error,/in 2 minutes/);
+  t.mock.timers.tick(121000);
+  await client().act('unlock',owner);
 });
 
 test('shared console play waits for a player and a private game, ignores replay, and keeps old assignments across restart',async t=>{
@@ -421,6 +642,7 @@ test('pause during a fetch invalidates the old job, even after immediate resume 
   const s=client();
   const joined=await alex.add(s);
   const {id}=await alex.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:'76561197960287930'},sync:false});
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   let release;
@@ -451,6 +673,7 @@ test('the same player resolved from two different sign-ins is rejected before im
   const connect=(who,n)=>who.request('accounts',{platform:'steam',config:{api_key:'sample',steam_id:n},sync:false});
   const a=await connect(alex,'76561197960287930');
   const b=await connect(s,'76561197960287931');
+  localSteamFixture(t);
   const prior=providers.steam.fetchLibrary;
   t.after(()=>{providers.steam.fetchLibrary=prior;});
   providers.steam.fetchLibrary=async()=>({items:[{extId:'1',title:'Private import',playtimeMin:45}],state:{steamid64:'76561197960287930'}});
@@ -604,4 +827,163 @@ test('the only owner cannot be removed, and transfer preserves both histories ac
     assert.ok(data.includes(title));
     assert.ok(!data.includes(other));
   }
+});
+
+const copiesIn = folder => fs.readdirSync(folder).filter(f => f.startsWith('vestigo-household-')).sort();
+
+test('the member directory is copied with the library’s backups and when members change, and never through the API', async t => {
+  const {alex, client, dbFile, dir, root} = await fixture(t);
+  const backups = path.join(path.dirname(dbFile), 'backups');
+  root.backups.run();
+  assert.deepEqual(copiesIn(backups), [], 'no household yet');
+  await alex.setup();
+  assert.equal(copiesIn(backups).length, 1);
+  await alex.add(client());
+  assert.equal(copiesIn(backups).length, 2);
+  const newest = path.join(backups, copiesIn(backups).at(-1));
+  assert.equal(fs.statSync(newest).mode & 0o077, 0);
+  const copy = new DatabaseSync(newest, { readOnly:true });
+  try { assert.deepEqual(copy.prepare('SELECT name,state FROM members ORDER BY rowid').all().map(m => m.name+' '+m.state), ['Alex active','Sam active']); } finally { copy.close(); }
+
+  root.settings.set({ backup_keep:3 });
+  for (let i = 0; i < 3; i++) root.backups.run();
+  await root.backups.runAsync();
+  assert.equal(copiesIn(backups).length, 3);
+  assert.doesNotMatch(JSON.stringify(await alex.request('backups')), /vestigo-household-/);
+  await alex.request('backups/'+copiesIn(backups)[0], null, 404);
+
+  // a copy that can't be made stops nothing, and costs no older copy
+  const before = copiesIn(backups);
+  fs.renameSync(backups, backups+'-away');
+  fs.writeFileSync(backups, 'in the way');
+  const { members } = await alex.act('view');
+  await alex.act('pause', { id:members.find(m => m.name === 'Sam').id });
+  fs.unlinkSync(backups);
+  fs.renameSync(backups+'-away', backups);
+  assert.deepEqual(copiesIn(backups), before);
+  assert.ok(fs.existsSync(path.join(dir, 'members.db')));
+});
+
+test('a lost or damaged member directory comes back from the newest copy, and everyone signs in again', async t => {
+  const {alex, client, restart, stop, dir, dbFile} = await fixture(t);
+  const backups = path.join(path.dirname(dbFile), 'backups'), file = path.join(dir, 'members.db');
+  await alex.setup();
+  await alex.request('games', { title:'Kept Game' });
+  const phone = client();
+  await alex.add(phone);
+  await phone.request('games', { title:'Only Sam' });
+  const invite = await alex.act('add', { name:'Robin', color:2, role:'Member' });
+  const unlocked = async () => {
+    await phone.request('games', null, 401);
+    await client().act('inspect', { token:invite.token }, 410);
+    await alex.act('unlock', { name:'Alex', password:owner.password });
+    await phone.act('unlock', sam);
+    assert.equal((await alex.request('games')).total, 1);
+    assert.equal((await phone.request('games')).items[0].title, 'Only Sam');
+  };
+
+  stop();
+  fs.unlinkSync(file);
+  await restart();
+  await unlocked();
+
+  // the newest copy unreadable: the one before it. The damaged directory is kept
+  stop();
+  fs.writeFileSync(file, 'not a database at all, and long enough to be read as one'.repeat(20));
+  fs.writeFileSync(path.join(backups, copiesIn(backups).at(-1).replace(/\d{4}-\d{2}-\d{2}/, '2001-01-01')), 'older, never reached');
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const today = [now.getFullYear(), pad(now.getMonth()+1), pad(now.getDate())].join('-');
+  const prefix = copiesIn(backups).at(-1).slice(0, 'vestigo-household-12345678-'.length);
+  fs.writeFileSync(path.join(backups, `${prefix}${today}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}_000009.db`), 'cut short');
+  await restart();
+  await unlocked();
+  assert.equal(fs.readdirSync(dir).filter(f => f.startsWith('members.db.damaged-')).length, 1);
+  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.partial')), []);
+});
+
+test('only the household’s own copy is used, and one from a newer Vestigo is not passed over for an older one', async t => {
+  const a = await fixture(t), b = await fixture(t);
+  await a.alex.setup();
+  await b.alex.setup();
+  const folder = f => path.join(path.dirname(f.dbFile), 'backups');
+  const [mine] = copiesIn(folder(a)), [theirs] = copiesIn(folder(b));
+  const kept = fs.readFileSync(path.join(folder(a), mine));
+  a.stop();
+  fs.unlinkSync(path.join(a.dir, 'members.db'));
+  fs.unlinkSync(path.join(folder(a), mine));
+  // another household's, under its own name and then under this one's
+  fs.copyFileSync(path.join(folder(b), theirs), path.join(folder(a), theirs));
+  fs.copyFileSync(path.join(folder(b), theirs), path.join(folder(a), mine));
+  await assert.rejects(a.restart(), /Household unavailable/);
+  assert.ok(!fs.existsSync(path.join(a.dir, 'members.db')));
+
+  fs.writeFileSync(path.join(folder(a), mine), kept);
+  const later = path.join(folder(a), mine.replace('.db', '_000001.db'));
+  fs.writeFileSync(later, kept);
+  const newer = new DatabaseSync(later);
+  newer.exec('PRAGMA user_version=2');
+  newer.close();
+  await assert.rejects(a.restart(), /Household unavailable/);
+  fs.unlinkSync(later);
+  await a.restart();
+  await a.alex.act('unlock', { name:'Alex', password:owner.password });
+});
+
+/** Everything goes to another disk while `run` does its work. */
+async function onDisk(folder, run) {
+  process.env.VESTIGO_BACKUP_DIR = folder;
+  try { return await run(); } finally { delete process.env.VESTIGO_BACKUP_DIR; }
+}
+
+test('the copy before an upgrade of a member’s library goes to a folder of their own, also with a backup folder set', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
+  await alex.setup();
+  const { me } = await alex.add(client());
+  const upgrades = folder => fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => /before-v/.test(f)).length : 0;
+  const older = () => {
+    stop();
+    const library = new DatabaseSync(path.join(dir, me.id, 'library.db'));
+    library.exec('PRAGMA user_version=' + (SCHEMA_VERSION-1));
+    library.close();
+  };
+  const own = path.join(dir, me.id, 'backups'), shared = path.join(dir, '..', 'shared');
+  older();
+  await restart();
+  assert.equal(upgrades(own), 1);
+  older();
+  await onDisk(shared, restart);
+  assert.equal(upgrades(own), 1);
+  assert.equal(upgrades(path.join(shared, 'household', me.id)), 1);
+  assert.equal(upgrades(shared), 0);
+});
+
+test('members’ backups go to the chosen backup folder, seen by nobody else, and bring a lost household back', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
+  const shared = path.join(dir, '..', 'shared');
+  await onDisk(shared, restart);
+  await alex.setup();
+  const phone = client();
+  const { me } = await onDisk(shared, () => alex.add(phone));
+  await phone.request('games', { title:'Only Sam' });
+  const saved = await phone.request('backups', {});
+  const own = path.join(shared, 'household', me.id);
+  assert.deepEqual(fs.readdirSync(own), [saved.name]);
+  assert.ok(!fs.existsSync(path.join(dir, me.id, 'backups')));
+  assert.match(JSON.stringify(await phone.request('backups')), new RegExp(saved.name));
+  assert.doesNotMatch(JSON.stringify(await alex.request('backups')), new RegExp(saved.name));
+  await alex.request('backups/'+saved.name, null, 404);
+
+  // the household's folder gone: the list comes back by itself, the library from its backup as HOUSEHOLDS.md says
+  stop();
+  fs.rmSync(dir, { recursive:true });
+  await onDisk(shared, restart);
+  await alex.act('unlock', { name:'Alex', password:owner.password });
+  await phone.act('unlock', sam, 503);
+  stop();
+  fs.mkdirSync(path.join(dir, me.id));
+  const packed = fs.readFileSync(path.join(own, saved.name));
+  fs.writeFileSync(path.join(dir, me.id, 'library.db'), saved.name.endsWith('.gz') ? gunzipSync(packed) : packed);
+  await onDisk(shared, restart);
+  await phone.act('unlock', sam);
+  assert.equal((await phone.request('games')).items[0].title, 'Only Sam');
 });

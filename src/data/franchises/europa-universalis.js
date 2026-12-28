@@ -9,6 +9,7 @@ export default {
     about: "Paradox's strategy games about leading a country through centuries of history.",
     start: 'Europa Universalis V, or IV before it.',
   },
+  endless: true,
   entries: [
     [2000, 'Europa Universalis'],
     [2001, 'Europa Universalis II'],

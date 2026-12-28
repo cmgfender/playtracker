@@ -234,6 +234,61 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a game in the Library\'s list swiped to the left shows Add play and Favorite; a tap on the open row only closes it', async () => {
+    const h = await inApp('/library');
+    try {
+      await h.page.locator('#lib-view-t').tap();
+      const row = '#lib-items .lib-list > a.li';
+      await h.page.waitForSelector(row);
+      const id = Number(await h.page.locator(row).first().getAttribute('data-game'));
+      const fav = () => S.app.db.prepare('SELECT favorite FROM games WHERE id = ?').get(id).favorite;
+      const was = fav();
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(450);
+      const at = await h.page.evaluate((sel) => {
+        const r = document.querySelector(sel); const acts = r.querySelector('.sess-acts');
+        return { moved: Math.round(new DOMMatrix(getComputedStyle(r).transform).m41), words: [...acts.children].map((x) => x.textContent),
+          left: Math.round(acts.getBoundingClientRect().left - r.getBoundingClientRect().right), wide: document.documentElement.scrollWidth - innerWidth };
+      }, row);
+      assert.deepEqual(at, { moved: -152, words: ['Add play', was ? 'Unfavorite' : 'Favorite'], left: 0, wide: 0 });
+      // a tap on the open row closes it and stays on the Library
+      await h.page.locator(row).first().tap({ position: { x: 200, y: 20 } });
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      // Favorite does what the held menu's does, with its Undo
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-fav').click();
+      await h.page.waitForSelector('.toast:has-text("favorites")');
+      assert.equal(fav(), was ? 0 : 1);
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      await h.page.locator('.toast button:has-text("Undo")').click();
+      await waitUntil(() => fav() === was, { message: 'undone' });
+      // (Favorite and its Undo each draw the list again: the next swipe is for the rows that stay)
+      await h.page.waitForSelector('.toast:has-text("Undone")');
+      await h.page.evaluate((sel) => new Promise((settled) => {
+        let seen = null; let since = 0;
+        const look = () => {
+          const now = document.querySelector(sel);
+          if (now !== seen) { seen = now; since = performance.now(); }
+          if (seen && !document.querySelector('#view[aria-busy]') && performance.now() - since > 600) settled(); else setTimeout(look, 50);
+        };
+        look();
+      }), `${row}[data-game="${id}"]`);
+      // Add play is the game's own sheet
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-play').click();
+      await h.page.waitForSelector('.modal');
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      await h.page.locator('.modal button[data-close]:visible').first().click();
+      // while choosing games the rows only tick
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'closed' });
+      await h.page.locator('button:has-text("Select")').first().tap();
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(300);
+      assert.equal(await h.page.locator('.sess-acts').count(), 0);
+    } finally { await h.close(); }
+  });
+
   test('iOS\'s pull to refresh asks for a sync, and the page draws no spinner of its own', async () => {
     const h = await inApp('/', { menu: [] });
     try {

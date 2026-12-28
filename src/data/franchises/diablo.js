@@ -21,13 +21,13 @@ export default {
     ],
   },
   entries: [
-    [1996, 'Diablo'],
-    [2000, 'Diablo II'],
+    [1996, 'Diablo', 'main', { expansions: ['Diablo: Hellfire'] }],
+    [2000, 'Diablo II', 'main', { expansions: ['Diablo II: Lord of Destruction'] }],
     [2012, 'Diablo III'],
     [2014, 'Diablo III: Ultimate Evil Edition', 'rerelease', { of: 'Diablo III', aka: ['Diablo III: Reaper of Souls – Ultimate Evil Edition', 'Diablo III: Reaper of Souls'] }],
     [2017, 'Diablo III: Eternal Collection', 'rerelease', { of: 'Diablo III' }],
     [2021, 'Diablo II: Resurrected', 'remaster', { of: 'Diablo II' }],
     [2022, 'Diablo Immortal', 'spinoff', { play: 'free' }],
-    [2023, 'Diablo IV', 'main', { play: 'online' }],
+    [2023, 'Diablo IV', 'main', { play: 'online', expansions: ['Diablo IV: Vessel of Hatred'] }],
   ],
 };

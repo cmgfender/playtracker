@@ -24,6 +24,7 @@ export const SHOW_GROUPS = [
     ['genres', 'Genres and details', 'Genres, makers, engines and the rest of About'],
     ['have', 'How you have it', 'Bought, a subscription, borrowed or a disc: on a game’s menu and in Library'],
     ['cost', 'What an hour cost', 'On a game and in Insights, from the prices you typed'],
+    ['gamestats', 'What the game counted', 'Matches won, enemies beaten and the like, as Xbox and Steam keep them'],
   ]],
   ['Around Vestigo', [
     ['captures', 'Captures', 'Screenshots and clips, in the menu and on games', 'server'],
@@ -68,6 +69,6 @@ export function shownStories(list) {
 }
 
 // (a pick's reasons that say something about one of the kinds, by the ids GET /suggest gives them)
-const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
+const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', busy: 'lengths', busy_long: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
 /** Why a game is suggested ([{ id, text }]), without the reasons about something hidden. */
 export const shownReasons = (list) => list.filter((r) => !REASON_KIND[r.id] || shows(REASON_KIND[r.id]));

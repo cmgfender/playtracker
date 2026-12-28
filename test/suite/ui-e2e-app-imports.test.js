@@ -12,6 +12,17 @@ import { chromium, installFetchGuard, startApp, openPage, waitView, skipReason }
 
 const lrtl = (runtime) => JSON.stringify({ version: '1.0', runtime, last_played: '2024-05-01 20:15:00' });
 
+/** A ZIP holding one file. */
+function zipOf(name, text) {
+  const n = Buffer.from(name); const data = Buffer.from(text); const body = zlib.deflateRawSync(data); const crc = zlib.crc32(data);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+  const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(8, 10);
+  for (const [b, at] of [[local, 14], [entry, 16]]) { b.writeUInt32LE(crc, at); b.writeUInt32LE(body.length, at + 4); b.writeUInt32LE(data.length, at + 8); b.writeUInt16LE(n.length, at + 12); }
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(30 + n.length + body.length, 16);
+  return Buffer.concat([local, n, body, entry, n, end]);
+}
+
 describe('Vestigo web UI, importing from other apps', { skip: skipReason || false }, () => {
   let S; let browser; let guard; let dir;
   before(async () => {
@@ -78,6 +89,27 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
       await page.locator('#imp-file').setInputFiles(path.join(dir, 'switch.json'));
       await page.getByText('Read as a NX Activity Log library.').waitFor();
       assert.match(await page.locator('#imp-r').innerText(), /Cat Quest/);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
+  test('Activision’s Call of Duty report: only the match times leave the browser, from the page or its ZIP', async () => {
+    const cell = (tag, list) => `<tr>${list.map((x) => `<${tag}>${x}</${tag}>`).join('')}</tr>`;
+    const html = `<html><body><h1>Activision SAR Report</h1><h2>General</h2><table>${cell('th', ['Key', 'Value'])}${cell('td', ['email', 'someone@example.com'])}</table><h1>Call of Duty: Black Ops 6</h1><h2>Multiplayer Match Data (reverse chronological)</h2><table>${cell('th', ['Account Type', 'Device Type', 'Match Start Timestamp', 'Match End Timestamp', 'IP Address'])}${cell('td', ['PlayStation Network', 'ps5', '2024-12-06 22:00:00', '2024-12-06 22:30:00', '203.0.113.7'])}</table></body></html>`;
+    const h = await openPage(browser, S.origin, {});
+    const { page } = h;
+    try {
+      const sent = [];
+      page.on('request', (r) => { if (r.url().includes('/import/apps')) sent.push(r.postData()); });
+      await page.goto(`${S.origin}/settings#import`);
+      await waitView(page);
+      await page.locator('#imp-file').setInputFiles({ name: '123-ACTIVISION_ACCOUNT.html', mimeType: 'text/html', buffer: Buffer.from(html) });
+      await page.getByText('Read as a Call of Duty').waitFor();
+      assert.match(await page.locator('#imp-r').innerText(), /Black Ops 6/);
+      await page.locator('#imp-file').setInputFiles({ name: 'SAR.zip', mimeType: 'application/zip', buffer: zipOf('SAR/123-ACTIVISION_ACCOUNT.html', html) });
+      for (let i = 0; i < 100 && sent.length < 2; i++) await page.waitForTimeout(50);
+      assert.equal(sent.length, 2);
+      for (const body of sent) assert.ok(body.includes('2024-12-06 22:00:00') && !/someone@example|203\.0\.113/.test(body));
       assert.deepEqual(h.rec.pageErrors, []);
     } finally { await h.close(); }
   });

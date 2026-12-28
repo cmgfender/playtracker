@@ -36,12 +36,15 @@ export function register(r, app, ctx) {
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
     if (['igdb_client_id', 'igdb_client_secret', 'igdb_enabled'].some((k) => k in v.values && v.values[k] !== prev[k])) { settings.set({ igdb_token: null }); app.igdb?.kick?.(); }
+    if (v.values.steam_reviews && !prev.steam_reviews) { app.steamReviews?.kick?.(); app.steamTags?.kick?.(); }
     // one more place to look: the games nothing was found for are looked up again
     if (v.values.igdb_wikidata && !prev.igdb_wikidata) { app.igdb?.forgetMisses?.(); app.igdb?.kick?.(); }
     // another Yamtrack server or user holds none of what was sent: the next send carries every game
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
     // turned on: the first send starts now (GET /yamtrack/status follows it)
     if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) background(app.yamtrack.send({ reason: 'auto' }), app.log, 'Yamtrack send');
+    // another GameTrack profile: nothing of it was taken yet
+    if ('gametrack_username' in v.values && v.values.gametrack_username.toLowerCase() !== prev.gametrack_username.toLowerCase()) { settings.set({ gametrack_state: null }); app.gametrack?.changed(); }
     // history caps changed -> re-date history with the new limits
     if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
     if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {

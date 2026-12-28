@@ -10,6 +10,10 @@ import { normalizeTitle } from './titles.js';
 const STOP = new Set(['of', 'and', 'in', 'to', 'a', 'an', 'for', 'on', 'at', 'vs', 'with', 'from', 'by']);
 // one shared word is a series only when a title marks it as one (a number, a subtitle); these never are
 const GENERIC = new Set(['super', 'new', 'game', 'world', 'star', 'dark', 'final', 'project', 'lego', 'pro', 'big', 'my', 'mega', 'ultra']);
+// who made it or whose name is on the box, not a series ("Sid Meier's Pirates!" beside Civilization)
+const NOT_SERIES = new Set(['nintendo', 'sid meier', 'tom clancy']);
+// what an apostrophe leaves at the end of a shared beginning ("Don't" Starve / Escape, "Sid Meier's")
+const CUT_OFF = /^(?:t|s|re|ll|ve|m|d)$/;
 const SUBTITLE = /\s*[:–—]\s+|\s+-\s+/;
 const isNumber = (t) => /^\d+$/.test(t);
 
@@ -48,7 +52,11 @@ export function inferSeries(games) {
   const propose = (tokens, title) => {
     if (!tokens.length || STOP.has(tokens[tokens.length - 1]) || tokens.every(isNumber)) return;
     if (tokens.length === 1 && (tokens[0].length < 3 || GENERIC.has(tokens[0]))) return;
+    const end = tokens[tokens.length - 1];
+    if (tokens.length === 2 && CUT_OFF.test(end) && new RegExp(`${tokens[0]}['’]${end}\\b`, 'i').test(title)) return;
+    if (tokens.length === 3 && end === 's' && NOT_SERIES.has(`${tokens[0]} ${tokens[1]}`)) return;
     const key = tokens.join(' ');
+    if (NOT_SERIES.has(key)) return;
     if (!keys.has(key)) keys.set(key, title);
   };
   for (const g of list) {
@@ -107,6 +115,7 @@ export function seriesOf(db) {
     const names = new Map(); // normalised name -> the name as first written
     const name = (x) => { const k = normalizeTitle(x); if (!names.has(k)) names.set(k, x); return names.get(k); };
     for (const t of db.prepare("SELECT game_id, name FROM game_tags WHERE kind = 'franchise' ORDER BY game_id, name").all()) {
+      if (NOT_SERIES.has(normalizeTitle(t.name))) continue;
       if (!out.has(t.game_id)) out.set(t.game_id, []);
       out.get(t.game_id).push(name(t.name));
     }

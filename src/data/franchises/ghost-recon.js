@@ -11,7 +11,7 @@ export default {
     start: 'Ghost Recon Wildlands, or Advanced Warfighter for an older one.',
   },
   entries: [
-    [2001, "Tom Clancy's Ghost Recon", 'main', { aka: ['Ghost Recon'] }],
+    [2001, "Tom Clancy's Ghost Recon", 'main', { aka: ['Ghost Recon'], expansions: ["Tom Clancy's Ghost Recon: Desert Siege", 'Ghost Recon: Desert Siege', "Tom Clancy's Ghost Recon: Island Thunder", 'Ghost Recon: Island Thunder'] }],
     [2004, "Tom Clancy's Ghost Recon 2", 'main', { aka: ['Ghost Recon 2'] }],
     [2006, "Tom Clancy's Ghost Recon Advanced Warfighter", 'main', { aka: ['Ghost Recon Advanced Warfighter'] }],
     [2007, "Tom Clancy's Ghost Recon Advanced Warfighter 2", 'main', { aka: ['Ghost Recon Advanced Warfighter 2'] }],
