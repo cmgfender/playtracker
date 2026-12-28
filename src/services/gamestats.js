@@ -154,10 +154,10 @@ export class GameStats {
   /** (No other answer of Vestigo's is made of these: they leave the rest of its memory alone.) */
   keep(sql, ...values) { return unmemoized(this.db, this.db.prepare(sql)).run(...values); }
 
-  /** How many people play these games on Steam now: { game id: number }. Asked without a key, and kept ten minutes. */
+  /** How many people play these games on Steam now: { game id: number }. Asked without a key, and kept ten minutes. A paused account's games are not asked about. */
   async playing(ids, max = 6) {
     const out = {};
-    const pages = this.copies(ids).filter((c) => c.platform === 'steam' && /^\d+$/.test(c.ext_id)).slice(0, max);
+    const pages = this.copies(ids).filter((c) => c.enabled && c.platform === 'steam' && /^\d+$/.test(c.ext_id)).slice(0, max);
     await Promise.all(pages.map(async (c) => {
       let n = this.online.get(c.ext_id)?.value;
       if (n === undefined) {
