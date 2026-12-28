@@ -19,6 +19,16 @@ const strip = (s) => { const { schedule_label, next_global_run, ...rest } = s; r
 const fetchMock = installFetchMock();
 after(() => fetchMock.restore());
 
+/**
+ * The server's clock at noon today for one test: an hour of play logged for today has to fit in the
+ * day so far, which it does not in the first hour after midnight.
+ */
+function atNoon(t, today) {
+  const real = Date.now;
+  Date.now = () => Math.max(real(), today.getTime());
+  t.after(() => { Date.now = real; });
+}
+
 /** Pick a session that lies entirely inside today and ends now (null right after midnight). */
 function todaySession(minutes) {
   const now = Date.now();
@@ -427,11 +437,12 @@ describe('settings: persistence and effects', () => {
     } finally { S.close(); }
   });
 
-  test('week_starts_on decides where "this week" begins (Monday default)', async () => {
+  test('week_starts_on decides where "this week" begins (Monday default)', async (t) => {
     const S = await startApp();
     try {
       // default Monday: a session on this week's Monday counts, one on the Sunday before does not
       const today = new Date(); today.setHours(12, 0, 0, 0);
+      atNoon(t, today);
       const monday = new Date(today); monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
       const sundayBefore = new Date(monday); sundayBefore.setDate(monday.getDate() - 1);
       const g = (await S.post('/api/v1/games', { title: 'Week Boundary' })).body;
@@ -442,11 +453,12 @@ describe('settings: persistence and effects', () => {
     } finally { S.close(); }
   });
 
-  test('week_starts_on = Sunday moves "this week" to start on Sunday', async () => {
+  test('week_starts_on = Sunday moves "this week" to start on Sunday', async (t) => {
     const S = await startApp();
     try {
       assert.equal((await S.put('/api/v1/settings', { week_starts_on: 0 })).status, 200);
       const today = new Date(); today.setHours(12, 0, 0, 0);
+      atNoon(t, today);
       const sunday = new Date(today); sunday.setDate(today.getDate() - today.getDay());
       const saturdayBefore = new Date(sunday); saturdayBefore.setDate(sunday.getDate() - 1);
       const g = (await S.post('/api/v1/games', { title: 'Sunday Starter' })).body;
