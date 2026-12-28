@@ -307,7 +307,7 @@ export async function library(view, stale) {
     host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
           <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${st.sort === 'reviews' ? reviewWords(g) : displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-game="${g.id}" data-link>${cover(g)}
+      : `<a class="li" href="/game/${g.id}" data-game="${g.id}"${g.favorite ? ' data-fav="1"' : ''} data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
           <span class="lib-last small muted">${g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
