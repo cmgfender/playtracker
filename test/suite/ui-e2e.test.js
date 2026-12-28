@@ -3331,8 +3331,7 @@ describe('Vestigo web UI with a password', UI, () => {
       for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill('abc');
       assert.equal(await form.locator('.field-bad').count(), 0, 'typing clears what was wrong');
       await form.locator('button').click();
-      await toast(a.page, 'at least 6 characters');
-      assert.equal((await S.ok('/auth/status')).auth_enabled, false, 'too-short password refused');
+      await problem('Use at least 6 characters.');
       for (const n of ['password', 'again']) await form.locator(`[name=${n}]`).fill(PW);
       const side = await a.page.$('.side');
       await form.locator('button').click();

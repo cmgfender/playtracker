@@ -79,7 +79,9 @@ function cards(list) {
   const used = list.filter((t) => t.configured);
   const off = list.filter((t) => !t.configured);
   const groupOf = (t) => { const i = GROUPS.findIndex(([, ids]) => ids.includes(t.id)); return i < 0 ? GROUPS.length - 1 : i; };
-  return used.map(card).join('') + GROUPS.map(([name], i) => {
+  // (more than fit on a screen: a box that finds one by its name or by what it does)
+  const find = off.length > 8 ? `<div class="search rep-find">${icon('search', 'ic-16')}<input class="input" type="search" data-rep-find placeholder="Find an app" aria-label="Find an app" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></div><p class="small muted" data-rep-none role="status" hidden></p>` : '';
+  return used.map(card).join('') + find + GROUPS.map(([name], i) => {
     const mine = off.filter((t) => groupOf(t) === i);
     return mine.length ? `<div class="rep-group" role="group" aria-label="${name}"><p class="rep-for">${name}</p>${mine.map(card).join('')}</div>` : '';
   }).join('');
@@ -134,6 +136,19 @@ export function bindReporting(list, stale, { at = 'reporting', value = reportVal
   const hints = (id) => { const f = root(id)?.querySelector('[data-rep-form]'); if (f) bindAddressHints(f, now.get(id).label); };
   const redraw = (st) => { if (redrawn) return stale() ? null : redrawn(st); if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); hints(st.id); } };
   for (const t of list) hints(t.id);
+  $('[data-rep-find]', box)?.addEventListener('input', (e) => {
+    const words = e.target.value.trim().toLowerCase().split(/\s+/);
+    let shown = 0;
+    for (const el of $$('.rep-off', box)) {
+      const text = el.querySelector('summary').textContent.toLowerCase();
+      el.hidden = !words.every((w) => text.includes(w));
+      shown += !el.hidden;
+    }
+    for (const g of $$('.rep-group', box)) g.hidden = !g.querySelector('.rep-off:not([hidden])');
+    const none = $('[data-rep-none]', box);
+    none.hidden = shown > 0;
+    none.textContent = shown ? '' : `${BRAND.name} can’t send to “${e.target.value.trim()}” yet. Notifications can post to any app that takes a webhook.`;
+  });
   const put = (id, body) => api(url(id), { method: 'PUT', body });
 
   box.addEventListener('submit', async (e) => {
