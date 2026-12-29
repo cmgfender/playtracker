@@ -18,6 +18,7 @@ import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
 import { startTimerSheet } from './timer.js';
+import { dropFiles } from '../touch.js';
 
 // =====================================================================
 // Settings
@@ -950,6 +951,7 @@ Celeste,PC,1:30</pre>
       if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
     }, 400);
   });
+  dropFiles($('#import'), $('#imp-file'));
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {

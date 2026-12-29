@@ -1,5 +1,6 @@
 // Touches an iPhone app answers and a web page doesn't: a sheet dragged down from anywhere in it once
-// it is scrolled to its top, and a session row swiped aside for its action.
+// it is scrolled to its top, a session row swiped aside for its action or held for its menu, stars rated
+// by sliding over them, and a game dragged out by its name.
 
 const FIELD = 'input, textarea, select, [contenteditable], .seg, .chips, canvas, svg.chart, [data-noswipe]';
 const sideways = (el, end) => {
@@ -221,12 +222,13 @@ export function swipeRows(haptic, { game = null } = {}) {
       s.acts.className = 'sess-acts';
       s.make(s.acts);
       s.row.append(s.acts);
+      haptic('ready');
     }
     e.preventDefault();
     s.dx = Math.min(0, dx);
     s.row.style.transform = `translateX(${s.dx}px)`;
     const full = -s.dx > s.row.offsetWidth * 0.6;
-    if (full !== s.full) { s.full = full; s.acts.classList.toggle('full', full); haptic('light'); }
+    if (full !== s.full) { s.full = full; s.acts.classList.toggle('full', full); haptic(full ? 'medium' : 'light'); }
   }, { passive: false });
   const end = (e) => {
     if (!s?.on) { s = null; return; }
@@ -288,4 +290,133 @@ export function scrollHidesKeyboard() {
     y = null;
     document.activeElement?.blur?.();
   }, { passive: true });
+}
+
+/**
+ * Stars rated as iOS has it: a finger slid along them fills them as it goes, with a tick for each, and
+ * the one it is lifted from is the rating. A tap does what it always did (once more on the same one clears it).
+ */
+export function slideStars(haptic) {
+  let s = null;
+  const paint = (on) => s.all.forEach((b, i) => b.classList.toggle('on', on[i]));
+  const drop = () => { paint(s.was); s.group.classList.remove('sliding'); };
+  document.addEventListener('touchstart', (e) => {
+    if (s?.on) drop(); // (a second finger: nothing is rated)
+    const group = e.touches.length === 1 && e.target.closest?.('.stars');
+    s = null;
+    if (!group || document.documentElement.classList.contains('read-only')) return;
+    const all = [...group.querySelectorAll('button:not([disabled])')];
+    if (all.length > 1) s = { group, all, was: all.map((b) => b.classList.contains('on')), x: e.touches[0].clientX, y: e.touches[0].clientY, at: -1, on: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!s) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (!s.on) {
+      const dx = Math.abs(x - s.x); const dy = Math.abs(y - s.y);
+      if (dx < 8 && dy < 8) return;
+      if (dy > dx || !e.cancelable) { s = null; return; } // a scroll
+      s.on = true;
+      s.group.classList.add('sliding');
+      haptic('ready');
+    }
+    e.preventDefault();
+    // (short of the first star is the first: a slide never clears a rating)
+    const at = Math.max(0, s.all.findLastIndex((b) => b.getBoundingClientRect().left <= x));
+    if (at === s.at) return;
+    s.at = at;
+    paint(s.all.map((_, i) => i <= at));
+    haptic('selection');
+  }, { passive: false });
+  const end = (e) => {
+    if (!s?.on) { s = null; return; }
+    if (e.cancelable) e.preventDefault(); // (no tap of its own after a slide)
+    const { all, at, was } = s;
+    drop(); s = null;
+    if (e.type !== 'touchend') return;
+    // already the rating: its button would take it away
+    const checked = all[at].hasAttribute('aria-checked') ? all[at].getAttribute('aria-checked') === 'true' : was[at] && !was[at + 1];
+    if (!checked && all[at].isConnected) all[at].click();
+  };
+  document.addEventListener('touchend', end, { passive: false });
+  document.addEventListener('touchcancel', end);
+}
+
+/**
+ * A session row held still answers with iOS's menu of what its swipe has. `menu(row)` shows it and says
+ * whether it could. A held game link has the app's own menu, with the session's actions in it.
+ */
+export function holdRows(haptic, menu) {
+  const HOLD = 450;
+  let h = null; // the row under a finger that has not moved
+  let swallow = false; // the tap that ends a hold does nothing
+  const off = () => { if (h) { clearTimeout(h.timer); h = null; } };
+  document.addEventListener('touchstart', (e) => {
+    off(); swallow = false;
+    const row = e.touches.length === 1 && e.target.closest?.('#view .sess:not(.swiping)');
+    if (!row?.querySelector('[data-edit-session]')?.getClientRects().length || e.target.closest('a[href], button, input, summary')) return;
+    if (document.documentElement.classList.contains('read-only')) return;
+    const mine = { row, x: e.touches[0].clientX, y: e.touches[0].clientY };
+    mine.timer = setTimeout(async () => {
+      if (h !== mine) return;
+      h = null;
+      if (!row.isConnected) return;
+      swallow = true;
+      haptic('medium');
+      row.classList.add('held-row');
+      try { await menu(row); } finally { row.classList.remove('held-row'); }
+    }, HOLD);
+    h = mine;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (h && Math.hypot(e.touches[0].clientX - h.x, e.touches[0].clientY - h.y) > 8) off();
+  }, { passive: true });
+  document.addEventListener('touchend', off);
+  document.addEventListener('touchcancel', off);
+  addEventListener('scroll', off, { passive: true });
+  document.addEventListener('click', (e) => {
+    if (!swallow || !e.isTrusted) return;
+    swallow = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+}
+
+/**
+ * A game lifted and dragged into another app (Messages, Notes) is its name, not the address of someone's own
+ * server. Nothing else of the page comes loose, and a file let go over it never takes its place.
+ */
+export function dragGames() {
+  document.addEventListener('dragstart', (e) => {
+    const el = e.target.closest?.('a, img');
+    if (!el) return; // (chosen words)
+    const a = el.closest('a[href^="/game/"]');
+    const named = a && [a, ...document.querySelectorAll(`#view a[href="${CSS.escape(a.getAttribute('href'))}"]`)].map((x) => x.querySelector('.ttl, .lib-name') || (x.matches('.ttl') ? x : null)).find(Boolean);
+    const name = (named || a?.querySelector('.ph .full'))?.textContent.trim();
+    if (!name || !e.dataTransfer) { e.preventDefault(); return; }
+    e.dataTransfer.clearData();
+    e.dataTransfer.setData('text/plain', name);
+    e.dataTransfer.effectAllowed = 'copy';
+  });
+  const files = (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files') && !e.target.closest?.('input[type=file]')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } };
+  document.addEventListener('dragover', files);
+  document.addEventListener('drop', files);
+}
+
+/** Files let go over `zone` are chosen in `input`, as if from its own list of files. */
+export function dropFiles(zone, input) {
+  const has = (e) => e.dataTransfer?.types.includes('Files') && !input.disabled;
+  zone.addEventListener('dragover', (e) => {
+    if (!has(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    zone.classList.add('dropping');
+  });
+  zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('dropping'); });
+  zone.addEventListener('drop', (e) => {
+    zone.classList.remove('dropping');
+    if (!has(e)) return;
+    e.preventDefault();
+    if (!e.dataTransfer.files.length) return; // (a folder dragged from some browsers)
+    input.files = e.dataTransfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 }
