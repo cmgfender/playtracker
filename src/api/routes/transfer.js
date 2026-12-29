@@ -19,6 +19,7 @@ import { reconcileAssumed } from '../../services/assumed.js';
 import { readZip, isZip } from '../../services/zip.js';
 import { gameTrackTables, importGameTrack, isGameTrackTable } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
+import { ryotHistory } from '../../services/ryotexport.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
 import { backupVersion, snapshotAsync, isBackupName, isPacked, unpackedName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
@@ -27,6 +28,7 @@ import { fulfilWishes } from '../../services/status.js';
 import { appCsv, appFile, appFiles, appHeader, appJson } from '../../services/launchers.js';
 import { normalizeTitle } from '../../services/titles.js';
 import { BRAND } from '../../brand.js';
+import { recentFromDay } from './common.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
 export function register(r, app, ctx) {
@@ -241,6 +243,13 @@ export function register(r, app, ctx) {
     c.res.end(yamtrackCsv(rows));
     return undefined;
   }, { summary: 'Your games as a CSV Yamtrack imports (Import › Yamtrack there): one row per game, time from every platform added up, IGDB ids where matched, manual entries otherwise', returns: 'text/csv' });
+
+  r.get('/api/v1/export/ryot', (c) => {
+    const { items } = ryotHistory(db, { recentFrom: recentFromDay() });
+    c.stream(200, 'application/json; charset=utf-8', { 'Content-Disposition': 'attachment; filename="vestigo-ryot.json"' });
+    c.res.end(JSON.stringify(items, null, 2));
+    return undefined;
+  }, { summary: 'Your games in Ryot\'s Media history format (Settings › Import data › Media history (JSON) there): status, time, the dates you set, rating and notes. Only games with an IGDB match; importing it twice adds the history twice', returns: '[{ title, entitySchemaSlug, providerSlug, externalId, events: [{ eventSchemaSlug, occurredAt, properties }] }]' });
 
   // the automatic send to your Yamtrack server
   const ytFail = (err) => { if (err instanceof YamtrackError) throw new HttpError(err.status || 502, err.message); throw err; };

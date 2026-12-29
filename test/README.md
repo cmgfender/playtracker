@@ -16,7 +16,7 @@ must hold. The few files still named after a scan (`scan3-fixes`, `scan5-fixes`,
 | Presence (live sessions) | `presence-echo`, `presence-rejoin` |
 | History dating (play before tracking) | `history`, `history-context`, `history-evidence`, `history-fixes`, `history-invariants`, `history-kinds`, `history-placement`, `stress-history`, `assumed-hours`, `old-games`, `played-without-time`, `curve-spans`, `suite/history`, `suite/history-rules-property`, `suite/adversarial-history` |
 | Copies, merges, duplicates | `merge`, `double-count`, `duplicate-precision`, `import-copy`, `same-play-offset`, `enrich-reused-id`, `title-rules`, `suite/same-play`, `suite/playthroughs` |
-| Import and export | `import-platform-spelling`, `gametrack`, `yamtrack`, `trueachievements`, `suite/import-export` |
+| Import and export | `import-platform-spelling`, `gametrack`, `yamtrack`, `ryotexport`, `trueachievements`, `suite/import-export` |
 | Fixes and Undo | `suite/fixes` |
 | Library, statuses | `games-played-count`, `suite/library`, `suite/status-dates`, `suite/status-suggest` |
 | Stats, Insights, Year in review | `stats-compare`, `stats-insights`, `insights-edge`, `insights-new`, `insights-patterns`, `streak-days`, `brief`, `facts-edge`, `facts-forecast`, `speed-facts`, `game-story`, `suite/sessions-stats` |
