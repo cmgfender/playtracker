@@ -131,7 +131,7 @@ describe('Vestigo web UI, importing from other apps', { skip: skipReason || fals
         assert.equal(sent.length, 2); for (const body of sent) assert.ok(body.includes('Wrecking Ball') && !body.includes('private message'));
         const { id } = S.app.db.prepare("SELECT id FROM games WHERE title = 'Overwatch 2'").get();
         await page.goto(`${S.origin}/game/${id}`); await waitView(page);
-        const card = page.locator('#g-counted'); await card.waitFor(); await card.scrollIntoViewIfNeeded();
+        const card = page.locator('#g-counted'); await card.waitFor(); // (no scroll here: the page can redraw just after the import)
         assert.match(await card.textContent(), /Most played heroWrecking Ball[\s\S]*Matches won702[\s\S]*20,391[\s\S]*From Battle\.net/);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         assert.deepEqual(h.rec.pageErrors, []);
