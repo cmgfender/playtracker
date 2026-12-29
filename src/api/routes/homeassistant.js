@@ -6,7 +6,7 @@ import { ReportError } from '../../reporting/common.js';
 import { libraryId } from '../../reporting/library.js';
 import { providers } from '../../providers/index.js';
 import { HttpError, fmtMinutes, recordId } from '../../util.js';
-import { endHomeKey, findGames, deviceChanged, forgetPlay, homeCalendar, homeSettings, homeState, loggedOver, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
+import { endHomeKey, findGames, deviceChanged, forgetPlay, gameNamed, homeCalendar, homeSettings, homeState, loggedOver, saveHome, trackedDays, visibleGame, waitingPlay, waitingPlays } from '../../services/homeassistant.js';
 import { familyOf } from '../../services/platforms.js';
 import { consoleKey, playedOnList } from '../../services/playedon.js';
 import { countedBy, timerState } from '../../services/timer.js';
@@ -32,17 +32,7 @@ export function register(r, app, ctx) {
     const m = r.match(method, path);
     return m.route.handler({ ...c, params: m.params, body, query: {} });
   };
-  /** A game by number, or by the name someone said: one answer or a question, never a guess between two. */
-  const named = (b) => {
-    if (b?.game_id != null) return visibleGame(db, recordId(b.game_id));
-    if (typeof b?.game !== 'string' || !b.game.trim()) throw new HttpError(400, 'game or game_id is required');
-    const found = findGames(db, b.game.slice(0, 200), 5);
-    if (!found.length) throw new HttpError(404, `No game called “${b.game.trim().slice(0, 80)}” is in your library.`, { code: 'game_unknown' });
-    if (found.length > 1 && !(found[0].exact && !found[1].exact)) {
-      throw new HttpError(409, `Several games match “${b.game.trim().slice(0, 80)}”: ${found.map((g) => g.title).join(', ')}.`, { code: 'game_unclear', games: found.map(({ game_id, title }) => ({ game_id, title })) });
-    }
-    return visibleGame(db, found[0].game_id);
-  };
+  const named = (b) => gameNamed(db, b);
 
   // ---------- Settings › Home Assistant ----------
   const status = () => {

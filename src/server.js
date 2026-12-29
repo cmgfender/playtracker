@@ -38,6 +38,7 @@ import { Household } from './household.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
+import { mcpAnswer, MCP_BODY_LIMIT } from './api/mcp.js';
 import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
 import { fixOldTimes } from './services/old-times.js';
@@ -463,9 +464,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     const wrongHost = !auth.enabled() && !hostAllowed(req.headers.host);
     const householdAction = /^\/api\/v1\/household\/[^/]+\/?$/.test(pathname);
+    const isMcp = runtime === 'server' && /^\/mcp\/?$/.test(pathname);
     const enabled = !!household?.store;
     if (householdAction) res.setHeader('X-Vestigo-Household','1');
-    if (enabled && req.method !== 'OPTIONS' && /^\/(api\/|metrics$|calendar\/|sheet\/)/.test(pathname)) {
+    if (enabled && req.method !== 'OPTIONS' && /^\/(api\/|metrics$|calendar\/|sheet\/|mcp\/?$)/.test(pathname)) {
       res.setHeader('X-Vestigo-Household', '1');
       const name = pathname.replace(/\/$/, '');
       const cookies = parseCookies(req.headers.cookie);
@@ -480,6 +482,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       if (!householdAction && !pairing && name !== '/api/v1/auth/logout' && name !== '/api/v1/health' && name !== '/api/openapi.json') {
         try { grant = household.select(req, url, cookies); }
         catch (err) {
+          if (isMcp && err.status === 401) res.setHeader('WWW-Authenticate', `Bearer realm="${BRAND.name}"`);
           await discardRejectedUpload(req, res);
           return sendJson(req, res, err.status || 503, { error:err.status ? err.message : 'Library unavailable.' });
         }
@@ -489,7 +492,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
     // Check again immediately before committing headers, including delayed
     // gzip, file and streaming replies. Do not send a partial private answer.
-    if (grant || (household && !enabled && !householdAction && pathname.startsWith('/api/'))) {
+    if (grant || (household && !enabled && !householdAction && (pathname.startsWith('/api/') || isMcp))) {
       const write = res.writeHead;
       res.writeHead = function (...args) {
         if (grant ? !grant.valid() : household.store) { res.destroy(); return res; }
@@ -500,6 +503,9 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (pathname === '/metrics') return metrics(req, res, url, wrongHost, grant);
     if (pathname.startsWith('/calendar/')) return calendar(req, res, pathname);
     if (pathname.startsWith('/sheet/')) return sheet(req, res, pathname);
+    if (isMcp) return mcp(req, res, grant);
+    // (an MCP app refused its key looks here for a sign-in page: there is none, and the app's own page is no answer)
+    if (/^\/\.well-known\/(oauth-|openid-configuration)/.test(pathname)) return sendJson(req, res, 404, { error: 'Not found' });
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
@@ -650,6 +656,46 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     const table = shows === 'sheet-plays' ? playsSheet(db) : gamesSheet(db);
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'inline; filename="vestigo.csv"', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
     return res.end(table);
+  }
+
+  // the MCP endpoint (api/mcp.js): an assistant or editor asks this library, with a key made for it
+  async function mcp(req, res, grant) {
+    const cors = corsHeaders();
+    if (cors['Access-Control-Allow-Headers']) cors['Access-Control-Allow-Headers'] += ', MCP-Protocol-Version, Mcp-Method, Mcp-Name';
+    for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
+    const refuse = async (status, message) => {
+      http_.client_errors++;
+      await discardRejectedUpload(req, res);
+      return sendJson(req, res, status, { error: message });
+    };
+    // a web page has no business here unless it is this server's own or the one allowed (DNS rebinding)
+    if (req.headers.origin && req.headers.origin !== env('CORS_ORIGIN')) {
+      let from = null;
+      try { from = new URL(req.headers.origin).host; } catch { /* "null" or garbage */ }
+      if (!from || from !== (req.headers['x-forwarded-host'] || req.headers.host)) return refuse(403, 'Cross-origin request blocked');
+    }
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return refuse(405, `This address is for apps that speak MCP. Make a key for one in ${BRAND.name} under Settings › TV, calendar & API tokens.`); }
+    const unknown = () => { res.setHeader('WWW-Authenticate', `Bearer realm="${BRAND.name}"`); return refuse(401, `Send a key made in ${BRAND.name} under Settings › TV, calendar & API tokens › MCP key, as Authorization: Bearer.`); };
+    if (!auth.mcpKey(req)) return unknown();
+    let text;
+    try { text = (await readBody(req, MCP_BODY_LIMIT)).toString('utf8'); } catch (err) {
+      if (err.status !== 413) return res.destroy(); // (cut off by its sender)
+      res.setHeader('Connection', 'close');
+      return refuse(413, err.message);
+    }
+    // (it can end while the body arrives)
+    const key = auth.mcpKey(req);
+    if (!key || (grant && !grant.valid()) || (!grant && household?.store)) return unknown();
+    ensureRollupTimezone(db, settings, rollupLog);
+    http_.requests++;
+    const out = await mcpAnswer(text, {
+      headers: req.headers, version: pkg.version, tools: { app, router, write: key.scope === 'mcp-write', pause: prepare.holdBack() },
+      failed: (err) => { http_.errors++; apiLog.error(`MCP request failed: ${err.message}`, err); },
+    });
+    if (out.body) return sendJson(req, res, out.status, out.body);
+    res.writeHead(out.status, { 'Cache-Control': 'no-store' });
+    return res.end();
   }
 
   function corsHeaders() {

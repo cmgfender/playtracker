@@ -343,12 +343,15 @@ export class Household {
     const pathname = url.pathname.replace(/\/$/, '');
     const bearer = req.headers.authorization || req.headers['x-api-key'] || url.searchParams.get('api_key');
     const link = /^\/(calendar|sheet)\/([\w-]{32})\.(ics|csv)$/.exec(pathname);
+    const mcp = pathname === '/mcp';
+    if (mcp && !bearer) throw new HttpError(401, 'Access unavailable.');
     if (bearer || link) {
       for (const m of this.all("SELECT * FROM members WHERE state='active' AND role!='Child'")) {
         let app;
         try { app = this.library(m); } catch { continue; }
-        const who = link ? null : app.auth.identify(req, {}, url);
-        const hash = link ? link[1]+':'+digest(link[2]) : who?.ok && who.via==='token' &&
+        const who = link || mcp ? null : app.auth.identify(req, {}, url);
+        const key = mcp && app.auth.mcpKey(req);
+        const hash = mcp ? key && app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(key.id)?.token_hash : link ? link[1]+':'+digest(link[2]) : who?.ok && who.via==='token' &&
           app.db.prepare('SELECT token_hash FROM api_tokens WHERE id=?').get(who.token_id)?.token_hash;
         if (!hash) continue;
         const valid = () => active(this.member(m.id)) && this.librariesMatch(m,app) &&
@@ -557,7 +560,7 @@ export class Household {
       this.run("DELETE FROM invitations WHERE kind='pair' AND member=?", me.id);
       this.run('DELETE FROM devices WHERE member=? AND screen!=?', me.id, d.screen);
       this.run('UPDATE members SET password=? WHERE id=?', hash, me.id);
-      const revoked = this.library(me).db.prepare("DELETE FROM api_tokens WHERE scope='full'").run().changes;
+      const revoked = this.library(me).db.prepare("DELETE FROM api_tokens WHERE scope IN ('full','mcp-write')").run().changes;
       return { ok:true, tokens_revoked:Number(revoked) };
     }
     if (action === 'logout') { this.logout(c); c.setCookie(screen,'',0); return {ok:true}; }

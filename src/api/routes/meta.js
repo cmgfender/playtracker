@@ -76,5 +76,5 @@ export function register(r, app, ctx) {
       c.setCookie(BRAND.cookie, s.token, s.maxAge);
     }
     return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
-  }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes full-access API tokens (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
+  }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes the tokens that can make changes (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
 }
