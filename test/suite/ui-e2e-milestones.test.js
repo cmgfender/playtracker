@@ -81,8 +81,9 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
         assert.ok(coming.some((x) => /^100 hours of play\s*Bronze\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
-        // (two trophies are 10 of 50; on the days of the week that bring a run of weeks nearer, only one of them still fits)
-        assert.ok(coming.some((x) => /^(50 days with tracked play|Play on 50 dates of the calendar)\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // (days that touch two weeks bring "4 weeks in a row" nearer than this one: looked for among them all)
+        const goals = (await S.ok('/stats/milestones?all=true')).coming;
+        assert.ok(goals.some((x) => x.kind === 'days' && x.current === 10 && x.target === 50), JSON.stringify(goals));
         // the trophy case: the trophies earned, in their metals, and the hours they came from; then the records
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
         assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
