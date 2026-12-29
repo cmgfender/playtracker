@@ -1,6 +1,7 @@
 import { statusGuide } from './statusdates.js';
 import { $, $$, esc, fmtMin, dateText, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
+import { letterIndex } from '../letterindex.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -175,9 +176,79 @@ export async function library(view, stale) {
   // ---- Back to a long list: only the pages in sight are read and drawn. Each page above them is a gap
   // of the height it had, filled when it comes near.
   const gaps = () => [...(box.firstElementChild?.querySelectorAll(':scope > .lib-gap') || [])];
+  const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
+  // ---- A–Z in the iPhone app: a heading over each letter's games in the list, and the letters down the edge
+  let letters = []; let index = null;
+  const lettered = () => !!window.vestigoApp && searchSort() === 'title';
+  const LETTERS_MIN = 20;
+  const drawLetters = () => {
+    index?.remove(); index = null;
+    box.firstElementChild?.classList.toggle('lettered', letters.length > 0);
+    if (letters.length > 4) index = letterIndex(view, letters, { go: goLetter, haptic, under: $('.lib-tb', view) });
+  };
+  /** The element a game's place starts at: its letter's heading, where it is the first of one. */
+  const headOf = (row) => (row.previousElementSibling?.matches('.lib-letter') ? row.previousElementSibling : row);
+  /** What is drawn at a place in the whole list: a game, or the gap it is still in. */
+  const drawnAt = (offset) => {
+    let n = 0;
+    for (const el of box.firstElementChild?.children || []) {
+      if (el.matches('.lib-letter')) continue;
+      n += el.matches('.lib-gap') ? Number(el.dataset.n) : 1;
+      if (n > offset) return el;
+    }
+    return null;
+  };
+  let going = null;
+  const goLetter = async ({ offset }, settled) => {
+    going = offset;
+    let el = drawnAt(offset);
+    // (a finger still moving goes only to what is drawn: the rest is read once it settles)
+    if (!settled) { if (el) showAt(el.matches('.lib-gap') ? el : headOf(el)); return; }
+    const my = seq;
+    if (!el) {
+      // (the next page may be on its way already: this waits its turn)
+      while (loading && my === seq && going === offset && !stale()) await new Promise((r) => setTimeout(r, 30));
+      if (my !== seq || going !== offset || stale()) return;
+      el = drawnAt(offset);
+    }
+    if (!el) {
+      if (!(await skipTo(offset)) || my !== seq || going !== offset) return;
+      el = drawnAt(offset);
+    } else if (el.matches('.lib-gap')) {
+      await fill(el);
+      if (my !== seq || going !== offset) return;
+      el = drawnAt(offset);
+    }
+    // (rows not drawn before have a guessed height: twice more once they are)
+    for (let i = 0; i < 3 && el?.isConnected && going === offset; i++) { showAt(headOf(el)); await new Promise((r) => requestAnimationFrame(r)); }
+  };
+  view.addEventListener('touchstart', (e) => { if (!e.target.closest('.lib-index')) going = null; }, { passive: true });
+  /** Puts something in the list right under the search and filters. */
+  const showAt = (el) => {
+    if (!el) return;
+    const bar = $('.lib-tb', view);
+    window.scrollTo({ top: Math.max(0, window.scrollY + el.getBoundingClientRect().top - (parseFloat(getComputedStyle(bar).top) || 0) - bar.offsetHeight - 6), behavior: 'instant' });
+  };
+  /** Reads the page of games a place past the end is on. The pages between are gaps, as after Back. */
+  const skipTo = async (offset) => {
+    const my = seq; const from = Math.floor(loaded / PAGE); const page = Math.floor(offset / PAGE);
+    loading = true;
+    try {
+      const r = await api(`/games?${params(page * PAGE)}`);
+      if (my !== seq || stale() || !r.items.length) return false;
+      const list = box.firstElementChild;
+      const tall = Math.round(list.getBoundingClientRect().height / Math.max(1, from));
+      list.insertAdjacentHTML('beforeend', Array.from({ length: page - from }, (_, i) => `<div class="lib-gap" data-page="${from + i}" data-n="${PAGE}" style="height:${tall}px"></div>`).join(''));
+      const added = gaps().slice(-(page - from) || Infinity);
+      render(r.items, { offset: page * PAGE });
+      loaded = page * PAGE + r.items.length;
+      setTimeout(() => { for (const g of added) if (g.isConnected) near.observe(g); }, 300); // (once the list is at its place)
+      return true;
+    } catch (e) { if (my === seq && !stale()) fail(e); return false; } finally { if (my === seq) { loading = false; checkMore(); } }
+  };
   /** What decides how tall a page of games is: a list left at another one is drawn whole. */
   const shape = () => [window.innerWidth, getComputedStyle(document.documentElement).fontSize,
-    document.documentElement.dataset.covers, document.documentElement.dataset.coverTitles, st.view].join('/');
+    document.documentElement.dataset.covers, document.documentElement.dataset.coverTitles, st.view, lettered()].join('/');
   state.longList = { now: () => {
     const grid = box.firstElementChild;
     if (stale() || !loaded || !tiles().length) return undefined;
@@ -188,7 +259,8 @@ export async function library(view, stale) {
     const step = cols * Math.ceil(PAGE / cols);
     if (view.hidden || gaps().some((g) => Number(g.dataset.n) !== step)) return list;
     const starts = [];
-    for (let i = 0; i < grid.children.length; i += grid.children[i].matches('.lib-gap') ? 1 : step) starts.push(grid.children[i].getBoundingClientRect().top);
+    const drawn = [...grid.children].filter((x) => !x.matches('.lib-letter'));
+    for (let i = 0; i < drawn.length; i += drawn[i].matches('.lib-gap') ? 1 : step) starts.push(headOf(drawn[i]).getBoundingClientRect().top);
     const space = parseFloat(style.rowGap) || 0;
     return { ...list, step, shape: shape(), shelves: box.getBoundingClientRect().top - $('#lib-shelves').getBoundingClientRect().top, space, top: Math.round(starts[0] + window.scrollY), tall: starts.slice(1).map((y, i) => Math.round((y - starts[i] - space) * 100) / 100) };
   } };
@@ -211,7 +283,7 @@ export async function library(view, stale) {
       if (my !== seq || stale() || !gap.isConnected) return;
       const next = gap.nextElementSibling;
       const y = next.getBoundingClientRect().top;
-      render(r.items, 'beforebegin', gap);
+      render(r.items, { where: 'beforebegin', host: gap, offset: Number(gap.dataset.page) * n });
       gap.remove();
       // games below it stay where they are on the screen, whatever the page's height is now
       const moved = next.getBoundingClientRect().top - y;
@@ -352,12 +424,14 @@ export async function library(view, stale) {
   });
   // in order of Steam's reviews, a game says its own
   const reviewWords = (g) => (g.steam_reviews ? `<span title="${esc(g.steam_reviews.label || 'Steam reviews')} · ${plural(g.steam_reviews.total, 'review')}">${g.steam_reviews.percent}% positive</span>` : 'No reviews');
-  const render = (items, where = 'beforeend', host = box.firstElementChild) => {
+  const render = (items, { offset, where = 'beforeend', host = box.firstElementChild }) => {
+    const heads = new Map(st.view === 'list' ? letters.map((l) => [l.offset, l.letter]) : []);
+    const head = (i) => (heads.has(offset + i) ? `<h2 class="lib-letter">${heads.get(offset + i) === '…' ? 'Other' : heads.get(offset + i)}</h2>` : '');
     for (const g of items) { listed.set(g.id, g); if (picked.has(g.id)) picked.set(g.id, g); }
-    host.insertAdjacentHTML(where, items.map((g) => st.view === 'grid'
+    host.insertAdjacentHTML(where, items.map((g, i) => st.view === 'grid'
       ? `<a class="tile" href="/game/${g.id}" data-game="${g.id}" data-link><div style="position:relative">${cover(g)}<div class="flags">${g.favorite ? `<span class="badge" title="Favorite">${icon('heartFill')}</span>` : '<span></span>'}${g.status !== 'unset' ? `<span class="badge">${STATUSES[g.status]?.label || g.status}</span>` : ''}</div>${g.minutes ? `<div class="bar"><i style="width:${Math.max(3, Math.sqrt(g.minutes / maxMin) * 100)}%"></i></div>` : ''}</div>
           <div class="t">${esc(g.title)}</div>${system(g)}<div class="m"><span>${st.sort === 'reviews' ? reviewWords(g) : sortFact(g) || displayTime(g)}</span>${g.entry_count > g.platforms.length ? `<span class="dim" title="${g.entry_count} copies across your accounts">· ${g.entry_count} copies</span>` : ''}</div></a>`
-      : `<a class="li" href="/game/${g.id}" data-game="${g.id}"${g.favorite ? ' data-fav="1"' : ''} data-link>${cover(g)}
+      : `${head(i)}<a class="li" href="/game/${g.id}" data-game="${g.id}"${g.favorite ? ' data-fav="1"' : ''} data-link>${cover(g)}
           <div class="lib-name ellipsis">${esc(g.title)}</div>${system(g)}
           <span class="lib-status small">${g.status !== 'unset' ? esc(STATUSES[g.status]?.label || g.status) : ''}</span>
           <span class="lib-last small muted">${sortFact(g) ? sortFact(g) : g.last_played_at ? `Played ${ago(g.last_played_at)}` : g.excluded_minutes && !g.minutes ? 'Excluded from totals' : hasPlayed(g) ? 'Played' : 'No play recorded'}</span>
@@ -378,13 +452,14 @@ export async function library(view, stale) {
     for (const k of PICKS) if (st[k].length) p.set(k, st[k].join(','));
     return p;
   };
-  const params = (offset, limit = PAGE) => {
+  const params = (offset, limit = PAGE, first = false) => {
     const p = filterParams();
     if (st.platform.length || st.account) p.set('scope', 'source');
     p.set('limit', String(limit)); p.set('offset', String(offset)); p.set('sort', searchSort());
     if (st.reverse) p.set('reverse', 'true');
     if (st.q) { p.set('identify','true'); p.set('close','true'); }
     if (playedFilter()) p.set('played', playedFilter());
+    if (first && lettered()) p.set('letters', 'true');
     return p;
   };
   const sentinel = $('#lib-more');
@@ -396,8 +471,8 @@ export async function library(view, stale) {
     try {
       const r = await api(`/games?${params(loaded)}`);
       if (my !== seq || stale()) return;
+      render(r.items, { offset: loaded });
       loaded += r.items.length;
-      render(r.items);
       if (!r.items.length) total = loaded;
     } catch (error) {
       if (my !== seq || stale() || state.needLogin) return;
@@ -421,14 +496,16 @@ export async function library(view, stale) {
   const load = async (resume = 0, sight = null) => {
     paused = false;
     sentinel.replaceChildren();
+    index?.remove(); index = null;
     const my = ++seq;
     loading = true;
     if (box.childElementCount) outdated(true, box, $('#lib-count'));
     let r, hasVisible = false, inHidden = 0;
     try {
       const pages = await Promise.all(sight
-        ? Array.from({ length: sight[1] - sight[0] + 1 }, (_, i) => api(`/games?${params((sight[0] + i) * back.step, back.step)}`))
-        : [api(`/games?${params(0)}`)]);
+        ? Array.from({ length: sight[1] - sight[0] + 1 }, (_, i) => api(`/games?${params((sight[0] + i) * back.step, back.step, i === 0)}`))
+        : [api(`/games?${params(0, PAGE, true)}`)]);
+      if (my === seq && !stale()) letters = (pages[0].total >= LETTERS_MIN && pages[0].letters) || [];
       r = { ...pages.at(-1), items: pages.flatMap((p) => p.items) };
       if (my !== seq || stale()) return;
       if (sight && !r.items.length) return load(resume);
@@ -535,7 +612,8 @@ export async function library(view, stale) {
     }
     const above = sight ? back.tall.slice(0, sight[0]).map((h, i) => `<div class="lib-gap" data-page="${i}" data-n="${back.step}" style="height:${h}px"></div>`).join('') : '';
     box.innerHTML = `<div class="${st.view === 'grid' ? 'lib-grid' : 'card pad-0 lib-list'}">${above}</div>`;
-    render(r.items);
+    drawLetters();
+    render(r.items, { offset: sight ? sight[0] * back.step : 0 });
     // Only replay the pages this tab actually visited. Keep the regular
     // request keys so previously loaded pages also reopen offline.
     while (!sight && my === seq && !stale() && !paused && loaded < Math.min(total, resume)) {
@@ -1006,7 +1084,6 @@ export async function library(view, stale) {
       const moved = box.getBoundingClientRect().top - y;
       if (moved) window.scrollBy(0, moved);
     }
-    const near = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !stale()) fill(e.target); }, { rootMargin: '1200px 0px' });
     for (const gap of gaps()) near.observe(gap);
   }, 300);
   if (place) {
