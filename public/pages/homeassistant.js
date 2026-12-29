@@ -36,7 +36,7 @@ function questions(home) {
   return home.plays.length ? `<h3 class="ha-h">Which game was it?</h3><p class="small muted" style="margin:0">A console was on that no linked account reports. Nothing is counted until you answer.</p><div class="list">${home.plays.map(question).join('')}</div>` : '';
 }
 
-const allow = (on, attr) => `<div class="setting"><div><div class="t">Let Home Assistant make changes</div><div class="d">Start and stop the timer, log play, and set a status or rating. You can undo logged play in ${BRAND.name}.</div></div><label class="switch"><input type="checkbox" ${attr} ${on ? 'checked' : ''} aria-label="Let Home Assistant make changes"><span></span></label></div>`;
+const allow = (on, attr) => `<div class="setting"><div><div class="t">Let Home Assistant make changes</div><div class="d">Start and stop the timer, log play, and set a status or rating. You can undo logged play in ${BRAND.name}.</div></div><label class="switch"><input type="checkbox" switch ${attr} ${on ? 'checked' : ''} aria-label="Let Home Assistant make changes"><span></span></label></div>`;
 
 function connected(home) {
   const at = heard(home);

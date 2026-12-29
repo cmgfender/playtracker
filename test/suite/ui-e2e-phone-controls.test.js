@@ -78,7 +78,7 @@ describe('the iPhone app\'s controls', { skip: skipReason || false }, () => {
         const rows = await page.locator(`#${id} .setting:has(> select.input)`).evaluateAll((all) => all.filter((e) => e.getClientRects().length).map((e) => {
           const s = e.querySelector('select'); const r = s.getBoundingClientRect(); const t = e.querySelector('.t'); const b = e.getBoundingClientRect();
           const name = t.getBoundingClientRect();
-          return { t: t.textContent, beside: r.left >= name.left && r.top < e.firstElementChild.getBoundingClientRect().bottom, inside: r.right <= b.right + 9 && r.left >= b.left - 1, cut: t.scrollWidth > t.clientWidth + 1 };
+          return { t: t.textContent, beside: r.left >= name.left && r.top < name.bottom, inside: r.right <= b.right + 9 && r.left >= b.left - 1, cut: t.scrollWidth > t.clientWidth + 1 };
         }));
         assert.ok(rows.length, id);
         for (const r of rows) assert.ok(r.inside && !r.cut && (size || r.beside), `${id} ${width}/${size}: ${JSON.stringify(r)}`);

@@ -61,7 +61,7 @@ async function silent(page) {
 describe('touch in the iPhone app', { skip: skipReason || false }, () => {
   test('whatever can be tapped answers while the finger is on it', async () => {
     const game = S.app.db.prepare("SELECT id FROM games WHERE title='ELDEN RING'").get().id;
-    for (const path of ['/', '/library', '/sessions', '/stats', '/milestones', '/legends', `/game/${game}`, '/librarian', '/librarian/review', '/librarian/duplicates', '/more', '/settings#library', '/settings#reporting']) {
+    for (const path of ['/', '/library', '/sessions', '/stats', '/milestones', '/legends', `/game/${game}`, '/librarian', '/librarian/review', '/librarian/duplicates', '/more', '/settings#detection', '/settings#reporting']) {
       const { page, close } = await visit(path);
       try {
         const { n, out } = await silent(page);

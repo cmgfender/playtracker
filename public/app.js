@@ -1049,7 +1049,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
       asking = true;
       m.style.transform = '';
       ov.style.removeProperty('--shown');
-      const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
+      const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true, cancel: 'Keep editing' });
       asking = false;
       if (!go) { watchBack(); return; }
     }
@@ -1197,11 +1197,20 @@ export function stillWanted() {
   return () => mine === sheetAsks && page === location.pathname && open().every((o) => before.includes(o));
 }
 
-export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?' } = {}) {
+// the button last tapped, and when: iOS asks about something destructive beside the button that does it
+let tapped = null;
+document.addEventListener('click', (e) => { const el = e.target.closest?.('button, a[href], summary'); tapped = el ? { el, at: performance.now() } : null; }, true);
+const askedFrom = () => {
+  if (!tapped?.el.isConnected || performance.now() - tapped.at > 1500) return null;
+  const r = tapped.el.getBoundingClientRect();
+  return r.width && r.height && r.bottom > 0 && r.top < innerHeight ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+};
+
+export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?', cancel = 'Cancel' } = {}) {
   // the iPhone app asks with iOS's own alert; an older app, or one that can't show it, leaves it to the page
   if (typeof window.vestigoApp?.ask === 'function') {
     const text = new DOMParser().parseFromString(message, 'text/html').body.textContent.trim();
-    const answer = await window.vestigoApp.ask({ title, message: text, ok, danger }).catch(() => null);
+    const answer = await window.vestigoApp.ask({ title, message: text, ok, danger, cancel, rect: danger ? askedFrom() : null }).catch(() => null);
     if (typeof answer === 'boolean') return answer;
   }
   return new Promise((resolve) => {
@@ -1209,7 +1218,7 @@ export async function confirmBox(message, { ok = 'Confirm', danger = false, titl
     const m = modal({
       title: esc(title),
       body: `<p class="muted" style="margin:0">${message}</p>`,
-      foot: `<button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>`,
+      foot: `<button class="btn" data-close>${esc(cancel)}</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>`,
       onMount: (el, close) => el.querySelector('[data-ok]').addEventListener('click', () => { done = true; close(); resolve(true); }),
     });
     const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); if (!done) resolve(false); } });
@@ -1265,6 +1274,8 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
+  // iOS 17.4 and later draw a real switch for <input type=checkbox switch>, dragged by its thumb and felt as it turns
+  if ('switch' in HTMLInputElement.prototype) document.documentElement.classList.add('ios-switch');
   // a library the app opened read-only: open to look at, nothing can change (html.read-only in app.css)
   if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
@@ -2666,7 +2677,8 @@ export const knownYears = () => (state.playedYears?.includes(new Date().getFullY
 document.addEventListener('click', (e) => {
   if (window.vestigoApp && e.target.closest?.('.seg button:not(.on):not([disabled]), .swatch')) haptic('selection');
 }, true);
-document.addEventListener('change', (e) => { if (window.vestigoApp && e.target.closest?.('.switch, .chip, select')) haptic('selection'); }, true);
+// (iOS's own switch brings its own tick)
+document.addEventListener('change', (e) => { if (window.vestigoApp && e.target.closest?.('.switch, .chip, select') && !(e.target.switch && document.documentElement.classList.contains('ios-switch'))) haptic('selection'); }, true);
 document.addEventListener('click', (e) => {
   // the skip link moves focus without navigating: following #view would fire popstate and rebuild the shell
   if (e.target.closest('a.skip')) { e.preventDefault(); $('#view')?.focus(); return; }

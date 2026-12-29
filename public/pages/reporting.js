@@ -63,7 +63,7 @@ export function card(st, { name = st.label, about = st.about } = {}) {
     <div class="card-h"><h2 id="rep-h-${esc(st.id)}">${esc(st.label)}</h2><span data-rep-badge>${reportBadge(st)}</span></div>
     <p class="small muted" style="margin-top:-6px">${esc(st.about)} ${link}</p>
     <details class="yt-acct"><summary><span class="grow"><span class="t">Connected</span><span class="d mono">${esc(st.where)}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary><div style="margin-top:12px">${form(st)}</div></details>
-      <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
+      <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" switch data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
       <div class="small" style="margin-top:10px" data-rep-line aria-live="polite">${progress(st)}</div>
     ${notes}
   </section>`;

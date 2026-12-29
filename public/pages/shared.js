@@ -9,6 +9,7 @@ import { BASIS_FILL, historyFill } from '../charts.js';
 import { BRAND } from '../brand.js';
 import { LOCALE } from '../device.js';
 import { shows } from '../show.js';
+import { durationField } from '../nativeforms.js';
 
 // The display name is editable and need not be unique. Use the stable local
 // account number for lookalikes, including names that mimic a numbered label.
@@ -608,7 +609,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
     body: `<form class="stack" id="log-form">
       <div class="field"><label>Game</label>${game ? `<div class="row">${cover(game, '', 'width:34px')}<b class="grow">${esc(game.title)}</b></div>` : '<input class="input" id="gp" placeholder="Search your library or type a new title" autocomplete="off"><p class="tiny muted" id="log-new" aria-live="polite" hidden></p>'}</div>
       <div class="field"><label>Duration</label>
-        <div class="row"><input class="input" type="number" inputmode="numeric" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
+        <div class="row" data-duration><input class="input" type="number" inputmode="numeric" min="0" max="168" name="h" value="${Math.floor(minutes / 60)}" style="width:90px" aria-label="Duration, hours"> <span class="muted" aria-hidden="true">h</span>
         <input class="input" type="number" inputmode="numeric" min="0" max="59" name="m" value="${minutes % 60}" style="width:90px" aria-label="Duration, minutes"> <span class="muted" aria-hidden="true">m</span></div>
         <div class="chips" style="margin-top:0">${[15, 30, 60, 90, 120, 180].map((m) => `<button type="button" class="chip" data-quick="${m}">${fmtMin(m)}</button>`).join('')}</div>
       </div>
@@ -634,6 +635,7 @@ export function logSessionModal(game = null, onDone = rerender, { minutes = 60 }
         el.querySelector('[name=h]').value = Math.floor(m / 60);
         el.querySelector('[name=m]').value = m % 60;
       }));
+      durationField(el.querySelector('[data-duration]'), { max: 10080 });
       let saving = false; // a second click or Enter while the first save is out must not log it twice
       el.querySelector('#log-save').addEventListener('click', async (ev) => {
         const f = el.querySelector('#log-form');
@@ -1238,7 +1240,7 @@ async function editSessionModal(id, onDone = rerender, { remove: removing = fals
       ${s.source === 'sync' ? '<p class="small muted">Choose a start time and we’ll fill in the end using the reported playtime. You can adjust it for breaks.</p>'
         : dayAlone ? '<p class="small muted">You gave the day and no time. If you know when you started, add it and we’ll fill in the end.</p>' : ''}
       ${linkedImport ? '<p class="small muted">Your account already counts this play. Editing the session changes when those minutes appear, while your lifetime total stays the same.</p>' : ''}
-      ${local && !inferred ? `<div class="field"><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" inputmode="numeric" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
+      ${local && !inferred ? `<div class="field" data-duration><label for="session-minutes">Minutes</label><input id="session-minutes" class="input" type="number" inputmode="numeric" name="minutes" value="${s.minutes}" min="1"></div>` : ''}
       <div class="grid grid-2">
         <div class="field"><label for="session-started">Started</label><input id="session-started" class="input" type="datetime-local" name="started" value="${s.started_at ? localInput(s.started_at) : ''}"></div>
         <div class="field"><label for="session-ended">Ended</label><input id="session-ended" class="input" type="datetime-local" name="ended" value="${s.ended_at ? localInput(s.ended_at) : ''}"></div>
@@ -1251,6 +1253,7 @@ async function editSessionModal(id, onDone = rerender, { remove: removing = fals
     foot: `<button class="btn danger" id="s-del">${icon('trash')}${local ? 'Delete' : 'Take out of charts'}</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="s-save">Save</button>`,
     onMount(el, close) {
       const v = (n) => el.querySelector(`[name=${n}]`);
+      durationField(el.querySelector('[data-duration]'), { max: 10080 });
       if (s.source === 'sync' || dayAlone) {
         let endEdited = false;
         v('ended').addEventListener('input', () => { endEdited = true; });
