@@ -47,6 +47,8 @@ describe('Vestigo web UI: milestones', UI, () => {
     S?.close(); E?.close(); G?.close();
   });
 
+  // (early in a year this play is of two, and a phone folds the older one: `unfold` opens it)
+  const unfold = (h) => h.page.locator('.ms-year').evaluateAll((all) => { for (const y of all) y.open = true; });
   /** The Milestones page of an app, its badges drawn. */
   async function page(app, viewport) {
     const h = await openPage(browser, app.origin, { viewport });
@@ -65,6 +67,7 @@ describe('Vestigo web UI: milestones', UI, () => {
     test(`the badges with their day, and what is coming up, on ${name}`, async () => {
       const h = await page(S, viewport);
       try {
+        await unfold(h);
         const want = await S.ok('/stats/milestones?limit=20');
         // 60 hours: 10 and 50 in all; the first game; ten days, seven in a row, a 7-hour session (the 5-hour rung)
         // (how those days fall into weeks and months changes with the day this runs)
@@ -78,7 +81,9 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
         assert.ok(coming.some((x) => /^100 hours of play\s*Bronze\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
-        assert.ok(coming.some((x) => /^50 days with tracked play\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // (days that touch two weeks bring "4 weeks in a row" nearer than this one: looked for among them all)
+        const goals = (await S.ok('/stats/milestones?all=true')).coming;
+        assert.ok(goals.some((x) => x.kind === 'days' && x.current === 10 && x.target === 50), JSON.stringify(goals));
         // the trophy case: the trophies earned, in their metals, and the hours they came from; then the records
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
         assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
@@ -171,6 +176,7 @@ describe('Vestigo web UI: milestones', UI, () => {
   test('a trophy opens its own sheet: every step of its kind, won and to come', async () => {
     const h = await page(S, PHONE_SMALL);
     try {
+      await unfold(h);
       const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
       await card.click();
       const sheet = h.page.locator('.modal.ms-sheet');
