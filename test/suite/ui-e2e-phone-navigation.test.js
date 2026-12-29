@@ -134,7 +134,9 @@ describe('moving around in the iPhone app', UI, () => {
       await slow(page, 600);
       await page.evaluate(() => history.back());
       await page.waitForSelector('.main.back');
-      await page.evaluate(() => window.scrollTo(0, 760));
+      await page.mouse.move(190, 400);
+      await page.mouse.wheel(0, 240);
+      await page.waitForFunction(() => window.scrollY > 740);
       await still(page);
       assert.ok(await page.evaluate(() => Math.abs(scrollY - 760) < 3), 'not thrown back to where it was left');
     } finally { await page.unrouteAll({ behavior: 'ignoreErrors' }); await h.close(); }
