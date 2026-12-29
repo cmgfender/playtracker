@@ -8,8 +8,9 @@ import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTi
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
-import { nativeBars } from './nativebars.js';
+import { barState, nativeBars } from './nativebars.js';
 import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
+import { SCOPES, forgetSearches, keepSearch, nativeSearch, recentSearches } from './appsearch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -1128,7 +1129,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     m.addEventListener('mousedown', (e) => { if (pressed(e) && typingIn()) e.preventDefault(); });
     m.addEventListener('click', (e) => {
       const b = e.isTrusted && pressed(e); const field = b && typingIn();
-      if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help')) { field.blur(); b.focus({ preventScroll: true }); }
+      if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help, .pal-scope')) { field.blur(); b.focus({ preventScroll: true }); }
     }, true);
   }
   // (a button that is off while it works, such as Test, loses the focus: Tab goes on from it, not from the top)
@@ -2944,18 +2945,94 @@ let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
 /**
+ * What a search finds, in groups: { groups: [{ id, title, items }] }. An item: { label, sub, icon | game,
+ * href | run, keys }. `scope` (the iPhone app's) narrows it to games, series or pages; nothing typed yet
+ * is what you played last and where you can go, after the searches made before.
+ */
+async function findEverything(q, scope = 'all') {
+  const wide = scope === 'all'; const pages = wide || scope === 'pages';
+  const { pagesHit, actionsHit } = !pages ? { pagesHit: [], actionsHit: [] } : q ? searchDestinations(q, PAGES(), ACTIONS()) : {
+    pagesHit: navItems().slice(0, wide ? 6 : undefined).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group })),
+    actionsHit: ACTIONS().slice(0, wide ? 4 : undefined).filter((a) => !window.vestigoApp || a.keys !== '?'),
+  };
+  const serverOnly = pages && state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
+  if (serverOnly) pagesHit.unshift({ label: 'Server settings', icon: 'info', href: '/settings#help',
+    sub: `Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.` });
+  const recent = !q && window.vestigoApp ? recentSearches().map((text) => ({ label: text, icon: 'search', recent: text })) : [];
+  const places = [{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }];
+  const before = recent.length ? [{ id: 'recent', title: 'Recent searches', items: recent }] : [];
+  if (scope === 'pages') return { groups: [...before, ...places] };
+  const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
+  // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
+  const series = (limit) => api(`/franchises?${new URLSearchParams({ ...(q ? { q } : {}), limit: String(limit) })}`).then((r) => r.items);
+  if (scope === 'series') return { groups: [...before, { id: 'series', title: q ? 'Series' : 'Your series', items: (await series(30)).map(seriesItem) }] };
+  try {
+    const [r, fr] = await Promise.all([
+      api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: wide ? '6' : '40', identify: 'true', sort: q ? 'match' : 'recent' })}`),
+      wide && q.length >= 2 ? series(3).catch(() => []) : [],
+    ]);
+    // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
+    const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
+    const games = r.items.map((g) => ({ game: g, label: g.title, sub: gameIdentity(g) }));
+    if (q && r.total > games.length) games.push({
+      label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
+      href: '/library?' + new URLSearchParams({ q, hidden: 'all' }),
+    });
+    const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => openAddGame({ title: q }) }] : [];
+    if (wide && add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
+    const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
+    const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, places[0], { ...places[1], items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
+    // a page or an action by its name comes before a title that is only close to what was typed
+    return { groups: r.close && (pagesHit.length || actionsHit.length) ? [...before, ...rest, gameGroup] : [...before, gameGroup, ...rest] };
+  } catch (e) {
+    if (!wide) throw e;
+    return { groups: [...before, ...places] };
+  }
+}
+/** What a result does. A search that led somewhere is kept, but not the name of a game you have hidden. */
+async function openFound(o, { q = '', play = false } = {}) {
+  if (window.vestigoApp && q && !o.game?.hidden) keepSearch(q);
+  if (o.game) {
+    if (play) {
+      const wanted = stillWanted();
+      const g = await api(`/games/${o.game.id}`).catch(() => o.game);
+      if (wanted()) addPlaySheet(g);
+    } else navigate(`/game/${o.game.id}`);
+  } else if (o.href) navigate(o.href);
+  else o.run?.();
+}
+// iOS's own search screen, where the app has it (appsearch.js)
+const iosSearch = typeof window.vestigoApp?.search === 'function' ? nativeSearch(window.vestigoApp, {
+  find: findEverything, run: openFound,
+  cover: (g) => (/^https:\/\//.test(g.cover_url || '') ? sized(g.cover_url, 128) : ''),
+  look: () => ({ dark: document.documentElement.dataset.theme !== 'light', follows: document.documentElement.hasAttribute('data-theme-auto'), tint: barState()?.tint || '',
+    canAdd: !document.documentElement.classList.contains('read-only') }),
+}) : null;
+let iosSearching = false;
+/**
  * Search games, series, pages and actions in one box (a dialog; a full-height sheet on a phone). A
  * combobox over a listbox of groups: arrow keys move the active option, Enter opens it, Shift+Enter
  * on a game logs a session for it. `text`: what to look for from the start.
  */
 export function palette(text = '') {
   if (livePalette()) return paletteOpen;
+  if (!iosSearch) return pagePalette(text);
+  if (iosSearching) return null;
+  iosSearching = true;
+  const wanted = stillWanted();
+  iosSearch(text).then((shown) => { if (!shown && wanted() && !livePalette()) pagePalette(text); }).finally(() => { iosSearching = false; });
+  return null;
+}
+function pagePalette(text) {
+  const phone = !!window.vestigoApp;
+  let scope = 'all';
   let seq = 0; let timer = null; let active = 0; let opts = []; let pending = Promise.resolve();
   const m = modal({
     title: 'Search',
     cls: 'palette',
     autofocus: true,
     body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="${window.vestigoApp ? 'search' : 'text'}" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="${window.vestigoApp ? 'Games, pages and actions' : 'Search games, series, pages and actions'}" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
+      ${phone ? `<div class="seg pal-scope" role="group" aria-label="Search in">${SCOPES.map(([k, l]) => `<button type="button" data-scope="${k}" class="${k === 'all' ? 'on' : ''}" aria-pressed="${k === 'all'}">${l}</button>`).join('')}</div>` : ''}
       <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
       <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} add play</span><span>${kbd('Esc')} close</span></div>
       <div class="vh" aria-live="polite" id="pal-live"></div>`,
@@ -2963,12 +3040,14 @@ export function palette(text = '') {
       el.querySelector('.mh [data-close]')?.remove(); // Cancel sits beside the field
       const input = el.querySelector('#pal-q');
       const list = el.querySelector('#pal-list');
-      const option = (o, i) => `<div class="item pal-opt" role="option" id="pal-o-${i}" data-i="${i}" aria-selected="false">${o.game ? cover(o.game) : `<span class="mi">${icon(o.icon, 'ic-16')}</span>`}<span class="grow"><span class="ttl ellipsis">${esc(o.label)}</span>${o.sub ? `<span class="sub">${o.sub}</span>` : ''}</span>${o.keys ? kbd(o.keys) : ''}</div>`;
+      const option = (o, i) => `<div class="item pal-opt" role="option" id="pal-o-${i}" data-i="${i}" aria-selected="false">${o.game ? cover(o.game) : `<span class="mi">${icon(o.icon, 'ic-16')}</span>`}<span class="grow"><span class="ttl ellipsis">${esc(o.label)}</span>${o.sub ? `<span class="sub">${esc(o.sub)}</span>` : ''}</span>${o.keys ? kbd(o.keys) : ''}</div>`;
       const draw = (groups) => {
+        for (const g of groups) if (g.id === 'recent') g.items = [...g.items, { label: 'Clear recent searches', icon: 'x', stays: () => { forgetSearches(); search(); } }];
         opts = groups.flatMap((g) => g.items);
         let i = 0;
         list.innerHTML = groups.filter((g) => g.items.length).map((g) => `<div role="group" aria-labelledby="pal-g-${g.id}"><div class="pal-gh" id="pal-g-${g.id}">${g.title}</div>${g.items.map((o) => option(o, i++)).join('')}</div>`).join('')
-          || `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`;
+          || (phone ? `<div class="empty"><div class="em-ic">${icon('search')}</div><h2>${input.value.trim() ? `No results for “${esc(input.value.trim())}”` : 'Nothing here yet'}</h2><p>${!input.value.trim() ? 'Your games show up here once you have some.' : scope === 'all' ? 'Check the spelling or try another word.' : `Check the spelling, or look in All.`}</p></div>`
+            : `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`);
         setActive(0);
         const n = (k) => groups.find((g) => g.id === k)?.items.filter(o => k !== 'games' || o.game).length || 0;
         el.querySelector('#pal-live').textContent = opts.length ? [n('games') && plural(n('games'), 'game'), n('series') && plural(n('series'), 'series', 'series'), n('pages') && plural(n('pages'), 'page'), n('actions') && plural(n('actions'), 'action')].filter(Boolean).join(', ') : 'No results';
@@ -2983,48 +3062,23 @@ export function palette(text = '') {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        const {pagesHit,actionsHit} = q ? searchDestinations(q,PAGES(),ACTIONS()) : {
-          pagesHit: navItems().slice(0,6).map(n => ({ label:n.label, icon:n.icon, href:n.href, sub:n.group === 'Track' ? '' : n.group })),
-          actionsHit: ACTIONS().slice(0,4),
-        };
-        const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
-        if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
-          sub:`Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.`});
-        const gameItem = (g) => ({ game:g, label:g.title, sub:esc(gameIdentity(g)) });
-        // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
-        const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
-        const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
+        pending = findEverything(q, scope).then(({ groups }) => { if (my === seq && el.isConnected) draw(groups); }, (err) => {
           if (my !== seq || !el.isConnected) return;
-          // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
-          const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
-          const games = r.items.map(gameItem);
-          if (q && r.total > games.length) games.push({
-            label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
-            href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
-          });
-          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => openAddGame({ title: q }) }] : [];
-          if (add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
-          const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
-          const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
-          // a page or an action by its name comes before a title that is only close to what was typed
-          draw(r.close && (pagesHit.length || actionsHit.length) ? [...rest, gameGroup] : [gameGroup, ...rest]);
-        }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
+          opts = [];
+          list.innerHTML = `<div class="pal-none">${err.offline ? 'This search needs a connection.' : 'Couldn’t search just now. Try again.'}</div>`;
+          el.querySelector('#pal-live').textContent = list.textContent;
+        });
         return pending;
       };
       const run = async (o, shift = false) => {
         if (!o || !el.isConnected || el.closest('.overlay.closing')) return;
+        if (o.stays) { o.stays(); return; }
+        if (o.recent) { input.value = o.recent; ask(); return; }
+        const q = input.value.trim();
         close();
-        if (o.game) {
-          if (shift) {
-            const wanted = stillWanted();
-            const g = await api(`/games/${o.game.id}`).catch(() => o.game);
-            if (wanted()) addPlaySheet(g);
-          } else navigate(`/game/${o.game.id}`);
-        } else if (o.href) navigate(o.href);
-        else o.run();
+        await openFound(o, { q, play: shift });
       };
-      input.addEventListener('input', () => {
+      const ask = () => {
         // Retire the old query immediately. Its response and tap targets
         // must not survive while the next search is waiting to start.
         ++seq;
@@ -3035,6 +3089,17 @@ export function palette(text = '') {
         waiting();
         el.querySelector('#pal-live').textContent = 'Searching…';
         pending = new Promise(resolve => { timer = setTimeout(() => resolve(search()), 120); });
+      };
+      input.addEventListener('input', ask);
+      el.querySelector('.pal-scope')?.addEventListener('mousedown', (e) => e.preventDefault()); // (the keyboard stays up)
+      el.querySelector('.pal-scope')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-scope]');
+        if (!b || b.dataset.scope === scope) return;
+        scope = b.dataset.scope;
+        haptic('selection');
+        for (const x of b.parentElement.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+        list.scrollTop = 0;
+        ask();
       });
       input.addEventListener('keydown', async (e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(active + (e.key === 'ArrowDown' ? 1 : -1)); } else if (e.key === 'Enter') {
