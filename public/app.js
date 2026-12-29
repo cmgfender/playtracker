@@ -1,6 +1,7 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
+import { ipad, markFold, foldSidebar } from './ipad.js';
 import { family, allowSoloOffline, discardSoloCache, gatewayLink, householdNeedsLiveStatus, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
@@ -397,6 +398,7 @@ const P = {
   user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4a7 7 0 0 1 11.6 0"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   filter: '<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>',
   chevD: '<path d="m6 9 6 6 6-6"/>',
@@ -1490,7 +1492,8 @@ function shell() {
     <a class="skip" href="#view">Skip to content</a>
     <aside class="side">
       ${brand({ sub: true })}
-      <button class="side-search" data-action="palette" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
+      ${window.vestigoApp ? `<button class="btn icon ghost side-fold" type="button" data-action="fold" aria-expanded="true" aria-label="Hide sidebar">${icon('sidebar')}</button>` : ''}
+      <button class="side-search" data-action="palette" aria-label="Search games" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
       <nav class="side-nav" aria-label="Main">
         ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>
@@ -1835,6 +1838,25 @@ function watchTitle(bar, title, pushed, view = null) {
     { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
+if (window.vestigoApp) ipad();
+// a window dragged past the width of a phone's layout: the section's tabs go where that layout has them,
+// and the bar's title waits for the heading to pass under the bar as it is now
+let tabsWereUnder = tabsUnderTitle(); let lookAgain = null;
+if (window.vestigoApp) addEventListener('resize', () => {
+  const view = $('#view');
+  const bar = view?.querySelector('.subnav');
+  if (tabsUnderTitle() !== tabsWereUnder) {
+    tabsWereUnder = !tabsWereUnder;
+    const head = tabsWereUnder && view?.querySelector(':scope > .page-h h1, :scope > .wr > .wr-head h1');
+    if (bar && !view.querySelector(':scope > .sk')) (head || view).insertAdjacentElement(head ? 'afterend' : 'afterbegin', bar);
+  }
+  clearTimeout(lookAgain);
+  lookAgain = setTimeout(() => {
+    const top = $('#app .topbar');
+    if (top) watchTitle(top, top.querySelector('.top-title'), true);
+  }, 300);
+});
+
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
   if ((history.state?.n || 0) > 0) backTo(history.state.n - 1); else navigate(PARENT[state.view] || '/more', { root: true, back: true });
@@ -1989,6 +2011,7 @@ export async function route({ focus = false, returning = false } = {}) {
     paintTimer();
   }
   markNav(p);
+  markFold();
   // Keep the action under the pointer while a fresh #view is still loading.
   document.body.classList.toggle('review-page', p === '/librarian/review');
   syncShell();
@@ -2814,6 +2837,7 @@ document.addEventListener('click', (e) => {
   if (!act) return;
   if (act.dataset.action === 'sync-all') syncAll();
   if (act.dataset.action === 'palette') palette();
+  if (act.dataset.action === 'fold') { haptic('selection'); foldSidebar(); }
   if (act.dataset.action === 'back') goBack();
   if (act.dataset.action === 'add-play') $('#view :is(.fab, #g-log)')?.click();
   if (act.dataset.action === 'retry') {
@@ -3254,6 +3278,12 @@ function shortcutSheet() {
     [`${kbd('G')} ${kbd('H')}`, 'Go to Today'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Activity'],
     [`${kbd('G')} ${kbd('I')}`, 'Go to Insights'], [`${kbd('G')} ${kbd('A')}`, 'Go to Accounts'], [kbd('?'), 'This list'],
   ];
+  // the app's own keys, which are also the iPad's menu bar (QuickActions.swift in the app)
+  if (window.vestigoApp?.keys) {
+    const cmd = (k) => `${kbd('⌘')} ${kbd(k)}`;
+    rows.splice(0, 1, [cmd('F'), 'Search games, pages and actions'], [cmd('N'), 'Add play'], [`${cmd('1')} to ${kbd('5')}`, 'Go to Today, Library, Trophies, Activity or You'],
+      [cmd('['), 'Back'], [cmd('R'), 'Sync now'], [cmd(','), 'Settings'], [`${kbd('⌃')} ${cmd('S')}`, 'Show or hide the sidebar']);
+  }
   modal({ title: 'Keyboard shortcuts', body: `<table class="tbl keys">${rows.map(([k, d]) => `<tr><td class="nowrap">${k}</td><td>${d}</td></tr>`).join('')}</table><p class="tiny muted" style="margin:10px 0 0">Shortcuts wait while you type in a field or a dialog is open.</p>` });
 }
 

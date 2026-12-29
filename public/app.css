@@ -339,7 +339,7 @@ html.has-timer { --under-bars: 100px; }
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 /* a tablet's width: three in a row, and five fill two rows (two, then three) instead of leaving a hole */
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 701px) and (max-width: 1100px) {
+@media (min-width: 601px) and (max-width: 1100px) {
   .kpis:not(.k4, .k2) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .kpis:not(.k4, .k2) > .kpi { grid-column: span 2; }
   .kpis:not(.k4, .k2) > .kpi:first-child:nth-last-child(5), .kpis:not(.k4, .k2) > .kpi:nth-child(2):nth-last-child(4) { grid-column: span 3; }
@@ -1421,6 +1421,9 @@ kbd svg { width: 11px; height: 11px; }
 .hero-act { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--line) 80%, transparent); }
 .hero-act select { width: auto; min-width: 140px; }
 @media (max-width: 600px) { .hero-act .grow { display: none; } .hero-act .g-log { flex: 1 1 100%; } }
+/* half an iPad, or one just wide enough for the sidebar: ⋯ stays at the end of the line it belongs to, not alone on one of its own */
+@media (min-width: 601px) and (max-width: 740px), (min-width: 850px) and (max-width: 940px) { html:not(.big-type) .hero-act { column-gap: 4px; } html:not(.big-type) .hero-act #g-status-sel { min-width: 116px; } }
+@media (min-width: 601px) and (max-width: 670px), (min-width: 850px) and (max-width: 940px) { html:not(.big-type) .hero-act #g-status-sel { width: 112px; min-width: 0; text-overflow: ellipsis; } }
 .kpis.k2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .kpis.k2 .kpi:first-child { grid-column: auto; }
 :is(.kpis.k4, .kpis.k2).strip { gap: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 16px; overflow: hidden; }
@@ -4755,6 +4758,28 @@ html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-
   html.in-app .shell:has(> .topbar.stepped) > .main { grid-column: 2; padding-top: 8px; }
   html.in-app .topbar.stepped { display: flex; visibility: visible; grid-column: 2; width: 100%; max-width: 1400px; margin-inline: auto; padding: calc(12px + var(--offline-h, 0px)) clamp(16px, 3vw, 40px) 0; }
   html.in-app .topbar.stepped > :not(.top-back) { display: none; }
+}
+/* the sidebar folds to a slim strip (the button beside its name, or ⌃⌘S): the page gets the room, each place keeps its name */
+html.in-app .side-fold { position: absolute; top: 16px; right: 8px; color: var(--accent-ink); }
+html.in-app .side-fold svg { width: 22px; height: 22px; stroke-width: 1.8; }
+html.in-app .side .brand { margin-right: 40px; }
+@media (min-width: 861px) and (min-height: 501px), (min-width: 1001px), (min-width: 861px) and (pointer: fine) {
+  html.in-app.side-folded .shell { grid-template-columns: calc(88px + env(safe-area-inset-left, 0px)) minmax(0, 1fr); }
+  html.in-app.side-folded .offline-bar { left: calc(88px + env(safe-area-inset-left, 0px)); }
+  html.in-app.side-folded .side { padding-inline: calc(6px + env(safe-area-inset-left, 0px)) 6px; }
+  html.in-app.side-folded .side .brand { display: none; }
+  html.in-app.side-folded .side-fold { position: static; align-self: center; margin-bottom: 6px; }
+  html.in-app.side-folded .side-search :is(.grow, kbd) { display: none; }
+  html.in-app.side-folded .side-search { flex: none; justify-content: center; width: 44px; margin: 0 auto 10px; padding: 0; }
+  html.in-app.side-folded .side :is(.nav-link, .side-foot .btn) { position: relative; flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; margin: 0; padding: 6px 2px; font-size: min(.6875rem, 15px); line-height: 1.2; text-align: center; }
+  html.in-app.side-folded .side .nav-link .badge { position: absolute; top: 2px; right: 8px; margin: 0; }
+  html.in-app.side-folded .side-foot { gap: 4px; padding: 6px 0 0; }
+  html.in-app.side-folded .side-foot .btn { width: 100%; border: 0; background: none; box-shadow: none; }
+  html.in-app.side-folded .side-foot .btn .lbl { max-width: 100%; }
+  html.in-app.side-folded .side .hh-profile { justify-content: center; padding: 4px; }
+  html.in-app.side-folded .side .hh-profile > span:not(.hh-avatar) { display: none; }
+  /* (a sentence has no room in the strip: it stands beside it) */
+  html.in-app.side-folded .side .logout-warning { position: fixed; z-index: 30; left: calc(96px + env(safe-area-inset-left, 0px)); bottom: 16px; width: 280px; margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
 }
 @media (hover: none) { html.in-app .side-search kbd, .pal-opt kbd { display: none; } } /* (no keyboard to press it on) */
 /* the largest text: two covers across, so names and badges have room, and a page's line never outgrows its title */

@@ -2,6 +2,7 @@ import { statusGuide } from './statusdates.js';
 import { $, $$, esc, fmtMin, dateText, ago, plural, hasPlayed, haptic, plat, platDot, platformNames, releaseHint, rowArrows, STATUSES, cover, icon, api, fail, outdated, toast, modal, state, tagItem, splitTags, rerender, stillWanted } from '../app.js';
 import { nativeMenu } from '../nativemenu.js';
 import { letterIndex } from '../letterindex.js';
+import { nextTile } from '../ipad.js';
 import { firstImport, emptyState, saveSettings, showHours, accountLabels, HAVE } from './shared.js';
 import { addGameModal } from './when.js';
 import { addPlaySheet } from './shared.js';
@@ -347,6 +348,13 @@ export async function library(view, stale) {
     drawBulk();
   }, true);
   view.addEventListener('keydown', (e) => {
+    // the arrow keys walk the games, from the search field too; up past the first row goes back to it
+    if (/^Arrow/.test(e.key) && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const on = e.target.closest('#lib-items [data-game]');
+      const all = on || (e.target.id === 'lib-q' && e.key === 'ArrowDown') ? tiles() : [];
+      const to = on ? nextTile(all, on, e.key) || (e.key === 'ArrowUp' ? $('#lib-q') : null) : all[0];
+      if (to) { e.preventDefault(); to.focus(); return; }
+    }
     if (!selecting) return;
     if (e.key === ' ' && e.target.matches('#lib-items [data-game]')) { e.preventDefault(); e.target.click(); }
     else if (e.key === 'Escape' && !e.defaultPrevented && !e.target.matches('input, select')) { e.preventDefault(); setSelecting(false); }
