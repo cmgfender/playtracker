@@ -278,6 +278,29 @@ export function returnKeys() {
   });
 }
 
+const WORDS = 'input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email]';
+/** What a field is typed with: a search, a name (a game, a console, a person's own label), an address, or plain words (null). */
+function wording(f) {
+  if (f.type === 'url' || f.type === 'email' || f.inputMode === 'url' || /_url$/.test(f.name)) return { inputmode: f.type === 'email' ? 'email' : 'url', autocapitalize: 'none' };
+  if (f.type === 'search' || f.closest('.search') || f.matches('[role=combobox], [data-search]') || /^(?:search|find|filter|check one)\b/i.test(f.placeholder)) return { autocapitalize: 'none' };
+  if (f.hasAttribute('list') || f.matches('[name=title], [name=name], [id$=-console], [id$=-platform], [id$=-name], [data-gp]')) return { autocapitalize: 'words' };
+  return null;
+}
+/**
+ * The keyboard leaves names alone: iOS corrected "Nier" to "Never" in a search, and began an address with
+ * a capital. A field that says for itself how it is typed keeps that; notes and sentences are still corrected.
+ */
+export function plainTyping() {
+  const set = (e) => {
+    const f = e.target;
+    const how = f.matches?.(WORDS) && !f.readOnly && wording(f);
+    if (!how) return;
+    for (const [name, value] of Object.entries({ ...how, autocorrect: 'off', spellcheck: 'false' })) if (!f.hasAttribute(name)) f.setAttribute(name, value);
+  };
+  document.addEventListener('touchstart', set, { passive: true, capture: true }); // (iOS reads them as the keyboard comes up)
+  document.addEventListener('focusin', set, true);
+}
+
 /** Scrolling what a search found puts the keyboard away, as it does in iOS's own lists. The words stay. */
 export function scrollHidesKeyboard() {
   let y = null;
