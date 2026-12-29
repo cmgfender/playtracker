@@ -1605,7 +1605,7 @@ Celeste,PC,1:30</pre>
           el.querySelector('#mcp-out').innerHTML = `<p class="small muted">Copy these now. The key won’t be shown again.</p>
             <div class="t">Address</div>${code('mcp-url', url)}<div class="t">Header, with your key</div>${code('mcp-header', header)}
             <div class="row wrap" style="gap:8px"><button class="btn sm" id="mcp-copy-url">Copy address</button><button class="btn sm" id="mcp-copy-header">Copy header</button><button class="btn sm" id="mcp-copy-code">Copy for Claude Code</button></div>
-            <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>The last button copies a command to paste into a terminal.</li><li>Other apps: the <a class="link" href="https://github.com/cmgfender/playtracker#connect-an-assistant-mcp" target="_blank" rel="noopener">setup steps</a>.</li><li>An app on your computer can use this address at home. An assistant on a website needs one that is https and reachable from the internet.</li></ul>`;
+            <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>The last button copies a command to paste into a terminal.</li><li>Other apps: the <a class="link" href="${esc(r.guide)}" target="_blank" rel="noopener">setup steps</a>.</li><li>An app on your computer can use this address at home. An assistant on a website needs one that is https and reachable from the internet.</li></ul>`;
           const copies = (button, from, text) => el.querySelector(button).addEventListener('click', () => copyFrom(el.querySelector(from), text));
           copies('#mcp-copy-url', '#mcp-url', url);
           copies('#mcp-copy-header', '#mcp-header', header);
