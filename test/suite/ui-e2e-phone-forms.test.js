@@ -72,6 +72,25 @@ describe('settings and forms in the iPhone app', { skip: skipReason || false }, 
     } finally { await h.close(); }
   });
 
+  test('a button still held when the page goes away stops there, and what it reached is saved', async () => {
+    const h = await visit('/settings#detection');
+    try {
+      const row = h.page.locator('#detection .setting', { hasText: 'Shortest session' });
+      const from = Number(await row.locator('input').inputValue());
+      await row.getByRole('button', { name: 'More' }).dispatchEvent('pointerdown');
+      await waitUntil(async () => Number(await row.locator('input').inputValue()) > from, { message: 'counting' });
+      const reached = await h.page.evaluate(() => {
+        const box = document.querySelector('#detection .step-n input');
+        document.querySelector('a[href="/library"]').click();
+        return new Promise((done) => { const look = () => (box.isConnected ? setTimeout(look, 5) : done(Number(box.value))); look(); });
+      });
+      await waitUntil(() => h.saves.length, { message: 'saved' });
+      await h.page.waitForTimeout(700);
+      assert.deepEqual(h.saves, [{ min_session_minutes: reached }]);
+      assert.deepEqual(h.rec.pageErrors, []);
+    } finally { await h.close(); }
+  });
+
   test('a choice is a row with a menu in the app, and segments on the website', async () => {
     const h = await visit('/settings#library');
     try {

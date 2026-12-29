@@ -49,7 +49,8 @@ export function steppers(root) {
       const d = Number(b.dataset.step);
       let held = null; let repeated = false;
       const stop = () => { clearTimeout(held); held = null; };
-      const again = () => { repeated = true; held = step(d) ? setTimeout(again, AGAIN) : null; };
+      // (a page that goes away under the finger never says it was let go: it would count on to its end, and save that)
+      const again = () => { repeated = true; held = b.isConnected && step(d) ? setTimeout(again, AGAIN) : null; };
       b.addEventListener('pointerdown', () => { stop(); repeated = false; held = setTimeout(again, HOLD); });
       for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
       b.addEventListener('click', () => { stop(); if (!repeated) step(d); repeated = false; }); // (a tap, VoiceOver or a key)
