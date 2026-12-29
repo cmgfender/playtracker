@@ -42,7 +42,7 @@ export async function month(view, asked, stale) {
         <nav class="row wr-years" aria-label="Month">${step(w.prev_month, 'prev')}<span class="wr-y" aria-current="page">${esc(at(key).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}</span>${step(w.next_month, 'next')}</nav>
         <a class="btn ghost sm" href="/wrapped/${year}${q}" data-link>${icon('trail')}All of ${year}</a>
         ${w.total_minutes ? shareButton('.wrapped', `My ${name} in games`, `${time(w.total_minutes)}${top ? `, most of all ${top.title}` : ''}. My ${name} in games, tracked with ${BRAND.name}.`, shareCardOf(w, name, top)) : ''}
-        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before ${BRAND.name} started tracking, with estimated dates"><span class="switch"><input type="checkbox" id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before ${BRAND.name}</label>
+        <label class="row small" style="gap:8px;cursor:pointer" title="Include play from before ${BRAND.name} started tracking, with estimated dates"><span class="switch"><input type="checkbox" switch id="wr-est" ${est === 'include' ? 'checked' : ''}><span></span></span>Hours before ${BRAND.name}</label>
       </div>
     </div>`;
   if (!w.total_minutes) {

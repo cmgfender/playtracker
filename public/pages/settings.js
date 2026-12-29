@@ -18,6 +18,7 @@ import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
 import { startTimerSheet } from './timer.js';
+import { emptyBoxes, steppers } from '../nativeforms.js';
 
 // =====================================================================
 // Settings
@@ -161,19 +162,21 @@ export function gtStatus(st) {
  */
 function showPane(s, onDevice) {
   const off = (s.hide_info || '').split(',');
-  const row = ([kind, name, desc, where]) => (where === 'server' && onDevice && !window.vestigoApp?.captureAlbum ? '' : `<div class="setting"><div><div class="t">${name}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-show="${kind}" ${off.includes(kind) ? '' : 'checked'} ${kind === 'rarity' && off.includes('achievements') ? 'disabled' : ''} aria-label="${name}"><span></span></label></div>`);
+  const row = ([kind, name, desc, where]) => (where === 'server' && onDevice && !window.vestigoApp?.captureAlbum ? '' : `<div class="setting"><div><div class="t">${name}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" switch data-show="${kind}" ${off.includes(kind) ? '' : 'checked'} ${kind === 'rarity' && off.includes('achievements') ? 'disabled' : ''} aria-label="${name}"><span></span></label></div>`);
   const groups = SHOW_GROUPS.map(([g, rows]) => [g, rows.map(row).join('')]).filter(([, html]) => html);
-  return `<div class="card set-pane" id="show"><div class="card-h"><h2>What to show</h2></div>
+  return `<div class="card set-pane cells" id="show"><div class="card-h"><h2>What to show</h2></div>
           <p class="small muted" style="margin-top:-6px">Turn off what you don’t want to see here, in widgets and on Apple TV. Nothing is deleted, and it all comes back when you turn it on again.</p>
           ${groups.map(([g, html]) => `<h3 class="ach-h">${g}</h3>${html}`).join('')}
           <h3 class="ach-h">Charts</h3>
-          <div class="setting"><div><div class="t">Hours before ${BRAND.name}</div><div class="d">Start charts and reviews with the estimated play from before tracking. Your lifetime total always counts it</div></div><label class="switch"><input type="checkbox" id="show-est" ${s.stats_estimates === 'exclude' ? '' : 'checked'} aria-label="Hours before ${BRAND.name}"><span></span></label></div>
+          <div class="setting"><div><div class="t">Hours before ${BRAND.name}</div><div class="d">Start charts and reviews with the estimated play from before tracking. Your lifetime total always counts it</div></div><label class="switch"><input type="checkbox" switch id="show-est" ${s.stats_estimates === 'exclude' ? '' : 'checked'} aria-label="Hours before ${BRAND.name}"><span></span></label></div>
           <button type="button" class="btn" id="show-all" style="margin-top:12px" ${s.hide_info ? '' : 'hidden'}>Show everything</button>
         </div>`;
 }
 
 const ACCENTS = BRAND.accents;
-function segSetting(key, title, opts, s, desc = '') {
+function segSetting(key, title, opts, s, desc = '', { menu = !!window.vestigoApp } = {}) {
+  // (in the app a choice is a row that says what is chosen, with iOS's menu behind it)
+  if (menu) return `<div class="setting"><div><div class="t">${title}</div>${desc ? `<div class="d">${desc}</div>` : ''}</div><select class="input" data-str="${key}" style="width:auto">${opts.map(([v, l]) => `<option value="${v}" ${String(s[key]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
   return `<div class="setting"><div><div class="t">${title}</div>${desc ? `<div class="d">${desc}</div>` : ''}</div><div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(s[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
 }
 
@@ -185,7 +188,7 @@ function appCard() {
   const a = window.vestigoApp;
   const where = a.demo ? `Sample library on this ${DEVICE} only`
     : a.mode === 'device' ? `On this ${DEVICE}. Check iCloud status in App settings.` : `Your server${a.server ? `: ${esc(a.server)}` : ''}`;
-  return `<div class="card set-pane" id="ios-app"><div class="card-h"><h2>${DEVICE} app</h2></div>
+  return `<div class="card set-pane cells" id="ios-app"><div class="card-h"><h2>${DEVICE} app</h2></div>
     <div class="setting"><div><div class="t">Your library</div><div class="d">${where}</div></div><button class="btn sm" data-app-settings>${icon('settings')}App settings</button></div>
     <p class="small muted" style="margin:0">App settings also has the weekly recap, Calendar, search and Siri, widgets, ${a.mode === 'device' ? 'iCloud, ' : ''}and diagnostics.</p></div>`;
 }
@@ -246,7 +249,7 @@ function helpCard(health) {
   const ver = health?.version ? `${BRAND.name} ${health.version}${health.revision ? ` (${String(health.revision).slice(0, 7)})` : ''}` : BRAND.name;
   const subject = encodeURIComponent(`${BRAND.name} help (${health?.version ? `version ${health.version}` : 'web'})`);
   const inApp = !!window.vestigoApp;
-  return `<div class="card set-pane" id="help"><div class="card-h"><h2>Help &amp; contact</h2></div>
+  return `<div class="card set-pane cells" id="help"><div class="card-h"><h2>Help &amp; contact</h2></div>
     <div class="setting"><div><div class="t">Get help</div><div class="d">Something not working, or a question about your numbers: <a class="link" href="mailto:${CONTACT.help}?subject=${subject}">${CONTACT.help}</a></div></div><a class="btn sm" href="mailto:${CONTACT.help}?subject=${subject}">${icon('mail')}Email</a></div>
     <div class="setting"><div><div class="t">Everything else</div><div class="d">Ideas, press and general questions: <a class="link" href="mailto:${CONTACT.info}">${CONTACT.info}</a></div></div></div>
     <div class="setting"><div><div class="t">Diagnostics</div><div class="d">${inApp
@@ -625,10 +628,10 @@ export async function settings(view, stale) {
   // (for the row that leads to Accounts: how many are connected)
   const [assumed, accs] = await Promise.all([api('/history/assumed').catch(() => null), api('/accounts').catch(() => null)]);
   if (stale()) return;
-  const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
+  const sw = (key, title, desc) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><label class="switch"><input type="checkbox" switch data-set="${key}" ${s[key] ? 'checked' : ''} aria-label="${esc(title)}"><span></span></label></div>`;
   const accent = accentOf(s);
   // Security: first on the page while anyone on the network can open Vestigo, else in its place
-  const securityCard = onDevice || family ? '' : `<div class="card set-pane" id="security"><div class="card-h"><h2>Password</h2></div>
+  const securityCard = onDevice || family ? '' : `<div class="card set-pane cells" id="security"><div class="card-h"><h2>Password</h2></div>
           ${auth.password_source === 'env' ? `<p class="small muted">Password is set with <code>${esc(auth.password_env || 'VESTIGO_PASSWORD')}</code> and can’t be changed here.</p>` : `
           <form class="stack" id="pw-f">${auth.auth_enabled ? '<div class="field"><label for="pw-current">Current password</label><input class="input" id="pw-current" type="password" name="current" autocomplete="current-password"></div>' : `<p class="small muted" style="margin:0">No password set: anyone on your network can open ${BRAND.name}. Set one before you make it reachable from the internet.</p>`}
             <div class="field"><label for="pw-new">${auth.auth_enabled ? 'New password' : 'Password'}</label><input class="input" id="pw-new" type="password" name="password" autocomplete="new-password"><div class="help">At least 6 characters.</div></div>
@@ -647,8 +650,8 @@ export async function settings(view, stale) {
       <div class="set-panes">
         ${onDevice ? '' : '<div class="card set-pane" id="household"></div>'}
         ${window.vestigoApp ? appCard() : ''}
-        <div class="card set-pane" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
-          ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens')}
+        <div class="card set-pane cells" id="appearance"><div class="card-h"><h2>Appearance</h2><span class="tiny muted">Saved for every device</span></div>
+          ${segSetting('theme', 'Theme', [['dark', 'Dark'], ['black', 'Black'], ['light', 'Light'], ['auto', 'Auto']], s, 'Black is pure black for OLED screens', { menu: false })}
           <div class="setting"><div><div class="t" id="accent-t">Accent</div></div><div class="row wrap" role="group" aria-labelledby="accent-t">${ACCENTS.map(([c, name]) => `<button class="swatch" data-accent="${c}" style="--c:${c}" aria-label="${name}" title="${name}" aria-pressed="${accent === c}"></button>`).join('')}
             <input type="color" class="swatch" id="accent-custom" value="${esc(accent)}" title="Custom color" aria-label="Custom accent color"></div></div>
           ${segSetting('ui_density', 'Spacing', [['comfortable', 'Comfortable'], ['compact', 'Compact']], s, 'Compact fits more on screen')}
@@ -658,7 +661,7 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch ${BRAND.name}</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Today'], ['library', 'Library'], ['stats', 'Activity'], ['sessions', 'Sessions']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${window.vestigoApp ? '' : installRow()}
         </div>
-        <div class="card set-pane" id="library"><div class="card-h"><h2>Library</h2></div>
+        <div class="card set-pane cells" id="library"><div class="card-h"><h2>Library</h2></div>
           ${segSetting('library_view', 'Default view', [['grid', 'Covers'], ['list', 'List']], s)}
           ${segSetting('cover_size', 'Cover size', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']], s)}
           ${segSetting('cover_titles', 'Titles on covers', [['auto', 'If no cover'], ['always', 'Always'], ['never', 'Never']], s, '“If no cover” names only the games without a picture')}
@@ -670,14 +673,14 @@ export async function settings(view, stale) {
           <div id="set-layout"></div>
         </div>
         ${showPane(s, onDevice)}
-        <div class="card set-pane" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
+        <div class="card set-pane cells" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
           <p class="small muted" style="margin-top:-6px">${onDevice ? `How often ${BRAND.name} checks your accounts while the app is open. In the background iOS chooses when it may check, so those checks can come later than this. The playtime added between two checks becomes one session. Saved as you change it.` : `How often ${BRAND.name} checks your accounts. The playtime added between two checks becomes one session, so checking more often gives more exact session times. An account can have its own schedule. Saved as you change it.`}</p>
           <form class="stack" id="sched-f">${scheduleFields(s)}</form>
         </div>
         ${capturesPane(onDevice)}
-        <div class="card set-pane" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
+        <div class="card set-pane cells" id="assumed"><div class="card-h"><h2>Games with no playtime</h2></div>
           <p class="small muted" style="margin-top:-6px">Xbox 360, PS3 and PS Vita games report your achievements and when you last played, but no hours. They sit at 0h in every total and chart.</p>
-          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from when you unlocked its achievements, how rare they are and the game’s typical length. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
+          <div class="setting"><div><div class="t">Assume their hours</div><div class="d">Estimate each game’s hours from when you unlocked its achievements, how rare they are and the game’s typical length. Off by default: with it off, your totals hold only hours a platform reported or you entered.</div></div><label class="switch"><input type="checkbox" switch id="as-on" ${s.assumed_hours ? 'checked' : ''} aria-label="Assume hours for games with no playtime"><span></span></label></div>
           <div id="as-info">${assumedInfo(assumed, ig)}</div>
           <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How the estimate works</summary>
             <ul class="small muted" style="margin:8px 0 0;padding-left:18px">
@@ -689,9 +692,9 @@ export async function settings(view, stale) {
               <li><b>Nothing reported is changed:</b> with this off, no assumed hour is left anywhere. One game drops its own when its platform reports time or you add its hours by hand; to leave one game out, use “Fix this game” on its page.</li>
             </ul></details>
         </div>
-        <div class="card set-pane" id="detection"><div class="card-h"><h2>Sessions</h2></div>
-          <div class="setting"><div><div class="t">Shortest session</div><div class="d">In minutes. Play shorter than this isn’t lost: it is added to the next session</div></div><input class="input" type="number" inputmode="numeric" min="0" max="120" data-num="min_session_minutes" value="${s.min_session_minutes}" style="width:90px" aria-label="Shortest session, in minutes"></div>
-          <div class="setting"><div><div class="t">Leeway for too much playtime</div><div class="d">In minutes. A platform sometimes reports more new play than fits since the last check. Anything beyond that time and this leeway counts as older play, not as a session</div></div><input class="input" type="number" inputmode="numeric" min="0" max="600" data-num="max_overage_minutes" value="${s.max_overage_minutes}" style="width:90px" aria-label="Leeway for too much playtime, in minutes"></div>
+        <div class="card set-pane cells" id="detection"><div class="card-h"><h2>Sessions</h2></div>
+          <div class="setting"><div><div class="t">Shortest session</div><div class="d">In minutes. Play shorter than this isn’t lost: it is added to the next session</div></div><input class="input" type="number" inputmode="numeric" min="0" max="120" data-unit="min" data-num="min_session_minutes" value="${s.min_session_minutes}" style="width:90px" aria-label="Shortest session, in minutes"></div>
+          <div class="setting"><div><div class="t">Leeway for too much playtime</div><div class="d">In minutes. A platform sometimes reports more new play than fits since the last check. Anything beyond that time and this leeway counts as older play, not as a session</div></div><input class="input" type="number" inputmode="numeric" min="0" max="600" data-by="5" data-unit="min" data-num="max_overage_minutes" value="${s.max_overage_minutes}" style="width:90px" aria-label="Leeway for too much playtime, in minutes"></div>
           ${sw('use_recent_on_import', 'Start with Steam’s last two weeks', 'When you connect Steam, the play it reports for the last two weeks becomes a session. Off, it counts as older play')}
           ${sw('history_learn', `Date older play the way you play`, `${BRAND.name} learns from the games it tracked from start to finish, and spreads hours from before tracking the same way`)}
           ${sw('auto_merge_titles', 'One entry for the same game', 'A game you have on Steam, Xbox and PlayStation is one game in your library, also when its editions differ')}
@@ -759,7 +762,7 @@ Celeste,PC,1:30</pre>
             ${window.vestigoApp ? '' : `<p><b>TrueAchievements</b> · For older games missing from your Xbox history, open your game collection on TrueAchievements and run <a href="/tools/trueachievements.js" target="_blank" rel="noopener" class="link">the collection script</a> in the browser console. Paste its output or select the JSON file here to review what it found.</p>`}
           </details>
         </div>
-        <div class="card set-pane" id="export"><div class="card-h"><h2>Export & backups</h2></div>
+        <div class="card set-pane cells" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           ${[['Everything, to move or keep', 'Every game, session and achievement (JSON). Import it in another Vestigo', '/api/v1/export', 'Download everything as JSON'],
     ['For a spreadsheet', 'One row for each game (CSV), for Excel or Google Sheets', '/api/v1/export?format=csv', 'Download a CSV for a spreadsheet'],
     ...(bk?.can_download === false ? [] : [['A full backup', 'The library file itself (SQLite), with your settings and account sign-ins. Keep it private', '/api/v1/backup', 'Download a full SQLite backup']]),
@@ -778,7 +781,7 @@ Celeste,PC,1:30</pre>
           <div id="bk-box">${backupBox(bk)}</div>`}
           ${bk && !bk.dir ? '' : segSetting('library_check', 'Check for damage', [['always', 'Every time'], ['weekly', 'Weekly']], s, `${BRAND.name} checks your library when it ${onDevice ? 'opens' : 'starts'}. Weekly makes a large library open sooner, but damage could go unnoticed for up to a week. It still checks after an update, or if ${BRAND.name} stopped in the middle of a change.`)}
         </div>
-        <div class="card set-pane" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
+        <div class="card set-pane cells" id="yamtrack"><div class="card-h"><h2>Yamtrack</h2><span id="yt-badge">${onDevice ? '' : ytBadge(yt)}</span></div>
           <p class="small muted" style="margin-top:-6px">Keep your <a class="link" href="https://github.com/FuzzyGrim/Yamtrack" target="_blank" rel="noopener">Yamtrack</a> in step with what you play. ${BRAND.name} sends each game’s time, status, rating and notes to your Yamtrack server after a sync. Yamtrack merges them in: time only goes up and nothing you set there is replaced.</p>
           ${onDevice ? '' : `${yt?.configured ? `<details id="yt-acct" class="yt-acct"><summary><span class="grow"><span class="t">Signed in as ${esc(yt.username)}</span><span class="d mono">${esc(yt.url.replace(/^https?:\/\//, ''))}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary>` : ''}<form class="stack" id="yt-f" autocomplete="off"${yt?.configured ? ' style="margin-top:12px"' : ''}>
             <div class="field"><label for="yt-url">Yamtrack address</label><input class="input" id="yt-url" type="url" inputmode="url" value="${esc(s.yamtrack_url || '')}" placeholder="http://192.168.1.10:8000" spellcheck="false"></div>
@@ -788,7 +791,7 @@ Celeste,PC,1:30</pre>
             </div>
             <div class="row wrap"><button class="btn primary">${icon('check')}Save &amp; test</button>${yt?.configured ? '<button type="button" class="btn ghost danger" id="yt-off">Disconnect</button>' : ''}</div>
           </form>${yt?.configured ? '</details>' : ''}
-          <div class="setting" style="margin-top:6px"><div><div class="t">Send after every sync</div><div class="d">${yt?.configured ? 'New play goes over a minute after a sync; changes you make by hand within half an hour.' : 'Save your Yamtrack sign-in above first.'}</div></div><label class="switch"><input type="checkbox" id="yt-auto" ${s.yamtrack_auto ? 'checked' : ''} ${yt?.configured ? '' : 'disabled'} aria-label="Send to Yamtrack after every sync"><span></span></label></div>
+          <div class="setting" style="margin-top:6px"><div><div class="t">Send after every sync</div><div class="d">${yt?.configured ? 'New play goes over a minute after a sync; changes you make by hand within half an hour.' : 'Save your Yamtrack sign-in above first.'}</div></div><label class="switch"><input type="checkbox" switch id="yt-auto" ${s.yamtrack_auto ? 'checked' : ''} ${yt?.configured ? '' : 'disabled'} aria-label="Send to Yamtrack after every sync"><span></span></label></div>
           <div id="yt-st" class="small" style="margin-top:10px" aria-live="polite">${ytStatus(yt)}</div>`}
           <div class="row wrap" style="margin-top:12px;align-items:center"><a class="btn sm" href="/api/v1/export/yamtrack" download>${icon('download')}CSV for Yamtrack</a><span class="tiny muted">Import it in Yamtrack under Import › Yamtrack.</span></div>
           <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How it works</summary>
@@ -799,7 +802,7 @@ Celeste,PC,1:30</pre>
               <li><b>Signs in like you do:</b> Yamtrack has no API to write to, so ${BRAND.name} signs in with your username and password and uses Yamtrack’s own CSV import, in its merge mode. The password is kept on this server and never shown again. Yamtrack accounts that sign in only through single sign-on can use the CSV instead.</li>
             </ul></details>
         </div>
-        <div class="card set-pane" id="gametrack"><div class="card-h"><h2>GameTrack</h2></div>
+        <div class="card set-pane cells" id="gametrack"><div class="card-h"><h2>GameTrack</h2></div>
           <p class="small muted" style="margin-top:-6px">${BRAND.name} reads your public <a class="link" href="https://gametrack.app" target="_blank" rel="noopener">GameTrack</a> profile about once an hour. When you finish or rate a game there, the date, the rating and Beaten show up here too. No password needed.</p>
           <form class="stack" id="gt-f" autocomplete="off">
             <div class="field"><label for="gt-user">GameTrack username</label><input class="input" id="gt-user" value="${esc(s.gametrack_username || '')}" placeholder="joe" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="gt-user-d"><div class="help" id="gt-user-d">Your account can’t be private: that is under Edit profile in GameTrack.</div></div>
@@ -818,7 +821,7 @@ Celeste,PC,1:30</pre>
         </div>
         ${homePane(home)}
         ${reportingPane(reports)}
-        ${ig ? `<div class="card set-pane" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
+        ${ig ? `<div class="card set-pane cells" id="metadata"><div class="card-h"><h2>Game details</h2><span id="ig-badge">${igdbBadge(ig)}</span></div>
           <p class="small muted" style="margin-top:-6px">Optional. With <a class="link" href="https://www.igdb.com" target="_blank" rel="noopener">IGDB</a> (run by Twitch), ${BRAND.name} adds genres, developers, series, release dates and typical times to beat to your games. That adds genres to Activity and Insights, a Genre filter in the library, and an About card on each game. Only game titles and Steam app ids are sent.</p>
           ${ig.credentials ? sw('igdb_wikidata', 'Also look on Wikidata', 'For games IGDB’s search does not find, such as one sold under another name in your country. Their titles and Steam app ids then go to Wikidata too.') : ''}
           ${ig.from_env ? '<p class="small muted">The client id and secret are set with <code>VESTIGO_IGDB_CLIENT_ID</code> / <code>VESTIGO_IGDB_CLIENT_SECRET</code>.</p>' : `<form class="stack" id="ig-f" autocomplete="off">
@@ -832,7 +835,7 @@ Celeste,PC,1:30</pre>
           <div id="ig-st" class="small" style="margin-top:12px" aria-live="polite">${igdbStatus(ig)}</div>
           ${sw('steam_reviews', 'Steam reviews', `The share of Steam’s players who recommend each game, and what they call it (cozy, dark), for your Steam games${ig.credentials ? ' and others IGDB finds on Steam' : ''}. Only Steam app ids are sent to Valve, without your key or account.`)}
         </div>` : ''}
-        <div class="card set-pane" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
+        <div class="card set-pane cells" id="notifications"><div class="card-h"><h2>Notifications</h2></div>
           <p class="small muted" style="margin-top:-6px">${onDevice ? `Messages to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant), sent when this ${DEVICE} checks your accounts: while the app is open, and in the background when iOS allows, so they can come late.` : 'Messages from this server to your phone (ntfy, Gotify, Telegram) or a chat or home app (Discord, Slack, Home Assistant).'}${window.vestigoApp ? ` Alerts on this ${DEVICE} are set in the ${DEVICE} app section.` : ` Alerts on an iPhone are set in the ${BRAND.name} iPhone app.`}</p>
           <div class="setting"><div><label class="t" for="nt-kind">Send to</label></div><select class="input" id="nt-kind" style="width:auto">${[['webhook', 'Discord, Slack or other'], ...Object.entries(CHANNEL).map(([k, c]) => [k, c.name])].map(([k, n]) => `<option value="${k}" ${s.webhook_kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
           <div id="nt-to">${channelForm(s.webhook_kind, s)}</div>
@@ -847,7 +850,7 @@ Celeste,PC,1:30</pre>
         </div>
         ${securityCard}
         ${helpCard(health)}
-        ${onDevice ? '' : `<div class="card set-pane" id="tokens"><div class="card-h"><h2>TV, calendar &amp; API tokens</h2></div>
+        ${onDevice ? '' : `<div class="card set-pane cells" id="tokens"><div class="card-h"><h2>TV, calendar &amp; API tokens</h2></div>
           <div class="setting"><div><div class="t">Calendar</div><div class="d">See your play sessions, or upcoming releases, in Apple Calendar, Google Calendar or Outlook</div></div><button class="btn sm" id="cal-new">Calendar link</button></div>
           <div class="setting"><div><div class="t">Spreadsheet</div><div class="d">See your games, or your play by day, in Google Sheets or Excel</div></div><button class="btn sm" id="sheet-new">Spreadsheet link</button></div>
           <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
@@ -912,6 +915,7 @@ Celeste,PC,1:30</pre>
     const a = await api('/history/assumed').catch(() => null);
     if (a && $('#as-info')) $('#as-info').innerHTML = assumedInfo(a, ig);
   });
+  if (window.vestigoApp) { steppers(view); emptyBoxes(view); }
   $$('[data-num]', view).forEach((el) => el.addEventListener('change', () => usable(el) && save({ [el.dataset.num]: Number(el.value) }, el)));
   $$('[data-str]', view).filter((el) => !el.closest('#nt-to')).forEach((el) => el.addEventListener('change', () => usable(el) && save({ [el.dataset.str]: el.value }, el)));
   $$('[data-seg]', view).forEach((g) => g.addEventListener('click', async (e) => {
@@ -1512,7 +1516,7 @@ Celeste,PC,1:30</pre>
   $('#tok-new')?.addEventListener('click', () => modal({
     onClose() { if (made) rerender(); },
     title: 'New API token',
-    body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div class="setting"><div><div class="t">Read only</div><div class="d">Stats and the library only: no settings, accounts or changes. Right for dashboards and TVs.</div></div><label class="switch"><input type="checkbox" id="tok-read" aria-label="Read only"><span></span></label></div><div id="tok-out"></div>',
+    body: '<div class="field"><label>Name</label><input class="input" id="tok-name" placeholder="Home Assistant"></div><div class="setting"><div><div class="t">Read only</div><div class="d">Stats and the library only: no settings, accounts or changes. Right for dashboards and TVs.</div></div><label class="switch"><input type="checkbox" switch id="tok-read" aria-label="Read only"><span></span></label></div><div id="tok-out"></div>',
     foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="tok-go">Create</button>',
     onMount(el) {
       el.querySelector('#tok-go').addEventListener('click', async (ev) => {
