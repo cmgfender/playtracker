@@ -93,6 +93,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
   - REST/JSON for everything, with an auto-generated OpenAPI spec (`/api/openapi.json`) and an in-app docs page.
   - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke (**Settings → TV, calendar & API tokens**). A second link shows when the games on your Steam and Vestigo wishlists come out.
   - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date (**Settings → TV, calendar & API tokens**).
+  - **MCP server:** ask Claude, Codex, Cursor or another assistant about your library, with a key that reads only unless you let it make changes ([setup](#connect-an-assistant-mcp)).
   - API tokens, ready-made [Homarr and Homepage widgets](docs/DASHBOARDS.md), a `/api/v1/widget` endpoint for Home Assistant and other dashboards, and Prometheus `/metrics`.
 - **Ops:**
   - No dependencies at all: Node 22 plus the built-in SQLite.
@@ -532,6 +533,8 @@ If you turn on only one, make it **Sign-ins about to end**. It warns you a week 
 
 **A calendar or a spreadsheet:** the same settings page makes a private link for Apple Calendar, Google Calendar, Outlook, Google Sheets or Excel. Anyone with the link can read it, and you can turn it off there.
 
+**An AI assistant:** see [Connect an assistant (MCP)](#connect-an-assistant-mcp).
+
 **Your own script:** see [API](#api).
 
 ### 17. Open it away from home
@@ -823,6 +826,64 @@ Main endpoints:
 - **What should I play?:** `suggest?minutes=60&mode=finish` (picks with reasons), `suggest/feedback` (not now, never, not for me, a pick taken up and what came of it, reset), `suggest?mode=outside` and `suggest/outside` (games you don't have: wish for one, or not for me), `suggest/taste` (what you go for, and more or less of it), `suggest/taste/preview` (what the picks would be with other settings; keeps nothing)
 - **Accounts and syncing:** `accounts`, `accounts/:id/sync`, `accounts/:id/report`, `syncs`
 - **Admin:** `settings`, `tokens`, `import`, `export`, `backup` (download one now), `backups` (the automatic ones: list, back up now, download, delete)
+
+## Connect an assistant (MCP)
+
+Vestigo is also an [MCP](https://modelcontextprotocol.io) server, so an AI assistant can answer from your library: "How long did Hades take me?", "What did I play in March?", "I have 45 minutes, what should I finish?"
+
+1. In Vestigo, go to **Settings › TV, calendar & API tokens** and choose **MCP key**.
+2. Leave **Let it make changes** off if it should only read. Turned on, it can also log play and set a game's status or rating. You can undo each of those under **Recent fixes**.
+3. Choose **Make the key**, then copy the address (`http://YOUR-SERVER:7720/mcp`) and the key into your app:
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http --scope user vestigo http://YOUR-SERVER:7720/mcp \
+  --header "Authorization: Bearer vg_…"
+```
+
+**Claude Desktop, with a server at home.** This needs [Node.js](https://nodejs.org) on the computer. In **Settings › Developer › Edit Config**, add this and restart the app:
+
+```json
+{
+  "mcpServers": {
+    "vestigo": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://YOUR-SERVER:7720/mcp", "--allow-http", "--header", "Authorization:${VESTIGO_AUTH}"],
+      "env": { "VESTIGO_AUTH": "Bearer vg_…" }
+    }
+  }
+}
+```
+
+**Codex:** in `~/.codex/config.toml`, with the key in the environment variable `VESTIGO_TOKEN`:
+
+```toml
+[mcp_servers.vestigo]
+url = "http://YOUR-SERVER:7720/mcp"
+bearer_token_env_var = "VESTIGO_TOKEN"
+```
+
+**Cursor:** in `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "vestigo": {
+      "url": "http://YOUR-SERVER:7720/mcp",
+      "headers": { "Authorization": "Bearer vg_…" }
+    }
+  }
+}
+```
+
+**VS Code (Copilot):** in `~/.copilot/mcp-config.json`, the same as for Cursor, with `"type": "http",` above `"url"`.
+
+**An assistant on a website**, such as a custom connector on claude.ai, calls your server from the internet. It needs an `https` address that is [reachable from outside](#17-open-it-away-from-home), and a way to send the `Authorization: Bearer` header. Vestigo has no OAuth sign-in, so an app that offers only that can't connect.
+
+**What it can read:** your games with their hours, dates, status, rating and achievements, play sessions, statistics, the year in review, records, series, upcoming releases, what you are playing now, and the picks of What should I play?. What it looks up goes to the company that runs the assistant. Your notes, hidden games, account names and settings are never sent.
+
+**Its key** works at `/mcp` only and can't open the API, and no other token opens `/mcp`. Until you make one, `/mcp` is closed, even on a server with no password. In a household, each person's key reads only their own library, and a child has none. A new password revokes the keys that can make changes. The endpoint speaks MCP 2026-07-28 and the versions back to 2025-03-26, over Streamable HTTP. The iPhone app without a server has no MCP server.
 
 ## Logging, errors & diagnostics
 

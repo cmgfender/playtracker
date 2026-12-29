@@ -6,7 +6,7 @@
 // that is lost or repeated neither loses news nor tells it twice. A game you hid is never named.
 import { createHash, randomBytes } from 'node:crypto';
 import { providers } from '../providers/index.js';
-import { HttpError } from '../util.js';
+import { HttpError, recordId } from '../util.js';
 import { roundedDays } from './chart-minutes.js';
 import { newsSince, signInEnds } from './alerts.js';
 import { finishForecast, backlogReality } from './forecast.js';
@@ -225,6 +225,18 @@ export function visibleGame(db, id, all = false) {
   const g = Number.isSafeInteger(id) && id > 0 ? db.prepare(`SELECT id, title, created_at FROM games WHERE id = ?${all ? '' : ' AND hidden = 0'}`).get(id) : null;
   if (!g) throw new HttpError(404, 'Game not found');
   return g;
+}
+
+/** A game by number, or by the name someone said: one answer or a question, never a guess between two. */
+export function gameNamed(db, b) {
+  if (b?.game_id != null) return visibleGame(db, recordId(b.game_id));
+  if (typeof b?.game !== 'string' || !b.game.trim()) throw new HttpError(400, 'game or game_id is required');
+  const found = findGames(db, b.game.slice(0, 200), 5);
+  if (!found.length) throw new HttpError(404, `No game called “${b.game.trim().slice(0, 80)}” is in your library.`, { code: 'game_unknown' });
+  if (found.length > 1 && !(found[0].exact && !found[1].exact)) {
+    throw new HttpError(409, `Several games match “${b.game.trim().slice(0, 80)}”: ${found.map((g) => g.title).join(', ')}.`, { code: 'game_unclear', games: found.map(({ game_id, title }) => ({ game_id, title })) });
+  }
+  return visibleGame(db, found[0].game_id);
 }
 
 // ---------- a console Home Assistant saw on, with no account to say what was played ----------

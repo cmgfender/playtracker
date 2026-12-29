@@ -1087,3 +1087,30 @@ test('a blocked upgrade copy closes only that member until the private backup pa
     } finally { copy.close(); }
   });
 });
+
+test('an MCP key reads the library of the member who made it, until it or the member goes', async t => {
+  const {alex, client} = await fixture(t);
+  await alex.setup();
+  await alex.request('games',{title:'Blue Prince'});
+  const s = client(), kid = client();
+  const {id} = (await alex.add(s)).me;
+  await alex.add(kid,{name:'Kit',password:'Kit plays too',device:'Tablet'},'Child');
+  await s.request('games',{title:'Tunic'});
+  const key = async who => (await who.request('tokens',{name:'MCP',scope:'mcp'})).token;
+  const a = await key(alex), b = await key(s);
+  await kid.request('tokens',{name:'MCP',scope:'mcp'},403);
+  const ask = async (token, more = {}) => {
+    const r = await alex.request('../../mcp',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'search_games',arguments:{}}},undefined,{...(token?{authorization:'Bearer '+token}:{}),...more}).catch(e=>e);
+    return r;
+  };
+  const titles = async token => JSON.parse((await ask(token)).result.content[0].text).games.map(g=>g.title);
+  assert.deepEqual(await titles(a),['Blue Prince']);
+  assert.deepEqual(await titles(b),['Tunic']);
+  // a signed-in browser is no key, and neither is a wrong one beside it
+  const refused = async token => assert.match(String(await ask(token)),/401 !== 200|Access unavailable/);
+  await refused(null);
+  await refused('vg_nobody');
+  await alex.act('archive',{id,current:owner.password});
+  await refused(b);
+  assert.deepEqual(await titles(a),['Blue Prince']);
+});
