@@ -9,7 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows, slideStars, holdRows, dragGames } from './touch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -832,8 +832,20 @@ async function readOfflineCopy(path, library) {
   } catch { return null; }
 }
 
-/** A tap the iPhone app answers with a haptic ('selection', 'light', 'success', 'warning'); nothing elsewhere. */
-export const haptic = (kind) => { try { window.vestigoApp?.haptic?.(kind); } catch { /* an older app */ } };
+/**
+ * A haptic in the iPhone app; nothing elsewhere. 'selection': a choice moves on. 'light', 'medium', 'rigid':
+ * something is touched, picked up, set down. 'success', 'warning', 'error': how it went. 'ready' is not felt:
+ * one is about to follow, and iOS wakes the engine so that it lands on time. An app from before 1.3 has only
+ * 'selection', 'light', 'success' and 'warning', and gets the nearest of those.
+ */
+const NEAREST = { medium: 'light', rigid: 'light', error: 'warning', ready: '' };
+export const haptic = (kind) => {
+  try {
+    const app = window.vestigoApp;
+    const k = app?.haptics?.includes(kind) ? kind : NEAREST[kind] ?? kind;
+    if (k) app?.haptic?.(k);
+  } catch { /* an older app */ }
+};
 
 // ---------- toasts / modals ----------
 // A previous action can still be focused or hovered when the next save
@@ -845,7 +857,7 @@ let historyToast = null;
  * error 10s with a close button, `ms: Infinity` until closed. Pointing at it or focusing it pauses the timer.
  */
 export function toast(msg, { action = null, bad = false, ms, once = false } = {}) {
-  if (bad) haptic('warning'); else if (action) haptic('success');
+  if (bad) haptic('error'); else if (action) haptic('success');
   const el = document.createElement('div');
   el.className = `toast${bad ? ' bad' : ''}`;
   const text = document.createElement('span');
@@ -1749,7 +1761,6 @@ function watchTitle(bar, title, pushed) {
 }
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
-  haptic('light');
   if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
 }
 
@@ -2675,7 +2686,7 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     const href = a.getAttribute('href');
     // in the iOS app the gear opens More on top of the page you're on, with Back to it (as a settings button does)
-    if (window.vestigoApp && a.closest('.top-more')) { haptic('selection'); if (current() !== '/more') navigate(href); return; }
+    if (window.vestigoApp && a.closest('.top-more')) { if (current() !== '/more') navigate(href); return; }
     if (a.closest('.lr-nav')) {
       if (href === current() && !location.search) { a.closest('details')?.removeAttribute('open'); return; }
       if (href === '/librarian' && history.state?.lrHome) { history.back(); return; }
@@ -2683,7 +2694,6 @@ document.addEventListener('click', (e) => {
       return;
     }
     const tab = !!a.closest('.tabbar, .top-more');
-    if (tab) haptic('selection');
     // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
     if (tab && window.vestigoApp) { switchTab(href); return; }
     // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
@@ -2764,7 +2774,7 @@ if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
   const menu = () => import('./pages/gamemenu.js');
-  window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
+  window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input), { card: true }); // (card: 'show' also says what its lifted card shows)
   setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
 if (window.vestigoApp) {
@@ -2773,6 +2783,8 @@ if (window.vestigoApp) {
     const { gameMenu } = await import('./pages/gamemenu.js');
     if (await gameMenu({ action: 'show', id })) await gameMenu({ action, id });
   } });
+  slideStars(haptic); dragGames();
+  if (typeof window.vestigoApp.menu === 'function') holdRows(haptic, async (row) => (await import('./pages/gamemenu.js')).sessionMenu(row));
   returnKeys(); scrollHidesKeyboard();
 }
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun

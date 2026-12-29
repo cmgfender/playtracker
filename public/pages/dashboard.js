@@ -605,6 +605,7 @@ function dragRows(host, drop) {
       row.removeEventListener('touchmove', move); row.removeEventListener('touchend', end); row.removeEventListener('touchcancel', end);
       host.classList.remove('sorting');
       rows.forEach((r) => { r.classList.remove('held'); r.style.transform = ''; });
+      if (ev.type === 'touchend') haptic('rigid');
       if (ev.type === 'touchend' && to !== from) drop(from, to);
     };
     row.addEventListener('touchmove', move, { passive: false });
@@ -612,7 +613,7 @@ function dragRows(host, drop) {
     row.addEventListener('touchcancel', end);
     host.classList.add('sorting');
     row.classList.add('held');
-    haptic('light');
+    haptic('medium');
     frame = requestAnimationFrame(roll);
   }, { passive: false });
 }

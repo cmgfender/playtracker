@@ -18,6 +18,7 @@ import { BRAND } from '../brand.js';
 import { DEVICE, PHONE_LAYOUT } from '../device.js';
 import { SHOW_GROUPS } from '../show.js';
 import { startTimerSheet } from './timer.js';
+import { dropFiles } from '../touch.js';
 
 // =====================================================================
 // Settings
@@ -1005,6 +1006,7 @@ Celeste,PC,1:30</pre>
   };
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
+  dropFiles($('#import'), fileInput);
   const folderInput = $('#imp-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');

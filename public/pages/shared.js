@@ -1,7 +1,7 @@
 // Helpers more than one page uses: KPI tiles, session rows and their edit/log dialogs, empty states, achievement icons, series names.
 import {
   esc, gameIdentity, fmtMin, bigTime, fmtHours, fmtDate, fmtTime, dateText, dayLabel, plat, platDot, platTag, cover, icon, api, toast, fail, fieldProblem, modal,
-  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized, cssUrl, stillWanted, openAddGame,
+  rerender, state, sessionGuard, navigate, applyTheme, plural, imgSrc, sized, cssUrl, stillWanted, openAddGame, STATUSES,
 } from '../app.js';
 import { steamDaysSheet, steamDistribution, effectHtml, uncertainSave, reviewSave, expectedGame, changeToast, fixSheet, fixCall, addSayField, mountSay, playthroughHints } from './fix.js';
 import { exactPlaytime, findGame, longerTitle } from '../playtext.js';
@@ -1426,27 +1426,70 @@ export function shareButton(selector, title, text, card = null) {
 export function bindShare(view) {
   view.querySelectorAll('[data-share]').forEach((b) => b.addEventListener('click', async () => {
     const { share: selector, shareTitle: title, shareText: text, shareCard } = b.dataset;
-    if (window.vestigoApp?.share) { window.vestigoApp.share({ selector, title, text }); return; }
-    if (!shareCard) { navigator.share?.({ title, text, url: location.href }).catch(() => {}); return; }
     b.disabled = true;
-    try {
-      const { drawShareCard } = await import('../sharecard.js');
-      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || BRAND.accent;
-      const blob = await drawShareCard(JSON.parse(shareCard), { accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : BRAND.accent });
-      const name = `${title.replace(/[^\w\s-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'vestigo'}.png`;
-      const file = new File([blob], name, { type: 'image/png' });
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title, text }).catch((e) => { if (e?.name !== 'AbortError') throw e; });
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = name;
-        document.body.append(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        toast(`Saved ${name}: a picture to post or send`);
-      }
-    } catch (e) { fail(e); } finally { b.disabled = false; }
+    try { await share({ title, text, selector, card: shareCard ? JSON.parse(shareCard) : null, from: b }); } catch (e) { fail(e); } finally { b.disabled = false; }
   }));
+}
+
+const accentHex = () => {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  return /^#[0-9a-f]{6}$/i.test(accent) ? accent : BRAND.accent;
+};
+const drawn = async (card) => (await import('../sharecard.js')).drawShareCard(card, { accent: accentHex() });
+/** A picture's bytes as the app takes them. */
+const base64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1] || '');
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+/**
+ * The share sheet with `text` and a picture: `card` drawn (sharecard.js), else in the app the part of the page
+ * `selector` picks. `from`: the button it was asked for with (an iPad's sheet points at it). A browser that
+ * can't share a picture saves it.
+ */
+export async function share({ title, text, selector = '', card = null, from = null }) {
+  const app = window.vestigoApp;
+  if (app?.share) {
+    // (an app from before 1.3 takes no picture: it makes its own of the page)
+    const image = card && app.sharesPictures ? await drawn(card).then(base64).catch(() => '') : '';
+    const r = from?.isConnected ? from.getBoundingClientRect() : null;
+    app.share({ selector: image ? '' : selector, title, text, ...(image ? { image } : {}), ...(r?.width ? { rect: { x: r.left, y: r.top, width: r.width, height: r.height } } : {}) });
+    return;
+  }
+  if (!card) { await navigator.share?.({ title, text, url: location.href }).catch(() => {}); return; }
+  const blob = await drawn(card);
+  const name = `${title.replace(/[^\w\s-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'vestigo'}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file], title, text }).catch((e) => { if (e?.name !== 'AbortError') throw e; });
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  toast(`Saved ${name}: a picture to post or send`);
+}
+
+/** A game to share (GET /games/:id): your hours with it, never the address of your server. */
+export function shareGame(g, from = null) {
+  const minutes = g.summary?.total_minutes || 0;
+  const time = fmtMin(minutes);
+  const ach = shows('achievements') && g.achievements?.total ? g.achievements : null;
+  const text = minutes ? `${g.title}: ${time} played, tracked with ${BRAND.name}.` : g.title;
+  const status = g.status !== 'unset' && STATUSES[g.status];
+  return share({ title: g.title, text, from, card: minutes ? {
+    kicker: 'My game time', big: time, bigLabel: 'time played', title: g.title,
+    rows: [
+      status ? ['Status', status.label] : null,
+      g.summary.sessions > 1 ? ['Sessions', g.summary.sessions.toLocaleString()] : null,
+      ach?.unlocked ? ['Achievements', `${ach.unlocked.toLocaleString()} of ${ach.total.toLocaleString()}`] : null,
+      g.rating && shows('ratings') ? ['My rating', `${g.rating / 2} of 5`] : null,
+    ].filter(Boolean),
+  } : null });
 }
 
 /** An amount in the currency of Settings > Appearance ("$59.99"; whole amounts without ".00"). */

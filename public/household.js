@@ -511,6 +511,13 @@ async function copyLink(dialog) {
     feedback.textContent='Link selected. Choose Copy to share it.';
   }
 }
+/** The link to whoever it is for, by Messages, Mail or AirDrop. */
+async function shareLink(dialog) {
+  const text=dialog.querySelector('input[readonly]').value;
+  const r=dialog.querySelector('[data-hh="share"]').getBoundingClientRect();
+  if (window.vestigoApp?.share) { window.vestigoApp.share({title:'',text,rect:{x:r.left,y:r.top,width:r.width,height:r.height}}); return; }
+  await navigator.share({url:text}).catch(()=>{}); // (closed without choosing)
+}
 function reviewPair(pair,member,refresh) {
   const prompt=sheet('Pair '+pair.label+' with '+member.displayName+'?',
     details('This device can read and change the personal library. Confirm the same code appears on both devices.')+
@@ -530,8 +537,9 @@ function invitation(result, refresh, requested) {
   const until = result.expires+clockOffset(result);
   const dialog = sheet(result.kind==='join'?'Invite a device':'Pair device',
     line(result.member,result.member.role+' · '+result.household+(alternative?'':' · '+location.host))+addresses+details('Open this link on a device that can reach the server. It works once and expires at '+time(until)+'.')+
-    `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label>${button('copy','Copy link')}<p class="hh-feedback" role="status"></p>`,
+    `<div class="hh-qr">${qrSvg(url)}</div><label class="hh-field">Private link<input class="input" readonly value="${clean(url)}"></label><div class="row wrap">${button('copy','Copy link')}${window.vestigoApp?.share || navigator.share ? button('share','Share link') : ''}</div><p class="hh-feedback" role="status"></p>`,
     'Done',async key=>{
+      if (key==='share') return shareLink(dialog);
       if (key!=='copy') { dialog.close(); return; }
       return copyLink(dialog);
     },{cancel:false,close:refresh});
