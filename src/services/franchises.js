@@ -143,13 +143,20 @@ const dated = (r) => {
   return r.your_order.games.map((g) => ({ id: g.id, uid: uid.get(g.key), year: g.year }));
 };
 
+/** Whether a series has a game of yours that may be named. */
+const showsGame = (r, unnamed) => r.items.some((it) => [it.game, ...(it.others || [])].some((g) => g && !unnamed.has(g.id)));
+
+/** The names of the series all of whose games are among `unnamed`: naming one would tell of a hidden game. */
+export const unnamedSeries = (db, unnamed, { now = Date.now() } = {}) => new Set(unnamed.size
+  ? [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && !showsGame(r, unnamed)).map((r) => r.name) : []);
+
 /**
  * Every franchise with a game of yours, most played first. `q` filters by name. named: no cover of a hidden
  * game, and no series all of whose games are hidden.
  */
 export function franchiseList(db, { q = '', limit = 500, now = Date.now(), named = false } = {}) {
   const unnamed = unnamedGames(db, named);
-  const seen = (r) => !unnamed.size || r.items.some((it) => [it.game, ...(it.others || [])].some((g) => g && !unnamed.has(g.id)));
+  const seen = (r) => !unnamed.size || showsGame(r, unnamed);
   const want = normalizeTitle(q);
   const all = [...franchiseIndex(db, { now }).values()].filter((r) => r.totals.games > 0 && seen(r) && (!want || normalizeTitle(r.name).includes(want)));
   all.sort((a, b) => b.totals.minutes - a.totals.minutes || b.totals.games - a.totals.games || a.name.localeCompare(b.name));

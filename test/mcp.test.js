@@ -154,6 +154,16 @@ describe('MCP', () => {
       const list = await ask('series', {});
       assert.deepEqual(list.series.map((f) => [f.name, f.next]), [['Mass Effect', null]], 'nor a series all of whose games are hidden');
       assert.doesNotMatch(JSON.stringify(await ask('series', { name: 'Mass Effect' })), /Mass Effect 2/);
+      // five series played, the fifth known only by a hidden game: counted, and not named by its trophy
+      for (const [i, title] of ['Halo Infinite', 'Forza Horizon 5', 'Hollow Knight', 'Hades'].entries()) {
+        const g = await addGame(own, title);
+        await logSession(own, g, Date.now() - (1.8 - i * 0.3) * DAY, 60);
+        if (title === 'Hades') await own.patch(`/games/${g}`, { hidden: true });
+      }
+      const fifth = async (q) => (await own.get(`/stats/milestones?all=true${q}`)).reached.filter((m) => m.kind === 'series').map((m) => m.text);
+      assert.deepEqual(await fifth(''), ['Your 5th series: Hades'], 'your own page says it');
+      assert.deepEqual(await fifth('&hidden=unnamed'), []);
+      assert.doesNotMatch(JSON.stringify(await ask('milestones', { limit: 50 })), /Hades/);
     } finally { await own.close(); }
   });
 
