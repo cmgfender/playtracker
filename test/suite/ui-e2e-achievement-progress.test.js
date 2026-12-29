@@ -38,7 +38,7 @@ describe('Vestigo web UI, progress towards locked achievements', { skip: skipRea
         assert.deepEqual(await next.locator('.ttl').allTextContents(), ['Collector', 'Sharpshooter', 'A long road with a name that goes on and on']);
         assert.deepEqual(await next.locator('.ach-now span').allTextContents(), ['9 of 10', '37 of 50', '125,000 of 1,000,000']);
         await page.locator('.ach-locked summary').click();
-        const locked = page.locator('[data-locked]');
+        const locked = page.locator('[data-locked]'); await locked.locator('.ach-now').first().waitFor(); // (filled once it has opened)
         assert.deepEqual(await locked.locator('.ach-now span').allTextContents(), ['98 of 99', '9 of 10', '37 of 50', '125,000 of 1,000,000', '1 of 100']);
         const secret = locked.locator('.ach-row.secret');
         assert.equal(await secret.locator('.ach-now.blur[aria-hidden]').count(), 1);
