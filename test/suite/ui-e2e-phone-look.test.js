@@ -165,8 +165,10 @@ describe('the iPhone app answers as iOS does', UI, () => {
         const r = el.getBoundingClientRect(); const x = r.left + 40; const y = r.top + 10;
         const fire = (type, to) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: to }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
         fire('touchstart', y);
-        for (let i = 1; i <= 4; i++) { fire('touchmove', y + 20 * i); await new Promise((f) => setTimeout(f, 16)); }
-        fire('touchend', y + 80);
+        // (1.25px a millisecond by the clock, however long each step takes on a busy machine)
+        const t0 = performance.now(); let to = y;
+        while (to < y + 80) { await new Promise((f) => setTimeout(f, 16)); to = y + 1.25 * (performance.now() - t0); fire('touchmove', to); }
+        fire('touchend', to);
         return { ms: parseFloat(m.style.getPropertyValue('--out-ms')), closing: m.parentElement.classList.contains('closing'), run: getComputedStyle(m).animationDuration };
       });
       assert.ok(out.closing, 'a short, quick throw closes it');
