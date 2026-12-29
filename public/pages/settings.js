@@ -774,9 +774,10 @@ Celeste,PC,1:30</pre>
         <div class="card set-pane cells" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           ${[['Everything, to move or keep', 'Every game, session and achievement (JSON). Import it in another Vestigo', '/api/v1/export', 'Download everything as JSON'],
     ['For a spreadsheet', 'One row for each game (CSV), for Excel or Google Sheets', '/api/v1/export?format=csv', 'Download a CSV for a spreadsheet'],
+    ['For Ryot', 'Games matched to IGDB (JSON), for Ryot’s Media history import. Import it once: a second time adds everything again', '/api/v1/export/ryot', 'Download a file for Ryot'],
     ...(bk?.can_download === false ? [] : [['A full backup', 'The library file itself (SQLite), with your settings and account sign-ins. Keep it private', '/api/v1/backup', 'Download a full SQLite backup']]),
   ].map(([title, desc, href, says]) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><a class="btn sm" href="${href}" download aria-label="${says}">${icon('download')}Download</a></div>`).join('')}
-          <p class="small muted">The first two leave out hours estimated from achievements. After an import of everything they are worked out again, for most games once you sign in to the same accounts, so your playtime may look lower until then.${bk?.can_download === false ? ' Full backups download once <a class="link" href="#security">a password is set</a>: each holds your account keys.' : ''}</p>
+          <p class="small muted">The first three leave out hours estimated from achievements. After an import of everything they are worked out again, for most games once you sign in to the same accounts, so your playtime may look lower until then.${bk?.can_download === false ? ' Full backups download once <a class="link" href="#security">a password is set</a>: each holds your account keys.' : ''}</p>
           <p class="small muted">${window.vestigoApp?.demo ? 'You’re viewing the sample library. Exports contain sample data only.'
             : onDevice ? `Your library is on this ${DEVICE}. Check iCloud status in App settings before switching devices or removing the app.`
             : bk && !bk.dir ? 'This server keeps the library in memory. Restarting it clears the library.'

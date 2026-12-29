@@ -110,7 +110,7 @@ describe('Settings, found and understood', { skip: skipReason || false }, () => 
   }));
 
   test('each download says what it is, and fits a phone', () => at('export', PHONE, async (page) => {
-    assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/backup']);
+    assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/export/ryot', '/api/v1/backup']);
     const o = await overflow(page);
     assert.equal(o.culprit, null);
     assert.ok(o.doc <= PHONE.width);
