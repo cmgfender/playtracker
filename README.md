@@ -54,6 +54,8 @@ The biggest release yet. Each line links to how to use it.
 | **More Steam history** | Family-shared games, the day you first played, and Steam's Year in Review place old hours better | [Steam](docs/PLATFORMS.md) |
 | **PS3 and PS Vita** | Games with a trophy earned come in, with trophies and dates | [Connecting platforms](#connecting-platforms) |
 | **Settings that find things** | Search in plain words, such as "wrong hours", and a Connected apps group | [Every setting](#every-setting) |
+| **An iPhone and iPad app that feels like one** | Slide along charts to read them and along stars to rate, jump through Library by letter, and fold the iPad's sidebar | [Tutorial 14](#14-use-it-on-iphone-ipad-and-apple-tv) |
+| **Easier with VoiceOver and large text** | Households, trophies and charts are read out properly, grey text is easier to read, and large text fits | [FAQ](#faq) |
 | **Paywalls removed** | Every feature of the iPhone, iPad and Apple TV apps is open | [Tutorial 14](#14-use-it-on-iphone-ipad-and-apple-tv) |
 
 It is also quicker with large libraries, needs less memory on small machines, keeps syncing when a platform sends something odd, and closes several security gaps. The full list is in **System › Release notes** in the app.
@@ -518,7 +520,7 @@ Old play is history. It never lands on today, and it never changes your streak. 
 
 1. Go to **Settings › Import**.
 2. Open the section you're moving from (a launcher or emulator, a play time tracker, or another tracker) to see which file or folder it needs.
-3. Choose the file. You see how your library would change, and nothing is saved yet.
+3. Choose the file, or drop it on the page. You see how your library would change, and nothing is saved yet.
 4. If it looks right, import it.
 
 Four that take a little preparation:
@@ -595,7 +597,7 @@ It gets better with two things: ratings (40 or more, and it starts to guess your
 ### 13. Tell your story
 
 - **Name an era.** **You › Legends › Add an era**. Give it a name and two dates, such as College, September 2008 to June 2012. Vestigo tells you what defined it. It also finds eras in your play and offers them.
-- **Look back at a year or a month.** **You › Year in review**. **Share** makes a picture of it.
+- **Look back at a year or a month.** **You › Year in review**. **Share** makes a picture of it. A game has **Share** in its **⋯** menu.
 - **Follow a maker, a console generation or a trend.** Legends tells your years with Nintendo, the Xbox 360 era or battle royale the same way.
 - **Follow a series.** Open any series in **Legends** to see every game in it, what you've played and what to play next.
 
@@ -621,6 +623,24 @@ These pages read the dates of your old hours, so do [tutorial 3](#3-set-dates-fo
 | **Swipe** | A session to edit or delete it, a game to add play or make it a favorite |
 | **iPad keyboard** | `⌘N` add play, `⌘F` search, `⌘R` sync now, `⌘[` back, `⌘1` to `⌘5` for the tabs |
 | **App settings** | A weekly recap, play sessions in your calendar, your games in iPhone search, and switching between your server and the device |
+
+**Getting around on iPhone**
+
+| To | Do this |
+|---|---|
+| Read a chart | Slide a finger along it. The day and its hours follow your finger. Hold the year's heatmap for a moment first, because it also scrolls. |
+| Rate a game | Slide along its stars, or tap one |
+| Jump to a letter | Sort Library **A–Z** as a list. With 20 games or more, the letters are down the right edge: touch or slide along them. |
+| Narrow a search | Choose **All**, **Games**, **Series** or **Pages**. **Recent searches** are kept on this device only, and you can clear them. |
+| Go back to the start of a tab | Tap the open tab. Tap again to go to the top. |
+| See more of a long sheet | Pull it up by the bar at its top. Pull down to make it smaller, and again to close it. |
+| Do more with a game or a session | Hold it. A game offers a timer and **Share**, a session **Edit** and **Remove**. |
+
+**Getting around on iPad**
+
+- **Hide sidebar**, beside the logo, folds the sidebar to a strip of icons. It stays that way until you unfold it.
+- Turn the iPad or resize the window, and the row you were reading stays in place.
+- With a keyboard, the arrow keys move between covers in Library, and down from the search box into them. `?` lists the other keys.
 
 **Apple TV ([in beta](#help-test-ios-and-apple-tv))**
 1. Open Vestigo on the TV and choose your server. If your server has a password, the TV shows six letters.
@@ -837,6 +857,7 @@ Each game then shows what an hour of it cost, and Insights compares them. Set th
 | **Something disappeared from every page** | Look in **Settings › What to show**. Hidden games are in **Library › More › Include hidden**. |
 | **My GOG file is refused** | Exit Galaxy first. A database over 64 MB is too large: use the export script instead. |
 | **My Overwatch file isn't recognized** | The page has to be in English. Ask Blizzard for it again with your account set to English. |
+| **My assistant can't connect** | Check that the address ends in `/mcp`, and use an **MCP key**: other tokens don't work there. An assistant on a website also needs an `https` address it can reach. |
 | **A 403 at my own domain name** | Without a password, Vestigo only answers to local names. Set a password, or list the name in `VESTIGO_ALLOWED_HOSTS`. |
 | **Something else** | Open **Settings › System** for the error log and **Diagnostics**, then see [Help & contact](#help--contact). |
 
@@ -1400,6 +1421,12 @@ Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) runs on iPh
 
 **Is it free?**
 The server is free and MIT-licensed, and the paywalls are removed from the iPhone, iPad and Apple TV apps. There are no ads, no sign-up and no tracking, and your data stays with you.
+
+**Does it work with a screen reader, large text or a keyboard?**
+It is meant to. Its pages are scanned with an automated accessibility checker, in light and dark and with text up to 200%, and there are [keyboard shortcuts](#keyboard-shortcuts). It hasn't been tried with every screen reader, so if something is hard to use, please [tell me](#help--contact).
+
+**Can I ask Claude or another assistant about my games?**
+Yes, with a key you make in Settings. It only reads unless you let it make changes, and hidden games stay out. See [Connect an assistant](#connect-an-assistant-mcp).
 
 **Can my family use one server?**
 Yes. A household gives each person a private library with their own accounts, on one server. See [tutorial 18](#18-share-one-server-with-your-household).
