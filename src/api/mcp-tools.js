@@ -6,6 +6,7 @@ import { HttpError, fmtMinutes } from '../util.js';
 import { hiddenGames, dayKey, roomFor } from '../services/stats.js';
 import { flushRollups } from '../services/rollup.js';
 import { gameNamed, loggedOver } from '../services/homeassistant.js';
+import { franchiseList } from '../services/franchises.js';
 import { correction } from '../services/changes.js';
 import { providers } from '../providers/index.js';
 import { PLAYED_ON } from '../services/playedon.js';
@@ -38,6 +39,8 @@ const PLATFORM = text('One platform by its key, such as steam, xbox, psn or nint
 const RANGE = text('week, month, year (each: this one so far), all, 30d (any number of days), year:2026 or month:2026-05', { pattern: '^(week|month|year|all|[0-9]{1,5}d|year:[0-9]{4}|month:[0-9]{4}-(0[1-9]|1[0-2]))$' });
 const DAY = (description) => text(description, { pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' });
 
+const realDay = (v) => { const [y, m, d] = v.slice(0, 10).split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toISOString().startsWith(v.slice(0, 10)); };
+
 /** What is wrong with the arguments by the tool's own schema (the few keywords used here), or null. */
 function argumentFault(schema, args) {
   for (const k of schema.required || []) if (args[k] === undefined) return `${k} is required`;
@@ -49,6 +52,8 @@ function argumentFault(schema, args) {
     if (s.enum && !s.enum.includes(v)) return `${k} must be one of ${s.enum.join(', ')}`;
     if (s.type === 'string' && v.length > s.maxLength) return `${k} is too long`;
     if (s.pattern && !new RegExp(s.pattern).test(v)) return `${k} is not in the right form: ${s.description}`;
+    // (February 31 would be read as March 3)
+    if (['from', 'to', 'ended_at'].includes(k) && !realDay(v)) return `${k} is not a day that exists`;
     if (v < s.minimum || v > s.maximum) return `${k} must be from ${s.minimum} to ${s.maximum}`;
   }
   return null;
@@ -114,7 +119,7 @@ const TOOLS = [
       copies: (g.entries || []).filter((e) => !e.excluded).map((e) => ({ platform: e.platform_label || label(e.platform), minutes: e.playtime_min, last_played: day(e.last_played_at), achievements: achievementsOf(e.achievements) || undefined })),
       achievements: achievementsOf(g.achievements),
       released: m?.release_date ? day(m.release_date) : undefined, about: m?.summary ? String(m.summary).slice(0, 600) : undefined,
-      series: g.franchise ? { name: g.franchise.name, position: g.franchise.position, of: g.franchise.of, next: g.franchise.next?.title } : null,
+      series: g.franchise ? { name: g.franchise.name, position: g.franchise.position, of: g.franchise.of, next: x.next(g.franchise.next)?.title } : null,
       forecast: f?.available ? { percent: f.percent, remaining_minutes: f.remaining_minutes, text: f.text } : null,
       latest_sessions: g.sessions.filter((s) => s.kind === 'play').map(sessionLine),
       minutes_by_month: (g.series || []).filter((s) => s.minutes).slice(-24).map((s) => ({ month: s.key, minutes: s.minutes, estimated: s.estimated || undefined })),
@@ -206,7 +211,7 @@ const TOOLS = [
       mode: r.mode_label, understood: r.asked?.understood, not_understood: r.asked?.ignored?.length ? r.asked.ignored : undefined, considered: r.considered,
       picks: x.shown(r.picks).map((p) => ({
         game_id: p.game_id, title: p.title, platforms: labels(p.platforms), status: status(p.status), minutes_played: p.minutes, typical_story_minutes: p.commitment?.minutes,
-        typical_session_minutes: p.typical_session_minutes, last_played: day(p.last_played_at), about: p.about || undefined, reasons: p.reasons.map((q) => q.text),
+        typical_session_minutes: p.typical_session_minutes, last_played: day(p.last_played_at), about: p.about || undefined, reasons: p.reasons.map((q) => q.text).filter(x.unnamed),
       })),
     };
   }),
@@ -223,8 +228,8 @@ const TOOLS = [
     return { releases: x.shown(r.releases).map((g) => ({ game_id: g.game_id ?? undefined, title: g.title, on: g.on, out: g.out })), without_a_date: r.undated };
   }),
   tool('series', 'Game series', 'Without a name: the series played most. With one: its games in order, which are played or missing, and what to play next.', { name: text('The series, such as Zelda or Mass Effect'), limit: whole(1, 50, 'Without a name: how many (default 15)') }, async (x, a) => {
-    const line = (f) => ({ name: f.name, games: f.games, played: f.played, finished: f.finished, minutes: f.minutes, next: f.next ? { title: f.next.title, year: f.next.year, owned: f.next.owned } : null });
-    const l = await x.get('/franchises', { q: a.name, limit: a.name ? 5 : a.limit ?? 15 });
+    const line = (f) => ({ name: f.name, games: f.games, played: f.played, finished: f.finished, minutes: f.minutes, next: x.next(f.next) && { title: f.next.title, year: f.next.year, owned: f.next.owned } });
+    const l = franchiseList(x.db, { q: a.name, limit: a.name ? 5 : a.limit ?? 15, named: true });
     if (!a.name) return { total: l.total, series: l.items.map(line) };
     if (!l.items.length) throw new HttpError(404, `No game of a series called “${a.name.slice(0, 80)}” is in the library.`);
     const f = await x.get(`/franchises/${l.items[0].id}`);
@@ -292,6 +297,10 @@ export async function callTool(name, args, { app, router, write, pause }) {
     get: async (path, query) => { const out = await route('GET', path, { query }); return typeof out?.toJSON === 'function' ? out.toJSON() : out; },
     send: (method, path, body) => { try { return route(method, path, { body }); } finally { flushRollups(db); } },
     game: (a) => gameNamed(db, a),
+    /** A series' next game, or null when it is one that may not be named. */
+    next: (n) => (n && (n.game_id == null || visible(n.game_id)) ? n : null),
+    /** Whether a sentence leaves every hidden game out: a reason for one game can name another. */
+    unnamed: (said) => ![...hiddenGames(db)].some((id) => said.includes(db.prepare('SELECT title FROM games WHERE id = ?').get(id).title)),
     /** The rows whose game may be named (nothing for a missing one). */
     shown: (rows) => (rows || []).filter((r) => r && (r.game_id == null || visible(r.game_id))),
   }, args);
