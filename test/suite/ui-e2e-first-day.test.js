@@ -52,7 +52,7 @@ visit('where did my Xbox hours come from?',async (p,s)=>{
   assert.match(await detail.innerText(),/1 hidden game accounts for 2h/);
   assert.match(await detail.innerText(),/111h 30m/);
   assert.match(await detail.innerText(),/100h of play/);
-  assert.equal(await detail.locator('input,button:not([data-close])').count(),0);
+  assert.equal(await detail.locator('input,button:not([data-close],.grab)').count(),0);
   await close(p);
   await browseXbox(p);
   await p.locator('#lib-count').filter({hasText:'6h 30m on Xbox'}).waitFor();

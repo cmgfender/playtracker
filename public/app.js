@@ -1631,7 +1631,7 @@ function showView(view) {
   if (!view.isConnected) return;
   const back = $('#app .main.back');
   // (scrolled meanwhile: it goes on from there, not from where it was left)
-  if (back) scrolledOn = Math.abs(window.scrollY - back.shownAt) > 2 ? window.scrollY : null;
+  if (back) scrolledOn = back.touched.signal.aborted && Math.abs(window.scrollY - back.shownAt) > 2 ? window.scrollY : null;
   $$('#app .main.leaving').forEach((v) => v.remove());
   view.hidden = false;
 }
@@ -1677,11 +1677,11 @@ function showLeft() {
   if (kept?.view.day !== drawnOn) return null; // (yesterday's Today is not today's)
   const { view } = kept;
   $$('#app .main.leaving').forEach((v) => v.remove());
-  view.classList.add('back', 'measured');
+  view.classList.add('back', 'measured'); // (measured as long as it stands in: rows that guess their height move the rest)
   $('#view').before(view);
   window.scrollTo({ top: history.state?.y || 0 });
-  requestAnimationFrame(() => requestAnimationFrame(() => view.classList.remove('measured')));
   view.shownAt = window.scrollY;
+  view.touched = untilTouched();
   return kept;
 }
 
