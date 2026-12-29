@@ -1,6 +1,6 @@
 import { ProviderError } from './http.js';
 import { baseUrl, addressProblem } from './address.js';
-import { exactSession, sittings } from '../services/sync/exact.js';
+import { exactSession, sittings, SITTING_GAP } from '../services/sync/exact.js';
 import { normalizeTitle } from '../services/titles.js';
 import { text } from '../services/achievements.js';
 
@@ -133,18 +133,50 @@ export const homeassistant = {
 
     const upto = Date.now() - LAG;
     const read = {}; // { sensor: how far it was read }, for the sensors still named
+    const awaiting = [], gaps = [];
     const spells = [];
     for (const s of sensors) {
-      const from = Math.max(account.state?.read?.[s.entity] || 0, upto - BACK);
-      const states = [];
-      for (let a = from; a < upto; a += STEP) {
+      const previous = account.state?.read?.[s.entity];
+      const from = Math.max(previous || 0, upto - BACK);
+      const history = async (a, upto) => {
         const r = await ask(`/history/period/${new Date(a).toISOString()}?${new URLSearchParams({ filter_entity_id: s.entity, end_time: new Date(Math.min(a + STEP, upto)).toISOString(), significant_changes_only: '0' })}&minimal_response&no_attributes`);
-        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string'))) throw unknown();
+        // (a change without a time it can be placed at would be passed over, and the play it began lost
+        // for good: this part is read again next time instead)
+        const placed = (y) => { const t = time(y?.last_changed ?? y?.last_updated); return t != null && t <= Date.now() + DAY; };
+        if (!Array.isArray(r) || r.some((x) => !Array.isArray(x) || x.some((y) => typeof y?.state !== 'string' || !placed(y)))) throw unknown();
         // (each part begins with the state at its start, which the part before it has too)
-        states.push(...r.flat());
+        // Minimal responses may omit the id after the first change, but must never name another sensor.
+        if (r.length > 1 || r.some((x) => x.some((y) => y.entity_id != null && y.entity_id !== s.entity))) throw unknown();
+        return r[0] || [];
+      };
+      // A recorder with no history on the first read may simply be starting up.
+      // Probe just the latest interval until it answers, then recover the original history once.
+      const waiting = account.state?.awaiting_history?.includes(s.entity);
+      let start = from;
+      if (waiting) {
+        if (from >= upto || !(await history(Math.max(from, upto - STEP), upto)).length) {
+          awaiting.push(s.entity);
+          read[s.entity] = Math.max(from, upto);
+          continue;
+        }
+        start = upto - BACK;
       }
-      // (it always says how a sensor stood at the start: no answer at all is one to ask again)
-      read[s.entity] = states.length || !account.state?.read?.[s.entity] ? upto : from;
+      const states = [];
+      let gap = false;
+      for (let a = start; a < upto; a += STEP) {
+        const page = await history(a, upto);
+        // Each part after the first known state should include the sensor at the boundary.
+        // Never infer an end across a hole or move the cursor beyond a missing page.
+        if (!page.length && states.length) { gap = true; break; }
+        states.push(...page);
+      }
+      if (gap) {
+        gaps.push(s.entity);
+        read[s.entity] = start;
+        continue;
+      }
+      if (!states.length && (!previous || waiting)) awaiting.push(s.entity);
+      read[s.entity] = states.length || !previous ? upto : from;
       for (const p of spellsOf(states, s, upto)) {
         if (p.end - p.start <= STUCK) spells.push({ ...p, entity: s.entity });
         // (still stuck: read from its start next time too, or the rest of it would look like a new, shorter one)
@@ -158,15 +190,37 @@ export const homeassistant = {
       if (!games.has(k)) games.set(k, { title: p.title, spells: [] });
       games.get(k).spells.push(p);
     }
+    const pending = ctx.pendingSensorPlays?.() || [];
     const items = []; let left = 0;
     for (const [extId, g] of games) {
-      const list = sittings(g.spells);
+      const list = sittings(g.spells, SITTING_GAP, { keepSpells: true });
       // (one that may still be going on waits, whole, for a later sync)
       const open = list.length && list[list.length - 1].end > upto - SETTLED ? list.pop() : null;
-      if (open) for (const p of g.spells) if (p.start >= open.start) read[p.entity] = Math.min(read[p.entity], p.start);
+      if (open) for (const p of open.spells) read[p.entity] = Math.min(read[p.entity], p.start);
       if (ctx.elsewhere?.(g.title)) { left++; continue; }
       const existing = ctx.getEntry(extId);
-      const sessions = list.map((s) => exactSession({ key: s.start, ...s })).filter(Boolean);
+      const sessions = [];
+      for (const sitting of list) {
+        // A platform may have just one observation, at the very start.
+        if (pending.some(p => p.key === extId && p.start < sitting.end && (p.end > sitting.start || p.start === sitting.start))) {
+          // Re-read just the sensors that contributed. On the next pass
+          // the platform can own it, a saved timer can match it, or we
+          // can still import it after a discarded timer or missing game.
+          for (const p of sitting.spells) read[p.entity] = Math.min(read[p.entity], p.start);
+          continue;
+        }
+        const session = exactSession({ key: sitting.start, ...sitting });
+        if (!session) continue;
+        // Near-simultaneous sensors can disagree at both edges. A linked tracker
+        // must cover at least the longest whole reading. Keep the union intact
+        // when no tracker matches, and never shorten separate or paused plays.
+        const parts = sitting.spells;
+        if (parts.length > 1 && parts.some(p => p.entity !== parts[0].entity)
+          && parts.every(p => p.end > parts.at(-1).start && p.start - sitting.start < SITTING_GAP && sitting.end - p.end < SITTING_GAP)) {
+          session.sensorSpan = parts.reduce((n, p) => Math.max(n, p.end - p.start), 0);
+        }
+        sessions.push(session);
+      }
       if (!sessions.length) continue;
       items.push({
         extId, title: text(g.title, 300), iconUrl: null, coverUrl: null, sessions,
@@ -175,8 +229,11 @@ export const homeassistant = {
       });
     }
     return {
-      items, state: { ...account.state, read, homeassistant_user: base }, complete: true,
-      warning: missing.length ? `Home Assistant has no sensor called ${missing.join(' or ')} right now.` : null,
+      items, state: { ...account.state, read, awaiting_history: awaiting, homeassistant_user: base }, complete: true,
+      warning: [
+        missing.length && `Home Assistant has no sensor called ${missing.join(' or ')} right now.`,
+        gaps.length && `Home Assistant returned incomplete history for ${gaps.join(', ')}. These sensors will be checked again next sync.`,
+      ].filter(Boolean).join(' ') || null,
       info: { titles: items.length, left_to_other_accounts: left },
     };
   },

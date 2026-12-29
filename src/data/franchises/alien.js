@@ -1,0 +1,50 @@
+// Alien, with the Alien vs. Predator games. Strict: Alien Hominid and others share its name but are not in it. The format is described in ../franchises.js.
+export default {
+  id: 'alien', name: 'Alien', aliases: ['Alien', 'Aliens', 'Alien vs. Predator', 'Aliens vs. Predator'],
+  prefix: ['alien isolation', 'alien rogue incursion', 'aliens colonial marines', 'aliens dark descent', 'aliens fireteam', 'aliens infestation', 'alien vs predator', 'aliens vs predator', 'aliens versus predator'],
+  eras: [
+    ['Alien', 'Games of the films', 'From the Atari 2600 to PlayStation, mostly retelling the films'],
+    ['Aliens versus Predator', 'Against the Predator', 'Rebellion and Monolith set marines, aliens and Predators against each other'],
+    ['Aliens: Infestation', 'New stories', 'Stories of their own around the films, from Colonial Marines and Isolation on'],
+  ],
+  guide: {
+    about: 'Games of the Alien films, by many studios. The early ones retell a film; the later ones tell new stories in the same world, as survival horror or as shooters about marines.',
+    start: 'Alien: Isolation for the fear of the first film, Aliens: Fireteam Elite for co-op with marines. The stories stand alone.',
+    lines: [
+      ['Marines', 'Shooters and tactics with the Colonial Marines', ['Aliens: Infestation', 'Aliens: Colonial Marines', 'Aliens: Fireteam Elite', 'Aliens: Dark Descent', 'Aliens: Fireteam Elite 2']],
+      ['Against the Predator', 'Marines, aliens and Predators', ['Alien vs Predator', 'Aliens versus Predator', 'Aliens versus Predator 2', 'Aliens versus Predator: Extinction', 'Aliens vs. Predator (2010)']],
+    ],
+  },
+  look: ['#16321f', '#9fd14a'],
+  strict: true,
+  map: {
+    kind: 'lanes', title: 'The films, and what lies between them',
+    note: 'The early games replay a film. The later ones fill in the story around them.',
+    rows: [
+      ['From the films', 'The films, played', ['Alien', 'Alien (1984)', 'Aliens: The Computer Game', 'Alien 3', 'Alien Trilogy', 'Alien Resurrection']],
+      ['New stories', 'Around the films', ['Aliens: Infestation', 'Aliens: Colonial Marines', 'Alien: Isolation', 'Aliens: Fireteam Elite', 'Aliens: Dark Descent', 'Alien: Rogue Incursion', 'Aliens: Fireteam Elite 2']],
+      ['Against the Predator', 'Marines, aliens and Predators', ['Alien vs Predator', 'Aliens versus Predator', 'Aliens versus Predator 2', 'Aliens versus Predator: Extinction', 'Aliens vs. Predator (2010)']],
+    ],
+  },
+  entries: [
+    [1982, 'Alien'],
+    [1984, 'Alien (1984)'],
+    [1986, 'Aliens: The Computer Game'],
+    [1992, 'Alien 3', 'main', { aka: ['Alien³'] }],
+    [1994, 'Alien vs Predator', 'spinoff'],
+    [1996, 'Alien Trilogy'],
+    [1999, 'Aliens versus Predator', 'spinoff', { aka: ['Aliens versus Predator Classic 2000'] }],
+    [2000, 'Alien Resurrection'],
+    [2001, 'Aliens versus Predator 2', 'spinoff'],
+    [2003, 'Aliens versus Predator: Extinction', 'spinoff'],
+    [2010, 'Aliens vs. Predator (2010)', 'spinoff'],
+    [2011, 'Aliens: Infestation'],
+    [2013, 'Aliens: Colonial Marines'],
+    [2014, 'Alien: Isolation'],
+    [2019, 'Alien: Blackout', 'spinoff'],
+    [2021, 'Aliens: Fireteam Elite'],
+    [2023, 'Aliens: Dark Descent'],
+    [2024, 'Alien: Rogue Incursion', 'main', { aka: ['Alien: Rogue Incursion VR', 'Alien: Rogue Incursion Evolved Edition'] }],
+    [2026, 'Aliens: Fireteam Elite 2'],
+  ],
+};

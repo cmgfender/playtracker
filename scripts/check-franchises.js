@@ -50,6 +50,8 @@ for (const f of FRANCHISES) {
     for (const x of o.includes || []) if (!set.has(x)) say(f, `${t}: includes ${x}, no entry`);
     if (o.includes && k !== 'collection') say(f, `${t}: only a collection includes`);
     if (o.era && !(f.eras || []).some((e) => e[1] === o.era)) say(f, `${t}: era ${o.era} is not one of its eras`);
+    for (const x of o.complete || []) if (!set.has(x) || x === t) say(f, `${t}: complete ${x} is no other entry`);
+    for (const x of o.expansions || []) if (set.has(x)) say(f, `${t}: expansion ${x} is an entry too`);
     for (const a of o.aka || []) if (typeof a !== 'string') say(f, `${t}: aka must be titles`);
   });
   const starts = (f.eras || []).map((e) => titles.indexOf(e[0]));
@@ -64,9 +66,10 @@ for (const f of FRANCHISES) {
   // the guide: plain sentences, and lines (2 or more entries each, in release order) naming entries
   if (f.guide) {
     const gd = f.guide;
-    for (const k of Object.keys(gd)) if (!['about', 'start', 'lines'].includes(k)) say(f, `guide: unknown field ${k}`);
+    for (const k of Object.keys(gd)) if (!['about', 'start', 'lines', 'links'].includes(k)) say(f, `guide: unknown field ${k}`);
     for (const k of ['about', 'start']) if (gd[k] != null && (typeof gd[k] !== 'string' || !/[.!?]$/.test(gd[k].trim()) || gd[k].length > 320)) say(f, `guide.${k}: a sentence or two ending in a full stop, at most 320 characters`);
     if (!gd.about) say(f, 'guide.about is required');
+    for (const [name, url, note] of gd.links || []) if (!name || !/^https:\/\/[^\s"<>]+$/.test(url || '') || !note) say(f, `guide link ${name}: [name, https address, what is there]`);
     const names = new Set();
     for (const l of gd.lines || []) {
       const [name, note, ts] = Array.isArray(l) ? l : [];

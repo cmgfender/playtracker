@@ -86,6 +86,7 @@ export function readSqlite(buf, wal = null) {
   /** Every cell of a table's tree as [rowid, record], each page visited once. */
   function* cells(root) {
     const seen = new Set();
+    let room = most; // what all the rows together can hold: no more than the file, or it lists one row over and over
     const stack = [root];
     while (stack.length) {
       const n = stack.pop();
@@ -111,7 +112,7 @@ export function readSqlite(buf, wal = null) {
       for (let i = 0; i < count; i++) {
         let at = page.readUInt16BE(first + i * 2); let length; let rowid;
         [length, at] = varint(page, at); [rowid, at] = varint(page, at);
-        if (length < 0 || length > most) throw damaged();
+        if (length < 0 || (room -= length) < 0) throw damaged();
         const inside = usable - 35;
         let here = length;
         if (length > inside) {

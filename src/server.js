@@ -8,14 +8,18 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { openDb, SCHEMA_VERSION, fullDisk } from './db.js';
+import { openDb, SCHEMA_VERSION, fullDisk, libraryReplaced } from './db.js';
+import { GameStats } from './services/gamestats.js';
 import { noteLeft } from './services/filecheck.js';
-import { Backups, backupBeforeUpgrade } from './services/backup.js';
+import { Backups, backupBeforeUpgrade, memberBackupDir } from './services/backup.js';
 import { WeeklySummary } from './services/digest.js';
-import { Igdb } from './services/igdb.js';
+import { Igdb, tidyTimes } from './services/igdb.js';
+import { SteamReviews } from './services/steamreviews.js';
+import { SteamTags } from './services/steamtags.js';
 import { sendSummary } from './services/webhook.js';
 import { Alerts } from './services/alerts.js';
 import { YamtrackSync } from './services/yamtrack.js';
+import { GameTrackProfile } from './services/gametrackprofile.js';
 import { Reporting } from './services/reporting.js';
 import { withFacts } from './services/facts.js';
 import { Settings } from './services/settings.js';
@@ -23,18 +27,22 @@ import { SyncService } from './services/sync.js';
 import { Prepare } from './services/prepare.js';
 import { GiveBack } from './services/giveback.js';
 import { Answers, trackLibraryState } from './services/answers.js';
-import { keepAnswers } from './services/stats.js';
+import { keepAnswers, roomFor } from './services/stats.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { timerPlaying } from './services/timer.js';
 import { Auth, parseCookies } from './auth.js';
+import { Household } from './household.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
 import { registerRoutes } from './api/routes.js';
-import { HttpError } from './util.js';
+import { mcpAnswer, MCP_BODY_LIMIT } from './api/mcp.js';
+import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
+import { fixOldTimes } from './services/old-times.js';
+import { spreadOldMemories } from './services/memory-spread.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
@@ -287,7 +295,7 @@ function discardRejectedUpload(req, res) {
 const ASYNC_GZIP_BYTES = 64 * 1024;
 
 function sendJson(req, res, status, data) {
-  const body = Buffer.from(JSON.stringify(data));
+  const body = Buffer.from(data instanceof JsonText ? data.text : JSON.stringify(data));
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
   const send = (b) => { headers['Content-Length'] = b.length; res.writeHead(status, headers); res.end(b); };
   if (body.length <= 1024 || !acceptsEncoding(req.headers['accept-encoding'], 'gzip')) return send(body);
@@ -338,11 +346,16 @@ export function hostAllowed(header, { allowed = env('ALLOWED_HOSTS', ''), cors =
  * dbFile: undefined = from the environment and the data folder (resolveDbFile).
  * password: undefined = VESTIGO_PASSWORD / PLAYTRACKER_PASSWORD; passwordEnv names the variable a given one stands for.
  */
-export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, runtime = 'server', platforms = null, answersFile = null, dev = process.env.NODE_ENV === 'development' } = {}) {
+export function createApp({ dbFile, password, passwordEnv, log: rawLog, scheduler = true, runtime = 'server', platforms = null, answersFile = null, memberLibrary = false, pairings = new Map(), dev = process.env.NODE_ENV === 'development' } = {}) {
   const log = rawLog ? asLogger(rawLog) : createLogger();
   if (password === undefined) { password = env('PASSWORD'); passwordEnv ??= envSource('PASSWORD'); }
   dbFile ??= resolveDbFile({ log: log.scoped('db') });
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'));
+  if (!memberLibrary && runtime === 'server' && dbFile !== ':memory:' &&
+      fs.existsSync(dbFile+'.household/members.db') && !fs.statSync(dbFile,{throwIfNoEntry:false})?.size) {
+    throw new Error('Original household library unavailable. Restore the data folder before starting.');
+  }
+  const privateBackups = memberLibrary ? memberBackupDir(dbFile) ?? undefined : undefined;
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server' });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)
@@ -356,19 +369,33 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // only took room and held up the engine while they were made. Off unless turned on (IOS-11).
   const settings = new Settings(db, runtime === 'ios' ? { backup_mode: 'off' } : null);
   const sync = new SyncService({ db, settings, log, onDevice: runtime === 'ios' });
+  const gameStats = new GameStats({ db, sync, log: log.scoped('game-stats') });
   // accounts linked twice before Connect sent one request at a time (audit WEB-2): folded into one,
   // once, as a fix in Recent fixes (undoable there)
   if (!settings.get('accounts_folded')) {
     try { foldDuplicateAccounts(db, { log: log.scoped('accounts') }); settings.set({ accounts_folded: true }); } catch (e) { log.warn?.(`Folding accounts linked twice failed: ${e.message}`); }
   }
+  // times saved under older rules (sessions longer than their times, playthroughs re-dated in one place only), once
+  try {
+    const old = fixOldTimes(db);
+    if (old.sessions || old.plays) log.info?.(`Put right the times of ${old.sessions} older sessions and ${old.plays} playthroughs`);
+  } catch (e) { log.warn?.(`Looking through older times failed: ${e.message}`); }
+  // plays remembered under the rules before 1.3.0 take the dates the same answer gets now, once
+  try { spreadOldMemories(db, settings.all()); } catch (e) { log.warn?.(`Spreading remembered plays again failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });
+  if (privateBackups) backups.dir = privateBackups;
   const weekly = new WeeklySummary({ db, settings, log: log.scoped('webhook'), send: (url, summary, text) => { const f = withFacts(db, summary, text, { weekStartsOn: settings.get('week_starts_on') }); return sendSummary(url, f.summary, f.text); } });
   const alerts = new Alerts({ db, settings, log: log.scoped('webhook') });
+  // lengths IGDB gave that cannot be right, stored before the rule that leaves them out
+  try { tidyTimes(db); } catch (e) { log.warn?.(`Checking the times to beat failed: ${e.message}`); }
   const igdb = new Igdb({ db, settings, log: log.scoped('igdb') });
+  const steamReviews = new SteamReviews({ db, settings, log: log.scoped('steam-reviews'), igdb });
+  const steamTags = new SteamTags({ db, settings, log: log.scoped('steam-tags'), reviews: steamReviews });
   const yamtrack = new YamtrackSync({ db, settings, log: log.scoped('yamtrack') });
+  const gametrack = new GameTrackProfile({ db, settings, log: log.scoped('gametrack') });
   const reporting = new Reporting({ db, settings, log: log.scoped('reporting'), runtime, playing: () => { const live = sync.nowPlaying(); const timed = timerPlaying(db, live); return timed ? [...live, timed] : live; } });
   sync.onPresence = () => reporting.presence();
-  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); } };
+  sync.onSynced = (result) => { if (result) { yamtrack.kick(); reporting.kick(); gametrack.kick(); } };
   const auth = new Auth({ db, settings, envPassword: password, envName: passwordEnv });
   const router = new Router();
   const http_ = { requests: 0, errors: 0, client_errors: 0, started_at: Date.now(), slow: 0 };
@@ -382,11 +409,12 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     catch { /* A minimal source install can still check GitHub on request. */ }
     releases = serverReleases(pkg.version, template);
   }
-  const app = { releases, db, dbFile, settings, sync, backups, weekly, alerts, igdb, yamtrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
+  const app = { releases, memberLibrary, pairings, db, dbFile, settings, sync, gameStats, backups, weekly, alerts, igdb, steamReviews, steamTags, yamtrack, gametrack, reporting, auth, log, version: pkg.version, revision: REVISION, router, http: http_, runtime, platforms, rebuildRollups: () => rebuildRollups(db) };
   const apiLog = log.scoped('api');
   const t0 = Date.now();
-  const rolled = ensureRollupTimezone(db, settings, log.scoped('rollup'));
-  if (rolled > 1000) log.scoped('rollup').info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
+  const rollupLog = log.scoped('rollup');
+  const rolled = ensureRollupTimezone(db, settings, rollupLog);
+  if (rolled > 1000) rollupLog.info(`Indexed ${rolled} sessions in ${Date.now() - t0}ms`);
   registerRoutes(router, app);
   registerCaptures(router, app);
   router.get('/api/openapi.json', () => router.openapi({ title: `${BRAND.name} API`, version: pkg.version, description: `${BRAND.fullName} — ${BRAND.about}` }), { summary: 'OpenAPI document', public: true, hidden: true });
@@ -413,9 +441,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   const prepare = new Prepare({ db, router, log: log.scoped('api'), warm: [(d) => warmGameStory(d)] });
   const giveBack = new GiveBack({ log: log.scoped('api'), idle: () => !prepare.busy && !prepare.running && !sync.running.size, lastRequest: () => prepare.lastRequest });
   app.prepare = prepare;
-  const handler = async (req, res) => {
+  let household;
+  const handler = async (req, res, grant) => {
     prepare.begin();
-    try { return await answer(req, res); } catch (err) {
+    try { return await answer(req, res, grant); } catch (err) {
       // (outside /api/, which answers for itself: a page, a private link, the metrics.) Said as an error, or the
       // app that asked waits for ever; the address is not logged, since a private link's is its key
       http_.errors++;
@@ -425,7 +454,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       return res.end('Internal error');
     } finally { prepare.end(); }
   };
-  const answer = async (req, res) => {
+  const answer = async (req, res, grant) => {
     let url;
     // a request target that is not a URL ("//[") is the client's error, not a server one
     try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
@@ -434,10 +463,49 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     const wrongHost = !auth.enabled() && !hostAllowed(req.headers.host);
+    const householdAction = /^\/api\/v1\/household\/[^/]+\/?$/.test(pathname);
+    const isMcp = runtime === 'server' && /^\/mcp\/?$/.test(pathname);
+    const enabled = !!household?.store;
+    if (householdAction) res.setHeader('X-Vestigo-Household','1');
+    if (enabled && req.method !== 'OPTIONS' && /^\/(api\/|metrics$|calendar\/|sheet\/|mcp\/?$)/.test(pathname)) {
+      res.setHeader('X-Vestigo-Household', '1');
+      const name = pathname.replace(/\/$/, '');
+      const cookies = parseCookies(req.headers.cookie);
+      const token = req.headers.authorization || req.headers['x-api-key'] || url.searchParams.get('api_key');
+      if (!token && name === '/api/v1/auth/status' && ['GET','HEAD'].includes(req.method)) {
+        return sendJson(req, res, 200, household.status(cookies));
+      }
+      if (name === '/api/v1/auth/login' || name === '/api/v1/auth/password') {
+        return sendJson(req, res, 403, { error:'Use your personal household sign-in.' });
+      }
+      const pairing = name === '/api/v1/pair' || (req.method === 'GET' && /^\/api\/v1\/pair\/[^/]+$/.test(name));
+      if (!householdAction && !pairing && name !== '/api/v1/auth/logout' && name !== '/api/v1/health' && name !== '/api/openapi.json') {
+        try { grant = household.select(req, url, cookies); }
+        catch (err) {
+          if (isMcp && err.status === 401) res.setHeader('WWW-Authenticate', `Bearer realm="${BRAND.name}"`);
+          await discardRejectedUpload(req, res);
+          return sendJson(req, res, err.status || 503, { error:err.status ? err.message : 'Library unavailable.' });
+        }
+        if (grant.app !== app) return grant.app.dispatch(req, res, grant);
+      }
+    }
 
-    if (pathname === '/metrics') return metrics(req, res, url, wrongHost);
+    // Check again immediately before committing headers, including delayed
+    // gzip, file and streaming replies. Do not send a partial private answer.
+    if (grant || (household && !enabled && !householdAction && (pathname.startsWith('/api/') || isMcp))) {
+      const write = res.writeHead;
+      res.writeHead = function (...args) {
+        if (grant ? !grant.valid() : household.store) { res.destroy(); return res; }
+        return write.apply(this, args);
+      };
+    }
+
+    if (pathname === '/metrics') return metrics(req, res, url, wrongHost, grant);
     if (pathname.startsWith('/calendar/')) return calendar(req, res, pathname);
     if (pathname.startsWith('/sheet/')) return sheet(req, res, pathname);
+    if (isMcp) return mcp(req, res, grant);
+    // (an MCP app refused its key looks here for a sign-in page: there is none, and the app's own page is no answer)
+    if (/^\/\.well-known\/(oauth-|openid-configuration)/.test(pathname)) return sendJson(req, res, 404, { error: 'Not found' });
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
       if (wrongHost) return refuseHost(req, res, false);
@@ -456,7 +524,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     if (!m) return sendJson(req, res, 404, { error: 'Not found' });
     if (m.methodNotAllowed) { res.setHeader('Allow', m.allow.join(', ')); return sendJson(req, res, 405, { error: 'Method not allowed' }); }
     const cookies = parseCookies(req.headers.cookie);
-    const who = auth.identify(req, cookies, url);
+    const who = grant?.who || auth.identify(req, cookies, url);
     if (!who.ok && !m.route.doc.public) {
       await discardRejectedUpload(req, res);
       return sendJson(req, res, 401, { error: 'Unauthorized' });
@@ -482,12 +550,14 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       return sendJson(req, res, 403, { error: 'Cross-origin request blocked' });
     }
 
-    flushRollups(db); // no-op unless sessions changed outside a request (cheap queue check)
+    ensureRollupTimezone(db, settings, rollupLog); // no-op unless sessions changed outside a request (cheap queue check), or the time zone did
     let sent = false;
     const ctx = {
       req, res, params: m.params, query: Object.fromEntries(url.searchParams), cookies, auth: who, body: {}, rawBody: '', rawType: null,
       setCookie(name, value, maxAge) {
-        res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${trustProxy ? '; Secure' : ''}`);
+        const add = householdAction ? 'appendHeader' : 'setHeader';
+        const age = maxAge == null ? '' : '; Max-Age=' + maxAge;
+        res[add]('Set-Cookie', `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax${age}${trustProxy ? '; Secure' : ''}`);
       },
       stream(status, type, headers = {}) {
         sent = true;
@@ -517,8 +587,17 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
         }
         if (ctx.body === null || typeof ctx.body !== 'object') ctx.body = {};
       }
+      // A switch or revocation can happen while the request body is arriving.
+      // Recheck the library before any route preparation or handler runs.
+      if (grant && !grant.valid()) throw new HttpError(401, 'Access ended.');
+      if (!enabled && household?.store && !householdAction) throw new HttpError(401, 'Unlock your library.');
+      if (enabled && m.route.path === '/api/v1/auth/logout') {
+        household.logout(ctx);
+        return sendJson(req, res, 200, {ok:true});
+      }
       const t = Date.now();
       http_.requests++;
+      if (req.method === 'GET') roomFor(db, pathname);
       const out = await m.route.handler(ctx);
       if (req.method !== 'GET') flushRollups(db);
       if (!sent) sendJson(req, res, 200, out ?? { ok: true });
@@ -532,7 +611,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       }
       else if (process.env.LOG_REQUESTS === 'true') apiLog.info(`${req.method} ${pathname} ${ms}ms`);
     } catch (error) {
-      const err = fullDisk(error);
+      // a body's { "toString": 1 } where text or a number belongs: JavaScript refuses to read it as either.
+      // The sender's slip, like any other value of the wrong kind
+      const unreadable = error instanceof TypeError && error.message === 'Cannot convert object to primitive value' && req.method !== 'GET' && Object.keys(ctx.body).length > 0;
+      const err = unreadable ? new HttpError(400, 'A value in this request is of the wrong kind.') : fullDisk(error);
       const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
       // an upload its sender gave up on (the tab closed, the network dropped) is no fault of the server's
       if (req.destroyed && !req.complete) {
@@ -576,14 +658,55 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     return res.end(table);
   }
 
+  // the MCP endpoint (api/mcp.js): an assistant or editor asks this library, with a key made for it
+  async function mcp(req, res, grant) {
+    const cors = corsHeaders();
+    if (cors['Access-Control-Allow-Headers']) cors['Access-Control-Allow-Headers'] += ', MCP-Protocol-Version, Mcp-Method, Mcp-Name';
+    for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
+    const refuse = async (status, message) => {
+      http_.client_errors++;
+      await discardRejectedUpload(req, res);
+      return sendJson(req, res, status, { error: message });
+    };
+    // a web page has no business here unless it is this server's own or the one allowed (DNS rebinding)
+    if (req.headers.origin && req.headers.origin !== env('CORS_ORIGIN')) {
+      let from = null;
+      try { from = new URL(req.headers.origin).host; } catch { /* "null" or garbage */ }
+      if (!from || from !== (req.headers['x-forwarded-host'] || req.headers.host)) return refuse(403, 'Cross-origin request blocked');
+    }
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return refuse(405, `This address is for apps that speak MCP. Make a key for one in ${BRAND.name} under Settings › TV, calendar & API tokens.`); }
+    const unknown = () => { res.setHeader('WWW-Authenticate', `Bearer realm="${BRAND.name}"`); return refuse(401, `Send a key made in ${BRAND.name} under Settings › TV, calendar & API tokens › MCP key, as Authorization: Bearer.`); };
+    if (!auth.mcpKey(req)) return unknown();
+    let text;
+    try { text = (await readBody(req, MCP_BODY_LIMIT)).toString('utf8'); } catch (err) {
+      if (err.status !== 413) return res.destroy(); // (cut off by its sender)
+      res.setHeader('Connection', 'close');
+      return refuse(413, err.message);
+    }
+    // (it can end while the body arrives)
+    const key = auth.mcpKey(req);
+    if (!key || (grant && !grant.valid()) || (!grant && household?.store)) return unknown();
+    ensureRollupTimezone(db, settings, rollupLog);
+    http_.requests++;
+    const out = await mcpAnswer(text, {
+      headers: req.headers, version: pkg.version, tools: { app, router, write: key.scope === 'mcp-write', pause: prepare.holdBack() },
+      failed: (err) => { http_.errors++; apiLog.error(`MCP request failed: ${err.message}`, err); },
+    });
+    if (out.body) return sendJson(req, res, out.status, out.body);
+    res.writeHead(out.status, { 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+
   function corsHeaders() {
     const origin = env('CORS_ORIGIN');
     if (!origin) return {};
     return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-API-Key', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' };
   }
 
-  function metrics(req, res, url, wrongHost) {
-    const who = auth.identify(req, parseCookies(req.headers.cookie), url);
+  function metrics(req, res, url, wrongHost, grant) {
+    const who = grant?.who || auth.identify(req, parseCookies(req.headers.cookie), url);
+    if (grant && who.via === 'token' && who.scope !== 'full') { res.writeHead(403); return res.end('Forbidden'); }
     if (!who.ok) { res.writeHead(401); return res.end('Unauthorized'); }
     if (wrongHost && who.via !== 'token') return refuseHost(req, res, false);
     const l = lifetime(db);
@@ -613,7 +736,47 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   // Node hangs up on a browser that was quiet for 5 seconds. While a slow machine worked on a long answer, a
   // request could already be waiting on such a connection: it was cut off instead of answered.
   server.keepAliveTimeout = 75_000;
-  if (scheduler) { sync.start(); backups.start(); weekly.start(); alerts.start(); igdb.start(); prepare.start(); reporting.start(); if (runtime === 'server') { yamtrack.start(); giveBack.start(); } }
+  app.dispatch = handler;
+  let running;
+  const schedule = on => {
+    if (running === on) return;
+    if (!on) {
+      // The original database stays open after ownership moves. Outstanding
+      // work must stay invalid even if the member resumes immediately.
+      libraryReplaced(db);
+      sync.stop();
+      sync.running.clear();
+      sync.libraryRestored();
+      for (const {id} of db.prepare('SELECT id FROM accounts').all()) {
+        sync.generation.set(id,(sync.generation.get(id) || 0)+1);
+      }
+    } else if (running === false) {
+      sync.closed = sync.stopping = false;
+      reporting.stopped = igdb.stopped = steamReviews.stopped = steamTags.stopped = false;
+    }
+    running = on;
+    if (!scheduler) return;
+    for (const job of [sync, backups, weekly, alerts, igdb, steamReviews, steamTags, prepare, reporting, gametrack, ...(runtime === 'server' ? [yamtrack, giveBack] : [])]) {
+      if (on) job.start(); else if (job!==sync) job.stop();
+    }
+  };
+  if (runtime === 'server' && !memberLibrary) {
+    try {
+      household = new Household(app, file => createApp({
+        dbFile:file, password:crypto.randomBytes(32).toString('hex'), memberLibrary:true,
+        pairings, scheduler, dev, platforms, log:createLogger({ quiet:true, file:'' }),
+      }), schedule);
+    } catch (err) {
+      log.detachDb();
+      if (answers) { keepAnswers(db, null); answers.close(); }
+      db.close();
+      throw err;
+    }
+    router.post('/api/v1/household/:action', c => household.manage(c), {
+      public:true, hidden:true, summary:'Manage this local household',
+    });
+  }
+  schedule(!household?.originalPaused);
   let closed = false;
   return {
     server, app,
@@ -621,6 +784,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     close: () => {
       if (closed) return;
       closed = true;
+      household?.close();
       sync.stop();
       prepare.stop();
       giveBack.stop();
@@ -628,7 +792,10 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       weekly.stop();
       alerts.stop();
       igdb.stop();
+      steamReviews.stop();
+      steamTags.stop();
       yamtrack.stop();
+      gametrack.stop();
       reporting.stop();
       server.close();
       log.detachDb();

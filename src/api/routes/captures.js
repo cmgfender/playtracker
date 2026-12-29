@@ -4,8 +4,9 @@ import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
 import { HttpError } from '../../util.js';
-import { captureCatalog, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
+import { captureCatalog, captureCatalogText, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
+import { libraryMemo } from '../../services/stats.js';
 
 const types = new Map(Object.entries({
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.avif':'image/avif','.gif':'image/gif','.bmp':'image/bmp',
@@ -58,6 +59,16 @@ async function contentKey(file) {
     }
     return hash.digest('hex');
   } finally { await handle.close(); }
+}
+/** The catalog without what a phone does not read: no empty fields, and no window where the exact times are known. */
+function slim(catalog) {
+  return {...catalog,sessions:catalog.sessions.map(s=>{
+    const out={game:s.game,kind:s.kind,source:s.source,minutes:s.minutes,day:s.day};
+    if (s.confidence!=null) out.confidence=s.confidence;
+    const exact=s.start!=null && s.end!=null;
+    for (const k of exact ? ['start','end'] : ['start','end','from','to']) if (s[k]!=null) out[k]=s[k];
+    return out;
+  })};
 }
 async function inBatches(list,work) {
   for (let i=0;i<list.length;i+=16) await Promise.all(list.slice(i,i+16).map(work));
@@ -145,7 +156,7 @@ async function media(c,root,file) {
 
 export function registerCaptures(router,app) {
   if (app.runtime!=='server') return;
-  const configured=env('CAPTURES_DIR','').trim();
+  const configured=app.memberLibrary ? '' : env('CAPTURES_DIR','').trim();
   const root=configured ? path.normalize(configured).replace(/[/\\]+$/,'') : '';
   let index=null, pending=null, scanned=0;
   const checked=new Map(); // file id -> { stamp, content }: read once for each move or restart
@@ -213,10 +224,22 @@ export function registerCaptures(router,app) {
   }
   // Native iPhone uses this compact projection even when the server has no
   // captures folder. No album, asset ID, timestamp or name is sent to it.
+  // The app asks again at every visit, and a large library is megabytes: `since` names the reply it
+  // already holds, and when nothing in it has changed the answer is only that.
   router.get('/api/v1/captures/library',c=>{
     allowed(c);
-    return captureCatalog(app.db,{identitiesOnly:c.query.scope==='games',manualLabels:true});
-  },{summary:'Visible games and play windows for private capture suggestions'});
+    const identitiesOnly=c.query.scope==='games';
+    if (identitiesOnly || c.query.since==null) return captureCatalogText(app.db,{identitiesOnly,manualLabels:true});
+    let fresh=null;
+    const read=()=>fresh ??= slim(captureCatalog(app.db,{manualLabels:true}));
+    const revision=libraryMemo(app.db,'captures-library',()=>createHash('sha256').update(JSON.stringify(read())).digest('base64url').slice(0,22));
+    return c.query.since===revision ? {unchanged:true,revision} : {...read(),revision};
+  },{summary:'Visible games and play windows for private capture suggestions',query:{scope:'games: only which games there are',since:'the revision of an earlier reply; answers { unchanged: true } when it still holds'}});
+  // Whether there is a folder at all, without reading it: a phone with an album of its own needs no more.
+  router.get('/api/v1/captures/folder',c=>{
+    allowed(c);
+    return {configured:!!configured};
+  },{summary:'Whether a captures folder is set up'});
   /** Every file of the folder with the game it is matched to, newest first. */
   async function listing(refresh) {
     const {files,partial,skipped,unsupported}=await current(refresh);
@@ -228,13 +251,15 @@ export function registerCaptures(router,app) {
     for (const g of catalog.games) for (const copy of g.copies) holders.set(copy,[...holders.get(copy) || [],g]);
     // A capture named for a game hidden from the library is not asked about: it is that game's, and
     // the game is not offered anywhere. Its tile says so; it can still be given to another game.
-    const ofHidden=app.db.prepare('SELECT 1 FROM games WHERE hidden=1 LIMIT 1').get() ? captureMatcher(captureCatalog(app.db,{hidden:true})) : null;
+    // The same goes for one that was matched to it by hand before it was hidden.
+    const away=new Map(app.db.prepare('SELECT id,created_at FROM games WHERE hidden=1').all().map(g=>[g.id,g.created_at]));
+    const ofHidden=away.size ? captureMatcher(captureCatalog(app.db,{hidden:true})) : null;
     const items=[];
     for (const f of files.values()) {
       const prediction=match(f.relative,f.mtime);
       const choice=choiceFor(f,saved), game=choice?.game ? chosenGame(choice,valid,holders) : null;
       const assigned=choice ? game?.id ?? null : prediction.automatic;
-      const hidden=!choice && assigned==null && ofHidden?.(f.relative,f.mtime).automatic!=null;
+      const hidden=assigned==null && (choice ? choice.game!=null && away.get(choice.game)===choice.created : ofHidden?.(f.relative,f.mtime).automatic!=null);
       items.push({id:f.id,version:version(f.id,choice),name:f.name,video:f.type.startsWith('video/'),assigned,manual:!!choice,dismissed:choice?.game===null,hidden,...prediction});
     }
     besideCaptures(items);
@@ -314,10 +339,13 @@ export function registerCaptures(router,app) {
     if (kept) {
       // (not of a file that has since gone or changed)
       const stat=await fs.promises.lstat(file.filename).catch(()=>null);
-      small.delete(file.id);
-      if (!stat || !sameFile(file,stat)) { smallBytes-=kept.length; return null; }
-      small.set(file.id,kept);
-      return kept;
+      const here=!!stat && sameFile(file,stat);
+      // (others asked meanwhile, and can have let go of it: it is counted once, and only while it is kept)
+      if (small.get(file.id)===kept) {
+        small.delete(file.id);
+        if (here) small.set(file.id,kept); else smallBytes-=kept.length;
+      }
+      return here ? kept : null;
     }
     const turn=making.catch(()=>{}).then(async()=>{
       if (small.has(file.id)) return small.get(file.id);

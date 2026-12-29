@@ -130,7 +130,7 @@ export function raritySpread(db, { now = Date.now() } = {}) {
   let total = 0;
   // a step holds from (inclusive) to (exclusive); 100% belongs to the last
   const step = `CASE ${RARITY_STEPS.slice(0, -1).map(([, to], i) => `WHEN a.rarity < ${to} THEN ${i}`).join(' ')} ELSE ${RARITY_STEPS.length - 1} END`;
-  const count = (until) => db.prepare(`SELECT ${step} i, COUNT(*) n, MAX(a.unlocked_at) last FROM achievements a JOIN entries e ON e.id = a.entry_id
+  const count = (until) => db.prepare(`SELECT ${step} i, COUNT(*) n, MAX(a.unlocked_at) last FROM achievements a NOT INDEXED JOIN entries e ON e.id = a.entry_id
     WHERE a.unlocked = 1 AND e.excluded = 0 AND a.rarity >= 0 AND (a.unlocked_at IS NULL OR a.unlocked_at <= ?) GROUP BY i`).all(until);
   // (counted once until an unlock changes; anew only while one is dated after now)
   const every = unlockMemo(db, 'rarity-steps', () => count(Number.MAX_SAFE_INTEGER));
@@ -312,13 +312,20 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
     // (asked once a day on record, not once a row of play: almost always no day is impossible)
     const bad = playMemo(db, 'impossible-days', () => playParts(db, 'impossible-days', (where) => db.prepare(`SELECT 1 FROM (SELECT DISTINCT day FROM play_days WHERE excluded = 0 AND estimated IN (0, 1) AND ${where('play_days')})
       WHERE date(day, '+0 days') IS NOT day LIMIT 1`).all()).flat().length > 0);
-    const dated = `p.excluded = 0 AND p.minutes > 0 AND p.day BETWEEN '1970-01-01' AND ?${bad ? " AND date(p.day, '+0 days') = p.day" : ''}`;
+    // Each game's play on each platform. (a game with play on both sides of the last few months has two rows of a platform)
+    const totals = new Map();
+    for (const r of playRange(db, 'p', { fromDay: '1970-01-01', toDay: today }, (from) => `SELECT p.game_id, p.platform, MIN(p.day) first, SUM(p.minutes) m ${from} AND p.minutes > 0${bad ? " AND date(p.day, '+0 days') = p.day" : ''} GROUP BY p.game_id, p.platform`)) {
+      const t = totals.get(r.game_id);
+      if (!t) { totals.set(r.game_id, { first: r.first, minutes: r.m, on: new Map([[r.platform, r.m]]) }); continue; }
+      if (r.first < t.first) t.first = r.first;
+      t.minutes += r.m; t.on.set(r.platform, (t.on.get(r.platform) || 0) + r.m);
+    }
+    // (parts of a sitting are fractions: what they add up to is a whole again, or two equal games change places)
+    const long = [...totals].map(([id, t]) => [id, t.first, Math.round(t.minutes * 1e6) / 1e6]).filter(([, , m]) => m >= minMinutes);
     // Choose the release of the copy played first, not the one with the
     // most hours today. A tie on the first day must agree on the release.
     const candidates = scanRows(db, `WITH totals AS (
-      SELECT p.game_id, MIN(p.day) first_day, SUM(p.minutes) minutes
-      FROM play_days p WHERE ${dated}
-      GROUP BY p.game_id HAVING SUM(p.minutes) >= ?
+      SELECT value ->> 0 game_id, value ->> 1 first_day, value ->> 2 minutes FROM json_each(?)
     )
     SELECT t.*, g.title, m.name igdb_name, m.release_date,
       e.title copy_title, e.account_id, e.platform, e.meta, e.hist, e.first_played_at
@@ -327,7 +334,7 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
       JOIN entries e ON e.id = p.entry_id AND e.game_id = t.game_id AND e.excluded = 0
       LEFT JOIN game_meta m ON m.game_id = t.game_id
     WHERE g.hidden = 0 AND g.id > 0 AND trim(g.title) <> ''
-    GROUP BY t.game_id, e.id ORDER BY t.minutes DESC, t.game_id, e.id`, today, minMinutes);
+    GROUP BY t.game_id, e.id ORDER BY t.minutes DESC, t.game_id, e.id`, JSON.stringify(long));
     const rows = [];
     let current;
     for (const r of candidates) {
@@ -339,15 +346,11 @@ export function timeMachine(db, { minMinutes = 120, limit = 600, now = Date.now(
     }
     if (current?.released && rows.length < limit) rows.push(current);
     if (rows.length < 12) return null;
-    const top = new Map();
-    for (const x of playRows(db, `SELECT p.game_id, p.platform, SUM(p.minutes) m FROM play_days p WHERE ${dated} GROUP BY p.game_id, p.platform`, today)) {
-      const t = top.get(x.game_id);
-      if (!t || x.m > t.m || (x.m === t.m && x.platform < t.platform)) top.set(x.game_id, x);
-    }
+    const mostOn = (id) => [...totals.get(id).on].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] < a[0]) ? b : a))[0];
     let late = 0;
     const games = rows.map((r) => {
       if ((Date.parse(r.first_day) - Date.parse(r.released)) / 864e5 >= 730) late += 1;
-      return { ...r, minutes: Math.round(r.minutes), platform: top.get(r.game_id).platform };
+      return { ...r, minutes: Math.round(r.minutes), platform: mostOn(r.game_id) };
     });
     return { games, late };
   });

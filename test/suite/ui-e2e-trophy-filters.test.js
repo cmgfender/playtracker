@@ -41,5 +41,7 @@ test('opening an unavailable category selects All and keyboard focus stays on th
   await highlights.focus();
   await page.keyboard.press('Space');
   assert.equal(await page.locator('[data-every="0"]:focus').count(),1);
-  assert.equal(await highlights.getAttribute('aria-pressed'),'true');
+  assert.equal(await highlights.getAttribute('aria-checked'),'true');
+  // (one of two: a radio, not a toggle as well)
+  assert.equal(await page.locator('.seg [aria-pressed]').count(),0);
 });

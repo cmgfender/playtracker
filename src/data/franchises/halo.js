@@ -15,6 +15,10 @@ export default {
       ['Halo Wars', 'Strategy games following the crew of the Spirit of Fire', ['Halo Wars', 'Halo Wars 2']],
       ['Twin-stick', 'Top-down shooters made for phones and tablets first', ['Halo: Spartan Assault', 'Halo: Spartan Strike']],
     ],
+    links: [
+      ['Halo Waypoint', 'https://www.halowaypoint.com/', 'your Halo Infinite service record, after signing in'],
+      ['Halo Archive', 'https://haloarchive.com/', 'a fan project bringing back Halo 2 and Halo 3 match stats'],
+    ],
   },
   look: ['#3f6b4a', '#46b8d8'],
   map: {

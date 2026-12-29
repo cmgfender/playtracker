@@ -9,6 +9,9 @@ export const TOKEN_SCOPES = ['full', 'read'];
 export const CALENDARS = { calendar: 'Calendar link', 'calendar-releases': 'Upcoming releases link' };
 /** The same for a private spreadsheet link. */
 export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays': 'Spreadsheet link: play' };
+const MCP_GUIDE = 'https://github.com/cmgfender/playtracker#connect-an-assistant-mcp';
+/** What an MCP key may do, by its scope (api/mcp.js). */
+export const MCP_SCOPES = { mcp: 'read', 'mcp-write': 'read and change' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export function hashPassword(pw) {
@@ -17,7 +20,7 @@ export function hashPassword(pw) {
   return `scrypt:${salt}:${hash}`;
 }
 
-function verifyPassword(pw, stored) {
+export function verifyPassword(pw, stored) {
   const [, salt, hash] = String(stored).split(':');
   if (!salt || !hash) return false;
   const got = crypto.scryptSync(pw, salt, 32);
@@ -69,10 +72,10 @@ export class Auth {
       this.settings.set({ password_hash: hashPassword(String(pw)) });
     }
     this.db.prepare('DELETE FROM login_sessions').run();
-    // SEC-4: a password changed (or removed): a full-access token made by whoever knew the old one
+    // SEC-4: a password changed (or removed): a token that can change things made by whoever knew the old one
     // goes with it; read-only tokens (a paired TV, a dashboard) keep working. Setting the first
     // password keeps the tokens made before it (the scripts you set up)
-    return had ? Number(this.db.prepare("DELETE FROM api_tokens WHERE scope = 'full'").run().changes) : 0;
+    return had ? Number(this.db.prepare("DELETE FROM api_tokens WHERE scope IN ('full', 'mcp-write')").run().changes) : 0;
   }
 
   createLoginSession() {
@@ -134,6 +137,24 @@ export class Auth {
     if (!row || !Object.hasOwn(SHEETS, row.scope)) return null;
     unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
     return row.scope;
+  }
+
+  // A key for MCP (api/mcp.js) opens that endpoint and nothing else, and no other key opens it: kept
+  // under a word of its own too. It goes to an app that talks to someone else's model, so what it
+  // can reach is said by its scope alone.
+  createMcpToken(name, scope = 'mcp') {
+    const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
+    const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'MCP').slice(0, 80), `mcp:${sha(token)}`, token.slice(0, 7), Date.now(), scope);
+    return { id: Number(r.lastInsertRowid), token, scope, path: '/mcp', guide: MCP_GUIDE };
+  }
+
+  /** The MCP key a request carries in its Authorization header: { id, scope }, or null. Never from the address, which ends up in logs. */
+  mcpKey(req) {
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
+    const row = token && this.db.prepare('SELECT id, scope FROM api_tokens WHERE token_hash = ?').get(`mcp:${sha(token)}`);
+    if (!row || !Object.hasOwn(MCP_SCOPES, row.scope)) return null;
+    unmemoized(this.db, this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), row.id));
+    return row;
   }
 
   /** Returns { ok, via } for a request. */

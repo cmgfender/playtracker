@@ -109,5 +109,5 @@ export function drawShareCard(card, { accent = BRAND.accent } = {}) {
     const foot = fit(ctx, card.foot, R - X - 220);
     ctx.fillText(foot, R - ctx.measureText(foot).width, H - 92);
   }
-  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('The picture could not be made'))), 'image/png'));
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('The picture couldn’t be made'))), 'image/png'));
 }

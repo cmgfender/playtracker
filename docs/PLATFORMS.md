@@ -6,7 +6,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 |---|---|---|---|---|---|---|---|---|---|
 | Lifetime minutes per game | ✅ `playtime_forever` | ✅ `playDuration` | ✅ `MinutesPlayed` stat (1 request per title) | ✅ `totalPlayedMinutes` | ✅ `UserTotalPlaytime` (1 request per game played) | the sum of its sessions | ✅ `minutes_played` | ✅ | Deltas between syncs → sessions |
 | Last played time | ✅ `rtime_last_played` | ✅ `lastPlayedDateTime` | ✅ `titleHistory.lastTimePlayed` | ✅ `lastPlayedAt` | ✅ `LastPlayed` | ✅ end of the latest session | ✅ `last_played_at` | optional | Pins the end of a session; upper bound for history |
-| First played time | ❌ | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
+| First played time | when Steam gives it to your key | ✅ `firstPlayedDateTime` | ❌ | ✅ `firstPlayedAt` | ❌ | ✅ start of the first session | ❌ | optional | Lower bound for history (high confidence) |
 | Launch count | ❌ | ✅ `playCount` | ❌ | days played only | ❌ | ❌ | ❌ | optional | Splits one sync's delta into *n* sessions; shapes history |
 | Recent minutes | ✅ `playtime_2weeks` | ❌ | ❌ | ✅ minutes per day, last 7 days | ❌ | ❌ | ❌ | optional (`recent_minutes`) | Exact minutes in the last 14 days on import; narrows weekly/monthly windows |
 | Per-device minutes | ✅ Windows / Mac / Linux / **Steam Deck** / offline | category (PS4 / PS5 / PC) | device list only | ❌ | console of each game | console of each game | ❌ | optional | Tags each session with the device it was played on; flags offline play |
@@ -21,6 +21,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 
 **Calls per sync:**
 - **Owned games:** 1 call to `IPlayerService/GetOwnedGames` for your whole library.
+- **Family games:** the same list once more with `include_family_licenses`, once a day, or at every sync when you play a borrowed game. The server asks for it; Vestigo on a phone alone does not. A game the family has and you never started is left out.
 - **Profile:** 1 call to `ISteamUser/GetPlayerSummaries`, at most once a week. It gives your account creation date, persona name and privacy state.
 
 **Presence:**
@@ -29,7 +30,9 @@ None of the platforms expose a play-session history. They only report **lifetime
 
 **Enrichment (runs once per game in the background, after the first import):**
 - `ISteamUserStats/GetPlayerAchievements` returns the unlock time of every achievement. These are real timestamps of when you were playing, and they anchor the history estimate. Calls are spaced 250 ms apart.
-- The store `appdetails` endpoint returns the release date. Calls are spaced 1.6 s apart, which is within the store's limit of about 200 requests per 5 minutes.
+- `IPlayerService/ClientGetLastPlayedTimes` returns the day each game was first played. The Steam app uses it and Steam does not document it, so nothing depends on it: when Steam gives your key nothing, or answers for another account (it answers for the key's own), it is ignored and asked again a month later.
+- `ISaleFeatureService/GetUserYearInReview` (Steam's Year in Review) returns how long each game was played in each month, from 2022 on. History from before tracking is placed in those months, with only the days estimated, and what is left goes before the first of those years. Totals do not change, and neither do dates you set or play Vestigo tracked. A finished year is read once; the current one is read from December on, when Steam puts it out. It is undocumented and Steam only gives it for the key's own account, so nothing depends on it. If the review is not there or not shared, it is asked again a month later. The server reads it, a phone alone does not.
+- `IStoreBrowseService/GetItems` returns release dates, 100 games per request, with the day early access began when a game had it. Hours can be dated from that day on; the full release is still shown as the release date. A game missing there is asked of the store's `appdetails`, spaced 1.6 s apart, which is within the store's limit of about 200 requests per 5 minutes.
 - Games with the most pre-tracking hours are processed first, up to 400 games per run. Runs continue until every game is done.
 - The achievements themselves are kept too: `GetPlayerAchievements` is asked with `l=english` (names, descriptions), `GetSchemaForGame` adds icons and the hidden flag (once per app, cached for a day, skipped once stored), and `GetGlobalAchievementPercentagesForApp` the rarity (no key, cached per app for a day). Games without stats answer errors or empty lists and simply have none.
 
@@ -43,7 +46,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 - **Playtime is written when the game exits.** A game left running shows up on the sync after it closes.
 - **Offline play** is reported when the client reconnects. It's tracked through `playtime_disconnected`, and sessions are tagged "includes offline play". If the delta is larger than the real time since the last sync, the excess is filed as undated history instead of an impossible session.
 - **Privacy:** your profile and "Game details" must be **Public**. Presence also needs a public profile; private profiles get a clear warning.
-- **Family Sharing:** borrowed games and non-Steam shortcuts are not reported.
+- **Non-Steam shortcuts** are not reported. Games borrowed through Steam Families are, once you have played them.
 
 ## PlayStation (PlayStation App private API)
 
@@ -67,7 +70,7 @@ None of the platforms expose a play-session history. They only report **lifetime
 **Limits:** undocumented, roughly 300 requests per 15 minutes. A sync is cheap: 1 request per 200 titles.
 
 **Limitations:**
-- **PS4 and PS5 only**, plus PC titles that use PSN. No PS3, Vita or PSP.
+- **PS3 and PS Vita games have no play time.** Sony keeps none for them. They come from your list of trophy sets (`trophy/v1/users/me/trophyTitles`, read once a day, by the server only: Vestigo on a phone alone does not ask), so a game needs at least one trophy earned. They show their trophies and when each was earned, and with **Settings › Games with no hours** on, their hours are estimated from those. A set shared with a PS4 or PS5 version is left to that version. PSP games had no trophies.
 - **Private API:** it can change without notice. Responses are parsed defensively.
 - **Lag:** `playDuration` can trail the end of a session by several minutes.
 - **Cloud streaming** may not be counted.
@@ -84,7 +87,7 @@ Microsoft has no public consumer API, so Vestigo uses [OpenXBL](https://xbl.io).
   - Each finished live-presence span becomes an exact session and is added to the title's total.
   - If presence missed a session (quota pause, container down, presence off) but the title's last-played time moved, one session is recorded ending at that time. It is as long as your typical session, capped by the time since the previous play, and marked "≈ length".
   - These titles are rechecked weekly. If the stat appears, its first value is filed as history minus what was already tracked, so nothing is counted twice.
-- Enrichment also reads `dvr/screenshots` and `dvr/gameclips` (2 requests per run). Capture dates are moments of real play and anchor history like achievements do. Only captures still stored by Xbox are returned, so this mostly helps recent history.
+- Enrichment also reads `dvr/screenshots` and `dvr/gameclips` (2 requests, at most once a day). Capture dates are moments of real play and anchor history like achievements do. Only captures still stored by Xbox are returned, so this mostly helps recent history.
 - Titles are checked most recently played first.
 
 **Steam games on a Windows PC:** Xbox services on a PC report games started from Steam too. They can keep reporting one for hours after it closes, or report it again later with nothing running. When Steam's live presence saw a game played during a run of Xbox PC sightings of it, that run is Steam's play echoed, not Xbox play. A run is spans of the title no more than 6 hours apart.
@@ -344,6 +347,36 @@ Vestigo is not affiliated with Online-Go.com.
 Lishogi runs on a fork of Lichess' software and gives the same answers, so it is read as [Lichess](#lichess-official-api) is: `playTime.total` is the seconds spent playing, compared from one sync to the next.
 
 Vestigo is not affiliated with Lishogi.
+
+## Destiny (Bungie)
+
+**Calls per sync:** about 4, with your own API key. `POST /Destiny2/SearchDestinyPlayerByBungieName/-1/` finds the player, and `GET /Destiny2/{type}/Account/{id}/Stats/` reads the numbers, once for each platform you play Destiny on when cross save is off. `GET /d1/Platform/Destiny/Stats/Account/{type}/{id}/` does the same for the first Destiny on Xbox and PlayStation; with cross save on, `GET /Destiny2/{type}/Profile/{id}/LinkedProfiles/` finds those accounts.
+
+- **Numbers only.** This account has no games and adds no hours: those come from Steam, Xbox or PlayStation. Its numbers show on each Destiny game's page, whichever of them it was played on, and on the Destiny series page.
+- **All characters together,** the way Bungie adds them up. Without cross save, the platform with the most time in activities is shown.
+- **Most used weapon** is the kind with the most kills.
+- **PvP** is what Bungie counts as player against player.
+
+**Limitations:**
+- Your Destiny history must not be private on bungie.net.
+- Bungie still answers for the first Destiny but calls that part unsupported. If it stops, the numbers last read stay.
+- Bungie's terms allow this for apps that are free. Keep your key to yourself.
+
+Vestigo is not affiliated with Bungie.
+
+## itch.io
+
+**Calls per sync:** `GET /profile`, the pages of `GET /profile/owned-keys`, your collections, and one `GET /profile/game-sessions/summaries/{game}` for each game asked about, at most 240 and five a second. These are the calls itch.io's own app makes ([go-itchio](https://github.com/itchio/go-itchio)); its public API pages do not describe them.
+
+- **Total and last played** come from the itch app, which reports how long each game ran.
+- **Taking turns:** the 100 games played last are asked about in every sync, new ones right away, and the others 60 at a time. A game that gives no answer three times takes turns too. A total that grew since a game was last asked about is play from in between, ending when itch.io says the last session did.
+
+**Limitations:**
+- Only play started from the itch app counts: not the browser, and not a download you run yourself.
+- itch.io lists what you bought or claimed. A free game is found when it is in one of your collections.
+- Tools, assets, books, comics and soundtracks are left out.
+
+Vestigo is not affiliated with itch.io.
 
 ## Tachi (Kamaitachi and Bokutachi)
 

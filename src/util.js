@@ -25,6 +25,19 @@ export function prepared(db, sql) {
   return st;
 }
 
+let grouping = null;
+/** A number as English writes it ("12,500"), as toLocaleString('en-US') does: that sets the locale up again each time, and the milestones say thousands of numbers. */
+export function grouped(x) {
+  if (Number.isInteger(x) && x >= 0 && x < 1000) return String(x);
+  return (grouping ??= new Intl.NumberFormat('en-US')).format(x);
+}
+
+/** An answer that is JSON text already, written by SQLite: sent as it is, not read into objects to be written out again (server.js sendJson). */
+export class JsonText {
+  constructor(text) { this.text = text; }
+  toJSON() { return JSON.parse(this.text); }
+}
+
 export function fmtMinutes(min) {
   const m = Math.round(Number(min) || 0);
   if (m < 60) return `${m}m`;
@@ -61,6 +74,15 @@ export function recordId(value) {
   return id;
 }
 
+// For user-entered durations, accept the entire field or refuse the write.
+// A missing/blank value is distinct from an explicit zero that clears history.
+// Each caller applies its own upper limit before storing the result.
+export function wholeMinutes(value, field = 'minutes') {
+  const n = typeof value === 'string' && /^\d+(?:\.0+)?$/.test(value.trim()) ? Number(value) : value;
+  if (!Number.isInteger(n) || n < 0) throw new HttpError(400, `${field} must be a whole number of minutes, 0 or more`);
+  return n;
+}
+
 export const toInt = (v, def = null) => {
   if (v === undefined || v === null || v === '') return def;
   const n = Number.parseInt(v, 10);
@@ -82,7 +104,9 @@ export const FIRST_DATE = Date.UTC(1970, 0, 3);
  * picks where in it: 'start', 'end' (never past now) or 'mid' (the default).
  */
 function spanTime(y, m, span) {
-  const from = m ? new Date(y, m - 1, 1, 12) : new Date(y, 0, 1, 12);
+  const from = new Date(y, m ? m - 1 : 0, 1, 12);
+  // (on the morning of its first day it is a few hours old: it began at midnight)
+  if (from.getTime() > Date.now()) { const first = new Date(y, m ? m - 1 : 0, 1); if (first.getTime() <= Date.now()) from.setTime(first.getTime()); }
   const to = m ? new Date(y, m, 0, 20) : new Date(y, 11, 31, 20);
   const t = span === 'start' ? from.getTime() : span === 'end' ? to.getTime() : (m ? new Date(y, m - 1, 15, 12) : new Date(y, 6, 1, 12)).getTime();
   // (this year, or this month: it ends now at the latest)

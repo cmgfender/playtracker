@@ -183,7 +183,12 @@ describe('how long', () => {
   test('more than fits: said, and you can still save it', () => {
     const r = read('300 hours on launch day');
     assert.equal(r.plays[0].minutes, 18000);
-    assert.ok(r.warn.some((w) => /hours a day/.test(w)), JSON.stringify(r.warn));
+    assert.ok(r.warn.some((w) => /43 hours a day, more than a day has/.test(w)), JSON.stringify(r.warn));
+    assert.match(read('110 hours on launch day').warn.join(), /about 16 hours a day\. Check/);
+  });
+  test('a minus, or "remove": this only adds, so nothing is added the other way round', () => {
+    for (const t of ['-5 hours on N64 in 1999', '−5 hours in 1999', 'remove 2 hours in 1999', 'minus an hour in 1999']) assert.ok(asks(read(t)).includes('minus'), t);
+    for (const t of ['5 hours in 1999', '- 5 hours in 1999', '1998-1999 for 5 hours', '3-4 hours in 1999']) assert.ok(!asks(read(t)).includes('minus'), t);
   });
   test('no hours: played, no hours', () => assert.equal(one('in 1999 on N64').p.minutes, null));
 });

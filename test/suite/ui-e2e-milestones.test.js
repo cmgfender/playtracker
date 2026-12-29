@@ -3,7 +3,7 @@
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-milestones.test.js
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium, installFetchGuard, startApp, openPage, waitView, overflow, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
+import { chromium, installFetchGuard, startApp, openPage, waitView, overflow, contrast, srgb, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
 // local noon `n` days before yesterday: the same day in any timezone, and never in the future
@@ -56,6 +56,8 @@ describe('Vestigo web UI: milestones', UI, () => {
     await h.settle();
     return h;
   }
+  /** Open the year a badge is in: in January it is last year, folded on a phone. */
+  const unfold = (badge) => badge.evaluate((x) => { const year = x.closest('details'); if (year) year.open = true; });
   const clean = (h) => {
     assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
     assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
@@ -65,17 +67,23 @@ describe('Vestigo web UI: milestones', UI, () => {
     test(`the badges with their day, and what is coming up, on ${name}`, async () => {
       const h = await page(S, viewport);
       try {
-        const want = await S.ok('/stats/milestones?limit=8');
+        const want = await S.ok('/stats/milestones?limit=20');
         // 60 hours: 10 and 50 in all; the first game; ten days, seven in a row, a 7-hour session (the 5-hour rung)
-        assert.deepEqual(want.counts, { hours: 2, games: 1, days: 1, streak: 1, long_session: 1 });
+        // (how those days fall into weeks and months changes with the day this runs)
+        const { week_hours: weeks, month_hours: months, ...counts } = want.counts;
+        assert.deepEqual(counts, { hours: 2, deep: 1, games: 1, days: 1, streak: 1, long_session: 1, big_day: 1, mornings: 1 });
+        assert.ok(weeks >= 2 && months >= 1, JSON.stringify(want.counts));
         assert.equal(want.reached.find((x) => x.kind === 'games').text, 'Your first game: Big <One>');
         // a title is text (never markup), and a link to its game
         const first = h.page.locator('.ms-badge', { hasText: 'Your first game' });
+        await unfold(first);
         assert.match(await first.innerText(), /Big <One>/);
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
         assert.ok(coming.some((x) => /^100 hours of play\s*Bronze\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
-        assert.ok(coming.some((x) => /^50 days with tracked play\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // (days that touch two weeks bring "4 weeks in a row" nearer than this one: looked for among them all)
+        const goals = (await S.ok('/stats/milestones?all=true')).coming;
+        assert.ok(goals.some((x) => x.kind === 'days' && x.current === 10 && x.target === 50), JSON.stringify(goals));
         // the trophy case: the trophies earned, in their metals, and the hours they came from; then the records
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
         assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
@@ -91,6 +99,156 @@ describe('Vestigo web UI: milestones', UI, () => {
       } finally { await h.close(); }
     });
   }
+
+  test('every kind there is, won or not: its steps, and a sheet that says what counts', async () => {
+    const h = await page(S, PHONE_SMALL);
+    try {
+      const { ladders } = await S.ok('/stats/milestones?all=true');
+      const kinds = h.page.locator('#tc-kinds');
+      assert.equal(await kinds.locator('.tk-kind').count(), Object.keys(ladders).length);
+      await kinds.locator('[data-kinds="habits"] summary').click();
+      const days = kinds.locator('[data-kind="days"]');
+      assert.equal(await days.getAttribute('aria-label'), `Days with play: 1 of ${ladders.days.length} steps, bronze`);
+      await kinds.locator('[data-kind="full_years"]').click(); // none won, and nothing ahead either
+      const sheet = h.page.locator('.modal.ms-sheet');
+      await sheet.waitFor();
+      assert.match(await sheet.locator('.ms-what').innerText(), /^Full years\. Calendar years with play/);
+      assert.equal(await sheet.locator('.ms-steps li').count(), ladders.full_years.length);
+      const o = await overflow(h.page, PHONE_SMALL.width);
+      assert.ok(o.doc <= o.client, `fits: ${JSON.stringify(o)}`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a month in a trophy’s words stays on one line', async () => {
+    const app = await startApp();
+    let h;
+    try {
+      const then = new Date(new Date().getFullYear() - 1, 9, 15, 12).getTime(); // ("games in October" just fits a card, so the year went under it)
+      for (let i = 0; i < 15; i++) {
+        const { id } = await app.ok('/games', { method: 'POST', body: { title: `Game ${i + 1}`, status: 'playing' } });
+        await app.ok('/sessions', { method: 'POST', body: { game_id: id, minutes: 30, ended_at: then } });
+      }
+      h = await page(app, PHONE_SMALL);
+      const lines = await h.page.evaluate(() => {
+        const w = document.createTreeWalker(document.querySelector('.tc-case'), NodeFilter.SHOW_TEXT); const out = [];
+        while (w.nextNode()) {
+          const n = w.currentNode; const m = /October\s\d{4}/.exec(n.data);
+          if (!m || !n.parentElement.closest('.tc-capt')) continue;
+          const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+          out.push(new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size);
+        }
+        return out;
+      });
+      assert.ok(lines.length, 'a trophy names its month');
+      assert.ok(lines.every((n) => n === 1), `lines: ${lines}`);
+    } finally { await h?.close(); app.close(); }
+  });
+
+  test('finding a trophy looks through every one, and a bar goes to its year', async () => {
+    const app = await startApp();
+    let h;
+    try {
+      const game = async (title) => (await app.ok('/games', { method: 'POST', body: { title, status: 'playing' } })).id;
+      const ids = [await game('Pokémon Violet'), await game('Myst')];
+      for (const [i, y] of [2019, 2020, 2022].entries()) for (let d = 1; d <= 6; d++) await app.ok('/sessions', { method: 'POST', body: { game_id: ids[i % 2], minutes: 600, ended_at: new Date(y, 4, d * 2, 20).getTime() } });
+      h = await page(app, DESKTOP);
+      const bars = h.page.locator('.ty button');
+      assert.ok(await bars.count() >= 3);
+      assert.equal(await h.page.locator('.ty > *').count(), 1 + Math.max(...await bars.evaluateAll((xs) => xs.map((x) => Number(x.dataset.goyear)))) - 2019, 'a year without one keeps its place');
+      const old = h.page.locator('.ms-year[data-year="2019"]');
+      await old.evaluate((x) => { x.open = false; });
+      await h.page.locator('.ty [data-goyear="2019"]').click();
+      assert.equal(await old.evaluate((x) => x.open), true);
+      const find = h.page.locator('#ms-q');
+      await find.fill('pokemon');
+      const said = await h.page.locator('.ms-badge').allInnerTexts();
+      assert.ok(said.length && said.every((x) => /Pokémon/.test(x)), said.join(' | '));
+      assert.equal(await h.page.locator('#ms-q:focus').count(), 1, 'typing goes on');
+      const heard = (re) => h.page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#ms-said').textContent), re); // (once typing pauses)
+      await heard(`^${await h.page.locator('[data-cat=""] .dim').innerText()} troph(y|ies) found$`);
+      await find.fill('<b>zz');
+      assert.match(await h.page.locator('#ms-page').innerText(), /No trophy matches “<b>zz”/);
+      await heard('^No trophies found$');
+      await find.fill('');
+      assert.ok(await h.page.locator('.ms-badge').count() > said.length);
+      clean(h);
+    } finally { await h?.close(); app.close(); }
+  });
+
+  test('a trophy opens its own sheet: every step of its kind, won and to come', async () => {
+    const h = await page(S, PHONE_SMALL);
+    try {
+      const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
+      await unfold(card);
+      await card.click();
+      const sheet = h.page.locator('.modal.ms-sheet');
+      await sheet.waitFor();
+      assert.equal((await sheet.locator('h2').innerText()).trim(), 'Bronze trophy');
+      const steps = (await sheet.locator('.ms-steps li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+      assert.equal(steps.length, (await S.ok('/stats/milestones?all=true')).ladders.hours.length);
+      assert.match(steps[0], /^10h Bronze \w{3} \d/);
+      assert.match(await sheet.locator('.ms-steps .this').innerText(), /50\s*h/);
+      // the step it stands on is tinted by its metal: its words still read, in both themes
+      for (const theme of ['dark', 'light']) {
+        await h.page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+        const looks = await sheet.locator('.ms-steps .this').evaluate((li) => {
+          const under = getComputedStyle(li.closest('.modal')).backgroundColor;
+          return [under, getComputedStyle(li).backgroundColor, ...[...li.querySelectorAll('b, small, .ms-step-m, .muted')].map((x) => getComputedStyle(x).color)];
+        });
+        const [under, tint, ...words] = await srgb(h.page, looks);
+        const back = under.slice(0, 3).map((v, i) => v * (1 - tint[3]) + tint[i] * tint[3]);
+        for (const w of words) assert.ok(contrast(w, back) >= 4.5, `${theme}: ${contrast(w, back).toFixed(2)}`);
+      }
+      assert.equal(steps[2], '100h Bronze 60% there');
+      assert.equal(steps[3], '250h Bronze Not yet');
+      const o = await overflow(h.page, PHONE_SMALL.width);
+      assert.ok(o.doc <= o.client, `fits: ${JSON.stringify(o)}`);
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      // the ones to come open too; and a session of seven hours has passed the three-hour step
+      await h.page.locator('#ms-next .ms-next', { hasText: '100 hours of play' }).click();
+      assert.equal((await sheet.locator('h2').innerText()).trim(), 'Next: a bronze trophy');
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      await h.page.locator('.ms-badge', { hasText: '5-hour session' }).click();
+      assert.match((await sheet.locator('.ms-steps li').first().innerText()).replace(/\s+/g, ' '), /3h Bronze Passed/);
+      await h.page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      // the game named on a card is still a link to it
+      await h.page.locator('.ms-badge', { hasText: 'Your first game' }).locator('a').click();
+      await h.page.waitForURL(`**/game/${big}`);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a metal in the tally shows every trophy of that metal, and goes away again', async () => {
+    const h = await page(G, PHONE_SMALL);
+    try {
+      const all = await G.ok('/stats/milestones?all=true&limit=1000');
+      const gold = all.reached.filter((x) => x.grade === 'gold').length;
+      assert.ok(gold && gold < all.total);
+      await h.page.locator('.tc-tally [data-metal="gold"]').click();
+      assert.equal(await h.page.locator('.ms-badge').count(), gold);
+      assert.equal(await h.page.locator('.ms-badge.m-gold').count(), gold);
+      assert.match(await h.page.locator('[data-cat=""]').innerText(), new RegExp(`${gold}$`), 'the numbers are what is shown');
+      await h.page.locator('.ms-metal').click();
+      assert.equal(await h.page.locator('.ms-badge').count(), all.total);
+      assert.equal(await h.page.locator('.ms-metal').count(), 0);
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('next on the shelf: one of each kind, a game or its series, and always one to play for', async () => {
+    const h = await page(S, DESKTOP);
+    try {
+      const x = (kind, target, current, grade = 'bronze') => ({ id: `${kind}:${target}`, kind, target, current, grade });
+      const list = [x('game_hours', 100, 90), x('series_hours', 100, 90), x('game_hours', 250, 210), x('games', 25, 20), x('days', 50, 30), x('sessions', 100, 50), x('hours', 2500, 900, 'gold'), x('genres', 5, 0)];
+      const pick = (n) => h.page.evaluate(async ([l, k]) => (await import('/pages/milestones.js')).nextUp(l, k).map((y) => y.id), [list, n]);
+      assert.deepEqual(await pick(3), ['game_hours:100', 'games:25', 'hours:2500']);
+      assert.deepEqual(await pick(6), ['game_hours:100', 'games:25', 'days:50', 'sessions:100', 'hours:2500']);
+    } finally { await h.close(); }
+  });
 
   test('badges live on Milestones only: Insights tells findings and points here', async () => {
     const h = await openPage(browser, S.origin, { viewport: DESKTOP });

@@ -90,7 +90,7 @@ import { pairVersion } from './copy-review.js';
 import { createHash } from 'node:crypto';
 import { HttpError, safeJson } from '../util.js';
 import { playerOf } from './accountmerge.js';
-import { memo, keptUnmarkedMemo } from './stats.js';
+import { memo, keptMemo, copyTitleMemo } from './stats.js';
 import { copyFamily, CONSOLE_META } from './platforms.js';
 
 // words of a title that name a remaster or remake: a game of its own
@@ -101,7 +101,7 @@ const REMASTER = /\b(?:definitive|anniversary|legendary|remaster(?:ed)?|remake|r
 const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'remaster') || '') +
   (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
 
-const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
+const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
 const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
@@ -204,7 +204,7 @@ export function canSuggestMerge(db, a, b) {
   const sameName = key === normalizeTitle(yearless(right.name));
   if (editionLabel(a.title) !== editionLabel(b.title)) return false;
   const versions = catalog().byKey.get(key);
-  if (!sameName || !(versions?.length > 1)) {
+  if (!sameName || !(versions?.length > 1) || versions[0].f.plain_titles) {
     const dateTag = name => /\(((?:19|20)\d{2})\)$/.exec(name)?.[1];
     if (sameName && dateTag(left.name) !== dateTag(right.name)) return false;
     return compatibleTitles(a,b);
@@ -284,7 +284,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     }
   }
   // (which titles are alike is most of the work, and stands while no title or copy changes)
-  const alike = keptUnmarkedMemo(db, `alike:${threshold}`, () => {
+  const alike = keptMemo(db, `alike:${threshold}`, () => copyTitleMemo(db, `alike:${threshold}`, () => {
     const out = [];
     const consider = (a, b) => {
       if (a.id !== b.id && (a.base === b.base || matches(a.norm_title, b.norm_title, threshold))) out.push([a.id, b.id]);
@@ -297,7 +297,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     const rev = (t) => [...t].reverse().join('');
     sweep(games.map((g) => ({ ...g, r: rev(g.norm_title) })).sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)));
     return out;
-  });
+  }));
   const gameOf = new Map(games.map((g) => [g.id, g]));
   for (const pair of alike) {
     const [a, b] = pair.map((id) => gameOf.get(id));
@@ -308,7 +308,8 @@ function compute(db, threshold, limit, includeReviewed, cache) {
 
   const entries = db.prepare(`WITH multi AS (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)
     SELECT e.id, e.game_id, e.account_id, e.platform, ${CONSOLE_META}, e.ext_id, e.title, e.playtime_min, e.excluded, e.last_played_at, e.first_seen_at,
-      a.name account_name, CASE WHEN e.account_id IS NULL THEN json_extract(e.hist, '$.source.account') END source_account, g.created_at game_created, g.title game_title, g.cover_url
+      a.name account_name, CASE WHEN e.account_id IS NULL THEN json_extract(e.hist, '$.source.account') END source_account,
+      CASE WHEN e.account_id IS NULL THEN json_extract(e.hist, '$.source.id') END source_title, g.created_at game_created, g.title game_title, g.cover_url
     FROM multi m JOIN entries e ON e.game_id = m.game_id JOIN games g ON g.id = e.game_id LEFT JOIN accounts a ON a.id = e.account_id
     WHERE g.hidden=0 ORDER BY e.game_id, e.id`).all();
   const byGame = new Map();
@@ -329,6 +330,10 @@ function compute(db, threshold, limit, includeReviewed, cache) {
     const [x, y] = [a, b].map((e) => (e.account_id == null ? e.source_account : players.get(e.account_id)));
     return a.platform === b.platform && (a.account_id == null) === (b.account_id == null) && !!x && !!y && x !== y;
   };
+
+  // two titles of one account, brought back by Vestigo's own export: each has its own time, as beside its live account
+  const twoTitles = (a, b) => a.platform === b.platform && !!a.source_account && a.source_account === b.source_account
+    && !!a.source_title && !!b.source_title && a.source_title !== b.source_title;
 
   const doubleCounted = [];
   let ignored = 0;
@@ -360,7 +365,7 @@ function compute(db, threshold, limit, includeReviewed, cache) {
         let kind = null;
         // (by platform family: a Switch row beside the Nintendo account, a PS5 row beside PSN)
         // (two people can have played a game equally long; one person's account renamed has the same hours)
-        if (a.family === b.family && (imported(a) || imported(b))) kind = twoPeople(a, b) && !near ? null : 'import';
+        if (a.family === b.family && (imported(a) || imported(b)) && !twoTitles(a, b)) kind = twoPeople(a, b) && !near ? null : 'import';
         else if (near && !twoPeople(a, b)) kind = 'mirrored';
         // A legacy group can contain a sequel, demo or unrelated release.
         // Strip platform names before interpreting the X in a title.

@@ -98,7 +98,7 @@ test('First visit with no accounts, no dates and no known playtime', UI, async t
   await page.getByText('No dates or hours added.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Back',exact:true}).last().click();
   await game.locator('.mem-details summary').click();
-  await game.getByRole('button',{name:'Release year · 1996',exact:true}).click();
+  await game.locator('[data-when]').selectOption({label:'When it came out'});
   await game.getByLabel('I beat it in 1996').check();
   await page.getByRole('button',{name:'Review 1 game'}).click();
   await page.locator('.mem-review').getByText('You beat it in 1996.',{exact:true}).waitFor();
@@ -149,8 +149,8 @@ for (const runtime of ['server','ios']) test('Search only offers available setti
   await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: Password'}).waitFor();
   assert.equal(await result.filter({hasText:'Settings: Password'}).count(),local ? 0 : 1);
   await input.fill('API tokens');
-  await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: API tokens'}).waitFor();
-  assert.equal(await result.filter({hasText:'Settings: API tokens'}).count(),local ? 0 : 1);
+  await result.filter({hasText:local ? 'managed on your Vestigo server' : 'Settings: TV, calendar & API tokens'}).waitFor();
+  assert.equal(await result.filter({hasText:'Settings: TV, calendar & API tokens'}).count(),local ? 0 : 1);
 });
 
 const routes = [

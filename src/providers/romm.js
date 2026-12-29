@@ -98,7 +98,8 @@ export const romm = {
       return await ctx.http(`${base}/api${path}`, { headers: { Authorization: `Bearer ${String(account.config.token).trim()}`, Accept: 'application/json' }, redirect: 'manual' }, { timeoutMs: 20_000, ...how });
     } catch (err) {
       if (err.status === 401) throw new ProviderError('RomM turned down the token. Create a new one in RomM and paste it here.', { status: 401, auth: true, field: 'token' });
-      if (err.status === 403) throw new ProviderError('The RomM token is not allowed to read your play. Create one with me.read, roms.read, roms.user.read and devices.read.', { status: 403, auth: true, field: 'token' });
+      // (a web page, not RomM's own refusal: a proxy or network in front of it, which says nothing of the token)
+      if (err.status === 403 && !err.blocked) throw new ProviderError('The RomM token is not allowed to read your play. Create one with me.read, roms.read, roms.user.read and devices.read.', { status: 403, auth: true, field: 'token' });
       if (err.status >= 300 && err.status < 400) throw new ProviderError(`${base} sends visitors to another address. Use that one instead (https instead of http, for example).`, { status: err.status, field: 'url' });
       if (/invalid JSON/.test(err.message) || (err.status === 404 && path === '/users/me')) throw new ProviderError(`${base} answered, but not as RomM does. Check the address.`, { status: err.status, field: 'url' });
       throw err;

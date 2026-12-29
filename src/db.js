@@ -637,14 +637,55 @@ export function openDb(file, { version = null } = {}) {
   // system's own cache still holds the pages, and gives way when something needs the room)
   db.exec(`PRAGMA cache_size = ${SMALL ? -3072 : -8192}; PRAGMA journal_size_limit = 33554432;`);
   migrate(db);
+  readingsBySync(db);
   rememberSeparatePlays(db);
   titleRules(db);
   platformNames(db);
   impossibleValues(db);
+  db.exec(ACH_PROGRESS_TABLE); // (no numbered step: an older version opens the library as before)
   plannerStats(db);
+  reviewTables(db);
+  db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
   trackPlay(db);
   return db;
 }
+
+/** What a game itself counted about you (services/gamestats.js). A row is one account's counts of one title; it goes with the account. */
+const GAME_STATS_TABLE = `
+  CREATE TABLE IF NOT EXISTS game_stats (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    ext_id TEXT NOT NULL,
+    stats TEXT NOT NULL DEFAULT '[]',  -- [{ label, value, format }], as the game orders them
+    read_at INTEGER,                   -- when they were last read (null: never)
+    tried_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, ext_id)
+  ) WITHOUT ROWID;
+`;
+
+
+/**
+ * What Steam's players say of a game (services/steamreviews.js): by Steam page, and which pages an IGDB game
+ * has. Nothing in them is yours or points at a game of yours, so they are no numbered step: an older version
+ * opens the library as before, and a restored one asks Steam again.
+ */
+const reviewTables = (db) => db.exec(`
+  CREATE TABLE IF NOT EXISTS steam_reviews (
+    appid INTEGER PRIMARY KEY, positive INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, score REAL, label TEXT,
+    recent_positive INTEGER, recent_total INTEGER, tries INTEGER NOT NULL DEFAULT 0, fetched_at INTEGER, next_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS steam_tags (appid INTEGER PRIMARY KEY, tags TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS steam_pages (igdb_id INTEGER PRIMARY KEY, appids TEXT NOT NULL DEFAULT '[]', next_at INTEGER NOT NULL DEFAULT 0);`);
+
+/** How far along a locked achievement is, where the platform says (Xbox: 37 of 50). Gone once it unlocks. */
+const ACH_PROGRESS_TABLE = `
+  CREATE TABLE IF NOT EXISTS achievement_progress (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    ach_id TEXT NOT NULL,
+    current INTEGER NOT NULL,
+    target INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, ach_id)
+  );
+`;
 
 /**
  * What the library-wide answers (series, Legends, milestones, findings, stats, records) read besides play and unlocks:
@@ -685,13 +726,15 @@ function trackPlay(db) {
   // (a sitting that may reach back past it, whatever the time zone)
   const early = (row) => `COALESCE(${row}.window_start, ${row}.started_at, 0) < ${month.getTime() + 2 * 86_400_000}`;
   const sat = `${early('OLD')} OR ${early('NEW')}`;
+  // (and one that ended before it, or may have: stats.js sittingParts tells them apart by sort_time)
+  const ended = (row) => `WHEN ${row}.sort_time < ${month.getTime() + 2 * 86_400_000}`;
   const unlock = ['entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade'];
   const copy = ['game_id', 'platform', 'excluded'];
   // Import previews also depend on which copy and account a title will
   // join. Changes to covers, achievement counts or poll times do not count.
   const targets = ['id', 'account_id', 'ext_id', 'title', 'first_seen_at', 'playtime_min'];
   const owners = ['id', 'platform', 'name', 'created_at'];
-  const times = 'entry_id, source, kind, basis, minutes, window_start, window_end, started_at, ended_at';
+  const times = 'entry_id, source, kind, basis, confidence, minutes, window_start, window_end, started_at, ended_at';
   const others = Object.keys(LIBRARY_READS);
   const tokens = [...DAY_TOKENS, 'counting', 'unlocks', 'copies', 'import_keys', ...others];
   // A row that comes or goes changes every token of its table: one trigger for them all, since a sync, an
@@ -702,6 +745,10 @@ function trackPlay(db) {
     INSERT INTO temp.play_state VALUES ('${since}', ${tokens.map(() => TOKEN).join(', ')});
     ${dayTriggers(since)}
     CREATE TEMP TRIGGER play_state_session AFTER UPDATE OF ${times} ON main.sessions ${renew(['play', 'counted'], ['past', 'pastcounted'], sat)};
+    CREATE TEMP TRIGGER play_state_early_session_new AFTER INSERT ON main.sessions ${ended('NEW')} ${renew(['pastcounted'])};
+    CREATE TEMP TRIGGER play_state_early_session_gone AFTER DELETE ON main.sessions ${ended('OLD')} ${renew(['pastcounted'])};
+    -- A morning trophy needs an exact start, even if the times themselves did not move.
+    CREATE TEMP TRIGGER play_state_precision AFTER UPDATE OF confidence ON main.sessions ${differs(['confidence'])} ${renew(['counted'], ['pastcounted'], sat)};
     CREATE TEMP TRIGGER play_state_count_copied AFTER UPDATE OF platform, excluded ON main.entries ${differs(['platform', 'excluded'])} ${renew(['counting'])};
     CREATE TEMP TRIGGER play_state_unlocked AFTER UPDATE OF ${unlock.join(', ')} ON main.achievements ${differs(unlock)} ${renew(['unlocks'])};
     CREATE TEMP TRIGGER play_state_copied AFTER UPDATE OF ${copy.join(', ')} ON main.entries ${differs(copy)} ${renew(['copies'])};
@@ -777,6 +824,16 @@ export function titleRules(db) {
   } catch {
     return false; // a read-only copy (the Apple TV's): keyed by the device that writes it
   }
+}
+
+/**
+ * The readings of each sync, found by the sync. Unlinking an account deletes its syncs, and SQLite then looks
+ * for the readings of every one: without this it read them all each time (17,500 syncs and 40,000 readings:
+ * 14 seconds with nothing else answered). An index alone changes no answer and no older version minds it, so
+ * it is no schema version of its own, which would keep a library from being opened by the version before.
+ */
+function readingsBySync(db) {
+  try { db.exec('CREATE INDEX IF NOT EXISTS snapshots_sync ON snapshots(sync_id)'); } catch { /* a read-only copy, or a full disk: slower, never wrong */ }
 }
 
 /** Copies stored under another name of a console take its own (services/platforms.js), once per change of the names. */
@@ -880,21 +937,26 @@ export class NewerDatabaseError extends Error {
 }
 
 export function migrate(db) {
-  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const at = () => db.prepare('PRAGMA user_version').get().user_version;
+  const version = at();
   const allow = /^(1|true|yes)$/i.test(env('ALLOW_NEWER_DB', ''));
   if (version > MIGRATIONS.length && !allow) {
     db.close();
     throw new NewerDatabaseError(version, MIGRATIONS.length);
   }
   for (let v = version; v < MIGRATIONS.length; v++) {
-    db.exec('BEGIN');
+    // (another Vestigo opening the same file, as when a container is replaced: this one waits its turn,
+    // and a step the other has made meanwhile is not made again)
+    db.exec('BEGIN IMMEDIATE');
     try {
+      if (at() > v) { db.exec('COMMIT'); continue; }
       const step = MIGRATIONS[v];
       if (typeof step === 'function') step(db); else db.exec(step);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (err) {
-      db.exec('ROLLBACK');
+      // (a full disk can end the transaction by itself: "cannot rollback" would hide what went wrong)
+      try { db.exec('ROLLBACK'); } catch { /* gone already */ }
       throw err;
     }
   }

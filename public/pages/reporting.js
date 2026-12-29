@@ -31,6 +31,7 @@ function progress(st) {
   else if (st.snapshot) did = `Last sent ${ago(l.at)}.`;
   else did = l.sent ? `Sent ${plural(l.sent, st.unit)} ${ago(l.at)}${more}.` : `Checked ${ago(l.at)}: nothing new to send.`;
   if (!st.busy && l?.ok && l.passed) did += ` ${plural(l.passed, st.unit)} had no match in ${esc(st.label)}.`;
+  if (!st.busy && l?.ok && l.refused) did += ` <span style="color:var(--bad-ink)">${plural(l.refused, st.unit)} did not go: ${esc(l.why)}.</span>`;
   const waits = !st.busy && st.pending && !st.snapshot ? ` ${plural(st.pending, st.unit)} waiting.` : '';
   const left = st.unmatched ? `<p class="tiny muted" style="margin:6px 0 0">${plural(st.unmatched, 'game')} left out: no IGDB match yet. <a class="link" href="#metadata">Game details</a> finds more.</p>` : '';
   return `<p style="margin:0"${st.busy ? ' class="pulse"' : ''}>${did}${waits}</p>${left}
@@ -62,7 +63,7 @@ export function card(st, { name = st.label, about = st.about } = {}) {
     <div class="card-h"><h2 id="rep-h-${esc(st.id)}">${esc(st.label)}</h2><span data-rep-badge>${reportBadge(st)}</span></div>
     <p class="small muted" style="margin-top:-6px">${esc(st.about)} ${link}</p>
     <details class="yt-acct"><summary><span class="grow"><span class="t">Connected</span><span class="d mono">${esc(st.where)}</span></span><span class="btn sm ghost" aria-hidden="true">Change</span></summary><div style="margin-top:12px">${form(st)}</div></details>
-      <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
+      <div class="setting" style="margin-top:6px"><div><div class="t">Send automatically</div><div class="d">${when}</div></div><label class="switch"><input type="checkbox" switch data-rep-on ${st.on ? 'checked' : ''} aria-label="Send to ${esc(st.label)} automatically"><span></span></label></div>
       <div class="small" style="margin-top:10px" data-rep-line aria-live="polite">${progress(st)}</div>
     ${notes}
   </section>`;
@@ -79,7 +80,9 @@ function cards(list) {
   const used = list.filter((t) => t.configured);
   const off = list.filter((t) => !t.configured);
   const groupOf = (t) => { const i = GROUPS.findIndex(([, ids]) => ids.includes(t.id)); return i < 0 ? GROUPS.length - 1 : i; };
-  return used.map(card).join('') + GROUPS.map(([name], i) => {
+  // (more than fit on a screen: a box that finds one by its name or by what it does)
+  const find = off.length > 8 ? `<div class="search rep-find">${icon('search', 'ic-16')}<input class="input" type="search" data-rep-find placeholder="Find an app" aria-label="Find an app" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></div><p class="small muted" data-rep-none role="status" hidden></p>` : '';
+  return used.map(card).join('') + find + GROUPS.map(([name], i) => {
     const mine = off.filter((t) => groupOf(t) === i);
     return mine.length ? `<div class="rep-group" role="group" aria-label="${name}"><p class="rep-for">${name}</p>${mine.map(card).join('')}</div>` : '';
   }).join('');
@@ -88,7 +91,7 @@ function cards(list) {
 export function reportingPane(list) {
   return `<div class="card set-pane" id="reporting"><div class="card-h"><h2>Report to other apps</h2></div>
     <p class="small muted" style="margin-top:-6px">${BRAND.name} can send what you play to other apps you already use. All of this is optional, and nothing is sent until you set one up and turn it on.</p>
-    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This could not be read. Reload the page to try again.</p>'}</div></div>`;
+    <div data-rep-list>${list ? cards(list.filter((t) => t.id !== 'homeassistant')) : '<p class="small muted">This couldn’t be read. Reload the page to try again.</p>'}</div></div>`;
 }
 
 /** Games are waiting as it is turned on: 'all' sends them, 'now' starts with later changes, null leaves it off. */
@@ -134,6 +137,19 @@ export function bindReporting(list, stale, { at = 'reporting', value = reportVal
   const hints = (id) => { const f = root(id)?.querySelector('[data-rep-form]'); if (f) bindAddressHints(f, now.get(id).label); };
   const redraw = (st) => { if (redrawn) return stale() ? null : redrawn(st); if (!stale() && root(st.id)) { root(st.id).outerHTML = card(st); show(st); hints(st.id); } };
   for (const t of list) hints(t.id);
+  $('[data-rep-find]', box)?.addEventListener('input', (e) => {
+    const words = e.target.value.trim().toLowerCase().split(/\s+/);
+    let shown = 0;
+    for (const el of $$('.rep-off', box)) {
+      const text = el.querySelector('summary').textContent.toLowerCase();
+      el.hidden = !words.every((w) => text.includes(w));
+      shown += !el.hidden;
+    }
+    for (const g of $$('.rep-group', box)) g.hidden = !g.querySelector('.rep-off:not([hidden])');
+    const none = $('[data-rep-none]', box);
+    none.hidden = shown > 0;
+    none.textContent = shown ? '' : `${BRAND.name} can’t send to “${e.target.value.trim()}” yet. Notifications can post to any app that takes a webhook.`;
+  });
   const put = (id, body) => api(url(id), { method: 'PUT', body });
 
   box.addEventListener('submit', async (e) => {

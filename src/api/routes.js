@@ -7,6 +7,7 @@ import { samePlayReview } from '../services/platforms.js';
 import { historyContext } from '../services/histcontext.js';
 import { entrySummaries, combineSummaries } from '../services/achievements.js';
 import { gameMeta, matchVersion } from '../services/igdb.js';
+import { reviewsFor } from '../services/steamreviews.js';
 import { correction, CHANGE_DOC } from '../services/changes.js';
 import { reconcileAssumed } from '../services/assumed.js';
 import { stillPlaying } from '../services/status.js';
@@ -70,7 +71,9 @@ function context(app) {
   const isLoopback = (a) => a == null || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
   // a database copy is the whole library, the platform keys in it too: with no password, anyone on
   // the network could take them. Then a copy leaves the server only for a request from this machine.
-  const canDownload = (c) => runtime !== 'server' || auth.enabled() || isLoopback(c.req.socket?.remoteAddress);
+  // (a reverse proxy on this machine connects from here too: what it passes on came from somewhere else)
+  const passedOn = (req) => ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via'].some((h) => req.headers[h] != null);
+  const canDownload = (c) => runtime !== 'server' || auth.enabled() || (isLoopback(c.req.socket?.remoteAddress) && !passedOn(c.req));
   const NEEDS_PASSWORD = 'Set a password to download backups: a backup holds your account keys, and without a password anyone on your network could take them. The backups themselves are still made and kept.';
   const dry = (c) => c.query.dry_run === 'true' || c.query.dry_run === '1';
   const gameTitle = (id) => db.prepare('SELECT title FROM games WHERE id = ?').get(id)?.title || 'a game';
@@ -97,6 +100,7 @@ function context(app) {
   };
   const FIX_Q = { dry_run: 'true = change nothing: answer what it would do ({ dry_run, kind, label, effect })' };
   const FIX_RET = ` The answer carries change: ${CHANGE_DOC} (POST /changes/{id}/undo takes it back).`;
+  const steamSays = (id) => (settings.get('steam_reviews') !== false ? reviewsFor(db, [id]).get(id) ?? null : null);
   function getGame(id, { withStory = false } = {}) {
     const base = db.prepare(`SELECT g.*, ${GAME_PLAYED} AS is_played FROM games g WHERE g.id = ?`).get(id);
     const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, COUNT(*) entry_count,
@@ -106,7 +110,7 @@ function context(app) {
     if (!g) {
       const bare = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
       if (!bare) throw new HttpError(404, 'Game not found');
-      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id), meta_version: matchVersion(db, id), dates: gameDates(db, id, { summary: null }) };
+      return { ...gameRow(bare), entries: [], achievements: null, meta: gameMeta(db, id), meta_version: matchVersion(db, id), steam_reviews: steamSays(id), dates: gameDates(db, id, { summary: null }) };
     }
     const rows = db.prepare(`SELECT e.*, a.name account_name FROM entries e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.game_id = ? ORDER BY e.playtime_min DESC`).all(id);
     const ach = entrySummaries(db, rows);
@@ -158,6 +162,7 @@ function context(app) {
       earliest_release: earliestLaunch(rows),
       edition: editionInfo(rows,meta),
       meta, meta_version: matchVersion(db, id),
+      steam_reviews: steamSays(id),
       // marked Playing, not played in 90 days: "Still playing?"
       still_playing: base.status === 'playing' ? stillPlaying(db, { gameId: id })[0] ?? null : null,
       which_days: whichDays(db, { gameId: id }),

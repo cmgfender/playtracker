@@ -24,6 +24,7 @@ export const SHOW_GROUPS = [
     ['genres', 'Genres and details', 'Genres, makers, engines and the rest of About'],
     ['have', 'How you have it', 'Bought, a subscription, borrowed or a disc: on a game’s menu and in Library'],
     ['cost', 'What an hour cost', 'On a game and in Insights, from the prices you typed'],
+    ['gamestats', 'What the game counted', 'Matches won, enemies beaten and the like, as Xbox and Steam keep them'],
   ]],
   ['Around Vestigo', [
     ['captures', 'Captures', 'Screenshots and clips, in the menu and on games', 'server'],
@@ -37,9 +38,10 @@ const hidden = () => (globalThis.document?.documentElement?.dataset?.hide || '')
 export const shows = (kind) => { const h = hidden(); return !h.includes(kind) && !(kind === 'rarity' && h.includes('achievements')); };
 
 // Vestigo's own trophies that count achievements (as in src/services/show.js)
-const ACHIEVEMENT_TROPHIES = ['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums'];
+const ACHIEVEMENT_TROPHIES = ['achievements', 'ach_games', 'ach_day', 'rare', 'ultra_rare', 'gamerscore', 'completions', 'platinums', 'year_completions', 'ach_streak', 'ach_days'];
+const STREAK_TROPHIES = ['streak', 'weeks', 'ach_streak'];
 export const showsTrophy = (x) => (shows('achievements') || !ACHIEVEMENT_TROPHIES.includes(x.kind))
-  && (shows('rarity') || !['rare', 'ultra_rare'].includes(x.kind)) && (shows('streaks') || x.kind !== 'streak')
+  && (shows('rarity') || !['rare', 'ultra_rare'].includes(x.kind)) && (shows('streaks') || !STREAK_TROPHIES.includes(x.kind))
   && (shows('genres') || !['genres', 'genre_games', 'genre_hours'].includes(x.kind));
 export const allTrophies = () => shows('rarity') && shows('streaks') && shows('genres');
 export const showsFact = (x) => (shows('achievements') || x.event !== 'unlocked') && (shows('streaks') || x.kind !== 'streak');
@@ -67,6 +69,6 @@ export function shownStories(list) {
 }
 
 // (a pick's reasons that say something about one of the kinds, by the ids GET /suggest gives them)
-const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
+const REASON_KIND = { finish: 'achievements', rating: 'ratings', forecast: 'ratings', length: 'lengths', busy: 'lengths', busy_long: 'lengths', time_to_beat: 'lengths', like_liked: 'ratings', taste: 'genres' };
 /** Why a game is suggested ([{ id, text }]), without the reasons about something hidden. */
 export const shownReasons = (list) => list.filter((r) => !REASON_KIND[r.id] || shows(REASON_KIND[r.id]));

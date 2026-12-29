@@ -101,7 +101,7 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       const week = await S.ok(`/stats?range=week&compare=true&platform=${encodeURIComponent(first)}`);
       await waitUntil(() => new URL(page.url()).searchParams.get('range') === 'week', { message: 'this week' });
       if (week.total_minutes) await waitUntil(async () => /vs last week, to the same point/.test((await page.locator('#st-body .kpi .delta').first().getAttribute('title', { timeout: 2000 }).catch(() => '')) || ''), { message: 'compared with last week' });
-      else { await h.settle(); assert.equal(await page.locator('#st-body .kpi .delta').count(), 0, 'no play this week yet: no numbers to compare'); }
+      else await waitUntil(async () => await page.locator('#st-body .kpi .delta').count() === 0, { message: 'no play this week yet: no numbers to compare' });
       clean(h);
     } finally { await h.close(); }
   });
@@ -168,8 +168,11 @@ describe('Stats, Insights, Home recap, backups', UI, () => {
       assert.match(name, /^vestigo-\d{4}-\d\d-\d\d-\d{6}\.db\.gz$/);
       assert.ok(fs.existsSync(path.join(dir, 'backups', name)));
       // the schedule control saves
+      await page.locator('[data-seg=backup_mode] [data-v=off]').click();
+      await page.locator('#bk-time').waitFor({ state: 'hidden' }); // no schedule, no time to set
       await page.locator('[data-seg=backup_mode] [data-v=weekly]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'weekly', { message: 'saved' });
+      await page.locator('#bk-time').waitFor();
       await page.locator('[data-seg=backup_mode] [data-v=daily]').click();
       await waitUntil(async () => (await S.ok('/settings')).backup_mode === 'daily', { message: 'saved back' });
       // how often the file is checked for damage: every time until you choose Weekly

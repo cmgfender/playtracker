@@ -311,6 +311,7 @@ for (const runtime of ['ios', 'server']) {
     await waitView(page);
     const mario = page.getByRole('article', { name: 'Super Mario 64', exact: true });
     await mario.getByText('Beat it', { exact: true }).click();
+    await mario.locator('.mem-details summary').click();
     await mario.getByLabel('I kept playing after I beat it').check();
     await page.getByRole('button', { name: 'Review 1 game' }).click();
     await page.getByRole('button', { name: 'Save 1 game' }).click();

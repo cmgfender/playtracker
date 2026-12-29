@@ -46,13 +46,19 @@ export function periodChange(e) {
   if (e.target.name === 'span') e.target.closest('[data-period]')?.querySelector('[name=y2]')?.classList.toggle('hide', !e.target.checked);
 }
 
+/** When a year or a month begins: its 1st at noon (at midnight while that noon is still to come). */
+export function periodStart(y, m0 = 0) {
+  const noon = new Date(y, m0, 1, 12).getTime();
+  return noon > Date.now() ? new Date(y, m0, 1).getTime() : noon;
+}
+
 /** The picked period as [start, end] times: the 1st at noon to the last day at 8 pm (never after now); null with no year picked. */
 export function readPeriod(root) {
   if (!root.querySelector('[name=y]').value) return null;
   const y = Number(root.querySelector('[name=y]').value);
   const [, , m0, m1] = PERIODS.find(([k]) => k === root.querySelector('[name=p]').value);
   const y2 = root.querySelector('[name=span]').checked && root.querySelector('[name=y2]').value ? Math.max(y, Number(root.querySelector('[name=y2]').value)) : y;
-  const start = new Date(y, m0, 1, 12).getTime();
+  const start = periodStart(y, m0);
   const end = Math.min(Date.now(), new Date(y2, m1 + 1, 0, 20).getTime());
   return [start, Math.max(start, end)];
 }

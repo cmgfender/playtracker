@@ -314,7 +314,8 @@ describe('assumed hours in a library', () => {
   test('not a double count, not exported, kept in step: real time from the platform or the setting off takes it away', async () => {
     assert.equal((await h.get('/duplicates')).counts.double_counted, 0);
     const exp = await h.get('/export');
-    assert.ok(!JSON.stringify(exp).includes('assumed'), 'an export holds what was reported and entered');
+    assert.ok(!JSON.stringify(exp.games).includes('assumed'), 'an export holds what was reported and entered');
+    assert.deepEqual(exp.settings, { assumed_hours: true }, 'and says that hours are assumed, so that they are worked out again');
     // "Looks right" keeps the hours assumed
     const e = assumedEntries()[0];
     await h.patch(`/entries/${e.id}/history`, { confirm: true });
@@ -560,6 +561,22 @@ describe('assumed hours: dates, your own answers, and what they must not teach',
     assert.equal(rows[0].minutes + rows[1].minutes, now.playtime_min);
     assert.ok(Math.abs(rows[0].minutes / now.playtime_min - 0.25) < 0.01);
     assert.equal(rows[1].window_start, local(2012, 5, 20, 12));
+    assertInvariants(h);
+  });
+
+  test('a day of the guess you delete stays deleted when the hours are worked out again', async () => {
+    const e = of('stretched');
+    const [day, other] = db.prepare("SELECT id, minutes, window_start, window_end FROM sessions WHERE entry_id = ? AND kind = 'estimate' ORDER BY window_start").all(e.id);
+    await h.del(`/sessions/${day.id}`);
+    h.inst.app.sync.assume();
+    const now = of('stretched');
+    assert.equal(now.playtime_min, e.playtime_min - day.minutes);
+    assert.deepEqual(db.prepare('SELECT minutes, window_start FROM sessions WHERE entry_id = ?').all(e.id).map((r) => [r.minutes, r.window_start]), [[other.minutes, other.window_start]]);
+    // the guess itself changes: the day still takes its own hours off it, and none of the rest
+    db.prepare('UPDATE game_meta SET ttb_complete = 6000 WHERE game_id = ?').run(id.stretched);
+    h.inst.app.sync.assume();
+    assert.ok(of('stretched').playtime_min > now.playtime_min);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND window_start <= ? AND window_end >= ?').get(e.id, day.window_end, day.window_start).n, 0);
     assertInvariants(h);
   });
 

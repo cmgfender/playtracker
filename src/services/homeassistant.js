@@ -4,9 +4,10 @@
 // (reporting/homeassistant.js, also from the iPhone) or read by it. News is sent as a list of the last
 // few days, each piece under a name that never changes: the integration tells each once, so a push
 // that is lost or repeated neither loses news nor tells it twice. A game you hid is never named.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { providers } from '../providers/index.js';
-import { HttpError } from '../util.js';
+import { HttpError, recordId } from '../util.js';
+import { roundedDays } from './chart-minutes.js';
 import { newsSince, signInEnds } from './alerts.js';
 import { finishForecast, backlogReality } from './forecast.js';
 import { glance, widgetCover } from './glance.js';
@@ -44,13 +45,15 @@ export function saveHome(db, patch) {
 }
 
 /** One of its keys ended: what is sent goes to the Home Assistant that key belongs to, so that ends too. */
-export async function endHomeKey(db, reporting, id) {
+export function endHomeKey(db, reporting, id) {
   const ended = db.prepare("DELETE FROM api_tokens WHERE id = ? AND scope = 'home'").run(id).changes;
+  if (!ended) return false;
+  const last = !db.prepare("SELECT 1 FROM api_tokens WHERE scope = 'home'").get();
   const { link } = homeSettings(db);
-  if (!ended || !link || (link.key !== id && db.prepare("SELECT 1 FROM api_tokens WHERE scope = 'home'").get())) return;
-  await reporting.sending.get('homeassistant')?.catch(() => {}); // (a send under way holds its settings)
-  reporting.remove('homeassistant');
-  saveHome(db, { link: null });
+  const unlink = link && (link.key === id || last);
+  if (unlink) reporting.remove('homeassistant', { disconnect: true });
+  if (unlink || last) saveHome(db, { ...(unlink && { link: null }), ...(last && { changes: false }) });
+  return true;
 }
 
 // ---------- the picture ----------
@@ -90,6 +93,19 @@ export function homeNews(db, now = Date.now()) {
     }
     return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(-NEWS_MOST);
   });
+}
+
+/**
+ * The game played last (of those on that day, the one played longest over all), of those not hidden. Asked for with every
+ * picture, every minute or so: the day comes from the end of the index, and only that day's games are added up.
+ */
+function lastPlayed(db) {
+  const day = db.prepare(`SELECT p.day FROM play_days p CROSS JOIN games g ON g.id = p.game_id
+    WHERE p.excluded = 0 AND p.estimated = 0 AND g.hidden = 0 ORDER BY p.day DESC LIMIT 1`).get()?.day;
+  if (!day) return null;
+  return { day, ...db.prepare(`SELECT g.id, g.title, g.cover_url, m.cover_image FROM games g LEFT JOIN game_meta m ON m.game_id = g.id
+    WHERE g.hidden = 0 AND g.id IN (SELECT game_id FROM play_days WHERE excluded = 0 AND estimated = 0 AND day = ?)
+    ORDER BY (SELECT SUM(p.minutes) FROM play_days p WHERE p.game_id = g.id AND p.excluded = 0 AND p.estimated = 0) DESC, g.id LIMIT 1`).get(day) };
 }
 
 /** The figures that change only with the library or the day. */
@@ -137,15 +153,22 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
   const where = (p) => (OWN[p.platform] ? (p.game_id == null ? null : console.get(p.game_id, p.platform)?.name || null) : label(p.platform));
   const on = [];
   for (const p of playing) {
+    // Integration 1.0 rejects the entire snapshot beyond 20 visible items.
+    if (on.length === 20) break;
     const g = p.game_id == null ? null : game.get(p.game_id);
     if (g?.hidden) continue; // hidden games are nobody else's business
-    on.push({ title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
+    // The same game can be on for two people. Its library ID and display
+    // title can change on first import. Keep the provider ID off the wire.
+    const player = p.source !== 'timer' && p.account_id != null ? {
+      account_id: p.account_id,
+      session_key: createHash('sha256').update(JSON.stringify([p.account_id, p.ext_id ?? p.game_id ?? p.title, p.started_at])).digest('hex').slice(0, 32),
+    } : {};
+    on.push({ ...player, title: p.title, platform: where(p), platform_id: p.platform, since: iso(p.started_at), cover: picture(g), game_id: p.game_id ?? null, timer: p.source === 'timer', forecast: forecast(p.game_id) });
   }
   const t = timerState(db, now);
   const tg = t.running && t.game ? game.get(t.game.id) : null;
   const g = glance(db, { weekStartsOn, now });
-  const last = db.prepare(`SELECT g.id, g.title, g.cover_url, m.cover_image, MAX(p.day) day FROM play_days p JOIN games g ON g.id = p.game_id LEFT JOIN game_meta m ON m.game_id = g.id
-    WHERE p.excluded = 0 AND p.estimated = 0 AND g.hidden = 0 GROUP BY g.id ORDER BY day DESC, SUM(p.minutes) DESC LIMIT 1`).get();
+  const last = lastPlayed(db);
   const streak = computeStreaks(streakDays(db), now);
   const home = homeSettings(db);
   return {
@@ -167,7 +190,9 @@ export function homeState(db, { playing = [], from = 'server', weekStartsOn = 1,
 
 /** Tracked minutes a day since a day, oldest first: what Home Assistant's own long-term graphs are filled with. */
 export function trackedDays(db, since = null) {
-  return [...dailyTotals(db)].filter(([d, m]) => m > 0 && (!since || d >= since)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, m]) => ({ day, minutes: Math.round(m) }));
+  // Round before filtering so polling since a day agrees with a full export.
+  const days = [...dailyTotals(db)].filter(([, m]) => m > 0).sort(([a], [b]) => (a < b ? -1 : 1));
+  return roundedDays(days).filter(({ day }) => !since || day >= since);
 }
 
 /** Releases, and the sessions known to their time, between two moments. */
@@ -202,6 +227,18 @@ export function visibleGame(db, id, all = false) {
   return g;
 }
 
+/** A game by number, or by the name someone said: one answer or a question, never a guess between two. */
+export function gameNamed(db, b) {
+  if (b?.game_id != null) return visibleGame(db, recordId(b.game_id));
+  if (typeof b?.game !== 'string' || !b.game.trim()) throw new HttpError(400, 'game or game_id is required');
+  const found = findGames(db, b.game.slice(0, 200), 5);
+  if (!found.length) throw new HttpError(404, `No game called “${b.game.trim().slice(0, 80)}” is in your library.`, { code: 'game_unknown' });
+  if (found.length > 1 && !(found[0].exact && !found[1].exact)) {
+    throw new HttpError(409, `Several games match “${b.game.trim().slice(0, 80)}”: ${found.map((g) => g.title).join(', ')}.`, { code: 'game_unclear', games: found.map(({ game_id, title }) => ({ game_id, title })) });
+  }
+  return visibleGame(db, found[0].game_id);
+}
+
 // ---------- a console Home Assistant saw on, with no account to say what was played ----------
 
 const SHORTEST = 5 * MIN;       // less was no play: a menu, an update, a switch tried
@@ -216,32 +253,56 @@ const MOST = 30;
 export function deviceChanged(db, { device, name, console: on, state, at }, now = Date.now()) {
   if (typeof device !== 'string' || !device.trim() || device.length > 255) throw new HttpError(400, 'device is required');
   if (state !== 'on' && state !== 'off') throw new HttpError(400, 'state must be on or off');
-  const t = at == null ? now : typeof at === 'number' ? at : Date.parse(at);
-  if (!Number.isFinite(t) || t > now + 5 * MIN || t < now - 10 * DAY) throw new HttpError(400, 'at must be a time in the last ten days');
+  const stamp = at == null ? now : typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) : NaN;
+  if (!Number.isFinite(stamp) || stamp > now + 5 * MIN || stamp < now - 10 * DAY) throw new HttpError(400, 'at must be a time in the last ten days');
+  const t = Math.min(stamp, now); // apply duration rules to the time we actually keep
   const plays = homeSettings(db).plays.filter((p) => p.started_at > now - KEPT);
   const open = plays.find((p) => p.device === device && p.ended_at == null);
   if (state === 'on') {
-    if (open) return { ok: true, play: null };
-    plays.push({ id: randomBytes(6).toString('hex'), device, name: String(name || 'A console').slice(0, 80), console: consoleKey(on || name), started_at: Math.min(t, now), ended_at: null });
+    // The device may resend both edges before the first question is answered.
+    if (plays.some((p) => p.device === device && p.started_at === t)) return { ok: true, play: null };
+    if (open) {
+      if (t - open.started_at <= LONGEST) return { ok: true, play: null };
+      // The earlier power-off never arrived and that span already exceeds
+      // the limit for a play. Let the new power-on start a fresh one.
+      plays.splice(plays.indexOf(open), 1);
+    }
+    plays.push({ id: randomBytes(6).toString('hex'), device, name: String(name || 'A console').slice(0, 80), console: consoleKey(on || name), started_at: t, ended_at: null });
     saveHome(db, { plays: plays.slice(-MOST) });
     return { ok: true, play: null };
   }
-  if (!open) return { ok: true, play: null };
+  if (!open || t < open.started_at) return { ok: true, play: null };
   const long = t - open.started_at;
   if (long < SHORTEST || long > LONGEST || loggedOver(db, open.started_at, t)) {
     saveHome(db, { plays: plays.filter((p) => p !== open) });
     return { ok: true, play: null, dropped: long < SHORTEST ? 'short' : long > LONGEST ? 'long' : 'logged' };
   }
-  open.ended_at = Math.min(t, now);
+  open.ended_at = t;
   saveHome(db, { plays });
   return { ok: true, play: waitingPlays(db, now).find((p) => p.id === open.id) || null };
 }
 
 /** Play timed or logged by hand over at least half of a stretch. */
-function loggedOver(db, from, to) {
-  const rows = db.prepare(`SELECT s.started_at a, s.ended_at b FROM sessions s JOIN entries e ON e.id = s.entry_id
-    WHERE s.source = 'manual' AND s.kind = 'play' AND e.excluded = 0 AND s.started_at < ? AND s.ended_at > ?`).all(to, from);
-  return rows.reduce((sum, r) => sum + Math.min(to, r.b) - Math.max(from, r.a), 0) >= (to - from) / 2;
+export function loggedOver(db, from, to) {
+  const rows = db.prepare(`SELECT s.started_at a, s.ended_at b, s.minutes FROM sessions s JOIN entries e ON e.id = s.entry_id
+    WHERE s.source = 'manual' AND s.kind = 'play' AND e.excluded = 0 AND s.started_at < ? AND s.ended_at > ?
+    ORDER BY s.started_at`).all(to, from);
+  // Count overlapping spans once. A paused timer can cover an hour on the
+  // clock but contain only a few minutes of actual play.
+  let total = 0;
+  let start = from; let end = from; let played = 0;
+  for (const r of rows) {
+    const a = Math.max(from, r.a); const b = Math.min(to, r.b);
+    if (b <= a) continue;
+    if (a > end) {
+      total += Math.min(end - start, played);
+      start = a;
+      played = 0;
+    }
+    end = Math.max(end, b);
+    played += Math.min(b - a, r.minutes * MIN);
+  }
+  return total + Math.min(end - start, played) >= (to - from) / 2;
 }
 
 /** The questions still open, each with the games it most likely was: last played on that console by hand. */

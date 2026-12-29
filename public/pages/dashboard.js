@@ -7,6 +7,7 @@ import { mountSuggest } from '../suggest.js';
 import { firstImport, showHours, arrow, stackedSeries, estimatedLegend, kpi, hoursVal, sessionRows, groupByDay, addPlaySheet, bindSessionEdits, H, D, dayKey, saveSettings } from './shared.js';
 import { accountModal, signInNote, pendingSignIn } from './accounts.js';
 import { stillPlayingSheet, whichDaysSheet, statusSuggestSheet, REVIEW_PAGE_SIZE } from './fix.js';
+import { addGameModal } from './when.js';
 import { BRAND } from '../brand.js';
 import { PHONE_LAYOUT } from '../device.js';
 import { shows, showsTrophy, showsFact, allTrophies } from '../show.js';
@@ -340,6 +341,17 @@ export async function dashboard(view, stale) {
   const greeting = (() => { const h = new Date().getHours(); return h < 5 ? 'Late night session?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
   const syncing = d.accounts.some((a) => a.syncing);
 
+  if (!hasData && state.household?.me && !d.accounts.length) {
+    view.innerHTML = `<div class="page-h"><div><h1>Welcome, ${esc(state.household.me.name)}</h1>
+      <p>Your games, notes and playtime are private to your library.</p></div></div>
+      <div class="card hh-stack"><h2>Start your library</h2>
+      <p class="muted">Add a game by hand or bring in your own play history.</p>
+      <div class="row wrap"><button type="button" class="btn primary" id="hh-first">${icon('plus')}Add your first game</button>
+      <a class="btn" href="/accounts" data-link>My accounts</a>
+      <a class="btn" href="/settings#household" data-link>Shared games</a></div></div>`;
+    view.querySelector('#hh-first').onclick = () => addGameModal().catch(fail);
+    return;
+  }
   if (!hasData) {
     lsSet(FIRSTRUN, lsGet(FIRSTRUN) === 'done' ? 'done' : '1');
     const plats = await api('/platforms').catch(() => []);
@@ -389,8 +401,8 @@ export async function dashboard(view, stale) {
     gaps?.items?.length && ['#which-days', 'clock', (() => { const n = new Set(gaps.items.map((x) => x.game_id)).size; return n === 1 ? `Which days did you play ${esc(gaps.items[0].title)}?` : `${n} games played over days without a sync`; })(), `${fmtMin(gaps.items[0].minutes)} came in at once: spread over those days until you say`],
     // statuses for a library that has hardly any (a new one, an import): not a nag on a library you keep yourself
     sugg?.total >= 3 && (d.lifetime.status?.unset || 0) >= d.lifetime.games / 2 ? ['#status-suggest', 'library', ...suggestPrompt(sugg)]
-      // (on any library: a Backlog or On hold game you have taken up again, in the same list)
-      : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are in your Backlog or On hold`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
+      // (on any library: a Backlog or Paused game you have taken up again, in the same list)
+      : (() => { const m = (sugg?.items || []).filter((x) => x.from); return m.length && ['#status-suggest', 'library', m.length === 1 ? `Playing ${esc(m[0].title)} again?` : `${m.length} games you are playing are still marked Backlog or Paused`, m.length === 1 ? esc(m[0].why) : 'Move them to Playing'] })(),
     still?.items?.length && ['#still-playing', 'clock', still.items.length === 1 ? `Still playing ${esc(still.items[0].title)}?` : `${still.items.length} games marked Playing, not played in 3 months`, 'Say if you still are'],
     d.errors_24h && ['/system', 'info', `${plural(d.errors_24h, 'problem')} checking your accounts today`, 'See the log', 'bad'],
   ].filter(Boolean).filter(([href]) => shows('tidy') || href === '/accounts' || href === '/system');
@@ -408,7 +420,7 @@ export async function dashboard(view, stale) {
       ${kpi('Last 30 days', hoursVal(mo.tracked_minutes), mo.estimated_minutes ? `tracked only · ${fmtMin(mo.avg_per_day_minutes)}/day · +${fmtHours(mo.estimated_minutes)}h est.` : `${fmtMin(mo.avg_per_day_minutes)}/day avg`)}
       ${!shows('streaks') ? '' : streak ? kpi('Streak', `${streak.toLocaleString()}<small> day${streak === 1 ? '' : 's'}</small>`, `Best: ${plural(mo.streaks.longest, 'day')}`)
         : kpi('Best streak', `${mo.streaks.longest.toLocaleString()}<small> day${mo.streaks.longest === 1 ? '' : 's'}</small>`, mo.streaks.longest ? 'Play today to start a new one' : 'Days in a row with play')}
-      ${kpi('Lifetime', `${fmtHours(d.lifetime.total_minutes)}<small>h</small>`, `${d.lifetime.games_played.toLocaleString()} of ${d.lifetime.games.toLocaleString()} games played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
+      ${kpi('Lifetime', hoursVal(d.lifetime.total_minutes), `${d.lifetime.games_played.toLocaleString()} of ${plural(d.lifetime.games, 'game')} played${d.lifetime.assumed_minutes ? ` · ${fmtHours(d.lifetime.assumed_minutes)}h estimated from achievements` : ''}`)}
     </div>`,
     // (a game on the play timer has the timer's own bar, on every page)
     live: () => (playingNow.length ? `<div class="card live-card"><div class="row wrap">${playingNow.map((p) => `<a class="row" href="${p.game_id ? `/game/${p.game_id}` : '/accounts'}" data-link style="min-width:0;flex:1">${cover({ title: p.title, cover_url: p.cover_url }, '', 'width:44px;')}<div style="min-width:0"><div class="small" style="color:var(--good);font-weight:700"><span class="live-dot"></span>Playing now · ${esc(p.account_label || plat(p.platform).label)}</div><div class="ttl ellipsis" style="font-weight:700">${esc(p.title)}</div><div class="tiny muted">for ${fmtMin(Math.max(1, p.minutes))}</div></div></a>`).join('')}</div></div>` : ''),
@@ -593,6 +605,7 @@ function dragRows(host, drop) {
       row.removeEventListener('touchmove', move); row.removeEventListener('touchend', end); row.removeEventListener('touchcancel', end);
       host.classList.remove('sorting');
       rows.forEach((r) => { r.classList.remove('held'); r.style.transform = ''; });
+      if (ev.type === 'touchend') haptic('rigid');
       if (ev.type === 'touchend' && to !== from) drop(from, to);
     };
     row.addEventListener('touchmove', move, { passive: false });
@@ -600,7 +613,7 @@ function dragRows(host, drop) {
     row.addEventListener('touchcancel', end);
     host.classList.add('sorting');
     row.classList.add('held');
-    haptic('light');
+    haptic('medium');
     frame = requestAnimationFrame(roll);
   }, { passive: false });
 }
@@ -610,7 +623,7 @@ export function layoutEditor(host, layout, onChange) {
   const list = layout.map((x) => ({ ...x }));
   const draw = () => {
     host.innerHTML = `<div class="layout-list">${list.map((x, i) => `<div class="layout-row ${x.on ? '' : 'off'}" data-i="${i}">
-      <label class="switch"><input type="checkbox" data-on ${x.on ? 'checked' : ''} aria-label="Show ${esc(DASH_SECTIONS[x.key].label)}"><span></span></label>
+      <label class="switch"><input type="checkbox" switch data-on ${x.on ? 'checked' : ''} aria-label="Show ${esc(DASH_SECTIONS[x.key].label)}"><span></span></label>
       <div class="grow">${esc(DASH_SECTIONS[x.key].label)}${DASH_SECTIONS[x.key].desc || DASH_SECTIONS[x.key].half ? ` <span class="d">${esc(DASH_SECTIONS[x.key].desc || '')}${DASH_SECTIONS[x.key].half ? `<i>${DASH_SECTIONS[x.key].desc ? ' · ' : ''}half width</i>` : ''}</span>` : ''}</div>
       <button class="btn icon ghost sm" data-up ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button><button class="btn icon ghost sm" data-down ${i === list.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button>${window.vestigoApp ? GRIP : ''}</div>`).join('')}</div>
       <p class="tiny muted layout-half" style="margin:8px 0 0">Half-width sections next to each other share two columns.</p>`;
@@ -638,6 +651,15 @@ export function layoutEditor(host, layout, onChange) {
   });
   if (window.vestigoApp) dragRows(host, (from, to) => { list.splice(to, 0, ...list.splice(from, 1)); draw(); onChange(layoutString(list)); });
   draw();
+  // (put back to what is saved, with the focus where it was)
+  return (saved) => {
+    const at = host.contains(document.activeElement) ? document.activeElement : null;
+    const i = at?.closest('[data-i]')?.dataset.i;
+    const sel = ['[data-on]', '[data-up]', '[data-down]'].find((x) => at?.matches(x));
+    list.splice(0, list.length, ...saved.map((x) => ({ ...x })));
+    draw();
+    if (sel) refocus(i, sel);
+  };
 }
 
 export function layoutModal() {
@@ -738,7 +760,8 @@ function briefHead(b, greeting, d, wk) {
   const streak = shows('streaks') ? d.month.streaks.current : 0;
   const t = d.today;
   // (the brief names no hidden game: played most today, it is not named here either)
-  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${t.top_games[0] && t.top_games[0].game_id === b?.today?.game_id ? `, mostly ${esc(t.top_games[0].title)}` : ''}` : 'Nothing played yet today';
+  const top = t.top_games[0]?.game_id === b?.today?.game_id ? t.top_games[0] : null;
+  const todayLine = t.total_minutes ? `${fmtMin(t.total_minutes)} today${top ? `, ${top.minutes < t.total_minutes ? 'mostly' : 'all'} ${esc(top.title)}` : ''}` : 'Nothing played yet today';
   const sub = [todayLine, streak >= 2 && `${streak}-day streak${streak >= (d.month.streaks.longest || 0) && streak > 2 ? ', your longest' : ''}`].filter(Boolean).join(' · ');
   if (!b?.text && !d.lifetime.sessions && d.lifetime.games) {
     return `<div class="eyebrow">${greeting}</div><h1>${plural(d.lifetime.games, 'game')} in your library</h1><p>${d.lifetime.total_minutes ? `${fmtMin(d.lifetime.total_minutes, { precise:true })} total` : 'No hours yet'} · Weekly totals start with your first tracked session${reviewLink() ? ` · ${reviewLink()}` : ''}</p>`;
@@ -768,7 +791,8 @@ function almostCard(m) {
     // (and, at the last 30 days' pace, around when: the server's eta)
     const eta = x.eta ? ` · ~${new Date(`${x.eta}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
     if (/hours$/.test(x.kind)) return (n < 1 ? `${Math.max(1, Math.round(n * 60))}m to go` : `${Math.ceil(n)}h to go`) + eta;
-    return x.kind === 'streak' ? `${plural(Math.ceil(n), 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
+    if (x.kind === 'career_years') return n < 1 ? 'under a year to go' : `${plural(Math.ceil(n), 'year')} to go`;
+    return ['streak', 'weeks'].includes(x.kind) ? `${plural(Math.ceil(n), x.kind === 'weeks' ? 'week' : 'day')} to go` : `${Math.ceil(n).toLocaleString()} to go`;
   };
   const what = (x) => (x.game_id && x.title ? esc(x.text).replace(esc(x.title), `<a class="link" href="/game/${x.game_id}" data-link>${esc(x.title)}</a>`) : esc(x.text));
   const when = fresh && new Date(`${fresh.day}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

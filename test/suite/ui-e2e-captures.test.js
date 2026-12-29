@@ -176,6 +176,24 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await done();
   });
 
+  test('the days around today reach over New Year, and count the years from there', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    await page.clock.setFixedTime(new Date(2030, 11, 30, 15));
+    // January 1 of this very year is two days and a year ago; January 4 is too far, and so is last week
+    const times = [new Date(2030, 0, 1, 9), new Date(2029, 0, 2, 23), new Date(2029, 0, 4, 1), new Date(2030, 11, 27, 9), new Date(2028, 11, 28, 9)];
+    await page.route('**/api/v1/captures', async (route) => {
+      const reply = await route.fetch(), body = await reply.json();
+      body.items = body.items.filter((f) => f.assigned).slice(0, 5).map((f, i) => ({ ...f, time: times[i].getTime() }));
+      await route.fulfill({ response: reply, json: body });
+    });
+    await page.goto(`${origin}/captures`);
+    await page.waitForSelector('.capture-memory');
+    assert.equal(await page.locator('.capture-memory h3').innerText(), 'This week in earlier years');
+    assert.deepEqual(await page.locator('.capture-memory .capture-strip strong').allInnerTexts(), ['A year ago', '2 years ago', '2 years ago']);
+    await ctx.close();
+  });
+
   test('a game is an album; its captures open large and the arrow keys step through them, round the end', async () => {
     const { page, errors, done } = await open('/captures');
     await page.waitForSelector('.capture-grid article');
@@ -203,6 +221,25 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await page.waitForSelector('.capture-detail', { state: 'detached' });
     assert.equal(await page.locator('.capture-grid article').count(), 3);
     await page.keyboard.press('ArrowRight'); // the viewer is closed: nothing to step, nothing thrown
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('on a phone a guess keeps its title on one line, with the reason under it', async () => {
+    const { page, errors, done } = await open('/', 390, { touch: true });
+    await page.route((u) => u.pathname === '/api/v1/captures', async (r) => {
+      const res = await r.fetch(); const j = await res.json();
+      const celeste = j.games.find((g) => g.title === 'Celeste').id;
+      for (const f of j.items) f.suggestions = [{ id: celeste, reason: 'near', start: Date.now() - 864e5, end: Date.now() - 864e5 + 36e5 }];
+      await r.fulfill({ response: res, json: j });
+    });
+    await page.goto(origin + '/captures');
+    await page.locator('.capture-grid article', { hasText: 'IMG_0001' }).locator('[data-open]').click();
+    const row = page.locator('.capture-choice.why');
+    const [title, why, sheet] = await Promise.all([row.locator('strong').boundingBox(), row.locator('span').boundingBox(), page.locator('.capture-detail').boundingBox()]);
+    assert.ok(title.height < 30, `the title's height: ${title.height}`);
+    assert.ok(why.y >= title.y + title.height - 1, 'the reason is under it');
+    assert.ok(why.x + why.width <= sheet.x + sheet.width + 1, 'and inside the sheet');
     assert.deepEqual(errors, []);
     await done();
   });
@@ -276,6 +313,37 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     assert.equal(await linked.page.locator('.capture-grid').count(), 0);
     assert.deepEqual(linked.errors, []);
     await linked.done();
+  });
+
+  test('with no server folder, the iPhone app never reads as if something were missing', async () => {
+    const { page, errors, done } = await open('/captures', 390, { inApp: true });
+    await page.route('**/api/v1/captures/folder', (r) => r.fulfill({ json: { configured: false } }));
+    await page.route(/\/api\/v1\/captures(\?|$)/, (r) => r.fulfill({ json: { configured: false } }));
+    // from the menu, from a game's own button, and from Settings
+    for (const url of ['/captures', `/captures?game=${ids.Celeste}`, '/captures?show=games']) {
+      await page.goto(origin + url);
+      await page.waitForFunction(() => document.querySelector('[data-count]')?.textContent === 'Optional');
+      const text = await page.locator('.capture-server').innerText();
+      assert.match(text, /You don’t need this for the album on this iPhone/);
+      assert.doesNotMatch(text, /No server folder|Open server folder|Close server folder/);
+      assert.equal(await page.locator('.capture-server details').evaluate((d) => d.open), false);
+      assert.equal(await page.locator('[data-capture-source]').count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
+    await page.goto(`${origin}/settings#captures`);
+    await page.locator('#cap-st', { hasText: 'Not set up, and not needed for the album on this iPhone' }).waitFor();
+    assert.equal(await page.locator('#cap-st a[href="/captures?show=games"]').count(), 0);
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
+  test('a browser on a server without a folder points to the album in the app', async () => {
+    const { page, errors, done } = await open('/', 1280);
+    await page.route(/\/api\/v1\/captures(\?|$)/, (r) => r.fulfill({ json: { configured: false } }));
+    await page.goto(origin + '/captures');
+    assert.match(await page.locator('.capture-setup').innerText(), /Are they in Photos on your iPhone or iPad\? Then you don’t need a folder/);
+    assert.deepEqual(errors, []);
+    await done();
   });
 
   test('a hidden game\'s captures say where they are from and are not counted for review', async () => {

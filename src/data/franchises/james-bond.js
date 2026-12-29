@@ -1,0 +1,51 @@
+// James Bond. The format is described in ../franchises.js.
+export default {
+  id: 'james-bond', name: 'James Bond', aliases: ['James Bond', 'James Bond 007', '007'], prefix: ['james bond', '007', 'goldeneye'],
+  plain_titles: true,
+  eras: [
+    ['James Bond 007 (1984)', 'The first games', 'Side-on action on Atari consoles, then on the Mega Drive'],
+    ['GoldenEye 007', 'GoldenEye and after', "Rare's shooter on Nintendo 64, and the film games that followed it"],
+    ['007: Agent Under Fire', 'EA on the new consoles', 'New stories and films on PlayStation 2, Xbox and GameCube'],
+    ['007: Quantum of Solace', 'Activision', "Daniel Craig's Bond, a new GoldenEye, and six films looked back on"],
+    ['Cypher 007', 'First Light', "IO Interactive's young Bond, before he is 007"],
+  ],
+  guide: {
+    about: "Games about Ian Fleming's spy, by many studios over four decades. Some follow the films, others tell stories of their own.",
+    start: 'Any of them: each stands alone. 007 First Light tells how Bond earned his number.',
+    lines: [
+      ['Own stories', 'Bond games that follow no film', ['007: Agent Under Fire', 'James Bond 007: Nightfire', 'James Bond 007: Everything or Nothing', 'James Bond 007: Blood Stone', '007 First Light']],
+    ],
+  },
+  look: ['#2a2f38', '#c9a24a'],
+  map: {
+    kind: 'lanes', title: 'From the films, or all its own',
+    note: 'Some games retell a film. Others give Bond a mission nobody has seen.',
+    rows: [
+      ['From the films', 'Missions you may have watched', ['GoldenEye 007', 'Tomorrow Never Dies', 'The World Is Not Enough', 'James Bond 007: From Russia with Love', '007: Quantum of Solace', '007 Legends']],
+      ['Stories of their own', 'Written for the game', ['James Bond 007 (1998)', '007: Agent Under Fire', 'James Bond 007: Nightfire', 'James Bond 007: Everything or Nothing', 'James Bond 007: Blood Stone', '007 First Light']],
+      ['The first games', 'Before GoldenEye', ['James Bond 007 (1984)', 'James Bond 007: The Duel']],
+    ],
+  },
+  entries: [
+    [1984, 'James Bond 007 (1984)'],
+    [1992, 'James Bond 007: The Duel'],
+    [1997, 'GoldenEye 007'],
+    [1998, 'James Bond 007 (1998)'],
+    [1999, 'Tomorrow Never Dies', 'main', { aka: ['007: Tomorrow Never Dies'] }],
+    [2000, 'The World Is Not Enough', 'main', { aka: ['007: The World Is Not Enough'] }],
+    [2000, '007 Racing', 'spinoff'],
+    [2001, '007: Agent Under Fire', 'main', { aka: ['James Bond 007: Agent Under Fire', 'Agent Under Fire'] }],
+    [2002, 'James Bond 007: Nightfire', 'main', { aka: ['007: Nightfire'] }],
+    [2004, 'James Bond 007: Everything or Nothing', 'main', { aka: ['007: Everything or Nothing'] }],
+    [2004, 'GoldenEye: Rogue Agent', 'spinoff'],
+    [2005, 'James Bond 007: From Russia with Love', 'main', { aka: ['007: From Russia with Love', 'From Russia with Love'] }],
+    [2008, '007: Quantum of Solace', 'main', { aka: ['Quantum of Solace', 'James Bond 007: Quantum of Solace'] }],
+    [2010, 'GoldenEye 007 (2010)', 'remake', { of: 'GoldenEye 007' }],
+    [2010, 'James Bond 007: Blood Stone', 'main', { aka: ['007: Blood Stone', 'Blood Stone 007'] }],
+    [2011, 'GoldenEye 007: Reloaded', 'remaster', { of: 'GoldenEye 007 (2010)' }],
+    [2012, '007 Legends'],
+    [2023, 'Cypher 007', 'spinoff'],
+    [2023, 'GoldenEye 007 (2023)', 'rerelease', { of: 'GoldenEye 007', era: 'GoldenEye and after' }],
+    [2026, '007 First Light'],
+  ],
+};

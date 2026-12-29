@@ -14,6 +14,13 @@ export function hasRoom() {
   return used < limit * 0.6;
 }
 
+/** The memory such a server may use for what it works out, and how much of it is free (bytes), after collecting what is no longer used when that is asked for. */
+export function memory(collect = false) {
+  if (collect && typeof globalThis.gc === 'function') globalThis.gc();
+  const { used_heap_size: used, heap_size_limit: limit } = process.getBuiltinModule('node:v8').getHeapStatistics();
+  return { limit, free: limit - used };
+}
+
 /** On such a server, collect what the last pages left behind before something large starts. */
 export function makeRoom() {
   if (SMALL && typeof globalThis.gc === 'function') /** @type {any} */ (globalThis.gc)({ type: 'major', execution: 'sync', flavor: 'last-resort' });

@@ -7,7 +7,7 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server.js';
-import { Igdb, pickMatch, tagsOf, fits, xboxCopy, offMachine, ruledOut, knownTitle } from '../src/services/igdb.js';
+import { Igdb, gameMeta, pickMatch, tagsOf, fits, xboxCopy, offMachine, ruledOut, knownTitle } from '../src/services/igdb.js';
 import { flushRollups } from '../src/services/rollup.js';
 import { mergeGames } from '../src/services/library.js';
 
@@ -191,6 +191,13 @@ describe('IGDB metadata', () => {
   });
 
   test('a wrong secret is reported plainly; the settings never send the secret back', async () => {
+    // details sent with the test are tried as they are: neither a wrong nor a right one is saved by it
+    const tried = async (body) => (await api('/igdb/test', { method: 'POST', body })).status;
+    assert.equal(await tried({ igdb_client_id: 'cid', igdb_client_secret: 'wrong' }), 422);
+    assert.equal(await tried({ igdb_client_id: 'cid' }), 422, 'no secret to try');
+    assert.equal(await tried({ igdb_client_id: 'cid', igdb_client_secret: 'shh' }), 200);
+    assert.equal(igdb.configured(), false);
+    assert.equal(app.settings.get('igdb_token') ?? null, null);
     let r = await api('/settings', { method: 'PUT', body: { igdb_client_id: 'cid', igdb_client_secret: 'wrong' } });
     assert.equal(r.status, 200);
     assert.equal(r.body.igdb_client_secret, undefined);
@@ -200,6 +207,8 @@ describe('IGDB metadata', () => {
     assert.match(r.body.error, /Twitch refused the IGDB client id \/ secret/);
     await api('/settings', { method: 'PUT', body: { igdb_client_secret: 'shh' } });
     assert.equal((await api('/igdb/test', { method: 'POST' })).status, 200);
+    assert.equal(await tried({ igdb_client_id: 'cid' }), 200, 'the saved secret, for the saved id');
+    assert.equal(await tried({ igdb_client_id: 'other' }), 422, 'and never for another');
     assert.equal(app.settings.public().igdb_token, undefined);
   });
 
@@ -239,7 +248,7 @@ describe('IGDB metadata', () => {
     const c = await igdb.run();
     assert.equal(c.matched, 1);
     assert.equal(app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(ids.wolf).igdb_id, 25076);
-    assert.equal(app.settings.get('igdb_match_v'), 8);
+    assert.equal(app.settings.get('igdb_match_v'), 9);
     assert.equal(app.db.prepare("SELECT matched_by FROM game_meta WHERE game_id = ?").get(ids.home).matched_by, 'none', 'nothing to find there');
   });
 
@@ -335,6 +344,20 @@ describe('IGDB metadata', () => {
     } finally { CATALOG.splice(i, 0, gone); }
     assert.doesNotThrow(() => igdb.store(987654, CATALOG[0], 'title'));
     assert.equal(db.prepare('SELECT 1 FROM game_meta WHERE game_id = 987654').get(), undefined);
+  });
+
+  test('an id an import brought that IGDB does not know is asked for once, then left for the usual 30 days', async () => {
+    const db = app.db;
+    const id = Number(db.prepare("INSERT INTO games(title, norm_title, created_at, updated_at) VALUES ('Imported Oddity', 'imported oddity', 0, 0)").run().lastInsertRowid);
+    try {
+      await igdb.run(); // whatever the tests before left to do
+      db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, fetched_at, tries) VALUES (?, 999999, 'import', 0, 0, 0) ON CONFLICT(game_id) DO UPDATE SET igdb_id = 999999, matched_by = 'import', fetched_at = 0, tries = 0, name = NULL, art_image = NULL").run(id);
+      assert.equal((await igdb.run()).looked, 1);
+      assert.equal((await igdb.run()).looked, 0);
+      assert.equal(db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(id).igdb_id, 999999, 'the id is kept');
+      assert.equal(gameMeta(db, id), null, 'no details came: nothing to show');
+      assert.ok(igdb.candidates(100, Date.now() + 31 * DAY).some((g) => g.id === id), 'asked again when details are refreshed');
+    } finally { db.prepare('DELETE FROM games WHERE id = ?').run(id); }
   });
 
   test('merging keeps the metadata when the target has none', () => {
@@ -460,6 +483,59 @@ describe('times to beat that cannot be right', () => {
     assert.deepEqual(saneTimes({ complete: h(1001) }), { main: null, extra: null, complete: null });
     assert.deepEqual(saneTimes({ main: 0, extra: undefined, complete: -5 }), { main: null, extra: null, complete: null });
     assert.deepEqual(saneTimes(), { main: null, extra: null, complete: null });
+  });
+
+  test('the same hour or less for the story and with extras is a stand-in, unless a completion time backs it', async () => {
+    const { saneTimes } = await import('../src/services/igdb.js');
+    // Forza Horizon 5
+    assert.deepEqual(saneTimes({ main: 60, extra: 60 }), { main: null, extra: null, complete: null });
+    // the completion time is not thrown away for being far from the stand-in
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 6000 }), { main: null, extra: null, complete: 6000 });
+    // games that are that short
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 60 }), { main: 60, extra: 60, complete: 60 });
+    assert.deepEqual(saneTimes({ main: 60, extra: 60, complete: 90 }), { main: 60, extra: 60, complete: 90 });
+    assert.deepEqual(saneTimes({ main: 60 }), { main: 60, extra: null, complete: null });
+    assert.deepEqual(saneTimes({ extra: 60 }), { main: null, extra: 60, complete: null });
+    assert.deepEqual(saneTimes({ main: 45, extra: 60 }), { main: 45, extra: 60, complete: null });
+    // a longer game whose two times agree
+    assert.deepEqual(saneTimes({ main: 240, extra: 240 }), { main: 240, extra: 240, complete: null });
+  });
+
+  test('a story game with no main story time is not over 100 hours with extras', async () => {
+    const { saneTimes, storyOnly } = await import('../src/services/igdb.js');
+    const none = { main: null, extra: null, complete: null };
+    // Sonic the Hedgehog 4: Episode I, and Grand Theft Auto: Vice City
+    assert.deepEqual(saneTimes({ extra: 9000, complete: 13200, story: true }), none);
+    assert.deepEqual(saneTimes({ extra: 7464, complete: 9634, story: true }), none);
+    assert.deepEqual(saneTimes({ extra: 6000, story: true }).extra, 6000);
+    assert.deepEqual(saneTimes({ main: 3000, extra: 9000, story: true }), { main: 3000, extra: 9000, complete: null });
+    assert.deepEqual(saneTimes({ extra: 17880 }).extra, 17880, 'Fortnite keeps its hours');
+    assert.equal(storyOnly({ genre: ['Platform', 'Arcade'], mode: ['Single player'] }), true);
+    assert.equal(storyOnly({ genre: ['Role-playing (RPG)', 'Adventure'], mode: ['Single player'] }), false);
+    assert.equal(storyOnly({ genre: ['Shooter'], mode: ['Single player', 'Multiplayer'] }), false);
+    assert.equal(storyOnly({ genre: ['Shooter'] }), false, 'not known to be');
+    assert.equal(storyOnly(), false);
+  });
+
+  test('times stored before are held to the rules once, and right ones are left alone', async () => {
+    const { openDb } = await import('../src/db.js');
+    const { saneTimes, tidyTimes } = await import('../src/services/igdb.js');
+    const db = openDb(':memory:');
+    try {
+      const g = db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)');
+      const m = db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, ttb_main, ttb_extra, ttb_complete, fetched_at) VALUES (?, 1, 'title', ?, ?, ?, 7)");
+      // the third: a completion time measured against an extras time migration 22 then dropped
+      const rows = [[60, 60, null], [1200, 1800, 3000], [6000, null, 304500], [null, null, null], [null, 9000, 13200], [null, 9000, 13200]];
+      rows.forEach((r, i) => m.run(Number(g.run(`G${i}`, `g${i}`).lastInsertRowid), ...r));
+      const tag = db.prepare("INSERT INTO game_tags(game_id, kind, name) VALUES ((SELECT id FROM games WHERE title = ?), ?, ?)");
+      for (const [t, genre] of [['G4', 'Platform'], ['G5', 'Role-playing (RPG)']]) { tag.run(t, 'genre', genre); tag.run(t, 'mode', 'Single player'); }
+      assert.equal(tidyTimes(db), 3);
+      const got = db.prepare('SELECT ttb_main main, ttb_extra extra, ttb_complete complete FROM game_meta ORDER BY game_id').all().map((r) => ({ ...r }));
+      assert.deepEqual(got, rows.map(([main, extra, complete], i) => saneTimes({ main, extra, complete, story: i === 4 })));
+      assert.deepEqual(got[4], { main: null, extra: null, complete: null });
+      assert.deepEqual(got[2], { main: 6000, extra: null, complete: null });
+      assert.equal(tidyTimes(db), 0, 'nothing left to change');
+    } finally { db.close(); }
   });
 
   test('migration 14 cleans what was stored by the same rules', async () => {
@@ -765,7 +841,7 @@ describe('a title the search buries, and an Xbox 360 title\'s short name', () =>
       assert.deepEqual(meta('viva'), { igdb_id: 18, matched_by: 'title' }, 'Trouble in Paradise');
       assert.deepEqual(meta('viva1'), { igdb_id: 17, matched_by: 'title' }, 'the first game stays the first game');
       assert.deepEqual(meta('los'), before, 'a short name read whole is left as it was');
-      assert.equal(app.settings.get('igdb_match_v'), 8);
+      assert.equal(app.settings.get('igdb_match_v'), 9);
     });
   });
 });
@@ -877,8 +953,41 @@ describe('an Xbox copy says which of the games of a name it is', () => {
       const cover = (key) => app.db.prepare('SELECT cover_url FROM games WHERE id = ?').get(ids[key]).cover_url;
       assert.equal(cover('game'), null, 'the wrong game\'s cover goes with it');
       assert.equal(cover('cod'), 'https://example.com/mine.jpg', 'a cover of your own stays');
-      assert.equal(app.settings.get('igdb_match_v'), 8);
+      assert.equal(app.settings.get('igdb_match_v'), 9);
       assert.equal((await igdb.run()).looked, 0, 'once');
+    });
+
+    test('a first episode the others are added to is the whole season; an episode sold alone, or with no season listed, stays', async () => {
+      const ep = (id, name) => ({ ...rec(id, name, 2014, ['Xbox One', PC]), category: 6 });
+      const first = ep(51, 'Tales from the Borderlands: Episode 1 - Zer0 Sum');
+      const second = ep(52, 'Tales from the Borderlands: Episode 2 - Atlas Mugged');
+      const season = rec(50, 'Tales from the Borderlands', 2014, ['Xbox One', PC]);
+      const other = rec(53, 'New Tales from the Borderlands', 2022, ['Xbox One', PC]);
+      const real = igdb.query;
+      let listed = [season, other];
+      igdb.query = async () => listed;
+      try {
+        const g = (title) => ({ title, platforms: ['xbox'], copy: xboxCopy({ devices: ['XboxOne'], platforms: ['xbox'] }) });
+        assert.equal((await igdb.matchSurer(g('Tales from the Borderlands - Episode 1: Zer0 Sum'), first, [first, second])).id, 50);
+        assert.equal((await igdb.matchSurer(g('Tales from the Borderlands - Episode 2: Atlas Mugged'), second, [first, second])).id, 52);
+        listed = [other];
+        assert.equal((await igdb.matchSurer(g('Tales from the Borderlands - Episode 1: Zer0 Sum'), first, [first, second])).id, 51);
+      } finally { igdb.query = real; }
+    });
+
+    test('a first episode an older version matched is looked up again; a second one and a match by hand are not', async () => {
+      const put = (title, name, by, locked) => {
+        const id = Number(app.db.prepare('INSERT INTO games(title, norm_title, created_at, updated_at) VALUES (?, ?, 0, 0)').run(title, title.toLowerCase()).lastInsertRowid);
+        app.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, locked, name, art_image, fetched_at) VALUES (?, 900, ?, ?, ?, '', ?)").run(id, by, locked, name, Date.now());
+        return id;
+      };
+      const one = put('Saga - Episode 1: Dawn', 'Saga: Episode 1 - Dawn', 'title', 0);
+      const two = put('Saga - Episode 2: Dusk', 'Saga: Episode 2 - Dusk', 'title', 0);
+      const mine = put('Saga - Episode 1: Dawn (mine)', 'Saga: Episode 1 - Dawn', 'manual', 1);
+      app.settings.set({ igdb_match_v: 8 });
+      await igdb.run();
+      const id = (g) => app.db.prepare('SELECT igdb_id FROM game_meta WHERE game_id = ?').get(g)?.igdb_id ?? null;
+      assert.deepEqual([id(one), id(two), id(mine)], [null, 900, 900]);
     });
 
     test('a name the search knows nothing of is asked for as it is', async () => {

@@ -1,7 +1,7 @@
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
 import { checkSelectedGame, editionInfo } from './common.js';
-import { launchRepair, checkKey } from '../../services/librarian.js';
+import { launchRepair, checkKey, earlyAccess } from '../../services/librarian.js';
 import { checkupPlatform, copyRelease, originalPlay, regionalAlternative } from '../../services/release-evidence.js';
 import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
@@ -107,8 +107,9 @@ function review(db, include) {
   // (few days are that long: the games are looked up for those alone)
   const onDay = db.prepare(`SELECT COALESCE(MIN(CASE WHEN g.hidden=0 THEN p.game_id END), MIN(p.game_id)) game
     FROM play_days p JOIN games g ON g.id=p.game_id WHERE p.excluded=0 AND p.estimated IN (0, 1) AND p.day=?`);
+  const dated = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   for (const row of unmarkedMemo(db, 'librarian-days', () => longDays(db).map(d => ({ ...d, ...onDay.get(d.day) })))) {
-    add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + new Date(parseDay(row.day)).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '.', { date: row.day });
+    add(row.game, 'Sessions', 'day:' + row.day, Math.round(row.minutes / 60 * 10) / 10 + ' hours across the library on ' + dated.format(parseDay(row.day)) + '.', { date: row.day });
   }
   const accepted = new Set(db.prepare("SELECT key FROM dismissed_duplicates WHERE key LIKE 'check:before-release:%'").all().map(x=>x.key));
   const shared = {};
@@ -121,6 +122,7 @@ function review(db, include) {
     const release = copyRelease(e,g,h);
     const reason = h.manual && !h.manual.ack && e.baseline_min ? historyContext(db, e.id, { shared })?.conflicts?.[0]?.text : null;
     const info = { entry: e.id, platform: e.platform };
+    const early = earlyAccess(e.account_id != null && !h.manual?.start ? 'platform' : 'yours');
     if (h.same_play && !h.same_play.answered) add(g.id, 'Hours', 'overlap:' + e.id, 'Your import and account report different hours.', info);
     const launch = launchRepair(e);
     const alternative = regionalAlternative(e,g,first,release);
@@ -130,7 +132,7 @@ function review(db, include) {
     } else if (alternative && !reason) {
       if (!accepted.has(checkKey('before-release',g.id))) add(g.id,'Dates','date:'+e.id,
         'The catalog lists an earlier release than the one in North America. Keep your dates if you played the earlier version.',info);
-    } else if (reason || (first && release && first + day < release && !h.manual?.ack)) {
+    } else if (reason || (first && release && first < release - early && !h.manual?.ack)) {
       add(g.id, 'Dates', 'date:' + e.id, reason || 'The first play predates this release. Check the edition and year.', info);
     } else if (e.baseline_min && !h.manual && (!h.mode || h.mode === 'auto') && (!h.inference?.window || h.inference?.confidence !== 'high')) {
       add(g.id, 'Dates', 'estimate:' + e.id, 'The dates for ' + fmtMinutes(e.baseline_min) + ' of earlier play are uncertain.',

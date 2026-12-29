@@ -109,7 +109,7 @@ describe('the iPhone app feels native', UI, () => {
       await page.evaluate(() => {
         const start = document.startViewTransition;
         document.startViewTransition = (f) => start(() => f().then(() => {
-          const seen = [...document.querySelectorAll('#view img[data-fade]')].filter((i) => { const r = i.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; });
+          const seen = [...document.querySelectorAll(':is(#view, .main.back) img[data-fade]')].filter((i) => { const r = i.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; });
           window.covers = { seen: seen.length, drawn: seen.filter((i) => getComputedStyle(i).opacity === '1').length };
         }));
       });

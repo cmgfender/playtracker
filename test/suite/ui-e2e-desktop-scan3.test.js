@@ -33,7 +33,7 @@ describe('desktop scan 3: one last-played date, one night (D1, D2)', () => {
     const f = (await S.ok('/stats/findings?range=12m')).findings.find((x) => x.id === 'late');
     assert.ok(f, 'the demo plays late');
     const words = f.parts.map((p) => (typeof p === 'string' ? p : p.b || '')).join('');
-    assert.match(words, /between midnight and 6 a\.m\./);
+    assert.match(words, /between midnight and 6 AM/);
     const late = Number(/(\d+)%/.exec(words)[1]);
     // the same rows, hour < 6, over the same range: the share the Highlights' night is worked out from
     const r = (await S.ok('/stats/findings?range=12m')).range;

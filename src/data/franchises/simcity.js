@@ -6,6 +6,7 @@ export default {
     ['SimCity DS', 'Spin-offs', 'SimCity DS, Societies by Tilted Mill, and SimCity Creator'],
     ['SimCity (2013)', 'The 2013 reboot', 'Online play on the GlassBox engine'],
   ],
+  endless: true,
   entries: [
     [1989, 'SimCity (1989)', 'main', { aka: ['SimCity', 'SimCity Classic'] }],
     [1993, 'SimCity 2000'],

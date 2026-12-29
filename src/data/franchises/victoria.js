@@ -7,6 +7,7 @@ export default {
     start: 'Victoria 3, the sequel to Victoria II.',
   },
   look: ['#4a1f38', '#d8b660'],
+  endless: true,
   entries: [
     [2003, 'Victoria: An Empire Under the Sun', 'main', { aka: ['Victoria'] }],
     [2010, 'Victoria II'],

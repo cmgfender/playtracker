@@ -41,13 +41,24 @@ const MAKERS_OF_FRANCHISE = new Map();
 for (const m of MAKER_LIST) for (const f of m.franchises.keys()) { if (!MAKERS_OF_FRANCHISE.has(f)) MAKERS_OF_FRANCHISE.set(f, []); MAKERS_OF_FRANCHISE.get(f).push(m); }
 /** Is a company (as IGDB names it) one of a curated maker's? */
 export const isMakers = (m, company) => { const n = String(company).toLowerCase(); return m.igdb.some((p) => n === p.trim() || n.startsWith(p)); };
+// (a library names the same few hundred companies thousands of times over: each is looked up once)
+const named = new Map();
+/** The curated makers this company is (or is a part of), in MAKER_LIST's order. */
+export function makersNamed(company) {
+  let list = named.get(company);
+  if (!list) {
+    if (named.size >= 5000) named.clear();
+    named.set(company, list = MAKER_LIST.filter((m) => isMakers(m, company)));
+  }
+  return list;
+}
 /**
  * The curated makers of a game: by IGDB's developers and publishers when it names any; else by its
  * series, for the years of the series that are theirs (`year`: the game's, when known).
  */
 export function makersOf(franchiseId, companies = [], year = null) {
   const out = new Set();
-  for (const c of companies) for (const m of MAKER_LIST) if (isMakers(m, c)) out.add(m);
+  for (const c of companies) for (const m of makersNamed(c)) out.add(m);
   for (const m of MAKERS_OF_FRANCHISE.get(franchiseId) || []) {
     const { from, until } = m.franchises.get(franchiseId);
     const ranged = from != null || until != null;
@@ -61,8 +72,16 @@ export function makersOf(franchiseId, companies = [], year = null) {
 /** Genres and worlds: { id, name, tagline, genres: Set, themes: Set } (IGDB's names, lower case). */
 export const GENRE_LIST = GENRES.map((g) => ({ ...g, genres: new Set((g.genres || []).map((x) => x.toLowerCase())), themes: new Set((g.themes || []).map((x) => x.toLowerCase())) }));
 export const GENRE_BY_ID = new Map(GENRE_LIST.map((g) => [g.id, g]));
+/** The genre legends by each name IGDB has for them (a library asks about every game of it). */
+const IN_GENRE = new Map(); const IN_THEME = new Map();
+for (const g of GENRE_LIST) for (const [map, names] of [[IN_GENRE, g.genres], [IN_THEME, g.themes]]) for (const x of names) { if (!map.has(x)) map.set(x, []); map.get(x).push(g); }
 /** The genre legends a game is part of, by IGDB's genres and themes of it. */
-export const genresOf = (genres = [], themes = []) => GENRE_LIST.filter((g) => genres.some((x) => g.genres.has(String(x).toLowerCase())) || themes.some((x) => g.themes.has(String(x).toLowerCase())));
+export function genresOf(genres = [], themes = []) {
+  const mine = new Set();
+  for (const x of genres) for (const g of IN_GENRE.get(String(x).toLowerCase()) || []) mine.add(g);
+  for (const x of themes) for (const g of IN_THEME.get(String(x).toLowerCase()) || []) mine.add(g);
+  return mine.size < 2 ? [...mine] : GENRE_LIST.filter((g) => mine.has(g));
+}
 
 /** Trends: { id, name, tagline, from, to, franchises: Set, keys: Set of normalised titles, prefixes: [normalised] } */
 export const TREND_LIST = TRENDS.map((t) => ({

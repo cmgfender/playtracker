@@ -1,14 +1,15 @@
-import { background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
+import { HttpError, background, minutesValue, launchCount, EARLIEST, safeJson } from '../util.js';
 import { correction } from './changes.js';
 import { tx, libraryLease, fullDisk } from '../db.js';
 import { copyKey, missingSignIn } from './secrets.js';
 import { providers } from '../providers/index.js';
 import { PC_DEVICE } from '../providers/xbox.js';
+import { PRIVATE_AFTER } from '../providers/steam.js';
 import { httpJson, ProviderError } from '../providers/http.js';
 import { countedBy, connectedTwice } from './accountmerge.js';
 import { accountLabelSql, nameAfterPlayer } from './accountnames.js';
 import { copyPlatform, copyLabel } from './release-evidence.js';
-import { familyOf } from './platforms.js';
+import { familyOf, RETELLS } from './platforms.js';
 import { findOrCreateGame } from './library.js';
 import { normalizeTitle } from './titles.js';
 import { nextRun } from './schedule.js';
@@ -19,19 +20,23 @@ import { reinferMany, mergeEvidence, reinferPending, relearnStyle } from './infe
 import { reconcileAssumed } from './assumed.js';
 import { restampStatusDates } from './statusdates.js';
 import { fulfilWishes } from './status.js';
+import { timerState, timedPlay } from './timer.js';
 import { asLogger } from '../logger.js';
 import { modelFor, intSplit } from './model.js';
 import { ACH_VERSION, amount, storeAchievements, knownAchievements, TtlCache, PLAYED_SQL, HISTORY_PENDING_SQL, PLAYED_SINCE_SQL } from './achievements.js';
 import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
-import { placeExact } from './sync/exact.js';
+import { placeExact, SITTING_GAP } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
+import { trimSyncs } from './sync/trim.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 const MAX_RATE_PAUSE = HOUR + MIN;
 /** Steam titles per enrichment run on the phone (a run is saved only when it ends). */
 export const DEVICE_STEAM_ENRICH = 20;
+/** 1: a title's early access date is read too (hist.early_at); older reads are done again once. */
+const RELEASE_VERSION = 1;
 const CLOCK_AHEAD = 2 * 3_600_000; // a last played time this far ahead of ours is a fast clock: it is now
 const CRUMB_MIN = 2; // a remainder this small after a recorded sitting is its rounding, not other play
 const LATE_GAP = 30 * 86_400_000; // a last played date a month before the window is old play, not a clock off by a few days
@@ -72,6 +77,12 @@ const ACH_PACE = {
   xbox: { played: 5, backfill: 40, calls: 45, hourlyShare: 0.25, stale: 2 },
   retroachievements: { played: 25, backfill: 100, calls: 150, every: MIN, stale: 5 },
 };
+
+/** Xbox titles per run on the phone (Steam's: DEVICE_STEAM_ENRICH): a title is a request of a second or more, and the app is rarely open for long. */
+export const DEVICE_XBOX_ENRICH = 10;
+const DEVICE_ENRICH = { steam: DEVICE_STEAM_ENRICH, xbox: DEVICE_XBOX_ENRICH };
+/** Just into the next clock hour, when an hourly budget starts again. */
+const nextHour = (now = Date.now()) => (Math.floor(now / HOUR) + 1) * HOUR + 2 * MIN - now;
 
 /** Apply the keys that changed between `before` and `after` to the current stored state. */
 export function mergeState(current, before, after) {
@@ -211,7 +222,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     return !known.length || known.some(k=>familyOf(k)===familyOf(account.platform));
   } : null;
   const recordDelta = deltaRecorder(env);
-  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart } = env;
+  const { model, stats, getEntry, groupGame, autoMerge, insEntry, seen, fillCover, insSnap, importedCopy, adopt, history, prevSync, watched, unclaimedSpans, current, play, linkSpan, overage, minSession, setHist, touchEntry, keepEntry, checkedEntry, updEntry, insSession, recentCounted, spanLen, spanUsed, trackedFromStart, lastPlay, extendSession, fitStart, useRecent } = env;
 
 
   for (let it of items) {
@@ -227,6 +238,10 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // (seconds with a fraction, as a script's clock gives them, are not whole milliseconds)
     for (const k of ['lastPlayedAt', 'firstPlayedAt']) if (it[k] && !Number.isInteger(it[k])) it = { ...it, [k]: Math.floor(it[k]) };
     if (it.playCount != null) it = { ...it, playCount: launchCount(it.playCount) };
+    // a name or a picture is text: anything else (true, a list) is a fault in that part of the reply,
+    // and stopping the whole sync on it (SQLite takes no object) left every game unread
+    if (it.title != null && typeof it.title !== 'string') it = { ...it, title: typeof it.title === 'number' ? String(it.title) : '' };
+    for (const k of ['iconUrl', 'coverUrl']) if (it[k] != null && typeof it[k] !== 'string') it = { ...it, [k]: null };
     const recentDays = it.recentWindowDays || model.recent?.days || 14;
     stats.games_seen++;
     const extId = String(it.extId);
@@ -268,7 +283,7 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
         continue;
       }
       if (copy) {
-        const a = adopt(entry, copy, playtime, { unknown: !!it.meta?.beyond_cap, extId });
+        const a = adopt(entry, copy, playtime, { unknown: !!(it.meta?.beyond_cap || it.meta?.no_time), extId });
         history(entry, a.rest, { ...it, lastPlayedAt: a.firstPlay ? Math.min(it.lastPlayedAt ?? a.firstPlay, a.firstPlay) : it.lastPlayedAt }, a.firstPlay ? { tracking_start: a.firstPlay } : {});
         continue;
       }
@@ -283,31 +298,48 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
       // platform was slow to report): when presence saw that play, those sittings are tracked
       // sessions at their real times (with the usual slack for presence's poll gaps), not history.
       // Only what presence did not see is history. (Play since the last sync is handled below.)
-      if (playedBeforeWindow && !initial && !it.backfill) {
-        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0);
+      const listedLate = playedBeforeWindow && !initial;
+      const isImport = initial || !prevSync || it.backfill || playedBeforeWindow;
+      const elapsed = Math.floor((we - ws) / MIN); // (whole minutes: half a one was counted on both sides)
+      const allNew = !isImport && !startedBeforeWindow && playtime <= model.capacityMin(ws, we) + overage;
+      // The same for a first total that holds older hours and says nothing of how much is new: an
+      // account's first report, or a tracker's first word of a game. Left in the history, a sitting
+      // presence watched stayed open, and the next one's minutes were credited to it.
+      if (!it.backfill && !allNew && (isImport || !(model.recent && recent))) {
+        const watched = unclaimedSpans.all(account.id, extId, account.created_at || 0).filter((sp) => {
+          if (sp.ended_at != null) return listedLate || sp.ended_at <= we;
+          // A counter that includes live play can report its first total
+          // mid-session. Only count time already seen by that report.
+          return !listedLate && model.countsInProgress() && model.spanReported(sp, ws, we) &&
+            (!lastPlayedAt || lastPlayedAt >= sp.started_at - 2 * MIN) &&
+            sp.last_seen_at <= now && Math.min(we, sp.last_seen_at) - sp.started_at >= MIN;
+        });
         if (watched.length) {
           current.ext = extId;
-          const lens = watched.map((sp) => Math.max(1, (sp.ended_at - sp.started_at) / MIN));
-          const covered = Math.min(playtime, Math.round(lens.reduce((a, x) => a + x, 0) * 1.25 + 5));
+          const until = (sp) => sp.ended_at ?? Math.min(we, sp.last_seen_at);
+          const lens = watched.map((sp) => Math.max(1, (until(sp) - sp.started_at) / MIN));
+          const saw = lens.reduce((a, x) => a + x, 0);
+          // (beyond a poll's worth of slack for each sitting, the rest of such a total is older play)
+          const finished = watched.every((sp) => sp.ended_at != null);
+          const covered = Math.min(playtime, Math.round(listedLate ? saw * 1.25 + 5 : finished && playtime <= saw + 5 * watched.length + 5 ? playtime : saw));
           intSplit(covered, lens).forEach((m, i) => {
             const sp = watched[i];
             if (m <= 0) return;
-            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: sp.ended_at, started: sp.started_at, ended: sp.ended_at, confidence: 'exact', device: sp.device || null });
+            const id = play({ ...entry, ext_id: extId }, it.title || entry.title, { minutes: m, windowStart: sp.started_at, windowEnd: until(sp), started: sp.started_at, ended: until(sp), confidence: 'exact', device: sp.device || null });
             if (id) linkSpan.run(id, sp.id);
           });
           stats.games_changed++;
-          if (playtime > covered) history(entry, playtime - covered, it, { tracking_start: watched[0].started_at });
+          const recentLeft = useRecent && it.recentMin > covered ? Math.min(it.recentMin, playtime) - covered : undefined;
+          if (playtime > covered) history(entry, playtime - covered, it, { tracking_start: watched[0].started_at, ...(listedLate ? {} : { recent_min: recentLeft }) });
           continue;
         }
       }
-      const isImport = initial || !prevSync || it.backfill || playedBeforeWindow;
       if (isImport) {
         // first sight of existing playtime -> history (dated by inference, never a burst today)
         history(entry, playtime, it);
         continue;
       }
-      const elapsed = Math.floor((we - ws) / MIN); // (whole minutes: half a one was counted on both sides)
-      if (!startedBeforeWindow && playtime <= model.capacityMin(ws, we) + overage) {
+      if (allNew) {
         // brand-new game, all of it played since the last report: its launch and per-device
         // counters started at zero
         recordDelta(model.play_count && it.playCount != null ? { ...entry, play_count: 0 } : entry, it, playtime,
@@ -663,7 +695,37 @@ function steamLaunches(db) {
 }
 
 /** Accounts that read play from where it happened: a tracker leaves a game one of them has to it. */
-const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous'];
+const AT_THE_SOURCE = ['steam', 'xbox', 'psn', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'drop', 'gaseous', 'itch'];
+
+/** Trackers that leave every game of those accounts to them (`elsewhere` below, asked with no list of its own). */
+const LEAVE_TO_SOURCE = ['homeassistant', 'activitywatch', 'gamescrobbler', 'questarr', 'rescuetime'];
+
+// A sensor can finish before a timer is saved or a platform imports a
+// first sighting. Wait only for the same title and the overlapping span.
+// A failed platform cannot hold back a sensor indefinitely.
+function pendingSensorPlays(db, now) {
+  // An automation can report totals one game at a time. A report for
+  // another title does not settle this one, even on the same account.
+  // A tracker can start before the sensor, even when the stop has
+  // arrived: presence caps the estimated end at half a poll interval.
+  // Only defer within one sitting. This never credits extra minutes.
+  const rows = db.prepare(`SELECT COALESCE(NULLIF(p.title,''), e.title) title, p.started_at start,
+      MAX(COALESCE(p.ended_at, p.last_seen_at), p.started_at + ?) AS end
+    FROM accounts a JOIN presence p ON p.account_id = a.id
+    LEFT JOIN entries e ON e.account_id = a.id AND e.ext_id = p.ext_id
+    WHERE a.enabled = 1 AND p.last_seen_at > ? AND p.session_id IS NULL
+      AND ((a.platform = 'custom' AND COALESCE(e.excluded, 0) = 0
+          AND (p.ended_at IS NULL OR e.last_synced_at IS NULL OR e.last_synced_at < p.ended_at))
+        OR (a.platform IN (SELECT value FROM json_each(?)) AND e.id IS NULL
+          AND (p.ended_at IS NULL OR a.last_sync_at IS NULL OR a.last_sync_at < p.ended_at OR a.last_status != 'ok')))`)
+    .all(SITTING_GAP, now - DAY, JSON.stringify(AT_THE_SOURCE));
+  const timer = timerState(db, now);
+  if (timer.running && timer.game && !timer.forgotten) {
+    const play = timedPlay(db, { now });
+    if (play.minutes && play.ended_at > now - DAY) rows.push({ title: timer.game.title, start: play.started_at, end: play.ended_at });
+  }
+  return rows.map(r => ({ ...r, key: normalizeTitle(r.title) }));
+}
 
 export class SyncService {
   constructor({ db, settings, log, onDevice = false }) {
@@ -787,7 +849,7 @@ export class SyncService {
     this.forget(id);
     this.running.delete(id);
     this.enriching.delete(id);
-    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(platform)) {
+    if (this.onDevice && ['steam', 'psn', 'nintendo', 'xbox', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'bungie', 'itch'].includes(platform)) {
       this.db.prepare("UPDATE accounts SET last_status = 'pending', last_error = NULL WHERE id = ?").run(id);
     }
     this.db.prepare("UPDATE syncs SET status = 'warning', error = ?, finished_at = ? WHERE account_id = ? AND status = 'running'")
@@ -814,6 +876,7 @@ export class SyncService {
     this.achTries.clear();
     this.awayAt.clear();
     this.soon.clear();
+    this.cancelLooks();
     this.presencePolls.clear();
     this.presenceState.clear();
     this.confirmedPresence?.clear();
@@ -914,6 +977,7 @@ export class SyncService {
       onDevice: () => this.onDevice,
       // is another account of this platform connected too?
       several: () => live() && !!this.db.prepare('SELECT 1 FROM accounts WHERE platform = ? AND id != ? LIMIT 1').get(account.platform, account.id),
+      pendingSensorPlays: () => live() ? pendingSensorPlays(this.db, Date.now()) : [],
       // is this game in another of your accounts that reads it from where it was played?
       elsewhere: (title, platforms = AT_THE_SOURCE) => !!(live() && this.db.prepare(`SELECT 1 FROM games g JOIN entries e ON e.game_id = g.id
         WHERE g.norm_title = ? AND e.excluded = 0 AND e.account_id IS NOT NULL AND e.account_id != ? AND e.platform IN (SELECT value FROM json_each(?)) LIMIT 1`).get(normalizeTitle(title), account.id, JSON.stringify(platforms))),
@@ -941,6 +1005,11 @@ export class SyncService {
       },
       // achievements already stored for an entry (providers skip details they have)
       knownAchievements: (entryId) => live() ? knownAchievements(this.db, entryId) : [],
+      // ids of other played titles with stats, those whose achievements were read before first (steam.js showsAny)
+      otherTitles: (entryIds, n) => live() ? this.db.prepare(`SELECT ext_id FROM entries WHERE account_id = ? AND ${PLAYED_SQL}
+        AND id NOT IN (SELECT value FROM json_each(?)) AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1
+        ORDER BY EXISTS (SELECT 1 FROM achievements a WHERE a.entry_id = entries.id) DESC, RANDOM() LIMIT ?`)
+        .all(account.id, JSON.stringify(entryIds), n).map((r) => r.ext_id) : [],
       cache: this.platformCache,
       // sign-in links handed out (Nintendo's verifier), kept in private settings past a restart
       signIns: { get: () => live() ? this.settings.get('nintendo_sign_ins') || {} : {}, set: (v) => { if (live()) this.settings.set({ nintendo_sign_ins: v }); } },
@@ -1004,6 +1073,9 @@ export class SyncService {
           if (current && String(current) !== String(state.xuid)) throw new Error('Xbox returned a different player. No games were changed.');
         }
         // A fresh token looks like another account until its first reply says who the player is
+        // The first provider response can resolve different sign-ins to the
+        // same player. Recheck before a single game or cursor is committed.
+        if (!pushedItems) this.checkMemberSource?.({ ...account, state: { ...account.state, ...state } });
         const twin = pushedItems ? null : countedBy(db, { ...account, state: { ...account.state, ...state } });
         if (twin) throw new ProviderError(connectedTwice(provider, twin));
         // a list cut off at the platform's cap: titles it no longer shows were not removed
@@ -1083,6 +1155,12 @@ export class SyncService {
       // a session this sync recorded may be the same play another account's presence already counted
       const doubled = dropDoubledPresence(db);
       if (doubled) this.log.info(`Removed ${doubled} presence session${doubled > 1 ? 's' : ''} another account already counts`);
+      // or one a tracker told of first: a new game no account had yet
+      const retold = dropRetold(db, account, stats.new_sessions.map((x) => x.id));
+      if (retold) this.log.info(`Removed ${retold} session${retold > 1 ? 's' : ''} a tracker had told of before ${label}`);
+      // ... or for months, before this account was linked
+      const taken = takeRetold(db, this.account(account.id), startedAt, { settings: this.settings.all() });
+      if (taken) this.log.info(`${label}: ${taken} game${taken > 1 ? 's' : ''} a tracker had already told of, counted once`);
       this.relearn();
       this.assume();
       const result = { sync_id: syncId, account_id: account.id, initial, ...stats, api_calls: counters.calls, duration_ms: Date.now() - startedAt };
@@ -1091,6 +1169,8 @@ export class SyncService {
       if (this.holdExtras(account)) return result;
       if (provider.enrich) this.enrich(account.id).catch((e) => this.log.error(`Enrichment failed for ${label}`, e));
       if (provider.wishlist) this.readWishlist(account.id).catch((e) => this.log.warn(`Wishlist not read for ${label}: ${e.message}`));
+      if (provider.firstPlays) this.readFirstPlays(account.id).catch((e) => this.log.warn(`First played dates for ${label}: ${e.message}`));
+      if (provider.monthlyHours) this.readMonths(account.id).catch((e) => this.log.warn(`Hours by month for ${label}: ${e.message}`));
       if (provider.resolveCovers) this.resolveCovers(account.id).catch((e) => this.log.warn(`Cover lookup failed for ${label}: ${e.message}`));
       return result;
     } catch (err) {
@@ -1130,7 +1210,7 @@ export class SyncService {
       // the same failure as last time is no news: one message when it starts, not one per retry
       const prev = db.prepare("SELECT status, error FROM syncs WHERE account_id = ? AND id < ? AND finished_at IS NOT NULL AND COALESCE(error, '') != ? ORDER BY id DESC LIMIT 1").get(account.id, syncId, INTERRUPTED);
       if (!(prev?.status === 'error' && prev.error === msg)) this.notify(account, null, msg);
-      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: 502, logged: true });
+      throw Object.assign(err instanceof Error ? err : new Error(msg), { syncId, status: err instanceof HttpError ? err.status : 502, logged: true });
     }
   }
 
@@ -1158,8 +1238,12 @@ export class SyncService {
   // Use the short iOS refresh window for playtime. Existing maintenance
   // resumes after the phone is active, including after a cold restart.
   holdExtras(account) {
+    if (this.onDevice && this.presencePaused && account.platform === 'xbox') {
+      this.deferredMaintenance = this.maintenance;
+      return true;
+    }
     if (this.waitingForSignIn(account)) return true;
-    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi'].includes(account.platform)) return false;
+    if (!this.onDevice || !this.presencePaused || !['steam', 'psn', 'retroachievements', 'romm', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'itch'].includes(account.platform)) return false;
     this.deferredMaintenance = this.maintenance;
     return true;
   }
@@ -1180,8 +1264,9 @@ export class SyncService {
     // A run's replies are saved together at its end. Steam paces a title at ~2 s (the store's limit),
     // so 300 titles took 10 minutes: on a phone the app was suspended first, nothing was kept, and
     // the next run asked the same titles again (1,482 calls, no achievements). On the phone, small
-    // runs, each saved, then the next 5 s later.
-    limit ??= this.onDevice && account.platform === 'steam' ? DEVICE_STEAM_ENRICH : 300;
+    // runs, each saved, then the next 5 s later. Xbox asked for up to 105 titles a run, about two
+    // minutes: a phone opened for less than that read none of 493 in nine days (Dec 28 2026).
+    limit ??= (this.onDevice && DEVICE_ENRICH[account.platform]) || 300;
     const entries = this.db.prepare('SELECT * FROM entries WHERE account_id = ? AND baseline_min > 0 AND enriched_at IS NULL ORDER BY baseline_min DESC LIMIT ?').all(accountId, limit);
     const live = this.lease(accountId);
     let out = { updated: 0, anchored: 0, remaining: 0 };
@@ -1199,7 +1284,7 @@ export class SyncService {
           // refreshed tokens (PSN) are kept
           if (state) this.db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(accountId).state, ...state }), accountId);
           for (const u of updates) {
-            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at });
+            mergeEvidence(this.db, u.entryId, { anchors: u.anchors?.length ? u.anchors : undefined, release_at: u.release_at, early_at: u.early_at, release_v: u.releases ? RELEASE_VERSION : undefined });
             if (u.anchors?.length) anchored++;
             // a title that keeps failing is given up after 3 attempts (no endless retry loop); one
             // the budget cut short (resume: read on from there) is no failed attempt
@@ -1229,7 +1314,10 @@ export class SyncService {
         if (!live()) return null;
       }
       // more to do? continue later within rate limits
-      let delay = out.remaining && progressed ? (account.platform === 'xbox' ? HOUR / 2 : account.platform === 'psn' ? 15 * MIN : 5000) : null;
+      let delay = out.remaining && progressed ? (account.platform === 'xbox' && !this.onDevice ? HOUR / 2 : account.platform === 'psn' ? 15 * MIN : 5000) : null;
+      // the hour's requests are spent: a run before the next hour reads nothing, and one that reads
+      // nothing is not followed by another
+      if (out.remaining && account.platform === 'xbox' && this.xboxHourSpent(account)) delay = nextHour();
       if (out.achievements?.retry_in != null) delay = Math.min(delay ?? Infinity, out.achievements.retry_in);
       if (delay != null && !this.stopping) setTimeout(() => {
         if (this.stopping || !live()) return;
@@ -1243,6 +1331,12 @@ export class SyncService {
       this.log.error(`Enrichment of ${account.platform}/${account.name} failed: ${err.message}`, err);
       throw err;
     }
+  }
+
+  /** Is only the part of the hour's Xbox requests left that is kept for syncs (30%)? */
+  xboxHourSpent(account) {
+    const limit = providers.xbox.hourlyLimit(account);
+    return this.ctxFor(account).remainingBudget(limit) <= Math.ceil(limit * 0.3);
   }
 
   /**
@@ -1264,6 +1358,8 @@ export class SyncService {
    * 'all': it turns every request away.
    */
   countsAsTry(accountId, updates) {
+    // (hidden by the player's own privacy setting: never held against a title, and cheap to ask, steam.js)
+    if (updates.some((u) => u.away === 'private')) return false;
     const all = updates.length >= 3 && updates.every((u) => u.away);
     if (!all && !updates.some((u) => u.away === 'all')) return true;
     const last = this.awayAt.get(accountId); const now = Date.now();
@@ -1325,6 +1421,7 @@ export class SyncService {
     const db = this.db;
     const pace = ACH_PACE[account.platform] || ACH_PACE.steam;
     if (account.platform === 'xbox' && !(account.state?.ach_fix >= XBOX_ACH_FIX)) this.rereadShortXbox(account);
+    if (account.platform === 'steam' && account.state?.ach_private === undefined) this.rereadHiddenSteam(account);
     const t0 = Date.now();
     const hour = Math.floor(t0 / HOUR);
     const todo = db.prepare(`SELECT COALESCE(SUM(ach_v < ?), 0) pending, COALESCE(SUM(${PLAYED_SINCE_SQL}), 0) due FROM entries
@@ -1350,10 +1447,14 @@ export class SyncService {
           ORDER BY ach_at, id LIMIT ?`).all(account.id, ACH_VERSION, t0 - ACH_STALE_AFTER, pace.stale ?? 0)) if (!ids.has(e.id)) played.push(e);
     }
     let share = pace.backfill;
-    if (pace.hourlyShare) {
+    const hourLeft = () => {
       const h = this.achHour.get(account.id);
-      share = Math.min(share, Math.max(0, Math.ceil(provider.hourlyLimit(account) * pace.hourlyShare) - (h?.hour === hour ? h.calls : 0)));
-    }
+      return Math.max(0, Math.ceil(provider.hourlyLimit(account) * pace.hourlyShare) - (h?.hour === hour ? h.calls : 0));
+    };
+    if (pace.hourlyShare) share = Math.min(share, hourLeft());
+    // (the phone: small runs, each saved, like enrichment's)
+    const small = this.onDevice && account.platform === 'xbox';
+    if (small) share = Math.min(share, DEVICE_XBOX_ENRICH);
     const back = backfill && share > 0 ? db.prepare(`SELECT * FROM entries WHERE account_id = ? AND ach_v < ? AND ${PLAYED_SQL} AND NOT ${HISTORY_PENDING_SQL} AND NOT ${PLAYED_SINCE_SQL}
       ORDER BY COALESCE(last_session_at, last_played_at, 0) DESC, id LIMIT ?`).all(account.id, ACH_VERSION, share) : [];
     const counters = { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} };
@@ -1364,6 +1465,11 @@ export class SyncService {
       const isBack = new Set(back.map((e) => e.id));
       const { updates: replies = [], state } = await provider.achievements(account, [...played, ...back], ctx, { maxCalls: pace.calls });
       if (!live()) return null; // the account was deleted meanwhile
+      if (account.state?.ach_private && state?.ach_private === 0) {
+        // Steam shows them again: every title's history is dated with them, which reads them too
+        db.prepare('UPDATE entries SET enriched_at = NULL WHERE account_id = ? AND baseline_min > 0').run(account.id);
+        this.log.info(`${account.platform}/${account.name} shows its achievements again: reading them`);
+      }
       const updates = this.stillThere(account.id, [...played, ...back], replies);
       const counts = this.countsAsTry(account.id, updates);
       tx(db, () => {
@@ -1387,12 +1493,31 @@ export class SyncService {
     let retryIn = null;
     if ((backfill && left.pending) || left.due) {
       if (pace.hourlyShare) {
-        const reserve = Math.ceil(provider.hourlyLimit(account) * 0.3);
-        const held = share <= 0 || ctx.remainingBudget(provider.hourlyLimit(account)) <= reserve;
-        if (progressed || held) retryIn = (hour + 1) * HOUR + 2 * MIN - Date.now();
+        const held = share <= 0 || this.xboxHourSpent(account);
+        if (small && progressed && !held && hourLeft() > 0) retryIn = 5000;
+        else if (progressed || held) retryIn = (hour + 1) * HOUR + 2 * MIN - Date.now();
       } else if (progressed) retryIn = pace.every;
     }
     return { read, backfilled, pending: left.pending, played_since: left.due, api_calls: counters.calls, retry_in: retryIn };
+  }
+
+  /**
+   * Once per Steam account (state.ach_private, not set yet): a private "Game details" used to be stored as
+   * "no achievements" for every title. A library where no title has any is asked again: if Steam still
+   * refuses, that is remembered; if it answers, its history is dated with them.
+   */
+  rereadHiddenSteam(account) {
+    const db = this.db;
+    const n = db.prepare(`SELECT COUNT(*) n FROM entries WHERE account_id = ? AND ach_v > 0 AND ${PLAYED_SQL}
+      AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1`).get(account.id).n;
+    const some = db.prepare('SELECT 1 FROM achievements a JOIN entries e ON e.id = a.entry_id WHERE e.account_id = ? LIMIT 1').get(account.id);
+    if (!n && !some) return; // nothing was read yet
+    const hidden = !some && n >= PRIVATE_AFTER ? Date.now() : 0;
+    account.state = { ...account.state, ach_private: hidden };
+    tx(db, () => {
+      db.prepare('UPDATE accounts SET state = ? WHERE id = ?').run(JSON.stringify({ ...this.account(account.id).state, ach_private: hidden }), account.id);
+      if (hidden) db.prepare("UPDATE entries SET ach_v = 0 WHERE account_id = ? AND ach_v > 0 AND json_valid(meta) AND json_extract(meta, '$.has_stats') = 1").run(account.id);
+    });
   }
 
   /**
@@ -1446,6 +1571,154 @@ export class SyncService {
     return got;
   }
 
+  /**
+   * Titles whose release was read before early access was (RELEASE_VERSION): asked once more, 100 at a
+   * time, and dated again where play could have begun earlier than was thought.
+   */
+  async rereadReleases(accountId) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.releases || this.holdExtras(account)) return null;
+    const live = this.lease(accountId);
+    const todo = this.db.prepare(`SELECT id, ext_id FROM entries WHERE account_id = ? AND enriched_at IS NOT NULL
+      AND COALESCE(json_extract(hist, '$.release_v'), 0) < ? ORDER BY id`).all(accountId, RELEASE_VERSION);
+    let redated = 0;
+    for (let i = 0; i < todo.length; i += 100) {
+      const asked = todo.slice(i, i + 100);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const dates = await provider.releases(asked.map((e) => e.ext_id), ctx);
+      if (!live() || ctx.stopped?.()) return null; // (what was not saved is asked again next time)
+      const found = this.stillThere(accountId, asked, asked.map((e) => ({ entryId: e.id, ...dates.get(String(e.ext_id)) })));
+      const earlier = found.filter((u) => u.early_at !== undefined).map((u) => u.entryId);
+      tx(this.db, () => {
+        for (const u of found) {
+          const had = this.db.prepare("SELECT json_extract(hist, '$.release_at') r FROM entries WHERE id = ?").get(u.entryId).r;
+          mergeEvidence(this.db, u.entryId, { release_at: had == null ? u.release_at : undefined, early_at: u.early_at, release_v: RELEASE_VERSION });
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, earlier, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+      });
+      redated += earlier.length;
+    }
+    if (redated) this.log.info(`Dated ${redated} ${account.platform} titles again from the start of their early access`);
+    return { checked: todo.length, redated };
+  }
+
+  /**
+   * When each title was first played, from a platform that says so only on the side (Steam's is
+   * undocumented, so nothing depends on it). Kept only when the list is this account's own: most of the
+   * games in both must have been last played at the very same second. Asked once a week while that
+   * holds, and once a month otherwise. Hours from before tracking are then dated from that day on.
+   */
+  async readFirstPlays(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.firstPlays || this.onDevice || this.holdExtras(account)) return null;
+    const had = account.state.first_plays;
+    if (had && now >= had.at && now - had.at < (had.ok ? 7 : 30) * DAY) return null;
+    const live = this.lease(accountId);
+    const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+    let said = null;
+    try { said = await provider.firstPlays(account, ctx); } catch (e) { this.log.info(`${provider.label} did not say when games were first played: ${e.message}`); }
+    if (!live() || ctx.stopped?.()) return null;
+    const mine = this.db.prepare('SELECT id, ext_id, last_played_at, first_played_at, baseline_min, hist FROM entries WHERE account_id = ? AND last_played_at IS NOT NULL').all(accountId)
+      .filter((e) => said?.get(e.ext_id)?.last);
+    const same = mine.filter((e) => said.get(e.ext_id).last === e.last_played_at);
+    const ok = same.length > 0 && same.length * 2 > mine.length;
+    const redate = [];
+    tx(this.db, () => {
+      const put = this.db.prepare('UPDATE entries SET first_played_at = ? WHERE id = ?');
+      for (const e of ok ? mine : []) {
+        const { first, last } = said.get(e.ext_id);
+        if (!first || first < EARLIEST || first > Math.min(last, now)) continue;
+        const h = JSON.parse(e.hist || '{}');
+        // (an unlock before it is play too: the list can start later than the play did)
+        const at = Math.min(first, h.first_played_at ?? Infinity, ...(h.anchors || []).slice(0, 1));
+        if (!(e.first_played_at <= at) || e.first_played_at == null) put.run(at, e.id);
+        if (e.baseline_min > 0 && h.first_played_at !== at && !(h.tracking_start && at > h.tracking_start)) { mergeEvidence(this.db, e.id, { first_played_at: at }); redate.push(e.id); }
+      }
+      flushRollups(this.db);
+      reinferMany(this.db, redate, { account, settings: this.settings.all() });
+      flushRollups(this.db);
+      unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ first_plays: { at: now, ok } }), accountId));
+    });
+    if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles from the day they were first played`);
+    return { ok, redated: redate.length };
+  }
+
+  /**
+   * How long each title was played in each month, from a platform that keeps it for whole years (Steam's
+   * Year in Review, which is undocumented, so nothing depends on it). History from before tracking is
+   * placed in those months instead of being estimated over years; totals stay as they are. A finished
+   * year is read once, or once a month while there is none. The current one comes out in December and is
+   * read weekly from then on.
+   */
+  async readMonths(accountId, { now = Date.now() } = {}) {
+    if (this.closed) return null;
+    const account = this.account(accountId);
+    const provider = providers[account?.platform];
+    if (!provider?.monthlyHours || this.onDevice || this.holdExtras(account)) return null;
+    const read = { ...account.state.months_read }; // { year: { at, ok } }
+    const today = new Date(now); const latest = today.getFullYear();
+    const due = [];
+    for (let y = provider.monthsSince; y <= latest; y++) {
+      const had = read[y]; const over = new Date(y + 1, 0, 2).getTime();
+      if (y === latest && today.getMonth() < 11) continue;
+      if (had?.ok && had.at >= over) continue;
+      if (!had || now < had.at || now - had.at >= (had.ok ? 7 : 30) * DAY || (had.ok && now >= over)) due.push(y);
+    }
+    if (!due.length || this.readingMonths?.has(accountId)) return null;
+    (this.readingMonths ||= new Set()).add(accountId);
+    try {
+      const live = this.lease(accountId);
+      const ctx = this.ctxFor(account, { counters: { calls: 0, errors: 0, rate_limited: 0, ms: 0, hosts: {} }, optional: true });
+      const found = new Map();
+      for (const y of due) {
+        let said = null;
+        try { said = await provider.monthlyHours(account, ctx, y); } catch (e) {
+          this.log.info(`${provider.label} did not say how long games were played each month of ${y}: ${e.message}`);
+          if (e.rateLimited || e.outOfTime) break;
+        }
+        if (!live() || ctx.stopped?.()) return null;
+        // (a year read before and not answered for now keeps what it said)
+        read[y] = said?.size ? { at: now, ok: true } : { at: now, ok: false, ...(read[y]?.ok ? { ok: true } : {}) };
+        if (said?.size) found.set(y, said);
+      }
+      const years = Object.keys(read).filter((y) => read[y].ok).map(Number).sort((a, b) => a - b);
+      // (a year it has nothing for may hold play: the record begins after the last of those)
+      const first = years.findLast((y) => !years.includes(y - 1));
+      const from = years.length ? new Date(first, 0, 1).getTime() : null;
+      // where the record ends: a year read before it was over lacks its last weeks
+      const end = years.at(-1);
+      const to = years.length ? (read[end].at >= new Date(end + 1, 0, 2).getTime() ? new Date(end + 1, 0, 1).getTime() : new Date(end, 11, 1).getTime()) : null;
+      const redate = [];
+      tx(this.db, () => {
+        if (from != null) for (const e of this.db.prepare('SELECT id, ext_id, baseline_min, hist FROM entries WHERE account_id = ?').all(accountId)) {
+          const h = JSON.parse(e.hist || '{}');
+          const months = { ...h.months };
+          for (const [y, said] of found) {
+            for (const k of Object.keys(months)) if (k.startsWith(`${y}-`)) delete months[k];
+            Object.assign(months, said.get(e.ext_id));
+          }
+          const sorted = Object.fromEntries(Object.entries(months).sort(([a], [b]) => (a < b ? -1 : 1)));
+          if (!Object.keys(sorted).length && !h.months) continue;
+          if (JSON.stringify(sorted) === JSON.stringify(h.months) && h.months_from === from && h.months_to === to) continue;
+          mergeEvidence(this.db, e.id, { months: sorted, months_from: from, months_to: to });
+          if (e.baseline_min > 0) redate.push(e.id);
+        }
+        flushRollups(this.db);
+        reinferMany(this.db, redate, { account, settings: this.settings.all() });
+        flushRollups(this.db);
+        unmemoized(this.db, this.db.prepare("UPDATE accounts SET state = json_patch(COALESCE(NULLIF(state, ''), '{}'), ?) WHERE id = ?").run(JSON.stringify({ months_read: read }), accountId));
+      });
+      if (redate.length) this.log.info(`Dated ${redate.length} ${account.platform} titles by the months they were played in`);
+      return { years: [...found.keys()], redated: redate.length };
+    } finally { this.readingMonths.delete(accountId); }
+  }
+
   /** Fix cover art for titles whose art isn't at the platform's classic path (Steam). */
   async resolveCovers(accountId) {
     if (this.closed) return null;
@@ -1491,31 +1764,53 @@ export class SyncService {
     return account.enabled && !this.waitingForSignIn(account) && (p?.presence || p?.push) && account.config.presence !== 'off' && !this.manualOnly(account) && !countedBy(this.db, account);
   }
 
+  // An automation may report the current state while this account's
+  // older platform poll is still waiting. Only supersede it on success.
+  pushPresence(account, playing, intervalSec) {
+    const result = this.applyPresence(account, playing, { intervalSec });
+    const pending = this.presencePolls.get(account.id);
+    if (pending) pending.superseded = true;
+    return result;
+  }
+
   /** Update presence spans from a list of currently-playing titles. Closing a span schedules a sync. */
   applyPresence(account, playing, { intervalSec = 120, now = Date.now() } = {}) {
     const db = this.db;
     const prev = this.presenceState.get(account.id) || {};
     const open = db.prepare('SELECT * FROM presence WHERE account_id = ? AND ended_at IS NULL').all(account.id);
-    const ids = new Set(playing.map((p) => String(p.extId)));
+    // The same account can report a title on several devices in one poll.
+    // Track it once. A console sighting is stronger than a possible PC echo.
+    const titles = new Map();
+    for (const p of playing) {
+      const key = String(p.extId);
+      const old = titles.get(key);
+      if (!old || (account.platform === 'xbox' && PC_DEVICE.test(old.device) && p.device && !PC_DEVICE.test(p.device))) titles.set(key, p);
+    }
     const half = (intervalSec * 1000) / 2;
     let closed = 0;
     // a span not seen for hours (a restart, an outage, polls paused for the API budget) ends where
     // it was last seen: what happened in the gap is unknown, so it is not claimed
     const gap = lapseAfter(intervalSec);
-    const lapsed = new Set(open.filter((s) => s.started_at > now || now - s.last_seen_at > gap).map((s) => s.id));
+    // An Xbox game can move between PC and console without an empty
+    // poll in between. The PC span may have been a Steam echo.
+    const switched = (s) => {
+      const device = titles.get(s.ext_id)?.device;
+      return account.platform === 'xbox' && device && s.device && PC_DEVICE.test(s.device) !== PC_DEVICE.test(device);
+    };
+    const lapsed = new Set(open.filter((s) => s.started_at > now || now - s.last_seen_at > gap || switched(s)).map((s) => s.id));
     // how soon after leaving a title can be rejoined (0: never - the platform writes its total when
     // the game closes, so leaving and coming back are two plays there)
     const rejoin = modelFor(providers[account.platform], account).countsInProgress() ? Math.max(REJOIN_MIN, 3 * intervalSec * 1000) : 0;
     tx(db, () => {
       for (const s of open) {
-        if (ids.has(s.ext_id) && !lapsed.has(s.id)) unmemoized(db, db.prepare('UPDATE presence SET last_seen_at = ? WHERE id = ?').run(Math.max(now, s.started_at), s.id));
+        if (titles.has(s.ext_id) && !lapsed.has(s.id)) unmemoized(db, db.prepare('UPDATE presence SET last_seen_at = ? WHERE id = ?').run(Math.max(now, s.started_at), s.id));
         else {
           // (never before it began: a clock set back - a server finding the right time after it started - would end it earlier)
           db.prepare('UPDATE presence SET ended_at = ? WHERE id = ?').run(Math.max(s.started_at, Math.min(now, s.last_seen_at + half)), s.id);
           if (s.session_id !== 0) closed++; // (an echo ending is not play ending)
         }
       }
-      for (const p of playing) {
+      for (const p of titles.values()) {
         if (open.some((s) => s.ext_id === String(p.extId) && !lapsed.has(s.id))) continue;
         // Back within a few polls of leaving (the console's Home screen, a poll that missed it): on a
         // platform whose counter runs while the game does, it was never put down. The span goes on
@@ -1551,7 +1846,7 @@ export class SyncService {
     }
     if (!this.presencePaused) this.confirmedPresence?.add(account.id);
     try { this.onPresence?.(); } catch (e) { this.log.warn(`After-presence hook failed: ${e.message}`); }
-    return { open: ids.size, closed };
+    return { open: titles.size, closed };
   }
 
   /**
@@ -1673,13 +1968,23 @@ export class SyncService {
     });
   }
 
+  cancelLooks() {
+    for (const t of this.looks?.values() || []) clearTimeout(t);
+    this.looks?.clear();
+  }
+
   resetPresence(id) {
+    clearTimeout(this.looks?.get(id));
+    this.looks?.delete(id);
     this.confirmedPresence?.delete(id);
     this.presenceState.delete(id);
     this.presencePolls.delete(id);
   }
 
   async pollPresence(account) {
+    // A scheduled check starting after a console event covers that event.
+    clearTimeout(this.looks?.get(account.id));
+    this.looks?.delete(account.id);
     const provider = providers[account.platform];
     const st = { failures: 0, ...this.presenceState.get(account.id) };
     this.presencePolls.set(account.id, st);
@@ -1688,7 +1993,7 @@ export class SyncService {
     const live = () => this.presencePolls.get(account.id) === st;
     try {
       const res = await provider.presence(account, ctx);
-      if (!live()) return; // paused, locked, disconnected or credentials changed during this request
+      if (!live() || st.superseded) return; // invalidated, or replaced by a newer push
       if (res === null || res.unverified) {
         if (res?.unverified) {
           st.error = res.unavailable;
@@ -1715,17 +2020,21 @@ export class SyncService {
       if (st.failures >= 3) this.plog.info(`${account.platform}/${account.name}: presence recovered`);
       st.failures = 0;
     } catch (err) {
-      if (!live()) return;
+      if (!live() || st.superseded) return;
       this.confirmedPresence?.delete(account.id);
       st.failures++;
       st.error = err.message;
       // log the first failure and then only every 10th to avoid flooding
       if (st.failures === 1 || st.failures % 10 === 0) this.plog.warn(`${account.platform}/${account.name}: presence check failed (${st.failures}x): ${err.message}`, { account_id: account.id });
     } finally {
+      delete st.superseded;
       st.lastPoll = now;
       if (live()) {
+        const again = st.lookAgain;
+        delete st.lookAgain;
         this.presenceState.set(account.id, st);
         this.presencePolls.delete(account.id);
+        if (again) this.lookNow(account.id);
       }
     }
   }
@@ -1738,6 +2047,10 @@ export class SyncService {
   lookNow(id, now = Date.now()) {
     const a = this.account(id);
     if (!a || this.closed || this.stopping || this.presencePaused || !providers[a.platform]?.presence || !this.presenceEnabled(a) || !a.last_sync_at || this.blockedUntil(id) > now) return false;
+    // A poll already in flight may have sampled before the device changed.
+    // Coalesce all later changes into one follow-up at the usual interval.
+    const active = this.presencePolls.get(id);
+    if (active) { active.lookAgain = true; return true; }
     const last = this.presenceState.get(id)?.lastPoll || 0;
     const wait = Math.max(0, Math.min(LOOK_AGAIN, last + LOOK_AGAIN - now));
     this.looks ??= new Map();
@@ -1801,6 +2114,13 @@ export class SyncService {
     try { relearnStyle(this.db, { settings: this.settings.all(), log: this.log }); } catch (e) { this.log.error('Learning play style failed', e); }
   }
 
+  /** Once a day, between syncs: old syncs that changed nothing (sync/trim.js), a batch at a time. */
+  trim(now = Date.now()) {
+    if (this.closed || this.presencePaused || this.running.size || now < (this.trimAt ?? 0)) return;
+    this.trimAt = now + DAY;
+    try { if (trimSyncs(this.db, now)) this.trimAt = now; } catch (e) { this.log.warn(`Could not trim the sync history: ${e.message}`); }
+  }
+
   /** Hours assumed for games a platform reports no time for, kept in step with the library (services/assumed.js). */
   assume() {
     try { return reconcileAssumed(this.db, this.settings, { log: this.log }); } catch (e) { this.log.error('Assuming hours failed', e); return null; }
@@ -1825,7 +2145,10 @@ export class SyncService {
     // returning: the iPhone app came back to the foreground or background refresh ran (syncDue).
     // Failures that never reached the network then don't hold the sync back: the device is very
     // likely online again, and a trip's worth of offline opens otherwise delayed it by up to 6 hours
-    const tick = async ({ returning = false, pending } = {}) => {
+    // wait: until every presence poll has answered. The 30-second timer does not: one platform that
+    // hangs (up to a minute) would hold back every other account's presence and syncs.
+    const tick = async ({ returning = false, pending, wait = true } = {}) => {
+      const polls = [];
       const rows = this.db.prepare('SELECT id FROM accounts WHERE enabled = 1').all();
       const now = Date.now();
       for (const {id} of rows) {
@@ -1851,13 +2174,17 @@ export class SyncService {
             background(job, this.log, `Sync of ${a.platform}/${a.name}`);
           }
         }
-        if (!this.presencePaused && provider?.presence && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
+        if (!this.presencePaused && provider?.presence && !this.presencePolls.has(id) && this.presenceEnabled(a) && a.last_sync_at && this.blockedUntil(a.id) <= now) {
           const st = this.presenceState.get(a.id) || {};
           const backoff = Math.min(10, 2 ** Math.max(0, (st.failures || 0) - 1));
           const interval = provider.profile.presence.interval_sec * 1000;
-          if (!st.lastPoll || st.lastPoll > now + interval || now - st.lastPoll >= interval * backoff) await this.pollPresence(a);
+          if (!st.lastPoll || st.lastPoll > now + interval || now - st.lastPoll >= interval * backoff) {
+            // (one that has not answered yet is not asked again)
+            if (!this.presencePolls.has(a.id)) polls.push(background(this.pollPresence(a), this.log, 'Presence'));
+          }
         }
       }
+      if (wait) await Promise.all(polls);
     };
     // cover art for titles imported before cover lookup existed (or added since), and achievements
     // of titles read before they were stored (the one-time back-fill after an upgrade)
@@ -1869,6 +2196,9 @@ export class SyncService {
       }
       for (const a of this.db.prepare('SELECT id, platform, schedule FROM accounts WHERE enabled = 1 AND last_sync_at IS NOT NULL').all()) {
         if (this.manualOnly(parseAccount(a))) continue;
+        if (providers[a.platform]?.releases) this.rereadReleases(a.id).catch((e) => this.log.warn(`Release dates: ${e.message}`));
+        if (providers[a.platform]?.firstPlays) this.readFirstPlays(a.id).catch((e) => this.log.warn(`First played dates: ${e.message}`));
+        if (providers[a.platform]?.monthlyHours) this.readMonths(a.id).catch((e) => this.log.warn(`Hours by month: ${e.message}`));
         if (providers[a.platform]?.resolveCovers) this.resolveCovers(a.id).catch((e) => this.log.warn(`Cover lookup failed: ${e.message}`));
       }
       try { this.kickAchievements(); } catch (e) { this.log.warn(`Reading achievements failed: ${e.message}`); }
@@ -1876,15 +2206,15 @@ export class SyncService {
     this.maintenance = maintenance;
     this.coverTimer = setTimeout(maintenance, 20_000);
     this.coverTimer.unref?.();
-    // one tick at a time: a platform hanging on a presence poll must not start another poll of
-    // the same account every 30 seconds (requests are bounded by their timeouts)
+    // one tick at a time
     this.tickOnce = tick;
     const run = () => {
+      this.trim();
       // A timer can fire during a short iOS save window. Only the host's
       // explicit syncDue may start a new import while backgrounded.
       if (this.ticking || this.presencePaused || this.closed) return;
       this.ticking = true;
-      tick().catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
+      tick({ wait: false }).catch((e) => this.log.error('Scheduler tick failed', e)).finally(() => { this.ticking = false; });
     };
     this.timer = setInterval(run, 30_000);
     this.timer.unref?.();
@@ -1929,6 +2259,7 @@ export class SyncService {
     // outstanding requests and live badges across an actual scene change.
     if (!this.confirmedPresence || this.presencePaused !== !!paused) {
       this.confirmedPresence = new Set();
+      this.cancelLooks();
       this.presencePolls.clear();
     }
     this.presencePaused = !!paused;
@@ -1944,7 +2275,7 @@ export class SyncService {
     this.stopping = true;
     this.closed = true;
     this.presencePolls.clear();
-    for (const t of this.looks?.values() || []) clearTimeout(t);
+    this.cancelLooks();
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.coverTimer);
@@ -2042,4 +2373,158 @@ export function dropDoubledPresence(db) {
     }
   });
   return remove.size;
+}
+
+/**
+ * A tracker that is told of play (a Home Assistant sensor, ActivityWatch) leaves a game to the account
+ * it is played on, once that account has it. A new game's first sitting can reach the tracker first,
+ * and was then counted by both. `ids`: the sessions this sync wrote; the tracker's session of the same
+ * sitting gives way to them, as it would have had it come second (see `told` in sync/exact.js). Only
+ * untouched ones: with a note or times of yours it stays. Undo brings it back for good, since only the
+ * sync that writes the platform's session looks.
+ */
+export function dropRetold(db, account, ids, now = Date.now()) {
+  if (RETELLS.has(account.platform)) return 0;
+  // A platform can credit a sitting in parts (23 of its 45 minutes, the rest on the next read). A part never
+  // takes the tracker's session, but is remembered with it: once the parts add up, that session gives way.
+  const open = new Map(db.prepare("SELECT id, hist FROM entries WHERE account_id = ? AND json_valid(hist) AND json_type(hist, '$.told_parts') = 'array'").all(account.id)
+    .map((e) => [e.id, safeJson(e.hist, {}).told_parts]));
+  if (!ids.length && !open.size) return 0;
+  const untouched = `e.platform IN (SELECT value FROM json_each(?)) AND e.account_id IS NOT NULL AND e.excluded = 0
+      AND r.kind = 'play' AND r.source = 'sync' AND r.confidence = 'exact' AND r.note IS NULL
+      AND r.window_start = r.started_at AND r.window_end = r.ended_at AND e.playtime_min - e.baseline_min >= r.minutes`;
+  const matches = db.prepare(`SELECT s.id reported, s.minutes got, mine.id mine, r.id, r.minutes, r.started_at start, r.entry_id, e.game_id,
+      ABS(s.started_at - r.started_at) + ABS(s.ended_at - r.ended_at) distance
+    FROM json_each(?) n JOIN sessions s ON s.id = n.value JOIN entries mine ON mine.id = s.entry_id
+      JOIN entries e ON e.game_id = mine.game_id AND e.id != mine.id JOIN sessions r ON r.entry_id = e.id
+    WHERE s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL AND mine.excluded = 0 AND ${untouched}
+      AND (MIN(s.ended_at, r.ended_at) - MAX(s.started_at, r.started_at)) * 2 >= MIN(s.ended_at - s.started_at, r.ended_at - r.started_at)`)
+    .all(JSON.stringify(ids), JSON.stringify([...RETELLS]));
+  // What you brought back with Undo stays, also when the account's next part arrives.
+  const kept = new Set(matches.length || open.size ? db.prepare("SELECT data FROM changes WHERE kind = 'duplicate_play' AND undone_at IS NOT NULL AND json_valid(data)").all()
+    .flatMap((c) => (safeJson(c.data, {}).sessions?.before || []).map((x) => `${x.entry_id}:${x.started_at}`)) : []);
+  const free = matches.filter((m) => !kept.has(`${m.entry_id}:${m.start}`));
+  // Two sensors can be two people. One platform session only accounts for
+  // one tracker session. If the closest times tie, don't guess between them.
+  const closest = (list) => {
+    const best = new Map();
+    for (const row of list) {
+      const prev = best.get(row.reported);
+      if (!prev || row.distance < prev.distance) best.set(row.reported, { ...row, tied: false });
+      else if (row.distance === prev.distance && row.id !== prev.id) prev.tied = true;
+    }
+    return best;
+  };
+  const isPart = (m, p) => p.id === m.id && p.start === m.start;
+  const later = new Set(free.filter((m) => open.get(m.mine)?.some((p) => isPart(m, p))).map((m) => m.reported));
+  const whole = closest(free.filter((m) => !later.has(m.reported) && m.got + CRUMB_MIN >= m.minutes));
+  const short = closest(free.filter((m) => (later.has(m.reported) ? open.get(m.mine).some((p) => isPart(m, p)) : !whole.has(m.reported))));
+  const gone = new Map([...whole.values()].filter((m) => !m.tied).map((m) => [m.id, m]));
+  for (const m of short.values()) {
+    if (m.tied) continue;
+    if (!open.has(m.mine)) open.set(m.mine, []);
+    const had = open.get(m.mine).find((p) => isPart(m, p));
+    if (!had) open.get(m.mine).push({ id: m.id, start: m.start, parts: [m.reported] });
+    else if (!had.parts.includes(m.reported)) had.parts.push(m.reported);
+  }
+  const told = db.prepare(`SELECT r.id, r.minutes, r.entry_id, e.game_id FROM sessions r JOIN entries e ON e.id = r.entry_id JOIN entries mine ON mine.id = ? AND mine.game_id = e.game_id AND mine.excluded = 0
+    WHERE r.id = ? AND r.started_at = ? AND ${untouched}`);
+  // (a last minute or two the account reports but no session holds yet counts too)
+  const credited = db.prepare(`SELECT COALESCE(SUM(s.minutes), 0) + COALESCE((SELECT json_extract(hist, '$.crumb') FROM entries WHERE id = ?1), 0) m
+    FROM sessions s WHERE s.entry_id = ?1 AND s.kind = 'play' AND s.source = 'sync' AND s.id IN (SELECT value FROM json_each(?2))`);
+  for (const [mine, list] of open) {
+    const wait = list.filter((p) => {
+      const r = !gone.has(p.id) && now - p.start < 7 * DAY && told.get(mine, p.id, p.start, JSON.stringify([...RETELLS]));
+      if (!r) return false; // (given way already, edited, removed, or no more is coming)
+      if (credited.get(mine, JSON.stringify(p.parts)).m + CRUMB_MIN < r.minutes) return true;
+      gone.set(r.id, r);
+      return false;
+    });
+    // (before the change below: Undo must not bring the waiting back with the session)
+    if (wait.length) db.prepare("UPDATE entries SET hist = json_set(COALESCE(hist, '{}'), '$.told_parts', json(?)) WHERE id = ? AND json_extract(hist, '$.told_parts') IS NOT json(?)").run(JSON.stringify(wait), mine, JSON.stringify(wait));
+    else db.prepare("UPDATE entries SET hist = json_remove(hist, '$.told_parts') WHERE id = ? AND json_type(hist, '$.told_parts') IS NOT NULL").run(mine);
+  }
+  const rows = [...gone.values()];
+  if (!rows.length) return 0;
+  correction(db, { kind: 'duplicate_play', label: 'Removed duplicate play confirmed by another account', scope: { games: [...new Set(rows.map((r) => r.game_id))] } }, () => {
+    for (const r of rows) {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(r.id);
+      db.prepare('UPDATE entries SET playtime_min = playtime_min - ? WHERE id = ?').run(r.minutes, r.entry_id);
+    }
+  });
+  return rows.length;
+}
+
+/**
+ * A tracker told of a game for months, then the account it is played on is linked: the account's first
+ * total holds those evenings too, and both were counted. A game new to the account since `since` takes
+ * the tracker's sittings over, at their real times, and only the rest of its total is history before
+ * them. The total is the account's.
+ *
+ * Both stand when they can not be the same play: the tracker has more than the account (it was played
+ * somewhere else as well), or a sitting after the account's last played. Only the sync that first lists
+ * the game looks, so Undo brings the tracker's copy back for good.
+ */
+export function takeRetold(db, account, since, { settings = null } = {}) {
+  if (!AT_THE_SOURCE.includes(account.platform) || RETELLS.has(account.platform)) return 0;
+  const pairs = db.prepare(`SELECT mine.id, mine.game_id, mine.baseline_min base, mine.last_played_at last, t.id tracker, t.baseline_min before
+    FROM entries mine JOIN entries t ON t.game_id = mine.game_id AND t.id != mine.id
+    WHERE mine.account_id = ? AND mine.first_seen_at >= ? AND mine.baseline_min > 0 AND mine.excluded = 0
+      AND t.platform IN (SELECT value FROM json_each(?)) AND t.account_id IS NOT NULL AND t.excluded = 0 AND t.playtime_min > 0
+      -- Two accounts can be two people. A first total alone cannot tell which one it covers.
+      AND NOT EXISTS (SELECT 1 FROM entries other
+        WHERE other.game_id = t.game_id AND other.platform = t.platform AND other.account_id != t.account_id
+          AND other.excluded = 0 AND other.playtime_min > 0)
+      AND json_extract(t.hist, '$.library_adjustment') IS NULL AND json_extract(t.hist, '$.manual') IS NULL
+      AND json_extract(mine.hist, '$.same_play') IS NULL AND json_extract(mine.hist, '$.library_adjustment') IS NULL
+    ORDER BY mine.baseline_min DESC, mine.id, t.id`).all(account.id, since, JSON.stringify(LEAVE_TO_SOURCE));
+  const sittings = db.prepare(`SELECT id, minutes, started_at, ended_at,
+      note IS NULL AND window_start = started_at AND window_end = ended_at adjustable
+    FROM sessions WHERE entry_id = ? AND kind = 'play' AND source = 'sync'
+      AND started_at IS NOT NULL AND ended_at IS NOT NULL ORDER BY started_at DESC, id DESC`);
+  const meets = db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND started_at < ? AND ended_at > ? LIMIT 1");
+  const left = new Map(); const gone = new Set(); const jobs = [];
+  for (const p of pairs) {
+    if (gone.has(p.tracker)) continue;
+    const list = sittings.all(p.tracker);
+    const told = p.before + list.reduce((a, s) => a + s.minutes, 0);
+    const room = left.get(p.id) ?? p.base;
+    if (!list.length || told - room > Math.max(10, 0.05 * room)) continue;
+    if ((p.last && list[0].started_at > p.last + HOUR) || list.some((s) => meets.get(p.id, s.ended_at, s.started_at))) continue;
+    // A rounding difference must never erase a short sitting. Reserve every
+    // note and edited clock in full and at least one minute per other play.
+    // If the total cannot hold them, leave both records for review.
+    let excess = told - p.before - room;
+    for (let i = list.length - 1; i >= 0 && excess > 0; i--) {
+      const s = list[i];
+      if (!s.adjustable || s.minutes <= 1) continue;
+      const trim = Math.min(s.minutes - 1, excess);
+      s.minutes -= trim;
+      excess -= trim;
+    }
+    if (excess > 0) continue;
+    left.set(p.id, Math.max(0, room - told)); gone.add(p.tracker); jobs.push({ ...p, list, told });
+  }
+  if (!jobs.length) return 0;
+  correction(db, { kind: 'duplicate_play', label: 'Counted play once that a tracker and an account both had', scope: { games: [...new Set(jobs.map((j) => j.game_id))] } }, () => {
+    for (const j of jobs) {
+      let moved = 0;
+      for (const s of j.list) {
+        db.prepare('UPDATE sessions SET entry_id = ?, minutes = ? WHERE id = ?').run(j.id, s.minutes, s.id);
+        moved += s.minutes;
+      }
+      const first = j.list.at(-1).started_at;
+      const h = safeJson(db.prepare('SELECT hist FROM entries WHERE id = ?').get(j.id).hist, {});
+      Object.assign(h, { tracking_start: Math.min(h.tracking_start ?? first, first), last_played_at: Math.min(h.last_played_at ?? first, first) });
+      delete h.recent_min;
+      db.prepare('UPDATE entries SET baseline_min = baseline_min - ?, first_played_at = MIN(COALESCE(first_played_at, ?), ?), hist = ? WHERE id = ?').run(moved, first, first, JSON.stringify(h), j.id);
+      db.prepare('UPDATE entries SET playtime_min = playtime_min - ?, baseline_min = 0 WHERE id = ?').run(j.told, j.tracker);
+      // (play you added to that copy yourself stays in it)
+      db.prepare("DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(j.tracker);
+      db.prepare("DELETE FROM entries WHERE id = ? AND playtime_min <= 0 AND NOT EXISTS (SELECT 1 FROM sessions WHERE entry_id = entries.id)").run(j.tracker);
+    }
+    flushRollups(db);
+    reinferMany(db, new Set(jobs.map((j) => j.id)), { account, settings });
+  });
+  return new Set(jobs.map((j) => j.game_id)).size;
 }

@@ -300,7 +300,7 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       assert.deepEqual(await page.locator('#g-status-sel option').first().innerText(), 'No status');
       await page.locator('#g-more').click();
       assert.equal(await page.locator('#g-more').getAttribute('aria-expanded'), 'true');
-      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'How you have it', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
+      assert.deepEqual((await page.locator('.fmenu.pop [role^="menuitem"]').allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Start a timer', 'Name and cover', 'Same game as another…', 'How you have it', 'Share…', 'Hide from library', 'Keep new copies apart', 'Check this game', 'Recent fixes', 'Delete…']);
       assert.ok(await page.locator('#g-timer').evaluate((e) => e === document.activeElement), 'the first item has focus');
       await page.keyboard.press('ArrowDown');
       assert.ok(await page.locator('#g-edit').evaluate((e) => e === document.activeElement), 'arrow keys move along the menu');
@@ -465,7 +465,7 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       assert.match(await sec('yoy').locator('.ins-lead').innerText(), /so far/);
       assert.ok(await n('library', '.mrow') >= 4, 'status and platform rows');
       assert.equal(await n('library', '.chart.scatter svg'), 1, 'completion vs hours');
-      assert.equal(await page.locator('#view .ins-none', { hasText: 'Could not load' }).count(), 0);
+      assert.equal(await page.locator('#view .ins-none', { hasText: 'Couldn’t load' }).count(), 0);
       const charts = await chartReport(page);
       assert.ok(charts.length >= 9, `${charts.length} charts`);
       assert.deepEqual(chartProblems('/insights', charts), []);
@@ -479,19 +479,63 @@ describe('Vestigo web UI, batch 5: Insights and Year in review on the demo libra
       await page.locator('#in-range [data-r="30d"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('range') === '30d', { message: 'range=30d' });
       await waitUntil(async () => /Last 30 days/.test(await sec('when').locator('.card-h .tiny').first().innerText()), { message: 'the first section reloaded' });
-      // platform: by device
+      // Platform grouping belongs to What you played. A punchcard that
+      // scrolls out of view and back must keep the same focus target.
+      const punch = sec('when').locator('.chart.punch');
+      const chartId = await punch.getAttribute('data-chart');
       await page.locator('#in-by [data-by="device"]').click();
       await waitUntil(() => new URL(page.url()).searchParams.get('by') === 'device', { message: 'by=device' });
-      await h.settle(); // the sections redraw for it, which would take the tooltip away again
+      await h.settle();
       // keyboard: the punchcard's arrow keys read each hour out
-      const punch = sec('when').locator('.chart.punch');
-      await punch.focus();
       assert.equal(await punch.getAttribute('role'), 'group');
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('ArrowDown');
-      const live = await punch.locator('.chart-live').innerText();
+      // A section that reloads late draws its chart again, and the new chart has heard no keys: start over on it.
+      let live = '';
+      await waitUntil(async () => {
+        await punch.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowDown');
+        live = await punch.locator('.chart-live').innerText();
+        return live !== '' && (await punch.locator('.tip.on').count()) === 1;
+      }, { message: 'the punchcard answers the arrow keys' });
       assert.match(live, /^Tuesday .+: /, `the second row's first hour is read out ("${live}")`);
       assert.equal(await punch.locator('.tip.on').count(), 1, 'its tooltip shows');
+      // Scroll a gap and then another cell under a stationary mouse.
+      await punch.dispatchEvent('pointermove', { pointerType: 'mouse' });
+      const firstCell = punch.locator('[data-tip]').first();
+      await firstCell.dispatchEvent('pointermove', { pointerType: 'mouse' });
+      await h.settle();
+      assert.equal(await punch.getAttribute('data-chart'), chartId);
+      assert.equal(await punch.locator('.kf').getAttribute('data-tip'), live);
+      assert.equal(await punch.locator('.tip.on').innerText(), live);
+      await firstCell.dispatchEvent('pointermove', { pointerType: 'mouse', movementX: 5 });
+      assert.equal(await punch.locator('.kf').count(), 0);
+      assert.equal(await punch.locator('.tip.on').innerText(), await firstCell.getAttribute('data-tip'));
+      clean(h);
+    } finally { await h.close(); }
+  });
+
+  test('a dismissed chart selection cannot open a previous week of sessions', async () => {
+    const h = await visit(S, '/stats');
+    const { page } = h;
+    try {
+      const chart = page.locator('.chart.bar[data-keys]').filter({ has: page.locator('[data-href]') }).first();
+      await chart.focus();
+      await page.keyboard.press('Home');
+      assert.equal(await chart.locator('.kf').count(), 1);
+      await page.keyboard.press('Escape');
+      assert.equal(await chart.locator('.tip.on').count(), 0);
+      assert.equal(await chart.locator('.chart-live').textContent(), '');
+      await page.keyboard.press('Enter');
+      assert.equal(new URL(page.url()).pathname, '/stats');
+      await page.keyboard.press('End');
+      await chart.blur();
+      await chart.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(new URL(page.url()).pathname, '/stats');
+      await page.keyboard.press('Home');
+      const href = await chart.locator('.kf').getAttribute('data-href');
+      await page.keyboard.press('Enter');
+      await page.waitForURL(new URL(href, S.origin).href);
       clean(h);
     } finally { await h.close(); }
   });

@@ -21,7 +21,11 @@ export function hrs(min) {
   if (min < 600) { const h = Math.round(min / 6) / 10; return `${h} hour${h === 1 ? '' : 's'}`; }
   return `${Math.round(min / 60).toLocaleString('en-US')} hours`;
 }
-const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
+/** A share in whole percent; "100%" only when it is all of it. */
+const pct = (a, b) => (b > 0 ? Math.min(a < b ? 99 : 100, Math.round((a / b) * 100)) : 0);
+const tenth = (h) => Math.round(h * 10) / 10;
+/** Hours a week as told: "4.2 hours", "1 hour", "under 0.1 hours" for what would round to nothing. */
+const pace = (h) => (h > 0 && tenth(h) === 0 ? 'under 0.1 hours' : `${tenth(h).toLocaleString('en-US')} hour${tenth(h) === 1 ? '' : 's'}`);
 const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 const G = (x) => ({ g: x.id, t: x.title });
 const VERSION_WORD = { remake: 'remake', remaster: 'remaster', rerelease: 're-release' };
@@ -243,7 +247,7 @@ export function tell(L) {
     const era = L.series.your_era;
     const eraStats = era && L.series.eras?.[era.index];
     chapter('place', 'Where you stand', m.total === 1 ? (m.played ? 'You have played its only main game' : 'You have not played its only main game') : `You have played ${m.played} of its ${count(m.total, 'main game')}, counting remakes and remasters`, m.finished ? `, and finished ${m.finished}` : '',
-      m.in_played ? [`. ${m.in_played} more are in `, m.played_in?.length === 1 ? B(m.played_in[0]) : 'collections', ', which you played (it does not say which of them).'] : '.',
+      m.in_played ? [`. ${m.in_played} more ${m.in_played === 1 ? 'is' : 'are'} in `, m.played_in?.length === 1 ? B(m.played_in[0]) : 'collections', ', which you played (it does not say which of them).'] : '.',
       eraStats && L.series.eras.length > 1 ? [' The era you know best: ', B(era.name), ` (${hrs(eraStats.minutes)}).`] : '',
       L.series.next ? [` Next in line: `, B(L.series.next.title), ` (${L.series.next.year}).`] : m.played >= m.total ? ' You have no main game left to start.' : '');
   }
@@ -273,16 +277,17 @@ export function tell(L) {
     const weeks = Math.max(1, (day(L.window.to) - day(L.window.from)) / (7 * DAY));
     chapter('new', 'What was new', fresh.length === 1 ? ['One game you had never played before starts here: ', G(fresh[0].game), '.']
       : fresh.length ? [`${count(fresh.length, 'game')} you had never played before start here, `, G(fresh[0].game), ' and ', G(fresh[1].game), ' among them.'] : '',
-      total > 0 ? [' It comes to ', B(`${(Math.round((total / 60 / weeks) * 10) / 10).toLocaleString('en-US')} hours a week`), L.careerWeekly ? `, against ${(Math.round(L.careerWeekly * 10) / 10).toLocaleString('en-US')} across the whole record.` : '.'] : '');
+      total > 0 ? [' It comes to ', B(`${pace(total / 60 / weeks)} a week`), L.careerWeekly ? `, against ${pace(L.careerWeekly)} across the whole record.` : '.'] : '');
   }
 
   // an era still going: how the last month compares with the era so far
   if (L.kind === 'era' && L.pace && total > 0) {
     const weeks = Math.max(1, (day(L.window.to) - day(L.window.from)) / (7 * DAY));
     const era = total / 60 / weeks;
-    const r = Math.round(L.pace.recent * 10) / 10; const e = Math.round(era * 10) / 10;
-    if (L.pace.days >= 14) chapter('pace', 'Lately', 'The last 30 days: ', B(`${r.toLocaleString('en-US')} hours a week`),
-      r > e * 1.15 ? `, above the era's ${e.toLocaleString('en-US')}: it is picking up.` : r < e * 0.85 ? `, below the era's ${e.toLocaleString('en-US')}: it is slowing down.` : `, right at the era's ${e.toLocaleString('en-US')}.`);
+    const r = tenth(L.pace.recent); const e = tenth(era);
+    // (both round to nothing: too little play to compare)
+    if (L.pace.days >= 14 && (r > 0 || e > 0)) chapter('pace', 'Lately', 'The last 30 days: ', B(`${pace(L.pace.recent)} a week`),
+      r > e * 1.15 ? `, above the era's average of ${pace(era)}: it is picking up.` : r < e * 0.85 ? `, below the era's average of ${pace(era)}: it is slowing down.` : `, right at the era's average of ${pace(era)}.`);
   }
 
   // the longest break

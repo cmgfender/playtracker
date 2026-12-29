@@ -9,13 +9,13 @@ import { arrow, emptyState, mainGamesWords } from './shared.js';
 
 const MADE = { remake: 'Remade', remaster: 'Remastered', rerelease: 'Re-released' };
 const KIND = { spinoff: 'Spin-off', remake: 'Remake', remaster: 'Remaster', rerelease: 'Re-release', collection: 'Collection', hub: 'App', other: 'Also in the series' };
-const ADDON = { test: 'Beta', bonus: 'Bonus content' };
+const ADDON = { test: 'Beta', bonus: 'Bonus content', expansion: 'Expansion' };
 // how a game is played, where it is not one you buy and finish
 const PLAY = { free: 'Free to play', mmo: 'Online world (MMO)', online: 'Online only' };
 /** " (2019)" after a title, unless the title already ends with its year. */
 const yr = (x) => (x.year && !String(x.title).endsWith(`(${x.year})`) ? ` (${x.year})` : '');
 const STATE = {
-  finished: ['Finished', 'good'], playing: ['Playing', 'accent'], played: ['Played', ''], dropped: ['Dropped', 'bad'], owned: ['In your library', ''], wanted: ['On your wish list', ''], missing: ['Not in your library', ''],
+  finished: ['Finished', 'good'], playing: ['Playing', 'accent'], played: ['Played', ''], dropped: ['Dropped', 'bad'], owned: ['In your library', ''], wanted: ['On your wishlist', ''], missing: ['Not in your library', ''],
 };
 const MON = { year: 'numeric', month: 'short' };
 const years = (a, b) => (a && b && a !== b ? `${a}–${b}` : a || b || '');
@@ -366,7 +366,7 @@ export function franchiseBody(view, f) {
     const vb = e.target.closest('[data-versions]');
     if (vb) {
       const it = byKey.get(vb.dataset.versions);
-      modal({ title: shortTitle(it.title, f.name), body: `<ol class="fr-list">${[it, ...versionsOf(it)].map((x, i) => item(x, i)).join('')}</ol>`, foot: '<button class="btn" data-close>Close</button>',
+      modal({ title: shortTitle(it.title, f.name), heights: 2, body: `<ol class="fr-list">${[it, ...versionsOf(it)].map((x, i) => item(x, i)).join('')}</ol>`, foot: '<button class="btn" data-close>Close</button>',
         // (the sheet is outside the page: its Add closes it and is pressed on the page)
         onMount(el, close) { el.addEventListener('click', (ev) => { const a = ev.target.closest('[data-add-game], a[data-link]'); if (!a) return; close(); if (a.dataset.addGame) { const b = document.createElement('button'); b.dataset.addGame = a.dataset.addGame; b.hidden = true; view.append(b); b.click(); b.remove(); } }); } });
       return;

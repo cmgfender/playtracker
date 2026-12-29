@@ -5,13 +5,13 @@ import { validateSettings } from '../../services/settings.js';
 import { describeSchedule, nextRun } from '../../services/schedule.js';
 import { libraryId } from '../../reporting/library.js';
 import { endHomeKey, saveHome } from '../../services/homeassistant.js';
-import { destination, sendTest } from '../../services/webhook.js';
+import { destination, sendTest, withoutShown } from '../../services/webhook.js';
 import { memo } from '../../services/stats.js';
 import { reinferPending, relearnStyle } from '../../services/inference.js';
 import { flushRollups } from '../../services/rollup.js';
 import { reconcileAssumed, assumedSummary } from '../../services/assumed.js';
 import { HttpError, routeId, background } from '../../util.js';
-import { CALENDARS, SHEETS } from '../../auth.js';
+import { CALENDARS, MCP_SCOPES, SHEETS } from '../../auth.js';
 import { BRAND } from '../../brand.js';
 
 /** Registers this file's routes on r, in the order they have always had. */
@@ -24,7 +24,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()) };
   }, { summary: 'Get settings' });
   r.put('/api/v1/settings', (c) => {
-    const v = validateSettings(c.body || {});
+    const v = validateSettings(withoutShown(c.body, settings.all()) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const prev = settings.all();
     // SEC-1: the saved Yamtrack password belongs to the address and user it was saved for. Another
@@ -36,12 +36,15 @@ export function register(r, app, ctx) {
     for (const a of db.prepare('SELECT id FROM accounts').all()) sync.refreshNext(a.id);
     // new IGDB credentials: a new token, and a pass right away
     if (['igdb_client_id', 'igdb_client_secret', 'igdb_enabled'].some((k) => k in v.values && v.values[k] !== prev[k])) { settings.set({ igdb_token: null }); app.igdb?.kick?.(); }
+    if (v.values.steam_reviews && !prev.steam_reviews) { app.steamReviews?.kick?.(); app.steamTags?.kick?.(); }
     // one more place to look: the games nothing was found for are looked up again
     if (v.values.igdb_wikidata && !prev.igdb_wikidata) { app.igdb?.forgetMisses?.(); app.igdb?.kick?.(); }
     // another Yamtrack server or user holds none of what was sent: the next send carries every game
     if (['yamtrack_url', 'yamtrack_username'].some((k) => k in v.values && v.values[k] !== prev[k])) { db.prepare('DELETE FROM yamtrack_sent').run(); settings.set({ yamtrack_last: null }); }
     // turned on: the first send starts now (GET /yamtrack/status follows it)
     if (v.values.yamtrack_auto && !prev.yamtrack_auto && app.yamtrack?.configured()) background(app.yamtrack.send({ reason: 'auto' }), app.log, 'Yamtrack send');
+    // another GameTrack profile: nothing of it was taken yet
+    if ('gametrack_username' in v.values && v.values.gametrack_username.toLowerCase() !== prev.gametrack_username.toLowerCase()) { settings.set({ gametrack_state: null }); app.gametrack?.changed(); }
     // history caps changed -> re-date history with the new limits
     if ('history_learn' in v.values && v.values.history_learn !== prev.history_learn) relearnStyle(db, { settings: settings.all() });
     if (['history_max_day_minutes', 'history_max_game_day_minutes', 'use_recent_on_import'].some((k) => k in v.values && v.values[k] !== prev[k])) {
@@ -56,7 +59,7 @@ export function register(r, app, ctx) {
     return { ...s, schedule_label: describeSchedule(s) };
   }, { summary: 'Update settings (partial)', body: 'Any subset of the settings object' });
   r.post('/api/v1/notifications/test', async (c) => {
-    const v = validateSettings(Object.fromEntries(Object.entries(c.body || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
+    const v = validateSettings(Object.fromEntries(Object.entries(withoutShown(c.body, settings.all()) || {}).filter(([k]) => /^webhook_(kind|url|token|chat)$/.test(k))));
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));
     const saved = settings.all();
     const s = { ...saved, ...v.values };
@@ -74,9 +77,9 @@ export function register(r, app, ctx) {
       + 'dated by the unlocks; it is an entry of its own (ext_id assumed:<entry id>; meta.assumed says how it was worked out: { minutes, low, high (the range they likely fall in), unlocked, total, sittings, unlock_days, typical, typical_minutes (null without an IGDB time), share, floor, capped, genre (the factor IGDB\'s genres gave, when not 1), own (the scale the library\'s own games gave, when not 1), before (an Xbox 360 game Xbox reports time for: the guess covers only its unlocks before this time, its years on the 360) }) and history of basis "assumed".',
   });
 
-  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|home|calendar|calendar-releases, created_at, last_used_at }]' });
-  r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : Object.hasOwn(SHEETS, c.body.scope ?? '') ? auth.createSheetLink(c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
-    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come. scope sheet-games, sheet-plays: a private link to your games, or your play by day, as CSV for a spreadsheet', body: '{ name, scope?: full|read|calendar|calendar-releases|sheet-games|sheet-plays }', returns: '{ id, token, scope, path? (calendar and spreadsheet links) }',
+  r.get('/api/v1/tokens', () => db.prepare('SELECT id, name, prefix, scope, created_at, last_used_at FROM api_tokens ORDER BY id').all(), { summary: 'List API tokens', returns: '[{ id, name, prefix, scope: full|read|home|calendar|calendar-releases|sheet-games|sheet-plays|mcp|mcp-write, created_at, last_used_at }]' });
+  r.post('/api/v1/tokens', (c) => (Object.hasOwn(CALENDARS, c.body.scope ?? '') ? auth.createCalendarLink(c.body.scope) : Object.hasOwn(SHEETS, c.body.scope ?? '') ? auth.createSheetLink(c.body.scope) : Object.hasOwn(MCP_SCOPES, c.body.scope ?? '') ? auth.createMcpToken(c.body.name, c.body.scope) : auth.createToken(c.body.name, c.body.scope || 'full')), {
+    summary: 'Create an API token (shown once). scope read: stats, the library and what is being played, read only (a TV, a dashboard). scope calendar: no API token but a private calendar link; `path` is its address on this server, an iCalendar feed of the last two years of sessions. scope calendar-releases: the same for the games on your wishlists that are still to come. scope sheet-games, sheet-plays: a private link to your games, or your play by day, as CSV for a spreadsheet. scope mcp: a key for this server\'s MCP endpoint (`path`) and nothing else, read only; mcp-write: the same, and it can log play and set a status or rating', body: '{ name, scope?: full|read|calendar|calendar-releases|sheet-games|sheet-plays|mcp|mcp-write }', returns: '{ id, token, scope, path? (calendar and spreadsheet links, MCP keys), guide? (MCP keys: the page with setup steps) }',
   });
 
   // ---------- pairing a TV ----------
@@ -85,7 +88,7 @@ export function register(r, app, ctx) {
   // Pending pairings live in memory only, for ten minutes.
   const PAIR_TTL = 10 * 60_000;
   const PAIR_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O: read off a TV across a room
-  const pairings = new Map(); // secret id -> { code, name, created, token }
+  const pairings = app.pairings || new Map(); // secret id -> { code, name, created, token }
   const PAIR_HANDED = 60_000; // how long the token can be asked for again after it was first handed over
   const prunePairings = () => { const now = Date.now(); for (const [k, p] of pairings) if (now - p.created > PAIR_TTL || (p.handed && now - p.handed > PAIR_HANDED)) pairings.delete(k); };
   r.post('/api/v1/pair', (c) => {
@@ -96,7 +99,8 @@ export function register(r, app, ctx) {
     const mine = [...pairings].filter(([, p]) => p.from === from && !p.token);
     if (mine.length >= 3) pairings.delete(mine[0][0]);
     if (pairings.size >= 50) pairings.delete([...pairings].find(([, p]) => !p.token)?.[0] ?? [...pairings.keys()][0]);
-    const name = String(c.body.name || 'Apple TV').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Apple TV';
+    const fallback = c.body.for === 'homeassistant' ? 'Home Assistant' : 'Apple TV';
+    const name = String(c.body.name || fallback).replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
     let code;
     do code = Array.from(crypto.randomBytes(6), (b) => PAIR_LETTERS[b % PAIR_LETTERS.length]).join('');
     while ([...pairings.values()].some((p) => p.code === code));
@@ -126,11 +130,22 @@ export function register(r, app, ctx) {
     const code = String(c.body.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const p = [...pairings.values()].find((x) => x.code === code && !x.token);
     if (!p) throw new HttpError(404, 'No device is showing that code. Check the code, or start pairing again on the device.');
+    // Leave a code pending if it was typed on the other device's screen.
+    // Existing clients that send only the code can still pair.
+    const kind = p.home ? 'homeassistant' : 'tv';
+    if (c.body.for != null && c.body.for !== kind) {
+      throw new HttpError(400, p.home ? 'Enter this code in Settings › Home Assistant.' : 'This code belongs to a TV. Choose Pair a TV in Settings.');
+    }
     const t = p.home ? auth.createHomeToken(p.name) : auth.createToken(p.name, 'read');
     if (p.home) libraryId(settings); // what Home Assistant tells one library from another by
     if (p.home && typeof c.body.changes === 'boolean') saveHome(db, { changes: c.body.changes });
     p.token = t.token;
     return { ok: true, name: p.name, token_id: t.id, for: p.home ? 'homeassistant' : 'tv' };
   }, { summary: 'Enter the code a device shows: it gets a read-only API token (listed under API tokens, revoke it there)', tag: 'auth', body: '{ code, changes?: boolean (Home Assistant: may it use the timer, log play and set a status or rating) }', returns: '{ ok, name, token_id, for: tv|homeassistant }' });
-  r.delete('/api/v1/tokens/:id', async (c) => { const id = routeId(c.params.id); await endHomeKey(db, app.reporting, id); db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id); return { ok: true }; }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
+  r.delete('/api/v1/tokens/:id', (c) => {
+    const id = routeId(c.params.id);
+    // A replacement pairing may reuse the number as soon as this key is gone.
+    if (!endHomeKey(db, app.reporting, id)) db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
+    return { ok: true };
+  }, { summary: 'Revoke an API token (with a Home Assistant key, nothing more is sent there either)' });
 }

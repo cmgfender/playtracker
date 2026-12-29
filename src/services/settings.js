@@ -1,5 +1,5 @@
 import { BRAND } from '../brand.js';
-import { destination } from './webhook.js';
+import { destination, shownAddress } from './webhook.js';
 import { INFO_KINDS } from './show.js';
 
 export const DEFAULT_SETTINGS = {
@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = {
   igdb_client_id: '',
   igdb_client_secret: '',    // never sent to the browser (igdb_secret_set says whether there is one)
   igdb_enabled: true,
+  steam_reviews: true,       // the share of Steam's players who recommend a game: services/steamreviews.js
   igdb_wikidata: false,      // games IGDB has no match for are looked for through Wikidata too
 
   // Yamtrack (services/yamtrack.js): your server, and a send of your games to it after each sync
@@ -45,6 +46,8 @@ export const DEFAULT_SETTINGS = {
   yamtrack_username: '',
   yamtrack_password: '',     // never sent to the browser (yamtrack_password_set says whether there is one)
   yamtrack_auto: false,
+
+  gametrack_username: '',    // your public GameTrack profile, read for finishes and ratings (services/gametrackprofile.js)
 
   // Automatic backups to <data>/backups (or VESTIGO_BACKUP_DIR)
   backup_mode: 'daily',       // 'daily' | 'weekly' (on week_starts_on) | 'off'
@@ -63,6 +66,7 @@ export const DEFAULT_SETTINGS = {
   cover_titles: 'auto',       // title on covers: 'auto' (only without art) | 'always' | 'never'
   library_view: 'grid',       // 'grid' | 'list'
   library_hide_unplayed: false,
+  library_views: '',          // the Library's saved views, as JSON: [{ name, q (the page's own query) }]
   time_format: 'hm',          // 'hm' (1h 5m) | 'decimal' (1.1h)
   currency: 'USD',            // what prices you type are in (ISO 4217: USD, EUR, GBP, ...)
   start_page: 'home',         // 'home' | 'library' | 'sessions' | 'stats'
@@ -83,7 +87,7 @@ const ENUMS = {
   library_view: ['grid', 'list'],
   time_format: ['hm', 'decimal'],
   start_page: ['home', 'library', 'sessions', 'stats'],
-  default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating'],
+  default_library_sort: ['recent', 'trending', 'playtime', 'title', 'added', 'rating', 'reviews'],
   stats_estimates: ['include', 'exclude'],
   webhook_kind: ['webhook', 'ntfy', 'gotify', 'telegram', 'apprise'],
   webhook_on: ['sessions', 'always', 'errors'],
@@ -132,13 +136,17 @@ export class Settings {
     delete s.weekly_summary_sent; // the last week summarized
     delete s.title_rules; // bookkeeping (db.js titleRules)
     delete s.values_checked; // (db.js impossibleValues)
+    delete s.old_times_fixed; // (services/old-times.js)
+    delete s.memories_spread; // (services/memory-spread.js)
     delete s.last_account_id;
     delete s.retired_change_id;
+    delete s.overwatch_stats;
     delete s.accounts_folded; // bookkeeping (accountmerge.js)
     delete s.weekly_summary_sent_at;
     s.webhook_token_set = !!s.webhook_token;
     s.webhook_ready = !!destination(s);
     delete s.webhook_token;
+    s.webhook_url = shownAddress(s);
     delete s.alerts_state; // bookkeeping (alerts.js)
     s.igdb_secret_set = !!s.igdb_client_secret;
     delete s.igdb_client_secret;
@@ -146,6 +154,7 @@ export class Settings {
     delete s.yamtrack_password;
     delete s.yamtrack_last; // GET /yamtrack/status
     delete s.yamtrack_salt;
+    delete s.gametrack_state; // GET /gametrack/status
     delete s.reporting; // sign-ins of other services: GET /reporting says what may be said
     delete s.reporting_last;
     delete s.homeassistant; // GET /homeassistant
@@ -153,10 +162,13 @@ export class Settings {
     delete s.igdb_token;
     delete s.suggest_seen; // bookkeeping (passed.js)
     delete s.suggest_taste; // GET /suggest/taste (gametaste.js)
+    delete s.suggest_outside; // GET /suggest/feedback (suggest-outside.js)
     delete s.suggest_tonight; // GET /suggest says it (tonight.js)
     delete s.icloud_sign_in_copy;
     delete s.icloud_accounts_revision;
     delete s.nintendo_sign_ins; // sign-in links waiting for their answer (verifiers): never sent out
+    delete s.steam_reviews_at; // bookkeeping (steamreviews.js)
+    delete s.steam_tags_at; // ... (steamtags.js)
     delete s.igdb_match_v;
     delete s.igdb_tags_v;
     delete s.wish_dates;
@@ -167,7 +179,15 @@ export class Settings {
   }
 }
 
+/** The most views the Library keeps. */
+const VIEWS_MAX = 30;
 const VALID_MODES = ['off', 'hourly', 'hours', 'daily', 'days', 'weekly', 'monthly'];
+
+/** A GameTrack username as typed (or @name, or the profile's address), or null when it can't be one. */
+export function gameTrackName(raw) {
+  const name = String(raw ?? '').trim().replace(/^(https?:\/\/)?(www\.)?gametrack\.app\/users?\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+  return /^[^\s\\%]{1,60}$/.test(name) && !/^\.+$/.test(name) ? name : null;
+}
 
 export function validateSettings(patch) {
   const out = {};
@@ -205,7 +225,8 @@ export function validateSettings(patch) {
   if ('max_overage_minutes' in out && out.max_overage_minutes > 1440) errors.push('max_overage_minutes must be 0..1440');
   // per-day caps for dated history: a day has 1440 minutes, and 0 or less would leave no room at all
   for (const k of ['history_max_day_minutes', 'history_max_game_day_minutes']) if (k in out && (out[k] < 1 || out[k] > 1440)) errors.push(`${k} must be 1..1440`);
-  if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
+  if (String(out.webhook_url || '').includes('••')) errors.push('webhook_url must be the whole address, without the hidden characters');
+  else if (out.webhook_url && !/^https?:\/\//.test(out.webhook_url)) errors.push('webhook_url must be http(s)');
   if (out.webhook_kind === 'ntfy' && out.webhook_url && !/^https?:\/\/[^/]+\/[^/?#]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be the address of an ntfy topic, like https://ntfy.sh/my-topic');
   if (out.webhook_kind === 'apprise' && out.webhook_url && !/^https?:\/\/[^?#]+\/notify\/[\w-]+\/?$/.test(out.webhook_url)) errors.push('webhook_url must be Apprise’s address with /notify/ and your key, like http://apprise.local:8000/notify/my-key');
   if (out.webhook_kind === 'apprise') { if (out.webhook_chat && !/^[\w\-, ]{1,100}$/.test(out.webhook_chat.trim())) errors.push('webhook_chat must be an Apprise tag, like phone'); }
@@ -214,6 +235,10 @@ export function validateSettings(patch) {
     let u = out.yamtrack_url.trim();
     if (!/^https?:\/\//i.test(u)) u = `http://${u}`;
     try { const x = new URL(u); out.yamtrack_url = `${x.origin}${x.pathname.replace(/\/+$/, '')}`; } catch { errors.push('yamtrack_url must be an address like http://yamtrack.local:8000'); }
+  }
+  if (out.gametrack_username) {
+    out.gametrack_username = gameTrackName(out.gametrack_username) ?? '';
+    if (!out.gametrack_username) errors.push('gametrack_username must be a GameTrack username, like joe');
   }
   for (const [k, allowed] of Object.entries(ENUMS)) if (k in out && !allowed.includes(out[k])) errors.push(`${k} must be one of ${allowed.join(', ')}`);
   if ('accent' in out && !/^#[0-9a-f]{6}$/i.test(out.accent)) errors.push('accent must be a #rrggbb color');
@@ -224,6 +249,13 @@ export function validateSettings(patch) {
     if (names.some((n) => !DASHBOARD_SECTIONS.includes(n)) || new Set(names).size !== names.length) errors.push(`dashboard_layout sections: ${DASHBOARD_SECTIONS.join(', ')}`);
     // sections added in later versions appear (hidden) at the end
     else out.dashboard_layout = [...parts, ...DASHBOARD_SECTIONS.filter((n) => !names.includes(n)).map((n) => `-${n}`)].join(',');
+  }
+  if ('library_views' in out && out.library_views) {
+    let views = null;
+    try { views = JSON.parse(out.library_views); } catch { /* said below */ }
+    const good = Array.isArray(views) && views.length <= VIEWS_MAX && views.every((v) => typeof v?.name === 'string' && v.name.trim() && v.name.length <= 40 && typeof v.q === 'string' && v.q.length <= 2000);
+    if (!good) errors.push(`library_views must be up to ${VIEWS_MAX} views, each with a name of up to 40 letters and its filters`);
+    else out.library_views = views.length ? JSON.stringify(views.map((v) => ({ name: v.name.trim(), q: v.q.replace(/^\?/, '') }))) : '';
   }
   if ('hide_info' in out) {
     const names = out.hide_info.split(',').map((x) => x.trim()).filter(Boolean);

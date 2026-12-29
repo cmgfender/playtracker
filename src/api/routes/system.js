@@ -12,8 +12,10 @@ import { legends, legendsKept, topSeries } from '../../services/legends.js';
 import { careerGames, membership } from '../../services/legends/members.js';
 import { inTurns } from '../../services/turns.js';
 import { glance } from '../../services/glance.js';
+import { caseShowcase } from '../../services/case-showcase.js';
+import { secretShowcase } from '../../services/secret-showcase.js';
 import { showcaseExtras, extrasKept, gameArt, lookback, weekDays, timeMachine, legendsShowcase, yearRace, platformYears, todayHours } from '../../services/showcase.js';
-import { hiddenKinds, showsTrophy, trimShowcase } from '../../services/show.js';
+import { hiddenKinds, trimShowcase } from '../../services/show.js';
 import fsp from 'node:fs';
 import { toInt, toTime } from '../../util.js';
 import { zoneName, unknownZone } from '../../timezone.js';
@@ -115,6 +117,7 @@ export function register(r, app, ctx) {
       ...(series ? [() => franchiseIndex(db)] : []),
       () => milestones(db, { limit: 5, named: true }),
       () => trophyCase(db, { named: true }),
+      () => secretShowcase(db),
       () => showcaseExtras(db, { weekStartsOn: warm.weekStartsOn }),
       () => facts(db, { weekStartsOn: warm.weekStartsOn, limit: 6 }),
       () => yearRace(db, { estimates: warm.estimates }),
@@ -144,9 +147,7 @@ export function register(r, app, ctx) {
     const week = computeStats(db, { range: 'week', group: 'day', weekStartsOn, estimates: 'exclude', named: true });
     const thisYear = computeStats(db, { range: 'year', group: 'month', weekStartsOn, estimates, named: true });
     const recent = playingLately(db);
-    const ms = milestones(db, { limit: 60, named: true });
     const notShown = hiddenKinds(settings.get('hide_info'));
-    const trophy = showsTrophy(notShown);
     const hidden = hiddenGames(db);
     const playing = ctx.nowPlaying().filter((p) => !hidden.has(p.game_id));
     const extras = showcaseExtras(db, { weekStartsOn });
@@ -176,7 +177,8 @@ export function register(r, app, ctx) {
       facts: todaysFacts,
       played_on_this_day: playedToday,
       time_machine: timeMachine(db, { now: now.getTime() }),
-      milestones: { reached: ms.reached.filter(trophy).slice(0, 5), coming: ms.coming.filter(trophy).slice(0, 3) },
+      milestones: caseShowcase(db, { now: now.getTime(), hide: notShown }),
+      secret_trophies: secretShowcase(db, { now: now.getTime(), hide: notShown }),
       ...extras,
       lookback: lookback(db),
       ...legendsShowcase(db, settings),
@@ -188,7 +190,9 @@ export function register(r, app, ctx) {
     tag: 'stats',
     returns: '{ generated_at, year, reporting_day, reporting_hour, reporting_zone, reporting_offset (minutes east of UTC), lifetime (as /stats/lifetime), today: { total_minutes, sessions, games_played, hours[24] (tracked minutes by hour of the day) }, week (as /stats?range=week&group=day&estimates=exclude), '
       + 'year_stats (as /stats?range=year&group=month), heatmap (as /stats/heatmap), playing_now (as /now-playing), recent_games (as /summary now_playing), '
-      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), week_days: [{ day, minutes, platform }] (each day of this week with play, and its most played platform), played_on_this_day: [on_this_day facts with event played, or event unlocked (+ unlocks) in a year with no tracked play that day but achievements unlocked on it] (one game for each earlier year on this date, newest first: the TV\'s fallback when there is no anniversary), time_machine: { games: [{ game_id, title, released (YYYY-MM-DD, never after first_day), first_day, minutes, platform }] (games with 2 hours or more and a known release date, most played first, 600 at most), late (first played two or more years after release) } | null (under 12 such games), milestones: { reached (5 newest), coming (3 nearest) }, '
+      + 'achievements (as /stats/achievements?range=30d&limit=5), facts (as /stats/facts), week_days: [{ day, minutes, platform }] (each day of this week with play, and its most played platform), played_on_this_day: [on_this_day facts with event played, or event unlocked (+ unlocks) in a year with no tracked play that day but achievements unlocked on it] (one game for each earlier year on this date, newest first: the TV\'s fallback when there is no anniversary), time_machine: { games: [{ game_id, title, released (YYYY-MM-DD, never after first_day), first_day, minutes, platform }] (games with 2 hours or more and a known release date, most played first, 600 at most), late (first played two or more years after release) } | null (under 12 such games), milestones (the Trophy case, items as in /stats/milestones): { total, grades: { bronze, silver, gold, platinum }, reached (5 newest), best (the highest of 4 kinds, best metal first), coming (3 kinds, nearest first, with a gold or platinum when one is under way) }, '
+      + 'secret_trophies: { found, total, themes: [{ name, found, total, finds: [{ id, name, rarity, day, note, game_id, title }] (24 newest), riddle (its nearest one, as in riddles) }] (fullest first), rarities: [{ name (common to legendary), found, total }], '
+      + 'recent: [{ id, name, theme, rarity, day, note, games: [{ game_id, title, cover_url }] }] (12 newest), riddles: [{ theme, rarity, hint, close (nearly found) }] (6 cards still face down, without their names or exact clues) }, '
       + 'trophy_case (as /stats/trophy-case), records: { longest_session, biggest_day, best_week, highlights } (all time, tracked play), '
       + 'series: [{ id, name, games, played, finished, minutes, first_year, last_year, covers }] (3 most played), comparisons: [{ id, text, value }] (lifetime hours as things you can picture), '
       + 'year_race: { year, months: [YYYY-MM] (January to now), games: [{ game_id, title, cover, minutes: [per month] }] (the year\'s 6 most played), leaders: [{ month, game_id, title, minutes }] (each month\'s own most played game; months with no play left out) } | null, '

@@ -23,7 +23,7 @@ export const tetrio = {
   need: 'Your TETR.IO username',
   minutes: 1,
   about: 'The time you have spent playing TETR.IO, on and offline.',
-  notes: 'All of TETR.IO as one game. Your play time has to be visible on your profile.',
+  notes: 'All of TETR.IO as one game. Your playtime has to be visible on your profile.',
   profile: {
     history: {
       update: 'on-exit',
@@ -76,7 +76,7 @@ export const tetrio = {
     const state = { ...account.state, user_id: id, persona: text(me.username, 40), account_created_at: time(me.ts) ?? undefined };
     // (another player, under this name or a new one: kept apart from what was here)
     if (was && was !== id) newPerson(state, was, id);
-    if (me.gametime === -1) throw new ProviderError('Your TETR.IO profile hides its play time. Show it in TETR.IO’s account settings, then sync again.', { field: 'username' });
+    if (me.gametime === -1) throw new ProviderError('Your TETR.IO profile hides its playtime. Show it in TETR.IO’s account settings, then sync again.', { field: 'username' });
     if (!Number.isFinite(me.gametime) || me.gametime < 0) throw new ProviderError('TETR.IO did not say how long you have played. Your saved time is unchanged. Try syncing again later.');
     const playtimeMin = minutesValue(Math.floor(me.gametime / 60));
     const extId = state.epoch ? `${state.epoch}-${GAME}` : GAME;

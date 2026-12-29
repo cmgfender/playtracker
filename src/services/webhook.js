@@ -22,6 +22,23 @@ export function destination(s) {
   }
 }
 
+const HIDDEN = '••••••';
+/**
+ * The saved address as it may be shown: whoever has a Discord or Slack webhook can post with it, an ntfy
+ * topic can be read by its name, and Apprise's address ends in its key. Gotify's is only where it is.
+ */
+export function shownAddress(s) {
+  const url = String(s?.webhook_url || '').trim();
+  if (!url || s.webhook_kind === 'gotify') return url;
+  try { return `${new URL(url).origin}/${HIDDEN}`; } catch { return HIDDEN; }
+}
+/** What was sent, without an address that is only the hidden form of the saved one (left as it was). */
+export function withoutShown(sent, saved) {
+  if (!sent || typeof sent.webhook_url !== 'string' || !sent.webhook_url.includes('••')) return sent;
+  const { webhook_url: shown, ...rest } = sent;
+  return shown === shownAddress(saved) && (rest.webhook_kind ?? saved.webhook_kind) === saved.webhook_kind ? rest : sent;
+}
+
 /** POST a sync summary. Discord / Slack-compatible webhooks get a chat message; others get JSON. */
 export async function sendWebhook(url, { account, result, error }) {
   // the account as the user named it; the platform's label when it has no name (never its id)
@@ -116,7 +133,13 @@ async function post(url, text, json) {
   else if (/hooks\.slack\.com/.test(url)) body = { text };
   else body = json;
   // SEC-6: a redirect is not followed (it could point the POST at a host inside the network)
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(10_000) }); }
+  // (never the address: whoever has a Discord or Slack one can post with it)
+  catch (e) {
+    if (/^https?:\/\/[^/?#]*@/i.test(url)) throw new Error('leave the username and password out of the webhook address');
+    throw new Error(e?.name === 'TimeoutError' ? 'webhook did not answer in time' : 'webhook could not be reached');
+  }
   if (res.status >= 300 && res.status < 400) throw new Error(`webhook redirected (${res.status}); use the final address`);
   if (!res.ok) throw new Error(`webhook responded ${res.status}`);
 }

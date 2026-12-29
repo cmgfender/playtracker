@@ -43,8 +43,12 @@ import { forecasts, MIN_RATINGS } from './enjoyment.js';
 import { baseOf } from './duplicates.js';
 import { passedOver } from './passed.js';
 import { leanAway, tonight } from './tonight.js';
-import { leanToward, ruledOut } from './gametaste.js';
-import { askGames } from './ask-games.js';
+import { leanToward, ruledOut, tuned } from './gametaste.js';
+import { vibeText } from './vibes.js';
+import { reviewsFor } from './steamreviews.js';
+import { askGames, libraryFacts, playsWith, WHO } from './ask-games.js';
+import { seriesSteps, afterText, isLiked, beforeSequel } from './suggest-order.js';
+import { usualNow } from './suggest-usual.js';
 import { BRAND } from '../brand.js';
 
 const DAY = 86_400_000;
@@ -76,6 +80,18 @@ const PLAYED_LOT = 20 * 60; // minutes: nobody plays a game that long without li
 const PLAYED_SHARE = 0.75; // ... which says a little less than stars do
 const LIKED_MOST = 40; // games it is compared with
 const SCORE_CAP = 0.05;
+// the next in a series after one you finished: more when you rated that one 4 of 5 or higher
+const NEXT = 0.03;
+const NEXT_LIKED = 0.06;
+// the next in its series is one you wish for and comes out within half a year
+const BEFORE_SEQUEL = 0.08;
+// with this many stories in progress, a short one to start is worth more and a long one less
+const MANY = 3;
+const BUSY = 0.05;
+const inProgress = (g) => !g.hidden && !g.all_excluded && !g.finished_on && !['beaten', 'completed', 'dropped', 'wishlist'].includes(g.status)
+  && g.m60 >= 60 && g.ttb_main > 0 && g.minutes < g.ttb_main * 1.2; // (a game with no ending is never in the way)
+// what is left of a typical main story fits the time you have: from halfway in, as early on it says little
+const LAST_SITTING = 0.9;
 const STATUS_WEIGHT = { playing: 1, backlog: 0.7, paused: 0.6, beaten: 0.5, unset: 0.4 };
 const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', paused: 'Marked Paused' };
 // What is kept about a pick, one line a game:
@@ -87,15 +103,24 @@ const STATUS_TEXT = { playing: 'Marked Playing', backlog: 'In your backlog', pau
 export const FEEDBACK_ACTIONS = ['snooze', 'never', 'less', 'wanted', 'reset'];
 const LEFT_OUT = { snooze: 'snoozed', never: 'never', less: 'not_for_me' };
 const ALIKE = 0.1; // of the 0..1 score, for a game in the same series as one that is not for you
+// Variety: among games you have barely or never played, near-ties go to a series or studio not in the list yet.
+// Only where your ratings support a forecast that may order picks: without one, nothing vouches for the game that
+// steps in, and on made-up players the variety cost a few more games they would not have liked.
+const VARIED = new Set(['new', 'tried']);
+const NEAR_TIE = 0.02; // of the 0..1 score: as far as the seeded jitter alone can move a game
+const NEAR_STARS = 0.5; // out of 10: how much lower a forecast may be
+const SAME_RELEASE = 2 * 365 * DAY; // two games of one name further apart than this are two games (Prey, 2006 and 2017)
 // store entries that are no game to start: a demo, a beta, a test or dedicated server, a soundtrack
-const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
+export const NOT_A_GAME = /\b(?:demo|beta|playtest|public test|test server|dedicated server|soundtrack|sdk|benchmark)\b/i;
 // "BioShock Remastered" is BioShock again, not a game new to you
 const EDITION = /\s*[-–—:(]*\s*(?:the )?(?:(?:hd )?remaster(?:ed)?|redux|hd|goty|director'?s cut|(?:definitive|game of the year|enhanced|complete|special|anniversary|legendary|deluxe|ultimate|gold) edition)\)?$/i;
-function workOf(title) {
+export function workOf(title) {
   let t = String(title || '');
   for (let i = 0; i < 2; i++) { const cut = t.replace(EDITION, '').trim(); if (!cut || cut === t) break; t = cut; }
   return baseOf({ title: t });
 }
+
+const isEdition = (title) => EDITION.test(String(title || ''));
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const round1 = (x) => Math.round(x * 10) / 10;
@@ -184,8 +209,11 @@ function libraryRows(db, now) {
       FROM e LEFT JOIN r ON r.game_id = e.game_id`).all(d14, d3, d60)
       .map(({ game_id, ...sum }) => [game_id, { ...sum, last_day: days.get(game_id)?.last ?? null, ach_total: lists.get(game_id)?.total ?? null, ach_unlocked: lists.get(game_id)?.unlocked ?? null }]));
     });
-    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.status, g.rating, g.favorite, g.hidden, g.created_at,
-        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main
+    const rows = db.prepare(`SELECT g.id, g.title, g.cover_url, g.rating, g.favorite, g.hidden, g.created_at,
+        -- (a finish or drop date says so for a game never given a status)
+        CASE WHEN g.status <> 'unset' THEN g.status WHEN g.completed_on IS NOT NULL THEN 'completed' WHEN g.beaten_on IS NOT NULL THEN 'beaten'
+          WHEN g.dropped_on IS NOT NULL THEN 'dropped' ELSE 'unset' END status,
+        COALESCE(g.beaten_on, g.completed_on) finished_on, gm.ttb_main, gm.release_date released
       FROM games g LEFT JOIN game_meta gm ON gm.game_id = g.id ORDER BY g.id`).all()
       .flatMap((g) => (sums.has(g.id) ? [{ ...g, ...sums.get(g.id) }] : []));
     // typical session length: tracked sessions with real times or a sync window of a day or so
@@ -255,6 +283,67 @@ function likeness(db, ids, others) {
     if (most) out.set(id, most);
   }
   return out;
+}
+
+/** Two games that share a name ({ title, released }), not two editions of one: Prey, 2006 and 2017. */
+export const twoGames = (a, b) => !isEdition(a.title) && !isEdition(b.title) && a.released != null && b.released != null && Math.abs(a.released - b.released) > SAME_RELEASE;
+
+/**
+ * Other copies and editions of the games left out by what you said about them: game id -> that action.
+ * "Not for me" is about the game, so its remaster is not the next pick. One you play, rated, made a
+ * favorite or took up is your own answer about that edition, and stays.
+ */
+function otherEditions(rows, fb) {
+  const said = new Map();
+  for (const g of rows) {
+    const action = fb.get(g.id)?.action;
+    if (!LEFT_OUT[action] || !g.work) continue;
+    if (!said.has(g.work)) said.set(g.work, []);
+    said.get(g.work).push({ g, action });
+  }
+  const out = new Map();
+  if (!said.size) return out;
+  for (const g of rows) {
+    if (fb.has(g.id) || g.status === 'playing' || g.m14 >= 1 || g.rating != null || g.favorite) continue;
+    const no = said.get(g.work)?.find((x) => !twoGames(x.g, g));
+    if (no) out.set(g.id, no.action);
+  }
+  return out;
+}
+
+/**
+ * The first `count` of the ranked games, where a near-tie goes to a series or studio the list does not have
+ * yet. The first pick never changes. Another takes a game's place only when nothing is lost by it: about the
+ * same score, as good a fit for the time, no lower a forecast to speak of, and nothing said against it.
+ */
+function varied(db, ranked, count) {
+  const picks = ranked.slice(0, 1);
+  const left = ranked.slice(1);
+  if (count < 2 || !left.length) return picks;
+  // only games close to one that could be shown can take its place
+  const least = (left[count - 2] ?? left.at(-1)).score - NEAR_TIE;
+  const near = [picks[0], ...left.filter((c) => c.score >= least)].map((c) => c.g.id);
+  const makers = new Map();
+  for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('franchise', 'developer') AND game_id IN (SELECT value FROM json_each(?))").iterate(JSON.stringify(near))) {
+    if (!makers.has(t.game_id)) makers.set(t.game_id, []);
+    makers.get(t.game_id).push(`${t.kind}|${t.name}`);
+  }
+  const of = (c) => [...(makers.get(c.g.id) || []), ...(c.g.work ? [`work|${c.g.work}`] : [])];
+  const shown = new Set(of(picks[0]));
+  const again = (c) => of(c).some((k) => shown.has(k));
+  const against = (c) => !!(c.x.why.alike || c.x.why.passed || c.x.why.tonight);
+  const asGood = (c, first) => c.score >= first.score - NEAR_TIE && c.match === first.match && !against(c)
+    && (c.x.s.fit ?? 0) >= (first.x.s.fit ?? 0) && (!c.x.edition || !!first.x.edition)
+    // a game with no forecast is a less certain pick than one with
+    && (!first.forecast || (!!c.forecast && c.forecast.value >= first.forecast.value - NEAR_STARS));
+  while (picks.length < count && left.length) {
+    // (a game with no series or studio known says nothing of variety: it takes no other's place)
+    const at = again(left[0]) ? left.findIndex((c) => makers.has(c.g.id) && !again(c) && asGood(c, left[0])) : 0;
+    const [c] = left.splice(Math.max(0, at), 1);
+    for (const k of of(c)) shown.add(k);
+    picks.push(c);
+  }
+  return picks;
 }
 
 // ---------------------------------------------------------------- signals
@@ -335,8 +424,13 @@ function signals(g, ctx) {
   // (not on a replay: the hours played include the first run, so they say nothing of how far this one is)
   if (s.finish == null && g.ttb_main > 0 && g.minutes >= 60 && g.minutes < g.ttb_main && !g.finished_on && !['completed', 'beaten', 'dropped'].includes(g.status)) {
     const p = g.minutes / g.ttb_main;
+    const left = g.ttb_main - g.minutes;
     s.finish = p * p * 0.8;
-    why.finish = { text: `About ${fmt(roughly(g.ttb_main - g.minutes))} left of a typical main story (${fmt(roughly(g.ttb_main))})`, value: Math.round(p * 100), id: 'time_to_beat' };
+    why.finish = { text: `About ${fmt(roughly(left))} left of a typical main story (${fmt(roughly(g.ttb_main))})`, value: Math.round(p * 100), id: 'time_to_beat' };
+    if (M != null && p >= 0.5 && left <= M && daysSince != null && daysSince < 180) {
+      s.finish = LAST_SITTING;
+      why.finish = { text: `About ${fmt(roughly(Math.max(5, left)))} left of a typical main story: you could finish it this time`, value: Math.round(p * 100), id: 'last_sitting' };
+    }
   }
 
   // dusty / fresh
@@ -379,13 +473,42 @@ function signals(g, ctx) {
   return { s, why, T, source, ach, commitment, lastAt: lastAt || null };
 }
 
+const VIBE = 0.15; // of a 0..1 score: the best fit for a mood you typed over one that just makes it
+const REVIEWS_FROM = 50; // Steam reviews before they are a reason
+const WORSE = 15; // points the last three months must be below the rest to be a warning
+const TOP_SHARE = 90; const GOOD_SHARE = 80;
+/** What Steam's players say of a game new to you: a reason, a warning, or neither. r: reviews as steamreviews.js gives them. */
+export function reviewWhy(r) {
+  if (!(r?.total >= REVIEWS_FROM)) return null;
+  const many = r.total.toLocaleString('en-US');
+  if (r.recent?.total >= REVIEWS_FROM && r.percent - r.recent.percent >= WORSE) return { text: `Steam reviews have turned: ${r.recent.percent}% positive in the last 3 months, ${r.percent}% overall`, value: r.recent.percent, id: 'reviews_worse', negative: true };
+  if (r.percent < GOOD_SHARE) return null;
+  return { text: `${r.percent}% of ${many} Steam reviews recommend it`, value: r.percent, id: 'steam_reviews', first: r.percent >= TOP_SHARE ? 0.7 : 0.55 };
+}
+
+const ABOUT = 170; // characters
+/** The first sentence of IGDB's summary, cut at a word when it runs long, or null. */
+export function firstSentence(text) {
+  const all = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!all) return null;
+  // (not at an initial or "vs.", "Dr.", "No.": the sentence goes on)
+  const end = /(?<!\b(?:[A-Z]|vs|Dr|Mr|Mrs|Ms|St|No|Vol|Inc|Ltd|Jr|Sr))[.!?]["”’)]?(?= ["“‘(]?[\p{Lu}\d])/u.exec(all);
+  const one = end ? all.slice(0, end.index + end[0].length) : all;
+  if (one.length <= ABOUT) return one;
+  return `${one.slice(0, ABOUT).replace(/\s+\S*$/, '').replace(/[,;:–—-]+$/, '')}…`;
+}
+
+/** What an answer says of the forecast behind it, or null without one. */
+export const forecastSummary = (ahead) => ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks };
+
 /** What a forecast says, when it is a reason to play: only clearly above the usual rating (a quarter star). */
-function forecastWhy(f, all) {
+export function forecastWhy(f, all) {
   if (f.value < all.usual + 0.5) return null;
   const stars = Math.round(f.value) / 2; // to the half star: it is no closer than that
   const [key, gain] = f.by.reduce((a, b) => (b[1] > a[1] ? b : a));
   const name = key.slice(key.indexOf('|') + 1);
-  const from = gain <= 0 || (key === 'score' && f.score < 75) ? `, going by the ${all.ratings} games you rated`
+  const from = gain > 0 && f.steam && key === 'score' && f.score >= 75 ? `: ${f.steam}% of its Steam reviews recommend it`
+    : gain <= 0 || (key === 'score' && f.score < 75) ? `, going by the ${all.ratings} games you rated`
     : key === 'score' ? `: IGDB has it at ${Math.round(f.score)}, and you often agree`
       : `: you tend to rate ${name} games above your usual`;
   return { text: `You might give it about ${stars} of 5${from}`, value: Math.round(f.value * 10) / 10, first: 2 };
@@ -395,15 +518,20 @@ function forecastWhy(f, all) {
 /**
  * Picks for the given time and mode.
  * opts: { minutes (number | 'long' | null), mode, platform (comma list), count, seed, exclude (game ids already shown),
- *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"), now }
+ *         chase (include beaten games with achievements left), q (a few plain words: "90s RPGs"),
+ *         usual (start from the time you usually have at this hour; minutes is for when that is not known), now,
+ *         who (solo | couch | online: only games for that),
+ *         taste (another tuning than the one kept, as retuned() gives it: nothing is written then) }
  */
 export function suggest(db, opts = {}) {
   const now = opts.now ?? Date.now();
   const mode = opts.mode ?? 'auto';
   const def = MODES[mode];
   if (!def) throw new HttpError(400, `mode must be one of ${Object.keys(MODES).join(', ')}`);
-  const long = opts.minutes === 'long';
-  let M = long ? LONG : opts.minutes == null || opts.minutes === '' ? null : Number(opts.minutes);
+  const usual = opts.usual ? usualNow(db, now) : null;
+  const given = usual ? usual.minutes : opts.minutes;
+  const long = given === 'long';
+  let M = long ? LONG : given == null || given === '' ? null : Number(given);
   if (M != null && !(Number.isFinite(M) && M >= 5 && M <= 1440)) throw new HttpError(400, 'minutes must be 5..1440 or "long"');
   if (M == null && def.minutes) M = def.minutes;
   if (M != null) M = Math.round(M);
@@ -412,6 +540,8 @@ export function suggest(db, opts = {}) {
   const platforms = new Set(String(opts.platform || '').split(',').map((x) => x.trim()).filter(Boolean));
   const skip = new Set((opts.exclude || []).map(Number));
   const chase = !!opts.chase;
+  const who = opts.who || null;
+  if (who && !Object.hasOwn(WHO, who)) throw new HttpError(400, `who must be one of ${Object.keys(WHO).join(', ')}`);
 
   const { rows, lengths, overall, known, weekly } = libraryRows(db, now);
   const fb = feedbackMap(db, now);
@@ -422,18 +552,21 @@ export function suggest(db, opts = {}) {
   let justPlayed = null;
   if (mode !== 'keep' && !asked) for (const g of rows) if (g.m3 >= 30 && (!justPlayed || g.m3 > justPlayed.m3)) justPlayed = g;
 
-  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0 };
+  const excluded = { hidden: 0, excluded: 0, wishlist: 0, completed: 0, dropped: 0, beaten: 0, not_a_game: 0, never: 0, not_for_me: 0, snoozed: 0, ruled_out: 0, platform: 0, shown: 0, just_played: 0, tonight: 0, not_asked: 0, not_who: 0 };
+  const facts = who ? libraryFacts(db) : null;
   const ctx = { now, M, long, lengths, overall, weekly };
   const weights = Object.entries(def.weights).filter(([k]) => k !== 'fit' || M != null);
   const wsum = weights.reduce((a, [, w]) => a + w, 0);
   const scored = [];
+  // Keep going and what you asked for in words go by the copy you spoke of alone
+  const editions = mode === 'keep' || asked ? new Map() : otherEditions(rows, fb);
   // a genre or theme you never want (gametaste.js): not what you are playing, Keep going, or what you asked for in words
-  const never = mode === 'keep' || asked ? null : ruledOut(db);
+  const never = mode === 'keep' || asked ? null : ruledOut(db, opts.taste);
   for (const g of rows) {
     const reason = g.hidden ? 'hidden' : g.all_excluded ? 'excluded' : ['wishlist', 'completed', 'dropped'].includes(g.status) ? g.status
       : g.status === 'beaten' && !(chase && g.ach_total > (g.ach_unlocked || 0)) ? 'beaten'
-        : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action] ? LEFT_OUT[fb.get(g.id).action]
-          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
+        : g.m14 < 1 && NOT_A_GAME.test(g.title) ? 'not_a_game' : LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)] ? LEFT_OUT[fb.get(g.id)?.action ?? editions.get(g.id)]
+          : never?.has(g.id) && g.status !== 'playing' ? 'ruled_out' : away.has(g.id) ? 'tonight' : asked && !asked.ids.has(g.id) ? 'not_asked' : who && !playsWith(who, { kinds: facts.tags.get(g.id)?.kinds, steam: facts.steam.get(g.id) }) ? 'not_who' : platforms.size && !String(g.platforms || '').split(',').some((p) => platforms.has(p)) ? 'platform'
             : skip.has(g.id) ? 'shown' : justPlayed?.id === g.id ? 'just_played' : null;
     if (reason) { excluded[reason]++; continue; }
     const x = signals(g, ctx);
@@ -469,8 +602,13 @@ export function suggest(db, opts = {}) {
   const general = early ? new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE rating > 0 AND rating_count > 0 AND game_id IN (SELECT value FROM json_each(?))')
     .all(JSON.stringify(fresh.map((c) => c.g.id))).map((m) => [m.id, m])) : new Map();
   const passed = mode === 'keep' ? new Map() : passedOver(db, now);
-  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id));
+  const toward = mode === 'keep' ? new Map() : leanToward(db, scored.map((c) => c.g.id), opts.taste);
+  const reviews = db.prepare("SELECT 1 FROM settings WHERE key = 'steam_reviews' AND value = 'false'").get() ? new Map() : reviewsFor(db, scored.filter((c) => c.x.s.fresh > 0).map((c) => c.g.id));
   const lean = leanAway(db, scored.map((c) => c.g.id), mood);
+  const steps = fresh.length ? seriesSteps(db, now).of : new Map();
+  const sequels = mode === 'keep' ? new Map() : beforeSequel(db, now);
+  // your own word on length goes first
+  const open = fresh.length && !(opts.taste ?? tuned(db)).dial.length ? rows.filter(inProgress).length : 0;
   for (const c of scored) {
     c.forecast = ahead?.of.get(c.g.id) ?? null;
     if (c.forecast) {
@@ -491,6 +629,31 @@ export function suggest(db, opts = {}) {
       const above = ((m.score - 75) / 15) * Math.sqrt(m.votes / (m.votes + 20));
       c.score = clamp01(c.score + Math.max(-1, Math.min(1, above)) * SCORE_CAP);
       if (above >= 0.5) c.x.why.general = { text: `IGDB’s players rate it ${Math.round(m.score)} of 100`, value: Math.round(m.score), id: 'igdb_score', first: 0.6 };
+    }
+    const said = c.x.s.fresh > 0 && !c.forecast?.steam ? reviewWhy(reviews.get(c.g.id)) : null;
+    if (said) c.x.why.reviews = said;
+    const felt = asked?.felt.get(c.g.id);
+    if (felt) {
+      c.score = clamp01(c.score + VIBE * felt.fit);
+      const text = vibeText(felt.by);
+      if (text) c.x.why.vibe = { text, value: Math.round(felt.fit * 100), id: 'vibe', first: 20 }; // what you asked for comes first
+    }
+    const step = c.x.s.fresh > 0 && !c.x.edition ? steps.get(c.g.id) : null;
+    if (step?.after) {
+      c.score = clamp01(c.score + (isLiked(step.after) ? NEXT_LIKED : NEXT));
+      c.x.why.next = { text: afterText(step.after), value: step.after.id, id: 'series_next', first: 2.5 };
+    } else if (step?.before) c.x.why.before = { text: `${step.before.title} came before it, and you have that one too`, value: step.before.id, negative: true };
+    const sequel = sequels.get(c.g.id);
+    if (sequel) {
+      c.score = clamp01(c.score + BEFORE_SEQUEL);
+      c.x.why.sequel = { text: `${c.g.minutes >= 60 ? 'Finish' : 'Play'} it before ${sequel.title} comes out ${sequel.date}`, value: sequel.on, id: 'before_sequel', first: 12 };
+    }
+    if (open >= MANY && c.x.s.fresh > 0 && c.g.ttb_main > 0) {
+      const size = Math.max(-1, Math.min(1, Math.log2(c.g.ttb_main / 720) / 1.5)); // 12 hours is neither short nor long
+      c.score = clamp01(c.score - BUSY * size);
+      const hours = `about ${fmt(c.g.ttb_main >= 300 ? Math.round(c.g.ttb_main / 60) * 60 : roughly(c.g.ttb_main))}`;
+      if (size <= -0.3) { c.x.why.busy = { text: `Short, ${hours} to finish, and you have ${open} games in progress`, value: open, id: 'busy', first: 1.5 }; delete c.x.why.length; }
+      else if (size >= 0.3) c.x.why.busy = { text: `Long, ${hours} to finish, and you have ${open} games in progress`, value: open, negative: true };
     }
     const like = alike.get(c.g.id);
     if (like) {
@@ -532,32 +695,37 @@ export function suggest(db, opts = {}) {
       while (j < pool.length - 1 && (r -= pool[j].score ** 2) > 0) j++;
       picks.push(pool.splice(j, 1)[0]);
     }
-  } else picks = scored.slice(0, count);
+  } else picks = VARIED.has(mode) && !asked && ahead?.ranks ? varied(db, scored, count) : scored.slice(0, count);
 
   // the forecast first shown for a game, kept so the stars you give later can grade it: the one test
   // it cannot have peeked at. (No answer reads it but the grade, so it leaves kept answers alone.)
-  try {
+  if (!opts.taste) try {
     const keep = db.prepare('INSERT OR IGNORE INTO game_forecasts(game_id, value, usual, shown_at) VALUES (?, ?, ?, ?)');
     for (const c of picks) if (c.forecast) unmemoized(db, keep.run(c.g.id, c.forecast.value, ahead.usual, now));
   } catch { /* a library opened read-only: nothing is kept */ }
+  // what a game you barely know is, in a sentence
+  const about = new Map(db.prepare('SELECT game_id, summary FROM game_meta WHERE summary IS NOT NULL AND game_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(picks.filter((c) => c.x.s.fresh > 0 || c.g.minutes < 60).map((c) => c.g.id))).map((m) => [m.game_id, firstSentence(m.summary)]));
 
   return {
     mode,
     mode_label: def.label,
     minutes: M,
     long,
+    usual, // the time was set from this
     platform: platforms.size ? [...platforms].join(',') : null,
+    who,
     chase,
     seed,
     count,
     typical_session_minutes: overall != null ? Math.round(overall) : null,
-    picks: picks.map((c) => pickOut(c, def)),
+    picks: picks.map((c) => ({ ...pickOut(c, def), about: about.get(c.g.id) ?? null })),
     considered: scored.length,
     asked: asked && { understood: asked.understood, ignored: asked.ignored },
     tonight: mood,
     excluded_counts: excluded,
     taken_up: [...fb.values()].filter((f) => f.action === 'wanted').length, // picks you said you want to play (GET /suggest/feedback: what came of them)
-    forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks },
+    forecast: forecastSummary(ahead),
     note: `${BRAND.name} cannot see what is installed: picks come from every game you own on the chosen platforms.`,
   };
 }
@@ -570,6 +738,9 @@ function pickOut({ g, x, score, match, forecast }, def) {
   const reasons = order.slice(0, 3).map(({ k, r }) => ({ id: r.id || k, text: r.text, value: r.value }));
   if (!reasons.length) reasons.push({ id: 'played', text: x.why.played.text, value: x.why.played.value });
   if (x.why.fit?.negative) reasons.push({ id: 'fit_long', text: x.why.fit.text, value: x.why.fit.value });
+  if (x.why.before) reasons.push({ id: 'series_before', text: x.why.before.text, value: x.why.before.value });
+  if (x.why.reviews?.negative) reasons.push({ id: x.why.reviews.id, text: x.why.reviews.text, value: x.why.reviews.value });
+  if (x.why.busy?.negative) reasons.push({ id: 'busy_long', text: x.why.busy.text, value: x.why.busy.value });
   if (x.why.alike) reasons.push({ id: 'alike', text: x.why.alike.text, value: x.why.alike.value });
   if (x.why.passed) reasons.push({ id: 'passed', text: x.why.passed.text, value: x.why.passed.value });
   if (x.why.taste) reasons.push({ id: 'taste', text: x.why.taste.text, value: x.why.taste.value });
@@ -620,7 +791,7 @@ export function wishlistRanked(db) {
     };
   });
   if (ahead) items.sort((a, b) => (b.forecast ?? -1) - (a.forecast ?? -1)); // stable: ties stay newest first
-  return { forecast: ahead && { ratings: ahead.ratings, usual: round1(ahead.usual), error: round1(ahead.check.error * 2), usual_error: round1(ahead.check.usual_error * 2), orders: ahead.ranks }, items };
+  return { forecast: forecastSummary(ahead), items };
 }
 
 // ---------------------------------------------------------------- feedback

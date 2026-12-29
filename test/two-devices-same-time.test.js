@@ -82,3 +82,17 @@ test('one Home Assistant that watches two people: other sensors are another acco
   assert.ok(!keys(ann).some((k) => keys(ben).includes(k)));
   assert.ok(keys(both).some((k) => keys(ben).includes(k)), 'refused when it is connected');
 });
+
+test('a shared Home Assistant sensor or an unknown sensor list is no evidence of a second player', () => {
+  for (const sensors of ['sensor.den\nsensor.tv', '']) for (const reverse of [false, true]) {
+    const w = world();
+    const ha = (name, list) => w.account('homeassistant', name, { url: 'http://ha.test:8123', token: 't', sensors: list });
+    const a = ha('Den', 'sensor.den');
+    const b = ha('Other', sensors);
+    assert.deepEqual(othersHere(w.db, a), []);
+    assert.deepEqual(othersHere(w.db, b), []);
+    for (const account of reverse ? [b, a] : [a, b]) w.read(account, [[300, 45]]);
+    assert.equal(w.minutes(a) + w.minutes(b), 45);
+    w.db.close();
+  }
+});

@@ -352,19 +352,21 @@ export function reconcileAssumed(db, settings, { log = null, game = null } = {})
       // an unlock and no first played date: play began before it, so it is no hard start (as one it
       // left hours undated that had to fit between it and the last play)
       const hist = { tracking_start: w.first_seen_at, last_played_at: w.last_played_at, anchors: w.anchors, release_at: w.release_at,
-        ...(prev.manual ? { manual: prev.manual } : {}), ...(prev.mode ? { mode: prev.mode } : {}) };
+        ...Object.fromEntries(['manual', 'mode', 'left_out', 'removed_rows', 'row_edits'].filter((k) => prev[k]).map((k) => [k, prev[k]])) };
+      // (days of the guess you deleted took their hours with them)
+      const minutes = Math.max(0, w.minutes - (prev.removed_rows || []).reduce((a, x) => a + x[2], 0));
       const meta = JSON.stringify({ assumed: w.calc });
       if (!old) {
         touched.push(Number(ins.run(w.game_id, w.platform, ext, w.title, w.icon_url, w.cover_url, w.minutes, w.minutes, w.last_played_at, w.first_seen_at, now, JSON.stringify(hist), meta).lastInsertRowid));
         out.created++;
         continue;
       }
-      const same = old.game_id === w.game_id && old.playtime_min === w.minutes && old.baseline_min === w.minutes && old.last_played_at === w.last_played_at && old.meta === meta
+      const same = old.game_id === w.game_id && old.playtime_min === minutes && old.baseline_min === minutes && old.last_played_at === w.last_played_at && old.meta === meta
         && JSON.stringify([prev.anchors || [], prev.first_played_at ?? null, prev.release_at ?? null]) === JSON.stringify([w.anchors, null, w.release_at]);
       if (same) continue;
       // a confirmed estimate is kept row by row while it adds up: other hours need other rows
-      if (hist.manual?.chunks && old.baseline_min !== w.minutes) { delete hist.manual.chunks; delete hist.manual.undated; }
-      upd.run(w.game_id, w.title, w.icon_url, w.cover_url, w.minutes, w.minutes, w.last_played_at, JSON.stringify(hist), meta, old.id);
+      if (hist.manual?.chunks && old.baseline_min !== minutes) { delete hist.manual.chunks; delete hist.manual.undated; }
+      upd.run(w.game_id, w.title, w.icon_url, w.cover_url, minutes, minutes, w.last_played_at, JSON.stringify(hist), meta, old.id);
       touched.push(old.id);
       out.updated++;
     }

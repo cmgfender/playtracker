@@ -125,7 +125,7 @@ function eraCompare(l) {
     <tr class="all"><td class="muted">The whole record</td><td><div class="lg-wk"><b>${c.career.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b>${bar(c.career.weekly)}</div></td><td class="num">${hours(c.career.minutes)}</td><td colspan="4"></td></tr>
     </tbody></table></div>
     <div class="lg-cmp-list">${c.eras.map((e) => {
-      const facts = [e.minutes ? `${hours(e.minutes)} played` : '', `${e.games.toLocaleString()} ${e.games === 1 ? 'game' : 'games'}`, e.fresh ? `${e.fresh.toLocaleString()} new to you` : '', e.achievements && shows('achievements') ? `${e.achievements.toLocaleString()} achievements` : ''].filter(Boolean).join(' · ');
+      const facts = [e.minutes ? `${hours(e.minutes)} played` : '', `${e.games.toLocaleString()} ${e.games === 1 ? 'game' : 'games'}`, e.fresh ? `${e.fresh.toLocaleString()} new to you` : '', e.achievements && shows('achievements') ? plural(e.achievements, 'achievement') : ''].filter(Boolean).join(' · ');
       const inner = `<div class="lg-ce-h"><span class="lg-ce-name">${esc(e.name)}</span><span class="tiny muted">${when(e)}</span></div>
         <div class="lg-wk"><b>${e.weekly.toLocaleString(undefined, { maximumFractionDigits: 1 })}</b><span class="tiny muted lg-ce-unit">h a week</span>${bar(e.weekly)}</div>
         <div class="tiny muted">${facts}</div>${e.top ? `<div class="tiny muted ellipsis">Most played: ${esc(e.top)}</div>` : ''}`;
@@ -150,7 +150,7 @@ function timeChart(l, color = 'var(--accent-mark)') {
   });
   const title = `${l.name}, hours by ${byMonth ? 'month' : 'year'}`;
   // (the hatched part is drawn in the accent: in a chart of another color, that color stands in for it)
-  return `<div class="card" style="margin-top:16px${color === 'var(--accent-mark)' ? '' : `;--accent-mark:${color}`}"><div class="card-h"><h2>${byMonth ? 'Month by month' : 'Year by year'}</h2><span class="tiny muted">${rows.some((r) => r.estimated) ? 'hatched: dated from history before tracking' : ''}</span></div>
+  return `<div class="card" style="margin-top:16px${color === 'var(--accent-mark)' ? '' : `;--accent-mark:${color}`}"><div class="card-h"><h2>${byMonth ? 'Month by month' : 'Year by year'}</h2><span class="tiny muted">${rows.some((r) => r.estimated) ? 'paler: dated from history before tracking' : ''}</span></div>
     ${barChart(items, { size: 'page', title })}</div>`;
 }
 

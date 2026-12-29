@@ -38,13 +38,12 @@ export function register(r, app, ctx) {
     const fwd = behindProxy ? String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) : null;
     return fwd || req.socket?.remoteAddress || '?';
   };
-  r.post('/api/v1/auth/login', (c) => {
-    if (!auth.enabled()) return { ok: true };
+  /** Refuses a wrong password, and any password while its sender has to wait. */
+  const checkPassword = (c, pw, wrong) => {
     const ip = clientAddress(c.req);
     const now = Date.now();
     const f = failures.get(ip);
     if (f && f.blockedUntil > now) throw new HttpError(429, `Too many attempts - try again in ${Math.ceil((f.blockedUntil - now) / 1000)}s`);
-    const pw = typeof c.body.password === 'string' ? c.body.password : '';
     if (pw.length > 1024 || !auth.checkPassword(pw)) {
       const rec = f && now - f.first < 15 * 60_000 ? f : { first: now, count: 0, blockedUntil: 0 };
       rec.count++;
@@ -52,9 +51,13 @@ export function register(r, app, ctx) {
       failures.delete(ip); // re-added last: the oldest are the ones let go when there are too many
       failures.set(ip, rec);
       for (const k of failures.keys()) { if (failures.size <= 10_000) break; failures.delete(k); }
-      throw new HttpError(401, 'Wrong password');
+      throw new HttpError(401, wrong);
     }
     failures.delete(ip);
+  };
+  r.post('/api/v1/auth/login', (c) => {
+    if (!auth.enabled()) return { ok: true };
+    checkPassword(c, typeof c.body.password === 'string' ? c.body.password : '', 'Wrong password');
     const s = auth.createLoginSession();
     c.setCookie(BRAND.cookie, s.token, s.maxAge);
     return { ok: true };
@@ -66,12 +69,12 @@ export function register(r, app, ctx) {
   }, { summary: 'Log out', public: true });
   r.put('/api/v1/auth/password', (c) => {
     for (const k of ['current', 'password']) if (c.body[k] != null && typeof c.body[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
-    if (auth.enabled() && !auth.checkPassword(String(c.body.current || ''))) throw new HttpError(401, 'Current password is wrong');
+    if (auth.enabled()) checkPassword(c, c.body.current || '', 'Current password is wrong');
     const revoked = auth.setPassword(c.body.password ? String(c.body.password) : '');
     if (c.body.password) {
       const s = auth.createLoginSession();
       c.setCookie(BRAND.cookie, s.token, s.maxAge);
     }
     return { ok: true, auth_enabled: auth.enabled(), tokens_revoked: revoked };
-  }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes full-access API tokens (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
+  }, { summary: 'Set, change or remove (empty) the UI password. Signs out every other session and revokes the tokens that can make changes (read-only ones, such as a paired TV, keep working)', body: '{ current?, password }', returns: '{ ok, auth_enabled, tokens_revoked }' });
 }

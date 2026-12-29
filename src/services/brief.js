@@ -9,6 +9,7 @@
 
 import { memo, filter, dayKey, parseDay, startOfDay, firstPlayDay } from './stats.js';
 import { fmtMinutes } from '../util.js';
+import { roundedDays } from './chart-minutes.js';
 
 const DAY = 86_400_000;
 const BASE_WEEKS = 8;     // the normal week: the average of up to this many weeks before the last 7 days
@@ -50,7 +51,10 @@ export function brief(db, { now = Date.now() } = {}) {
     const start7 = dayKey(startOfDay(now) - 6 * DAY + DAY / 2);
     const f7 = filter('p', { fromDay: start7, toDay: today, estimates: 'exclude' });
     const byDay = new Map(db.prepare(`SELECT p.day, SUM(p.minutes) m ${f7.sql} GROUP BY p.day`).all(...f7.args).map((r) => [r.day, r.m]));
-    const days = Array.from({ length: 7 }, (_, i) => { const day = dayKey(parseDay(start7) + i * DAY); return { day, minutes: Math.round(byDay.get(day) || 0) }; });
+    const days = roundedDays(Array.from({ length: 7 }, (_, i) => {
+      const day = dayKey(parseDay(start7) + i * DAY);
+      return [day, byDay.get(day) || 0];
+    }));
     const minutes = days.reduce((t, d) => t + d.minutes, 0);
     const nGames = db.prepare(`SELECT COUNT(DISTINCT p.game_id) n ${f7.sql}`).get(...f7.args).n;
     const games = db.prepare(`SELECT p.game_id, g.title, SUM(p.minutes) m ${f7.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 GROUP BY p.game_id ORDER BY m DESC LIMIT 5`)
@@ -70,7 +74,7 @@ export function brief(db, { now = Date.now() } = {}) {
     const ft = filter('p', { fromDay: today, toDay: today, estimates: 'exclude' });
     const t = db.prepare(`SELECT p.game_id, g.title, g.hidden, SUM(p.minutes) m ${ft.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} GROUP BY p.game_id ORDER BY m DESC`).all(...ft.args);
     const now1 = t.find((r) => !r.hidden);
-    const todayOut = { minutes: Math.round(t.reduce((s, r) => s + r.m, 0)), ...(now1 ? { game_id: now1.game_id, title: now1.title } : {}) };
+    const todayOut = { minutes: days.at(-1).minutes, ...(now1 ? { game_id: now1.game_id, title: now1.title } : {}) };
 
     const fl = filter('p', { estimates: 'exclude' });
     const lp = db.prepare(`SELECT p.game_id, g.title, p.day ${fl.sql.replace('WHERE', 'JOIN games g ON g.id = p.game_id WHERE')} AND g.hidden = 0 ORDER BY p.day DESC LIMIT 1`).get(...fl.args);

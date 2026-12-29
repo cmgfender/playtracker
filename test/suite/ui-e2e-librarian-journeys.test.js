@@ -80,10 +80,10 @@ journey('I played on N64 too, leave my Xbox copy alone',xbox,async({p,find,link,
   assert.match(await card(bond).innerText(),/Xbox hours stay the same/);
   await button('Played').click();
   await card(bond).locator('.mem-details summary').click();
-  await button('Release year · 1997').click();
-  await p.getByLabel('Hours (optional)').fill('1.5');
+  await card(bond).locator('[data-when]').selectOption({label:'When it came out'});
+  await p.getByLabel('How many hours?').fill('1.5');
   await button('Review 1 game').click();
-  await p.locator('.mem-review').getByText(/Aug 25, 1997/).waitFor();
+  await p.locator('.mem-review').getByText(/spread from Aug 1997 to Dec 1997/).waitFor();
   await button('Save 1 game').click();
   await find.fill('goldeneye');
   await link(/Nintendo 64.*1h 30m.*Edit game/).waitFor();
@@ -125,7 +125,7 @@ journey('I searched on the wrong console and filtered the wrong year',null,async
 
 journey('I switched systems before noticing bad hours, then left and came back',null,async({p,link,card,button,count})=>{
   await link('Remember old games').click();
-  const game=card(bond), input=game.getByLabel('Hours (optional)');
+  const game=card(bond), input=game.getByLabel('How many hours?');
   await game.getByRole('button',{name:'Played',exact:true}).click();
   await game.locator('.mem-details summary').click();
   await input.fill('-5');
@@ -295,17 +295,19 @@ journey('Find dates from a file, keep only a year and leave other dates alone',a
   assert.deepEqual(saved.map(x=>[x.title,x.started_on]),[[melee,'2001']]);
 });
 
-const findMelee = async ({find,link,button})=>{
+const findMelee = async ({p,find,link,button})=>{
   await find.fill('Melee');
   await link(/Melee.*GameCube.*Remember/).click();
   await button('Beat it').click();
+  // (kept playing, 100% and where I left off sit under More)
+  await p.locator('.mem-details summary').click();
 };
 const keepLabel='I kept playing after I beat it';
 journey('I beat it and kept going, no idea when or for how long',null,async h=>{
   const {p,link,button,count,fits}=h;
   await p.setViewportSize({width:360,height:755});
   await findMelee(h);
-  assert.equal(await p.locator('[data-hours]').isVisible(),false);
+  assert.equal(await p.locator('[data-hours]').isVisible(),true);
   await p.getByRole('checkbox',{name:keepLabel}).check();
   await p.getByText('You beat it and kept playing.',{exact:true}).waitFor();
   await fits();
@@ -326,12 +328,11 @@ journey('My 25 hours and 30 minutes include the ending, even after editing my pi
   const {p,button,s,card}=h;
   await findMelee(h);
   await p.getByLabel(keepLabel).check();
-  await card(melee).locator('.mem-details summary').click();
-  await p.getByLabel('Hours (optional)').fill('25.5');
+  await p.getByLabel('How many hours?').fill('25.5');
   await button('Review 1 game').click();
   await button('Edit '+melee).click();
   assert.equal(await p.getByLabel(keepLabel).isChecked(),true);
-  assert.equal(await p.getByLabel('Hours (optional)').inputValue(),'25.5');
+  assert.equal(await p.getByLabel('How many hours?').inputValue(),'25.5');
   await button('Review 1 game').click();
   await p.locator('.mem-review').getByText(/25h 30m in all/).waitFor();
   await button('Save 1 game').click();
@@ -486,18 +487,20 @@ journey('I played at launch but cannot date the ending',null,async h=>{
   const {p,s,button,card,fits}=h;
   await p.setViewportSize(small);
   await findMelee(h);
-  await card(melee).locator('.mem-details summary').click();
-  await p.getByLabel('Year played').selectOption('2001');
-  await p.getByLabel('I beat it in 2001').check();
-  await p.getByLabel('Year played').selectOption('2002');
+  await p.getByLabel('When did you play?').selectOption('2001');
+  // the year I played is the year I beat it unless I say I am not sure, and "not sure" stays said
+  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),true);
+  await p.getByLabel('I beat it in 2001').uncheck();
+  await p.getByLabel('When did you play?').selectOption('2002');
   assert.equal(await p.getByLabel('I beat it in 2002').isChecked(),false);
   await p.getByLabel('I beat it in 2002').check();
   await p.getByLabel('I got 100%',{exact:true}).check();
-  assert.equal(await p.getByLabel('I got 100% in 2002').isChecked(),false);
+  assert.equal(await p.getByLabel('I got 100% in 2002').isChecked(),true);
   await p.getByLabel('I got 100%',{exact:true}).uncheck();
-  await card(melee).locator('[data-launch]').click();
-  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),false);
-  await p.getByLabel('Hours (optional)').fill('3');
+  await p.getByLabel('When did you play?').selectOption({label:'When it came out'});
+  assert.equal(await p.getByLabel('I beat it in 2001').isChecked(),true);
+  await p.getByLabel('I beat it in 2001').uncheck();
+  await p.getByLabel('How many hours?').fill('3');
   await fits();
   await button('Review 1 game').click();
   await p.locator('.mem-review').getByText(/Finish date unknown/).waitFor();
@@ -522,13 +525,16 @@ journey('I know when I finished a game I entered by hand',null,async({p,s,find,l
   await row.getByLabel('Played on').fill('PS2');
   await row.getByLabel('Year',{exact:true}).fill('2003');
   await row.getByLabel('Status').selectOption('beaten');
-  await row.getByLabel('I beat it in 2003').check();
+  // ticked unless I untick it, and my answer stays when the year changes
+  const ended=row.getByLabel('I beat it when this play ended');
+  assert.equal(await ended.isChecked(),true);
+  await ended.uncheck();
   await row.getByLabel('Year',{exact:true}).fill('2004');
-  assert.equal(await row.getByLabel('I beat it in 2004').isChecked(),false);
-  await row.getByLabel('I beat it in 2004').check();
+  assert.equal(await ended.isChecked(),false);
+  await ended.check();
   await fits();
   await button('See what changes').click();
-  await p.locator('#ptb-out').getByText(/You beat it in 2004/).waitFor();
+  await p.locator('#ptb-out').getByText(/You beat it when this play ended/).waitFor();
   await button('Add it').click();
   await button('Undo').waitFor();
   assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2004');
@@ -626,12 +632,12 @@ journey('Connect, cancel removal, unlink and reconnect without duplicating a sav
     const first=(await s.ok('/games')).items[0];
     await s.ok('/games/'+first.id,{method:'PATCH',body:{notes:'Played together'}});
     await p.locator('[data-edit="'+account.id+'"]').filter({hasText:'Edit'}).click();
-    await button('Unlink account').click();
+    await button('Disconnect account').click();
     await p.getByText(/Reconnecting may only restore totals/).waitFor();
-    await p.locator('.modal').filter({has:button('Unlink & delete')}).getByRole('button',{name:'Cancel'}).click();
+    await p.locator('.modal').filter({has:button('Disconnect & delete')}).getByRole('button',{name:'Cancel'}).click();
     assert.equal((await s.ok('/accounts')).length,1);
-    await button('Unlink account').click();
-    await button('Unlink & delete').click();
+    await button('Disconnect account').click();
+    await button('Disconnect & delete').click();
     await p.locator('[data-edit="'+account.id+'"]').first().waitFor({state:'detached'});
     assert.equal((await s.ok('/games/'+first.id)).minutes,0);
     const next=await connect();

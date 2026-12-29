@@ -3,9 +3,10 @@
 // Only what changed goes: reports_sent remembers a signature per row and target. The server sends a
 // minute after a sync that changed something, and looks again every half hour for changes made by
 // hand. The iPhone sends straight after a sync, while iOS still lets it run. A failure is tried
-// again with growing gaps, and never holds up or fails a sync.
+// again with growing gaps, and never holds up or fails a sync. What a service turns down holds up no
+// other game: the rest goes on, and next time what was turned down goes last.
 import { targets as ALL } from '../reporting/index.js';
-import { ReportError } from '../reporting/common.js';
+import { ReportError, aboutOne } from '../reporting/common.js';
 import { unmemoized } from './stats.js';
 import { tx } from '../db.js';
 
@@ -23,6 +24,7 @@ export class Reporting {
     this.targets = targets.filter((t) => runtime !== 'ios' || t.onPhone);
     this.sending = new Map(); // id -> the send under way
     this.retry = new Map();   // id -> { failures, at }
+    this.late = new Map();    // id -> keys turned down last time
     this.stopped = false;
   }
 
@@ -131,9 +133,12 @@ export class Reporting {
   }
 
   /** Forget the sign-in and what was sent. What the service already has stays there. */
-  remove(id) {
+  remove(id, { disconnect = false } = {}) {
     const t = this.target(id);
-    if (this.sending.has(id)) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
+    // Dropping a Home Assistant connection cannot wait for its webhook.
+    // Keep the send in the map until it settles, so a new link cannot take
+    // its place before the old reply has been discarded.
+    if (this.sending.has(id) && !(disconnect && id === 'homeassistant')) throw new ReportError(`Wait for the send to ${t.label} to finish`, { status: 409 });
     tx(this.db, () => { this.#save(id, null); this.#last(id, null); this.#forget(t); });
     this.retry.delete(id);
   }
@@ -166,19 +171,43 @@ export class Reporting {
     return run;
   }
 
+  /** (a ReportError is written to be shown; anything else could repeat an address, so it is not) */
+  #says(t, err) { return err instanceof ReportError ? err.message : `Something went wrong while sending to ${t.label}`; }
+
   async #run(t, all, quiet) {
+    const linked = t.id === 'homeassistant' && !!this.saved(t.id);
+    const disconnected = () => this.stopped || (linked && !this.saved(t.id));
     await null; // (so the caller has the promise before anything can fail)
+    if (disconnected()) return null;
     const config = this.#config(t, null);
     // (no start noted: this library is an older copy, and what was posted since is not known)
     if (t.fromNow && !this.db.prepare("SELECT 1 FROM reports_sent WHERE target = ? AND key = 'since'").get(t.id)) tx(this.db, () => this.#begin(t, config));
-    const { rows } = this.#pending(t, config, { all });
+    // what it turns down is noted, and the rest still goes, unless two batches in a row are turned down whole
+    const refused = new Map(); let bad = 0; const target = t;
+    t = { ...target, send: async (part, how) => {
+      if (bad === 2) return [];
+      try {
+        const settled = await target.send(part, how);
+        for (const r of part) if (r.refused) refused.set(r.key, r.refused);
+        bad = 0;
+        return settled;
+      } catch (err) {
+        const some = part.filter((r) => r.refused);
+        for (const r of some.length ? some : part) refused.set(r.key, err);
+        if (!aboutOne(err) || (++bad === 2 && !sent)) throw err;
+        return [];
+      }
+    } };
+    const { rows: found } = this.#pending(t, config, { all });
+    const place = new Map(found.map((r, i) => [r.key, i])); const late = this.late.get(t.id) || new Set();
+    const rows = [...found.filter((r) => !late.has(r.key)), ...found.filter((r) => late.has(r.key))];
     let sent = 0; let passed = 0; const gone = []; const memo = new Map();
     try {
       for (let i = 0; i < rows.length; i += t.batch) {
-        const part = rows.slice(i, i + t.batch);
+        const part = rows.slice(i, i + t.batch).sort((a, b) => place.get(a.key) - place.get(b.key)); // (some targets count on that order)
         this.#mark(`${t.id}:trying`, part.filter((r) => !r.once), Date.now());
         const settled = new Map((await t.send(part, { config, fetch: this.fetch, memo, trying: (list) => this.#mark(`${t.id}:trying`, list, Date.now()) })).map((x) => (typeof x === 'string' ? [x, {}] : [x.key, x])));
-        if (this.stopped) return null;
+        if (disconnected()) return null;
         const got = part.filter((r) => settled.has(r.key));
         this.#mark(t.id, got.map((r) => ({ ...r, sig: settled.get(r.key).sig ?? r.sig })), Date.now());
         const answered = this.db.prepare('DELETE FROM reports_sent WHERE target = ? AND key = ?');
@@ -186,19 +215,22 @@ export class Reporting {
         const went = got.filter((r) => !settled.get(r.key).passed);
         sent += went.length; passed += got.length - went.length; gone.push(...went.map((r) => r.title));
       }
+      if (refused.size && !sent && !passed) throw [...refused.values()][0];
     } catch (err) {
-      if (this.stopped) return null;
+      if (disconnected()) return null;
       const failures = (this.retry.get(t.id)?.failures || 0) + 1;
-      const wait = Math.max((err.retryAfter || 0) * 1000, Math.min(360, 5 * 2 ** (failures - 1)) * MIN);
+      this.late.set(t.id, new Set(refused.keys()));
+      // (one game it won't take must not keep the next ones waiting for hours)
+      const wait = Math.max((err.retryAfter || 0) * 1000, Math.min(aboutOne(err) ? 30 : 360, 5 * 2 ** (failures - 1)) * MIN);
       this.retry.set(t.id, { failures, at: Date.now() + wait });
-      // a ReportError is written to be shown; anything else could repeat an address, so it is not
-      const error = err instanceof ReportError ? err.message : `Something went wrong while sending to ${t.label}`;
+      const error = this.#says(t, err);
       this.#last(t.id, { at: Date.now(), ok: false, sent, error });
       this.log?.warn(`Report to ${t.label} failed: ${error}`);
       throw err instanceof ReportError ? err : new ReportError(error);
     }
     this.retry.delete(t.id);
-    const last = { at: Date.now(), ok: true, sent, ...(passed ? { passed } : {}), titles: [...new Set(gone.filter(Boolean))].slice(0, 5) };
+    this.late.set(t.id, new Set(refused.keys()));
+    const last = { at: Date.now(), ok: true, sent, ...(passed ? { passed } : {}), ...(refused.size ? { refused: refused.size, why: this.#says(t, [...refused.values()][0]) } : {}), titles: [...new Set(gone.filter(Boolean))].slice(0, 5) };
     if (sent || !quiet) this.#last(t.id, last);
     if (memo.has('again')) this.#again(t.id, memo.get('again'));
     if (sent && !t.snapshot) this.log?.info(`Reported ${sent} ${t.unit || 'game'}${sent === 1 ? '' : 's'} to ${t.label}`);
@@ -228,17 +260,16 @@ export class Reporting {
     this.liveTimer.unref?.();
   }
 
+  /** Each service on its own: one that is off, or slow to answer, keeps none of the others waiting. */
   async tick(now = Date.now(), { live = false } = {}) {
-    for (const t of this.targets) {
-      if (live && !t.live) continue;
-      if (this.stopped) return;
+    await Promise.all(this.targets.filter((t) => (!live || t.live) && this.saved(t.id)?.on).map(async (t) => {
       if (t.snapshot) await this.sending.get(t.id)?.catch(() => {}); // (that one may have left before the latest change)
-      if (this.stopped || !this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) continue;
-      if (t.snapshot && !this.status(t.id).pending) continue; // (the same state again: nothing to note)
+      if (this.stopped || !this.saved(t.id)?.on || this.sending.has(t.id) || now < (this.retry.get(t.id)?.at || 0)) return;
+      if (t.snapshot && !this.status(t.id).pending) return; // (the same state again: nothing to note)
       const last = this.settings.get('reporting_last')?.[t.id];
-      if (t.every && last?.ok && last.sent && now >= last.at && now - last.at < t.every) continue;
+      if (t.every && last?.ok && last.sent && now >= last.at && now - last.at < t.every) return;
       try { await this.send(t.id); } catch { /* kept in reporting_last, tried again later */ }
-    }
+    }));
   }
 
   /** An older copy of the library was put back: it doesn't know what was posted after it was made. */
@@ -247,6 +278,18 @@ export class Reporting {
     for (const t of this.targets) if (t.fromNow && this.saved(t.id)?.on) tx(this.db, () => this.#begin(t, this.saved(t.id).config));
   }
 
-  start() { this.timer = setInterval(() => this.tick(), 30 * MIN); this.timer.unref?.(); }
+  start() {
+    // A private Home Assistant link cannot poll us. On a quiet server its 25-minute
+    // expiry still applies. Check live destinations between normal rounds so their
+    // own refresh window and retry backoff work even without a single platform poll.
+    const live = this.runtime === 'server' && this.targets.some((t) => t.live);
+    const interval = live ? 5 : 30;
+    let elapsed = 0;
+    this.timer = setInterval(() => {
+      elapsed = (elapsed + interval) % 30;
+      this.tick(Date.now(), { live: elapsed !== 0 });
+    }, interval * MIN);
+    this.timer.unref?.();
+  }
   stop() { this.stopped = true; clearInterval(this.timer); clearTimeout(this.kickTimer); clearTimeout(this.liveTimer); clearTimeout(this.againTimer); }
 }

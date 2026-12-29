@@ -14,7 +14,7 @@
 //                                    Xbox achievements                   actually happened)
 //   date added / purchased           CSV date_added, first seen in a     lower bound for the start
 //                                    later sync
-//   release date                     Steam store appdetails              lower bound (can't play earlier)
+//   release date                     Steam store (early access first)    lower bound (can't play earlier)
 //   account created                  Steam GetPlayerSummaries            lower bound
 //   manual override                  user (game page)                    replaces start/end
 //
@@ -29,9 +29,10 @@ import { knownLaunch, localDay } from './release-evidence.js';
 import { tx, libraryLease, statsOutgrown } from '../db.js';
 import { HttpError, prepared } from '../util.js';
 import { flushRollups } from './rollup.js';
+import { inferMonths } from './monthhours.js';
 import { spreadByDay, dayCalendar } from './stats.js';
 
-export const INFER_VERSION = 10; // 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
+export const INFER_VERSION = 11; // 11: a first day before the release or account date stands (only those games are dated again, see pendingIds); 10: a first unlock too close to the end to hold the hours is no start; 9: a lone unlock years after last played is one sitting, not a stretch to it; 8: your end date caps recent play; dates before 1995 and typed 1970 dates kept (re-dates every library once)
 // a lone later visit: at most this many unlocks, this long after the last played date
 const LONE_UNLOCKS = 3;
 const LONE_GAP = 365 * 86_400_000;
@@ -221,7 +222,7 @@ export function looksCoarse(m) {
     && m.end - m.start >= 27 * DAY;
 }
 
-export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
+export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15, dayRoom = null, removed = [], nextDay = nextLocalDay, shape = SHAPE, style = null } = {}) {
   // placeholders (Steam's 1970 last played) are no evidence at all
   // (dates you typed are always real, also in 1970: only a platform's 1970 is a placeholder)
   const typed = (t) => (Number.isFinite(t) && t > 0 ? t : undefined);
@@ -231,6 +232,7 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
     releaseAt: realTime(e.releaseAt), accountCreatedAt: realTime(e.accountCreatedAt), anchors: (e.anchors || []).filter((a) => realTime(a) != null),
     manual: man && (man.start != null || man.end != null) ? man : null,
   };
+  if (e.placed && e.placed.minutes === e.minutes) return e.placed; // (dated from the platform's own months: monthhours.js)
   // a period you answered is spread evenly over it: no burst after its first day
   const coarse = !!(e.manual && (e.manual.coarse ?? looksCoarse(e.manual)));
   // learned player style (see learnStyle): blended with the default shape by evidence size
@@ -244,12 +246,13 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   // per-day capacity in whole minutes (rounding never tips a day over): this game's own cap,
   // limited by what other games already use that day and by the time the day has after the
   // hard start and before `hardEnd` (a first day that begins at first played, a last day that
-  // ends at last played / start of tracking)
+  // ends at last played / start of tracking). A day you deleted has no room at all
   const capsFor = (d0, n, hardEnd) => {
     let next = d0;
     return Array.from({ length: n }, () => {
       const day = next;
       next = nextDay(day);
+      if (removed.some(([from, to]) => from < next && to >= day)) return 0;
       const time = (Math.min(next, hardEnd) - Math.max(day, startIn(hardEnd))) / 60_000;
       return Math.max(0, Math.floor(Math.min(maxPerDay, dayRoom ? dayRoom(day) : Infinity, time) + 1e-6));
     });
@@ -290,7 +293,10 @@ export function inferHistory(e, { pacePerDay = 90, maxPerDay = 600, minDay = 15,
   const anchors = (e.anchors || []).filter((a) => a >= earliest && a <= T && (hardStart == null || a >= hardStart)).sort((a, b) => a - b);
   // an unlock is play: a release or account date after it bounds nothing before it (early
   // access, a deluxe edition's head start, the store date of a re-release)
-  const lower = anchors.length && anchors[0] < lower0 ? anchors[0] : lower0;
+  // (so is a first day: yours, or the platform's first played time. A period you answered, "mostly
+  // 2020", is not one: the release still bounds it)
+  const firstDay = e.manual?.start != null ? (coarse ? null : e.manual.start) : e.firstPlayedAt;
+  const lower = Math.min(lower0, ...[anchors[0], firstDay].filter((t) => t != null));
   let remaining = total;
   const conf = [];
 
@@ -643,7 +649,7 @@ export function evidenceFor(entry, account, trackingStart) {
     anchors: h.anchors || [],
     recent: h.recent_min && !h.dated_seen ? { minutes: h.recent_min, days: h.recent_days || 14 } : null,
     dateAdded: h.date_added ?? null,
-    releaseAt: h.release_at ?? null,
+    releaseAt: h.early_at ?? h.release_at ?? null, // (playable from early access on)
     accountCreatedAt: account?.state?.account_created_at ?? h.account_created_at ?? null,
     manual: h.manual || null,
     mode: h.mode || 'auto',
@@ -654,6 +660,8 @@ export function evidenceFor(entry, account, trackingStart) {
 // minutes still count, on no day. Kept with the copy, because its rows are made anew whenever it is
 // dated again; what falls mostly in one of those spans is left out again.
 // A note or times you gave a row are kept the same way (hist.row_edits: [[start, end, { note?, started_at?, ended_at? }]]).
+// A row you deleted from a copy no account reads took its hours with it (hist.removed_rows: [[start, end,
+// minutes]]): its days stay empty when the rest is dated again.
 export const KEEP_SPANS = 500;
 const covers = ([a, b], c) => Math.min(b, c.end) - Math.max(a, c.start) >= Math.min(b - a, c.end - c.start) / 2 && a <= c.end && b >= c.start;
 const isLeftOut = (spans, c) => spans.some((x) => covers(x, c));
@@ -671,6 +679,29 @@ export function leaveOut(db, s) {
     // (said at once what dating it again would say: these minutes are on no day now)
     if (h.inference?.estimated >= s.minutes) { h.inference.estimated -= s.minutes; h.inference.undated = (h.inference.undated || 0) + s.minutes; }
   });
+}
+/** Remember that this row of dated history was deleted, hours and all: none of the rest moves onto its days. */
+export function forgetRow(db, s) {
+  if (s.source !== 'inferred') return;
+  changeHist(db, s.entry_id, (h) => {
+    if (hasSpan(s)) {
+      const [mine, others] = [true, false].map((m) => (h.removed_rows || []).filter((x) => (x[0] === s.window_start && x[1] === s.window_end) === m));
+      h.removed_rows = [...others, [s.window_start, s.window_end, s.minutes + (mine[0]?.[2] || 0)]].slice(-KEEP_SPANS);
+      const edits = (h.row_edits || []).filter((x) => x[0] !== s.window_start || x[1] !== s.window_end);
+      if (edits.length) h.row_edits = edits; else delete h.row_edits;
+    }
+    const part = s.kind === 'estimate' ? 'estimated' : 'undated';
+    if (h.inference?.[part] >= s.minutes) h.inference[part] -= s.minutes;
+  });
+}
+const isRemoved = (h, c) => (h.removed_rows || []).some((x) => x[0] === c[0] && x[1] === c[1]);
+/** The rows of a confirmed estimate that you have not deleted since. */
+export const keptChunks = (h) => (h.manual?.chunks || []).filter((c) => !isRemoved(h, c));
+/** The stretches you set that you have not deleted since (all of them when none is left: hours added later go there). */
+export function keptStretches(h) {
+  const all = h.manual?.stretches || [];
+  const kept = all.filter((c) => !isRemoved(h, c));
+  return kept.length ? kept : all;
 }
 /** Remember the note or times (`edit`: what you changed) given to this row of dated history. */
 export function keepRowEdit(db, s, edit) {
@@ -699,6 +730,8 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
       // (a row taken out of the charts is one of them: it keeps its span)
       manual.chunks = rows.filter((r) => r.window_start != null).map((r) => [r.window_start, r.window_end, r.minutes, r.note === 'Recent play before tracking' ? 'recent' : 'history']);
       manual.undated = rows.filter((r) => r.window_start == null).reduce((a, r) => a + r.minutes, 0);
+      // (one deleted before now is kept beside them and passed over below, so undoing that finds it here)
+      for (const [start, end, minutes] of h.removed_rows || []) manual.chunks.push([start, end, minutes, 'history']);
     }
   }
   prepared(db, "DELETE FROM sessions WHERE entry_id = ? AND source = 'inferred'").run(entryId);
@@ -706,7 +739,14 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   const accountObj = acc ? { state: typeof acc.state === 'string' ? JSON.parse(acc.state || '{}') : acc.state } : null;
   // the hours changed since (corrected, uploaded late, added by a file): the stretches you set keep
   // their dates and their shares of them, and the gaps between them stay empty
-  if (manual?.stretches?.length && entry.baseline_min > 0) manual.stretches = scaled(manual.stretches, entry.baseline_min);
+  // (a stretch you deleted keeps the hours it had, for an undo, and takes none of these)
+  let stretches = keptStretches(h);
+  if (stretches.length && entry.baseline_min > 0) {
+    const now = scaled(stretches, entry.baseline_min);
+    manual.stretches = manual.stretches.map((c) => now[stretches.indexOf(c)] ?? c);
+    stretches = now;
+  }
+  const confirmed = keptChunks(h);
   const ev = evidenceFor(entry, accountObj, entry.first_seen_at);
   // Keep the original file intact for review. Only bound automatic estimates
   // for this copy, never measured sessions, user edits or synced account play.
@@ -722,21 +762,34 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
     }
   }
   if (style === undefined) style = settings?.history_learn === false ? null : styleOf(db);
+  // a platform that says which months it was played in: only their days are estimated
+  if (h.months && !manual && ev.mode === 'auto') {
+    // (a row deleted by hand took its hours with it: its month is placed as it was, and that row then passed over)
+    const minutes = ev.minutes + (h.removed_rows || []).reduce((a, x) => a + x[2], 0);
+    ev.placed = inferMonths({ ...ev, minutes }, { months: h.months, from: h.months_from, to: h.months_to }, {
+      tracked: (start, end) => prepared(db, "SELECT COALESCE(SUM(minutes), 0) m FROM sessions WHERE entry_id = ? AND kind = 'play' AND source <> 'inferred' AND COALESCE(started_at, window_start) BETWEEN ? AND ?").get(entryId, start, end).m,
+      infer: (part, { free = false } = {}) => inferHistory(part, { dayRoom: load && !entry.excluded && !free ? (t) => load.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style }),
+    });
+    if (ev.placed) ev.placed.minutes = minutes;
+  }
   // an excluded entry (a double count) is in no chart and no total: the days' shared budget is
   // neither its limit nor used up by it
   const shared = entry.excluded ? null : load;
   let res;
-  if (manual?.chunks?.length && ev.mode !== 'undated' && manual.chunks.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
-    const chunks = manual.chunks.map(([start, end, minutes, why]) => ({ start, end, minutes, confidence: 'high', why, basis: 'confirmed' }));
+  if (confirmed.length && ev.mode !== 'undated' && confirmed.reduce((a, c) => a + c[2], 0) + (manual.undated || 0) === entry.baseline_min) {
+    const chunks = confirmed.map(([start, end, minutes, why]) => ({ start, end, minutes, confidence: 'high', why, basis: 'confirmed' }));
     const reasons = ['You confirmed this estimate', ...(h.inference?.reasons || []).filter((r) => r !== 'You confirmed this estimate')];
     res = { chunks, undated: manual.undated || 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else if (manual?.stretches?.length && ev.mode !== 'undated' && manual.stretches.reduce((a, c) => a + c[2], 0) === entry.baseline_min) {
+  } else if (stretches.length && ev.mode !== 'undated' && stretches.reduce((a, c) => a + c[2], 0) === entry.baseline_min) {
     // played in stretches you set ("100 hours in 2024, 1 in 2026"): each stretch's hours spread
     // evenly over it, and nothing in the gaps between them
-    const chunks = manual.stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
-    const reasons = [`Played in ${manual.stretches.length} stretches you set`];
+    const chunks = stretches.filter((c) => c[2] > 0).map(([start, end, minutes]) => ({ start, end, minutes, confidence: 'high', why: 'history', basis: 'confirmed' }));
+    const reasons = [stretches.length === 1 ? 'Played in the stretch you set' : `Played in ${stretches.length} stretches you set`];
     res = { chunks, undated: 0, confidence: 'high', window: [chunks[0].start, chunks.at(-1).end], reasons };
-  } else res = inferHistory(ev, { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style });
+  } else {
+    const how = { dayRoom: shared ? (t) => shared.room(t) : null, nextDay: load?.nextDay, maxPerDay: Number(settings?.history_max_game_day_minutes) || 600, style };
+    res = h.removed_rows?.length ? inferWithout(ev, how, h.removed_rows) : inferHistory(ev, how);
+  }
   const charted = h.left_out?.length ? res.chunks.filter((c) => !isLeftOut(h.left_out, c)) : res.chunks;
   const out = charted === res.chunks ? null : new Set(res.chunks.filter((c) => !charted.includes(c)));
   shared?.add(charted);
@@ -764,6 +817,29 @@ export function reinferEntry(db, entryId, { account = null, load = null, setting
   h.inference = { confidence: res.confidence, window: res.window, reasons: res.reasons, undated: res.undated + res.chunks.reduce((a, c) => a + c.minutes, 0) - estimated, estimated, at: now };
   prepared(db, 'UPDATE entries SET hist = ?, inferred_v = ? WHERE id = ?').run(JSON.stringify(h), INFER_VERSION, entryId);
   return res;
+}
+
+/**
+ * inferHistory for a history you deleted rows from. It is dated with them and they are taken out again,
+ * so the others stand as they stood: dated without their hours, a thin history (a quarter of an hour
+ * every week or so) only moved the deleted row to the next day.
+ */
+function inferWithout(ev, how, removed) {
+  const whole = inferHistory({ ...ev, minutes: ev.minutes + removed.reduce((a, x) => a + x[2], 0) }, how);
+  const on = (c) => removed.filter(([from, to]) => c.start <= to && c.end >= from);
+  const kept = whole.chunks.filter((c) => !on(c).length);
+  const left = ev.minutes - whole.undated;
+  // (other hours or fuller days since: the difference is shared out, while the days have the room)
+  if (kept.length && left > 0 && whole.chunks.every((c) => on(c).every(([from, to]) => c.start >= from && c.end <= to))) {
+    const minutes = scaled(kept.map((c) => [c.start, c.end, c.minutes]), left).map((x) => x[2]);
+    if (kept.every((c, i) => minutes[i] <= c.minutes || minutes[i] <= c.cap * c.days)) {
+      const chunks = kept.map((c, i) => ({ ...c, minutes: minutes[i] })).filter((c) => c.minutes > 0);
+      return { ...whole, chunks, window: [chunks[0].start, chunks.at(-1).end] };
+    }
+  }
+  const res = inferHistory(ev, { ...how, removed });
+  // hours given to it since, and every day it could be on was deleted: they go there after all
+  return res.chunks.length ? res : inferHistory(ev, how);
 }
 
 /** Stretches [[start, end, minutes]] sharing `minutes` in the same proportions, to the minute. */
@@ -827,6 +903,15 @@ export function reinferMany(db, ids, { account = null, settings = null } = {}) {
   return rows.map((r) => reinferEntry(db, r.id, { account, load, settings, style }));
 }
 
+/** The entries an older version dated. Version 11 changed only games with a first day (yours, or the
+ * platform's) before the release or the account: the others keep the dates version 10 gave them. */
+function pendingIds(db, limit) {
+  db.prepare(`UPDATE entries SET inferred_v = 11 WHERE baseline_min > 0 AND inferred_v = 10
+    AND COALESCE(json_extract(hist, '$.manual.start'), json_extract(hist, '$.first_played_at'), 9e15) >= MAX(COALESCE(json_extract(hist, '$.release_at'), 0),
+      COALESCE((SELECT json_extract(a.state, '$.account_created_at') FROM accounts a WHERE a.id = entries.account_id), json_extract(hist, '$.account_created_at'), 0))`).run();
+  return db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+}
+
 const clockMs = () => (typeof globalThis.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
 const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? setImmediate(r) : setTimeout(r, 0)));
 
@@ -836,7 +921,7 @@ const nextTurn = () => new Promise((r) => (typeof setImmediate === 'function' ? 
  * for seconds. Same answers as reinferPending: one batch, one order, one shared per-day load.
  */
 export async function reinferPendingAsync(db, { limit = 100000, log, settings = null, sliceMs = 50 } = {}) {
-  const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+  const ids = pendingIds(db, limit);
   if (!ids.length) return 0;
   const sameLibrary = libraryLease(db);
   const t = Date.now();
@@ -859,7 +944,7 @@ export async function reinferPendingAsync(db, { limit = 100000, log, settings = 
 
 /** (Re)infer every entry with history that was inferred by an older algorithm version. */
 export function reinferPending(db, { limit = 100000, log, settings = null } = {}) {
-  const ids = db.prepare('SELECT id FROM entries WHERE baseline_min > 0 AND inferred_v < ? LIMIT ?').all(INFER_VERSION, limit).map((r) => r.id);
+  const ids = pendingIds(db, limit);
   if (!ids.length) return 0;
   const t = Date.now();
   // Imports already hold a write transaction. Use a savepoint inside it.

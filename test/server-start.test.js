@@ -6,6 +6,13 @@ import { readFileSync } from 'node:fs';
 // Run the actual client against disposable network, DOM and IndexedDB stand-ins.
 // Recreating a client keeps the persistent stores and discards page state.
 const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+// boot normally imports these from household.js. Exercise the actual link and status
+// handling with the same isolated history, location and fetch as the rest of boot.
+const household = readFileSync(new URL('../public/household.js', import.meta.url), 'utf8');
+const linkSource = [
+  household.match(/export function takeHouseholdLink\(\) \{[\s\S]*?\n\}/)[0],
+  household.match(/export const gatewayLink=[\s\S]*?export function householdStatus\(\) \{[\s\S]*?\n\}/)[0],
+].join('\n').replaceAll('export ', '');
 function client({ send, db = new Map(), storage = new Map(), mode = 'server', stall, history, location = {pathname:'/'} }) {
   const chunk = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
   const apiSource = chunk('const saving = new Map();', '/** A tap the iPhone app').replace('export ', '');
@@ -35,6 +42,8 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     return tx;
   } }) };
   const body = [
+    // Include the same live-status guard for both browser and phone storage.
+    household.match(/const liveOnly=[\s\S]*?export async function discardSoloCache\(\) \{[\s\S]*?\n\}/)[0].replaceAll('export ', ''),
     "const fail = e => {throw e;}, state = {}, $ = () => main, render = () => { main.innerHTML = 'login'; };",
     "const setOffline = t => { state.offline = t; }, setTitle = () => {}, applyTheme = () => {}, matchMedia = () => ({addEventListener() {}});",
     'const history = window.history || {state: null}, puts = [], scrollBack = (y, list) => puts.push([y, list]), keepPlace = () => {};',
@@ -42,7 +51,7 @@ function client({ send, db = new Map(), storage = new Map(), mode = 'server', st
     'const tapWaits = () => () => {};',
     'const watchSync = () => {}, refreshYear = () => {}, refreshTimer = () => {}, paintTimer = () => {}, refreshDupeBadge = () => {};',
     'const document = {documentElement:{classList:{toggle() {}}}};',
-    apiSource, bootSource, 'return {api, boot, state, puts};',
+    linkSource, apiSource, bootSource, 'return {api, boot, state, puts};',
   ].join('\n');
   const run = new Function('window','fetch','indexedDB','localStorage','main',body);
   return { ...run({vestigoApp:{mode}, history, location},fetch,indexedDB,store,main), main, calls };
@@ -51,6 +60,38 @@ const allowed = { body: { auth_enabled:true, authenticated:true } };
 const offline = () => { throw new Error('offline'); };
 const ok = path => path === '/auth/status' ? allowed : {body:{ok:true}};
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('invitation and address links clear the fragment before checking the server, even on retry', async () => {
+  for (const [kind, heading] of [['join', 'Invitation unavailable'], ['check-household', 'Check the address']]) {
+    const location = new URL('https://example.test/#' + kind + '=' + 'a'.repeat(24));
+    const replacements = [], requests = [];
+    const history = { replaceState(_state, _title, path) {
+      replacements.push(path);
+      location.href = new URL(path, location).href;
+    } };
+    const c = client({ location, history, send(path, options) {
+      requests.push([path, location.hash, options.cache, options.redirect]);
+      return requests.length === 1 ? offline() : allowed;
+    } });
+    await c.boot();
+    assert.match(c.main.innerHTML, /Try again/);
+    c.main.onclick();
+    await tick();
+    assert.ok(c.main.innerHTML.includes(heading), c.main.innerHTML);
+    assert.deepEqual(replacements, ['/']);
+    assert.deepEqual(requests, Array(2).fill(['/auth/status', '', 'no-store', 'manual']));
+    assert.deepEqual(c.calls, ['/auth/status', '/auth/status']);
+  }
+});
+
+test('an offline status cannot stand in for a fresh household link check', async () => {
+  const location = new URL('https://example.test/#join=' + 'b'.repeat(24));
+  const c = client({ location, history: { replaceState() { location.hash = ''; } },
+    send: () => ({ ...allowed, headers: { 'X-Vestigo-Offline': '1' } }) });
+  await c.boot();
+  assert.match(c.main.innerHTML, /Try again/);
+  assert.deepEqual(c.calls, ['/auth/status']);
+});
 
 test('startup without an auth answer does not assume sign-in or start library requests', async () => {
   for (const send of [offline, () => ({ status:503 }), () => ({ body:{} })]) {
@@ -578,4 +619,86 @@ test('a truncated reply cannot confirm a write or hide an ordinary rejection',as
     const refused=client({send:()=>({status:409,body:{error:'Library changed'}})});
     await assert.rejects(refused.api('/sessions',{method}),e=>e.status===409&&e.message==='Library changed');
   }
+});
+
+test('a cancelled household badge read or ended grant cannot start another personal request', async () => {
+  const fn = src.match(/async function refreshDupeBadge\(\) \{[\s\S]*?\n\}/)[0];
+  const refresh = new Function('state', 'api', 'applyBadges', fn + '\nreturn refreshDupeBadge();');
+  const c = client({send:offline});
+  c.state.household = {device:'tablet'};
+  await refresh(c.state, c.api, () => {});
+  assert.deepEqual(c.calls, ['/logs?level=error&limit=1']);
+  // A restricted logs endpoint alone need not prevent a valid library badge.
+  for (const status of [401, 403]) {
+    const calls = [];
+    await refresh({household:{device:'tablet'}}, async path => {
+      calls.push(path);
+      if (calls.length === 1) throw Object.assign(new Error('Unavailable'), {status});
+      return {counts:{suggestions:1,double_counted:0,different_games:0}};
+    }, () => {});
+    assert.equal(calls.length, status === 401 ? 1 : 2);
+  }
+});
+
+test('a live Household status retires solo phone answers even before a new page opens', async () => {
+  const stores = {db:new Map(), storage:new Map()};
+  const game = {items:[{title:'Lantern Lake'}]};
+  let send = path => path === '/games' ? {body:game} : ok(path);
+  const phone = client({...stores, send:path => send(path)});
+  await phone.boot();
+  await phone.api('/games');
+  await tick();
+  send = offline;
+  assert.deepEqual(await phone.api('/games'), game);
+
+  // The server was converted from another device. The status request finishes
+  // before navigation, and then this phone loses its connection.
+  send = () => ({headers:{'X-Vestigo-Household':'1'},
+    body:{runtime:'server', auth_enabled:true, authenticated:false, household:{}}});
+  await phone.api('/auth/status');
+  send = offline;
+  await assert.rejects(phone.api('/games'), e => e.offline === true);
+  const cold = client({...stores, send:offline});
+  await cold.boot();
+  assert.match(cold.main.innerHTML, /Try again/);
+  assert.deepEqual(cold.calls, ['/auth/status']);
+});
+
+for (const html of [false, true]) {
+  test(`a marked ${html ? 'plain text' : 'JSON'} game error retires solo phone access before a status check`, async () => {
+    const stores = { db: new Map(), storage: new Map() };
+    const game = { items: [{ title: 'Saved game' }] };
+    let send = path => path === '/games' ? { body: game } : ok(path);
+    const phone = client({ ...stores, send: path => send(path) });
+    await phone.boot();
+    await phone.api('/games');
+    await tick();
+    send = offline;
+    assert.deepEqual(await phone.api('/games'), game);
+    send = () => ({ headers: { 'X-Vestigo-Household': '1' }, status: 503,
+      ...(html ? { text: 'Server unavailable' } : { body: { error: 'Try again' } }) });
+    await assert.rejects(phone.api('/games'));
+    send = offline;
+    await assert.rejects(phone.api('/games'), e => e.offline === true);
+    const cold = client({ ...stores, send: offline });
+    await cold.boot();
+    assert.match(cold.main.innerHTML, /Try again/);
+    assert.deepEqual(cold.calls, ['/auth/status']);
+  });
+}
+
+test('an older solo status arriving after the first Household game response cannot reopen phone storage', async () => {
+  const stores = { db: new Map(), storage: new Map() };
+  let send = ok;
+  const phone = client({ ...stores, send: path => send(path) });
+  await phone.boot();
+  const reply = Promise.withResolvers();
+  send = path => path === '/auth/status' ? reply.promise
+    : { headers: { 'X-Vestigo-Household': '1' }, status: 503, body: { error: 'Try again' } };
+  const pending = phone.api('/auth/status');
+  await assert.rejects(phone.api('/games'));
+  reply.resolve({ body: { ...allowed.body, runtime: 'server' } });
+  await assert.rejects(pending, /Session changed/);
+  assert.equal(stores.storage.has('vestigo-offline-library'), false);
+  assert.equal(stores.storage.get('vestigo-household-live'), '1');
 });

@@ -36,6 +36,7 @@ const TABLES = [
   { name: 'dismissed_duplicates', pk: ['key'], by: 'keys', col: 'key' },
   // only for fixes that can remove whole copies (deleting a game): what cascades with them
   { name: 'achievements', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
+  { name: 'achievement_progress', pk: ['entry_id', 'ach_id'], by: 'entries', col: 'entry_id', deep: true },
   { name: 'snapshots', pk: ['id'], by: 'entries', col: 'entry_id', deep: true },
 ];
 const ORDER = TABLES.map((t) => t.name);
@@ -133,7 +134,7 @@ function capture(db, scope) {
 // (inference, the saved rows of a confirmed estimate) are never put back as they were. An undo
 // puts back what you set and dates the history again from it, so it can never leave rows that
 // no longer add up (an older fix undone after a newer one, a re-dating since the fix).
-const DERIVED_HIST = new Set(['inference']);
+const DERIVED_HIST = new Set(['inference', 'told_parts']);
 const derived = (t, row) => t.name === 'sessions' && row.source === 'inferred';
 /** hist as you set it: without what dating it wrote. */
 function histInputs(json) {
@@ -476,6 +477,8 @@ export function undoChange(db, id, { settings = null } = {}) {
           if (t.name === 'games' && now.created_at !== row.created_at) { blocked.games.add(row.id); kept++; }
           continue;
         }
+        // the sync it came from may be gone since (its account, or an old one that changed nothing: sync/trim.js)
+        if (row.sync_id != null && !db.prepare('SELECT 1 FROM syncs WHERE id = ?').get(row.sync_id)) row.sync_id = null;
         try { db.prepare(`INSERT INTO ${t.name}(${cols.map((x) => `"${x}"`).join(',')}) VALUES (${inList(cols.length)})`).run(...rowArgs(cols, row)); } catch { kept++; }
         touchedGames.add(t.name === 'games' ? row.id : row.game_id);
         if (t.name !== 'entries' && row.entry_id != null) touchedEntries.add(row.entry_id);
@@ -521,7 +524,7 @@ export function undoChange(db, id, { settings = null } = {}) {
                 throw Object.assign(new Error('Undo the newer hours correction first.'), { status: 409 });
               }
               // (what was said of single rows of the dated history goes back row by row: the others stay)
-              if (key === 'left_out' || key === 'row_edits') {
+              if (key === 'left_out' || key === 'row_edits' || key === 'removed_rows') {
                 const at = (list, x) => JSON.stringify((list || []).find((y) => y[0] === x[0] && y[1] === x[1]) ?? null);
                 const differs = (x) => at(W[key], x) !== at(M[key], x);
                 const list = (N[key] || []).filter((x) => !differs(x) || at(M[key], x) !== JSON.stringify(x));

@@ -25,8 +25,8 @@ const DAY_MS = 86_400_000;
  */
 export function signInNote(a, now = Date.now()) {
   if (!a?.enabled || a.sign_in?.waiting) return null;
-  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop', 'gaseous'].includes(a.platform);
-  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : a.platform === 'guildwars2' ? 'API key' : ['questarr', 'gaseous'].includes(a.platform) ? 'username and password' : 'Web API key'}` : 'sign in again';
+  const keyed = ['steam', 'retroachievements', 'romm', 'guildwars2', 'questarr', 'gamescrobbler', 'drop', 'gaseous', 'bungie'].includes(a.platform);
+  const what = a.platform === 'psn' ? 'paste a new NPSSO token' : keyed ? `check the ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : ['guildwars2', 'bungie'].includes(a.platform) ? 'API key' : ['questarr', 'gaseous'].includes(a.platform) ? 'username and password' : 'Web API key'}` : 'sign in again';
   const todo = `${what.charAt(0).toUpperCase()}${what.slice(1)} to keep syncing`;
   if (a.sign_in?.problem) {
     const title = `${a.name} turned down the saved ${['romm', 'gamescrobbler', 'drop'].includes(a.platform) ? 'token' : keyed ? 'key' : 'sign-in'}`;
@@ -59,11 +59,17 @@ export function scheduleFields(s, prefix = '') {
     </div>`;
 }
 
+/** Only the boxes the chosen kind of schedule needs. */
+export function showScheduleFields(root, prefix = '') {
+  const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
+  root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
+}
+
 export function bindScheduleFields(root, prefix = '') {
   const sel = root.querySelector(`[name=${prefix}schedule_mode]`);
   if (!sel) return;
-  const upd = () => root.querySelectorAll('[data-when]').forEach((el) => { el.style.display = el.dataset.when.split(' ').includes(sel.value) ? '' : 'none'; });
-  sel.addEventListener('change', upd); upd();
+  sel.addEventListener('change', () => showScheduleFields(root, prefix));
+  showScheduleFields(root, prefix);
 }
 
 export function readSchedule(root, prefix = '') {
@@ -84,6 +90,7 @@ function capabilityTable(info) {
 /** Step 2 and 3 of "What happens next": what this service can say about the past, and about new play. */
 function whatHappens(info) {
   const label = esc(info.label);
+  if (info.group === 'stats') return ['The numbers show on the game’s page and its series page. Your games, hours and history stay as they are.', 'They are read again at each check.'];
   const past = info.exact ? `Each session ${label} has is added on the day and at the time you played it.`
     : info.capabilities?.history_anchors || info.capabilities?.last_played ? `Hours from before today are dated from what ${label} reports, so your charts don’t start with one huge day.`
       : `Hours from before today count in your totals. ${label} doesn’t say when you played them.`;
@@ -96,7 +103,7 @@ function whatHappens(info) {
 
 // The stores most people play on come first. The rest say what they are for: their names alone may
 // mean nothing to someone new.
-const FOR = {
+export const FOR = {
   retroachievements: 'Retro games in an emulator', lichess: 'Chess', chesscom: 'Chess', guildwars2: 'One online game', tetrio: 'One online puzzle game',
   gamescrobbler: 'PC games from Epic, GOG, EA, Ubisoft and Battle.net', romm: 'Retro games', gamevault: 'PC games', drop: 'PC games', gaseous: 'Retro games in the browser', questarr: 'Any game',
   activitywatch: 'Any PC game, by the program that runs',
@@ -104,17 +111,21 @@ const FOR = {
   homeassistant: 'Any game a sensor there names',
   onlinego: 'The board game Go',
   tachi: 'Rhythm games',
+  itch: 'PC games from the itch app',
   lishogi: 'Shogi (Japanese chess)',
   muos: 'Retro games on a muOS handheld',
   zaparoo: 'Retro games on a MiSTer or handheld',
+  bungie: 'Your numbers in both Destiny games, no hours',
 };
 export function pickGroups(list, linked = []) {
   const here = (p) => { const n = linked.filter((a) => a.platform === p.id).length; return n ? `<span class="badge good" style="margin-left:8px">${n === 1 ? 'Connected' : `${n} connected`}</span>` : ''; };
   const row = (p) => `<button data-p="${p.id}">${platIcon(p.id, 38)}<div><b>${esc(p.label)}</b>${here(p)}<div class="tiny muted">${FOR[p.id] ? `${FOR[p.id]}. Needs: ` : ''}${esc(FOR[p.id] && p.need ? p.need.charAt(0).toLowerCase() + p.need.slice(1) : p.need || 'Automatic sync')}${p.minutes ? ` · about ${p.minutes} min` : ''}</div></div>${icon('chevR', 'plat-chev')}</button>`;
   const stores = list.filter((p) => p.group === 'store');
   const own = list.filter((p) => p.group === 'server');
-  const more = list.filter((p) => !stores.includes(p) && !own.includes(p));
+  const numbers = list.filter((p) => p.group === 'stats');
+  const more = list.filter((p) => !stores.includes(p) && !own.includes(p) && !numbers.includes(p));
   return stores.map(row).join('') + (more.length ? `<h3 class="plat-for">Other places you play</h3>${more.map(row).join('')}` : '')
+    + (numbers.length ? `<h3 class="plat-for">Stats for one game</h3>${numbers.map(row).join('')}` : '')
     + (own.length ? `<details class="plat-own"><summary>Servers and tools you run yourself <span class="muted">(${own.length})</span></summary><div>${own.map(row).join('')}</div></details>` : '');
 }
 
@@ -126,7 +137,8 @@ function secondAccount(info, names) {
   return `<p class="small acc-second" style="margin:0"><b>${names.length === 1 ? `“${esc(names[0])}” is already connected.` : `${names.length} ${esc(info.label)} accounts are already connected.`}</b> This adds another, with its own games and hours. ${how}</p>`;
 }
 
-export async function accountModal(platforms, existing = null, label = existing?.name, linked = []) {
+/** `only`: the one service to connect, asked for by name (/accounts?add=steam), so there is no list to choose from. */
+export async function accountModal(platforms, existing = null, label = existing?.name, linked = [], only = null) {
   // the app's sample library has no services to sign in to: say where to do it, not an empty list
   if (window.vestigoApp?.demo) {
     modal({
@@ -138,6 +150,7 @@ export async function accountModal(platforms, existing = null, label = existing?
   const inApp = Boolean(window.vestigoApp);
   const pick = (p) => {
     const info = platforms.find((x) => x.id === p);
+    const connect = info.group === 'stats' ? 'Connect' : 'Connect & import';
     const a = existing || { config: {}, name: info.label, enabled: true, schedule: null };
     // (a key says new-password: browsers ignore "off" there, fill in your password for this site, and Save would put it over the key)
     modal({
@@ -154,20 +167,20 @@ export async function accountModal(platforms, existing = null, label = existing?
           ${f.type === 'select' ? `<select class="input" id="acc-field-${f.key}" name="cfg_${f.key}">${f.options.map((o) => `<option value="${esc(o)}" ${(a.config[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${esc(o[0].toUpperCase() + o.slice(1))}</option>`).join('')}</select>`
             : f.type === 'textarea' ? `<textarea class="input" id="acc-field-${f.key}" name="cfg_${f.key}" rows="4" placeholder="${esc(f.placeholder || '')}" autocomplete="off" autocapitalize="none" spellcheck="false">${esc(a.config[f.key] ?? '')}</textarea>`
             : `<input class="input" id="acc-field-${f.key}" name="cfg_${f.key}" ${f.key === 'url' ? 'data-address inputmode="url" ' : ''}type="${f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'}" value="${f.type === 'password' ? '' : esc(a.config[f.key] ?? '')}" placeholder="${f.type === 'password' && a.config[f.key] ? 'Saved' : esc(f.placeholder || '')}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}" autocapitalize="none" spellcheck="false">`}
-          ${f.type === 'password' && a.config[f.key] ? '<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it.</div>' : ''}
+          ${f.type === 'password' && a.config[f.key] ? `<div class="help">Leave blank to keep your saved sign-in. Paste a new one to replace it${info.fields.some((x) => x.key === 'url') ? ', or type it again if you change the address' : ''}.</div>` : ''}
           ${f.help ? `<div class="help">${linkify(state.runtime === 'ios' && f.key === 'presence' ? `Checks what you are playing while ${BRAND.name} is open, so those sessions get exact start and end times.` : (inApp && f.app_help) || f.help)}</div>` : ''}${f.key === 'url' ? `<div class="help" id="acc-field-${f.key}-hint" aria-live="polite"></div>` : ''}</div>${f.more && f.more !== all[i + 1]?.more ? '</div></details>' : ''}`).join('')}
         ${info.push ? `<div class="card small" style="padding:12px">Push totals with <code>POST /api/v1/accounts/${existing ? existing.id : ':id'}/report</code> — see the <a href="/api" data-link class="link">API page</a>.</div>` : `
-        ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
+        ${state.runtime === 'ios' ? '' : `<div class="setting" style="padding:0;border:0"><div><div class="t">Its own check times</div><div class="d">Check this account on a different schedule from your other accounts</div></div><label class="switch"><input type="checkbox" switch id="acc-own" ${a.schedule ? 'checked' : ''}><span></span></label></div>
         <div id="acc-sched" class="stack ${a.schedule ? '' : 'hide'}">${scheduleFields(a.schedule || state.settings || {}, 'a_')}</div>`}`}
         <div id="acc-test-r" class="small"></div>
         ${existing || info.push ? '' : `<div class="acc-next small"><b>What happens next</b><ol>
-          <li>${BRAND.name} checks your details and imports the games and playtime this platform shares.</li>
+          <li>${BRAND.name} checks your details and ${info.group === 'stats' ? 'reads your numbers' : 'imports the games and playtime this platform shares'}.</li>
           <li>${whatHappens(info)[0]}</li>
           <li>${whatHappens(info)[1]}</li>
         </ol></div>`}
         <details><summary class="small muted" style="cursor:pointer">What ${esc(info.label)} provides &amp; its limits</summary>${info.about ? `<p class="small muted">${esc(info.notes)}</p>` : ''}${capabilityTable(info)}</details>
       </form>`,
-      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Unlink account" title="Unlink account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : 'Connect & import'}</button>`,
+      foot: `${existing ? `<button class="btn danger" id="acc-del" aria-label="Disconnect account" title="Disconnect account">${icon('trash')}</button>` : ''}<span class="grow"></span>${info.push ? '' : '<button class="btn" id="acc-test">Test</button>'}<button class="btn primary" id="acc-save">${existing ? 'Save' : connect}</button>`,
       onMount(el, close) {
         bindScheduleFields(el, 'a_');
         bindAddressHints(el, info.label);
@@ -252,7 +265,7 @@ export async function accountModal(platforms, existing = null, label = existing?
           fieldProblem(form);
           el.querySelector('#acc-test-r').replaceChildren();
           const sv=el.querySelector('#acc-save');
-          if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent='Connect & import'; }
+          if (sv.dataset.anyway) { delete sv.dataset.anyway; sv.textContent=connect; }
         });
         el.querySelector('#acc-test')?.addEventListener('click', async (ev) => {
           const ticket=revision;
@@ -267,8 +280,9 @@ export async function accountModal(platforms, existing = null, label = existing?
             }
             const r = await api('/accounts/test', { method: 'POST', body: { ...body, ...(existing ? { account_id: existing.id } : {}) } });
             if (ticket!==revision || !visible()) return;
-            out.innerHTML = `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${plural(r.games, 'game')}, ${r.played} played, ${fmtHours(r.minutes)}h total.
-              <div class="muted">${r.with_dates} of ${r.games} titles have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
+            out.innerHTML = info.group === 'stats' ? `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b>${r.stats ? `. Found ${plural(r.stats, 'number')} about you.` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`
+              : `<div class="card" style="padding:12px;border-color:var(--good)"><b style="color:var(--good)">✓ Connected</b> — ${plural(r.games, 'game')}, ${r.played} played, ${fmtHours(r.minutes)}h total.
+              <div class="muted">${r.with_dates} of ${plural(r.games, 'title')} have play dates for dating your history${r.account_created_at ? ` · account created ${fmtDate(r.account_created_at, { year: 'numeric', month: 'short' })}` : ''}${r.presence ? ` · presence: ${esc(r.presence)}` : ''} · ${r.api_calls} API calls</div>
               ${r.sample?.length ? `<div class="muted">e.g. ${r.sample.map(esc).join(', ')}</div>` : ''}${r.warning ? `<div style="color:var(--warn)">${esc(r.warning)}</div>` : ''}</div>`;
           } catch (e) { if (ticket===revision && visible() && !atField(e)) out.innerHTML = `<div role="alert" class="card" style="padding:12px;border-color:var(--bad);color:var(--bad)">${esc(syncMessage(e.message))}</div>`; } finally { if (!form.inert && save.isConnected) b.disabled = false; b.textContent = 'Test'; }
         });
@@ -281,7 +295,7 @@ export async function accountModal(platforms, existing = null, label = existing?
           const valid=()=>{
             if (ticket===revision && visible()) return true;
             b.disabled=false;
-            b.textContent=existing ? 'Save' : 'Connect & import';
+            b.textContent=existing ? 'Save' : connect;
             return false;
           };
           const body = changes();
@@ -300,7 +314,7 @@ export async function accountModal(platforms, existing = null, label = existing?
                   if (!valid()) return;
                   if (atField(e, ' Nothing was saved.')) {
                     b.disabled = false;
-                    b.textContent = 'Connect & import';
+                    b.textContent = connect;
                     return;
                   }
                   const outage=e.status===502 || e.status===503 || e.status===504;
@@ -308,7 +322,7 @@ export async function accountModal(platforms, existing = null, label = existing?
                   out.scrollIntoView?.({ block: 'nearest' });
                   if (outage) b.dataset.anyway = '1';
                   b.disabled = false;
-                  b.textContent = outage ? 'Connect anyway' : 'Connect & import';
+                  b.textContent = outage ? 'Connect anyway' : connect;
                   return;
                 }
               }
@@ -317,7 +331,7 @@ export async function accountModal(platforms, existing = null, label = existing?
               const since = Date.now();
               const created = await api('/accounts', { method: 'POST', body });
               if (!(created?.id > 0) || created.platform !== p) return review();
-              toast(info.push ? 'Account created · waiting for the first report' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : 'Connected — importing your library…');
+              toast(info.push ? 'Account created · waiting for the first report' : info.fields.some((f) => f.sign_in) ? 'Saved — checking the sign-in and importing your library…' : info.group === 'stats' ? 'Connected. Reading your numbers…' : 'Connected — importing your library…');
               if (!info.push) {
                 syncStarted(created.id, since);
                 setTimeout(() => watchSync(), 1000);
@@ -342,10 +356,11 @@ export async function accountModal(platforms, existing = null, label = existing?
           ].filter(Boolean).join(' and ');
           const hidden = a.hidden_games ? ` This account includes ${plural(a.hidden_games,'hidden game')}.` : '';
           const pause = !a.push && a.enabled ? ' To stop automatic checks and keep everything, cancel and choose Pause.' : '';
-          const message = `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
+          const message = info.group === 'stats' ? `<strong>Unlink <bdi>${esc(label)}</bdi>?</strong><br><br>Its numbers leave your game pages. Your games, hours and history stay. Connect it again to bring the numbers back.`
+            : `<strong>Disconnect <bdi>${esc(label)}</bdi>?</strong> This cannot be undone.${hidden}<br><br>` +
             `This removes ${time ? `<strong>${time}</strong>, plus ` : ''}this account’s sessions, session notes and achievements. Reconnecting may only restore totals.${pause}<br><br>` +
             'Your other accounts and manual plays stay. Games with your own status, dates, rating, game notes, favorite, custom name or chosen IGDB match stay too.';
-          if (!(await confirmBox(message, { ok: 'Unlink & delete', danger: true, title: 'Unlink account?' }))) return;
+          if (!(await confirmBox(message, { ok: 'Disconnect & delete', danger: true, title: 'Disconnect account?' }))) return;
           ++revision;
           el.inert=true;
           try {
@@ -365,6 +380,7 @@ export async function accountModal(platforms, existing = null, label = existing?
     });
   };
   if (existing) return pick(existing.platform);
+  if (platforms.some((p) => p.id === only)) return pick(only);
   modal({
     title: 'Connect an account',
     body: `<p class="small muted" style="margin:0 0 12px">${BRAND.name} reads your play with sign-ins you make yourself. They stay with your library and are only used to read your own play. Connect as many as you like, also two or more of the same service.</p>
@@ -446,6 +462,7 @@ export async function accounts(view, stale) {
   const nQuiet = syncs.filter(quiet).length;
   if (stale()) return;
   const labels = accountLabels(accs);
+  const statsOnly = (a) => platforms.some((p) => p.id === a.platform && p.group === 'stats');
   const scheduled = accs.filter(a => !a.push);
   const canSyncAll = scheduled.some(a => a.enabled);
   const mixed = scheduled.length && scheduled.length < accs.length;
@@ -477,21 +494,22 @@ export async function accounts(view, stale) {
         return `<div class="small row wrap acct-signin" style="gap:8px;color:var(--${n.level === 'bad' ? 'bad' : 'warn'})">${said ? '<span class="grow"></span>' : `<span class="grow">${esc(n.text)}.</span>`}<button class="btn sm primary" data-edit="${a.id}">${icon('key')}${esc(n.act)}</button></div>`;
       })()}
       ${a.push && !a.enabled ? '<p class="small muted">Reports are paused. Choose Resume, then send the latest totals from your tracker. Reports sent while paused aren’t saved.</p>' : ''}
-      ${a.enabled && a.history_model ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
+      ${a.enabled && a.history_model && !statsOnly(a) ? `<div class="small muted" title="${esc(`How ${plat(a.platform).label} reports history: totals update ${a.history_model.update} · last played = ${a.history_model.last_played}${a.history_model.counters.length ? ` · ${a.history_model.counters.join(', ')}` : ''}`)}">${esc(a.history_model.plain || `Hours update ${a.history_model.update}`)}.</div>` : ''}
       ${a.enabled && !a.push && a.presence ? `<div class="small muted row" style="gap:6px">${a.presence.enabled ? (a.presence.error ? `<span style="color:var(--warn)">Presence: ${esc(syncMessage(a.presence.error))}</span>` : `<span class="live-dot" style="animation:none;background:${a.presence.last_poll ? 'var(--good)' : 'var(--dim)'}"></span>${state.runtime === 'ios' ? 'Live while open' : 'Live presence every ' + (Math.round(a.presence.interval_sec / 60) || 1) + ' min'}${a.presence.last_poll ? ` · checked ${ago(a.presence.last_poll)}` : ''}`) : 'Live presence off'}</div>` : ''}
+      ${a.enabled && a.achievements_private ? '<div class="small" style="color:var(--warn)">Steam keeps your achievements private. In Steam, open Edit Profile, then Privacy Settings, and set “Game details” to Public. They are read at the next sync.</div>' : ''}
       ${a.hourly_limit ? `<div class="small muted">API this hour: ${a.api_usage_hour.calls}/${a.hourly_limit}<div class="meter" style="margin-top:4px"><i class="${a.api_usage_hour.calls > a.hourly_limit * 0.8 ? 'hot' : ''}" style="width:${Math.min(100, (a.api_usage_hour.calls / a.hourly_limit) * 100)}%"></i></div></div>` : ''}
-      <div class="meta"><div><b>${(a.title_count ?? a.games ?? 0).toLocaleString()}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>
+      ${statsOnly(a) ? `<p class="small muted">${a.last_sync_at ? `Read ${ago(a.last_sync_at)}${a.next_sync_at && a.enabled ? `, next ${ago(a.next_sync_at)}` : ''}. ` : ''}Its numbers are on the game’s page and its series page. It adds no hours.</p>` : `<div class="meta"><div><b>${(a.title_count ?? a.games ?? 0).toLocaleString()}</b><span>${(a.title_count ?? a.games) === 1 ? 'game' : 'games'}</span></div><div><b>${fmtMin(a.minutes ?? 0, {precise:true})}</b><span>lifetime</span></div><div><b>${a.last_sync_at ? ago(a.last_sync_at) : 'never'}</b><span>${a.push ? 'last report' : state.runtime === 'ios' ? 'last sync' : a.next_sync_at && a.enabled ? `next ${ago(a.next_sync_at)}` : 'last sync'}</span></div></div>`}
       ${a.hidden_games || a.excluded_minutes ? `<p class="small muted">${[a.hidden_games && plural(a.hidden_games,'hidden game'), a.excluded_minutes && `${fmtMin(a.excluded_minutes,{precise:true})} excluded from totals`].filter(Boolean).join(' · ')}</p>` : ''}
       ${a.push && a.enabled ? '<div class="small muted">Pause stops incoming reports and live updates. Your saved games stay.</div>' : ''}
       <div class="row wrap acct-acts">
         ${a.push ? '' : `<button class="btn sm${a.syncing ? ' loading' : ''}" data-sync="${a.id}" ${a.syncing ? 'disabled' : ''}>${icon('sync')}<span class="lbl" data-idle="Sync now">${a.syncing ? 'Syncing…' : 'Sync now'}</span></button>`}
         <button class="btn sm ghost" data-edit="${a.id}">${icon('edit')}Edit</button>
         <button class="btn sm ghost" data-toggle="${a.id}">${icon(a.enabled ? 'pause' : 'play')}${a.enabled ? 'Pause' : 'Resume'}</button>
-        <a class="btn sm ghost" href="/library?account_id=${a.id}&amp;played=" data-link>${icon('library')}Games</a>
+        ${statsOnly(a) ? '' : `<a class="btn sm ghost" href="/library?account_id=${a.id}&amp;played=" data-link>${icon('library')}Games</a>`}
       </div></div>`).join('')}</div>`
     : `<div class="card">${emptyState('accounts', 'No accounts yet', 'Connect Steam, Xbox, PlayStation, Nintendo or another service you play on. The first sync imports your library and existing playtime as history; later syncs turn new playtime into sessions.', `<button class="btn primary" id="acc-add2">${icon('plus')}Connect an account</button>`)}</div>`}
     <details class="card plat-reports" style="margin-top:16px"><summary style="cursor:pointer"><h2 style="display:inline">What each platform reports</h2> <span class="small muted plat-how">and how ${BRAND.name} uses it</span></summary>
-      <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
+      <div class="grid grid-2" style="margin-top:14px">${platforms.map((p) => `<div><div class="row" style="margin-bottom:6px"><span class="dot" style="background:${plat(p.id).color};width:10px;height:10px"></span><h3>${esc(p.label)}</h3></div><p class="small muted" style="margin:0 0 6px">${esc(p.notes)}</p>${p.history_model && p.group !== 'stats' ? `<div class="small" style="margin-bottom:6px"><b>Reporting model:</b> totals update ${esc(p.history_model.update)}; last played = ${esc(p.history_model.last_played)}${p.history_model.counters.length ? `; extra counters: ${esc(p.history_model.counters.join(', '))}` : ''}${p.history_model.grouping ? `; versions grouped by ${esc(p.history_model.grouping)}` : ''}</div>` : ''}${capabilityTable(p)}</div>`).join('')}</div>
     </details>
     <div class="card${syncs.length ? '' : ' hide'}" style="margin-top:16px"><div class="card-h"><h2>Sync history</h2></div>
       <div class="scroll-x"><table class="tbl stack sh-tbl${nQuiet && nQuiet < syncs.length ? '' : ' all'}"><thead><tr><th>When</th><th>Account</th><th>Result</th><th>Games</th><th>Sessions</th><th>Played</th><th>History</th></tr></thead><tbody>
@@ -510,7 +528,8 @@ export async function accounts(view, stale) {
   });
   $('#acc-add')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
   $('#acc-add2')?.addEventListener('click', () => accountModal(platforms, null, undefined, accs));
-  if (new URLSearchParams(location.search).get('add')) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs); }
+  const add = new URLSearchParams(location.search).get('add');
+  if (add) { history.replaceState(history.state, '', '/accounts'); accountModal(platforms, null, undefined, accs, add); }
   view.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-sync],[data-edit],[data-toggle],[data-join]');
     if (!b) return;

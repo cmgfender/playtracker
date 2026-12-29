@@ -90,7 +90,7 @@ describe('the widgets and the TV', () => {
     assert.deepEqual(s.hide, ['streaks', 'comparisons']);
     assert.equal(s.week.streaks, null);
     assert.equal(s.year_stats.streaks, null);
-    assert.ok([...s.milestones.reached, ...s.milestones.coming].every((m) => m.kind !== 'streak'));
+    assert.ok([...s.milestones.reached, ...s.milestones.best, ...s.milestones.coming].every((m) => m.kind !== 'streak'));
     assert.ok(s.records.highlights.every((x) => x.id !== 'longest_streak'));
     assert.equal(s.week.total_minutes, whole.showcase.week.total_minutes);
     // the API's own answers stay whole

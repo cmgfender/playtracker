@@ -113,17 +113,179 @@ describe('the iPhone app answers as iOS does', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a session swiped to the left opens to edit; a small or upright drag does nothing', async () => {
+  test('a sheet under a finger: the page comes out of the dark, a pull upward gives a little, a throw carries on', async () => {
+    const h = await inApp(`/game/${gameId}`);
+    try {
+      await h.page.locator('#g-more').tap();
+      await h.page.waitForSelector('.modal #g-fixes');
+      await h.page.waitForTimeout(450); // (it has come up)
+      const dim = () => h.page.evaluate(() => Number(getComputedStyle(document.querySelector('.overlay')).backgroundColor.match(/[\d.]+(?=\))/)[0]));
+      assert.equal(await dim(), 0.35);
+      // held halfway down: half as dark, and the sheet is where the finger is
+      const held = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const el = m.querySelector('#g-fixes');
+        const r = el.getBoundingClientRect(); const x = r.left + 40; const y = r.top + 10; const half = Math.round(m.offsetHeight / 2);
+        const fire = (type, to) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: to }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+        fire('touchstart', y);
+        for (let i = 1; i <= 10; i++) { fire('touchmove', y + half * i / 10); await new Promise((f) => setTimeout(f, 30)); }
+        const at = { y: new DOMMatrix(getComputedStyle(m).transform).m42, half, dim: Number(getComputedStyle(m.parentElement).backgroundColor.match(/[\d.]+(?=\))/)[0]) };
+        await new Promise((f) => setTimeout(f, 200)); // the finger rests, then lifts: nothing is thrown, and past a third it closes
+        fire('touchmove', y + 20); await new Promise((f) => setTimeout(f, 200));
+        fire('touchend', y + 20);
+        return at;
+      });
+      assert.equal(held.y, held.half);
+      assert.ok(Math.abs(held.dim - 0.175) < 0.01, `dimmed ${held.dim}`);
+      // (brought back up to 20px and let go at rest: it stays, in its place and as dark as before)
+      await waitUntil(() => h.page.evaluate(() => document.querySelector('.modal').style.transform === ''), { message: 'back in place' });
+      assert.equal(await h.page.locator('.overlay:not(.closing)').count(), 1);
+      await waitUntil(async () => await dim() === 0.35, { message: 'dark again' });
+      // its top bar pulled upward: it gives a little and no more, and comes back
+      const up = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const mh = m.querySelector('.mh');
+        const r = mh.getBoundingClientRect(); const x = r.left + 60; const y = r.top + 20;
+        const fire = (type, to) => mh.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', button: 0, clientX: x, clientY: to }));
+        mh.setPointerCapture = () => {}; // (no such finger to hold on to here)
+        fire('pointerdown', y); fire('pointermove', y - 100);
+        const a = new DOMMatrix(getComputedStyle(m).transform).m42;
+        fire('pointermove', y - 5000);
+        const b = new DOMMatrix(getComputedStyle(m).transform).m42;
+        const under = getComputedStyle(m).boxShadow;
+        fire('pointerup', y - 5000);
+        return { a, b, under };
+      });
+      assert.equal(up.a, -25);
+      assert.equal(up.b, -40);
+      assert.match(up.under, /0px 60px 0px/, 'the sheet goes on below its edge');
+      await waitUntil(() => h.page.evaluate(() => document.querySelector('.modal').style.transform === ''), { message: 'back in place' });
+      assert.equal(await h.page.locator('.overlay:not(.closing)').count(), 1);
+      // thrown downward from near its top: closes, the rest of the way at that speed
+      const out = await h.page.evaluate(async () => {
+        const m = document.querySelector('.modal'); const el = m.querySelector('#g-fixes');
+        const r = el.getBoundingClientRect(); const x = r.left + 40; const y = r.top + 10;
+        const fire = (type, to) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: to }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+        fire('touchstart', y);
+        for (let i = 1; i <= 4; i++) { fire('touchmove', y + 20 * i); await new Promise((f) => setTimeout(f, 16)); }
+        fire('touchend', y + 80);
+        return { ms: parseFloat(m.style.getPropertyValue('--out-ms')), closing: m.parentElement.classList.contains('closing'), run: getComputedStyle(m).animationDuration };
+      });
+      assert.ok(out.closing, 'a short, quick throw closes it');
+      assert.ok(out.ms >= 140 && out.ms <= 300, `${out.ms}ms`);
+      assert.equal(parseFloat(out.run) * 1000, out.ms);
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'gone' });
+    } finally { await h.close(); }
+  });
+
+  test('a session swiped to the left shows Edit and Delete, which stay; a small or upright drag does nothing', async () => {
     const h = await inApp('/sessions');
     try {
       const row = '#s-list .sess:has([data-edit-session])';
       await drag(h.page, row, -40, 0, 12);
       await drag(h.page, row, -10, 120);
       await h.page.waitForTimeout(350);
-      assert.equal(await h.page.locator('.modal, .sess-act').count(), 0);
-      await drag(h.page, row, -190, 0);
+      assert.equal(await h.page.locator('.modal, .sess-acts').count(), 0);
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(450);
+      // open, as wide as its two actions, and nothing was opened or asked
+      assert.equal(await h.page.locator('.modal').count(), 0);
+      const at = await h.page.evaluate((sel) => {
+        const r = document.querySelector(sel); const acts = r.querySelector('.sess-acts');
+        const box = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), Math.round(b.height)]; };
+        return { moved: Math.round(new DOMMatrix(getComputedStyle(r).transform).m41), words: [...acts.children].map((x) => x.textContent),
+          edit: box(acts.children[0]), del: box(acts.children[1]), row: box(r), clip: getComputedStyle(r.closest('.card')).overflowX, wide: document.documentElement.scrollWidth - innerWidth };
+      }, row);
+      assert.equal(at.moved, -152);
+      assert.equal(at.words[0], 'Edit');
+      assert.match(at.words[1], /^(Delete|Remove)$/);
+      assert.equal(at.edit[0], at.row[1], 'Edit starts where the row ends');
+      assert.equal(at.del[0], at.edit[1]);
+      assert.ok(at.edit[2] >= 44 && at.row[2] - at.edit[2] <= 1, 'as tall as the row (above its hairline)');
+      assert.equal(at.clip, 'clip');
+      assert.equal(at.wide, 0, 'the page is no wider for it');
+      // a touch anywhere else closes it, and opens nothing
+      await drag(h.page, '.page-h, h1', 0, 0, 1);
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(await h.page.locator('.modal').count(), 0);
+      // Edit is the session's sheet
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-edit').click();
+      await h.page.waitForSelector('.modal #s-save');
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+    } finally { await h.close(); }
+  });
+
+  test('a session swiped most of the way across asks what its Delete asks, and deletes nothing by itself', async () => {
+    const h = await inApp('/sessions');
+    try {
+      const row = '#s-list .sess:has([data-edit-session])';
+      const before = S.app.db.prepare('SELECT COUNT(*) n FROM sessions').get().n;
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-del').click();
       await h.page.waitForSelector('.modal');
-      await waitUntil(async () => await h.page.locator('.sess-act').count() === 0, { message: 'the row is back' });
+      const asked = await h.page.locator('.modal h2, .modal .mh').first().innerText();
+      assert.match(asked, /Delete this .+ session\?|Take this .+ out of charts\?/);
+      await h.page.locator('.modal button[data-close]:visible').first().click();
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'closed' });
+      await drag(h.page, row, -260, 0);
+      await h.page.waitForSelector('.modal');
+      assert.match(await h.page.locator('.modal h2, .modal .mh').first().innerText(), /Delete this .+ session\?|Take this .+ out of charts\?/);
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(S.app.db.prepare('SELECT COUNT(*) n FROM sessions').get().n, before);
+    } finally { await h.close(); }
+  });
+
+  test('a game in the Library\'s list swiped to the left shows Add play and Favorite; a tap on the open row only closes it', async () => {
+    const h = await inApp('/library');
+    try {
+      await h.page.locator('#lib-view-t').tap();
+      const row = '#lib-items .lib-list > a.li';
+      await h.page.waitForSelector(row);
+      const id = Number(await h.page.locator(row).first().getAttribute('data-game'));
+      const fav = () => S.app.db.prepare('SELECT favorite FROM games WHERE id = ?').get(id).favorite;
+      const was = fav();
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(450);
+      const at = await h.page.evaluate((sel) => {
+        const r = document.querySelector(sel); const acts = r.querySelector('.sess-acts');
+        return { moved: Math.round(new DOMMatrix(getComputedStyle(r).transform).m41), words: [...acts.children].map((x) => x.textContent),
+          left: Math.round(acts.getBoundingClientRect().left - r.getBoundingClientRect().right), wide: document.documentElement.scrollWidth - innerWidth };
+      }, row);
+      assert.deepEqual(at, { moved: -152, words: ['Add play', was ? 'Unfavorite' : 'Favorite'], left: 0, wide: 0 });
+      // a tap on the open row closes it and stays on the Library
+      await h.page.locator(row).first().tap({ position: { x: 200, y: 20 } });
+      await waitUntil(async () => await h.page.locator('.sess-acts').count() === 0, { message: 'the row is back' });
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      // Favorite does what the held menu's does, with its Undo
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-fav').click();
+      await h.page.waitForSelector('.toast:has-text("favorites")');
+      assert.equal(fav(), was ? 0 : 1);
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      await h.page.locator('.toast button:has-text("Undo")').click();
+      await waitUntil(() => fav() === was, { message: 'undone' });
+      // (Favorite and its Undo each draw the list again: the next swipe is for the rows that stay)
+      await h.page.waitForSelector('.toast:has-text("Undone")');
+      await h.page.evaluate((sel) => new Promise((settled) => {
+        let seen = null; let since = 0;
+        const look = () => {
+          const now = document.querySelector(sel);
+          if (now !== seen) { seen = now; since = performance.now(); }
+          if (seen && !document.querySelector('#view[aria-busy]') && performance.now() - since > 600) settled(); else setTimeout(look, 50);
+        };
+        look();
+      }), `${row}[data-game="${id}"]`);
+      // Add play is the game's own sheet
+      await drag(h.page, row, -120, 0);
+      await h.page.locator('.sess-acts .sa-play').click();
+      await h.page.waitForSelector('.modal');
+      assert.equal(new URL(h.page.url()).pathname, '/library');
+      await h.page.locator('.modal button[data-close]:visible').first().click();
+      // while choosing games the rows only tick
+      await waitUntil(async () => await h.page.locator('.overlay').count() === 0, { message: 'closed' });
+      await h.page.locator('button:has-text("Select")').first().tap();
+      await drag(h.page, row, -120, 0);
+      await h.page.waitForTimeout(300);
+      assert.equal(await h.page.locator('.sess-acts').count(), 0);
     } finally { await h.close(); }
   });
 

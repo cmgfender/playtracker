@@ -18,6 +18,15 @@
 // "Not now" are not ratings, and are not read as one.
 import { memo } from './stats.js';
 import { baseOf } from './duplicates.js';
+import { reviewsFor } from './steamreviews.js';
+
+// Where IGDB's players gave no score, Steam's reviews stand in, on IGDB's scale: Steam's run from 30 to 97
+// where IGDB's run from 60 to 95. Measured on a real library, on ratings held back: a guess from the stand-in misses by
+// 0.53 stars, from IGDB's own score by 0.43, from neither by 0.57. Beside IGDB's it adds nothing (0.43), so it
+// is no clue of its own; and it is never learned from.
+const steamAs = (r) => ({ score: 47.4 + 0.41 * r.score, votes: Math.min(300, r.total), steam: r.percent });
+/** Fills in the score of games IGDB has none for. reviews: Map(id -> reviews). */
+export const standIn = (games, reviews) => games.map((g) => (g.score > 0 && g.votes > 0) || !reviews.get(g.id) ? g : { ...g, ...steamAs(reviews.get(g.id)) });
 
 export const MIN_RATINGS = 40;
 const NEWEST = 800; // ratings learned from at most, the games played last
@@ -58,36 +67,54 @@ function encode(g, clues) {
   return out;
 }
 
+/**
+ * encode() for these clues, each game worked out once: learning looks at every rated game ten times over.
+ * @param {{ score: boolean, tags: Record<string, number> }} clues
+ */
+function encoder(clues) {
+  const known = new Map();
+  return (g) => {
+    let list = known.get(g);
+    if (!list) known.set(g, list = encode(g, clues));
+    return list;
+  };
+}
+
 /** Ridge regression by coordinate descent, so clues that go together share what they explain. */
-function fit(rows, clues) {
+function fit(rows, clues, coded = encoder(clues)) {
   const base = mean(rows.map((r) => r.rating));
   const left = Float64Array.from(rows, (r) => r.rating - base);
   const known = new Map();
   rows.forEach((r, i) => {
-    for (const [key, x] of encode(r, clues)) {
+    for (const [key, x] of coded(r)) {
       let f = known.get(key);
       if (!f) known.set(key, f = { at: [], xs: [], penalty: key === 'score' ? OPEN : PENALTY, norm: 0, beta: 0 });
       f.at.push(i); f.xs.push(x); f.norm += x * x;
     }
   });
   const learned = [...known.values()].filter((f) => f.at.length > 1); // seen once: nothing to learn from
+  // (the innermost loops of all: written plainly, since the iPhone runs them without a compiler)
+  const n = left.length;
   let shift = 0;
   for (let pass = 0; pass < 12; pass++) {
-    const d = mean(left);
+    let d = 0;
+    for (let i = 0; i < n; i++) d += left[i];
+    d /= n;
     shift += d;
-    for (let i = 0; i < left.length; i++) left[i] -= d;
+    for (let i = 0; i < n; i++) left[i] -= d;
     for (const f of learned) {
+      const at = f.at; const xs = f.xs; const count = at.length;
       let sum = -f.penalty * f.beta;
-      for (let j = 0; j < f.at.length; j++) sum += f.xs[j] * left[f.at[j]];
+      for (let j = 0; j < count; j++) sum += xs[j] * left[at[j]];
       const step = sum / (f.norm + f.penalty);
       f.beta += step;
-      for (let j = 0; j < f.at.length; j++) left[f.at[j]] -= f.xs[j] * step;
+      for (let j = 0; j < count; j++) left[at[j]] -= xs[j] * step;
     }
   }
-  return (g) => {
+  return (g, code = null) => {
     let value = base + shift;
     const by = [];
-    for (const [key, x] of encode(g, clues)) {
+    for (const [key, x] of code ? code(g) : encode(g, clues)) {
       const f = known.get(key);
       if (!f?.beta) continue;
       value += f.beta * x;
@@ -98,12 +125,12 @@ function fit(rows, clues) {
 }
 
 /** Forecasts for games held out of what they were learned from, beside the usual rating's answer. */
-function test(rounds, clues) {
+function test(rounds, clues, coded) {
   const out = [];
   for (const [train, held] of rounds) {
-    const predict = fit(train, clues);
+    const predict = fit(train, clues, coded);
     const usual = middle(train.map((r) => r.rating));
-    for (const g of held) { const p = predict(g); if (p.by.length) out.push({ rating: g.rating, value: p.value, usual }); }
+    for (const g of held) { const p = predict(g, coded); if (p.by.length) out.push({ rating: g.rating, value: p.value, usual }); }
   }
   return out;
 }
@@ -139,13 +166,15 @@ export function learn(rated) {
 
   let best = null;
   for (const clues of CLUES) {
-    const a = test(mixed, clues); const b = test(later, clues);
-    // clues most rated games lack cannot be judged
-    if (a.length < Math.max(MIN_RATINGS, rows.length / 2) || b.length < MIN_RATINGS / 4) continue;
-    if (error(a) > BETTER * error(a, 'usual') || error(b) > BETTER * error(b, 'usual')) continue;
-    // compared on the same games: a set that covers fewer would be judged on easier ones
-    if (best && a.length < best.a.length * 0.98) continue;
-    if (best && (error(a) > RICHER * error(best.a) || error(b) > RICHER * error(best.b))) continue;
+    const coded = encoder(clues);
+    // clues most rated games lack cannot be judged; and, of those already found, a set that covers fewer games
+    // would be judged on easier ones
+    const fails = (x, least, than) => x.length < least || error(x) > BETTER * error(x, 'usual') || (than && error(x) > RICHER * error(than));
+    const a = test(mixed, clues, coded);
+    if (fails(a, Math.max(MIN_RATINGS, rows.length / 2, best ? best.a.length * 0.98 : 0), best?.a)) continue;
+    // (the second check is asked only of what passed the first: each learns five times over)
+    const b = test(later, clues, coded);
+    if (fails(b, MIN_RATINGS / 4, best?.b)) continue;
     best = { clues, a, b };
   }
   if (!best) return null;
@@ -202,10 +231,26 @@ export function forecasts(db, ids) {
   if (!model || !ids.length) return null;
   const list = JSON.stringify(ids);
   const tags = model.needs_tags ? tagsFor(db, 'game_id IN (SELECT value FROM json_each(?))', list) : null;
+  const meta = new Map(db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list).map((m) => [m.id, m]));
+  const games = ids.map((id) => ({ ...(meta.get(id) || { id }), tags: tags?.get(id) }));
+  const bare = games.filter((g) => !(g.score > 0 && g.votes > 0)).map((g) => g.id);
+  return answer(model, bare.length ? standIn(games, reviewsFor(db, bare)) : games);
+}
+
+/** The same for games that are not in the library: [{ id, score, votes, tags: { genre: [...] } }] as IGDB lists them. */
+export function forecastsOutside(db, games) {
+  const model = modelFor(db);
+  return model && answer(model, games);
+}
+
+function answer(model, games) {
   const of = new Map();
-  for (const m of db.prepare('SELECT game_id id, rating score, rating_count votes FROM game_meta WHERE game_id IN (SELECT value FROM json_each(?))').all(list)) {
-    const p = model.predict({ ...m, tags: tags?.get(m.id) });
-    if (p.by.length) of.set(m.id, { value: p.value, score: m.score, by: p.by });
+  for (const g of games) {
+    const p = model.predict(g);
+    if (p.by.length) of.set(g.id, { value: p.value, score: g.score, by: p.by, ...(g.steam ? { steam: g.steam } : {}) });
   }
   return { usual: model.usual, ratings: model.ratings, ranks: model.ranks, clues: model.clues, check: model.check, of };
 }
+
+/** How many ratings a forecast could learn from here. */
+export const ratedGames = (db) => db.prepare("SELECT COUNT(*) n FROM games WHERE rating > 0 AND status <> 'wishlist'").get().n;

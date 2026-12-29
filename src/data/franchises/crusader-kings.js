@@ -5,6 +5,7 @@ export default {
     about: "Paradox's strategy games about a medieval family rather than a country: build your dynasty, and play on as your heir.",
     start: 'Crusader Kings III, the latest.',
   },
+  endless: true,
   entries: [
     [2004, 'Crusader Kings'],
     [2012, 'Crusader Kings II'],

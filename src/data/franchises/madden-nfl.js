@@ -13,6 +13,7 @@ export default {
     about: "EA's American football game, named after coach and commentator John Madden and out every August. Each year's game replaces the last, and Ultimate Team starts over with it.",
     start: "Each year's game replaces the last: the newest is where the online modes are.",
   },
+  annual: true,
   entries: [
     [1988, 'John Madden Football'],
     [1990, 'John Madden Football (1990)', 'main', { aka: ['John Madden Football'] }],

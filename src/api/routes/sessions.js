@@ -1,7 +1,7 @@
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Entries (a game on one account) and sessions.
 import { createHash } from 'node:crypto';
-import { keepRowEdit, leaveOut, reinferMany } from '../../services/inference.js';
+import { forgetRow, keepRowEdit, leaveOut, reinferMany } from '../../services/inference.js';
 import { rememberSessionEdit } from '../../services/session-revisions.js';
 import { checkDuplicate } from '../../services/duplicates.js';
 import { correctHours } from './librarian.js';
@@ -20,10 +20,10 @@ import { markPlayingNow, fulfilWishes } from '../../services/status.js';
 import { playedOn } from '../../services/playedon.js';
 import { checkTracked } from '../../services/playthroughs.js';
 import { familyOf } from '../../services/platforms.js';
-import { HttpError, recordId, routeId, toInt, toTime, fmtMinutes as fmtMins } from '../../util.js';
+import { HttpError, recordId, routeId, toInt, wholeMinutes, toTime, fmtMinutes as fmtMins } from '../../util.js';
 import { requireReportAccount, checkSelectedGame, MIN, STATUSES, SESSION_DOC, sessionRow, SESSION_SELECT, VERSIONED_SESSION_SELECT, flag, MAX_PLAYTIME_MIN, likeText, timeField, textField, MAX_NOTE, dayBound } from './common.js';
 
-function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
+export function checkSessionDay({db, gameTitle}, gameId, start, entryId) {
   const entries=db.prepare('SELECT id,platform,title,meta FROM entries WHERE game_id=? AND excluded=0 ORDER BY id').all(gameId);
   const manuals = entries.filter(e => e.platform === 'manual');
   // An edit has an exact copy. New play on a grouped game must not borrow
@@ -45,7 +45,9 @@ const DAY_ALONE = /^\d{4}-\d{2}-\d{2}$/;
 function placeInDay(day, minutes, now) {
   const long = minutes * MIN;
   const last = dayBound(day, true); // (its last millisecond: an end at midnight reads as played on the next day)
-  const start = Math.max(dayBound(day, false), Math.min(parseDay(day), last + 1 - long, now - long));
+  const first = dayBound(day, false);
+  if (long > last + 1 - first) throw new HttpError(400, 'Those minutes do not fit in one day. Enter start and end times for play across days.');
+  const start = Math.max(first, Math.min(parseDay(day), last + 1 - long, now - long));
   return [start, start + long === last + 1 ? last : start + long];
 }
 
@@ -54,7 +56,15 @@ function placeInDay(day, minutes, now) {
 export function prepareSession(ctx, b, now = Date.now()) {
   const { db } = ctx;
   const gameId = recordId(b.game_id);
-  const minutes = toInt(b.minutes) ?? (b.hours ? Math.round(Number(b.hours) * 60) : null);
+  let minutes;
+  if (b.minutes != null && b.minutes !== '') minutes = wholeMinutes(b.minutes);
+  else {
+    const hours = b.hours;
+    if (typeof hours !== 'number' && !(typeof hours === 'string' && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours.trim()))) {
+      throw new HttpError(400, 'Enter whole minutes or hours as a decimal number.');
+    }
+    minutes = Math.round(Number(hours) * 60);
+  }
   checkSelectedGame(db, gameId, b.expected_game);
   if (!gameId || !db.prepare('SELECT id FROM games WHERE id = ?').get(gameId)) throw new HttpError(400, 'Valid game_id is required');
   if (!minutes || minutes <= 0 || minutes > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
@@ -62,8 +72,9 @@ export function prepareSession(ctx, b, now = Date.now()) {
   let started = timeField(b, 'started_at');
   let ended = timeField(b, 'ended_at');
   const date = timeField(b, 'date');
-  const dayOnly = !started && !ended && !!date && DAY_ALONE.test(b.date);
-  if (dayOnly) [started, ended] = placeInDay(b.date, minutes, now);
+  const day = typeof b.date === 'string' ? b.date.trim() : '';
+  const dayOnly = !started && !ended && !!date && DAY_ALONE.test(day);
+  if (dayOnly) [started, ended] = placeInDay(day, minutes, now);
   else if (!started && !ended && date) { started = date; ended = started + minutes * MIN; }
   if (started && !ended) ended = started + minutes * MIN;
   if (!started && ended) started = ended - minutes * MIN;
@@ -234,8 +245,7 @@ export function register(r, app, ctx) {
     if (!e) throw new HttpError(404, 'Entry not found');
     checkSelectedGame(db, e.game_id, c.body?.expected_game);
     checkSelectedCopy(e, c.body?.expected_copy);
-    const total = toInt(c.body.playtime_minutes);
-    if (total == null || total < 0) throw new HttpError(400, 'playtime_minutes (lifetime total) is required');
+    const total = wholeMinutes(c.body.playtime_minutes, 'playtime_minutes');
     const note = textField(c.body, 'note', MAX_NOTE);
     if (total > MAX_PLAYTIME_MIN) throw new HttpError(400, `playtime_minutes cannot be more than ${MAX_PLAYTIME_MIN} (a hundred years)`);
     if (e.account_id) {
@@ -410,8 +420,9 @@ export function register(r, app, ctx) {
     let en = 'ended_at' in patch ? timeField(patch, 'ended_at') : s.ended_at;
     // (only its day was known, and now one of its times: its minutes give the other)
     const dayAlone = local && s.basis === 'steam-day' && !s.started_at;
+    const m = 'minutes' in patch ? wholeMinutes(patch.minutes) : s.minutes;
     if (dayAlone && !st !== !en) {
-      const long = (toInt(patch.minutes) || s.minutes) * MIN;
+      const long = m * MIN;
       if (st) en = st + long; else st = en - long;
     }
     // times sent back as they are (a client echoing the session) are no change
@@ -430,7 +441,6 @@ export function register(r, app, ctx) {
         : 'This session has ' + fmtMins(s.minutes) + ' of play. Choose a longer time range.');
     }
     if ('minutes' in patch) {
-      const m = toInt(patch.minutes);
       if (!m || m <= 0 || m > 7 * 1440) throw new HttpError(400, 'minutes must be between 1 and 10080');
       if (!local) throw new HttpError(400, 'Minutes of synced sessions come from the platform; change kind to "baseline" to drop it from stats instead');
       // an exact session spans its minutes: new minutes alone keep the end and move the start
@@ -460,6 +470,17 @@ export function register(r, app, ctx) {
       // note alone should never make a platform estimate appear exact.
       // Nor is a day you gave without a time, once you say when.
       if ((s.source === 'sync' || dayAlone) && st && en) sets.push("confidence = 'exact'");
+      // Moving both ends together can leave the old and new clocks overlapping.
+      // Remember that choice separately from a one-sided trim or polling drift.
+      if (s.source === 'sync' && s.kind === 'play' && s.basis == null && s.started_at != null && s.ended_at != null &&
+          ((st < s.started_at - 5 * MIN && en < s.ended_at - 5 * MIN) ||
+           (st > s.started_at + 5 * MIN && en > s.ended_at + 5 * MIN))) {
+        sets.push('basis = ?'); args.push(`moved:${s.started_at}:${s.ended_at}`);
+      } else if (s.basis?.startsWith('moved:')) {
+        // Put back by hand where it was recorded, it is the sitting's own again.
+        const [, a, z] = s.basis.split(':').map(Number);
+        if (Math.abs(st - a) <= 5 * MIN && Math.abs(en - z) <= 5 * MIN) sets.push('basis = NULL');
+      }
     }
     if (sets.length) db.prepare(`UPDATE sessions SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (s.source === 'inferred') keepRowEdit(db, s, { ...(note !== s.note ? { note: note ?? '' } : {}), ...(times ? { started_at: st, ended_at: en } : {}) });
@@ -483,7 +504,9 @@ export function register(r, app, ctx) {
     rememberSessionEdit(db,s,null);
     db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     changeDuration(s, -s.minutes, pending);
-    // (these minutes were history too: left in it, the next time it is dated they would be back)
+    // (these minutes were history too: left in it, the next time it is dated they would be back.
+    // Its days are remembered, or the rest of the history would be spread over them again)
+    forgetRow(db, s);
     if (s.source === 'inferred') db.prepare('UPDATE entries SET baseline_min = MAX(0, baseline_min - ?) WHERE id = ?').run(s.minutes, s.entry_id);
     updateManualLastPlayed(s);
     return 'deleted';

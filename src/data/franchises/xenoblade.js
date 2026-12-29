@@ -26,7 +26,7 @@ export default {
     [2015, 'Xenoblade Chronicles 3D', 'rerelease', { of: 'Xenoblade Chronicles' }],
     [2015, 'Xenoblade Chronicles X'],
     [2017, 'Xenoblade Chronicles 2'],
-    [2018, 'Xenoblade Chronicles 2: Torna – The Golden Country', 'main', { aka: ['Xenoblade Chronicles 2: Torna'] }],
+    [2018, 'Xenoblade Chronicles 2: Torna – The Golden Country', 'spinoff', { aka: ['Xenoblade Chronicles 2: Torna'] }],
     [2020, 'Xenoblade Chronicles: Definitive Edition', 'remaster', { of: 'Xenoblade Chronicles', era: 'Bionis and Mira' }],
     [2022, 'Xenoblade Chronicles 3'],
     [2025, 'Xenoblade Chronicles X: Definitive Edition', 'remaster', { of: 'Xenoblade Chronicles X', era: 'Bionis and Mira' }],

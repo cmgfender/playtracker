@@ -1,4 +1,4 @@
-import { esc, fmtMin, dateText, plat, navigate } from './app.js';
+import { esc, fmtMin, dateText, plat, navigate, haptic } from './app.js';
 import { curveColumns, spanWords } from './curve-spans.js';
 import { cssColor } from './older.js';
 
@@ -35,7 +35,8 @@ import { cssColor } from './older.js';
  *   - yAxis(area, scale, fmt?): gridlines (dashed), the solid baseline and the y labels.
  *   - xLabels(area, items[{ x, text }]): x labels, thinned so none overlap and none leave the box.
  *   - barTop(x, y, w, h, r): a bar path with only its top corners rounded.
- *   - hit(x, y, w, h, tip, top?): a transparent hover target; its tooltip shows `tip` at height `top`.
+ *   - hit(x, y, w, h, tip, top?, href?, at?): a transparent hover target; its tooltip shows `tip` at height `top`.
+ *     `at` is the x of the point it stands for, where that is not its middle (areas and curves).
  *   - summarize(title, items, fmt?): "Title: 122h total, busiest Oct 2 with 17h 25m" (items { value, name|label }).
  *   - textWidth(s): width of 11px axis text, estimated.
  *   - HATCH defs: fill="url(#pt-hatch)" marks estimated history (#pt-hatch-ov overlays a heatmap cell);
@@ -82,10 +83,12 @@ function draw(c, size) {
   const H = out.h || h;
   el.querySelector(':scope > svg')?.remove();
   // SVG references resolve across the entire page, including hidden charts.
+  el.toggleAttribute('data-fine', !!out.fine); // (marks too small for the patterns: the legend beside it follows)
   const graphic = ((out.defs || '') + out.svg).replace(/(id="|url\(#)([a-zA-Z][\w-]*)(?=[")])/g, (_, prefix, id) => prefix + el.dataset.chart + '-' + id);
   el.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(out.label)}">${cssColor(graphic)}</svg>`);
   c.w = w; c.h = size ? h : el.clientHeight; // a drawing that sets its own height has just changed the box's
   c.opts.onDraw?.(el, first);
+  c.restoreTip?.();
   return true;
 }
 
@@ -124,7 +127,7 @@ export function mountCharts(root = document) {
     c.el = el;
     draw(c, sizes[i]);
     ro?.observe(el);
-    bindTip(el);
+    bindTip(el, c);
   });
   for (const [el, c] of fresh) if (c.w) c.h = el.clientHeight;
 }
@@ -132,33 +135,103 @@ export const bindTips = mountCharts;
 /** How many charts are kept alive (drawn or waiting to be): for leak tests. */
 export const liveCharts = () => { sweep(); return charts.size; };
 
-function bindTip(ch) {
+function bindTip(ch, c) {
   const tip = ch.querySelector(':scope > .tip');
   if (!tip) return;
-  const show = (e) => {
-    const t = e.target.closest?.('[data-tip]');
+  // in the iPhone app a chart is read as Health's are: a finger runs along it, a line marks where it is,
+  // each new mark is felt, and what it says stands over the plot
+  const native = inApp();
+  const scrubs = native && (ACROSS.has(c.kind) || SPREAD.has(c.kind));
+  // (a chart that scrolls sideways would cut off what stands over it: there it belongs to the box around)
+  if (native && c.opts.scroll && ch.parentElement) { ch.parentElement.classList.add('tip-host'); tip.classList.add('over'); ch.before(tip); }
+  const across = ACROSS.has(c.kind);
+  let rule = null;
+  let shown = null;
+  const mark = (t, r, sl) => {
+    if (!rule) { rule = document.createElement('div'); rule.className = 'rule'; rule.setAttribute('aria-hidden', 'true'); ch.append(rule); }
+    const tr = t.getBoundingClientRect();
+    const x = t.dataset.at ? Number(t.dataset.at) : tr.left - r.left + sl + tr.width / 2;
+    rule.style.left = `${x}px`;
+    // (it comes down to a bar's top; through a curve, to the rows under it)
+    rule.style.height = `${(c.kind === 'bar' || c.kind === 'hist') && t.dataset.top ? Math.max(2, Number(t.dataset.top) - 2) : tr.bottom - r.top}px`;
+    rule.classList.toggle('dot', !!t.dataset.at);
+    if (t.dataset.at) rule.style.setProperty('--y', `${t.dataset.top}px`);
+    return x;
+  };
+  // what the callout would stand on makes way for it: whatever is level with it over the chart (so it doesn't
+  // flicker as the finger goes along), and the chart's own labels it covers
+  let hidden = [];
+  const clear = () => { for (const e of hidden) e.classList.remove('chart-read'); hidden = []; };
+  const makeWay = () => {
+    const a = tip.getBoundingClientRect(); const box = ch.getBoundingClientRect();
+    const next = [];
+    const level = (e) => {
+      const b = e.getBoundingClientRect();
+      if (e === tip || !b.height || b.bottom <= a.top || b.top >= a.bottom || b.right <= box.left || b.left >= box.right) return;
+      if (b.height > 120 && e.children.length) [...e.children].forEach(level); else next.push(e);
+    };
+    for (let e = ch; e && e.id !== 'view' && !e.matches('.card'); e = e.parentElement) for (let p = e.previousElementSibling; p; p = p.previousElementSibling) level(p);
+    for (const e of ch.querySelectorAll(':scope > svg text')) {
+      const b = e.getBoundingClientRect();
+      if (b.right > a.left && b.left < a.right && b.bottom > a.top && b.top < a.bottom) next.push(e);
+    }
+    for (const e of hidden) if (!next.includes(e)) e.classList.remove('chart-read');
+    for (const e of next) e.classList.add('chart-read');
+    hidden = next;
+  };
+  let at = -1;
+  const live = ch.querySelector(':scope > .chart-live');
+  const show = (t) => {
     ch.querySelector('.kf')?.classList.remove('kf');
+    shown = t || null;
+    rule?.classList.toggle('on', !!t && across);
+    if (native) { if (!t) clear(); ch.querySelector('.rd')?.classList.remove('rd'); }
     if (!t) { tip.classList.remove('on'); return; }
     const r = ch.getBoundingClientRect();
     const tr = t.getBoundingClientRect();
     const sl = ch.scrollLeft;
-    tip.textContent = t.dataset.tip;
+    if (native) tip.innerHTML = callout(t.dataset.tip, c.kind); else tip.textContent = t.dataset.tip;
     // centred on the mark, but kept inside the chart (a long tip near an edge would widen the page)
     const half = Math.max(40, Math.min(tip.offsetWidth, r.width) / 2);
+    if (native) {
+      const x = across ? mark(t, r, sl) : tr.left - r.left + tr.width / 2;
+      if (across) rule.classList.add('on'); else if (scrubs) t.classList.add('rd');
+      const [dx, dy] = c.opts.scroll ? [ch.offsetLeft, ch.offsetTop] : [0, 0];
+      tip.style.left = `${dx + Math.min(r.width - half, Math.max(half, x))}px`;
+      // over the plot, clear of the finger; under the app's top bar it would not be seen
+      const bar = document.querySelector('#app .topbar')?.getBoundingClientRect().bottom || 0;
+      // (nor does it leave the card for what stands above that)
+      const card = ch.closest('.card')?.getBoundingClientRect().top ?? -Infinity;
+      tip.style.top = `${dy + Math.max(-tip.offsetHeight - 4, bar + 4 - r.top, card + 4 - r.top)}px`;
+      tip.classList.add('on');
+      makeWay();
+      return;
+    }
     tip.style.left = `${Math.min(sl + r.width - half, Math.max(sl + half, tr.left - r.left + sl + tr.width / 2))}px`;
     tip.style.top = `${Math.max(16, t.dataset.top ? Number(t.dataset.top) : tr.top - r.top)}px`;
     tip.classList.add('on');
   };
-  ch.addEventListener('pointermove', show);
-  ch.addEventListener('pointerdown', show);
+  const clearSelection = () => {
+    at = -1;
+    if (live) live.textContent = '';
+  };
+  const point = (e) => {
+    if (scrubs && e.pointerType === 'touch') return; // (scrub() below)
+    // Bringing the chart into view can move a mark under a stationary mouse.
+    if (at >= 0 && e.type === 'pointermove' && !e.movementX && !e.movementY) return;
+    if (at >= 0) clearSelection();
+    show(e.target.closest?.('[data-tip]'));
+  };
+  ch.addEventListener('pointermove', point);
+  ch.addEventListener('pointerdown', point);
   // a finger lifting off "leaves" at once: on touch the tip stays until a tap elsewhere
-  ch.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && document.activeElement !== ch) tip.classList.remove('on'); });
+  ch.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch' && at < 0) show(null); });
   // marks with an href open it on click; on a touch screen the first tap shows the tip, a second opens
   let touch = false; let armed = null;
   const away = (e) => {
     if (ch.contains(e.target)) return;
     armed = null;
-    tip.classList.remove('on');
+    show(null);
     document.removeEventListener('pointerdown', away, true);
   };
   ch.addEventListener('pointerdown', (e) => {
@@ -171,11 +244,26 @@ function bindTip(ch) {
     if (touch && armed !== t) { armed = t; return; }
     navigate(t.dataset.href);
   });
+  if (scrubs) scrub(ch, c, { across, show: (t) => { if (at >= 0) clearSelection(); show(t); }, shown: () => shown });
   if (!ch.hasAttribute('data-keys')) return;
   // keyboard: Left / Right step through the marks in drawing order, Up / Down by opts.keyRow (a grid's row), Home / End
-  let at = -1;
-  const live = ch.querySelector(':scope > .chart-live');
-  const off = () => { tip.classList.remove('on'); ch.querySelector('.kf')?.classList.remove('kf'); };
+  const off = () => {
+    armed = null;
+    clearSelection();
+    show(null);
+  };
+  const select = (mark) => {
+    armed = null;
+    show(mark);
+    mark.classList.add('kf');
+    if (live) live.textContent = mark.dataset.tip;
+  };
+  // Resize replaces the SVG, including its highlight and tooltip anchors.
+  c.restoreTip = () => {
+    if (at < 0) return;
+    const mark = ch.querySelectorAll(':scope > svg [data-tip]')[at];
+    if (mark) select(mark); else off();
+  };
   ch.addEventListener('keydown', (e) => {
     const marks = [...ch.querySelectorAll(':scope > svg [data-tip]')];
     if (!marks.length) return;
@@ -188,12 +276,89 @@ function bindTip(ch) {
     else if (e.key === 'Escape' && tip.classList.contains('on')) { e.preventDefault(); off(); return; } else if (e.key === 'Enter' && marks[at]?.dataset.href) { e.preventDefault(); navigate(marks[at].dataset.href); return; } else return;
     e.preventDefault();
     at = next;
-    const t = marks[at];
-    show({ target: t });
-    t.classList.add('kf');
-    if (live) live.textContent = t.dataset.tip;
+    select(marks[at]);
   });
   ch.addEventListener('blur', off);
+}
+
+// ---------- reading a chart with a finger (the iPhone app) ----------
+const inApp = () => { try { return document.documentElement.classList.contains('in-app'); } catch { return false; } };
+/** Charts read along their x axis, wherever the finger is up or down; and grids and dots, where the nearest mark counts. */
+const ACROSS = new Set(['bar', 'hist', 'area', 'curve', 'lines']);
+const SPREAD = new Set(['heat', 'punch', 'lanes', 'scatter', 'erastrip']);
+
+/** "Dec 2: 3h · 2 sessions" as a small heading, the figure, and the rest under it. */
+export function callout(text, kind) {
+  // (a lane or a dot is named after a game, whose title can hold a colon of its own: "Halo: Reach · Dec: 3h")
+  const cut = kind === 'lanes' || kind === 'scatter' ? text.lastIndexOf(': ') : text.indexOf(': ');
+  if (cut < 0) return `<b>${esc(text)}</b>`;
+  const [first, ...rest] = text.slice(cut + 2).split(' · ');
+  // ("3h (1h tracked, 2h estimated)": the figure alone is the large one)
+  const [, figure, how] = /^([^(]+) \((.+)\)$/.exec(first) || [null, first, ''];
+  // ("6h 25m before tracking" under 6h 25m: only what kind of time it is)
+  if (how) rest.unshift(how.startsWith(`${figure} `) ? how.slice(figure.length + 1) : how);
+  const value = figure[0].toUpperCase() + figure.slice(1);
+  return `<small>${esc(text.slice(0, cut))}</small><b>${esc(value)}</b>${rest.length ? `<span>${esc(rest.join(' · '))}</span>` : ''}`;
+}
+
+/**
+ * A finger along the chart shows the mark it is nearest to, each new one with a haptic. Up and down
+ * still scrolls the page (touch-action in app.css). A chart that itself scrolls sideways (the year
+ * heatmap) is held a moment first, as in iOS.
+ */
+function scrub(ch, c, { across, show, shown }) {
+  const HOLD = 280; const REST = 90; const SLACK = 8;
+  let on = null; // { id, x, y, marks, moved, live, timer }
+  const nearest = (s, x, y) => {
+    let best = null; let near = Infinity;
+    for (const m of s.marks) {
+      const dx = Math.max(m.r.left - x, 0, x - m.r.right);
+      const dy = across ? 0 : Math.max(m.r.top - y, 0, y - m.r.bottom);
+      const d = dx * dx + dy * dy;
+      if (d < near) { near = d; best = m.el; }
+    }
+    return best;
+  };
+  const read = (s, x, y) => {
+    if (!s.marks[0]?.el.isConnected) s.marks = marks(); // (drawn again under the finger)
+    const t = nearest(s, x, y);
+    if (!t || t === shown()) return;
+    if (s.moved || s.held) haptic('selection');
+    show(t);
+  };
+  const marks = () => [...ch.querySelectorAll(':scope > svg [data-tip]')].map((el) => ({ el, r: el.getBoundingClientRect() }));
+  const end = (e) => {
+    if (!on || (e && e.pointerId !== on.id)) return;
+    clearTimeout(on.timer);
+    if (on.moved && on.live) show(null); // (a chart run over lets go with the finger; one tapped keeps its mark)
+    on = null;
+  };
+  ch.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || !e.isPrimary) { end(); return; } // (a second finger is a pinch)
+    const s = { id: e.pointerId, x: e.clientX, y: e.clientY, marks: marks(), moved: false, held: false, live: !c.opts.scroll, timer: 0 };
+    on = s;
+    // (not at once: a finger that only scrolls the page past the chart shows nothing)
+    s.timer = setTimeout(() => { if (on !== s) return; if (!s.live) { s.live = true; s.held = true; } read(s, s.x, s.y); }, s.live ? REST : HOLD);
+  });
+  ch.addEventListener('pointermove', (e) => {
+    if (!on || e.pointerId !== on.id) return;
+    const dx = Math.abs(e.clientX - on.x); const dy = Math.abs(e.clientY - on.y);
+    if (!on.moved && !on.held && Math.hypot(dx, dy) > SLACK) {
+      if (dy > dx) { end(e); show(null); return; } // (up or down: the page's own scroll)
+      on.moved = true;
+    } else if (on.held) on.moved = true;
+    if (!on.live) { if (on.moved) { end(e); show(null); } return; }
+    if (on.moved) read(on, e.clientX, e.clientY);
+  });
+  ch.addEventListener('pointerup', (e) => {
+    // a quick tap: the mark under it
+    if (on && e.pointerId === on.id && !on.moved) read(on, on.x, on.y);
+    end(e);
+  });
+  // (the page began to scroll)
+  ch.addEventListener('pointercancel', (e) => { if (on && e.pointerId === on.id) { end(e); show(null); } });
+  // held, it reads instead of scrolling
+  ch.addEventListener('touchmove', (e) => { if (on?.held && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 
 // ---------- shared drawing helpers ----------
@@ -203,6 +368,15 @@ const r1 = (v) => Math.round(v * 10) / 10;
 // wider, so the room labels need grows with the root font size, or months overlap ("NovDec")
 const remScale = () => { try { return (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16; } catch { return 1; } };
 export const textWidth = (s) => String(s).length * 6.9 * remScale();
+/** Width of a game's title in 12px semibold, letter by letter: capitals are twice as wide as "il". */
+const titleWidth = (s) => [...String(s)].reduce((w, c) => w + (/[MWm@%…\u2E80-\uFFFF]/.test(c) ? 11 : /[A-Z&]/.test(c) ? 8.3 : /[iljtfrI.,:;'’|! ]/.test(c) ? 4 : 6.8), 0) * remScale();
+/** A title cut with an ellipsis to fit `room` px. */
+export function fitTitle(s, room) {
+  if (titleWidth(s) <= room) return s;
+  let t = [...s];
+  while (t.length > 1 && titleWidth(`${t.join('')}…`) > room) t = t.slice(0, -1);
+  return `${t.join('').trimEnd()}…`;
+}
 
 // tick steps in minutes: 5-30m, then 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80, 100…h
 const HOUR_STEPS = [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60, 80];
@@ -227,15 +401,22 @@ export function niceScale(max, { target = 4, unit = 'min' } = {}) {
 
 /** Plot area inside a box: left padding fits the widest y label. */
 export function plotArea({ w, h }, yLabels = [], { top = 8, bottom = 20, right = 2 } = {}) {
-  const left = Math.max(30, Math.ceil(Math.max(0, ...yLabels.map(textWidth))) + 8);
-  return { x: left, y: top, w: Math.max(1, w - left - right), h: Math.max(1, h - top - bottom), W: w, H: h };
+  // ("30m" is as long as "24h" and wider: an m takes the room of two digits)
+  const wide = (t) => textWidth(t) + (/m/.test(t) ? 4.5 * remScale() : 0);
+  const side = Math.max(30, Math.ceil(Math.max(0, ...yLabels.map(wide))) + 8);
+  // (in the iPhone app the values stand to the right of the plot, as in Health)
+  const trail = inApp();
+  const left = trail ? 2 : side;
+  return { x: left, y: top, w: Math.max(1, w - left - (trail ? Math.max(side, right) : right)), h: Math.max(1, h - top - bottom), W: w, H: h, trail };
 }
 
+/** A word level with something in the plot, on the side the values are on. */
+const beside = (a, y, text, gap) => `<text x="${a.trail ? a.x + a.w + gap : a.x - gap}" y="${y}" text-anchor="${a.trail ? 'start' : 'end'}">${esc(text)}</text>`;
 /** Dashed gridlines at each tick above 0, a solid baseline at 0, labels right-aligned left of the plot. */
 export function yAxis(a, scale, fmt = scale.fmt) {
   return scale.ticks.map((t) => {
     const y = r1(a.y + a.h - (t / scale.max) * a.h);
-    return `<line class="${t ? 'gridline' : 'baseline'}" x1="${a.x}" x2="${a.x + a.w}" y1="${y}" y2="${y}"/><text x="${a.x - 6}" y="${y + 3.5}" text-anchor="end">${esc(fmt(t))}</text>`;
+    return `<line class="${t ? 'gridline' : 'baseline'}" x1="${a.x}" x2="${a.x + a.w}" y1="${y}" y2="${y}"/>${beside(a, y + 3.5, fmt(t), 6)}`;
   }).join('');
 }
 
@@ -256,6 +437,26 @@ export function xLabels(a, items) {
   return out;
 }
 
+/**
+ * The x axis of a series of periods: every k-th label, so none is narrower than its text. Labels that
+ * open a year (`year: true`) go first, and the others fill the room between them.
+ */
+function periodLabels(a, labels, X) {
+  const every = everyFor(labels, a.W - a.x);
+  if (!labels.some((l) => l.year)) return xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const placed = [];
+  const place = (l, i) => {
+    const half = textWidth(l.label) / 2;
+    const cx = Math.min(a.W - half - 2, Math.max(a.x - 2 + half, X(i)));
+    if (placed.some((p) => cx - half < p.r + 6 && cx + half > p.l - 6)) return;
+    placed.push({ i, l: cx - half, r: cx + half, cx, text: l.label });
+  };
+  labels.forEach((l, i) => { if (l.year) place(l, i); });
+  let from = 0;
+  labels.forEach((l, i) => { if (l.year) from = i; else if ((l.pause || (i - from) % every === 0) && l.label) place(l, i); });
+  return placed.sort((p, q) => p.i - q.i).map((p) => `<text x="${r1(p.cx)}" y="${a.H - 5}" text-anchor="middle">${esc(p.text)}</text>`).join('');
+}
+
 /** A bar whose top corners are rounded (radius r) and whose foot sits square on the baseline. */
 export function barTop(x, y, w, h, r = 4) {
   r = Math.max(0, Math.min(r, w / 2, h));
@@ -263,7 +464,7 @@ export function barTop(x, y, w, h, r = 4) {
 }
 
 /** Transparent hover target; the tooltip shows `tip`, placed at height `top` (default: the target's top). */
-export const hit = (x, y, w, h, tip, top, href) => `<rect class="hit${href ? ' go' : ''}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="transparent" data-tip="${esc(tip)}"${top !== undefined ? ` data-top="${r1(top)}"` : ''}${href ? ` data-href="${esc(href)}"` : ''}/>`;
+export const hit = (x, y, w, h, tip, top, href, at) => `<rect class="hit${href ? ' go' : ''}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="transparent" data-tip="${esc(tip)}"${top !== undefined ? ` data-top="${r1(top)}"` : ''}${href ? ` data-href="${esc(href)}"` : ''}${at !== undefined ? ` data-at="${r1(at)}"` : ''}/>`;
 
 /** "Title: 122h total, busiest Oct 2 with 17h 25m" ("Title: nothing played" when empty). */
 export function summarize(title, items, fmt = (v) => fmtMin(v)) {
@@ -310,9 +511,23 @@ export const BASIS_FILL = { imported: 'url(#vg-imported)', confirmed: 'url(#vg-c
 // ---------- bar chart ----------
 // Stack order, bottom up: neighbours differ in lightness (Steam and PlayStation 2.7:1 apart in dark),
 // other keys follow in their own order, estimated history always on top.
-const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'custom', 'manual', 'import'];
+const STACK_ORDER = ['steam', 'psn', 'xbox', 'nintendo', 'retroachievements', 'romm', 'gamevault', 'lichess', 'guildwars2', 'questarr', 'chesscom', 'activitywatch', 'gamescrobbler', 'tetrio', 'drop', 'gaseous', 'onlinego', 'homeassistant', 'rescuetime', 'zaparoo', 'muos', 'lishogi', 'tachi', 'itch', 'custom', 'manual', 'import'];
 const HISTORY_ORDER = { imported: 60, confirmed: 70, anchored: 80, estimated: 98, assumed: 99 };
 const stackRank = (k) => HISTORY_ORDER[k] ?? (STACK_ORDER.includes(k) ? STACK_ORDER.indexOf(k) : 50);
+
+// Bars narrower than this can't show a 6px pattern: every kind of history is one paler shade there.
+const PATTERN_MIN = 11;
+/** The segments of a narrow bar: tracked play as it is, all history of one color added up into a paler shade of it. */
+function plainHistory(stack) {
+  const out = []; const pale = new Map();
+  for (const s of stack) {
+    if (!(s.key in HISTORY_ORDER)) { out.push(s); continue; }
+    const c = s.flat || ACCENT;
+    if (!pale.has(c)) { pale.set(c, { key: 'estimated', value: 0, color: `color-mix(in srgb, ${c} 48%, var(--panel))` }); out.push(pale.get(c)); }
+    pale.get(c).value += s.value;
+  }
+  return out;
+}
 
 registerChart('bar', (data, opts, box) => {
   const { color = 'var(--accent-mark)', unit = 'min' } = opts;
@@ -325,6 +540,7 @@ registerChart('bar', (data, opts, box) => {
   const gap = Math.max(1, Math.min(6, slot * 0.28));
   const bw = Math.max(1, Math.min(opts.maxBar || 44, slot - gap));
   const rad = Math.min(4, bw / 2);
+  const fine = bw < PATTERN_MIN;
   let marks = '';
   let hits = '';
   data.forEach((d, i) => {
@@ -332,13 +548,13 @@ registerChart('bar', (data, opts, box) => {
     const tip = d.tip || `${d.name || d.label}: ${fmtMin(d.value)}`;
     let topY = a.y + a.h;
     if (d.stack && d.stack.length) {
-      const segs = d.stack.filter((z) => z.value > 0).sort((p, q) => stackRank(p.key) - stackRank(q.key));
+      const segs = (fine ? plainHistory(d.stack) : d.stack).filter((z) => z.value > 0).sort((p, q) => stackRank(p.key) - stackRank(q.key));
       segs.forEach((s, j) => {
         const h = (s.value / scale0.max) * a.h;
         topY -= h;
         // a 1px line in the card colour splits the segments; only the top one is rounded
         const shape = j === segs.length - 1 ? `<path class="mk" d="${barTop(x, topY, bw, h, rad)}"` : `<rect class="mk" x="${r1(x)}" y="${r1(topY)}" width="${r1(bw)}" height="${r1(h)}"`;
-        marks += `${shape} data-key="${esc(s.key || '')}" fill="${s.color}" stroke="var(--panel)" stroke-width="1"/>`;
+        marks += `${shape} data-key="${esc(s.key || '')}" fill="${s.color}" stroke="var(--panel)" stroke-width="${fine ? 0.5 : 1}"/>`;
       });
     } else if (d.value > 0) {
       const h = Math.max(2, (d.value / scale0.max) * a.h);
@@ -347,11 +563,13 @@ registerChart('bar', (data, opts, box) => {
     }
     hits += hit(a.x + i * slot, a.y, slot, a.h, d.href ? `${tip} · ${opts.hrefHint || 'open'}` : tip, topY, d.href);
   });
-  // labels at most every 32px (wider labels need more), thinned again by xLabels() if they would touch
-  const lw = Math.max(32, Math.max(0, ...data.map((d) => textWidth(d.label || ''))) + 10);
-  const every = opts.labelEvery || Math.ceil(n / Math.max(1, Math.floor(a.w / lw)));
-  const labels = xLabels(a, data.map((d, i) => ({ x: a.x + i * slot + slot / 2, text: i % every === 0 ? d.label : '' })));
+  // labels at most every 32px (wider labels need more), thinned again if they would touch
+  const mid = (i) => a.x + i * slot + slot / 2;
+  // (a pause between months, "4 yrs", is named where the months leave room)
+  const labels = data.some((d) => d.pause) ? periodLabels(a, data.map((d) => ({ label: d.label, pause: d.pause, year: !!d.label && !d.pause })), mid)
+    : opts.labelEvery ? xLabels(a, data.map((d, i) => ({ x: mid(i), text: i % opts.labelEvery === 0 ? d.label : '' }))) : periodLabels(a, data, mid);
   return {
+    fine: fine && data.some((d) => d.stack?.some((s) => s.value > 0 && s.key in HISTORY_ORDER)),
     defs: defsFor(marks),
     svg: `<g class="axis">${yAxis(a, scale0, fmt)}${labels}</g>${marks}${hits}`,
     label: opts.summary ? opts.summary(data) : summarize(opts.title || 'Playtime', data),
@@ -362,6 +580,7 @@ registerChart('bar', (data, opts, box) => {
  * Bar chart. data: [{ label, name?, value, color?, stack?: [{ key, value, color }], tip?, href? }]
  * A bar with an href opens it on click, and on Enter when the chart has opts.keys; opts.hrefHint
  * ends its tooltip ("… · see sessions").
+ * `pause: true` marks a column that stands for months left out: the other labels go before its own.
  * `label` is the x axis text, `name` the longer form used in tooltips and the summary.
  * opts: { title (aria summary), size: 'page' | 'card' | 'small', color, unit: 'min' | 'count',
  *   labelEvery, formatTick, maxBar (px), summary(data) }
@@ -381,14 +600,14 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     if (fit >= 8) { gap = 2; cell = fit; }
   }
   const pitch = cell + gap;
-  const max = Math.max(60, ...Object.values(days));
+  const max = heatTop(days);
   const color = heatColor(max);
   let rects = '';
   let months = '';
   const d = new Date(start);
   let lastMonth = -1;
   const today = new Date();
-  let total = 0; let played = 0; let best = null; let todayX = null;
+  let total = 0; let played = 0; let best = null; let todayX = null; let lastX = null;
   while (d.getFullYear() === year) {
     const idx = Math.floor((d - start) / 864e5 + 0.5) + offset;
     const col = Math.floor(idx / 7);
@@ -401,7 +620,7 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
     const name = dateText(d, { weekday: 'short', month: 'short', day: 'numeric' });
     const tip = `${name}: ${m ? fmtMin(m) : 'no play'}${est ? ` (${fmtMin(est)} estimated)` : ''}`;
     const x = left + col * pitch; const y = top + row * pitch;
-    if (m) { total += m; played++; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
+    if (m) { total += m; played++; lastX = x; if (!best || m > best.value) best = { value: m, name: dateText(d, { month: 'short', day: 'numeric' }) }; }
     if (d.toDateString() === today.toDateString()) todayX = x;
     rects += `<rect class="hit" x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2.5" fill="${future ? 'transparent' : color(m)}" ${future ? 'stroke="var(--line)" stroke-dasharray="2 2"' : ''} data-tip="${esc(tip)}"/>`;
     // estimated days keep their intensity colour, with a hatch overlay
@@ -415,7 +634,8 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
   }
   const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dayLabels = [1, 3, 5].map((r) => `<text x="0" y="${top + r * pitch + cell - 2}">${wd[(r + weekStartsOn) % 7]}</text>`).join('');
-  opts.todayX = todayX === null ? null : todayX + cell;
+  // (where it opens: the last week with play, so a game played in spring is not a page of empty autumn)
+  opts.openX = (lastX ?? todayX) === null ? null : (lastX ?? todayX) + cell;
   return {
     defs: HATCH,
     w: left + 54 * pitch,
@@ -425,6 +645,17 @@ registerChart('heat', ({ year, days, estimated = {}, weekStartsOn = 1 }, opts, b
   };
 });
 
+/**
+ * The minutes at the top of the scale. One marathon day would leave every other day in the palest
+ * shade, so the scale ends a little over a long day (9 in 10 are shorter); the darkest shade starts
+ * at a round half hour, which the legend names.
+ */
+export function heatTop(days) {
+  const played = Object.values(days).filter((m) => m > 0).sort((x, y) => x - y);
+  const max = Math.max(60, played.at(-1) || 0);
+  const long = played.length >= 10 ? Math.min(max, 1.5 * played[Math.floor((played.length - 1) * 0.9)]) : max;
+  return Math.max(30, Math.floor((long * 0.6) / 30) * 30) / 0.6;
+}
 function heatColor(max) {
   const levels = [0, 0.15, 0.35, 0.6, 1];
   return (m) => {
@@ -434,19 +665,19 @@ function heatColor(max) {
   };
 }
 
-/** Every day of a year; scrolls sideways where it does not fit and opens on the latest week. */
+/** Every day of a year; scrolls sideways where it does not fit and opens on the latest week with play. */
 export function heatmap(year, days, { weekStartsOn = 1, estimated = {} } = {}) {
-  const max = Math.max(60, ...Object.values(days));
+  const max = heatTop(days);
   const color = heatColor(max);
   return chart('heat', { year, days, estimated, weekStartsOn }, {
     scroll: `Activity in ${year}, by day`,
-    // first draw: today's week (or the year's end) at the right edge
+    // first draw: the last week with play (else today's, or the year's end) at the right edge
     onDraw(el, first) {
       if (!first) return;
-      const x = charts.get(el.dataset.chart)?.opts.todayX;
+      const x = charts.get(el.dataset.chart)?.opts.openX;
       el.scrollLeft = x ? Math.max(0, x + 8 - el.clientWidth) : el.scrollWidth;
     },
-  }) + `<div class="row small muted heat-legend" aria-hidden="true">${Object.keys(estimated).length ? '<span class="hatch-dot dot"></span> estimated &nbsp;&nbsp;' : ''}Less ${[0, 0.1, 0.3, 0.55, 1].map((f) => `<span style="background:${color(f * max)}"></span>`).join('')} More</div>`;
+  }) + `<div class="row small muted heat-legend" aria-hidden="true">${Object.keys(estimated).length ? '<span class="hatch-dot dot"></span> estimated &nbsp;&nbsp;' : ''}Less ${[0, 0.1, 0.3, 0.55, 1].map((f) => `<span style="background:${color(f * max)}"></span>`).join('')} Over ${fmtMin(Math.round(max * 0.6))}</div>`;
 }
 
 // ---------- small fixed-size pieces ----------
@@ -475,7 +706,7 @@ export function donut(segments, { label = '', sub = '', title = 'Share' } = {}) 
   }).join('');
   const aria = `${title}: ${segments.map((s) => `${s.label} ${Math.round((s.value / total) * 100)}%`).join(', ')}`;
   return `<svg viewBox="0 0 140 140" role="img" aria-label="${esc(aria)}"><circle r="${r}" cx="70" cy="70" fill="none" stroke="var(--track)" stroke-width="16"/>${arcs}
-    <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="20" font-weight="800">${esc(label)}</text>
+    <text x="70" y="68" text-anchor="middle" fill="var(--text)" font-size="${Math.min(20, r1(115 / Math.max(1, label.length)))}" font-weight="800">${esc(label)}</text>
     <text x="70" y="86" text-anchor="middle" fill="var(--muted)" font-size="12">${esc(sub)}</text></svg>`;
 }
 
@@ -635,10 +866,9 @@ registerChart('area', ({ labels, series }, opts, box) => {
     const est = sum(parts.map((p) => p.e));
     const tip = `${lb.name}: ${totals[i] ? fmtMin(totals[i]) : 'no play'}${parts.length > 1 ? ` · ${parts.map((p) => `${p.s.name} ${fmtMin(p.t + p.e, { short: p.t + p.e >= 600 })}`).join(', ')}` : ''}${est ? ` · ${fmtMin(est)} estimated` : ''}`;
     const x0 = Math.max(a.x, X(i) - slot / 2);
-    hits += hit(x0, a.y, Math.min(a.x + a.w, X(i) + slot / 2) - x0, a.h, tip, Y(totals[i]));
+    hits += hit(x0, a.y, Math.min(a.x + a.w, X(i) + slot / 2) - x0, a.h, tip, Y(totals[i]), undefined, X(i));
   });
-  const every = everyFor(labels, a.w);
-  const xl = xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels(a, labels, X);
   return {
     defs: `<defs>${defs}</defs>`,
     svg: `<g class="axis">${yAxis(a, scale)}${xl}</g>${marks}${hits}`,
@@ -663,14 +893,13 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
   const bw = Math.max(1, slot - Math.min(3, slot * 0.3));
   const peak = (r) => Math.max(1, ...r.tracked.map((t, i) => t + (r.estimated[i] || 0)));
   const gmax = Math.max(1, ...rows.filter((r) => !r.others).map(peak));
-  const fit = Math.max(4, Math.floor(labelW / 6.6));
   let lanes = ''; let marks = ''; let hits = '';
   rows.forEach((r, k) => {
     const y = top + k * rowH;
     const foot = y + rowH - 5;
     const room = rowH - 10;
     const max = r.others ? peak(r) : gmax;
-    const t = r.title.length > fit ? `${r.title.slice(0, fit - 1).trimEnd()}…` : r.title;
+    const t = fitTitle(r.title, labelW);
     lanes += `<rect x="${x0}" y="${y + 2}" width="${r1(plotW)}" height="${rowH - 4}" rx="5" fill="var(--track)"/><text class="lane-t${r.others ? ' others' : ''}" x="0" y="${r1(y + rowH / 2 + 4)}">${esc(t)}</text>`;
     for (let i = 0; i < n; i++) {
       const tr = r.tracked[i] || 0; const es = r.estimated[i] || 0;
@@ -684,8 +913,7 @@ registerChart('lanes', ({ labels, rows }, opts, box) => {
     }
   });
   const H = top + rows.length * rowH + bottom;
-  const every = everyFor(labels, plotW);
-  const xl = xLabels({ x: x0, W: box.w, H }, labels.map((l, i) => ({ x: x0 + i * slot + slot / 2, text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels({ x: x0, W: box.w, H }, labels, (i) => x0 + i * slot + slot / 2);
   const games = rows.filter((r) => !r.others);
   const title = opts.title || 'What you played';
   return {
@@ -703,13 +931,14 @@ export const swimlanes = (data, opts = {}) => chart('lanes', data, opts);
  * cumulative_estimated, by_basis?, cumulative_by_basis? }] }, month by month from the first play to today.
  *
  * Drawn as columns (curve-spans.js): months with play keep a slot each, a long pause is a narrow
- * break cut through the plot ("4 yrs" under it), the quiet months since the last play are a short
+ * break cut through the plot ("4 yrs" over it), the quiet months since the last play are a short
  * dashed tail ("Quiet since May 2012"), so a game played for six months in 2011 reads as those six
  * months and not as fourteen flat years. History sits under tracked play, each kind in its own
  * pattern, the whole area fading toward the baseline so a block of assumed hours never outweighs
  * the line. Under the plot: sessions per month (bars) and unlocks (dots).
  */
 const MONTH_SHORT = (key) => dateText(`${key}-01T12:00`, { month: 'short' });
+const monthYear = (key) => `${MONTH_SHORT(key)} ’${key.slice(2, 4)}`;
 const MONTH_LONG = (key) => dateText(`${key}-01T12:00`, { month: 'long', year: 'numeric' });
 /** What a month's minutes rest on, in words: "6h assumed from achievements", "3h (1h tracked, 2h estimated)". */
 function monthKinds(s) {
@@ -725,36 +954,41 @@ registerChart('curve', ({ series }, opts, box) => {
   const n = cols.length;
   const months = cols.filter((c) => c.kind === 'month');
   const hasS = series.some((s) => s.sessions); const hasU = series.some((s) => s.unlocked);
-  const strips = (hasS ? 22 : 0) + (hasU ? 22 : 0);
+  // (with larger text the first row stands a little further down, clear of the axis' 0)
+  const drop = 6 + Math.round(12 * Math.max(0, remScale() - 1));
+  const strips = (hasS ? 22 : 0) + (hasU ? 22 : 0) + (hasS || hasU ? drop - 6 : 0);
   const tot = (c) => (c.s ? c.s.cumulative_tracked + c.s.cumulative_estimated : 0);
   const totals = cols.map(tot);
   const total = totals.at(-1) || 0;
   const scale = niceScale(Math.max(0, ...totals), { unit: 'min', target: ticksFor(box, 28 + strips) });
-  const a = plotArea(box, [...scale.ticks.map(scale.fmt), ...(strips ? ['Sessions'] : [])], { bottom: 20 + strips, right: 6 });
+  const a = plotArea(box, [...scale.ticks.map(scale.fmt), ...(strips ? ['Sessions'] : [])], { top: cols.some((c) => c.kind === 'gap') ? 24 : 8, bottom: 20 + strips, right: 6 });
   const Y = (v) => a.y + a.h - (v / scale.max) * a.h;
   const foot = a.y + a.h;
 
   // ---- where each column sits: breaks and the tail have a fixed width, months share the rest
   const tail = cols.at(-1)?.kind === 'tail' ? cols.at(-1) : null;
   const G = a.w < 420 ? 22 : 30;
+  const gapsW = cols.filter((c) => c.kind === 'gap').length * G;
   let quiet = null; let T = 0;
   if (tail) {
-    const room = a.w * 0.34;
+    // (many breaks leave it less room, or it would be written over the curve)
+    const room = Math.min(a.w * 0.36, a.w * 0.6 - gapsW);
     const say = [`Quiet since ${MONTH_LONG(tail.since.key)}`, `Quiet since ${tail.since.key.slice(0, 4)}`, `Since ${tail.since.key.slice(0, 4)}`].find((t) => textWidth(t) + 16 <= room);
     quiet = say || null;
-    T = say ? textWidth(say) + 16 : Math.max(36, a.w * 0.12);
+    // (nothing said over it: the last month played is named under the plot, clear of "Now")
+    T = say ? textWidth(say) + 16 : Math.max(36, a.w * 0.12, textWidth(monthYear(tail.since.key)) / 2 + textWidth('Now') + 10);
   }
   // each step to the next column: [fixed px, month slots]. Into a break, half its width; out of one,
   // the other half and a month (the climb of the month after a pause is drawn over a month, not 15px)
   const steps = cols.slice(1).map((c, k) => (c.kind === 'tail' ? [T, 0] : c.kind === 'gap' ? [G / 2, 0] : cols[k].kind === 'gap' ? [G / 2, 1] : [0, 1]));
-  let fixed = steps.reduce((s, [f]) => s + f, 0);
   const units = steps.reduce((s, [, k]) => s + k, 0);
-  // breaks never take more than half the width; with no month-to-month steps they share all of it
-  const squeeze = units ? Math.min(1, (a.w * 0.5) / Math.max(1, fixed)) : a.w / Math.max(1, fixed);
-  fixed *= squeeze;
-  const u = units ? (a.w - fixed) / units : 0;
+  // breaks give way so that the months keep room; the tail keeps its width, for what is written at it.
+  // With no month-to-month steps they share all of it
+  const squeeze = units ? Math.min(1, Math.max(a.w * 0.5 - T, a.w * 0.3) / Math.max(1, gapsW)) : (a.w - T) / Math.max(1, gapsW);
+  const wide = steps.map(([f], k) => (cols[k + 1].kind === 'tail' ? f : f * squeeze));
+  const u = units ? (a.w - wide.reduce((s, f) => s + f, 0)) / units : 0;
   const xs = [a.x];
-  steps.forEach(([f, k]) => xs.push(xs.at(-1) + f * squeeze + k * u));
+  steps.forEach(([, k], i) => xs.push(xs.at(-1) + wide[i] + k * u));
   if (n === 1) xs[0] = a.x + a.w / 2;
   const X = (i) => xs[i];
 
@@ -818,7 +1052,7 @@ registerChart('curve', ({ series }, opts, box) => {
 
   // ---- sessions and unlocks under the plot, at each month
   let strip = ''; let side = '';
-  let sy = foot + 6;
+  let sy = foot + drop;
   const mi = cols.map((c, i) => (c.kind === 'month' ? i : -1)).filter((i) => i >= 0);
   if (hasS) {
     const mx = Math.max(1, ...series.map((s) => s.sessions));
@@ -827,15 +1061,15 @@ registerChart('curve', ({ series }, opts, box) => {
       const s = cols[i].s;
       if (!s.sessions) return;
       const hh = Math.max(2, (s.sessions / mx) * 16);
-      strip += `<rect x="${r1(X(i) - w / 2)}" y="${r1(sy + 16 - hh)}" width="${r1(w)}" height="${r1(hh)}" rx="1" fill="var(--accent2)"/>`;
+      strip += `<rect x="${r1(X(i) - w / 2)}" y="${r1(sy + 16 - hh)}" width="${r1(w)}" height="${r1(hh)}" rx="1" fill="var(--mark2)"/>`;
     });
-    side += `<text x="${a.x - 8}" y="${sy + 12}" text-anchor="end">Sessions</text>`;
+    side += beside(a, sy + 12, 'Sessions', a.trail ? 12 : 8);
     sy += 22;
   }
   if (hasU) {
     const mx = Math.max(1, ...series.map((s) => s.unlocked));
     mi.forEach((i) => { const s = cols[i].s; if (s.unlocked) strip += `<circle cx="${r1(X(i))}" cy="${sy + 8}" r="${r1(2 + 4 * Math.sqrt(s.unlocked / mx))}" fill="var(--star)"/>`; });
-    side += `<text x="${a.x - 8}" y="${sy + 12}" text-anchor="end">Unlocks</text>`;
+    side += beside(a, sy + 12, 'Unlocks', a.trail ? 12 : 8);
   }
 
   // ---- hover: each column, from halfway to the one before to halfway to the next
@@ -853,35 +1087,40 @@ registerChart('curve', ({ series }, opts, box) => {
       const s = c.s;
       tip = `${s.name || MONTH_LONG(s.key)}: ${monthKinds(s)}${s.sessions ? ` · ${s.sessions} session${s.sessions === 1 ? '' : 's'}` : ''}${s.unlocked ? ` · ${s.unlocked} unlocked` : ''} · ${so}`;
     }
-    hits += hit(x0, a.y, Math.max(1, x1 - x0), a.h + strips, tip, Y(totals[i]));
+    hits += hit(x0, a.y, Math.max(1, x1 - x0), a.h + strips, tip, Y(totals[i]), undefined, X(i));
   });
 
-  // ---- labels: breaks and today first, then the first month of each year (with its year), then the rest
+  // ---- labels: today first, then the first month of each year (with its year), then the rest. How long a
+  // pause was stands over the plot, so it never takes the place of a year
   const yearsOnly = months.length > Math.floor(a.w / 34);
   const want = [];
   cols.forEach((c, i) => {
-    if (c.kind === 'gap') want.push({ x: X(i), text: spanWords(c.months, { short: true }), p: 0, cls: 'brk' });
+    if (c.kind === 'gap') want.push({ x: X(i), text: spanWords(c.months, { short: true }), p: 0, cls: 'brk', y: 13 });
     else if (c.kind === 'tail') want.push({ x: X(i), text: 'Now', p: 0, end: true });
     else if (c.kind === 'month') {
       const k = c.s.key; const first = i === 1 || c.after_gap || i === 0;
       const jan = k.endsWith('-01');
       // too many months for a name each: the years, and the quarters between them where they fit
       if (yearsOnly) {
-        if (jan || first) want.push({ x: X(i), text: k.slice(0, 4), p: 1 });
+        // (a year is named once: play taken up again within it says the month)
+        const again = want.some((w) => w.text === k.slice(0, 4));
+        if ((jan || first) && !again) want.push({ x: X(i), text: k.slice(0, 4), p: 1 });
+        else if (first) want.push({ x: X(i), text: MONTH_SHORT(k), p: 2 });
         else if (['-04', '-07', '-10'].includes(k.slice(4))) want.push({ x: X(i), text: MONTH_SHORT(k), p: 2 });
-      } else want.push({ x: X(i), text: jan || first ? `${MONTH_SHORT(k)} ’${k.slice(2, 4)}` : MONTH_SHORT(k), p: jan || first ? 1 : 2 });
+      } else want.push({ x: X(i), text: jan || first ? monthYear(k) : MONTH_SHORT(k), p: jan || first ? 1 : 2 });
     }
   });
+  if (tail && !quiet) want.push({ x: X(n - 2), text: yearsOnly ? tail.since.key.slice(0, 4) : monthYear(tail.since.key), p: 0 });
   const placed = [];
   for (const p of [0, 1, 2]) {
     for (const l of want.filter((w) => w.p === p)) {
       const half = textWidth(l.text) / 2;
-      const cx = l.end ? Math.min(a.W - half - 2, l.x) : Math.min(a.W - half - 2, Math.max(a.x - 2 + half, l.x));
-      if (placed.some((q) => cx - half < q.r + 6 && cx + half > q.l - 6)) continue;
+      const cx = l.end ? Math.min(a.W - half - 4, l.x) : Math.min(a.W - half - 2, Math.max(a.x - 2 + half, l.x));
+      if (placed.some((q) => q.y === l.y && cx - half < q.r + 6 && cx + half > q.l - 6)) continue;
       placed.push({ ...l, cx, l: cx - half, r: cx + half });
     }
   }
-  const xl = placed.map((l) => `<text${l.cls ? ` class="${l.cls}"` : ''} x="${r1(l.cx)}" y="${a.H - 5}" text-anchor="middle">${esc(l.text)}</text>`).join('');
+  const xl = placed.map((l) => `<text${l.cls ? ` class="${l.cls}"` : ''} x="${r1(l.cx)}" y="${l.y ?? a.H - 5}" text-anchor="middle">${esc(l.text)}</text>`).join('');
 
   const title = opts.title || 'Playtime over time';
   const played = months.filter((c) => c.s.minutes > 0);
@@ -898,24 +1137,29 @@ export const curveChart = (data, opts = {}) => chart('curve', data, { cls: 'bar'
 // ---------- scatter: completion vs hours ----------
 /**
  * data: { points: [{ x (minutes), y (0-100), tip, color? }] } in drawing order (keyboard order too).
- * x is logarithmic in hours, by decade.
+ * x is logarithmic in hours (1, 3, 10, 30, 100…), from just under the shortest game. Many games get
+ * smaller, fainter dots, each still as easy to press.
  */
 registerChart('scatter', ({ points }, opts, box) => {
   const hrs = points.map((p) => Math.max(1, p.x / 60));
-  const lo = 10 ** Math.floor(Math.log10(Math.min(...hrs, 10)));
-  const hi = 10 ** Math.ceil(Math.log10(Math.max(...hrs, lo * 10)));
+  const steps = [1, 3, 10, 30, 100, 300, 1000, 3000, 10_000, 30_000, 100_000];
+  const lo = steps.filter((s) => s <= Math.min(...hrs, 10)).at(-1) || 1;
+  const hi = steps.find((s) => s >= Math.max(...hrs, lo * 9)) || steps.at(-1);
   const yScale = { max: 100, ticks: [0, 25, 50, 75, 100], fmt: (t) => `${t}%` };
   const a = plotArea(box, ['100%%'], { top: 10, right: 8 }); // room for "100%" (the % is wider than the estimate)
   const L = (hh) => Math.log10(hh);
   const X = (m) => a.x + ((L(Math.max(lo, m / 60)) - L(lo)) / (L(hi) - L(lo))) * a.w;
   const Y = (p) => a.y + a.h - (Math.max(0, Math.min(100, p)) / 100) * a.h;
   let grid = ''; const xl = [];
-  for (let d = lo; d <= hi + 1e-9; d *= 10) {
+  for (const d of steps.filter((s) => s >= lo && s <= hi)) {
     const x = X(d * 60);
     if (d > lo) grid += `<line class="gridline" x1="${r1(x)}" x2="${r1(x)}" y1="${a.y}" y2="${a.y + a.h}"/>`;
     xl.push({ x, text: fmtMin(d * 60, { short: true }) });
   }
-  const dots = points.map((p) => `<circle class="pt" cx="${r1(X(p.x))}" cy="${r1(Y(p.y))}" r="4.5" fill="${p.color || 'var(--accent-mark)'}" fill-opacity=".85" stroke="var(--panel)" stroke-width="1.5" data-tip="${esc(p.tip)}"/>`).join('');
+  // as many dots as cover a quarter of the plot keep their size; more shrink, down to 2.5
+  const r = r1(Math.max(2.5, Math.min(4.5, Math.sqrt((a.w * a.h * 0.25) / (Math.PI * Math.max(1, points.length))))));
+  const look = r < 4.5 ? `fill-opacity=".7" stroke="transparent" stroke-width="${r1(2 * (5.25 - r))}" pointer-events="all"` : 'fill-opacity=".85" stroke="var(--panel)" stroke-width="1.5"';
+  const dots = points.map((p) => `<circle class="pt" cx="${r1(X(p.x))}" cy="${r1(Y(p.y))}" r="${r}" fill="${p.color || 'var(--accent-mark)'}" ${look} data-tip="${esc(p.tip)}"/>`).join('');
   const avg = points.length ? Math.round(sum(points.map((p) => p.y)) / points.length) : 0;
   const title = opts.title || 'Completion vs hours';
   return {
@@ -970,8 +1214,7 @@ registerChart('lines', ({ labels, series }, opts, box) => {
     const top = Math.min(...series.map((s) => (s.values[i] != null ? Y(s.values[i]) : a.y + a.h)));
     hits += hit(a.x + i * slot, a.y, slot, a.h, `${l.name}: ${parts.join(' · ') || 'no play'}`, top);
   });
-  const every = everyFor(labels, a.w);
-  const xl = xLabels(a, labels.map((l, i) => ({ x: X(i), text: i % every === 0 ? l.label : '' })));
+  const xl = periodLabels(a, labels, X);
   const title = opts.title || 'Playtime';
   return {
     defs: `<defs>${defs}</defs>`,

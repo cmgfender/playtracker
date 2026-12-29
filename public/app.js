@@ -1,14 +1,18 @@
 import './device.js'; // first: it decides how dates and numbers are written
 import './older.js'; // before anything that needs what an older browser lacks
 import './offline-edits.js';
+import { ipad, markFold, foldSidebar } from './ipad.js';
+import { family, allowSoloOffline, discardSoloCache, gatewayLink, householdNeedsLiveStatus, householdStatus, takeHouseholdLink, startHousehold, profile, leaveHousehold, signOut } from './household.js';
 import { searchDestinations } from './find.js';
 import { sections as librarianSections, sectionNav } from './pages/librarian-home.js';
 import { pages, addPlaySheet, layoutModal, SETTINGS_INDEX, paintTimer, refreshTimer, startTimerSheet } from './pages.js';
 import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
-import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, swipeRows } from './touch.js';
+import { barState, nativeBars } from './nativebars.js';
+import { nativeSymbols } from './symbols.js';
+import { dragSheet, plainTyping, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows, twoHeights, slideStars, holdRows, dragGames } from './touch.js';
+import { SCOPES, forgetSearches, keepSearch, nativeSearch, recentSearches } from './appsearch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -134,6 +138,9 @@ export const PLATFORMS = {
   muos: { label: 'muOS', color: 'var(--muos)', short: 'mu' },
   lishogi: { label: 'Lishogi', color: 'var(--lishogi)', short: 'Li' },
   tachi: { label: 'Tachi', color: 'var(--tachi)', short: 'Ta' },
+  // (the numbers Destiny 2 keeps: no game and no hour is this account's)
+  bungie: { label: 'Bungie', color: 'var(--bungie)', short: 'B' },
+  itch: { label: 'itch.io', color: 'var(--itch)', short: 'It' },
   // Switch games an import brought (a spreadsheet, GameTrack): no account syncs them
   switch: { label: 'Switch (imported)', color: 'var(--nintendo)', short: 'N' },
   custom: { label: 'Custom', color: 'var(--custom)', short: 'C' },
@@ -158,7 +165,7 @@ export const CONSOLE_NAMES = {
 };
 // their hues (close to the machine's own colours), and the letters on their badges; any other gets a hue from its name
 const CONSOLE_HUE = {
-  nes: 4, snes: 262, n64: 140, gamecube: 248, wii: 192, wiiu: 200, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
+  nes: 4, snes: 262, n64: 48, gamecube: 268, wii: 172, wiiu: 186, switch2: 356, gb: 75, gbc: 285, gba: 236, nds: 210, '3ds': 350, sms: 12, genesis: 214, saturn: 226,
   dreamcast: 22, ps1: 218, ps2: 230, ps3: 206, ps4: 214, ps5: 222, psp: 196, vita: 204, xbox_og: 104, x360: 92, xone: 120, xsx: 132, atari2600: 28, atari5200: 36,
   atari7800: 44, lynx: 50, jaguar: 0, gamegear: 172, segacd: 222, sega32x: 48, tg16: 18, neogeo: 46, virtualboy: 356, colecovision: 200, intellivision: 32, c64: 242,
   amiga: 8, zxspectrum: 300,
@@ -170,7 +177,7 @@ const BADGE = {
   '3do': '3DO', virtualboy: 'VB', c64: 'C64', msx: 'MSX', cd32: 'CD32', cdi: 'CD-i', arcade: 'ARC', pc: 'PC', mac: 'Mac',
 };
 // stores and front ends an import names (src/services/launchers.js)
-const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', itch: 'itch.io', retroarch: 'RetroArch' };
+const STORES = { epic: 'Epic Games', ubisoft: 'Ubisoft', battlenet: 'Battle.net', amazon: 'Amazon Games', retroarch: 'RetroArch' };
 // a platform an import named: initials keep their capitals ("PC", "GOG", "N64"), other names get one
 const INITIALS = /^(?:pc|dos|gog|ea|vr|nes|snes|n64|gba|gbc|nds|3ds|psp|ps[1-5]|psvr2?|ios)$/;
 export function plat(p) {
@@ -179,7 +186,7 @@ export function plat(p) {
   if (Object.hasOwn(CONSOLE_HUE, p)) h = CONSOLE_HUE[p];
   const own = (names) => (Object.hasOwn(names, p) ? names[p] : '');
   const label = own(CONSOLE_NAMES) || own(STORES) || (INITIALS.test(p) ? String(p).toUpperCase() : String(p).replace(/-/g, ' ').replace(/(^| )\w/g, (c) => c.toUpperCase()));
-  return { label, color: `hsl(${h} 70% 60%)`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
+  return { label, color: `hsl(${h} 70% var(--console-l, 60%))`, short: own(BADGE) || label[0]?.toUpperCase() || '?' };
 }
 export const platDot = (p) => `<span class="dot" style="background:${plat(p).color}" title="${esc(plat(p).label)}"></span>`;
 export const platformNames = (g) => g.manual_system || g.platforms.filter((p) => p !== 'manual' || g.platforms.length === 1).map((p) => plat(p).label).join(' · ');
@@ -391,6 +398,7 @@ const P = {
   user: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4a7 7 0 0 1 11.6 0"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3a3 3 0 0 1-3 4M7 5H4a3 3 0 0 0 3 4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   filter: '<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>',
   chevD: '<path d="m6 9 6 6 6-6"/>',
@@ -408,7 +416,7 @@ const P = {
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
 };
 export function icon(name, cls = '') {
-  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
+  return `<svg class="${cls}" data-ic="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 
 // ---------- brand ----------
@@ -428,6 +436,8 @@ export const tagline = () => `<p class="tagline">${BRAND.tagline}</p>`;
 
 /** Tab / history title: "Vestigo" alone, or "<page> · Vestigo". */
 export function setTitle(page = '') {
+  // A pending game lookup may complete after the household screen is hidden.
+  if (family && (document.hidden || document.body.classList.contains('hh-covered'))) return;
   document.title = page ? `${page} · ${APP}` : APP;
 }
 
@@ -507,11 +517,24 @@ export function api(path, options = {}) {
   return saving.get(key);
 }
 
+/** What the API says of a field, in the words of the form it came from ("ended_at" is no box on the screen). */
+const FIELD_SAID = {
+  'started_at is not a valid time': 'Check the start time.',
+  'ended_at is not a valid time': 'Check the end time.',
+  'ended_at must be after started_at': 'Choose an end time after the start time.',
+  'first_played_at is not a valid time': 'Check the day you started playing.',
+  'last_played_at is not a valid time': 'Check the day you last played.',
+  'last_played_at must be after first_played_at': 'Choose a last day after the first.',
+  'cover_url must start with http://, https:// or data:image/': 'The cover’s address must start with https://',
+};
+
 async function send(path, { method = 'GET', body, raw = false, headers = {}, live = false, opening = false } = {}) {
   // the iPhone app's library after its plan ran out: said before anything is sent, in words that tell what to do
   if (method !== 'GET' && window.vestigoApp?.readOnly) throw Object.assign(new Error('This library is read only.'), { status: 403 });
   let generation = sessionGeneration;
+  if (state.household && path === '/auth/logout') return signOut();
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (state.household?.device) opts.headers['X-Vestigo-Device'] = state.household.device;
   const view = loadingView;
   const game = OFFLINE_COPIES && gameRequest(path);
   const statusCheck = path === '/auth/status' && method === 'GET';
@@ -533,6 +556,14 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
+    // A Household can be enabled on another device between status checks.
+    // Retire solo phone reads before an error can fall back to IndexedDB.
+    if (generation === sessionGeneration && !state.household && !path.startsWith('/household/') &&
+        res.headers.get('X-Vestigo-Household') === '1' && (offlineLibrary || !householdNeedsLiveStatus())) {
+      generation = ++sessionGeneration;
+      offlineLibrary = null;
+      await discardSoloCache();
+    }
     if (globalThis.vestigoServerAway(res)) throw new Error(`HTTP ${res.status}`);
   } catch (err) {
     if (restore) throw new Error('Couldn’t confirm the restore. Check your library and recovery copies before trying again.');
@@ -541,7 +572,7 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
       throw Object.assign(new Error('The server took too long to answer. The change may still go through, so check before trying again.'), { offline: true, cause: err });
     }
     // the server is out of reach (away from home): the last answer this page had, with the offline bar
-    const copy = keep && !live && await offlineCopy(path);
+    const copy = keep && !live && !householdNeedsLiveStatus() && await offlineCopy(path);
     if (generation !== sessionGeneration) throw new Error('Session changed');
     // no copy: a plain "can't reach" (never the browser's "Failed to fetch" / "Load failed"); the
     // on-device library has no network between the page and its engine, so its errors stay as they are
@@ -566,12 +597,13 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (globalThis.vestigoProxySignIn(res)) throw Object.assign(new Error('Your sign-in has run out. Reload this page to sign in again.'), { proxySignIn: true });
   if (res.status === 401 && (statusCheck || !path.startsWith('/auth'))) {
-    showSignIn(Boolean(offlineLibrary));
+    if (state.household || res.headers.has('X-Vestigo-Household')) leaveHousehold('/',false);
+    else showSignIn(Boolean(offlineLibrary));
     throw Object.assign(new Error('Login required'), { status: 401 });
   }
   // the service worker answers from its cache when the server is out of reach, and says from when
   const cached = res.headers.get('X-Vestigo-Offline');
-  if (cached && live) throw Object.assign(new Error('Could not confirm your sign-in'), { offline: true });
+  if (cached && (live || state.household || householdNeedsLiveStatus())) throw Object.assign(new Error('Couldn’t confirm your sign-in'), { offline: true });
   if (cached) {
     if (view) view.saved = true;
     setOffline(Number(cached) || Date.now());
@@ -590,14 +622,14 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
       throw new Error('Couldn’t confirm the password change. Check Settings before trying again.');
     }
     if (path === '/auth/login' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-in. Check your connection and try again.');
-    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Could not confirm logout');
+    if (path === '/auth/logout' && (stale || data?.ok !== true)) throw new Error('Couldn’t confirm sign-out');
     if (stale || !data || typeof data !== 'object') throw new Error('Couldn’t confirm the change. Check your library before trying again.');
   }
   if (game && (method === 'PUT' || method === 'PATCH' || method === 'DELETE' || res.status === 404)) {
     const edit = game.confirm(method, res.status, data);
     if (edit) await reviseSavedGames(edit);
   }
-  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
+  if (!res.ok) throw Object.assign(new Error(data?.error === 'offline' ? 'Offline: this page has not been saved for offline use' : FIELD_SAID[data?.error] || data?.error || `HTTP ${res.status}`), { status: res.status, data, offline: data?.error === 'offline' });
   if (generation !== sessionGeneration) throw new Error('Session changed');
   if (restore) {
     if (data?.ok !== true || typeof data.safety !== 'string' || !data.safety.trim()) {
@@ -608,13 +640,20 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (path === '/auth/logout' && method === 'POST') {
     showSignIn();
   }
+  if (statusCheck && data?.household) {
+    if (!householdNeedsLiveStatus()) await discardSoloCache();
+    if (generation !== sessionGeneration) throw new Error('Session changed');
+    if (state.household && state.household.device !== data.household.device) leaveHousehold('/',false);
+    return data;
+  }
   if (path === '/auth/status' && !cached) {
+    if (data?.runtime === 'server' && typeof data.authenticated === 'boolean' && !res.headers.has('X-Vestigo-Household')) allowSoloOffline();
     if (data?.authenticated === false) showSignIn(data.session_ended === true || Boolean(offlineLibrary));
     else if (data?.authenticated === true) beginOfflineSession();
   }
   // A proxy can return a successful response without a usable status.
   // Do not replace a valid offline answer or create access from such a reply.
-  if (keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
+  if (!state.household && keep && !cached && (!game || game.current()) && (statusCheck ? data?.authenticated === true : data?.authenticated !== false)) keepOffline(path, data);
   return data;
 }
 
@@ -667,12 +706,14 @@ async function reviseSavedGames(edit) {
 let loadingView = null;
 let sessionGeneration = 0;
 let tabStacks = {};
+const leftPages = new Map(); // the pages left on the way, by placeKey() (keepLeft)
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
   delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};
+  leftPages.clear();
   try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
   if (window.history?.state?.tab) {
     // After reauthentication return to the settings section, never a
@@ -717,7 +758,7 @@ function prepareOfflineRestore() {
 }
 
 function offlineLabel(path) {
-  if (!offlineLibrary || offlineLibrary !== storedLibrary()) return null;
+  if (state.household || !offlineLibrary || offlineLibrary !== storedLibrary()) return null;
   if (path === '/auth/status' || path === '/settings') return offlineLibrary;
   if (offlineRevision !== storedLibrary(revisionKey)) return null;
   return offlineRevision ? offlineLibrary + '/' + offlineRevision : offlineLibrary;
@@ -797,8 +838,19 @@ async function readOfflineCopy(path, library) {
   } catch { return null; }
 }
 
-/** A tap the iPhone app answers with a haptic ('selection', 'light', 'success', 'warning'); nothing elsewhere. */
-export const haptic = (kind) => { try { window.vestigoApp?.haptic?.(kind); } catch { /* an older app */ } };
+/** A tap the iPhone app answers with a haptic; nothing elsewhere. 'selection': a choice moves on. 'light', 'medium', 'rigid':
+ * something is touched, picked up, set down. 'success', 'warning', 'error': how it went. 'ready' is not felt:
+ * one is about to follow, and iOS wakes the engine so that it lands on time. An app from before 1.3 has only
+ * 'selection', 'light', 'success' and 'warning', and gets the nearest of those.
+ */
+const NEAREST = { medium: 'light', rigid: 'light', error: 'warning', ready: '' };
+export const haptic = (kind) => {
+  try {
+    const app = window.vestigoApp;
+    const k = app?.haptics?.includes(kind) ? kind : NEAREST[kind] ?? kind;
+    if (k) app?.haptic?.(k);
+  } catch { /* an older app */ }
+};
 
 // ---------- toasts / modals ----------
 // A previous action can still be focused or hovered when the next save
@@ -810,7 +862,7 @@ let historyToast = null;
  * error 10s with a close button, `ms: Infinity` until closed. Pointing at it or focusing it pauses the timer.
  */
 export function toast(msg, { action = null, bad = false, ms, once = false } = {}) {
-  if (bad) haptic('warning'); else if (action) haptic('success');
+  if (bad) haptic('error'); else if (action) haptic('success');
   const el = document.createElement('div');
   el.className = `toast${bad ? ' bad' : ''}`;
   const text = document.createElement('span');
@@ -950,6 +1002,7 @@ document.addEventListener('focusin', (e) => {
  * A dialog (a bottom sheet on a phone). The page behind is out of reach and does not scroll, Tab stays
  * inside, Escape closes the top dialog only, and focus returns to what opened it. It focuses its
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
+ * `heights: 2`: something to read or pick from, which on an iPhone opens half way up (touch.js twoHeights).
  */
 // where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
 let lastFocus = null;
@@ -958,7 +1011,7 @@ document.addEventListener('focusin', (e) => { if (e.target instanceof Element &&
 const sheets = [];
 // a field whose words are lost when its sheet goes (a search has nothing to lose, a setting saves itself, Add play keeps its sentence)
 const WRITTEN = 'textarea:not([data-kept]), input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [role=combobox], [data-search], [data-str], [data-num])';
-export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '' }) {
+export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '', heights = 1 }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
   // (a sheet opened by a shortcut has no opener: focus goes back to where it was before, not to the page's top)
@@ -973,6 +1026,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const top = () => [...document.querySelectorAll('.overlay:not(.closing)')].pop() === ov;
   const close = () => {
     if (!ov.isConnected || ov.classList.contains('closing')) return;
+    // (its save went through while it asked whether to discard: the question goes with it)
+    if (asking) for (const s of sheets.slice(sheets.indexOf(sheet) + 1).reverse()) s.close();
     document.removeEventListener('keydown', onKey);
     if (sheets.includes(sheet)) sheets.splice(sheets.indexOf(sheet), 1);
     sheet.drop();
@@ -1010,8 +1065,9 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (asking) return;
     if (unsaved()) {
       asking = true;
-      m.style.transform = '';
-      const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
+      m.style.transform = m.style.height = '';
+      ov.style.removeProperty('--shown');
+      const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true, cancel: 'Keep editing' });
       asking = false;
       if (!go) { watchBack(); return; }
     }
@@ -1019,7 +1075,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   };
   // Back on an Android phone closes the sheet, not the page under it (elsewhere: the popstate listener)
   let watcher = null;
-  const sheet = { leave, drop: () => watcher?.destroy() };
+  const sheet = { leave, close, drop: () => watcher?.destroy() };
   const watchBack = () => {
     if (typeof window.CloseWatcher !== 'function' || !matchMedia('(pointer: coarse)').matches || !ov.isConnected || ov.classList.contains('closing')) return;
     sheet.drop();
@@ -1040,7 +1096,10 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0]; const last = f[f.length - 1];
     const a = document.activeElement;
-    if (!m.contains(a)) { if (!a?.closest('#toasts')) { e.preventDefault(); first.focus(); } return; }
+    if (!m.contains(a)) {
+      if (!a?.closest('#toasts')) { e.preventDefault(); (f.includes(held) ? held : first).focus(); }
+      return;
+    }
     if (e.shiftKey && (a === first || !f.includes(a))) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
   };
   // (words selected with the mouse and let go beside the sheet are no tap beside it, and on a phone the
@@ -1051,7 +1110,8 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     typing = e.pointerType !== 'mouse' && unsaved() && !!document.activeElement?.matches(WRITTEN) && m.contains(document.activeElement);
   });
   ov.addEventListener('click', (e) => {
-    const beside = e.target === ov && (!down || down === ov);
+    // (a sheet that is saving is inert: a second tap on its button lands here, and is no tap beside it)
+    const beside = e.target === ov && (!down || down === ov) && !m.inert;
     down = null;
     if (e.target.closest('[data-close]')) close();
     else if (beside && typing) document.activeElement?.blur?.();
@@ -1062,34 +1122,43 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const mh = m.querySelector('.mh');
   let drag = null;
   mh.addEventListener('pointerdown', (e) => {
-    if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button, a, input, select, textarea')) return;
-    drag = { y: e.clientY, t: performance.now(), dy: 0 };
+    if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button:not(.grab), a, input, select, textarea')) return;
+    drag = { y: e.clientY, grab: !!e.target.closest('.grab'), far: 0, sheet: sheetFollow(m) };
     mh.setPointerCapture?.(e.pointerId);
     m.classList.add('dragging');
   });
-  mh.addEventListener('pointermove', (e) => {
+  mh.addEventListener('pointermove', (e) => { if (drag) { drag.far = Math.max(drag.far, Math.abs(e.clientY - drag.y)); drag.sheet.move(e.clientY - drag.y); } });
+  const release = (e) => {
     if (!drag) return;
-    drag.dy = Math.max(0, e.clientY - drag.y);
-    m.style.transform = drag.dy ? `translateY(${drag.dy}px)` : '';
-  });
-  const release = () => {
-    if (!drag) return;
-    const { dy, t } = drag;
+    const { sheet, grab, far } = drag;
     drag = null;
     m.classList.remove('dragging');
-    const flick = dy > 40 && dy / Math.max(1, performance.now() - t) > 0.6;
-    if (dy > m.offsetHeight / 3 || flick) { haptic('light'); leave(); } else m.style.transform = '';
+    if (grab && far < 6 && e.type === 'pointerup') { sheet.release(true); m.grabbed(); return; }
+    if (sheet.release(e.type === 'pointercancel')) { haptic('light'); leave(); }
   };
   mh.addEventListener('pointerup', release);
   mh.addEventListener('pointercancel', release);
   if (window.vestigoApp) dragSheet(m, leave, haptic);
-  // (a field left as the finger comes down puts the keyboard away and moves the sheet: × would slip from under it)
-  if (window.vestigoApp) mh.addEventListener('mousedown', (e) => { if (e.target.closest('[data-close]')) e.preventDefault(); });
+  // a field left as the finger comes down puts the keyboard away and moves the sheet: the button would
+  // slip from under it and the tap be lost. So the field keeps the focus until the click, and is left then.
+  if (window.vestigoApp) {
+    const typingIn = () => { const a = document.activeElement; return a?.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file])') && m.contains(a) ? a : null; };
+    const pressed = (e) => (e.target.closest('input, select, textarea') ? null : e.target.closest('button, summary, a[href]'));
+    m.addEventListener('mousedown', (e) => { if (pressed(e) && typingIn()) e.preventDefault(); });
+    m.addEventListener('click', (e) => {
+      const b = e.isTrusted && pressed(e); const field = b && typingIn();
+      if (field && !b.closest('.add-alt, .add-found, .say-quick, .say-help, .pal-scope')) { field.blur(); b.focus({ preventScroll: true }); }
+    }, true);
+  }
+  // (a button that is off while it works, such as Test, loses the focus: Tab goes on from it, not from the top)
+  let held = null;
+  m.addEventListener('focusin', (e) => { held = e.target; });
   document.addEventListener('keydown', onKey);
   sheets.push(sheet);
   document.body.append(ov);
   holdPage(true);
   onMount?.(m, close);
+  if (window.vestigoApp && heights === 2) twoHeights(m);
   watchBack();
   // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
   // its value can change (typing, a picker, a chip that fills it in)
@@ -1110,7 +1179,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     twin.className = 'btn sm primary mh-go';
     twin.tabIndex = -1;
     twin.setAttribute('aria-hidden', 'true'); // the footer button stays the one assistive tech uses
-    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; };
+    const copy = () => { twin.textContent = go.textContent.trim(); twin.disabled = go.disabled; twin.hidden = go.hidden; };
     copy();
     new MutationObserver(copy).observe(go, { attributes: true, childList: true, characterData: true, subtree: true });
     twin.addEventListener('mousedown', (e) => e.preventDefault()); // it shows only while a field has the focus: keep it there until the click
@@ -1148,11 +1217,20 @@ export function stillWanted() {
   return () => mine === sheetAsks && page === location.pathname && open().every((o) => before.includes(o));
 }
 
-export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?' } = {}) {
+// the button last tapped, and when: iOS asks about something destructive beside the button that does it
+let tapped = null;
+document.addEventListener('click', (e) => { const el = e.target.closest?.('button, a[href], summary'); tapped = el ? { el, at: performance.now() } : null; }, true);
+const askedFrom = () => {
+  if (!tapped?.el.isConnected || performance.now() - tapped.at > 1500) return null;
+  const r = tapped.el.getBoundingClientRect();
+  return r.width && r.height && r.bottom > 0 && r.top < innerHeight ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+};
+
+export async function confirmBox(message, { ok = 'Confirm', danger = false, title = 'Are you sure?', cancel = 'Cancel' } = {}) {
   // the iPhone app asks with iOS's own alert; an older app, or one that can't show it, leaves it to the page
   if (typeof window.vestigoApp?.ask === 'function') {
     const text = new DOMParser().parseFromString(message, 'text/html').body.textContent.trim();
-    const answer = await window.vestigoApp.ask({ title, message: text, ok, danger }).catch(() => null);
+    const answer = await window.vestigoApp.ask({ title, message: text, ok, danger, cancel, rect: danger ? askedFrom() : null }).catch(() => null);
     if (typeof answer === 'boolean') return answer;
   }
   return new Promise((resolve) => {
@@ -1160,7 +1238,7 @@ export async function confirmBox(message, { ok = 'Confirm', danger = false, titl
     const m = modal({
       title: esc(title),
       body: `<p class="muted" style="margin:0">${message}</p>`,
-      foot: `<button class="btn" data-close>Cancel</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>`,
+      foot: `<button class="btn" data-close>${esc(cancel)}</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>`,
       onMount: (el, close) => el.querySelector('[data-ok]').addEventListener('click', () => { done = true; close(); resolve(true); }),
     });
     const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); if (!done) resolve(false); } });
@@ -1216,7 +1294,9 @@ document.addEventListener('keydown', (e) => {
 // inside the iOS app: text follows Dynamic Type (html.in-app in app.css)
 if (window.vestigoApp) {
   document.documentElement.classList.add('in-app');
-  // the iPhone app's library after its plan ran out: open to look at, nothing can change (html.read-only in app.css)
+  // iOS 17.4 and later draw a real switch for <input type=checkbox switch>, dragged by its thumb and felt as it turns
+  if ('switch' in HTMLInputElement.prototype) document.documentElement.classList.add('ios-switch');
+  // a library the app opened read-only: open to look at, nothing can change (html.read-only in app.css)
   if (window.vestigoApp.readOnly) document.documentElement.classList.add('read-only');
   // an app screen doesn't zoom: no pinch, and no jump in when a text field takes focus (Dynamic Type sizes the text)
   document.querySelector('meta[name="viewport"]')?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
@@ -1305,16 +1385,21 @@ export function keepPlace() {
   if (hash && history.state?.set === hash.slice(1)) entry.set = history.state.set;
   if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
   stack[n] = entry;
+  const view = $('#view');
+  if (view && !view.hidden) view.place = placeKey();
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
  * A tap on a tab in the iOS app. Another tab: back where you left it (its page and scroll). The tab
- * you're on: from a page below it, back to its first page; at its first page, to the top.
+ * you're on: from a page below it, back to its first page as you left it; at its first page, to the top.
  */
 async function switchTab(href) {
   const here = history.state?.tab || tabOf(current());
   if (href === here) {
-    if ((history.state?.n || 0) > 0 || current() !== href) { tabStacks[href] = []; navigate(href, { root: true }); return; }
+    if ((history.state?.n || 0) > 0) { backTo(0); return; }
+    // (Sessions is a first page of Activity's too: to its top first, and only then to the charts)
+    const first = ROOT_VIEWS.has(state.view);
+    if (current() !== href && !(first && window.scrollY > 2)) { tabStacks[href] = []; navigate(href, { root: true, back: !first }); return; }
     window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return;
   }
@@ -1335,12 +1420,13 @@ async function switchTab(href) {
 
 async function returnToPage() {
   const { y, list } = history.state || {}; // (read first: the page notes its own place once it is drawn)
-  const pending = route({ focus:true });
+  const pending = route({ focus: true, returning: true });
   const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
   if (revision !== routed || state.needLogin) return;
   if (y == null) return;
-  scrollBack(y, list);
+  if (scrolledOn == null) scrollBack(y, list); else window.scrollTo({ top: scrolledOn });
+  scrolledOn = null;
   keepPlace();
 }
 
@@ -1406,11 +1492,13 @@ function shell() {
     <a class="skip" href="#view">Skip to content</a>
     <aside class="side">
       ${brand({ sub: true })}
-      <button class="side-search" data-action="palette" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
+      ${window.vestigoApp ? `<button class="btn icon ghost side-fold" type="button" data-action="fold" aria-expanded="true" aria-label="Hide sidebar">${icon('sidebar')}</button>` : ''}
+      <button class="side-search" data-action="palette" aria-label="Search games" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
       <nav class="side-nav" aria-label="Main">
         ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>
       <div class="side-foot col">
+        ${profile()}
         ${items.filter((n) => n.foot).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}${badge(n)}`)).join('')}
         <button class="btn" data-action="sync-all" id="sync-all-btn">${icon('sync')}<span class="lbl">Sync all</span></button>
       </div>
@@ -1418,6 +1506,7 @@ function shell() {
     <header class="topbar">
       <button class="btn icon ghost top-back" data-action="back" aria-label="Back" hidden>${icon('back')}<span class="bl" aria-hidden="true"></span></button>
       <div class="top-title grow" hidden></div>
+      ${profile(true)}
       ${brand({ cls: 'grow' })}
       <button class="btn icon ghost top-add" data-action="add-play" aria-label="Add play" title="Add play" hidden>${icon('plus')}</button>
       <button class="btn icon ghost" data-action="palette" aria-label="Search" title="Search">${icon('search')}</button>
@@ -1440,7 +1529,7 @@ function shell() {
 function syncShell() {
   const foot = $('#app .side-foot');
   const out = foot?.querySelector('[data-action="logout"]');
-  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Log out</button>`);
+  if (state.authEnabled && !out) foot.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" data-action="logout">${icon('logout')}Sign out</button>`);
   if (!state.authEnabled) {
     foot?.querySelector('.logout-warning')?.remove();
     out?.remove();
@@ -1449,7 +1538,7 @@ function syncShell() {
 
 // tab titles; game and wrapped pages set their own once they know the title / year
 const PAGE_TITLES = {
-  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
+  dashboard: '', library: 'Library', librarian: 'Tidy up', libraryReview: 'Check hours', remember: 'Remember old games', game: '', sessions: 'Sessions', stats: 'Activity', insights: 'Insights', milestones: 'Trophy case', secrets: 'Secret trophies', achievements: 'Achievements', legends: 'Legends', legend: '', franchises: 'Series', franchise: '', duplicates: 'Duplicates', history: 'Date old games', fixes: 'Recent fixes',
   tidy: 'Fill in dates and statuses', tidycheck: 'Fill in dates and statuses', tidygame: 'Check this game',
   captures: 'Captures', month: 'Month in review', accounts: 'Accounts', settings: 'Settings', apidocs: 'API', system: 'System', more: 'More', you: 'You',
 };
@@ -1539,13 +1628,14 @@ function skeleton(name, p) {
  */
 function beginView() {
   const prev = $('#view');
+  keepLeft(prev);
   if (prev?.hidden) prev.remove();
   else if (prev) {
     // It is on screen for 150ms at most. Making it inert would restyle everything on it, so it gives up its
     // focus here instead, and the click guard below keeps it from acting.
     if (prev.contains(document.activeElement)) document.activeElement.blur();
     prev.removeAttribute('id');
-    prev.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    prev.querySelectorAll('[id]').forEach((el) => { if (window.vestigoApp) el.dataset.was = el.id; el.removeAttribute('id'); });
     prev.setAttribute('aria-hidden', 'true');
     prev.classList.add('leaving');
   }
@@ -1560,14 +1650,66 @@ function beginView() {
 }
 // a page being left takes no more taps
 window.addEventListener('click', (e) => {
-  if (!e.target.closest?.('.main.leaving')) return;
+  if (!e.target.closest?.('.main.leaving') || e.target.closest('.main.back a[data-link]')) return; // (a page come back to opens its links at once)
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
 function showView(view) {
   if (!view.isConnected) return;
+  const back = $('#app .main.back');
+  // (scrolled meanwhile: it goes on from there, not from where it was left)
+  if (back) scrolledOn = back.touched.signal.aborted && Math.abs(window.scrollY - back.shownAt) > 2 ? window.scrollY : null;
   $$('#app .main.leaving').forEach((v) => v.remove());
   view.hidden = false;
+}
+
+// ---------- the iOS app: a page you come back to is there at once ----------
+// A page left for a deeper one, or for another tab, is kept as it stood. Coming back puts it on screen in
+// the same moment (WebKit's swipe back would show the page being left once more, and a tab the last tab's),
+// and the page drawn anew takes its place. Only the last few are kept.
+const LEFT = 5;
+let scrolledOn = null; // where a page shown this way was scrolled to before the new one took over
+const placeKey = () => `${history.state?.tab} ${history.state?.n || 0} ${current()}`;
+/** What app.css says of an #id it says of a kept page's [data-was=id] too: without its ids a page is laid out differently. */
+let wasStyles = false;
+function styleKept() {
+  if (wasStyles) return;
+  wasStyles = true;
+  const copy = (rules) => [...rules].map((r) => {
+    if (r.selectorText) {
+      const was = r.selectorText.replace(/#(?!app\b|view\b)([\w-]+)/g, ':is([data-was="$1"], #_)'); // (#_: as weighty as an id)
+      return was === r.selectorText ? '' : `${was}{${r.style.cssText}}`;
+    }
+    const inner = r.cssRules && r.conditionText !== undefined ? copy(r.cssRules) : '';
+    return inner && `@${r instanceof CSSMediaRule ? 'media' : 'supports'} ${r.conditionText}{${inner}}`;
+  }).join('');
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync([...document.styleSheets].map((s) => copy(s.cssRules)).join(''));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch { /* an older iOS: a kept page is a little off until the new one is there */ }
+}
+function keepLeft(view) {
+  if (!window.vestigoApp || !view || view.hidden || !view.place || view.getAttribute('aria-busy') === 'true') return;
+  styleKept();
+  leftPages.delete(view.place);
+  leftPages.set(view.place, { view, add: !!view.querySelector('.fab, #g-log'), title: barTitle() });
+  if (leftPages.size > LEFT) leftPages.delete(leftPages.keys().next().value);
+}
+/** Put the page as it was left on screen, in place of the one on its way out. */
+function showLeft() {
+  const key = placeKey();
+  const kept = leftPages.get(key);
+  leftPages.delete(key);
+  if (kept?.view.day !== drawnOn) return null; // (yesterday's Today is not today's)
+  const { view } = kept;
+  $$('#app .main.leaving').forEach((v) => v.remove());
+  view.classList.add('back', 'measured'); // (measured as long as it stands in: rows that guess their height move the rest)
+  $('#view').before(view);
+  window.scrollTo({ top: history.state?.y || 0 });
+  view.shownAt = window.scrollY;
+  view.touched = untilTouched();
+  return kept;
 }
 
 /** After a link or Back: the new page's heading takes focus, so a screen reader starts there and Tab goes on from it. */
@@ -1590,7 +1732,7 @@ const offlineState = () => {
     : kept ? 'This page has not been saved for offline use yet. Pages you opened while online keep showing their last data.'
       : unreachable ? `${BRAND.name} isn’t answering right now: it may be restarting, or the computer it runs on may be off. This page opens again by itself as soon as it answers.`
         : 'This page opens again by itself when you’re back online.'}</p>
-  <button class="btn" data-action="retry">Retry</button></div>`;
+  <button class="btn" data-action="retry">Try again</button></div>`;
 };
 /** A sign-in page in front of the server wants to be seen first, and only a full page load shows it. */
 const proxySignInState = () => `<div class="empty"><div class="em-ic">${icon('info')}</div><h2>Sign in again</h2>
@@ -1620,7 +1762,7 @@ function waitForServer() {
 /** Pages a tab (or the gear's More) opens directly: the logo stays, no Back. */
 const ROOT_VIEWS = new Set(['dashboard', 'library', 'librarian', 'milestones', 'achievements', 'stats', 'sessions', 'you', 'insights', 'legends', 'wrapped', 'more']);
 /** Where Back goes from a page opened with nothing behind it (a link from a widget, a reload). */
-const PARENT = { tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
+const PARENT = { secrets: '/milestones', tidy:'/librarian', tidycheck:'/librarian/checkup', tidygame:'/librarian/checkup', libraryReview:'/librarian', duplicates:'/librarian', history:'/librarian', remember:'/librarian', fixes:'/librarian', game: '/library', franchise: '/franchises', franchises: '/legends', legend: '/legends', wrapped: '/stats', month: '/wrapped' };
 /** The page's name as the iOS bar shows it ("Today" for the first page, whose own heading is a sentence). */
 function barTitle() {
   const section = current() === '/settings' && $('#set-h1')?.textContent;
@@ -1629,7 +1771,7 @@ function barTitle() {
   return t || NAV.find((n) => n.path === '/')?.label || 'Today';
 }
 /** Names for PARENT's pages (Back from a page opened with nothing behind it). */
-const PARENT_LABEL = { '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
+const PARENT_LABEL = { '/milestones': 'Trophy case', '/librarian':'Tidy up', '/library': 'Library', '/franchises': 'Series', '/legends': 'Legends', '/stats': 'Activity', '/wrapped': 'Year', '/more': 'More' };
 /** The iOS Back button's label: the page Back goes to, or plain "Back" when that name is long (as UIKit does). */
 function backLabel() {
   const n = history.state?.n || 0;
@@ -1641,7 +1783,7 @@ const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(nam
 let chromeAt = null; // the page the bar speaks for
 const chromeKey = () => `${current()} ${history.state?.tab} ${history.state?.n || 0}`;
 /** `loading`: the page is still on its way in, with only its placeholder on screen. */
-function appChrome(name, loading = false) {
+function appChrome(name, loading = false, kept = null) {
   if (!window.vestigoApp || (loading && chromeAt === chromeKey())) return;
   chromeAt = chromeKey();
   const bar = $('#app .topbar');
@@ -1654,12 +1796,12 @@ function appChrome(name, loading = false) {
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
   // (a game or series says its name once it is here)
-  title.textContent = loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
+  title.textContent = kept ? kept.title : loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
   bar.classList.toggle('pushed', pushed);
   bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
-  bar.querySelector('.top-add').hidden = !$('#view :is(.fab, #g-log)');
-  watchTitle(bar, title, true);
+  bar.querySelector('.top-add').hidden = kept ? !kept.add : !$('#view :is(.fab, #g-log)');
+  watchTitle(bar, title, true, kept?.view);
   appCanGoBack();
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
@@ -1683,9 +1825,9 @@ export function appCanGoBack() {
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
 let titleWatch = null;
-function watchTitle(bar, title, pushed) {
+function watchTitle(bar, title, pushed, view = null) {
   titleWatch?.disconnect(); titleWatch = null;
-  const h = pushed && $('#view :is(h1, .sk-title)');
+  const h = pushed && (view ? view.querySelector('h1') : $('#view :is(h1, .sk-title)'));
   title.classList.toggle('shown', pushed && !h);
   if (!h || typeof IntersectionObserver !== 'function') { if (h) title.classList.add('shown'); return; }
   // During navigation the bar can still be above the viewport. Only its visible
@@ -1696,11 +1838,44 @@ function watchTitle(bar, title, pushed) {
     { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
+
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
-  haptic('light');
-  if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
+  if ((history.state?.n || 0) > 0) backTo(history.state.n - 1); else navigate(PARENT[state.view] || '/more', { root: true, back: true });
 }
+
+let tapGone;
+/** Slide back to the page `n` deep in this tab: 0 is the tab's first. */
+export function backTo(n) {
+  const steps = (history.state?.n || 0) - n;
+  if (steps < 1 || backTapped) return; // (tapped twice: the first tap is still on its way)
+  backTapped = true;
+  history.go(-steps);
+  clearTimeout(tapGone);
+  tapGone = setTimeout(() => { backTapped = false; }, 600);
+}
+/** The names of the pages under this one, the nearest first: the app's menu on a held Back. */
+export const pagesBelow = () => Array.from({ length: history.state?.n || 0 }, (_, i) => tabStacks[history.state.tab]?.[i]?.t || 'Back').reverse();
+
+// ---------- the iPad app's window ----------
+if (window.vestigoApp) ipad();
+// a window dragged past the width of a phone's layout: the section's tabs go where that layout has them,
+// and the bar's title waits for the heading to pass under the bar as it is now
+let tabsWereUnder = tabsUnderTitle(); let lookAgain = null;
+if (window.vestigoApp) addEventListener('resize', () => {
+  const view = $('#view');
+  const bar = view?.querySelector('.subnav');
+  if (tabsUnderTitle() !== tabsWereUnder) {
+    tabsWereUnder = !tabsWereUnder;
+    const head = tabsWereUnder && view?.querySelector(':scope > .page-h h1, :scope > .wr > .wr-head h1');
+    if (bar && !view.querySelector(':scope > .sk')) (head || view).insertAdjacentElement(head ? 'afterend' : 'afterbegin', bar);
+  }
+  clearTimeout(lookAgain);
+  lookAgain = setTimeout(() => {
+    const top = $('#app .topbar');
+    if (top) watchTitle(top, top.querySelector('.top-title'), true);
+  }, 300);
+});
 
 // ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
 // (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
@@ -1766,6 +1941,21 @@ function swapPage(view, move) {
   scrollBack(move.y, history.state?.list);
   coversReady(view).then(move.release);
 }
+/**
+ * A step within a page (a section of Settings) moves as a page does: `change` draws it, slid in ('push') or
+ * away ('pop') in the iOS app, and at once anywhere else.
+ */
+export function slideStep(way, change) {
+  sliding(way);
+  if (!slide) { change(); return; }
+  slide = null;
+  const root = document.documentElement;
+  root.dataset.slide = way;
+  const t = document.startViewTransition(change);
+  lastMove = t;
+  t.ready.catch(() => { /* skipped: the change is made without the move */ });
+  t.finished.catch(() => {}).finally(() => { if (lastMove === t) delete root.dataset.slide; });
+}
 /** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
 function coversReady(view) {
   const seen = [...view.querySelectorAll('img[data-fade]')].filter((img) => {
@@ -1781,7 +1971,7 @@ let routed = 0; // pages asked for, counted at once
 let arrived = 0; // the one that is there: while the next is on its way, the scroll is nobody's place
 let drawnOn = new Date().toDateString(), dayWatch; // the day the page is about
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
-export async function route({ focus = false } = {}) {
+export async function route({ focus = false, returning = false } = {}) {
   routed++;
   // a page that stays open past midnight, on a computer that is never put away, turns over too
   drawnOn = new Date().toDateString();
@@ -1823,21 +2013,27 @@ export async function route({ focus = false } = {}) {
     paintTimer();
   }
   markNav(p);
+  markFold();
   // Keep the action under the pointer while a fresh #view is still loading.
   document.body.classList.toggle('review-page', p === '/librarian/review');
   syncShell();
   paintSync($('#app .shell'));
   const view = beginView();
+  const kept = returning && window.vestigoApp ? showLeft() : null;
+  if (kept && move) { move.done = true; coversReady(kept.view).then(move.release); }
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
-  for (const [re, name] of ROUTES) {
+  for (const [re, routeName] of ROUTES) {
     const m = re.exec(p);
     if (!m) continue;
+    // Secret trophies share the Trophy case's address, but are a page of their own: named, with Back to the case
+    const name = routeName === 'milestones' && new URLSearchParams(location.search).get('view') === 'secrets' ? 'secrets' : routeName;
     state.view = name;
     setTitle(name === 'wrapped' ? `${m[1]} in review` : PAGE_TITLES[name]);
+    if (kept) appChrome(name, true, kept);
     // a page that answers within 150ms replaces the old one directly: no skeleton flash
     const timer = setTimeout(() => {
-      if (stale()) return;
+      if (stale() || kept) return; // (the page as it was left says more than an outline)
       if (!view.firstElementChild) view.innerHTML = skeleton(name, p);
       swapPage(view, move);
       appChrome(name, true);
@@ -1881,6 +2077,7 @@ export async function route({ focus = false } = {}) {
     toolbarRoom(view);
     swapPage(view, move);
     view.removeAttribute('aria-busy');
+    view.day = drawnOn;
     afterRender(view);
     appChrome(name);
     arrived = routed;
@@ -1946,7 +2143,7 @@ const toolbarRO = typeof ResizeObserver === 'function'
 const scrollHint = (el) => el.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
 /** Centre the chosen chip / segment in its row and mark rows that scroll on. */
 export function scrollHints(root) {
-  for (const el of root.querySelectorAll('.chips, .seg, .lib-row2')) {
+  for (const el of root.querySelectorAll('.chips, .seg, .fbtns')) {
     const on = el.querySelector('.on');
     if (on && el.scrollWidth > el.clientWidth) {
       const a = el.getBoundingClientRect();
@@ -1956,7 +2153,7 @@ export function scrollHints(root) {
     scrollHint(el);
   }
 }
-document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .lib-row2')) scrollHint(e.target); }, true);
+document.addEventListener('scroll', (e) => { if (e.target instanceof Element && e.target.matches('.chips, .seg, .fbtns')) scrollHint(e.target); }, true);
 window.addEventListener('resize', () => $$('#view .chips, #view .seg').forEach(scrollHint));
 
 // Sideways rows (Jump back in, library shelves, the trophy case's shelves): with a mouse there is no
@@ -2148,7 +2345,7 @@ function render() {
       try {
         await api('/auth/login', { method: 'POST', body: { password: form.password.value } });
       } catch (err) {
-        error.textContent = err.message || 'Could not sign in. Try again.';
+        error.textContent = err.message || 'Couldn’t sign in. Try again.';
         submit.disabled = false;
         form.password.setAttribute('aria-invalid', 'true');
         form.password.focus();
@@ -2178,7 +2375,7 @@ function paintOffline() {
   if (!bar) return;
   const t = state.offline;
   const when = t && new Date(t).toDateString() !== new Date().toDateString() ? `${fmtDate(t)} ${fmtTime(t)}` : fmtTime(t);
-  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Retry</button>` : '';
+  bar.innerHTML = t ? `${icon('offline')}<span class="grow">Offline · showing data from ${esc(when)}</span><button class="btn sm ghost" data-action="retry">Try again</button>` : '';
 }
 // The 'online' event fires only when the device's own network returns, never when an unreachable
 // server comes back (asleep, restarting, out of reach away from home). While the offline bar shows,
@@ -2579,7 +2776,12 @@ export function applyBadges() {
 
 async function refreshDupeBadge() {
   state.badges ||= {};
-  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; } catch { /* ignore */ }
+  try { state.badges.errors = (await api('/logs?level=error&limit=1')).counts_24h?.error || 0; }
+  catch (err) {
+    // WebKit can cancel the first read before a departing page becomes hidden.
+    // Never start another personal read after a disconnect or lost grant.
+    if (state.household && (err.offline || err.status === 401)) return;
+  }
   try { const d = await api('/duplicates?summary=true'); state.badges.dupes = d.counts.suggestions + d.counts.double_counted + (d.counts.different_games || 0); } catch { /* ignore */ }
   applyBadges();
 }
@@ -2608,7 +2810,8 @@ export const knownYears = () => (state.playedYears?.includes(new Date().getFullY
 document.addEventListener('click', (e) => {
   if (window.vestigoApp && e.target.closest?.('.seg button:not(.on):not([disabled]), .swatch')) haptic('selection');
 }, true);
-document.addEventListener('change', (e) => { if (window.vestigoApp && e.target.closest?.('.switch, .chip, select')) haptic('selection'); }, true);
+// (iOS's own switch brings its own tick)
+document.addEventListener('change', (e) => { if (window.vestigoApp && e.target.closest?.('.switch, .chip, select') && !(e.target.switch && document.documentElement.classList.contains('ios-switch'))) haptic('selection'); }, true);
 document.addEventListener('click', (e) => {
   // the skip link moves focus without navigating: following #view would fire popstate and rebuild the shell
   if (e.target.closest('a.skip')) { e.preventDefault(); $('#view')?.focus(); return; }
@@ -2617,7 +2820,7 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     const href = a.getAttribute('href');
     // in the iOS app the gear opens More on top of the page you're on, with Back to it (as a settings button does)
-    if (window.vestigoApp && a.closest('.top-more')) { haptic('selection'); if (current() !== '/more') navigate(href); return; }
+    if (window.vestigoApp && a.closest('.top-more')) { if (current() !== '/more') navigate(href); return; }
     if (a.closest('.lr-nav')) {
       if (href === current() && !location.search) { a.closest('details')?.removeAttribute('open'); return; }
       if (href === '/librarian' && history.state?.lrHome) { history.back(); return; }
@@ -2625,7 +2828,6 @@ document.addEventListener('click', (e) => {
       return;
     }
     const tab = !!a.closest('.tabbar, .top-more');
-    if (tab) haptic('selection');
     // in the iOS app each tab keeps its own pages, as a native tab bar does (Back never crosses tabs)
     if (tab && window.vestigoApp) { switchTab(href); return; }
     // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
@@ -2637,6 +2839,7 @@ document.addEventListener('click', (e) => {
   if (!act) return;
   if (act.dataset.action === 'sync-all') syncAll();
   if (act.dataset.action === 'palette') palette();
+  if (act.dataset.action === 'fold') { haptic('selection'); foldSidebar(); }
   if (act.dataset.action === 'back') goBack();
   if (act.dataset.action === 'add-play') $('#view :is(.fab, #g-log)')?.click();
   if (act.dataset.action === 'retry') {
@@ -2652,7 +2855,7 @@ document.addEventListener('click', (e) => {
     api('/auth/logout', { method: 'POST' }).catch(() => {
       if (!current()) return;
       act.disabled = false;
-      const message = 'Could not confirm logout. Check your connection, then choose Log out again.';
+      const message = 'Couldn’t confirm sign-out. Check your connection, then choose Sign out again.';
       if (!act.isConnected || !act.getClientRects().length) {
         fail(new Error(message));
         return;
@@ -2685,7 +2888,7 @@ window.addEventListener('popstate', async () => {
   const steps = depth - (history.state?.n || 0);
   if (steps && sheets.length) { staying = Date.now(); history.go(steps); sheets.at(-1).leave(); return; }
   depth -= steps;
-  if (state.onPop?.()) return;
+  if (state.onPop?.(tapped)) return;
   if (tapped) sliding('pop', history.state?.y || 0); else slide = null;
   await returnToPage();
 });
@@ -2701,15 +2904,26 @@ const notePlace = () => {
 window.addEventListener('scroll', () => { clearTimeout(standing); standing = setTimeout(notePlace, 250); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) notePlace(); }); // (iOS may close the page to free memory)
 // iOS draws the bars itself, from what the page's own say (nativebars.js)
-if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
+if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp, { pagesBelow, backTo });
+// and its icons are iOS's own (symbols.js)
+if (typeof window.vestigoApp?.symbols === 'function') nativeSymbols(window.vestigoApp);
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
   const menu = () => import('./pages/gamemenu.js');
-  window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input));
+  window.vestigoApp.gameMenu(async (input) => (await menu()).gameMenu(input), { card: true }); // (card: 'show' also says what its lifted card shows)
   setTimeout(() => menu().catch(() => {}), 2000); // (ready for the first hold, and this page's own also after an update)
 }
-if (window.vestigoApp) { swipeRows(haptic); returnKeys(); scrollHidesKeyboard(); }
+if (window.vestigoApp) {
+  // (a game's swipe actions are the ones its held menu has, done the same way: pages/gamemenu.js)
+  swipeRows(haptic, { game: async (id, action) => {
+    const { gameMenu } = await import('./pages/gamemenu.js');
+    if (await gameMenu({ action: 'show', id })) await gameMenu({ action, id });
+  } });
+  slideStars(haptic); dragGames();
+  if (typeof window.vestigoApp.menu === 'function') holdRows(haptic, async (row) => (await import('./pages/gamemenu.js')).sessionMenu(row));
+  returnKeys(); plainTyping(); scrollHidesKeyboard();
+}
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
 const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
 if (nativePull) {
@@ -2759,7 +2973,7 @@ if (window.vestigoApp && window.visualViewport) {
   // viewport may not change at all: a text field focused in a sheet is taken as the keyboard being up
   document.addEventListener('focusin', (e) => {
     const f = e.target;
-    if (!f?.closest?.('.modal') || !f.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number]')) return;
+    if (!f?.closest?.('.modal') || !f.matches('textarea, input:is(:not([type]), [type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])')) return;
     setTimeout(() => { if (document.activeElement === f) f.scrollIntoView({ block: 'start' }); }, 350);
   });
   vv.addEventListener('resize', fit);
@@ -2801,12 +3015,13 @@ if (window.vestigoApp) {
 /** Settings sections with the words their own search knows ("dark", "csv"): the palette finds them by those too. */
 const SETTINGS_SECTIONS = () => SETTINGS_INDEX.flatMap(([, rows]) => rows).filter(([id]) => {
   if (id === 'ios-app') return !!window.vestigoApp;
-  return state.runtime !== 'ios' || !['security','tokens'].includes(id);
+  if (family && id === 'security') return false;
+  return state.runtime !== 'ios' || !['security','tokens','household'].includes(id);
 });
 /** Words people search for that a page's name does not say. */
 const PAGE_WORDS = {
   '/system':'errors log diagnostics', '/': 'home dashboard brief week', '/library': 'games collection owned rating rated stars favorite favourite favorites notes review', '/milestones': 'trophy case milestones awards medals',
-  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm lishogi shogi muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
+  '/stats': 'stats charts streak heatmap calendar platforms', '/you': 'profile me', '/accounts': 'steam xbox playstation psn nintendo switch retroachievements romm gamevault lichess chess.com chess guild wars gw2 questarr activitywatch gamescrobbler tetrio tetr.io tetris drop gaseous online-go ogs go baduk weiqi tachi kamaitachi bokutachi rhythm itch itch.io indie lishogi shogi destiny bungie muos anbernic handheld zaparoo mister pc epic gog playnite emulator retro connect link sign in remove delete unlink disconnect reconnect sync failed login account',
 };
 const kbd = (k) => `<kbd>${k}</kbd>`;
 
@@ -2854,7 +3069,7 @@ const ACTIONS = () => [
   { label: 'Toggle theme', kw: 'dark light mode colour color night', icon: 'theme', sub: document.documentElement.dataset.theme === 'light' ? 'Switch to dark' : 'Switch to light', run: toggleTheme },
   { label: 'Export JSON', icon: 'download', sub: 'Every game and session', run: () => download('/api/v1/export') },
   { label: 'Keyboard shortcuts', icon: 'keyboard', keys: '?', run: () => shortcutSheet() },
-  ...(state.authEnabled ? [{ label: 'Log out', kw: 'sign out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Could not confirm logout. Check your connection, then try again.', { bad: true })) }] : []),
+  ...(state.authEnabled ? [{ label: 'Sign out', kw: 'log out logout signout', icon: 'logout', run: () => api('/auth/logout', { method: 'POST' }).catch(() => toast('Couldn’t confirm sign-out. Check your connection, then try again.', { bad: true })) }] : []),
 ];
 const PAGES = () => [
   // (the tabs need no group line under them: "Track" said nothing)
@@ -2878,18 +3093,94 @@ let paletteOpen = null;
 /** The open palette, not one still sliding away. */
 const livePalette = () => (paletteOpen && !paletteOpen.el.closest('.overlay.closing') ? paletteOpen : null);
 /**
+ * What a search finds, in groups: { groups: [{ id, title, items }] }. An item: { label, sub, icon | game,
+ * href | run, keys }. `scope` (the iPhone app's) narrows it to games, series or pages; nothing typed yet
+ * is what you played last and where you can go, after the searches made before.
+ */
+async function findEverything(q, scope = 'all') {
+  const wide = scope === 'all'; const pages = wide || scope === 'pages';
+  const { pagesHit, actionsHit } = !pages ? { pagesHit: [], actionsHit: [] } : q ? searchDestinations(q, PAGES(), ACTIONS()) : {
+    pagesHit: navItems().slice(0, wide ? 6 : undefined).map((n) => ({ label: n.label, icon: n.icon, href: n.href, sub: n.group === 'Track' ? '' : n.group })),
+    actionsHit: ACTIONS().slice(0, wide ? 4 : undefined).filter((a) => !window.vestigoApp || a.keys !== '?'),
+  };
+  const serverOnly = pages && state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
+  if (serverOnly) pagesHit.unshift({ label: 'Server settings', icon: 'info', href: '/settings#help',
+    sub: `Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.` });
+  const recent = !q && window.vestigoApp ? recentSearches().map((text) => ({ label: text, icon: 'search', recent: text })) : [];
+  const places = [{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }];
+  const before = recent.length ? [{ id: 'recent', title: 'Recent searches', items: recent }] : [];
+  if (scope === 'pages') return { groups: [...before, ...places] };
+  const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
+  // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
+  const series = (limit) => api(`/franchises?${new URLSearchParams({ ...(q ? { q } : {}), limit: String(limit) })}`).then((r) => r.items);
+  if (scope === 'series') return { groups: [...before, { id: 'series', title: q ? 'Series' : 'Your series', items: (await series(30)).map(seriesItem) }] };
+  try {
+    const [r, fr] = await Promise.all([
+      api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: wide ? '6' : '40', identify: 'true', sort: q ? 'match' : 'recent' })}`),
+      wide && q.length >= 2 ? series(3).catch(() => []) : [],
+    ]);
+    // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
+    const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
+    const games = r.items.map((g) => ({ game: g, label: g.title, sub: gameIdentity(g) }));
+    if (q && r.total > games.length) games.push({
+      label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
+      href: '/library?' + new URLSearchParams({ q, hidden: 'all' }),
+    });
+    const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => openAddGame({ title: q }) }] : [];
+    if (wide && add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
+    const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
+    const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, places[0], { ...places[1], items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
+    // a page or an action by its name comes before a title that is only close to what was typed
+    return { groups: r.close && (pagesHit.length || actionsHit.length) ? [...before, ...rest, gameGroup] : [...before, gameGroup, ...rest] };
+  } catch (e) {
+    if (!wide) throw e;
+    return { groups: [...before, ...places] };
+  }
+}
+/** What a result does. A search that led somewhere is kept, but not the name of a game you have hidden. */
+async function openFound(o, { q = '', play = false } = {}) {
+  if (window.vestigoApp && q && !o.game?.hidden) keepSearch(q);
+  if (o.game) {
+    if (play) {
+      const wanted = stillWanted();
+      const g = await api(`/games/${o.game.id}`).catch(() => o.game);
+      if (wanted()) addPlaySheet(g);
+    } else navigate(`/game/${o.game.id}`);
+  } else if (o.href) navigate(o.href);
+  else o.run?.();
+}
+// iOS's own search screen, where the app has it (appsearch.js)
+const iosSearch = typeof window.vestigoApp?.search === 'function' ? nativeSearch(window.vestigoApp, {
+  find: findEverything, run: openFound,
+  cover: (g) => (/^https:\/\//.test(g.cover_url || '') ? sized(g.cover_url, 128) : ''),
+  look: () => ({ dark: document.documentElement.dataset.theme !== 'light', follows: document.documentElement.hasAttribute('data-theme-auto'), tint: barState()?.tint || '',
+    canAdd: !document.documentElement.classList.contains('read-only') }),
+}) : null;
+let iosSearching = false;
+/**
  * Search games, series, pages and actions in one box (a dialog; a full-height sheet on a phone). A
  * combobox over a listbox of groups: arrow keys move the active option, Enter opens it, Shift+Enter
  * on a game logs a session for it. `text`: what to look for from the start.
  */
 export function palette(text = '') {
   if (livePalette()) return paletteOpen;
+  if (!iosSearch) return pagePalette(text);
+  if (iosSearching) return null;
+  iosSearching = true;
+  const wanted = stillWanted();
+  iosSearch(text).then((shown) => { if (!shown && wanted() && !livePalette()) pagePalette(text); }).finally(() => { iosSearching = false; });
+  return null;
+}
+function pagePalette(text) {
+  const phone = !!window.vestigoApp;
+  let scope = 'all';
   let seq = 0; let timer = null; let active = 0; let opts = []; let pending = Promise.resolve();
   const m = modal({
     title: 'Search',
     cls: 'palette',
     autofocus: true,
     body: `<div class="pal-q"><div class="search grow">${icon('search')}<input class="input" id="pal-q" type="${window.vestigoApp ? 'search' : 'text'}" enterkeyhint="search" autocapitalize="none" autocorrect="off" placeholder="${window.vestigoApp ? 'Games, pages and actions' : 'Search games, series, pages and actions'}" aria-label="Search games, series, pages and actions" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list"></div><button class="btn ghost sm" data-close>Cancel</button></div>
+      ${phone ? `<div class="seg pal-scope" role="group" aria-label="Search in">${SCOPES.map(([k, l]) => `<button type="button" data-scope="${k}" class="${k === 'all' ? 'on' : ''}" aria-pressed="${k === 'all'}">${l}</button>`).join('')}</div>` : ''}
       <div class="pal-list" id="pal-list" role="listbox" aria-label="Results"></div>
       <div class="pal-foot tiny muted" aria-hidden="true"><span>${kbd(icon('up', 'ic-inline'))}${kbd(icon('down', 'ic-inline'))} move</span><span>${kbd('Enter')} open</span><span>${kbd('Shift')}+${kbd('Enter')} add play</span><span>${kbd('Esc')} close</span></div>
       <div class="vh" aria-live="polite" id="pal-live"></div>`,
@@ -2897,12 +3188,14 @@ export function palette(text = '') {
       el.querySelector('.mh [data-close]')?.remove(); // Cancel sits beside the field
       const input = el.querySelector('#pal-q');
       const list = el.querySelector('#pal-list');
-      const option = (o, i) => `<div class="item pal-opt" role="option" id="pal-o-${i}" data-i="${i}" aria-selected="false">${o.game ? cover(o.game) : `<span class="mi">${icon(o.icon, 'ic-16')}</span>`}<span class="grow"><span class="ttl ellipsis">${esc(o.label)}</span>${o.sub ? `<span class="sub">${o.sub}</span>` : ''}</span>${o.keys ? kbd(o.keys) : ''}</div>`;
+      const option = (o, i) => `<div class="item pal-opt" role="option" id="pal-o-${i}" data-i="${i}" aria-selected="false">${o.game ? cover(o.game) : `<span class="mi">${icon(o.icon, 'ic-16')}</span>`}<span class="grow"><span class="ttl ellipsis">${esc(o.label)}</span>${o.sub ? `<span class="sub">${esc(o.sub)}</span>` : ''}</span>${o.keys ? kbd(o.keys) : ''}</div>`;
       const draw = (groups) => {
+        for (const g of groups) if (g.id === 'recent') g.items = [...g.items, { label: 'Clear recent searches', icon: 'x', stays: () => { forgetSearches(); search(); } }];
         opts = groups.flatMap((g) => g.items);
         let i = 0;
         list.innerHTML = groups.filter((g) => g.items.length).map((g) => `<div role="group" aria-labelledby="pal-g-${g.id}"><div class="pal-gh" id="pal-g-${g.id}">${g.title}</div>${g.items.map((o) => option(o, i++)).join('')}</div>`).join('')
-          || `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`;
+          || (phone ? `<div class="empty"><div class="em-ic">${icon('search')}</div><h2>${input.value.trim() ? `No results for “${esc(input.value.trim())}”` : 'Nothing here yet'}</h2><p>${!input.value.trim() ? 'Your games show up here once you have some.' : scope === 'all' ? 'Check the spelling or try another word.' : `Check the spelling, or look in All.`}</p></div>`
+            : `<div class="pal-none">No games, series, pages or actions match “${esc(input.value.trim())}”</div>`);
         setActive(0);
         const n = (k) => groups.find((g) => g.id === k)?.items.filter(o => k !== 'games' || o.game).length || 0;
         el.querySelector('#pal-live').textContent = opts.length ? [n('games') && plural(n('games'), 'game'), n('series') && plural(n('series'), 'series', 'series'), n('pages') && plural(n('pages'), 'page'), n('actions') && plural(n('actions'), 'action')].filter(Boolean).join(', ') : 'No results';
@@ -2917,48 +3210,23 @@ export function palette(text = '') {
       const search = () => {
         const q = input.value.trim();
         const my = ++seq;
-        const {pagesHit,actionsHit} = q ? searchDestinations(q,PAGES(),ACTIONS()) : {
-          pagesHit: navItems().slice(0,6).map(n => ({ label:n.label, icon:n.icon, href:n.href, sub:n.group === 'Track' ? '' : n.group })),
-          actionsHit: ACTIONS().slice(0,4),
-        };
-        const serverOnly = state.runtime === 'ios' && /^(?:(?:server )?password|api tokens?|pair (?:apple )?tv|apple tv)$/i.test(q);
-        if (serverOnly) pagesHit.unshift({label:'Server settings', icon:'info', href:'/settings#help',
-          sub:`Passwords and TV pairing are managed on your ${BRAND.name} server. Open Help.`});
-        const gameItem = (g) => ({ game:g, label:g.title, sub:esc(gameIdentity(g)) });
-        // the series of your games that match by name (Halo, Final Fantasy): their franchise pages
-        const series = q.length >= 2 ? api(`/franchises?${new URLSearchParams({ q, limit: '3' })}`).then((r) => r.items).catch(() => []) : Promise.resolve([]);
-        const seriesItem = (f) => ({ label: f.name, icon: 'grid', href: `/legend/series/${encodeURIComponent(f.id)}`, sub: `Series · ${plural(f.games, 'game')} of yours${f.minutes ? ` · ${fmtMin(f.minutes, { short: f.minutes >= 600 })}` : ''}` });
-        pending = Promise.all([api(`/games?${new URLSearchParams({ ...(q ? { q, hidden: 'all', close: 'true' } : { played: 'true' }), limit: '6', identify:'true', sort: q ? 'match' : 'recent' })}`), series]).then(([r, fr]) => {
+        pending = findEverything(q, scope).then(({ groups }) => { if (my === seq && el.isConnected) draw(groups); }, (err) => {
           if (my !== seq || !el.isConnected) return;
-          // a game that is not yours yet: add it (wishlist, backlog, or one you played elsewhere)
-          const exact = r.items.some((g) => g.title.toLowerCase() === q.toLowerCase());
-          const games = r.items.map(gameItem);
-          if (q && r.total > games.length) games.push({
-            label: `See all ${plural(r.total, 'match', 'matches')}`, icon: 'library', sub: 'Open in Library',
-            href: '/library?' + new URLSearchParams({ q, hidden:'all' }),
-          });
-          const add = q.length >= 2 && !exact && !actionsHit.length && !pagesHit.length ? [{ label: `Add “${q}” as a game`, icon: 'plus', sub: 'Add a game or a different edition', run: () => openAddGame({ title: q }) }] : [];
-          if (add.length && ASKS.test(q)) add.unshift({ label: 'Get help', icon: 'mail', href: '/settings#help', sub: 'Questions, problems and contact' });
-          const gameGroup = { id: 'games', title: r.close ? 'Close matches' : q ? 'Games' : 'Played games', items: games };
-          const rest = [{ id: 'series', title: 'Series', items: fr.map(seriesItem) }, { id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: [...(r.items.length ? [] : add), ...actionsHit, ...(r.items.length ? add : [])] }];
-          // a page or an action by its name comes before a title that is only close to what was typed
-          draw(r.close && (pagesHit.length || actionsHit.length) ? [...rest, gameGroup] : [gameGroup, ...rest]);
-        }).catch(() => { if (my === seq) draw([{ id: 'pages', title: 'Pages', items: pagesHit }, { id: 'actions', title: 'Actions', items: actionsHit }]); });
+          opts = [];
+          list.innerHTML = `<div class="pal-none">${err.offline ? 'This search needs a connection.' : 'Couldn’t search just now. Try again.'}</div>`;
+          el.querySelector('#pal-live').textContent = list.textContent;
+        });
         return pending;
       };
       const run = async (o, shift = false) => {
         if (!o || !el.isConnected || el.closest('.overlay.closing')) return;
+        if (o.stays) { o.stays(); return; }
+        if (o.recent) { input.value = o.recent; ask(); return; }
+        const q = input.value.trim();
         close();
-        if (o.game) {
-          if (shift) {
-            const wanted = stillWanted();
-            const g = await api(`/games/${o.game.id}`).catch(() => o.game);
-            if (wanted()) addPlaySheet(g);
-          } else navigate(`/game/${o.game.id}`);
-        } else if (o.href) navigate(o.href);
-        else o.run();
+        await openFound(o, { q, play: shift });
       };
-      input.addEventListener('input', () => {
+      const ask = () => {
         // Retire the old query immediately. Its response and tap targets
         // must not survive while the next search is waiting to start.
         ++seq;
@@ -2969,6 +3237,17 @@ export function palette(text = '') {
         waiting();
         el.querySelector('#pal-live').textContent = 'Searching…';
         pending = new Promise(resolve => { timer = setTimeout(() => resolve(search()), 120); });
+      };
+      input.addEventListener('input', ask);
+      el.querySelector('.pal-scope')?.addEventListener('mousedown', (e) => e.preventDefault()); // (the keyboard stays up)
+      el.querySelector('.pal-scope')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-scope]');
+        if (!b || b.dataset.scope === scope) return;
+        scope = b.dataset.scope;
+        haptic('selection');
+        for (const x of b.parentElement.children) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
+        list.scrollTop = 0;
+        ask();
       });
       input.addEventListener('keydown', async (e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(active + (e.key === 'ArrowDown' ? 1 : -1)); } else if (e.key === 'Enter') {
@@ -2998,9 +3277,15 @@ export function palette(text = '') {
 function shortcutSheet() {
   const rows = [
     [`${kbd(MOD.trim())} ${kbd('K')}`, 'Search games, pages and actions'], [kbd('/'), 'Search this page (or everything)'], [kbd('N'), 'Add play'], [kbd('P'), 'What should I play?'],
-    [`${kbd('G')} ${kbd('H')}`, 'Go to Home'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Stats'],
+    [`${kbd('G')} ${kbd('H')}`, 'Go to Today'], [`${kbd('G')} ${kbd('L')}`, 'Go to Library'], [`${kbd('G')} ${kbd('S')}`, 'Go to Sessions'], [`${kbd('G')} ${kbd('T')}`, 'Go to Activity'],
     [`${kbd('G')} ${kbd('I')}`, 'Go to Insights'], [`${kbd('G')} ${kbd('A')}`, 'Go to Accounts'], [kbd('?'), 'This list'],
   ];
+  // the app's own keys, which are also the iPad's menu bar (QuickActions.swift in the app)
+  if (window.vestigoApp?.keys) {
+    const cmd = (k) => `${kbd('⌘')} ${kbd(k)}`;
+    rows.splice(0, 1, [cmd('F'), 'Search games, pages and actions'], [cmd('N'), 'Add play'], [`${cmd('1')} to ${kbd('5')}`, 'Go to Today, Library, Trophies, Activity or You'],
+      [cmd('['), 'Back'], [cmd('R'), 'Sync now'], [cmd(','), 'Settings'], [`${kbd('⌃')} ${cmd('S')}`, 'Show or hide the sidebar']);
+  }
   modal({ title: 'Keyboard shortcuts', body: `<table class="tbl keys">${rows.map(([k, d]) => `<tr><td class="nowrap">${k}</td><td>${d}</td></tr>`).join('')}</table><p class="tiny muted" style="margin:10px 0 0">Shortcuts wait while you type in a field or a dialog is open.</p>` });
 }
 
@@ -3135,10 +3420,10 @@ export function applyTheme(s) {
 }
 
 let themeWatch = false;
-async function boot({ focus = false, afterLogin = false } = {}) {
+async function boot({ focus = false, afterLogin = false, link = takeHouseholdLink() } = {}) {
   let st;
   try {
-    st = await api('/auth/status', { live: afterLogin });
+    st = link ? await householdStatus() : await api('/auth/status', { live: afterLogin || householdNeedsLiveStatus() });
     if (typeof st?.authenticated !== 'boolean') throw new Error('Missing sign-in status');
   } catch (error) {
     // Both the worker and iPhone now supply a saved status only for a
@@ -3147,11 +3432,30 @@ async function boot({ focus = false, afterLogin = false } = {}) {
       st = { auth_enabled: true, authenticated: false };
     } else {
       setTitle('Check connection');
-      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Could not check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
+      $('#app').innerHTML = '<div class="login"><div class="card stack"><p role="alert">Couldn’t check your sign-in. Check your connection and try again.</p><button class="btn primary" id="retry-sign-in">Try again</button></div></div>';
       const retry = $('#retry-sign-in');
-      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin }).catch(fail); };
+      retry.onclick = () => { retry.disabled = true; boot({ focus: true, afterLogin, link }).catch(fail); };
+      if (link && error.proxySignIn) {
+        $('#app [role="alert"]').textContent = error.message;
+        retry.insertAdjacentHTML('beforebegin', gatewayLink);
+      } else if (link?.token) {
+        $('#app [role="alert"]').textContent = 'Server unavailable. Reconnect to the server to check this invitation.';
+      }
       return;
     }
+  }
+  if (link?.probe && !st.household) {
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Check the address</h1><p>This server has no household. Check the destination on the original device.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
+  }
+  if (link?.token && !st.household) {
+    $('#app').innerHTML = '<main class="login"><div class="card stack"><h1>Invitation unavailable</h1><p>This server cannot accept that invitation. Check the address with the person who invited you.</p><a class="btn" href="/">Back to Vestigo</a></div></main>';
+    return;
+  }
+  state.household = st.household;
+  if (st.household) {
+    endSession(false);
+    if (startHousehold(st,link)) { state.needLogin = true; return; }
   }
   state.authEnabled = st.auth_enabled;
   // 'ios': the iOS app's on-device engine (no password, tokens or metrics there); window.vestigoApp:

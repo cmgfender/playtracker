@@ -18,6 +18,16 @@ function hex(color) {
   return painted.get(color);
 }
 
+/** A sheet is up, or a household's dialog: it covers the bars. */
+const covered = (app) => app.hasAttribute('aria-hidden') || !!document.querySelector('dialog[open], #hh-retry');
+
+/** The sheet leaves the top bar in sight: it is a short one, or stands at half its height. */
+function belowTop(app, top) {
+  if (!app.hasAttribute('aria-hidden') || document.querySelector('dialog[open], #hh-retry')) return false;
+  const sheets = [...document.querySelectorAll('.overlay:not(.closing) > .modal')];
+  return sheets.length > 0 && sheets.every((m) => m.parentElement.getBoundingClientRect().top + m.offsetTop >= top.getBoundingClientRect().bottom);
+}
+
 /** What the bars say now, or null on a page without them (signing in, the sidebar's wide layout). */
 export function barState() {
   const app = document.getElementById('app');
@@ -29,14 +39,17 @@ export function barState() {
   const title = top.querySelector('.top-title');
   const [tab = '', depth = '0'] = (top.dataset.at || '').split(' ');
   return {
-    // a sheet is up: it covers the bars
-    covered: app.hasAttribute('aria-hidden'),
+    covered: covered(app),
+    topStays: belowTop(app, top), // dimmed behind the sheet, as iOS leaves it
     title: title?.textContent || '',
     titleShown: !!title?.classList.contains('shown'),
     under: top.classList.contains('under'), // the page has scrolled beneath the bar
     back: shown(back) ? back.querySelector('.bl').textContent || 'Back' : null,
     // which tab's pages, and how deep: a deeper page pushes in the bar, a shallower one pops
     tab, depth: Number(depth) || 0,
+    trail: shown(back) ? pagesBelow() : [], // held, Back lists them
+    // the tab bar may shrink to its open tab while the page is read; not under what sits on it
+    shrinks: !root.classList.contains('has-timer') && !document.querySelector('.bulk-bar:not([hidden])'),
     buttons: Object.entries(BUTTONS).map(([id, sel]) => [id, top.querySelector(sel)]).filter(([, el]) => shown(el))
       .map(([id, el]) => ({ id, label: el.getAttribute('aria-label') || '', badge: shown(el.querySelector('.pip:not(.hide)')) })),
     tabs: [...tabs.querySelectorAll('a')].filter(shown)
@@ -52,11 +65,19 @@ export function barState() {
 /** A tap in the app's bars. */
 function tap(id) {
   const app = document.getElementById('app');
-  if (!app || app.hasAttribute('aria-hidden')) return;
+  if (!app || covered(app)) return;
   const el = id === 'back' ? app.querySelector('.topbar .top-back')
     : BUTTONS[id] ? app.querySelector(`.topbar ${BUTTONS[id]}`)
       : [...app.querySelectorAll('.tabbar a')].find((a) => a.dataset.nav === id);
   if (shown(el)) el.click();
+}
+
+/** A page picked from held Back's menu, by how many pages back it is. */
+function hop(steps) {
+  const app = document.getElementById('app');
+  if (!app || covered(app) || steps < 1) return;
+  const { depth = 0 } = barState() || {};
+  if (steps <= depth) backTo(depth - steps); else tap('back');
 }
 
 /** The room the app's bars take: `top` from the page's top edge, `bottom` above the home indicator, `cover` what the app keeps over every page. */
@@ -68,7 +89,10 @@ function fit({ top, bottom, cover }) {
   root.setProperty('--app-cover', px(cover));
 }
 
-export function nativeBars(app) {
+/** `pagesBelow`: the names of the pages under this one, the nearest first; `backTo(n)`: to the one `n` deep. */
+let pagesBelow = () => []; let backTo = () => {};
+export function nativeBars(app, pages) {
+  ({ pagesBelow, backTo } = pages);
   document.documentElement.classList.add('native-bars');
   let last = '';
   const tell = () => {
@@ -78,16 +102,19 @@ export function nativeBars(app) {
     last = text;
     app.barState(now);
   };
-  app.bars((message) => { if (message?.tap) tap(message.tap); else if (message?.fit) fit(message.fit); });
+  app.bars((message) => { if (message?.tap) tap(message.tap); else if (Number.isInteger(message?.back)) hop(message.back); else if (message?.fit) fit(message.fit); });
   // the bars' own changes, the shell being drawn, a sheet opening (#app is hidden from screen readers), the theme and accent
   const seen = new MutationObserver((changes) => {
     if (changes.some((c) => c.target.id === 'app' && c.type === 'childList')) watch();
+    if (changes.some((c) => c.target === document.body)) { sizes?.disconnect(); document.querySelectorAll('.overlay > .modal').forEach((m) => sizes?.observe(m)); }
     tell();
   });
+  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(tell) : null; // (a sheet that grows can reach the top bar)
   const watch = () => {
     seen.disconnect();
     const host = document.getElementById('app');
     seen.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-theme-auto', 'style'] });
+    if (document.body) seen.observe(document.body, { childList: true }); // (a dialog is put beside the page)
     if (!host) return;
     seen.observe(host, { childList: true, attributes: true, attributeFilter: ['aria-hidden'] });
     for (const bar of host.querySelectorAll('.topbar, .tabbar')) seen.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-label', 'data-at'] });
