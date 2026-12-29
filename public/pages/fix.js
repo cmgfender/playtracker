@@ -927,8 +927,9 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     state.answers = { eras: state.answers.eras, anchors: state.answers.anchors };
     state.editsFor = null; // a new sentence: your changes to the last reading go
     if (box.value.trim() && fields?.open) fields.open = false;
-    render(false);
+    // (set before the sentence is read: on a slow machine the sheet's own timer would fire first, and ask twice)
     clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
+    render(false);
   });
   read.addEventListener('click', (e) => {
     const b = e.target.closest('[data-say-on],[data-say-year],[data-say-days],[data-say-relyear],[data-say-weekend],[data-say-day]');
