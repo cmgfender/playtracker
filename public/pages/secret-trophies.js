@@ -157,7 +157,7 @@ export async function secretsPage(view, stale) {
   view.innerHTML = `<div class="sc-page">${back}
     <header class="page-h sc-head"><div><h1>Secret trophies</h1>
       <p>${data.hints.length ? 'Small coincidences and big comebacks, found in the games you play.' : 'You found every trophy in this collection.'}</p></div>
-      </header>${themes.length ? `<div class="sc-panel">${sky(themes,data)}${rankFilter(data)}</div>` : ''}<div data-sc-results></div>
+      </header>${themes.length ? `<div class="sc-panel">${sky(themes,data)}${rankFilter(data)}</div>` : ''}<span class="vh" role="status" data-sc-said></span><div data-sc-results></div>
     <details class="sc-how"><summary>What counts toward a secret trophy?</summary>
       <p>Play on a known day or enter exact dates for starting, beating or completing a game. Clock clues need exact start and end times. Sessions count on the day they start.</p>
       ${themes.includes('Unlocks') ? '<p>Sagas and Unlocks read the achievements of your linked accounts, by name, description and the time you unlocked them. One without a known time doesn’t count. A remaster or remake is the same game as the original.</p>' : ''}
@@ -182,6 +182,8 @@ export async function secretsPage(view, stale) {
       picked[key] = picked[key] === button.dataset[key] ? '' : button.dataset[key];
       for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset[key] === picked[key]));
       render();
+      // (a status drawn anew with the cards isn't read: this one stays)
+      view.querySelector('[data-sc-said]').textContent = results.querySelector('.sc-none, .sc-score').textContent;
     };
   }
   render();
@@ -191,10 +193,10 @@ function showTheme(view, found, hints, theme) {
   const total = found.length + hints.length;
   const groups = found.length && hints.length;
   if (!total) {
-    view.innerHTML = `<p class="sc-none" role="status">There are no ${esc(theme)} cards. Try another theme or rarity.</p>`;
+    view.innerHTML = `<p class="sc-none">There are no ${esc(theme)} cards. Try another theme or rarity.</p>`;
     return;
   }
-  view.innerHTML = `<div class="sc-overview"><div class="sc-score" role="status"><b>${found.length}</b> of ${total} found${theme ? ' in ' + esc(theme) : ''}<progress max="${total}" value="${found.length}" aria-label="Secret trophies found"></progress></div>
+  view.innerHTML = `<div class="sc-overview"><div class="sc-score"><b>${found.length}</b> of ${total} found${theme ? ' in ' + esc(theme) : ''}<progress max="${total}" value="${found.length}" aria-label="Secret trophies found"></progress></div>
     ${groups ? `<button class="btn sm" data-sc-jump>Jump to clues ${icon('down','ic-16')}</button>` : ''}</div>
     ${found.length ? `<section class="sc-section"><h2>Discovered · ${found.length}</h2>
       <ul class="sc-grid" data-sc-awards></ul>

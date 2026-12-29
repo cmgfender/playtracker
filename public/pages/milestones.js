@@ -429,7 +429,7 @@ export async function milestonesPage(view, stale) {
     ${coming.length ? `<section class="tc-sec" id="ms-next"><div class="tc-sec-h"><h2>Next on the shelf</h2><span class="tiny muted">one of each kind, nearest first</span></div><div class="card"><div class="ms-next-grid">${coming.map(comingTile).join('')}</div></div></section>` : ''}
     ${has && life ? recordsGrid(life, rec) + firstsRow(m) : ''}
     ${m.total ? everyKind(m) : ''}
-    ${m.total ? `<div class="ms-find"><h2 class="tc-h2">Every trophy, year by year</h2><div class="search">${icon('search')}<input class="input" id="ms-q" type="search" autocomplete="off" maxlength="80" aria-label="Find a trophy" placeholder="Find a trophy or a game"></div></div>` : ''}
+    ${m.total ? `<div class="ms-find"><h2 class="tc-h2">Every trophy, year by year</h2><div class="search">${icon('search')}<input class="input" id="ms-q" type="search" autocomplete="off" maxlength="80" aria-label="Find a trophy" placeholder="Find a trophy or a game"></div><span class="vh" role="status" id="ms-said"></span></div>` : ''}
     <div id="ms-page"></div>`;
   bindShare(view);
   const host = view.querySelector('#ms-page');
@@ -459,10 +459,19 @@ export async function milestonesPage(view, stale) {
           <div class="ms-grid${xs.length > 14 ? ' cut' : ''}">${[...xs].sort((a, b) => rank(a) - rank(b)).map(badge).join('')}</div>${xs.length > 14 ? `<button type="button" class="btn sm ms-all">Show all ${xs.length}</button>` : ''}</details>`).join('')
         : `<div class="card"><p class="muted" style="margin:0">${find ? `No trophy matches “${esc(st.q.trim())}”` : 'Nothing here yet'}${st.every || find ? '' : ': the highlights are the highest rungs of each kind, and Everything shows the rest'}.</p></div>`}
       <p class="tiny muted">Dated from tracked play${shows('achievements') ? ', achievement unlocks' : ''} and the platforms’ dates to the day; from estimated history to the month or the year it most likely was (shown hatched). The metal is set by effort: ${andList(['2,500 hours', shows('streaks') && '100 days in a row', shows('achievements') && '50 platinums'].filter(Boolean)).replace(' and ', ' or ')} is gold, whoever you are. ${shows('streaks') ? 'Streaks, days' : 'Days'} and sessions count tracked play only.</p>`;
+    return list.length;
   };
   paint();
   const field = view.querySelector('#ms-q');
-  field?.addEventListener('input', () => { st.q = field.value; paint(); });
+  const said = view.querySelector('#ms-said');
+  let sayT;
+  field?.addEventListener('input', () => {
+    st.q = field.value;
+    const n = paint();
+    // (the count, once typing pauses: the list changes below, out of a screen reader's sight)
+    clearTimeout(sayT);
+    sayT = setTimeout(() => { said.textContent = !plainly(st.q) ? '' : n ? `${plural(n, 'trophy', 'trophies')} found` : 'No trophies found'; }, 700);
+  });
   view.addEventListener('click', (e) => {
     const one = e.target.closest('[data-trophy]');
     if (one) { openTrophy(m, one.dataset.trophy); return; }

@@ -3,7 +3,7 @@
 // Run: node --disable-warning=ExperimentalWarning --test test/suite/ui-e2e-milestones.test.js
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium, installFetchGuard, startApp, openPage, waitView, overflow, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
+import { chromium, installFetchGuard, startApp, openPage, waitView, overflow, contrast, srgb, PHONE_SMALL, DESKTOP, skipReason } from './helpers/ui-e2e-harness.js';
 
 const UI = { skip: skipReason || false };
 // local noon `n` days before yesterday: the same day in any timezone, and never in the future
@@ -165,8 +165,11 @@ describe('Vestigo web UI: milestones', UI, () => {
       const said = await h.page.locator('.ms-badge').allInnerTexts();
       assert.ok(said.length && said.every((x) => /Pokémon/.test(x)), said.join(' | '));
       assert.equal(await h.page.locator('#ms-q:focus').count(), 1, 'typing goes on');
+      const heard = (re) => h.page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#ms-said').textContent), re); // (once typing pauses)
+      await heard(`^${await h.page.locator('[data-cat=""] .dim').innerText()} troph(y|ies) found$`);
       await find.fill('<b>zz');
       assert.match(await h.page.locator('#ms-page').innerText(), /No trophy matches “<b>zz”/);
+      await heard('^No trophies found$');
       await find.fill('');
       assert.ok(await h.page.locator('.ms-badge').count() > said.length);
       clean(h);
@@ -186,6 +189,17 @@ describe('Vestigo web UI: milestones', UI, () => {
       assert.equal(steps.length, (await S.ok('/stats/milestones?all=true')).ladders.hours.length);
       assert.match(steps[0], /^10h Bronze \w{3} \d/);
       assert.match(await sheet.locator('.ms-steps .this').innerText(), /50\s*h/);
+      // the step it stands on is tinted by its metal: its words still read, in both themes
+      for (const theme of ['dark', 'light']) {
+        await h.page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+        const looks = await sheet.locator('.ms-steps .this').evaluate((li) => {
+          const under = getComputedStyle(li.closest('.modal')).backgroundColor;
+          return [under, getComputedStyle(li).backgroundColor, ...[...li.querySelectorAll('b, small, .ms-step-m, .muted')].map((x) => getComputedStyle(x).color)];
+        });
+        const [under, tint, ...words] = await srgb(h.page, looks);
+        const back = under.slice(0, 3).map((v, i) => v * (1 - tint[3]) + tint[i] * tint[3]);
+        for (const w of words) assert.ok(contrast(w, back) >= 4.5, `${theme}: ${contrast(w, back).toFixed(2)}`);
+      }
       assert.equal(steps[2], '100h Bronze 60% there');
       assert.equal(steps[3], '250h Bronze Not yet');
       const o = await overflow(h.page, PHONE_SMALL.width);
