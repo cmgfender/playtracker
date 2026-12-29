@@ -832,8 +832,7 @@ async function readOfflineCopy(path, library) {
   } catch { return null; }
 }
 
-/**
- * A haptic in the iPhone app; nothing elsewhere. 'selection': a choice moves on. 'light', 'medium', 'rigid':
+/** A tap the iPhone app answers with a haptic; nothing elsewhere. 'selection': a choice moves on. 'light', 'medium', 'rigid':
  * something is touched, picked up, set down. 'success', 'warning', 'error': how it went. 'ready' is not felt:
  * one is about to follow, and iOS wakes the engine so that it lands on time. An app from before 1.3 has only
  * 'selection', 'light', 'success' and 'warning', and gets the nearest of those.
