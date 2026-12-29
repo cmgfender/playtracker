@@ -127,6 +127,12 @@ describe('trophies about how you play', () => {
     await logSession(h, id[3], local(2024, 9, 4, 7, 55), 65); // the same morning
     assert.deepEqual(of('mornings'), [['2024-09-04', 'Up early: playing before 8 am']]);
     assert.equal(next('mornings').current, 1);
+    // a start that turns out to be a guess takes its morning with it, and only that has changed
+    const said = (c) => h.db.prepare('UPDATE sessions SET confidence = ? WHERE started_at >= ? AND started_at <= ?').run(c, local(2024, 9, 4, 7), local(2024, 9, 4, 8));
+    said('low');
+    assert.deepEqual(of('mornings'), []);
+    said('exact');
+    assert.equal(of('mornings').length, 1);
   });
 
   test('games beaten in one year and in one month, by the dates you gave', async () => {
