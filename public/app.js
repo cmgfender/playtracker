@@ -1838,24 +1838,6 @@ function watchTitle(bar, title, pushed, view = null) {
     { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
-if (window.vestigoApp) ipad();
-// a window dragged past the width of a phone's layout: the section's tabs go where that layout has them,
-// and the bar's title waits for the heading to pass under the bar as it is now
-let tabsWereUnder = tabsUnderTitle(); let lookAgain = null;
-if (window.vestigoApp) addEventListener('resize', () => {
-  const view = $('#view');
-  const bar = view?.querySelector('.subnav');
-  if (tabsUnderTitle() !== tabsWereUnder) {
-    tabsWereUnder = !tabsWereUnder;
-    const head = tabsWereUnder && view?.querySelector(':scope > .page-h h1, :scope > .wr > .wr-head h1');
-    if (bar && !view.querySelector(':scope > .sk')) (head || view).insertAdjacentElement(head ? 'afterend' : 'afterbegin', bar);
-  }
-  clearTimeout(lookAgain);
-  lookAgain = setTimeout(() => {
-    const top = $('#app .topbar');
-    if (top) watchTitle(top, top.querySelector('.top-title'), true);
-  }, 300);
-});
 
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
@@ -1874,6 +1856,26 @@ export function backTo(n) {
 }
 /** The names of the pages under this one, the nearest first: the app's menu on a held Back. */
 export const pagesBelow = () => Array.from({ length: history.state?.n || 0 }, (_, i) => tabStacks[history.state.tab]?.[i]?.t || 'Back').reverse();
+
+// ---------- the iPad app's window ----------
+if (window.vestigoApp) ipad();
+// a window dragged past the width of a phone's layout: the section's tabs go where that layout has them,
+// and the bar's title waits for the heading to pass under the bar as it is now
+let tabsWereUnder = tabsUnderTitle(); let lookAgain = null;
+if (window.vestigoApp) addEventListener('resize', () => {
+  const view = $('#view');
+  const bar = view?.querySelector('.subnav');
+  if (tabsUnderTitle() !== tabsWereUnder) {
+    tabsWereUnder = !tabsWereUnder;
+    const head = tabsWereUnder && view?.querySelector(':scope > .page-h h1, :scope > .wr > .wr-head h1');
+    if (bar && !view.querySelector(':scope > .sk')) (head || view).insertAdjacentElement(head ? 'afterend' : 'afterbegin', bar);
+  }
+  clearTimeout(lookAgain);
+  lookAgain = setTimeout(() => {
+    const top = $('#app .topbar');
+    if (top) watchTitle(top, top.querySelector('.top-title'), true);
+  }, 300);
+});
 
 // ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
 // (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
