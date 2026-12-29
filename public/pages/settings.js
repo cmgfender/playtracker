@@ -2,7 +2,7 @@ import { mountHousehold, householdTab, family } from '../household.js';
 import { backupLabels, backupSize } from './backups.js';
 import {
   $, $$, esc, fmtHours, ago, fmtDate, fmtTime, icon, api, toast, fail, fieldProblem, modal, confirmBox, rerender, navigate, state, applyTheme, paintAccent, plat, plural,
-  accentOf, scrollMotion, appCanGoBack, keepPlace, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
+  accentOf, scrollMotion, appCanGoBack, keepPlace, slideStep, sessionGuard, CONTACT, palette, stillWanted, navItems, applyBadges,
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, showScheduleFields, readSchedule } from './accounts.js';
@@ -534,14 +534,21 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, ho
       keepPlace();
       history.pushState({ n: (history.state?.n || 0) + 1, tab: history.state?.tab, set: id }, '', `/settings#${id}`);
     } else history.replaceState(history.state, '', `/settings#${id}`);
+    if (narrow.matches) {
+      slideStep('push', () => {
+        show(id);
+        appCanGoBack();
+        if (target) { flash(target); return; }
+        window.scrollTo({ top: 0 });
+        h1.tabIndex = -1;
+        h1.focus({ preventScroll: true });
+      });
+      return;
+    }
     show(id);
     appCanGoBack();
-    if (target) { flash(target); return; }
-    if (narrow.matches) {
-      window.scrollTo({ top: 0 });
-      h1.tabIndex = -1;
-      h1.focus({ preventScroll: true });
-    } else if (window.scrollY > split.offsetTop) window.scrollTo({ top: 0, behavior: scrollMotion() });
+    if (target) flash(target);
+    else if (window.scrollY > split.offsetTop) window.scrollTo({ top: 0, behavior: scrollMotion() });
   };
   const back = () => {
     if (history.state?.set) { history.back(); return; }
@@ -551,7 +558,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, ho
   const toList = () => {
     show(null);
     appCanGoBack();
-    window.scrollTo({ top: 0 });
+    window.scrollTo({ top: window.vestigoApp ? history.state?.y || 0 : 0 }); // (in the app, where the list was left)
     list.querySelector(`[data-open="${last}"]`)?.focus({ preventScroll: true });
   };
   list.addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) open(b.dataset.open); });
@@ -572,10 +579,11 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, ho
     open(pane.id, el === pane ? null : el);
   });
   // Back, swipe-back and the browser's own Back move between the list and a section without loading the page again
-  state.onPop = () => {
+  state.onPop = (tapped) => {
     if (stale() || !split.isConnected || (location.pathname.replace(/\/+$/, '') || '/') !== '/settings') return false;
     const h = fromHash();
-    if (h) { show(h.id); appCanGoBack(); } else toList();
+    const step = () => { if (h) { show(h.id); appCanGoBack(); } else toList(); };
+    if (tapped) slideStep('pop', step); else step(); // (a swipe has moved the page already)
     return true;
   };
   const onWidth = () => { if (!stale() && split.isConnected) show(fromHash()?.id); };

@@ -264,6 +264,9 @@ html.has-timer { --under-bars: 100px; }
 .main.leaving { position: relative; opacity: .6; transition: opacity .2s 80ms; }
 /* (one cover over it takes the taps: inert would do that by restyling everything on it) */
 .main.leaving::after { content: ""; position: absolute; inset: 0; z-index: 999; }
+/* (a page come back to in the app, as it was left: it stands in for the one being drawn) */
+.main.leaving.back { opacity: 1; transition: none; }
+.main.leaving.back::after { content: none; }
 :root.is-offline { --offline-h: 40px; }
 :root.is-offline .main { padding-top: calc(28px + var(--offline-h)); }
 .offline-bar { position: fixed; z-index: 21; top: 0; left: 240px; right: 0; height: var(--offline-h); display: flex; align-items: center; gap: 10px; padding: 0 clamp(16px, 3vw, 40px); font-size: 0.8125rem; font-weight: 600; background: color-mix(in srgb, var(--warn) 16%, var(--bg2)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); }
@@ -4701,6 +4704,18 @@ html.in-app .overlay:has(> .modal.dragging) { transition: none; }
   html.in-app .modal .mh .btn.icon { background: var(--panel2); }
   html.in-app .modal.dragging { transition: none; }
 }
+/* a sheet of two heights (touch.js twoHeights): half way up, its content pulls it up before it scrolls */
+@media (max-width: 600px) {
+  html.in-app .modal[data-detent] { height: var(--full); }
+  html.in-app .modal[data-detent=half] { height: calc(.56 * var(--vvh, 100dvh)); overflow: hidden; }
+  html.in-app .modal[data-detent]:not(.dragging) { transition: transform .25s cubic-bezier(.2, .9, .3, 1), height .35s cubic-bezier(.32, .72, 0, 1); }
+  html.in-app .overlay:has(> .modal[data-detent=half]) { background: rgb(0 0 0 / calc(.18 * var(--shown, 1))); }
+  html.in-app .modal[data-detent] .mh::before { content: none; }
+  html.in-app .modal .grab { position: absolute; z-index: 1; left: 50%; top: 0; width: 88px; height: 24px; margin: 0 0 0 -44px; padding: 0; border: 0; background: none; touch-action: none; }
+  html.in-app .modal .grab::before { content: ""; position: absolute; left: 50%; top: 6px; width: 36px; height: 5px; margin-left: -18px; border-radius: 8px; background: color-mix(in srgb, var(--text) 25%, transparent); }
+  html.in-app .modal .grab:active::before { background: color-mix(in srgb, var(--text) 45%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { html.in-app .modal[data-detent] { transition: none !important; } }
 @keyframes sheet-in { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { html.in-app .modal { animation: none !important; } }
 /* swipe a session row for its action (touch.js) */

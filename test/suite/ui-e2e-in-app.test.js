@@ -558,6 +558,9 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await openMemories();
     await page.locator('#mem-system').waitFor();
     assert.equal(await page.locator('.mem-tray').isVisible(), false);
+    await tab('/library'); // (back to the tab's first page as it was left: Tidy up)
+    await page.waitForURL('**/librarian');
+    await page.evaluate(() => window.scrollTo(0, 0));
     await tab('/library');
     await page.getByText('2 games · 13h 30m total').waitFor();
     await page.locator('.top-more').click();

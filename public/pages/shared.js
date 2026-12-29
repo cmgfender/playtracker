@@ -38,7 +38,7 @@ export function showHours(life, { title, copies } = {}) {
   const bySource = list => list.map(x => line(x.label, x.minutes, platDot(x.platform))).join('');
   const parts = [['Tracked sessions', tracked], ['Earlier play with dates', dated], ['Play without dates', undated]];
   const balanced = tracked + dated + undated === total;
-  modal({ title: 'How hours add up', cls:'hours-sheet', body:`
+  modal({ title: 'How hours add up', cls:'hours-sheet', heights: 2, body:`
     <div class="hours-total"><span>${title ? esc(title) : 'Lifetime play'}</span><b>${time(total)}</b></div>
     ${counted.length ? `<h3>${copies ? 'Copies that count' : 'By platform'}</h3>
       ${total ? `<div class="hours-bar" aria-hidden="true">${counted.filter(x => x.minutes).map(x => `<i style="flex:${x.minutes};background:${plat(x.platform).color}"></i>`).join('')}</div>` : ''}
