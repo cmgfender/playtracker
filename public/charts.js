@@ -141,6 +141,9 @@ function bindTip(ch, c) {
   // in the iPhone app a chart is read as Health's are: a finger runs along it, a line marks where it is,
   // each new mark is felt, and what it says stands over the plot
   const native = inApp();
+  const scrubs = native && (ACROSS.has(c.kind) || SPREAD.has(c.kind));
+  // (a chart that scrolls sideways would cut off what stands over it: there it belongs to the box around)
+  if (native && c.opts.scroll && ch.parentElement) { ch.parentElement.classList.add('tip-host'); tip.classList.add('over'); ch.before(tip); }
   const across = ACROSS.has(c.kind);
   let rule = null;
   let shown = null;
@@ -149,10 +152,32 @@ function bindTip(ch, c) {
     const tr = t.getBoundingClientRect();
     const x = t.dataset.at ? Number(t.dataset.at) : tr.left - r.left + sl + tr.width / 2;
     rule.style.left = `${x}px`;
-    rule.style.height = `${tr.bottom - r.top}px`;
+    // (it comes down to a bar's top; through a curve, to the rows under it)
+    rule.style.height = `${(c.kind === 'bar' || c.kind === 'hist') && t.dataset.top ? Math.max(2, Number(t.dataset.top) - 2) : tr.bottom - r.top}px`;
     rule.classList.toggle('dot', !!t.dataset.at);
     if (t.dataset.at) rule.style.setProperty('--y', `${t.dataset.top}px`);
     return x;
+  };
+  // what the callout would stand on makes way for it: whatever is level with it over the chart (so it doesn't
+  // flicker as the finger goes along), and the chart's own labels it covers
+  let hidden = [];
+  const clear = () => { for (const e of hidden) e.classList.remove('chart-read'); hidden = []; };
+  const makeWay = () => {
+    const a = tip.getBoundingClientRect(); const box = ch.getBoundingClientRect();
+    const next = [];
+    const level = (e) => {
+      const b = e.getBoundingClientRect();
+      if (e === tip || !b.height || b.bottom <= a.top || b.top >= a.bottom || b.right <= box.left || b.left >= box.right) return;
+      if (b.height > 120 && e.children.length) [...e.children].forEach(level); else next.push(e);
+    };
+    for (let e = ch; e && e.id !== 'view' && !e.matches('.card'); e = e.parentElement) for (let p = e.previousElementSibling; p; p = p.previousElementSibling) level(p);
+    for (const e of ch.querySelectorAll(':scope > svg text')) {
+      const b = e.getBoundingClientRect();
+      if (b.right > a.left && b.left < a.right && b.bottom > a.top && b.top < a.bottom) next.push(e);
+    }
+    for (const e of hidden) if (!next.includes(e)) e.classList.remove('chart-read');
+    for (const e of next) e.classList.add('chart-read');
+    hidden = next;
   };
   let at = -1;
   const live = ch.querySelector(':scope > .chart-live');
@@ -160,6 +185,7 @@ function bindTip(ch, c) {
     ch.querySelector('.kf')?.classList.remove('kf');
     shown = t || null;
     rule?.classList.toggle('on', !!t && across);
+    if (native) { if (!t) clear(); ch.querySelector('.rd')?.classList.remove('rd'); }
     if (!t) { tip.classList.remove('on'); return; }
     const r = ch.getBoundingClientRect();
     const tr = t.getBoundingClientRect();
@@ -167,14 +193,18 @@ function bindTip(ch, c) {
     if (native) tip.innerHTML = callout(t.dataset.tip, c.kind); else tip.textContent = t.dataset.tip;
     // centred on the mark, but kept inside the chart (a long tip near an edge would widen the page)
     const half = Math.max(40, Math.min(tip.offsetWidth, r.width) / 2);
-    if (native && across) {
-      const x = mark(t, r, sl);
-      rule.classList.add('on');
-      tip.style.left = `${Math.min(r.width - half, Math.max(half, x))}px`;
+    if (native) {
+      const x = across ? mark(t, r, sl) : tr.left - r.left + tr.width / 2;
+      if (across) rule.classList.add('on'); else if (scrubs) t.classList.add('rd');
+      const [dx, dy] = c.opts.scroll ? [ch.offsetLeft, ch.offsetTop] : [0, 0];
+      tip.style.left = `${dx + Math.min(r.width - half, Math.max(half, x))}px`;
       // over the plot, clear of the finger; under the app's top bar it would not be seen
       const bar = document.querySelector('#app .topbar')?.getBoundingClientRect().bottom || 0;
-      tip.style.top = `${Math.max(-tip.offsetHeight - 4, bar + 4 - r.top)}px`;
+      // (nor does it leave the card for what stands above that)
+      const card = ch.closest('.card')?.getBoundingClientRect().top ?? -Infinity;
+      tip.style.top = `${dy + Math.max(-tip.offsetHeight - 4, bar + 4 - r.top, card + 4 - r.top)}px`;
       tip.classList.add('on');
+      makeWay();
       return;
     }
     tip.style.left = `${Math.min(sl + r.width - half, Math.max(sl + half, tr.left - r.left + sl + tr.width / 2))}px`;
@@ -192,7 +222,6 @@ function bindTip(ch, c) {
     if (at >= 0) clearSelection();
     show(e.target.closest?.('[data-tip]'));
   };
-  const scrubs = native && (across || SPREAD.has(c.kind));
   ch.addEventListener('pointermove', point);
   ch.addEventListener('pointerdown', point);
   // a finger lifting off "leaves" at once: on touch the tip stays until a tap elsewhere
@@ -215,7 +244,7 @@ function bindTip(ch, c) {
     if (touch && armed !== t) { armed = t; return; }
     navigate(t.dataset.href);
   });
-  if (scrubs) scrub(ch, c, { across, show: (t) => { if (at >= 0) clearSelection(); show(t); }, shown: () => shown, ran: () => { armed = shown?.dataset.href ? shown : null; } });
+  if (scrubs) scrub(ch, c, { across, show: (t) => { if (at >= 0) clearSelection(); show(t); }, shown: () => shown });
   if (!ch.hasAttribute('data-keys')) return;
   // keyboard: Left / Right step through the marks in drawing order, Up / Down by opts.keyRow (a grid's row), Home / End
   const off = () => {
@@ -256,7 +285,7 @@ function bindTip(ch, c) {
 const inApp = () => { try { return document.documentElement.classList.contains('in-app'); } catch { return false; } };
 /** Charts read along their x axis, wherever the finger is up or down; and grids and dots, where the nearest mark counts. */
 const ACROSS = new Set(['bar', 'hist', 'area', 'curve', 'lines']);
-const SPREAD = new Set(['heat', 'punch', 'lanes', 'scatter']);
+const SPREAD = new Set(['heat', 'punch', 'lanes', 'scatter', 'erastrip']);
 
 /** "Dec 2: 3h · 2 sessions" as a small heading, the figure, and the rest under it. */
 export function callout(text, kind) {
@@ -266,7 +295,8 @@ export function callout(text, kind) {
   const [first, ...rest] = text.slice(cut + 2).split(' · ');
   // ("3h (1h tracked, 2h estimated)": the figure alone is the large one)
   const [, figure, how] = /^([^(]+) \((.+)\)$/.exec(first) || [null, first, ''];
-  if (how) rest.unshift(how);
+  // ("6h 25m before tracking" under 6h 25m: only what kind of time it is)
+  if (how) rest.unshift(how.startsWith(`${figure} `) ? how.slice(figure.length + 1) : how);
   const value = figure[0].toUpperCase() + figure.slice(1);
   return `<small>${esc(text.slice(0, cut))}</small><b>${esc(value)}</b>${rest.length ? `<span>${esc(rest.join(' · '))}</span>` : ''}`;
 }
@@ -276,7 +306,7 @@ export function callout(text, kind) {
  * still scrolls the page (touch-action in app.css). A chart that itself scrolls sideways (the year
  * heatmap) is held a moment first, as in iOS.
  */
-function scrub(ch, c, { across, show, shown, ran }) {
+function scrub(ch, c, { across, show, shown }) {
   const HOLD = 280; const REST = 90; const SLACK = 8;
   let on = null; // { id, x, y, marks, moved, live, timer }
   const nearest = (s, x, y) => {
@@ -300,7 +330,7 @@ function scrub(ch, c, { across, show, shown, ran }) {
   const end = (e) => {
     if (!on || (e && e.pointerId !== on.id)) return;
     clearTimeout(on.timer);
-    if (on.moved && on.live) ran();
+    if (on.moved && on.live) show(null); // (a chart run over lets go with the finger; one tapped keeps its mark)
     on = null;
   };
   ch.addEventListener('pointerdown', (e) => {
@@ -1033,13 +1063,13 @@ registerChart('curve', ({ series }, opts, box) => {
       const hh = Math.max(2, (s.sessions / mx) * 16);
       strip += `<rect x="${r1(X(i) - w / 2)}" y="${r1(sy + 16 - hh)}" width="${r1(w)}" height="${r1(hh)}" rx="1" fill="var(--mark2)"/>`;
     });
-    side += beside(a, sy + 12, 'Sessions', 8);
+    side += beside(a, sy + 12, 'Sessions', a.trail ? 12 : 8);
     sy += 22;
   }
   if (hasU) {
     const mx = Math.max(1, ...series.map((s) => s.unlocked));
     mi.forEach((i) => { const s = cols[i].s; if (s.unlocked) strip += `<circle cx="${r1(X(i))}" cy="${sy + 8}" r="${r1(2 + 4 * Math.sqrt(s.unlocked / mx))}" fill="var(--star)"/>`; });
-    side += beside(a, sy + 12, 'Unlocks', 8);
+    side += beside(a, sy + 12, 'Unlocks', a.trail ? 12 : 8);
   }
 
   // ---- hover: each column, from halfway to the one before to halfway to the next
@@ -1072,7 +1102,10 @@ registerChart('curve', ({ series }, opts, box) => {
       const jan = k.endsWith('-01');
       // too many months for a name each: the years, and the quarters between them where they fit
       if (yearsOnly) {
-        if (jan || first) want.push({ x: X(i), text: k.slice(0, 4), p: 1 });
+        // (a year is named once: play taken up again within it says the month)
+        const again = want.some((w) => w.text === k.slice(0, 4));
+        if ((jan || first) && !again) want.push({ x: X(i), text: k.slice(0, 4), p: 1 });
+        else if (first) want.push({ x: X(i), text: MONTH_SHORT(k), p: 2 });
         else if (['-04', '-07', '-10'].includes(k.slice(4))) want.push({ x: X(i), text: MONTH_SHORT(k), p: 2 });
       } else want.push({ x: X(i), text: jan || first ? monthYear(k) : MONTH_SHORT(k), p: jan || first ? 1 : 2 });
     }
