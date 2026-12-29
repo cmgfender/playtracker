@@ -28,7 +28,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 | **Learn** | [How it all works](#how-it-all-works) · [Tutorials](#tutorials) · [When something looks wrong](#when-something-looks-wrong) · [Every setting](#every-setting) · [FAQ](#faq) |
 | **Bring in your play** | [Connecting platforms](#connecting-platforms) · [Importing history](#importing-history) · [Screenshots and clips](#screenshots-and-clips) |
 | **How it decides** | [Your existing playtime](#smart-handling-of-your-existing-playtime) · [How sessions are computed](#how-sessions-are-computed) · [IGDB](#game-metadata-from-igdb-optional) · [Steam reviews](#steam-reviews) |
-| **Connect it** | [Report to other apps](#report-to-other-apps) · [Works with Floppy](#works-with-floppy) · [API](#api) · [Dashboards](docs/DASHBOARDS.md) · [TRMNL](docs/TRMNL.md) |
+| **Connect it** | [Report to other apps](#report-to-other-apps) · [Works with Floppy](#works-with-floppy) · [Assistants (MCP)](#connect-an-assistant-mcp) · [API](#api) · [Dashboards](docs/DASHBOARDS.md) · [TRMNL](docs/TRMNL.md) |
 | **Run it** | [Configuration](#configuration) · [Logs and diagnostics](#logging-errors--diagnostics) · [Big libraries](#big-libraries) · [Small machines](#small-machines) · [Development](#development) |
 | **The apps** | [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Help test them](#help-test-ios-and-apple-tv) |
 | **More guides** | [Households](docs/HOUSEHOLDS.md) · [Remember old games](docs/REMEMBER.md) · [What each platform reports](docs/PLATFORMS.md) · [Privacy](docs/PRIVACY.md) |
@@ -46,6 +46,7 @@ The biggest release yet. Each line links to how to use it.
 | **What the games counted** | Matches won, enemies beaten and more, from Xbox, Steam, Destiny and Overwatch | [Tutorial 21](#21-see-what-your-games-counted) |
 | **Games you don't have** | What should I play? can suggest games outside your library, and find games by mood | [Tutorial 12](#12-decide-what-to-play) |
 | **Steam reviews** | What Steam's players think, on your games and in your picks | [Steam reviews](#steam-reviews) |
+| **Ask an assistant** | Claude, Codex, Cursor and other apps that speak MCP can answer from your library | [Connect an assistant](#connect-an-assistant-mcp) |
 | **New places to bring play from** | itch.io, GOG Galaxy's own database, Call of Duty, Overwatch, World of Warcraft and your GameTrack profile | [Tutorial 7](#7-bring-in-your-history-from-another-app) |
 | **Remember old games, simpler** | Two questions, when and how many hours, and one sentence that shows where the hours go | [Tutorial 6](#6-add-the-games-you-grew-up-with) |
 | **Progress on locked Xbox achievements** | 37 of 50, with the three closest to unlocking first | [Achievements](#achievements-and-trophies) |
@@ -164,6 +165,7 @@ Insights is what the data shows, the Trophy case is what you have reached, and L
 - **Report to other apps:** pass on what you play to more than 20 services, from Notion to Mastodon ([the list](#report-to-other-apps)).
 - **Calendar link:** your play sessions in Apple Calendar, Google Calendar or Outlook, through a private link you can revoke. A second link shows when the games on your Steam and Vestigo wishlists come out.
 - **Spreadsheet link:** your games, or your play by day, in Google Sheets or Excel, through a private link that keeps itself up to date.
+- **MCP server:** ask Claude, Codex, Cursor or another assistant about your library, with a key that reads only unless you let it make changes ([setup](#connect-an-assistant-mcp)).
 - **API-first:** REST/JSON for everything, with an OpenAPI spec (`/api/openapi.json`) and an in-app docs page, API tokens, ready-made [Homarr and Homepage widgets](docs/DASHBOARDS.md), a `/api/v1/widget` endpoint for other dashboards, and Prometheus `/metrics`.
 
 ### Running it
@@ -657,6 +659,8 @@ If you turn on only one, make it **Sign-ins about to end**. It warns you a week 
 
 **A calendar or a spreadsheet:** the same settings page makes a private link for Apple Calendar, Google Calendar, Outlook, Google Sheets or Excel. Anyone with the link can read it, and you can turn it off there.
 
+**An AI assistant:** see [Connect an assistant (MCP)](#connect-an-assistant-mcp).
+
 **Your own script:** see [API](#api).
 
 ### 17. Open it away from home
@@ -861,7 +865,7 @@ Each game then shows what an hour of it cost, and Insights compares them. Set th
 | | Report to other apps | Everything else Vestigo can send to |
 | **Alerts & access** | Notifications | Where messages go and which ones ([tutorial 15](#15-get-a-message-when-something-happens)) |
 | | Password | The password for this server |
-| | TV, calendar & API tokens | Pair a TV, private calendar and spreadsheet links, and tokens for other apps |
+| | TV, calendar & API tokens | Pair a TV, private calendar and spreadsheet links, keys for assistants, and tokens for other apps |
 | **Help** | Help & contact | Who to write to, and the version you have |
 | **Advanced** | System | Health, error log, diagnostics and release notes |
 | | API | The API's documentation |
@@ -1162,6 +1166,64 @@ Main endpoints:
 - **What should I play?:** `suggest?minutes=60&mode=finish` (picks with reasons), `suggest/feedback` (not now, never, not for me, a pick taken up and what came of it, reset), `suggest?mode=outside` and `suggest/outside` (games you don't have: wish for one, or not for me), `suggest/taste` (what you go for, and more or less of it), `suggest/taste/preview` (what the picks would be with other settings; keeps nothing)
 - **Accounts and syncing:** `accounts`, `accounts/:id/sync`, `accounts/:id/report`, `syncs`
 - **Admin:** `settings`, `tokens`, `import`, `export`, `backup` (download one now), `backups` (the automatic ones: list, back up now, download, delete)
+
+## Connect an assistant (MCP)
+
+Vestigo is also an [MCP](https://modelcontextprotocol.io) server, so an AI assistant can answer from your library: "How long did Hades take me?", "What did I play in March?", "I have 45 minutes, what should I finish?"
+
+1. In Vestigo, go to **Settings › TV, calendar & API tokens** and choose **MCP key**.
+2. Leave **Let it make changes** off if it should only read. Turned on, it can also log play and set a game's status or rating. You can undo each of those under **Recent fixes**.
+3. Choose **Make the key**, then copy the address (`http://YOUR-SERVER:7720/mcp`) and the key into your app:
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http --scope user vestigo http://YOUR-SERVER:7720/mcp \
+  --header "Authorization: Bearer vg_…"
+```
+
+**Claude Desktop, with a server at home.** This needs [Node.js](https://nodejs.org) on the computer. In **Settings › Developer › Edit Config**, add this and restart the app:
+
+```json
+{
+  "mcpServers": {
+    "vestigo": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://YOUR-SERVER:7720/mcp", "--allow-http", "--header", "Authorization:${VESTIGO_AUTH}"],
+      "env": { "VESTIGO_AUTH": "Bearer vg_…" }
+    }
+  }
+}
+```
+
+**Codex:** in `~/.codex/config.toml`, with the key in the environment variable `VESTIGO_TOKEN`:
+
+```toml
+[mcp_servers.vestigo]
+url = "http://YOUR-SERVER:7720/mcp"
+bearer_token_env_var = "VESTIGO_TOKEN"
+```
+
+**Cursor:** in `~/.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "vestigo": {
+      "url": "http://YOUR-SERVER:7720/mcp",
+      "headers": { "Authorization": "Bearer vg_…" }
+    }
+  }
+}
+```
+
+**VS Code (Copilot):** in `~/.copilot/mcp-config.json`, the same as for Cursor, with `"type": "http",` above `"url"`.
+
+**An assistant on a website**, such as a custom connector on claude.ai, calls your server from the internet. It needs an `https` address that is [reachable from outside](#17-open-it-away-from-home), and a way to send the `Authorization: Bearer` header. Vestigo has no OAuth sign-in, so an app that offers only that can't connect.
+
+**What it can read:** your games with their hours, dates, status, rating and achievements, play sessions, statistics, the year in review, records, series, upcoming releases, what you are playing now, and the picks of What should I play?. What it looks up goes to the company that runs the assistant. Your notes, hidden games, account names and settings are never sent.
+
+**Its key** works at `/mcp` only and can't open the API, and no other token opens `/mcp`. Until you make one, `/mcp` is closed, even on a server with no password. In a household, each person's key reads only their own library, and a child has none. A new password revokes the keys that can make changes. The endpoint speaks MCP 2026-07-28 and the versions back to 2025-03-26, over Streamable HTTP. The iPhone app without a server has no MCP server.
 
 ## Logging, errors & diagnostics
 

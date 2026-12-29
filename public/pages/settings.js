@@ -320,7 +320,7 @@ export const SETTINGS_INDEX = [
   ['Alerts & access', [
     ['notifications', 'Notifications', 'bell', '#ef4444', 'webhook discord slack ntfy gotify telegram push phone milestone home assistant n8n weekly summary alerts'],
     ['security', 'Password', 'lock', '#6b7280', 'security login sign in log out logout sign out protect reverse proxy'],
-    ['tokens', 'TV, calendar & API tokens', 'key', '#eab308', 'spreadsheet link google sheets excel csv calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke'],
+    ['tokens', 'TV, calendar & API tokens', 'key', '#eab308', 'spreadsheet link google sheets excel csv calendar link upcoming releases wishlist release dates feed ics ical google apple outlook subscribe apple tv pair token api scripts home assistant homepage playnite revoke mcp model context protocol ai assistant claude chatgpt codex cursor vs code'],
   ]],
   ['Help', [
     ['help', 'Help & contact', 'mail', '#0a84ff', 'support email contact question problem bug feedback diagnostics logs version about privacy policy'],
@@ -863,8 +863,9 @@ Celeste,PC,1:30</pre>
           <div class="setting"><div><div class="t">Calendar</div><div class="d">See your play sessions, or upcoming releases, in Apple Calendar, Google Calendar or Outlook</div></div><button class="btn sm" id="cal-new">Calendar link</button></div>
           <div class="setting"><div><div class="t">Spreadsheet</div><div class="d">See your games, or your play by day, in Google Sheets or Excel</div></div><button class="btn sm" id="sheet-new">Spreadsheet link</button></div>
           <div class="setting"><div><div class="t">Apple TV</div><div class="d">Connect the ${BRAND.name} app on your TV with the letters it shows</div></div><button class="btn sm" id="tok-pair">Pair a TV</button></div>
+          <div class="setting"><div><div class="t">AI assistant (MCP)</div><div class="d">Ask Claude, Codex, Cursor or another app that speaks MCP about your games</div></div><button class="btn sm" id="mcp-new">MCP key</button></div>
           <div class="setting"><div><div class="t">API token</div><div class="d">A key for scripts and other apps, such as Playnite or a Homepage widget. <a href="/api" data-link class="link">API docs</a></div></div><button class="btn sm" id="tok-new">${icon('key')}New token</button></div>
-          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'home' ? ' · Home Assistant, nothing else' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
+          <div class="list">${tokens.map((t) => `<div class="item"><div class="grow"><div class="ttl">${esc(t.name)}</div><div class="sub"><span class="mono">${esc(t.prefix)}…</span>${t.scope === 'read' ? ' · read only' : t.scope === 'home' ? ' · Home Assistant, nothing else' : t.scope === 'calendar' ? ' · your sessions, nothing else' : t.scope === 'calendar-releases' ? ' · upcoming releases, nothing else' : t.scope === 'sheet-games' ? ' · your games, nothing else' : t.scope === 'sheet-plays' ? ' · your play by day, nothing else' : t.scope === 'mcp' ? ' · MCP, read only' : t.scope === 'mcp-write' ? ' · MCP, can log play and set status and rating' : ''} · created ${fmtDate(t.created_at)} · ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}</div></div><button class="btn sm ghost danger" data-revoke="${t.id}">Revoke</button></div>`).join('') || '<p class="small muted">Links, TVs and tokens you make are listed here, each with a button to turn it off.</p>'}</div>
         </div>`}
       </div>
     </div>`;
@@ -1272,7 +1273,7 @@ Celeste,PC,1:30</pre>
   const savePassword = async (password) => {
     const r = await api('/auth/password', { method: 'PUT', body: { current: pwForm.current?.value, password } });
     state.authEnabled = r.auth_enabled;
-    toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} full-access API token${r.tokens_revoked === 1 ? ' was' : 's were'} revoked: make new ones under TV, calendar & API tokens` : ''}`);
+    toast(`${r.auth_enabled ? 'Password saved' : 'Password removed'}${r.tokens_revoked ? `. ${r.tokens_revoked} token${r.tokens_revoked === 1 ? '' : 's'} that could make changes ${r.tokens_revoked === 1 ? 'was' : 'were'} revoked: make new ones under TV, calendar & API tokens` : ''}`);
     rerender();
   };
   pwForm?.addEventListener('submit', async (e) => {
@@ -1595,6 +1596,36 @@ Celeste,PC,1:30</pre>
           el.querySelector('#sheet-formula').addEventListener('click', () => copy(formula));
           made = true;
         } catch (e) { ev.target.disabled = false; shows.disabled = false; fail(e); }
+      });
+    },
+  }));
+  $('#mcp-new')?.addEventListener('click', () => modal({
+    onClose() { if (made) rerender(); },
+    title: 'AI assistant (MCP)',
+    body: `<p>Ask an assistant what you played, how long a game took you, or what to play tonight. It works with any app that can use an MCP server.</p>
+      <div class="field" style="margin-bottom:12px"><label for="mcp-name">Name</label><input class="input" id="mcp-name" maxlength="80" autocomplete="off" placeholder="The app that will use it"></div>
+      <div class="setting"><div><div class="t">Let it make changes</div><div class="d">It can log play and set a game’s status and rating. You can undo each one under Recent fixes.</div></div><label class="switch"><input type="checkbox" id="mcp-write" aria-label="Let it make changes"><span></span></label></div>
+      <p class="small muted">What the assistant looks up goes to the company that runs it. Your notes, hidden games and account names stay out. You can revoke the key here at any time.</p><div id="mcp-out"></div>`,
+    foot: '<button class="btn" data-close>Close</button><button class="btn primary" id="mcp-go">Make the key</button>',
+    onMount(el) {
+      const name = el.querySelector('#mcp-name'); const write = el.querySelector('#mcp-write');
+      el.querySelector('#mcp-go').addEventListener('click', async (ev) => {
+        ev.target.disabled = true; name.disabled = true; write.disabled = true;
+        try {
+          const r = await api('/tokens', { method: 'POST', body: { name: name.value.trim() || 'MCP', scope: write.checked ? 'mcp-write' : 'mcp' } });
+          const url = location.origin + r.path; const header = `Authorization: Bearer ${r.token}`;
+          ev.target.remove();
+          const code = (id, text) => `<pre class="code" id="${id}" style="white-space:pre-wrap;word-break:break-all">${esc(text)}</pre>`;
+          el.querySelector('#mcp-out').innerHTML = `<p class="small muted">Copy these now. The key won’t be shown again.</p>
+            <div class="t">Address</div>${code('mcp-url', url)}<div class="t">Header, with your key</div>${code('mcp-header', header)}
+            <div class="row wrap" style="gap:8px"><button class="btn sm" id="mcp-copy-url">Copy address</button><button class="btn sm" id="mcp-copy-header">Copy header</button><button class="btn sm" id="mcp-copy-code">Copy for Claude Code</button></div>
+            <ul class="small muted" style="margin:10px 0 0;padding-left:18px"><li>The last button copies a command to paste into a terminal.</li><li>Other apps: the <a class="link" href="${esc(r.guide)}" target="_blank" rel="noopener">setup steps</a>.</li><li>An app on your computer can use this address at home. An assistant on a website needs one that is https and reachable from the internet.</li></ul>`;
+          const copies = (button, from, text) => el.querySelector(button).addEventListener('click', () => copyFrom(el.querySelector(from), text));
+          copies('#mcp-copy-url', '#mcp-url', url);
+          copies('#mcp-copy-header', '#mcp-header', header);
+          copies('#mcp-copy-code', '#mcp-header', `claude mcp add --transport http --scope user vestigo ${url} --header "${header}"`);
+          made = true;
+        } catch (e) { ev.target.disabled = false; name.disabled = false; write.disabled = false; fail(e); }
       });
     },
   }));

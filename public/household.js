@@ -920,13 +920,13 @@ export function mountHousehold(host, auth, api) {
     if (key==='acceptOwner') return confirm(key,id,'Accept ownership','You will manage invitations, devices and members.',true);
     if (key==='share') return share(model,api,refresh);
     if (key==='password') {
-      const dialog=sheet('Change password',details('Your other devices are signed out, and full-access API tokens stop working. This device stays signed in.')+current+
+      const dialog=sheet('Change password',details('Your other devices are signed out, and tokens that can make changes stop working. This device stays signed in.')+current+
         field('password','New password · 8 or more characters','password')+field('again','New password again','password'),'Change password',async (k,_,{again,...data})=>{
         if (data.password!==again) throw new Error('The new passwords don’t match.');
         const r=await request(key,data);
         dialog.close();
         await refresh();
-        say('Password changed.'+(r.tokens_revoked?' Make new API tokens for the apps that used one.':''));
+        say('Password changed.'+(r.tokens_revoked?' Make new tokens for the apps that used one.':''));
       });
       return;
     }
