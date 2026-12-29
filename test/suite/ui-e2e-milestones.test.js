@@ -56,6 +56,8 @@ describe('Vestigo web UI: milestones', UI, () => {
     await h.settle();
     return h;
   }
+  /** Open the year a badge is in: in January it is last year, folded on a phone. */
+  const unfold = (badge) => badge.evaluate((x) => { const year = x.closest('details'); if (year) year.open = true; });
   const clean = (h) => {
     assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
     assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
@@ -74,6 +76,7 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.equal(want.reached.find((x) => x.kind === 'games').text, 'Your first game: Big <One>');
         // a title is text (never markup), and a link to its game
         const first = h.page.locator('.ms-badge', { hasText: 'Your first game' });
+        await unfold(first);
         assert.match(await first.innerText(), /Big <One>/);
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
@@ -173,6 +176,7 @@ describe('Vestigo web UI: milestones', UI, () => {
     const h = await page(S, PHONE_SMALL);
     try {
       const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
+      await unfold(card);
       await card.click();
       const sheet = h.page.locator('.modal.ms-sheet');
       await sheet.waitFor();
