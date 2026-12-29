@@ -9,7 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
+import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows, twoHeights } from './touch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -702,12 +702,14 @@ async function reviseSavedGames(edit) {
 let loadingView = null;
 let sessionGeneration = 0;
 let tabStacks = {};
+const leftPages = new Map(); // the pages left on the way, by placeKey() (keepLeft)
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
   delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};
+  leftPages.clear();
   try { sessionStorage.removeItem('vestigo-tabs'); } catch { /* private mode */ }
   if (window.history?.state?.tab) {
     // After reauthentication return to the settings section, never a
@@ -985,6 +987,7 @@ document.addEventListener('focusin', (e) => {
  * A dialog (a bottom sheet on a phone). The page behind is out of reach and does not scroll, Tab stays
  * inside, Escape closes the top dialog only, and focus returns to what opened it. It focuses its
  * first field, but on a touch screen its title (no keyboard popping up) unless `autofocus`.
+ * `heights: 2`: something to read or pick from, which on an iPhone opens half way up (touch.js twoHeights).
  */
 // where focus was last outside a sheet: a sheet opened by a shortcut (N, Ctrl+K) gives it back there
 let lastFocus = null;
@@ -993,7 +996,7 @@ document.addEventListener('focusin', (e) => { if (e.target instanceof Element &&
 const sheets = [];
 // a field whose words are lost when its sheet goes (a search has nothing to lose, a setting saves itself, Add play keeps its sentence)
 const WRITTEN = 'textarea:not([data-kept]), input:not([type=search], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [role=combobox], [data-search], [data-str], [data-num])';
-export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '' }) {
+export function modal({ title, body, foot = '', onMount, onClose, wide = false, autofocus = false, cls = '', heights = 1 }) {
   // a sheet still sliding away goes at once: the new one may reuse its ids
   document.querySelectorAll('.overlay.closing').forEach((o) => o.remove());
   // (a sheet opened by a shortcut has no opener: focus goes back to where it was before, not to the page's top)
@@ -1047,7 +1050,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
     if (asking) return;
     if (unsaved()) {
       asking = true;
-      m.style.transform = '';
+      m.style.transform = m.style.height = '';
       ov.style.removeProperty('--shown');
       const go = await confirmBox('It has not been saved.', { title: 'Discard what you typed?', ok: 'Discard', danger: true });
       asking = false;
@@ -1104,17 +1107,18 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   const mh = m.querySelector('.mh');
   let drag = null;
   mh.addEventListener('pointerdown', (e) => {
-    if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button, a, input, select, textarea')) return;
-    drag = { y: e.clientY, sheet: sheetFollow(m) };
+    if (!matchMedia('(max-width: 600px)').matches || e.button > 0 || e.target.closest('button:not(.grab), a, input, select, textarea')) return;
+    drag = { y: e.clientY, grab: !!e.target.closest('.grab'), far: 0, sheet: sheetFollow(m) };
     mh.setPointerCapture?.(e.pointerId);
     m.classList.add('dragging');
   });
-  mh.addEventListener('pointermove', (e) => { if (drag) drag.sheet.move(e.clientY - drag.y); });
+  mh.addEventListener('pointermove', (e) => { if (drag) { drag.far = Math.max(drag.far, Math.abs(e.clientY - drag.y)); drag.sheet.move(e.clientY - drag.y); } });
   const release = (e) => {
     if (!drag) return;
-    const { sheet } = drag;
+    const { sheet, grab, far } = drag;
     drag = null;
     m.classList.remove('dragging');
+    if (grab && far < 6 && e.type === 'pointerup') { sheet.release(true); m.grabbed(); return; }
     if (sheet.release(e.type === 'pointercancel')) { haptic('light'); leave(); }
   };
   mh.addEventListener('pointerup', release);
@@ -1139,6 +1143,7 @@ export function modal({ title, body, foot = '', onMount, onClose, wide = false, 
   document.body.append(ov);
   holdPage(true);
   onMount?.(m, close);
+  if (window.vestigoApp && heights === 2) twoHeights(m);
   watchBack();
   // an empty month field reads as empty, not as Chromium's "--------- ----": marked after every way
   // its value can change (typing, a picker, a chip that fills it in)
@@ -1354,16 +1359,21 @@ export function keepPlace() {
   if (hash && history.state?.set === hash.slice(1)) entry.set = history.state.set;
   if (current().startsWith('/librarian/') && history.state?.lrHome) entry.lrHome = true;
   stack[n] = entry;
+  const view = $('#view');
+  if (view && !view.hidden) view.place = placeKey();
   try { sessionStorage.setItem('vestigo-tabs', JSON.stringify(tabStacks)); } catch { /* private mode */ }
 }
 /**
  * A tap on a tab in the iOS app. Another tab: back where you left it (its page and scroll). The tab
- * you're on: from a page below it, back to its first page; at its first page, to the top.
+ * you're on: from a page below it, back to its first page as you left it; at its first page, to the top.
  */
 async function switchTab(href) {
   const here = history.state?.tab || tabOf(current());
   if (href === here) {
-    if ((history.state?.n || 0) > 0 || current() !== href) { tabStacks[href] = []; navigate(href, { root: true }); return; }
+    if ((history.state?.n || 0) > 0) { backTo(0); return; }
+    // (Sessions is a first page of Activity's too: to its top first, and only then to the charts)
+    const first = ROOT_VIEWS.has(state.view);
+    if (current() !== href && !(first && window.scrollY > 2)) { tabStacks[href] = []; navigate(href, { root: true, back: !first }); return; }
     window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     return;
   }
@@ -1384,12 +1394,13 @@ async function switchTab(href) {
 
 async function returnToPage() {
   const { y, list } = history.state || {}; // (read first: the page notes its own place once it is drawn)
-  const pending = route({ focus:true });
+  const pending = route({ focus: true, returning: true });
   const revision = routed; // (renderSeq only moves once a slide has begun)
   await pending;
   if (revision !== routed || state.needLogin) return;
   if (y == null) return;
-  scrollBack(y, list);
+  if (scrolledOn == null) scrollBack(y, list); else window.scrollTo({ top: scrolledOn });
+  scrolledOn = null;
   keepPlace();
 }
 
@@ -1590,13 +1601,14 @@ function skeleton(name, p) {
  */
 function beginView() {
   const prev = $('#view');
+  keepLeft(prev);
   if (prev?.hidden) prev.remove();
   else if (prev) {
     // It is on screen for 150ms at most. Making it inert would restyle everything on it, so it gives up its
     // focus here instead, and the click guard below keeps it from acting.
     if (prev.contains(document.activeElement)) document.activeElement.blur();
     prev.removeAttribute('id');
-    prev.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    prev.querySelectorAll('[id]').forEach((el) => { if (window.vestigoApp) el.dataset.was = el.id; el.removeAttribute('id'); });
     prev.setAttribute('aria-hidden', 'true');
     prev.classList.add('leaving');
   }
@@ -1611,14 +1623,66 @@ function beginView() {
 }
 // a page being left takes no more taps
 window.addEventListener('click', (e) => {
-  if (!e.target.closest?.('.main.leaving')) return;
+  if (!e.target.closest?.('.main.leaving') || e.target.closest('.main.back a[data-link]')) return; // (a page come back to opens its links at once)
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
 function showView(view) {
   if (!view.isConnected) return;
+  const back = $('#app .main.back');
+  // (scrolled meanwhile: it goes on from there, not from where it was left)
+  if (back) scrolledOn = Math.abs(window.scrollY - back.shownAt) > 2 ? window.scrollY : null;
   $$('#app .main.leaving').forEach((v) => v.remove());
   view.hidden = false;
+}
+
+// ---------- the iOS app: a page you come back to is there at once ----------
+// A page left for a deeper one, or for another tab, is kept as it stood. Coming back puts it on screen in
+// the same moment (WebKit's swipe back would show the page being left once more, and a tab the last tab's),
+// and the page drawn anew takes its place. Only the last few are kept.
+const LEFT = 5;
+let scrolledOn = null; // where a page shown this way was scrolled to before the new one took over
+const placeKey = () => `${history.state?.tab} ${history.state?.n || 0} ${current()}`;
+/** What app.css says of an #id it says of a kept page's [data-was=id] too: without its ids a page is laid out differently. */
+let wasStyles = false;
+function styleKept() {
+  if (wasStyles) return;
+  wasStyles = true;
+  const copy = (rules) => [...rules].map((r) => {
+    if (r.selectorText) {
+      const was = r.selectorText.replace(/#(?!app\b|view\b)([\w-]+)/g, ':is([data-was="$1"], #_)'); // (#_: as weighty as an id)
+      return was === r.selectorText ? '' : `${was}{${r.style.cssText}}`;
+    }
+    const inner = r.cssRules && r.conditionText !== undefined ? copy(r.cssRules) : '';
+    return inner && `@${r instanceof CSSMediaRule ? 'media' : 'supports'} ${r.conditionText}{${inner}}`;
+  }).join('');
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync([...document.styleSheets].map((s) => copy(s.cssRules)).join(''));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch { /* an older iOS: a kept page is a little off until the new one is there */ }
+}
+function keepLeft(view) {
+  if (!window.vestigoApp || !view || view.hidden || !view.place || view.getAttribute('aria-busy') === 'true') return;
+  styleKept();
+  leftPages.delete(view.place);
+  leftPages.set(view.place, { view, add: !!view.querySelector('.fab, #g-log'), title: barTitle() });
+  if (leftPages.size > LEFT) leftPages.delete(leftPages.keys().next().value);
+}
+/** Put the page as it was left on screen, in place of the one on its way out. */
+function showLeft() {
+  const key = placeKey();
+  const kept = leftPages.get(key);
+  leftPages.delete(key);
+  if (kept?.view.day !== drawnOn) return null; // (yesterday's Today is not today's)
+  const { view } = kept;
+  $$('#app .main.leaving').forEach((v) => v.remove());
+  view.classList.add('back', 'measured');
+  $('#view').before(view);
+  window.scrollTo({ top: history.state?.y || 0 });
+  requestAnimationFrame(() => requestAnimationFrame(() => view.classList.remove('measured')));
+  view.shownAt = window.scrollY;
+  return kept;
 }
 
 /** After a link or Back: the new page's heading takes focus, so a screen reader starts there and Tab goes on from it. */
@@ -1692,7 +1756,7 @@ const isPushed = (name) => !!window.vestigoApp && !!name && (!ROOT_VIEWS.has(nam
 let chromeAt = null; // the page the bar speaks for
 const chromeKey = () => `${current()} ${history.state?.tab} ${history.state?.n || 0}`;
 /** `loading`: the page is still on its way in, with only its placeholder on screen. */
-function appChrome(name, loading = false) {
+function appChrome(name, loading = false, kept = null) {
   if (!window.vestigoApp || (loading && chromeAt === chromeKey())) return;
   chromeAt = chromeKey();
   const bar = $('#app .topbar');
@@ -1705,12 +1769,12 @@ function appChrome(name, loading = false) {
   title.hidden = false;
   bar.querySelector('.brand').hidden = true;
   // (a game or series says its name once it is here)
-  title.textContent = loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
+  title.textContent = kept ? kept.title : loading && name !== 'dashboard' && name !== 'wrapped' && !PAGE_TITLES[name] ? '' : barTitle();
   bar.classList.toggle('pushed', pushed);
   bar.classList.toggle('under', window.scrollY > 2);
   // a page's floating + becomes a + in the bar, as iOS apps have it: it never covers the page
-  bar.querySelector('.top-add').hidden = !$('#view :is(.fab, #g-log)');
-  watchTitle(bar, title, true);
+  bar.querySelector('.top-add').hidden = kept ? !kept.add : !$('#view :is(.fab, #g-log)');
+  watchTitle(bar, title, true, kept?.view);
   appCanGoBack();
 }
 /** Swipe-back follows the same rule as Back: only as far as the pages opened from this tab (also after a page pushes a step of its own). */
@@ -1734,9 +1798,9 @@ export function appCanGoBack() {
 /** As an iOS large title: the bar's small title only shows once the page's own heading has
  *  scrolled up under the bar, so the name is never on screen twice. */
 let titleWatch = null;
-function watchTitle(bar, title, pushed) {
+function watchTitle(bar, title, pushed, view = null) {
   titleWatch?.disconnect(); titleWatch = null;
-  const h = pushed && $('#view :is(h1, .sk-title)');
+  const h = pushed && (view ? view.querySelector('h1') : $('#view :is(h1, .sk-title)'));
   title.classList.toggle('shown', pushed && !h);
   if (!h || typeof IntersectionObserver !== 'function') { if (h) title.classList.add('shown'); return; }
   // During navigation the bar can still be above the viewport. Only its visible
@@ -1750,8 +1814,21 @@ function watchTitle(bar, title, pushed) {
 let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
 function goBack() {
   haptic('light');
-  if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
+  if ((history.state?.n || 0) > 0) backTo(history.state.n - 1); else navigate(PARENT[state.view] || '/more', { root: true, back: true });
 }
+
+let tapGone;
+/** Slide back to the page `n` deep in this tab: 0 is the tab's first. */
+export function backTo(n) {
+  const steps = (history.state?.n || 0) - n;
+  if (steps < 1 || backTapped) return; // (tapped twice: the first tap is still on its way)
+  backTapped = true;
+  history.go(-steps);
+  clearTimeout(tapGone);
+  tapGone = setTimeout(() => { backTapped = false; }, 600);
+}
+/** The names of the pages under this one, the nearest first: the app's menu on a held Back. */
+export const pagesBelow = () => Array.from({ length: history.state?.n || 0 }, (_, i) => tabStacks[history.state.tab]?.[i]?.t || 'Back').reverse();
 
 // ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
 // (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
@@ -1817,6 +1894,21 @@ function swapPage(view, move) {
   scrollBack(move.y, history.state?.list);
   coversReady(view).then(move.release);
 }
+/**
+ * A step within a page (a section of Settings) moves as a page does: `change` draws it, slid in ('push') or
+ * away ('pop') in the iOS app, and at once anywhere else.
+ */
+export function slideStep(way, change) {
+  sliding(way);
+  if (!slide) { change(); return; }
+  slide = null;
+  const root = document.documentElement;
+  root.dataset.slide = way;
+  const t = document.startViewTransition(change);
+  lastMove = t;
+  t.ready.catch(() => { /* skipped: the change is made without the move */ });
+  t.finished.catch(() => {}).finally(() => { if (lastMove === t) delete root.dataset.slide; });
+}
 /** The covers in sight, drawn before the page slides in: a picture waits for the screen to be drawn, which the move holds. */
 function coversReady(view) {
   const seen = [...view.querySelectorAll('img[data-fade]')].filter((img) => {
@@ -1832,7 +1924,7 @@ let routed = 0; // pages asked for, counted at once
 let arrived = 0; // the one that is there: while the next is on its way, the scroll is nobody's place
 let drawnOn = new Date().toDateString(), dayWatch; // the day the page is about
 /** Render the current URL into a new #view. `focus`: move focus to its heading (links and Back, not the first load). */
-export async function route({ focus = false } = {}) {
+export async function route({ focus = false, returning = false } = {}) {
   routed++;
   // a page that stays open past midnight, on a computer that is never put away, turns over too
   drawnOn = new Date().toDateString();
@@ -1879,6 +1971,8 @@ export async function route({ focus = false } = {}) {
   syncShell();
   paintSync($('#app .shell'));
   const view = beginView();
+  const kept = returning && window.vestigoApp ? showLeft() : null;
+  if (kept && move) { move.done = true; coversReady(kept.view).then(move.release); }
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
   for (const [re, routeName] of ROUTES) {
@@ -1888,9 +1982,10 @@ export async function route({ focus = false } = {}) {
     const name = routeName === 'milestones' && new URLSearchParams(location.search).get('view') === 'secrets' ? 'secrets' : routeName;
     state.view = name;
     setTitle(name === 'wrapped' ? `${m[1]} in review` : PAGE_TITLES[name]);
+    if (kept) appChrome(name, true, kept);
     // a page that answers within 150ms replaces the old one directly: no skeleton flash
     const timer = setTimeout(() => {
-      if (stale()) return;
+      if (stale() || kept) return; // (the page as it was left says more than an outline)
       if (!view.firstElementChild) view.innerHTML = skeleton(name, p);
       swapPage(view, move);
       appChrome(name, true);
@@ -1934,6 +2029,7 @@ export async function route({ focus = false } = {}) {
     toolbarRoom(view);
     swapPage(view, move);
     view.removeAttribute('aria-busy');
+    view.day = drawnOn;
     afterRender(view);
     appChrome(name);
     arrived = routed;
@@ -2743,7 +2839,7 @@ window.addEventListener('popstate', async () => {
   const steps = depth - (history.state?.n || 0);
   if (steps && sheets.length) { staying = Date.now(); history.go(steps); sheets.at(-1).leave(); return; }
   depth -= steps;
-  if (state.onPop?.()) return;
+  if (state.onPop?.(tapped)) return;
   if (tapped) sliding('pop', history.state?.y || 0); else slide = null;
   await returnToPage();
 });
@@ -2759,7 +2855,7 @@ const notePlace = () => {
 window.addEventListener('scroll', () => { clearTimeout(standing); standing = setTimeout(notePlace, 250); }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) notePlace(); }); // (iOS may close the page to free memory)
 // iOS draws the bars itself, from what the page's own say (nativebars.js)
-if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
+if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp, { pagesBelow, backTo });
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');

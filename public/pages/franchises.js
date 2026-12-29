@@ -366,7 +366,7 @@ export function franchiseBody(view, f) {
     const vb = e.target.closest('[data-versions]');
     if (vb) {
       const it = byKey.get(vb.dataset.versions);
-      modal({ title: shortTitle(it.title, f.name), body: `<ol class="fr-list">${[it, ...versionsOf(it)].map((x, i) => item(x, i)).join('')}</ol>`, foot: '<button class="btn" data-close>Close</button>',
+      modal({ title: shortTitle(it.title, f.name), heights: 2, body: `<ol class="fr-list">${[it, ...versionsOf(it)].map((x, i) => item(x, i)).join('')}</ol>`, foot: '<button class="btn" data-close>Close</button>',
         // (the sheet is outside the page: its Add closes it and is pressed on the page)
         onMount(el, close) { el.addEventListener('click', (ev) => { const a = ev.target.closest('[data-add-game], a[data-link]'); if (!a) return; close(); if (a.dataset.addGame) { const b = document.createElement('button'); b.dataset.addGame = a.dataset.addGame; b.hidden = true; view.append(b); b.click(); b.remove(); } }); } });
       return;

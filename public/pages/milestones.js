@@ -346,7 +346,7 @@ function trophySheet(m, x, won) {
   };
   const about = won ? [whenReached(x), HOW[x.basis] && `known from ${HOW[x.basis].replace(/^from /, '')}`].filter(Boolean).join(', ') : `${shownSoFar(x.current, x.target).toLocaleString()} of ${x.target.toLocaleString()} so far`;
   modal({
-    title: won ? `${g.label} trophy` : `Next: a ${g.label.toLowerCase()} trophy`, cls: 'ms-sheet',
+    title: won ? `${g.label} trophy` : `Next: a ${g.label.toLowerCase()} trophy`, cls: 'ms-sheet', heights: 2,
     body: `<div class="ms-hero" style="--mc:var(--m-${g.key})">${trophyArt(g.key, won ? '' : 'ghost', x.category)}<div><div class="ms-hero-t">${words(x)}</div>${x.detail ? `<div class="small muted">${esc(x.detail)}</div>` : ''}
         <div class="small muted">${esc(about)}</div>${won ? '' : `<div class="ms-bar" role="img" aria-label="${x.percent}% of the way"><i style="width:${x.percent}%"></i></div>${etaLine(x)}`}</div></div>
       ${KINDS[x.kind] ? `<p class="ms-what"><b>${esc(KINDS[x.kind][1])}.</b> ${esc(KINDS[x.kind][2])}</p>` : ''}

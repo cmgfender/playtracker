@@ -16,6 +16,65 @@ const scrolledUp = (el, end) => {
   return true;
 };
 
+/** The sheet's own height now, half or full; its room for either. */
+const heights = (m) => {
+  const style = getComputedStyle(m);
+  const full = Math.min(parseFloat(style.getPropertyValue('--full')) || Infinity, parseFloat(style.maxHeight) || Infinity);
+  return { now: m.offsetHeight, half: Math.min(full, Math.round((window.visualViewport?.height || innerHeight) * HALF)), full };
+};
+const HALF = 0.56; // (app.css .modal[data-detent=half])
+/** Stand a sheet of two heights at 'half' or 'full'. */
+function standAt(m, detent) {
+  m.style.height = '';
+  if (detent === 'half') m.scrollTop = 0;
+  m.dataset.detent = detent;
+  const grab = m.querySelector('.grab');
+  grab?.setAttribute('aria-expanded', String(detent === 'full'));
+  grab?.setAttribute('aria-label', detent === 'full' ? 'Make this sheet shorter' : 'Make this sheet taller');
+}
+/**
+ * A long sheet to read or pick from opens half way up, as iOS's own do, with the page still in sight above it.
+ * Pulled up, by its content too, it stands at its full height; pulled down from there it stops half way, then goes.
+ * A tap on its grabber changes the height as well. A sheet that is short anyway, or a form, has its one height.
+ */
+export function twoHeights(m) {
+  const room = window.visualViewport?.height || innerHeight;
+  if (!matchMedia('(max-width: 600px)').matches || document.documentElement.classList.contains('big-type') || room < 500 || m.offsetHeight < room * (HALF + 0.08)) return;
+  m.style.setProperty('--full', `${m.offsetHeight}px`);
+  const grab = Object.assign(document.createElement('button'), { type: 'button', className: 'grab' });
+  let changed = 0;
+  const change = () => { changed = Date.now(); standAt(m, m.dataset.detent === 'half' ? 'full' : 'half'); };
+  grab.addEventListener('click', () => { if (Date.now() - changed > 400) change(); });
+  m.grabbed = change; // (a finger on it may be a drag: modal() tells once it lifts)
+  m.querySelector('.mh').prepend(grab);
+  standAt(m, 'half');
+  // the keyboard needs the room
+  m.addEventListener('focusin', (e) => { if (e.target.matches(TYPED)) standAt(m, 'full'); });
+}
+
+/** `sheetFollow` for a sheet of two heights: it grows and shrinks between them, and below the half it goes down. */
+function heightFollow(m, ov) {
+  const { now, half, full } = heights(m);
+  let h = now;
+  return {
+    move(to) {
+      h = now - to;
+      const over = Math.max(0, h - full); const under = Math.max(0, half - h);
+      m.style.height = `${Math.min(full, Math.max(half, h))}px`;
+      m.style.transform = under ? `translateY(${under}px)` : over ? `translateY(${-Math.min(40, 2.5 * Math.sqrt(over))}px)` : '';
+      ov?.style.setProperty('--shown', String(1 - Math.min(1, under / half)));
+    },
+    /** Where it comes to rest: the height nearest to where the finger was taking it. */
+    rest(speed) {
+      const to = h - speed * 160;
+      const at = [full, half, 0].reduce((a, b) => (Math.abs(b - to) < Math.abs(a - to) ? b : a));
+      if (at) standAt(m, at === full ? 'full' : 'half');
+      return { closes: !at, left: Math.min(half, h) };
+    },
+    back() { standAt(m, m.dataset.detent); },
+  };
+}
+
 /**
  * A sheet under a finger, as iOS moves one: it follows the finger down while the page behind comes back
  * out of the dark, gives a little when pulled up past its place, and when let go carries on at the
@@ -24,12 +83,14 @@ const scrolledUp = (el, end) => {
 export function sheetFollow(m) {
   const ov = m.closest('.overlay');
   const stretches = document.documentElement.classList.contains('in-app');
+  const two = m.dataset.detent ? heightFollow(m, ov) : null;
   let dy = 0; let v = 0; let last = null;
   return {
     move(to, now = performance.now()) {
       if (last && now > last.t) v = 0.6 * ((to - last.y) / (now - last.t)) + 0.4 * v; // px a millisecond, evened out
       last = { y: to, t: now };
       dy = to;
+      if (two) { two.move(to); return; }
       // (pulled up, it gives less the further it goes: 100px of finger is 25px of sheet)
       const y = to >= 0 ? to : stretches ? -Math.min(40, 2.5 * Math.sqrt(-to)) : 0;
       m.style.transform = y ? `translateY(${y}px)` : '';
@@ -38,10 +99,12 @@ export function sheetFollow(m) {
     release(cancelled = false) {
       const stale = !last || performance.now() - last.t > 120; // a finger that stopped before it lifted throws nothing
       const speed = stale ? 0 : v;
-      const closes = !cancelled && dy > 0 && speed > -0.2 && (dy > m.offsetHeight / 3 || (dy > 24 && speed > 0.5));
+      const rest = two && !cancelled ? two.rest(speed) : null;
+      if (two && cancelled) two.back();
+      const closes = rest ? rest.closes : !two && !cancelled && dy > 0 && speed > -0.2 && (dy > m.offsetHeight / 3 || (dy > 24 && speed > 0.5));
       if (closes && speed > 0.5) {
         // the rest of the way at the speed it was thrown
-        m.style.setProperty('--out-ms', `${Math.round(Math.min(300, Math.max(140, (m.offsetHeight - dy) / speed)))}ms`);
+        m.style.setProperty('--out-ms', `${Math.round(Math.min(300, Math.max(140, (rest ? rest.left : m.offsetHeight - dy) / speed)))}ms`);
         m.style.setProperty('--out-ease', 'cubic-bezier(.25, .6, .5, 1)');
       }
       if (!closes) { m.style.transform = ''; ov?.style.removeProperty('--shown'); }
@@ -50,13 +113,13 @@ export function sheetFollow(m) {
   };
 }
 
-/** A sheet's own content drags it down. `close` shuts it; `haptic` is felt as it goes. */
+/** A sheet's own content drags it down (and one at half its height up). `close` shuts it; `haptic` is felt as it goes. */
 export function dragSheet(m, close, haptic) {
   let d = null;
   m.addEventListener('touchstart', (e) => {
     d = null;
     if (e.touches.length !== 1 || !matchMedia('(max-width: 600px)').matches || m.classList.contains('palette')) return;
-    if (e.target.closest(`.mh, ${FIELD}`) || !scrolledUp(e.target, m)) return;
+    if (e.target.closest(`.mh, ${FIELD}`) || (m.dataset.detent !== 'half' && !scrolledUp(e.target, m))) return;
     d = { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false };
   }, { passive: true });
   m.addEventListener('touchmove', (e) => {
@@ -64,13 +127,13 @@ export function dragSheet(m, close, haptic) {
     const dx = e.touches[0].clientX - d.x; const dy = e.touches[0].clientY - d.y;
     if (!d.on) {
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      if (dy <= 0 || Math.abs(dx) > dy || !e.cancelable) { d = null; return; } // a scroll, or sideways
+      if ((dy <= 0 && m.dataset.detent !== 'half') || Math.abs(dx) > Math.abs(dy) || !e.cancelable) { d = null; return; } // a scroll, or sideways
       d.on = true;
       d.sheet = sheetFollow(m);
       m.classList.add('dragging');
     }
     e.preventDefault();
-    d.sheet.move(Math.max(0, dy));
+    d.sheet.move(m.dataset.detent ? dy : Math.max(0, dy));
   }, { passive: false });
   const end = (e) => {
     if (!d?.on) { d = null; return; }

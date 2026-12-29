@@ -882,7 +882,7 @@ export async function library(view, stale) {
     btn.setAttribute('aria-expanded', 'true');
     if (matchMedia('(max-width: 600px)').matches) {
       // a phone: the menu is a sheet
-      const m = modal({ title: kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: `${kind === 'views' ? '' : '<button class="btn ghost" data-clear-menu>Clear</button>'}<span class="grow"></span><button class="btn primary" data-close>Done</button>`,
+      const m = modal({ title: kind === 'views' ? 'Saved views' : `${LABELS[kind]} filters`, heights: 2, body: `<div class="fmenu sheet"><div class="fbody">${menuBody(kind)}</div></div>`, foot: `${kind === 'views' ? '' : '<button class="btn ghost" data-clear-menu>Clear</button>'}<span class="grow"></span><button class="btn primary" data-close>Done</button>`,
         onMount(el) {
           bindMenu(el, kind);
           el.querySelector('[data-clear-menu]')?.addEventListener('click', () => {

@@ -30,6 +30,7 @@ function phone() {
     const NAV = [{ tab:true, path:'/library' }, { tab:true, path:'/stats' }];
     const tabStacks = {}, state = {}, routed = 0;
     const scrollBack = (y) => window.scrollTo({ top: y });
+    let scrolledOn = null; const placeKey = () => '', ROOT_VIEWS = new Set(), backTo = (n) => { while (history.state.n > n) history.back(); }; // (kept pages: ui-e2e-phone-navigation)
     let slide = null; const sliding = () => {}; // (the page moves: ui-e2e-phone-native)
     const route = () => {}, barTitle = () => location.pathname, $ = () => null;
     const renewed = () => false; // (an update of the server: ui-e2e-after-update)
