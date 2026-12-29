@@ -47,8 +47,6 @@ describe('Vestigo web UI: milestones', UI, () => {
     S?.close(); E?.close(); G?.close();
   });
 
-  // (early in a year this play is of two, and a phone folds the older one: `unfold` opens it)
-  const unfold = (h) => h.page.locator('.ms-year').evaluateAll((all) => { for (const y of all) y.open = true; });
   /** The Milestones page of an app, its badges drawn. */
   async function page(app, viewport) {
     const h = await openPage(browser, app.origin, { viewport });
@@ -67,7 +65,6 @@ describe('Vestigo web UI: milestones', UI, () => {
     test(`the badges with their day, and what is coming up, on ${name}`, async () => {
       const h = await page(S, viewport);
       try {
-        await unfold(h);
         const want = await S.ok('/stats/milestones?limit=20');
         // 60 hours: 10 and 50 in all; the first game; ten days, seven in a row, a 7-hour session (the 5-hour rung)
         // (how those days fall into weeks and months changes with the day this runs)
@@ -176,7 +173,6 @@ describe('Vestigo web UI: milestones', UI, () => {
   test('a trophy opens its own sheet: every step of its kind, won and to come', async () => {
     const h = await page(S, PHONE_SMALL);
     try {
-      await unfold(h);
       const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
       await card.click();
       const sheet = h.page.locator('.modal.ms-sheet');
