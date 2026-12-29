@@ -248,7 +248,7 @@ const TOOLS = [
     if (!a.even_if_counted && loggedOver(x.db, ended - a.minutes * MIN, ended)) throw new HttpError(409, 'Play is logged at that time already. Nothing was added.');
     const r = await x.send('POST', '/homeassistant/sessions', { game_id: id, minutes: a.minutes, ended_at: ended, anyway: a.even_if_counted === true });
     return { saved: true, game_id: id, title, minutes: a.minutes, time: fmtMinutes(a.minutes), ended: clock(ended), undo: r?.change ? 'Recent fixes in Vestigo' : undefined };
-  }, { write: true, annotations: { destructiveHint: false, idempotentHint: false } }),
+  }, { write: true, required: ['minutes'], annotations: { destructiveHint: false, idempotentHint: false } }),
   tool('update_game', 'Set status or rating', 'Set a game\'s status, its rating, or both. Only when the person asks for it. It can be undone under Recent fixes in Vestigo.', {
     ...GAME, status: pick(STATUSES.filter((s) => s !== 'unset'), 'beaten: finished the story; completed: 100%'), rating: { type: 'number', minimum: 0, maximum: 10, description: 'From 0 to 10, where 10 is five stars' },
   }, async (x, a) => {
@@ -268,7 +268,6 @@ const described = (t) => ({
 });
 const READ = TOOLS.filter((t) => !t.write).map(described);
 const ALL = TOOLS.map(described);
-byName.get('log_play').required = ['minutes'];
 
 /** The tools a key may use, always in the same order. */
 export const listTools = (write) => (write ? ALL : READ);

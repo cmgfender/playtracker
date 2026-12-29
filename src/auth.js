@@ -9,6 +9,7 @@ export const TOKEN_SCOPES = ['full', 'read'];
 export const CALENDARS = { calendar: 'Calendar link', 'calendar-releases': 'Upcoming releases link' };
 /** The same for a private spreadsheet link. */
 export const SHEETS = { 'sheet-games': 'Spreadsheet link: games', 'sheet-plays': 'Spreadsheet link: play' };
+const MCP_GUIDE = 'https://github.com/cmgfender/playtracker#connect-an-assistant-mcp';
 /** What an MCP key may do, by its scope (api/mcp.js). */
 export const MCP_SCOPES = { mcp: 'read', 'mcp-write': 'read and change' };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -144,7 +145,7 @@ export class Auth {
   createMcpToken(name, scope = 'mcp') {
     const token = `${BRAND.tokenPrefix}${crypto.randomBytes(24).toString('base64url')}`;
     const r = this.db.prepare('INSERT INTO api_tokens(name, token_hash, prefix, created_at, scope) VALUES (?, ?, ?, ?, ?)').run(String(name || 'MCP').slice(0, 80), `mcp:${sha(token)}`, token.slice(0, 7), Date.now(), scope);
-    return { id: Number(r.lastInsertRowid), token, scope, path: '/mcp' };
+    return { id: Number(r.lastInsertRowid), token, scope, path: '/mcp', guide: MCP_GUIDE };
   }
 
   /** The MCP key a request carries in its Authorization header: { id, scope }, or null. Never from the address, which ends up in logs. */

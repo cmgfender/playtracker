@@ -29,6 +29,7 @@ describe('Vestigo web UI, MCP key', { skip: skipReason || false }, () => {
       assert.equal((await overflow(page, PHONE.width)).culprit, null);
       assert.deepEqual(await labelViolations(page), []);
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/mcp-2.png` });
+      assert.match(await page.locator('#mcp-out a').getAttribute('href'), /^https:\/\/.*#connect-an-assistant-mcp$/);
       const list = () => page.request.post(url, { headers: { authorization: header.slice('Authorization: '.length) }, data: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
       assert.ok(!(await (await list()).json()).result.tools.some((t) => t.name === 'log_play'));
       await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); document.addEventListener('copy', () => { window.copied = String(getSelection()); }); });

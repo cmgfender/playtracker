@@ -165,6 +165,9 @@ describe('MCP', () => {
     assert.ok(!(await names(read)).some((n) => n === 'log_play' || n === 'update_game'));
     assert.equal((await legacy('tools/call', { name: 'log_play', arguments: { game: 'Hades', minutes: 5 } })).body.error.code, -32602);
 
+    const listed = (await legacy('tools/list', {}, { key: write })).body.result.tools;
+    assert.deepEqual(listed.find((t) => t.name === 'log_play').inputSchema.required, ['minutes'], 'said in the list, not only when it is missing');
+
     const changes = async () => { const c = await h.get('/changes'); return Array.isArray(c) ? c : c.items; };
     const before = new Set((await changes()).map((c) => c.id));
     const minutes = async () => (await h.get(`/games/${id.ii}`)).minutes;
