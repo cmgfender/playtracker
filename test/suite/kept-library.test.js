@@ -161,7 +161,7 @@ test('no kept answer reads a column its rule does not name', { skip: typeof Data
   const { db } = kept;
   const of = (...parts) => parts.flatMap((p) => LIBRARY_READS[p].columns.map((c) => `${LIBRARY_READS[p].table}.${c}`));
   const all = (table, columns) => columns.map((c) => `${table}.${c}`);
-  const play = all('sessions', ['id', 'entry_id', 'source', 'kind', 'basis', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'sort_time']);
+  const play = all('sessions', ['id', 'entry_id', 'source', 'kind', 'basis', 'confidence', 'minutes', 'window_start', 'window_end', 'started_at', 'ended_at', 'sort_time']);
   const unlocks = all('achievements', ['id', 'entry_id', 'unlocked', 'unlocked_at', 'rarity', 'points', 'grade']);
   const copies = all('entries', ['id', 'game_id', 'platform', 'excluded']);
   const counted = ['session_id', 'entry_id', 'day', 'minutes', 'estimated', 'excluded', 'platform', 'basis', 'ends'];
