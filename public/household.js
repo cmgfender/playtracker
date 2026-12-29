@@ -27,6 +27,7 @@ const device = field('device','Device name','text', window.vestigoApp ? 'My '+DE
 const details = text => `<p class="small muted">${clean(text)}</p>`;
 const notice = 'Your games, playtime, notes and accounts stay private. The person who runs this server can access files and backups.';
 const errorBox = '<div role="alert" class="hh-error"></div>';
+let ids = 0;
 const time = at => new Date(at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const boundary = 'vestigo-household-change';
 let leaving = false, changing = false;
@@ -239,6 +240,10 @@ function sheet(title, body, submit, run, {cancel=true, close}={}) {
     if (key==='cancel') { dialog.close(); return; }
     await run(key,id,data,dialog);
   });
+  // Opening it moves to a button or a field: what it says, and a code to keep or compare, are read with its name.
+  const told=[...dialog.querySelectorAll('form > p.small, form > .hh-code')].slice(0,2);
+  for (const el of told) el.id='hh-t'+(++ids);
+  if (told.length) dialog.setAttribute('aria-describedby',told.map(el=>el.id).join(' '));
   document.body.append(dialog);
   dialog.showModal();
   return dialog;
@@ -263,13 +268,13 @@ document.addEventListener('click',e=>{ if (e.target.closest('[data-hh-app]')) wi
 export function accountRow() {
   if (!family?.me) return '';
   const m = family.me;
-  return `<button class="more-feature hh-account" type="button" data-hh-menu>${avatar(m)}<span class="grow"><span class="ttl">${clean(m.name)}</span><span class="sub">${family.multiple ? 'Switch member, lock or sign out' : 'Lock, devices or sign out'}</span></span></button>`;
+  return `<button class="more-feature hh-account" type="button" data-hh-menu aria-haspopup="dialog">${avatar(m)}<span class="grow"><span class="ttl">${clean(m.name)}</span><span class="sub">${family.multiple ? 'Switch member, lock or sign out' : 'Lock, devices or sign out'}</span></span></button>`;
 }
 
 export function profile(compact=false) {
   if (!family?.me) return '';
   const m = family.me;
-  return `<button class="hh-profile${compact?' hh-compact':''}" type="button" data-hh-menu aria-label="${clean(m.name)}, account menu">${avatar(m)}${compact?'':`<span>${clean(m.name)}</span>`}</button>`;
+  return `<button class="hh-profile${compact?' hh-compact':''}" type="button" data-hh-menu aria-haspopup="dialog" aria-label="${clean(m.name)}, account menu">${avatar(m)}${compact?'':`<span>${clean(m.name)}</span>`}</button>`;
 }
 export async function signOut() {
   return closeScreen('logout');
@@ -307,10 +312,12 @@ export function startHousehold(st,{token,probe}={}) {
     host.innerHTML = '<main class="login"><div class="card hh-welcome hh-stack"></div></main>';
     const card = host.querySelector('.hh-welcome');
     const page = (title, body, submit, run) => {
-      card.innerHTML = `<div class="hh-brand"><img src="/icon.svg" alt="" width="42" height="42"> Vestigo</div><h1>${clean(title)}</h1>
-        <form class="hh-stack">${body}${errorBox}${submit?`<button type="submit" class="btn primary">${clean(submit)}</button>`:''}</form>${appSettings()}`;
+      card.innerHTML = `<div class="hh-brand"><img src="/icon.svg" alt="" width="42" height="42"> Vestigo</div><h1 id="hh-title" tabindex="-1">${clean(title)}</h1>
+        <form class="hh-stack" aria-labelledby="hh-title">${body}${errorBox}${submit?`<button type="submit" class="btn primary">${clean(submit)}</button>`:''}</form>${appSettings()}`;
       bind(card,run);
-      card.querySelector('input,button')?.focus();
+      document.title=title+' · Vestigo';
+      // A step with nothing to fill in or choose starts at its heading, so its message or code is read first.
+      (card.querySelector('input,.hh-picker button') || card.querySelector('h1')).focus();
     };
     if (probe) {
       const done=()=>leaveHousehold('/',false);
@@ -488,8 +495,11 @@ function watchSession() {
   setInterval(check,15000);
 }
 
+// The rows of a list share their buttons' names (Manage, Cancel, Log play): each button is described by its row's.
 function line(person, sub, actions='') {
-  return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong>${clean(person.displayName || person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
+  const id='hh-l'+(++ids);
+  actions=actions.replaceAll('<button ',`<button aria-describedby="${id}" `);
+  return `<div class="hh-line">${person.color!=null ? avatar(person):''}<div class="hh-text"><strong id="${id}">${clean(person.displayName || person.name)}</strong>${sub?details(sub):''}</div>${actions}</div>`;
 }
 // Display server deadlines in the phone's clock, even if the two disagree.
 // Older servers only supplied absolute deadlines. Enforcement is always server-side.
@@ -689,6 +699,21 @@ function add(refresh, requested) {
   };
 }
 
+// A screen reader only reads what changes in a status that was already on the page, and a redraw makes a new one.
+const tell = (status,text) => { if (status) setTimeout(()=>{ status.textContent=text; },100); };
+/** Focus on a button that a redraw replaces: call the result afterwards to put it on the new one, or on the heading if its row went. */
+function heldIn(host) {
+  const el=document.activeElement;
+  if (!host.contains(el) || !el.dataset.hh) return null;
+  const {hh,key}=el.dataset;
+  return () => {
+    const same=[...host.querySelectorAll('button[data-hh]')].find(b=>b.dataset.hh===hh && b.dataset.key===key);
+    const next=same || [...host.querySelectorAll('h1,h2')].find(h=>h.checkVisibility?.() ?? true);
+    if (next && next!==same) next.tabIndex=-1;
+    next?.focus({preventScroll:true});
+  };
+}
+
 let showTab = null;
 /** Settings search: the tab of the household's card to show. */
 export const householdTab = (name) => showTab?.(name);
@@ -767,6 +792,7 @@ export function mountHousehold(host, auth, api) {
     await refresh();
   }
   function draw() {
+    const at=heldIn(host);
     const owner=model.me.role==='Owner';
     const adult=model.me.role!=='Child';
     let content='';
@@ -821,6 +847,7 @@ export function mountHousehold(host, auth, api) {
       <div class="hh-stack">${details(model.household+' · Connected to '+location.host)}</div>
       <div class="hh-tabs" role="group" aria-label="Household sections">${tabs.map(x=>`<button type="button" data-hh="tab" data-key="${x}" aria-pressed="${tab===x}">${x}</button>`).join('')}</div>
       <div class="hh-stack">${content}<span role="status" class="hh-feedback"></span>${errorBox}</div>`;
+    at?.();
   }
   function confirm(key,id,title,body,pw=false) {
     const dialog=sheet(title,details(body)+(pw?current:''),title,async (k,_,data)=>{
@@ -849,8 +876,7 @@ export function mountHousehold(host, auth, api) {
     });
   }
   function say(text) {
-    const status=host.querySelector('[role=status]');
-    if (status) status.textContent=text;
+    tell(host.querySelector('[role=status]'),text);
   }
   async function give(key,id) {
     const invite=await request(key,{id});
@@ -1004,10 +1030,11 @@ async function childHome() {
     return result;
   };
   const show=async () => {
+    const at=heldIn(host);
     host.innerHTML=`<main class="hh-child hh-stack">
       <div class="hh-line"><div class="hh-brand"><img src="/icon.svg" width="36" height="36" alt=""> Vestigo</div>${profile()}</div>
       <h1>${clean(me.name)}’s games</h1>
-      <section class="card hh-stack" id="hh-games" aria-live="polite">Opening your games…</section>
+      <section class="card hh-stack" id="hh-games"><p role="status">Opening your games…</p></section>
       <section class="card" id="household"></section>${appSettings()}</main>`;
     mountHousehold(host.querySelector('#household'),{},api);
     try {
@@ -1016,6 +1043,8 @@ async function childHome() {
       if (!games || !list) return;
       games.innerHTML=(list.items.length?list.items.map(g=>line({name:g.title},g.minutes+' min',button('play','Log play',false,g.id))).join(''):
         details('Ask the owner to approve your first game. It will appear under Household below.'))+errorBox;
+      // (not over a sheet or a button used while the list was loading)
+      if (document.activeElement===document.body) at?.();
       bind(games,async (key,id)=>{
         const game=list.items.find(g=>g.id===Number(id));
         const dialog=sheet('Log play',line({name:game.title},'For '+me.name)+
@@ -1029,7 +1058,7 @@ async function childHome() {
     } catch (err) {
       const games=host.querySelector('#hh-games');
       if (games) {
-        games.innerHTML=details('Library unavailable. Your games are still yours.')+button('retry','Retry');
+        games.innerHTML='<div role="alert">'+details('Library unavailable. Your games are still yours.')+'</div>'+button('retry','Retry');
         bind(games,show);
       }
     }
@@ -1093,7 +1122,6 @@ async function consoleDialog(key,id,model,api,refresh) {
     dialog.close();
     if (model.me.role==='Child' && action==='save') return childHome();
     await refresh();
-    const status=document.querySelector('#household .hh-feedback');
-    if (status) status.textContent=({save:'Play saved.',send:'Sent for review.',dismiss:'Play dismissed.',assign:'Assignment updated.'})[action] || 'Future play updated.';
+    tell(document.querySelector('#household .hh-feedback'),({save:'Play saved.',send:'Sent for review.',dismiss:'Play dismissed.',assign:'Assignment updated.'})[action] || 'Future play updated.');
   });
 }

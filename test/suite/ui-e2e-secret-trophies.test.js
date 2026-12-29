@@ -56,10 +56,12 @@ test('on a phone every riddle is reachable without giving away the answer', ui, 
   await theme('Calendar').click();
   await page.locator('[data-sc-rarity=rare]').click();
   assert.match(await page.locator('.sc-score').innerText(),/0 of 1 found in Rare Calendar/);
+  assert.match(await page.locator('[data-sc-said][role=status]').textContent(),/0 of 1 found in Rare Calendar/,'said aloud too');
   assert.match(await card.getAttribute('aria-label'),/Rare/);
   await page.locator('[data-sc-rarity=legendary]').click();
   assert.equal(await cards.count(),0);
   assert.match(await page.locator('.sc-none').innerText(),/no Legendary Calendar cards/);
+  assert.match(await page.locator('[data-sc-said][role=status]').textContent(),/no Legendary Calendar cards/);
   await page.locator('[data-sc-rarity=legendary]').click();
   await theme('Calendar').click();
   const seen = new Set();
