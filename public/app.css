@@ -5119,7 +5119,7 @@ html.in-app :is(.chart, .tip-host) > .tip span { font-size: .75rem; color: var(-
 html.in-app :is(.chart, .tip-host) > .tip { transform: translateX(-50%); }
 .tip-host { position: relative; }
 html.in-app .chart .rd { stroke: var(--text); stroke-width: 2; }
-.chart > .rule { position: absolute; top: -4px; width: 1.5px; box-sizing: content-box; padding-top: 4px; margin-left: -.75px; border-radius: 1px; background: var(--line-strong); pointer-events: none; opacity: 0; transition: opacity .12s; }
-.chart > .rule.on { opacity: 1; }
-.chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: calc(var(--y, 0px) + 4px); box-sizing: border-box; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
+html.in-app .chart > .rule { position: absolute; top: -4px; width: 1.5px; box-sizing: content-box; padding-top: 4px; margin-left: -.75px; border-radius: 1px; background: var(--line-strong); pointer-events: none; opacity: 0; transition: opacity .12s; }
+html.in-app .chart > .rule.on { opacity: 1; }
+html.in-app .chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: calc(var(--y, 0px) + 4px); box-sizing: border-box; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html.in-app :is(.chart, .tip-host) > .tip { background: var(--panel2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
