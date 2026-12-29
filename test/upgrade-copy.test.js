@@ -84,3 +84,31 @@ test('a library already up to date starts without a copy, whatever the backups f
   start(file).close();
   assert.deepEqual(read(file), [SCHEMA_VERSION, 'Celeste']);
 });
+
+test('an update that only dates old hours again saves a copy first, once, and the iPhone does not', (t) => {
+  const { dir, file, backups } = older(t);
+  start(file).close();
+  fs.rmSync(backups, { recursive: true });
+  const undo = (f) => { const db = new DatabaseSync(f); db.exec("DELETE FROM settings WHERE key IN ('old_times_fixed', 'memories_spread')"); db.close(); };
+  undo(file); // as 1.2.51 leaves it: the same schema, and neither change made
+  const phone = path.join(dir, 'phone.db');
+  fs.copyFileSync(file, phone);
+
+  start(file).close();
+  const copies = fs.readdirSync(backups);
+  assert.equal(copies.length, 1);
+  assert.deepEqual(read(path.join(backups, copies[0])), [SCHEMA_VERSION, 'Celeste']);
+  const kept = new DatabaseSync(path.join(backups, copies[0]), { readOnly: true });
+  try { assert.equal(kept.prepare("SELECT COUNT(*) n FROM settings WHERE key IN ('old_times_fixed', 'memories_spread')").get().n, 0, 'from before the change'); } finally { kept.close(); }
+  start(file).close();
+  assert.equal(fs.readdirSync(backups).length, 1, 'not again on the next start');
+
+  start(phone, { runtime: 'ios' }).close();
+  assert.equal(fs.readdirSync(backups).length, 1);
+
+  // a new library has nothing to keep
+  const fresh = path.join(dir, 'new', 'vestigo.db');
+  fs.mkdirSync(path.dirname(fresh));
+  start(fresh).close(); undo(fresh); start(fresh).close();
+  assert.ok(!fs.existsSync(path.join(dir, 'new', 'backups')));
+});

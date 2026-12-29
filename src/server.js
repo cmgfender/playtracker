@@ -41,8 +41,8 @@ import { registerRoutes } from './api/routes.js';
 import { mcpAnswer, MCP_BODY_LIMIT } from './api/mcp.js';
 import { HttpError, JsonText } from './util.js';
 import { ensureRollupTimezone, flushRollups, rebuildRollups } from './services/rollup.js';
-import { fixOldTimes } from './services/old-times.js';
-import { spreadOldMemories } from './services/memory-spread.js';
+import { fixOldTimes, OLD_TIMES } from './services/old-times.js';
+import { spreadOldMemories, MEMORIES_SPREAD } from './services/memory-spread.js';
 import { zoneName, unknownZone } from './timezone.js';
 import { createLogger, asLogger } from './logger.js';
 import { env, envSource, dataDir, resolveDbFile } from './env.js';
@@ -355,7 +355,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
     throw new Error('Original household library unavailable. Restore the data folder before starting.');
   }
   const privateBackups = memberLibrary ? memberBackupDir(dbFile) ?? undefined : undefined;
-  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server' });
+  backupBeforeUpgrade(dbFile, SCHEMA_VERSION, log.scoped('backup'), privateBackups, { required: runtime === 'server', once: runtime === 'server' ? [OLD_TIMES, MEMORIES_SPREAD] : [] });
   const db = openDb(dbFile, { version: codeId });
   log.attachDb(db);
   // answersFile: keep the slow answers between launches (the iOS engine starts afresh on every open)

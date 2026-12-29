@@ -285,29 +285,37 @@ export function sweepPartials(dir, now = Date.now()) {
   return removed;
 }
 
+/** Whether a library with games in it still lacks one of the changes made `once`. */
+function pending(db, once) {
+  if (!db.prepare('SELECT 1 FROM games LIMIT 1').get()) return false;
+  const done = db.prepare('SELECT 1 FROM settings WHERE key = ?');
+  return once.some((key) => !done.get(key));
+}
+
 /**
- * Before migrations run: copy a database whose schema is older than `version` (an update is about
- * to change it), so going back to the previous image stays possible. When the copy can't be made (a full
+ * Before migrations run: copy a database whose schema is older than `version`, or one that has not had
+ * the changes made `once` (the settings that say so, set as each is done), as an update is about to
+ * change it: going back to the previous image stays possible. When the copy can't be made (a full
  * disk, a folder that can't be written) this throws and the library is left as it was, unless
  * VESTIGO_UPGRADE_WITHOUT_BACKUP=1. `required: false` only logs it: on the iPhone and Apple TV nobody
  * could set that, and iCloud keeps the library there.
  */
-export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile), { required = true } = {}) {
+export function backupBeforeUpgrade(dbFile, version, log, dir = backupDir(dbFile), { required = true, once = [] } = {}) {
   if (!dir) return null;
-  let current = 0;
+  let current = 0; let changes = false;
   try {
     if (!fs.statSync(dbFile).size) return null;
     const ro = new DatabaseSync(dbFile, { readOnly: true });
-    try { ro.exec(WAIT); current = Number(ro.prepare('PRAGMA user_version').get().user_version); } finally { ro.close(); }
+    try { ro.exec(WAIT); current = Number(ro.prepare('PRAGMA user_version').get().user_version); if (current === version && once.length) changes = pending(ro, once); } finally { ro.close(); }
   } catch { return null; } // no database yet, or not readable: nothing to keep
-  if (!current || current >= version) return null;
+  if (!current || (current >= version && !changes)) return null;
   try {
     fs.mkdirSync(dir, { recursive: true });
     const name = recoveryName(dir, `${STEM}-before-v${version}-${stamp(Date.now())}`);
     const bytes = snapshot({ dbFile, dest: path.join(dir, name) });
     prune(dir, 'before-upgrade', KEEP_BEFORE_UPGRADE, name);
     sweepPartials(dir);
-    log?.info(`Database schema ${current} → ${version}: saved a copy first (backups/${name}, ${(bytes / 1048576).toFixed(1)} MB)`);
+    log?.info(`${changes ? 'This version dates some old hours again' : `Database schema ${current} → ${version}`}: saved a copy first (backups/${name}, ${(bytes / 1048576).toFixed(1)} MB)`);
     return name;
   } catch (err) {
     if (!required || /^(1|true|yes)$/i.test(env('UPGRADE_WITHOUT_BACKUP', ''))) {
