@@ -943,6 +943,7 @@ Celeste,PC,1:30</pre>
       if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
     }, 400);
   });
+  dropFiles($('#import'), $('#imp-file'));
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');
   const repeatSummary = r => {
@@ -1006,7 +1007,6 @@ Celeste,PC,1:30</pre>
   };
   const out = $('#imp-r');
   const fileInput = $('#imp-file');
-  dropFiles($('#import'), fileInput);
   const folderInput = $('#imp-folder');
   const pasted = $('#imp-text');
   const previewButton = $('#imp-go');
