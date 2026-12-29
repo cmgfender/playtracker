@@ -1493,7 +1493,7 @@ function shell() {
     <aside class="side">
       ${brand({ sub: true })}
       ${window.vestigoApp ? `<button class="btn icon ghost side-fold" type="button" data-action="fold" aria-expanded="true" aria-label="Hide sidebar">${icon('sidebar')}</button>` : ''}
-      <button class="side-search" data-action="palette" aria-label="Search games" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
+      <button class="side-search" data-action="palette" aria-keyshortcuts="${MOD === '⌘' ? 'Meta+K' : 'Control+K'}">${icon('search')}<span class="grow">Search games…</span><kbd>${MOD}K</kbd></button>
       <nav class="side-nav" aria-label="Main">
         ${items.filter((n) => n.group === NAV_GROUPS[0]).map((n) => link(n, 'nav-link', `${icon(n.icon)}${n.label}`)).join('')}
       </nav>

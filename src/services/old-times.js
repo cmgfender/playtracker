@@ -2,7 +2,8 @@
 import { flushRollups } from './rollup.js';
 
 const MIN = 60_000;
-const KEY = 'old_times_fixed';
+/** The setting that says it was done. */
+export const OLD_TIMES = 'old_times_fixed';
 
 // A restored library intentionally has no live presence. Check the saved
 // evidence while it is available and only copy a current backup if needed.
@@ -36,7 +37,7 @@ export function needsTimeRepair(db) {
  */
 export function fixOldTimes(db) {
   const done = { sessions: 0, plays: 0 };
-  if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(KEY)) return done;
+  if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(OLD_TIMES)) return done;
   db.exec('BEGIN IMMEDIATE');
   try {
     const late = db.prepare(lateSessions + ' ORDER BY s.started_at').all();
@@ -62,7 +63,7 @@ export function fixOldTimes(db) {
       put.run(start, end, e.id);
       done.plays++;
     }
-    db.prepare("INSERT INTO settings(key, value) VALUES (?, 'true') ON CONFLICT(key) DO NOTHING").run(KEY);
+    db.prepare("INSERT INTO settings(key, value) VALUES (?, 'true') ON CONFLICT(key) DO NOTHING").run(OLD_TIMES);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -74,6 +75,6 @@ export function fixOldTimes(db) {
 
 /** After a restore: the library came as it was then, so it is looked through again. */
 export function fixRestoredTimes(db) {
-  db.prepare('DELETE FROM settings WHERE key = ?').run(KEY);
+  db.prepare('DELETE FROM settings WHERE key = ?').run(OLD_TIMES);
   return fixOldTimes(db);
 }

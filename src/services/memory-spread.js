@@ -2,6 +2,9 @@ import { launchPlayEnd, localDay } from './release-evidence.js';
 import { reinferPending } from './inference.js';
 import { flushRollups } from './rollup.js';
 
+/** The setting that says it was done. */
+export const MEMORIES_SPREAD = 'memories_spread';
+
 /**
  * Once per library: remembered plays saved under the rules before 1.3.0 take the dates the same
  * answer gets now. Many hours of a launch year were all put between launch day and December 31,
@@ -13,7 +16,7 @@ import { flushRollups } from './rollup.js';
  */
 export function respreadMemories(db, now = Date.now()) {
   try {
-    if (db.prepare("SELECT 1 FROM settings WHERE key = 'memories_spread'").get()) return 0;
+    if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(MEMORIES_SPREAD)) return 0;
     let n = 0;
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -47,7 +50,7 @@ export function respreadMemories(db, now = Date.now()) {
         set.run(start, end, JSON.stringify(h), e.id);
         n++;
       }
-      db.exec("INSERT INTO settings(key, value) VALUES ('memories_spread', '1') ON CONFLICT(key) DO NOTHING");
+      db.prepare("INSERT INTO settings(key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING").run(MEMORIES_SPREAD);
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');

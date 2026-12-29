@@ -236,7 +236,10 @@ describe('Captures in the browser', { timeout: 120_000, skip: skipReason || fals
     await page.goto(origin + '/captures');
     await page.locator('.capture-grid article', { hasText: 'IMG_0001' }).locator('[data-open]').click();
     const row = page.locator('.capture-choice.why');
-    const [title, why, sheet] = await Promise.all([row.locator('strong').boundingBox(), row.locator('span').boundingBox(), page.locator('.capture-detail').boundingBox()]);
+    await row.waitFor();
+    // (measured at one moment: the sheet may still be sliding up)
+    const [title, why, sheet] = await row.evaluate((el) => [el.querySelector('strong'), el.querySelector('span'), document.querySelector('.capture-detail')]
+      .map((x) => { const { x: left, y, width, height } = x.getBoundingClientRect(); return { x: left, y, width, height }; }));
     assert.ok(title.height < 30, `the title's height: ${title.height}`);
     assert.ok(why.y >= title.y + title.height - 1, 'the reason is under it');
     assert.ok(why.x + why.width <= sheet.x + sheet.width + 1, 'and inside the sheet');

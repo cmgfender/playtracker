@@ -196,7 +196,7 @@ describe('search in the app', UI, () => {
       }
       // ("hol" was the start of "hollow")
       assert.deepEqual(await page.locator('#pal-list [role=group]').first().locator('.ttl').allTextContents(), ['hollow', 'Clear recent searches']);
-      await page.locator('#pal-list [role=option]', { hasText: 'hollow' }).tap();
+      await page.locator('#pal-list').getByRole('option', { name: 'hollow', exact: true }).tap(); // (Hollow Knight is a played game below it)
       assert.equal(await page.locator('#pal-q').inputValue(), 'hollow');
       await page.locator('#pal-list [role=option]', { hasText: 'Hollow Knight' }).first().waitFor();
       await page.locator('#pal-q').fill('');
