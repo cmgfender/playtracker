@@ -135,6 +135,28 @@ describe('MCP', () => {
     }
   });
 
+  test('a hidden game is not named beside another one of its series either', async () => {
+    const own = await startApp();
+    try {
+      const at = own.base.replace(/\/api\/v1.*$/, ''); const key = (await own.post('/tokens', { name: 'mcp', scope: 'mcp' })).token;
+      const ask = async (name, args) => {
+        const r = await fetch(`${at}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+        return JSON.parse((await r.json()).result.content[0].text);
+      };
+      const first = await addGame(own, 'Mass Effect'); const second = await addGame(own, 'Mass Effect 2'); await addGame(own, 'Mass Effect 3'); const only = await addGame(own, 'Portal 2');
+      await logSession(own, first, Date.now() - 2 * DAY, 90); await own.patch(`/games/${first}`, { status: 'beaten' });
+      const reasons = async () => (await ask('what_should_i_play', { count: 10 })).picks.flatMap((p) => p.reasons).join('; ');
+      assert.equal((await ask('get_game', { game_id: first })).series.next, 'Mass Effect 2');
+      assert.match(await reasons(), /Mass Effect 2 came before it/);
+      for (const game of [second, only]) await own.patch(`/games/${game}`, { hidden: true });
+      assert.equal((await ask('get_game', { game_id: first })).series.next, undefined);
+      assert.doesNotMatch(await reasons(), /Mass Effect 2/);
+      const list = await ask('series', {});
+      assert.deepEqual(list.series.map((f) => [f.name, f.next]), [['Mass Effect', null]], 'nor a series all of whose games are hidden');
+      assert.doesNotMatch(JSON.stringify(await ask('series', { name: 'Mass Effect' })), /Mass Effect 2/);
+    } finally { await own.close(); }
+  });
+
   test('the numbers are the library\'s', async () => {
     const o = await run('library_overview', {});
     const l = await h.get('/stats/lifetime');
@@ -154,6 +176,7 @@ describe('MCP', () => {
     for (const [name, args, says] of [
       ['play_stats', { range: '5x' }, /range is not in the right form/], ['play_stats', { days: 5 }, /Unknown argument: days/],
       ['search_games', { limit: 0 }, /limit must be from 1 to 50/], ['search_games', { limit: '5' }, /whole number/], ['search_games', { status: 'done' }, /one of/],
+      ['list_sessions', { from: '2026-02-31' }, /from is not a day that exists/], ['list_sessions', { to: '2026-13-01' }, /to is not a day that exists/],
       ['get_game', {}, /game or game_id is required/], ['get_game', { game: 'Qwertyuiop' }, /No game called/], ['get_game', { game: 'x'.repeat(201) }, /too long/],
     ]) assert.match((await run(name, args)).error || '', says);
     assert.equal((await legacy('tools/call', { name: 'constructor' })).body.error.code, -32602);
@@ -178,6 +201,7 @@ describe('MCP', () => {
     assert.match((await run('log_play', args, write)).error, /logged at that time already/);
     assert.equal(await minutes(), was + 30);
     assert.match((await run('log_play', { game: 'Hades' }, write)).error, /minutes is required/);
+    assert.match((await run('log_play', { game: 'Hades', minutes: 5, ended_at: '2026-02-31T10:00' }, write)).error, /not a day that exists/);
 
     const set = await run('update_game', { game_id: id.ii, status: 'playing', rating: 7 }, write);
     assert.deepEqual([set.status, set.rating], ['playing', 7]);
