@@ -52,13 +52,13 @@ describe('Leaving a sheet', UI, () => {
     } finally { await h.close(); }
   });
 
-  test('a click beside it and Escape ask first, and Cancel keeps the words', UI, async () => {
+  test('a click beside it and Escape ask first, and Keep editing keeps the words', UI, async () => {
     const h = await open(DESKTOP);
     try {
       for (const go of [() => h.page.mouse.click(...beside(h)), () => h.page.keyboard.press('Escape')]) {
         await go();
         assert.deepEqual(await h.sheets(), ASK);
-        await h.page.locator('.modal').last().getByRole('button', { name: 'Cancel' }).click();
+        await h.page.locator('.modal').last().getByRole('button', { name: 'Keep editing' }).click();
         assert.deepEqual(await h.sheets(), ['A note']);
         assert.equal(await h.page.locator('#t-note').inputValue(), 'half a note');
       }
@@ -97,7 +97,7 @@ describe('Leaving a sheet', UI, () => {
       assert.notEqual(await h.page.evaluate(() => document.activeElement.id), 't-note');
       await h.page.touchscreen.tap(...beside(h));
       assert.deepEqual(await h.sheets(), ASK);
-      await h.page.locator('.modal').last().getByRole('button', { name: 'Cancel' }).click();
+      await h.page.locator('.modal').last().getByRole('button', { name: 'Keep editing' }).click();
       await h.page.mouse.move(h.box.x + 100, h.box.y + 20);
       await h.page.mouse.down();
       await h.page.mouse.move(h.box.x + 100, h.box.y + 20 + h.box.height * 0.6, { steps: 5 });

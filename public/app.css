@@ -5015,6 +5015,97 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
   .hero > .in { align-items: flex-start; }
 }
 
+/* ---------- the iPhone app: settings and forms ---------- */
+/* iOS's own switch, where its web view has one (app.js) */
+html.ios-switch .switch { width: auto; height: auto; display: inline-flex; }
+html.ios-switch .switch input { position: static; width: revert; height: revert; margin: 0; opacity: 1; -webkit-appearance: auto; appearance: auto; accent-color: var(--accent); }
+html.ios-switch .switch span { display: none; }
+/* a number: its value and unit, then − and + */
+html.in-app:not(.big-type) .setting:has(> .step-row) { flex-wrap: nowrap; }
+html.in-app:not(.big-type) .setting:has(> .step-row) > :first-child { flex-basis: 0; }
+html.big-type .step-row { flex-wrap: wrap; max-width: 100%; }
+.step-row { flex: none; display: inline-flex; align-items: center; gap: 10px; }
+.step-n { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--muted); font-size: 1.0625rem; }
+html.in-app .step-n .input { height: auto; min-height: 44px; min-width: 1.6ch; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font-variant-numeric: tabular-nums; text-align: right; -moz-appearance: textfield; appearance: textfield; }
+.step-n .input::-webkit-inner-spin-button { display: none; }
+html.in-app .step-n:focus-within { color: var(--accent-ink); }
+.stepper { display: inline-flex; border-radius: 99px; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.stepper button { position: relative; display: grid; place-items: center; width: 47px; height: 34px; padding: 0; border: 0; background: none; color: var(--text); touch-action: manipulation; }
+.stepper button::before { content: ""; position: absolute; inset: -5px 0; }
+.stepper button:first-child::after { content: ""; position: absolute; right: 0; top: 8px; bottom: 8px; width: 1px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+.stepper button:disabled { color: var(--dim); }
+.stepper i { width: 15px; height: 2px; background: currentColor; }
+.stepper [data-step="1"] i { background: linear-gradient(currentColor, currentColor) center / 15px 2px no-repeat, linear-gradient(currentColor, currentColor) center / 2px 15px no-repeat; height: 15px; }
+/* how long you played: the time in a pill that opens iOS's wheel */
+.dur > :not(label, .dur-pill, .field-bad) { display: none; }
+.dur-pill { min-width: 72px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+/* one of a few in a sheet: rows of one list, and a tick at the end of the chosen one */
+html.in-app .fx-choices { gap: 0; border-radius: 16px; background: var(--panel2); overflow: hidden; }
+html.in-app .fx-choice { position: relative; border: 0; border-radius: 0; background: none; }
+html.in-app .fx-choice + .fx-choice::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: .5px; background: var(--line-strong); }
+html.in-app :is(.fx-choice[aria-checked="true"], label.fx-choice:has(input:checked)) { background: none; }
+html.in-app .fx-choice.fx-choice:active { transform: none; background: color-mix(in srgb, var(--text) 8%, transparent); }
+html.in-app .fx-choice > .fx-radio { order: 2; align-self: center; width: 20px; border: 0; }
+html.in-app .fx-choice > .fx-radio::after { content: none; }
+html.in-app .fx-choice:is([aria-checked="true"], :has(input:checked)) > .fx-radio::after { content: ""; width: 8px; height: 15px; margin-top: -4px; border: solid var(--accent-ink); border-width: 0 2.2px 2.2px 0; border-radius: 0; background: none; transform: rotate(45deg); }
+html.in-app .fx-choice.danger[aria-checked="true"] > .fx-radio::after { border-color: var(--bad-ink); }
+@media (max-width: 860px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  /* a section of Settings is groups of rows on the page's own ground, with what explains them above or below */
+  html.in-app .set-pane.cells { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  html.in-app .cells > :not(.setting, form, #nt-to) { margin-inline: 16px !important; }
+  html.in-app .cells > p { margin-block: 8px 18px !important; }
+  html.in-app .cells > .card-h { margin-bottom: 8px; }
+  html.in-app .cells > :is(h2, h3) { margin-block: 26px 8px !important; padding: 0; border: 0; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+  html.in-app .cells > :is(h2, h3):first-of-type { margin-top: 18px !important; }
+  html.in-app .cells .setting { position: relative; padding: 11px 16px; border: 0; }
+  html.in-app .cells > .setting { background: var(--panel); }
+  html.in-app .cells > .setting:not(.setting + .setting) { border-radius: var(--radius) var(--radius) 0 0; }
+  html.in-app .cells > .setting:not(:has(+ .setting)) { margin-bottom: 18px; border-radius: 0 0 var(--radius) var(--radius); }
+  html.in-app .cells > .setting:not(.setting + .setting):not(:has(+ .setting)) { border-radius: var(--radius); }
+  html.in-app .cells .setting + .setting::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
+  html.in-app .cells > .setting { min-height: 52px; }
+  html.in-app:not(.big-type) .cells .setting > :is(.input, .step-row) { margin-block: -7px; } /* (a row is as tall as its words, not its touch area) */
+  /* a row's control stands beside its name; what explains it runs the row's whole width below */
+  html.in-app:not(.big-type) .cells .setting:has(> div:first-child > .d):has(> :is(.switch, .step-row, .btn, select, input):last-child) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  html.in-app:not(.big-type) .cells .setting:has(> div:first-child > .d):has(> :is(.switch, .step-row, .btn, select, input):last-child) > div:first-child { display: contents; }
+  html.in-app:not(.big-type) .cells .setting:has(> :is(.switch, .step-row, .btn, select, input):last-child) > div:first-child > .d { grid-column: 1 / -1; margin: 0; }
+  html.in-app:not(.big-type) .cells .setting > div:first-child > .t + .d { grid-row: 2; }
+  /* its fields are one group: the name, then what is typed; what the form does is its last row */
+  html.in-app .cells form.stack, html.in-app .cells #nt-to > .field { margin: 0 0 18px; border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+  html.in-app .cells form.stack .grid { gap: 0 !important; }
+  html.in-app .cells .field { position: relative; max-width: none; flex-flow: row wrap; align-items: center; gap: 0 12px; min-height: 52px; padding: 4px 16px; }
+  html.in-app .cells .field > label { flex: 0 1 auto; min-width: min(6.5rem, 100%); max-width: 100%; color: var(--text); font-size: 1.0625rem; font-weight: 400; }
+  html.in-app .cells .field > .input { flex: 1 1 9rem; width: auto; min-width: 0; height: auto; min-height: 44px; padding: 0; border-radius: 0; background-color: transparent; }
+  html.in-app .cells .field > select.input { flex: 1 1 6rem; padding-right: 24px; color: var(--muted); text-align: right; text-align-last: right; }
+  html.in-app .cells .field > .input[type="number"] { color: var(--muted); text-align: right; }
+  html.in-app .cells .field > :is(.help, .field-bad) { flex: 1 1 100%; padding-bottom: 8px; }
+  html.in-app .cells form.stack > * + *::before, html.in-app .cells .grid > .field + .field::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
+  html.in-app .cells form.stack > * { position: relative; margin: 0; }
+  html.in-app .cells form.stack > :is(p, details) { margin: 0 !important; padding: 12px 16px; }
+  html.in-app .cells form.stack > .row.wrap { display: block; }
+  html.in-app .cells form.stack > .row.wrap > .btn { position: relative; justify-content: flex-start; width: 100%; min-height: 52px; padding: 0 16px; border: 0; border-radius: 0; background: none; color: var(--accent-ink); font-size: 1.0625rem; font-weight: 400; }
+  html.in-app .cells form.stack > .row.wrap > .btn.danger { color: var(--bad-ink); }
+  html.in-app .cells form.stack > .row.wrap > .btn + .btn::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
+  html.in-app .cells form.stack > .row.wrap > .btn svg { display: none; }
+  html.in-app .cells .set-flash { border-radius: 0; }
+  html.in-app .cells .swatch { border-radius: 50%; }
+  html.in-app .cells .swatch::-webkit-color-swatch { border-radius: 50%; }
+}
+/* the largest text: a button's words wrap before they are cut */
+html.in-app.big-type :is(.cells, .modal .mf) .btn { height: auto; max-width: 100%; padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  html.in-app.big-type .field > .input:is([type="date"], [type="time"], [type="datetime-local"]) { font-size: max(16px, min(1rem, 6.4vw)); }
+  /* a day or a time: its name on the left and iOS's gray pill on the right, which opens its picker */
+  html.in-app .setting > .input[type="time"], html.in-app :is(.modal, .cells) .field > .input:is([type="date"], [type="time"], [type="datetime-local"]) { flex: 0 1 auto; width: auto; height: auto; min-height: 36px; margin-left: auto; padding: 0 12px; border-radius: 99px; background-color: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+  html.in-app .modal .field:is(.dur, :has(> .input:is([type="date"], [type="time"], [type="datetime-local"]))) { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 52px; padding: 4px 8px 4px 14px; border-radius: 16px; background: var(--panel2); }
+  html.in-app .modal .field:has(> .dur) { flex-flow: row wrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 4px 8px 8px 14px; border-radius: 16px; background: var(--panel2); }
+  html.in-app .modal .field:is(.dur, :has(> .dur), :has(> .input:is([type="date"], [type="time"], [type="datetime-local"]))) > label { color: var(--text); font-size: 1.0625rem; font-weight: 400; }
+  html.in-app .modal .field:has(> .dur) .chip { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  html.in-app .modal .field > :is(.chips, .help, .field-bad) { flex: 1 1 100%; }
+  html.in-app .modal .grid > .field:has(> .input[type="datetime-local"]):not(:last-child) { border-radius: 16px 16px 0 0; }
+  html.in-app .modal .grid > .field:has(> .input[type="datetime-local"]) + .field:has(> .input[type="datetime-local"]) { margin-top: -15px; border-radius: 0 0 16px 16px; }
+}
+
 /* ---------- Trophy case: a shape for each kind, and a sheet for each trophy ---------- */
 .ms-open { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .ms-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; } /* the whole card opens it; its links stay above */
