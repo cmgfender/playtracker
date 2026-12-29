@@ -725,8 +725,8 @@ html.big-type .when-c .rng { display: inline; } /* (its first time stays beside 
 }
 /* between a resize and the redraw the drawing stretches to its box */
 .chart.bar > svg { width: 100%; height: 100%; }
-.chart .tip { position: absolute; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); background: var(--text); color: var(--bg); padding: 6px 9px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity .12s; z-index: 5; }
-.chart .tip.on { opacity: 1; }
+:is(.chart, .tip-host) .tip { position: absolute; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); background: var(--text); color: var(--bg); padding: 6px 9px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0; transition: opacity .12s; z-index: 5; }
+:is(.chart, .tip-host) .tip.on { opacity: 1; }
 .chart .hit.go { cursor: pointer; }
 .axis text { fill: var(--dim); font-size: 0.75rem; }
 .gridline { stroke: var(--line-strong); stroke-opacity: .35; stroke-dasharray: 3 4; }
@@ -1566,7 +1566,7 @@ kbd svg { width: 11px; height: 11px; }
 .chart.punch, .chart.lanes { height: auto; }
 .chart[data-keys]:focus-visible { outline-offset: 4px; border-radius: 6px; }
 .chart .kf { stroke: var(--text); stroke-width: 2; }
-.chart .tip { max-width: min(320px, 82vw); width: max-content; white-space: normal; text-align: center; }
+:is(.chart, .tip-host) .tip { max-width: min(320px, 82vw); width: max-content; white-space: normal; text-align: center; }
 .lane-t { font-size: 0.75rem; font-weight: 600; fill: var(--text); }
 .lane-t.others { font-weight: 500; fill: var(--muted); }
 .chart line.ref { stroke: var(--text); stroke-opacity: .75; stroke-width: 1.5; }
@@ -5092,6 +5092,10 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
   }
   html.in-app.native-bars .hero.hero-ph::before { background: hsl(var(--ph-h, 230) 38% 24%); }
   html.in-app.native-bars[data-theme="light"] .hero.hero-ph::before { background: hsl(var(--ph-h, 230) 50% 86%); }
+  html.in-app.native-bars .hero-rel { margin: 3px 0 8px; }
+  /* without a card around it, what you can do is on fills of its own, and the figures under it are a group */
+  html.in-app.native-bars .hero-play > .btn.ghost { background: var(--panel2); }
+  html.in-app.native-bars #g-kpis.strip { background: var(--panel); border-radius: var(--radius); }
   html.in-app.native-bars .hero .bg { inset: -60px; transform: none; filter: blur(36px) saturate(1.6) brightness(.62); opacity: .62; }
   /* (words are read over any cover, a white one in the dark and a black one in the light) */
   html.in-app.native-bars[data-theme="light"] .hero .bg { filter: blur(36px) saturate(1.6); opacity: .42; }
@@ -5100,18 +5104,22 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
 }
 @media (prefers-reduced-motion: reduce) { html.in-app .hero .cover { transform: none !important; } }
 /* the values to the right, plain hairlines, and up or down over a chart scrolls the page */
-html.in-app .chart:is(.bar, .punch, .lanes) { touch-action: pan-y; }
+html.in-app .chart:is(.bar, .punch, .lanes, .erastrip) { touch-action: pan-y; }
 html.in-app .gridline { stroke: var(--line); stroke-opacity: 1; stroke-dasharray: none; stroke-width: .75; }
-html.in-app .chart .tip {
+html.in-app :is(.chart, .tip-host) > .tip {
   padding: 7px 12px 8px; border-radius: 14px; background: color-mix(in srgb, var(--panel2) 78%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
   color: var(--text); font-weight: 400; text-align: left; box-shadow: 0 2px 14px rgb(0 0 0 / .14); z-index: 6;
 }
-html.in-app .chart .tip > * { display: block; }
-html.in-app .chart .tip small { font-size: .75rem; font-weight: 500; color: var(--muted); }
-html.in-app .chart .tip b { font-size: 1.125rem; font-weight: 700; line-height: 1.25; }
-html.in-app .chart .tip span { font-size: .75rem; color: var(--muted); }
-html.in-app .chart:has(> .rule.on) > .tip { transform: translateX(-50%); }
-.chart > .rule { position: absolute; top: 0; width: 1.5px; margin-left: -.75px; border-radius: 1px; background: var(--line-strong); pointer-events: none; opacity: 0; transition: opacity .12s; }
+/* (the words it would cover leave it their place, and a tap there only puts it away) */
+html.in-app .main .chart-read { opacity: 0; pointer-events: none; transition: opacity .12s; }
+html.in-app :is(.chart, .tip-host) > .tip > * { display: block; }
+html.in-app :is(.chart, .tip-host) > .tip small { font-size: .75rem; font-weight: 500; color: var(--muted); }
+html.in-app :is(.chart, .tip-host) > .tip b { font-size: 1.125rem; font-weight: 700; line-height: 1.25; }
+html.in-app :is(.chart, .tip-host) > .tip span { font-size: .75rem; color: var(--muted); }
+html.in-app :is(.chart, .tip-host) > .tip { transform: translateX(-50%); }
+.tip-host { position: relative; }
+html.in-app .chart .rd { stroke: var(--text); stroke-width: 2; }
+.chart > .rule { position: absolute; top: -4px; width: 1.5px; box-sizing: content-box; padding-top: 4px; margin-left: -.75px; border-radius: 1px; background: var(--line-strong); pointer-events: none; opacity: 0; transition: opacity .12s; }
 .chart > .rule.on { opacity: 1; }
-.chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: var(--y, 0); width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html.in-app .chart .tip { background: var(--panel2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+.chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: calc(var(--y, 0px) + 4px); box-sizing: border-box; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html.in-app :is(.chart, .tip-host) > .tip { background: var(--panel2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
