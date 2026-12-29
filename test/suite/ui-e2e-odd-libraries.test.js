@@ -52,7 +52,11 @@ describe('Vestigo web UI, unusual libraries', { skip: skipReason || false }, () 
       assert.doesNotMatch(await line(page), /Secret|mostly/);
     });
     // (two games today: the one played most; one alone is all of it)
-    await today(async ({ add, play }) => { await play(await add('Small One'), 1); await play(await add('Open Book'), 30); }, async (page) => assert.match(await line(page), /today, mostly Open Book/));
+    await today(async ({ add, play }) => { await play(await add('Small One'), 1); await play(await add('Open Book'), 30); }, async (page) => {
+      // (in the first minutes after midnight next to none of the sitting is of today)
+      const now = new Date(); const early = now.getHours() === 0 && now.getMinutes() < 3;
+      assert.match(await line(page), early ? /today/ : /today, mostly Open Book/);
+    });
     await today(async ({ add, play }) => play(await add('Open Book'), 30), async (page) => assert.match(await line(page), /today, all Open Book/));
   });
 
