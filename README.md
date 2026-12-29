@@ -14,7 +14,7 @@ A self-hosted game playtime and session tracker for Docker and Unraid. It's fast
 
 **New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
 
-**On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. It is free: with your server, with a library on your iPhone or iPad, and on Apple TV. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
+**On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Use it with your server or with a library on your iPhone or iPad, and on Apple TV. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
 Steam, Xbox and PlayStation tell you **how long you've played in total**, but not **when**. Vestigo saves your lifetime playtime on a schedule (hourly, daily, weekly, monthly or every *X* days/hours). The difference between two snapshots becomes a **play session**.
 
@@ -66,7 +66,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 - **What should I play?** A Home card (and the `P` key) that picks from your library for the time you have and your mood: Quick fix, Keep going, Finish something, Start something new, Give it a real try, Rediscover or Surprise me. It tells a game you never opened from one you tried for ten minutes and left, leaves out demos and betas, and says what starting a game asks of you ("around 12h to finish, about a week at your pace"). Rate 40 games or more and it also learns which unplayed ones you are likely to enjoy, and says how it knows. Tell it more about a pick (I want to play this, I played it already, not for me) and it sets the status for you and later shows what came of the picks you took up. It keeps the forecast it first showed for a game, and once you rate that game it tells you how close it was. Open the wish list by itself and the games you would likely enjoy most are shown first. **Your taste** shows the genres, themes and makers your play and ratings lean on, and lets you ask for less or more of any of them, or for shorter or longer, older or newer, lesser or well known, or well-reviewed games: a nudge of at most 8 points of 100, half that when your own ratings say the opposite, and gone in a tap. **A lot** on one of those makes it pull twice as hard (up to 12 points). **Never** on a genre or a theme is the one setting that is no nudge: its games leave the picks, except one you are playing, Keep going, and anything you ask for in words.
   - Each pick says why, with your numbers: "Sessions here run about 40m, fits in 1h", "10h in the last 60 days, nothing in the last 2 weeks", "92% of achievements, 2 left".
   - Not now (a week) and Never set a game aside; Pick again never repeats. Hidden, wishlist, completed and dropped games are never suggested.
-- **Apps:** the **Vestigo** iPhone app shows your server's pages with native navigation, or runs the same engine on the phone with no server. Both are free. It can log play with Siri and Shortcuts, find your games in iPhone search, and keep a calendar of your play sessions. **Vestigo on Apple TV** is a big-screen showcase of your stats, read only: pair it with **Settings → API tokens → Pair a TV**, which gives it a read-only token for `GET /api/v1/showcase` and the game pages.
+- **Apps:** the **Vestigo** iPhone app shows your server's pages with native navigation, or runs the same engine on the phone with no server. It can log play with Siri and Shortcuts, find your games in iPhone search, and keep a calendar of your play sessions. **Vestigo on Apple TV** is a big-screen showcase of your stats, read only: pair it with **Settings → API tokens → Pair a TV**, which gives it a read-only token for `GET /api/v1/showcase` and the game pages.
 - **Home Assistant:** a real place in [Home Assistant](https://www.home-assistant.io), set up with a six-letter code. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository; everything on Vestigo's side is under **Settings › Home Assistant**.
   - The game being played as a media player with its cover, your hours, streak, trophies, next release and accounts as sensors, a release calendar, your captures in the media browser, and every tracked day in Home Assistant's own graphs.
   - Triggers for a game that starts or ends, a trophy, a finished game and a release, and ready-made automations for lights, a trophy flash and "that's enough for today".
@@ -933,7 +933,7 @@ Why it helps:
 
 - **Platforms change without warning.** Only Steam and RetroAchievements have an official API for this. Xbox, PlayStation and Nintendo are read through unofficial routes that can change at any time, and when one does, Vestigo has to be fixed quickly to keep your history right.
 - **Testing takes real time.** Each release has to pass more than 6,000 automated tests and checks against real libraries before it ships (see [How Vestigo is made](#how-vestigo-is-made-ai-disclosure)).
-- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier, in the server or the apps.
+- **It stays free and independent.** Support pays for development time and the tools behind it, so Vestigo doesn't need ads, data deals or a paid tier for the server.
 
 Not able to give? A GitHub star, a bug report or telling a friend helps too.
 
@@ -971,10 +971,10 @@ Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importi
 Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
 
 **Is there an iPhone or Apple TV app?**
-Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is free on iPhone, iPad and Apple TV, with your server or without one. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
+Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) runs on iPhone, iPad and Apple TV, with your server or without one. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
 
 **Is it free?**
-Yes, all of it. The server is MIT-licensed, and the iPhone, iPad and Apple TV apps have nothing to buy in them. There are no ads, no sign-up and no tracking, and your data stays with you.
+The server is, and it's MIT-licensed. There are no ads, no sign-up and no tracking, and your data stays with you.
 
 **What happened to PlayTracker?**
 It was renamed Vestigo. Existing installs keep updating with nothing to change: see [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change).
