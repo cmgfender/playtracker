@@ -4769,7 +4769,8 @@ html.in-app .side .brand { margin-right: 40px; }
   html.in-app.side-folded .side { padding-inline: calc(6px + env(safe-area-inset-left, 0px)) 6px; }
   html.in-app.side-folded .side .brand { display: none; }
   html.in-app.side-folded .side-fold { position: static; align-self: center; margin-bottom: 6px; }
-  html.in-app.side-folded .side-search :is(.grow, kbd) { display: none; }
+  html.in-app.side-folded .side-search kbd { display: none; }
+  html.in-app.side-folded .side-search .grow { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* (still the button's name) */
   html.in-app.side-folded .side-search { flex: none; justify-content: center; width: 44px; margin: 0 auto 10px; padding: 0; }
   html.in-app.side-folded .side :is(.nav-link, .side-foot .btn) { position: relative; flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; margin: 0; padding: 6px 2px; font-size: min(.6875rem, 15px); line-height: 1.2; text-align: center; }
   html.in-app.side-folded .side .nav-link .badge { position: absolute; top: 2px; right: 8px; margin: 0; }
