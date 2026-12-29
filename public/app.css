@@ -5240,3 +5240,36 @@ html.in-app .chart > .rule { position: absolute; top: -4px; width: 1.5px; box-si
 html.in-app .chart > .rule.on { opacity: 1; }
 html.in-app .chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: calc(var(--y, 0px) + 4px); box-sizing: border-box; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html.in-app :is(.chart, .tip-host) > .tip { background: var(--panel2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+/* ---------- iPhone app: the Library's list, and search ---------- */
+/* a line between two games starts where their names do, and goes while one is pressed */
+html.in-app .lib-list .li { border-top: 0; background: linear-gradient(var(--line), var(--line)) no-repeat 64px 0 / 100% 1px; }
+html.in-app .lib-list .li:is(:first-child, .lib-letter + *, .lib-gap + *, .swiping) { background-image: none; }
+html.in-app .lib-list .li:active, html.in-app .lib-list .li:active + .li { background-image: none; }
+/* A–Z: a group for each letter, its heading above it */
+html.in-app .lib-list.lettered { border-color: transparent; background: none; box-shadow: none; overflow: visible; }
+html.in-app .lib-list.lettered > .li { background-color: var(--panel); }
+html.in-app .lib-list.lettered > .li:active { background-color: var(--panel2); }
+html.in-app .lib-list.lettered > .lib-letter + .li { border-top-left-radius: var(--group-r); border-top-right-radius: var(--group-r); }
+html.in-app .lib-list.lettered > .li:is(:last-child, :has(+ .lib-letter)) { border-bottom-left-radius: var(--group-r); border-bottom-right-radius: var(--group-r); }
+html.in-app .lib-letter { margin: 0; padding: 18px 12px 6px; font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; color: var(--text); }
+html.in-app .lib-letter:first-child { padding-top: 4px; }
+html.in-app { --group-r: 20px; }
+/* the letters down the edge, between the filters and the tab bar */
+html.in-app .lib-index { position: fixed; z-index: 9; right: env(safe-area-inset-right, 0px); top: calc(var(--chrome-top) + 150px); bottom: calc(var(--nav-h) + var(--safe-b) + 8px); width: 14px;
+  display: flex; flex-direction: column; justify-content: center; font-size: 11px; line-height: 12.5px; font-weight: 600; text-align: center; color: var(--accent-ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+html.in-app .lib-index::before { content: ""; position: absolute; inset: 0 0 0 -6px; } /* (a little more for the finger than the page's margin) */
+html.in-app body:has(#lib-items.selecting, .overlay, input:focus) .lib-index { visibility: hidden; }
+@media (forced-colors: active) { html.in-app .lib-index { color: LinkText; } }
+/* search: what it looks in, and groups on the page's grey */
+html.in-app .modal.palette { background: var(--bg); }
+html.in-app .modal.palette #pal-q { background: color-mix(in srgb, var(--text) 8%, transparent); }
+html.in-app .pal-scope { display: flex; flex: none; margin: 10px 4px 0; overflow: visible; }
+html.in-app .pal-scope button { flex: 1; min-width: 0; padding-inline: 4px; }
+html.in-app .modal.palette .mb { padding-bottom: 0; } /* (the results run to the screen's edge) */
+html.in-app .pal-list { margin-top: 4px; padding: 0 4px calc(12px + var(--safe-b)); }
+html.in-app .pal-gh { padding: 16px 12px 6px; }
+html.in-app .pal-opt { min-height: 52px; padding: 8px 12px; border-radius: 0; background: linear-gradient(var(--line), var(--line)) no-repeat 54px 0 / 100% 1px var(--panel); }
+html.in-app .pal-gh + .pal-opt { border-radius: var(--group-r) var(--group-r) 0 0; background-image: none; }
+html.in-app .pal-opt:last-child { border-bottom-left-radius: var(--group-r); border-bottom-right-radius: var(--group-r); }
+html.in-app .pal-opt.sel { background-color: var(--panel); }
+html.in-app .pal-opt:active { background-color: var(--panel2); background-image: none; }
