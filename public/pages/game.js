@@ -458,6 +458,19 @@ export async function game(view, id, stale) {
   oneColumn.addEventListener('change', reorder);
   const left0 = state.onLeave;
   state.onLeave = () => { left0?.(); oneColumn.removeEventListener('change', reorder); };
+  // the iPhone app: pulled down past its top, the page's cover grows with the pull (app.css, "the game's own art")
+  if (window.vestigoApp) {
+    let grown = false;
+    const stretch = () => {
+      const by = Math.max(0, -window.scrollY);
+      if (!by && !grown) return;
+      grown = by > 0;
+      $('.hero', view)?.style.setProperty('--pull', by.toFixed(1));
+    };
+    addEventListener('scroll', stretch, { passive: true });
+    const left1 = state.onLeave;
+    state.onLeave = () => { left1?.(); removeEventListener('scroll', stretch); };
+  }
   view.innerHTML = `
     <a href="/library" data-link class="btn ghost sm page-back" style="margin:-4px 0 10px -6px" data-back>${icon('back')}Back</a>
     <div class="hero fade-in${g.cover_url ? '' : ' hero-ph'}" style="--ph-h:${coverHue(g.title)}">

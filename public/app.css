@@ -5078,3 +5078,40 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
 @media (prefers-reduced-motion: reduce) { .tk-cat > summary > svg:last-child { transition: none; } }
 @media (forced-colors: active) { .ty i, .tk-dots i { forced-color-adjust: none; } }
 #app .ms-year { scroll-margin-top: calc(env(safe-area-inset-top) + 64px); }
+
+/* ---------- the iPhone app: the game's own art, and charts read with a finger ---------- */
+/* a game's page starts with its art, from the top of the screen and behind the bar, as a store page does.
+   It goes on far above the page, so a pull shows more of it and never an edge */
+@media (max-width: 600px) {
+  :root.in-app.native-bars .hero:is(.hero, .hero-ph) { --bleed: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + var(--offline-h, 0px) + 14px); padding: 4px 2px 0; border: 0; border-radius: 0; background: none; }
+  html.in-app.native-bars .hero::after { content: none; }
+  html.in-app.native-bars .hero .bgclip, html.in-app.native-bars .hero.hero-ph::before {
+    content: ""; position: absolute; inset: calc(-60vh - var(--bleed)) calc(-1 * max(14px, env(safe-area-inset-right))) auto calc(-1 * max(14px, env(safe-area-inset-left)));
+    height: calc(60vh + var(--bleed) + 400px); border-radius: 0; pointer-events: none;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 340px), transparent); mask-image: linear-gradient(#000 calc(100% - 340px), transparent);
+  }
+  html.in-app.native-bars .hero.hero-ph::before { background: hsl(var(--ph-h, 230) 38% 24%); }
+  html.in-app.native-bars[data-theme="light"] .hero.hero-ph::before { background: hsl(var(--ph-h, 230) 50% 86%); }
+  html.in-app.native-bars .hero .bg { inset: -60px; transform: none; filter: blur(36px) saturate(1.6) brightness(.62); opacity: .62; }
+  /* (words are read over any cover, a white one in the dark and a black one in the light) */
+  html.in-app.native-bars[data-theme="light"] .hero .bg { filter: blur(36px) saturate(1.6); opacity: .42; }
+  html.in-app.native-bars .hero :is(.hero-rel, .plat, .hero-line, .hero-life .muted, .hero-split .legend) { color: color-mix(in srgb, var(--text) 84%, transparent); }
+  html.in-app.native-bars .hero .cover { transform-origin: 0 100%; transform: scale(calc(1 + min(var(--pull, 0), 110) / 1100)); } /* (into the gap beside it, never over the name) */
+}
+@media (prefers-reduced-motion: reduce) { html.in-app .hero .cover { transform: none !important; } }
+/* the values to the right, plain hairlines, and up or down over a chart scrolls the page */
+html.in-app .chart:is(.bar, .punch, .lanes) { touch-action: pan-y; }
+html.in-app .gridline { stroke: var(--line); stroke-opacity: 1; stroke-dasharray: none; stroke-width: .75; }
+html.in-app .chart .tip {
+  padding: 7px 12px 8px; border-radius: 14px; background: color-mix(in srgb, var(--panel2) 78%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
+  color: var(--text); font-weight: 400; text-align: left; box-shadow: 0 2px 14px rgb(0 0 0 / .14); z-index: 6;
+}
+html.in-app .chart .tip > * { display: block; }
+html.in-app .chart .tip small { font-size: .75rem; font-weight: 500; color: var(--muted); }
+html.in-app .chart .tip b { font-size: 1.125rem; font-weight: 700; line-height: 1.25; }
+html.in-app .chart .tip span { font-size: .75rem; color: var(--muted); }
+html.in-app .chart:has(> .rule.on) > .tip { transform: translateX(-50%); }
+.chart > .rule { position: absolute; top: 0; width: 1.5px; margin-left: -.75px; border-radius: 1px; background: var(--line-strong); pointer-events: none; opacity: 0; transition: opacity .12s; }
+.chart > .rule.on { opacity: 1; }
+.chart > .rule.dot::after { content: ""; position: absolute; left: 50%; top: var(--y, 0); width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2.5px solid var(--panel); border-radius: 50%; background: var(--accent-mark); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html.in-app .chart .tip { background: var(--panel2); -webkit-backdrop-filter: none; backdrop-filter: none; } }

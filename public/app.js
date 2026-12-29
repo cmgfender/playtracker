@@ -9,6 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
+import { nativeSymbols } from './symbols.js';
 import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
 import { shows } from './show.js';
 
@@ -412,7 +413,7 @@ const P = {
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
 };
 export function icon(name, cls = '') {
-  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
+  return `<svg class="${cls}" data-ic="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }
 
 // ---------- brand ----------
@@ -2760,6 +2761,8 @@ window.addEventListener('scroll', () => { clearTimeout(standing); standing = set
 document.addEventListener('visibilitychange', () => { if (document.hidden) notePlace(); }); // (iOS may close the page to free memory)
 // iOS draws the bars itself, from what the page's own say (nativebars.js)
 if (typeof window.vestigoApp?.bars === 'function') nativeBars(window.vestigoApp);
+// and its icons are iOS's own (symbols.js)
+if (typeof window.vestigoApp?.symbols === 'function') nativeSymbols(window.vestigoApp);
 // Touch and hold a game in the iOS app: iOS's own menu, filled in by the page (pages/gamemenu.js)
 if (typeof window.vestigoApp?.gameMenu === 'function') {
   document.documentElement.classList.add('game-menus');
