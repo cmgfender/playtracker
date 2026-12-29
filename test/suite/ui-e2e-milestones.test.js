@@ -56,6 +56,8 @@ describe('Vestigo web UI: milestones', UI, () => {
     await h.settle();
     return h;
   }
+  /** Open the year a badge is in: in January it is last year, folded on a phone. */
+  const unfold = (badge) => badge.evaluate((x) => { const year = x.closest('details'); if (year) year.open = true; });
   const clean = (h) => {
     assert.deepEqual(h.rec.pageErrors, [], 'no uncaught page errors');
     assert.deepEqual(h.unexpectedConsole([]), [], 'no unexpected console errors');
@@ -74,11 +76,13 @@ describe('Vestigo web UI: milestones', UI, () => {
         assert.equal(want.reached.find((x) => x.kind === 'games').text, 'Your first game: Big <One>');
         // a title is text (never markup), and a link to its game
         const first = h.page.locator('.ms-badge', { hasText: 'Your first game' });
+        await unfold(first);
         assert.match(await first.innerText(), /Big <One>/);
         assert.equal(await first.locator('a').getAttribute('href'), `/game/${big}`);
         const coming = (await h.page.locator('#ms-next .ms-next').allTextContents()).map((x) => x.replace(/\s+/g, ' ').trim());
         assert.ok(coming.some((x) => /^100 hours of play\s*Bronze\s*60h of 100h · 60%$/.test(x)), coming.join(' | '));
-        assert.ok(coming.some((x) => /^50 days with tracked play\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
+        // (two trophies are 10 of 50; on the days of the week that bring a run of weeks nearer, only one of them still fits)
+        assert.ok(coming.some((x) => /^(50 days with tracked play|Play on 50 dates of the calendar)\s*Bronze\s*10 of 50 · 20%$/.test(x)), coming.join(' | '));
         // the trophy case: the trophies earned, in their metals, and the hours they came from; then the records
         assert.equal((await h.page.locator('h1').innerText()).trim(), 'Trophy case');
         assert.match((await h.page.locator('.tc-big').innerText()).replace(/\s+/g, ' '), /^\d+ trophies earned$/);
@@ -172,6 +176,7 @@ describe('Vestigo web UI: milestones', UI, () => {
     const h = await page(S, PHONE_SMALL);
     try {
       const card = h.page.locator('.ms-badge', { hasText: '50 hours of play' });
+      await unfold(card);
       await card.click();
       const sheet = h.page.locator('.modal.ms-sheet');
       await sheet.waitFor();
