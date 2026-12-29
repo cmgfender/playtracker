@@ -5078,3 +5078,12 @@ html.in-app .main .card:has(> .empty:only-child, > #s-list > .empty) { border-co
 @media (prefers-reduced-motion: reduce) { .tk-cat > summary > svg:last-child { transition: none; } }
 @media (forced-colors: active) { .ty i, .tk-dots i { forced-color-adjust: none; } }
 #app .ms-year { scroll-margin-top: calc(env(safe-area-inset-top) + 64px); }
+
+/* ---------- held, slid over and dropped on (touch.js) ---------- */
+html.in-app .sess { -webkit-touch-callout: none; transition: background-color .2s; }
+html.in-app .sess.held-row { background: color-mix(in srgb, var(--text) 9%, transparent); }
+html.in-app .stars button svg { transition: transform .15s cubic-bezier(.32, .72, 0, 1); }
+html.in-app .stars.sliding button.on svg { transform: scale(1.14); }
+html.in-app .stars.sliding .half-star { visibility: hidden; }
+.card.dropping { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { html.in-app .stars button svg { transition: none; } html.in-app .stars.sliding button.on svg { transform: none; } }
