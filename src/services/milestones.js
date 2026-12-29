@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { statementRows, grouped } from '../util.js';
 import { dayKey, isKept, unnamedGames, parseDay, streakDays, keptLibraryMemo, unmarkedMemo, playMemo, playParts, countedSittingMemo, sittingParts, unlockMemo } from './stats.js';
 import { unlockList, achievementLists } from './ach-totals.js';
-import { franchiseIndex } from './franchises.js';
+import { franchiseIndex, unnamedSeries } from './franchises.js';
 import { PLAYED_ON } from './playedon.js';
 import { finishedGames, moreMilestones } from './milestones-more.js';
 
@@ -295,7 +295,8 @@ export function milestones(db, { now = Date.now(), limit = 60, all = false, cate
     return unmarkedMemo(db, `career:${today}:${which}`, () => career(db, now, today, series, new Set(marked), finished));
   });
   const unnamed = unnamedGames(db, named); // (named: none that says a hidden game's name)
-  const inCat = (x) => (!category || x.category === category) && !unnamed.has(x.game_id);
+  const quiet = unnamedSeries(db, unnamed, { now }); // (nor of a series all of whose games are hidden)
+  const inCat = (x) => (!category || x.category === category) && !unnamed.has(x.game_id) && !(x.category === 'series' && quiet.has(x.subject));
   const shown = (all ? m.reached : m.reached.filter((r) => r.notable)).filter(inCat);
   const { reached, coming, ...rest } = m;
   return { ...rest, reached: shown.slice(0, limit), coming: coming.filter(inCat), ...(all ? { ladders: LADDERS } : {}) };

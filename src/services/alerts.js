@@ -48,8 +48,8 @@ export function newsSince(db, since, now = Date.now()) {
   }
   // (a milestone counts from the day it was reached on, so only one known to the day)
   const first = dayKey(from);
-  for (const m of milestones(db, { now, limit: 5000 }).reached) {
-    if (m.precision !== 'day' || m.basis === 'estimated' || m.day < first || hidden.has(m.game_id)) continue;
+  for (const m of milestones(db, { now, limit: 5000, named: true }).reached) {
+    if (m.precision !== 'day' || m.basis === 'estimated' || m.day < first) continue;
     // (only hours in one game are told game by game; the rest are the library's, reached once whatever
     // game is named after a merge or a correction)
     const id = m.kind === 'game_hours' ? `${m.kind}:${m.value}:${gameKey(m.game_id)}` : m.game_id ? `${m.kind}:${m.value}` : m.id;

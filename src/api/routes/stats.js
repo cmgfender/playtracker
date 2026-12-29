@@ -229,14 +229,14 @@ export function register(r, app, ctx) {
     const category = c.query.category || null;
     if (category && !CATEGORIES.includes(category)) throw new HttpError(400, `category must be one of ${CATEGORIES.join(', ')}`);
     if (!milestonesKept(db)) await inTurns([() => franchiseIndex(db)], c.pause); // a second or more on a big library: others are answered halfway
-    return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category });
+    return milestones(db, { limit: clamp(c.query.limit, 60, 1, 1000), all: c.query.all === 'true', category, named: namedParam(c.query) });
   }, {
     summary: 'Career milestones: the round numbers of your whole history, tracked and estimated, each with the day it was reached as precisely as the evidence allows, and the ones coming up. '
       + 'Playtime (in all, by year, by platform, 100+ hours in a game), library (games played, platforms, decades of releases, old games, launch days), genres, series, achievements, the career (its years and decades, coming back to a game) and habits (tracked play)',
     tag: 'stats',
     query: {
       limit: 'milestones listed, newest first (default 60, max 1000)', all: 'true = every milestone reached; otherwise the notable ones: of each kind, the three highest rungs you have reached, and every career first',
-      category: CATEGORIES.join('|'),
+      category: CATEGORIES.join('|'), hidden: HIDDEN_Q,
     },
     returns: '{ day, first_day (your first known play), first_precision, total, notable_total, counts: { kind: n }, categories: { category: n }, years: [{ year, n }] (newest first), '
       + `reached: [{ id, kind (${Object.keys(MARKS).join('|')}), category, text, value, tier (the rung on its ladder), notable, day | null (date unknown: only undated history reaches it), `
