@@ -1750,6 +1750,14 @@ function watchTitle(bar, title, pushed) {
     { rootMargin: `${-below}px 0px 0px 0px` });
   titleWatch.observe(h);
 }
+
+let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
+function goBack() {
+  haptic('light');
+  if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
+}
+
+// ---------- the iPad app's window ----------
 if (window.vestigoApp) ipad();
 // a window dragged past the width of a phone's layout: the section's tabs go where that layout has them,
 // and the bar's title waits for the heading to pass under the bar as it is now
@@ -1768,12 +1776,6 @@ if (window.vestigoApp) addEventListener('resize', () => {
     if (top) watchTitle(top, top.querySelector('.top-title'), true);
   }, 300);
 });
-
-let backTapped = false; // Back in the bar, not the swipe: only it slides the page here
-function goBack() {
-  haptic('light');
-  if ((history.state?.n || 0) > 0) { backTapped = true; history.back(); } else navigate(PARENT[state.view] || '/more', { root: true, back: true });
-}
 
 // ---------- the iOS app's page moves: a page opened slides in over the one before it, Back slides it away ----------
 // (WebKit draws its own swipe-back, and a tab only switches: neither slides here)
