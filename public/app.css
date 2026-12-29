@@ -3038,8 +3038,8 @@ html.in-app .btn.ghost:is(:hover, :focus):not(:active):not(:focus-visible) { bac
 html.in-app.big-type .top-back .bl { display: none; }
 /* keyboard up in a sheet: the field you type in comes first; the how-to line steps aside and the buttons
    scroll with the sheet (a pinned row ate the room at the largest text) */
-html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mf { position: static; }
-html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .say-how { display: none; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])):focus)) .modal .mf { position: static; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])):focus)) .modal .say-how { display: none; }
 html.in-app .modal .mf .btn { white-space: nowrap; }
 html.in-app .modal.palette { max-height: none; }
 /* the accessibility sizes: a short segmented choice (15m … Long) scrolls sideways rather than wrapping,
@@ -3083,8 +3083,8 @@ html.big-type .lib-row1 #lib-sort { max-width: none; flex: 1 1 auto; }
 @media (hover: hover) { .igdb-setup a:hover b { text-decoration: underline; } }
 /* while you type in a sheet its action sits in the header (.mh-go, made by modal()); otherwise it's hidden */
 .mh-go { display: none; }
-html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh-go { display: inline-flex; margin-left: auto; margin-right: 6px; white-space: nowrap; }
-html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal .mh h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])):focus)) .modal .mh-go { display: inline-flex; margin-left: auto; margin-right: 6px; white-space: nowrap; }
+html.in-app .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])):focus)) .modal .mh h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.in-app .modal :is(input, textarea, select) { scroll-margin-top: 84px; }
 /* ---- phone UI scan (Dec 11) ---- */
 /* P1: the app's bar holds what an iOS navigation bar holds, so the page's name has room: no Sync button
@@ -3123,7 +3123,7 @@ html.in-app .topbar .top-title { font-size: min(1.0625rem, 20px); }
 .modal .mb > p:first-child { margin-top: 0; }
 .hx-fit { gap: 8px; margin-top: 12px; }
 /* while typing, a sheet's name takes a second line before it is cut: "Add play: Baldur's Gate 3" */
-html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input[type=text], input[type=search], input[type=number]):focus)) .modal:not(.palette) .mh > h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+html.in-app:not(.big-type) .overlay:is(.kb-up, :has(.modal :is(textarea, input:not([type]), input:is([type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])):focus)) .modal:not(.palette) .mh > h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 /* P9: the game page's actions on a phone in two tidy rows: status (with its ⓘ) and ⋯ on the first; rating,
    then favorite and note together at the end, on the second; Add play below (and as the + in the app's bar) */
 @media (max-width: 600px) {
@@ -4744,8 +4744,11 @@ html.in-app :is(input, textarea, code, pre, .mono, [contenteditable]) { -webkit-
 @media (max-width: 600px) { html.in-app.big-type .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 html.in-app.big-type .page-h p { font-size: min(.9375rem, 28px); }
 html.in-app.big-type .tile .flags .badge { font-size: min(.6875rem, 18px); }
-/* a link tapped has no gray box, and no underline left on it: those are a browser's */
-html.in-app a { -webkit-tap-highlight-color: transparent; }
+/* what is tapped has no gray box (its own :active look answers), and a link no underline left on it: those are a browser's */
+html.in-app { -webkit-tap-highlight-color: transparent; }
+/* held, a picture offers no Copy or Save Image (game links keep iOS's own menu, see html.game-menus) */
+html.in-app { -webkit-touch-callout: none; }
+html.in-app :is(input, textarea, [contenteditable]) { -webkit-touch-callout: default; }
 @media (hover: none) { html.in-app :is(.sg-title a, .lo-go nav a, .ach-gh-link, .era-t > a, .wk7-top a, .rec a.rv, .hlc a.rv, .lr-matches a):hover { text-decoration: none; } }
 .rem { position: absolute; top: 0; left: 0; width: 1rem; height: 0; visibility: hidden; } /* (app.js: the text size, watched) */
 /* iOS draws the pull to refresh */

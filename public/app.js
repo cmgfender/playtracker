@@ -9,7 +9,7 @@ import { suggestModal } from './suggest.js';
 import { BRAND } from './brand.js';
 import { DEVICE, LOCALE } from './device.js';
 import { nativeBars } from './nativebars.js';
-import { dragSheet, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
+import { dragSheet, plainTyping, returnKeys, scrollHidesKeyboard, sheetFollow, swipeRows } from './touch.js';
 import { shows } from './show.js';
 
 /** Where people write to the developer: help with the app, and everything else. Only these addresses, never a person's name. */
@@ -2773,7 +2773,7 @@ if (window.vestigoApp) {
     const { gameMenu } = await import('./pages/gamemenu.js');
     if (await gameMenu({ action: 'show', id })) await gameMenu({ action, id });
   } });
-  returnKeys(); scrollHidesKeyboard();
+  returnKeys(); plainTyping(); scrollHidesKeyboard();
 }
 // iOS's own pull to refresh, where the app has it: it spins until the check has begun
 const nativePull = typeof window.vestigoApp?.pullToRefresh === 'function';
@@ -2824,7 +2824,7 @@ if (window.vestigoApp && window.visualViewport) {
   // viewport may not change at all: a text field focused in a sheet is taken as the keyboard being up
   document.addEventListener('focusin', (e) => {
     const f = e.target;
-    if (!f?.closest?.('.modal') || !f.matches('textarea, input:not([type]), input[type=text], input[type=search], input[type=number]')) return;
+    if (!f?.closest?.('.modal') || !f.matches('textarea, input:is(:not([type]), [type=text], [type=search], [type=number], [type=password], [type=url], [type=email], [type=tel])')) return;
     setTimeout(() => { if (document.activeElement === f) f.scrollIntoView({ block: 'start' }); }, 350);
   });
   vv.addEventListener('resize', fit);
