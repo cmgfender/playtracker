@@ -11,6 +11,7 @@ A play estimate that ran into another year could supply an ending date the playe
 - The new cases cover console words, nicknames, numbered games, clues, cross-system results, year limits, ambiguous achievement aliases, two separate games, dry runs, repeat submissions, completion, totals and Undo.
 - The page module was exercised with in-process requests and temporary libraries in both runtimes. The checks included a delayed provider result, an existing manual game, switching platforms with an open draft, a field error, edits, review and Undo.
 - A standalone offline Safari preview used the page and built-in catalog with simulated saves. The preview covered choosing two games, leaving the year unknown, keeping play after the ending and opting into a story estimate.
+- The final year-picker pass used 35 focused checks, including a new case for separating release dates from personal memories and ignoring hidden games. Both in-process page journeys passed again with remembered-year hints, the launch shortcut and a return to the same system. These checks overlap the earlier run.
 - Lint and project type checks passed. The two additional full-browser scenarios are separate from the local count and require the browser test job. No physical device was used.
 
 Run the local suite with the following command in a checkout with dependencies installed.

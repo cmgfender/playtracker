@@ -1,7 +1,7 @@
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, gameIdentity, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml, uncertainSave } from './fix.js';
-import { finishQuestion, lastYear, MEMORY_PARTS, memoryFinish, memoryKey as fold, memoryMonth, memorySearch, memoryShelf, memoryRows, memorySpan, memoryWindow, retroClues, yearQuestion, yearSummary } from '../memories.js';
+import { finishQuestion, lastYear, MEMORY_PARTS, memoryFinish, memoryKey as fold, memoryMonth, memorySearch, memoryShelf, memoryYearHints, memoryRows, memorySpan, memoryWindow, retroClues, yearQuestion, yearSummary } from '../memories.js';
 import { BRAND } from '../brand.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -28,7 +28,7 @@ function totals(r) {
 const minutesOf = hours => { const m = Math.round(Number(hours)*60); return Number.isFinite(m) && m > 0 ? m : 0; };
 function timing(g,year,minutes,until,part,finishBy) {
   const last = lastYear(year,until);
-  if (!minutes) return year ? 'Saved under '+esc(year)+(last===year ? '' : ' to '+esc(last))+'. No hours added.' : 'No dates or hours added.';
+  if (!minutes) return year ? 'Saved under '+esc(year)+(last===year ? '' : ' to '+esc(last))+'. No hours added.' : 'Leave either blank if you’re not sure.';
   const time = exactPlaytime(minutes);
   if (!year) return time+' goes in your total, with no dates.';
   const w = memoryWindow(g,year,minutes,new Date(),until,part,finishBy);
@@ -230,7 +230,8 @@ export async function rememberGames(view, stale) {
   }
   function card(g, i) {
     const pick = picks.get(key(g));
-    const years = Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1);
+    const years = pick ? Array.from({length:Math.max(0,current - g.year)},(_,n) => g.year + n + 1) : [];
+    const landmarks = pick ? memoryYearHints(g,items,owned) : null;
     const year = pick?.year;
     const until = pick ? untilField(g,pick) : {front:'',more:''};
     // (no launch day to start from: ask which part of the year, the whole year unless they say)
@@ -268,7 +269,7 @@ export async function rememberGames(view, stale) {
         <div class="mem-inputs">
           <label>When did you play?<select class="input" data-when>
             ${option('','Not sure',!year)}${option(g.year,'When it came out',year === String(g.year))}
-            ${years.map(y => option(y,y,year === String(y))).join('')}</select></label>
+            ${years.map(y => option(y,landmarks.has(y) ? y+' · '+landmarks.get(y) : y,year === String(y))).join('')}</select></label>
           <label>How many hours?<input type="number" class="input" data-hours inputmode="decimal" min="0.01" step="any" placeholder="Not sure" value="${esc(pick.hours)}"></label>
         </div>
         ${dayUnknown ? partOf(pick) : ''}
@@ -314,6 +315,13 @@ export async function rememberGames(view, stale) {
       const picked = picks.get(key(g))?.game || selected.find(x=>x.platform===g.platform &&
         (!g.igdb_id || !x.igdb_id) && x.year===g.year && fold(x.title)===fold(g.title));
       games.push(picked || g);
+    }
+    if (needle && remote.length) {
+      // A fuzzy provider hit must never push a typed title or exact alias
+      // off the first page, even with dozens of versions on other systems.
+      const typed = fold(match.title);
+      const priority = g => fold(g.title)===typed ? 0 : titles(g).includes(typed) ? 1 : match.test(g) ? 2 : 3;
+      games.sort((a,b)=>priority(a)-priority(b));
     }
     const available = games.filter(g => !skipped.has(g.platform + ':' + key(g)));
     visible = onlyPicked ? selected : platform==='all' || widened ? available.slice(0,limit) : available;

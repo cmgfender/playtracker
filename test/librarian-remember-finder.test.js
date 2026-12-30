@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { memoryFinish, memoryRows, memorySearch, memoryShelf, memoryWindow, retroClues } from '../public/memories.js';
+import { memoryFinish, memoryRows, memorySearch, memoryShelf, memoryYearHints, memoryWindow, retroClues } from '../public/memories.js';
 import { systems } from '../src/services/classics.js';
 import { classics } from '../src/services/release-catalog.js';
 import { invariantViolations, startApp } from './suite/helpers/ui-e2e-harness.js';
@@ -104,3 +104,14 @@ for (const runtime of ['server','ios']) {
     assert.deepEqual(invariantViolations(s.db),[]);
   });
 }
+
+test('Remember • year picker distinguishes other releases from personal play',()=>{
+  const hints = memoryYearHints(original,items,[]);
+  assert.equal(hints.get(2002),'Metroid Fusion came out');
+  assert.equal(hints.get(2003),next+' came out');
+  const saved=[{...sequel,played_year:2004},{title:'Hidden',platform:'gba',year:2002,played_year:2004,hidden:true},
+    {title:'Other system',platform:'nds',year:2004,played_year:2004}];
+  assert.equal(memoryYearHints(original,items,saved).get(2004),'You played '+next);
+  assert.ok(!memoryYearHints(original,items,[{...sequel,played_year:1998}]).has(1998));
+  assert.ok(!memoryYearHints(sequel,items,[{...original,played_year:2003}]).has(2003));
+});

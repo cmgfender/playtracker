@@ -124,6 +124,24 @@ export function memoryShelf({items, owned, match, platform, year, by, focused=fa
   return { choices, found, elsewhere, fromClues };
 }
 
+// A player can recognize a period by what else was out, even when they
+// cannot recall a date. Only the option label changes. The value stays
+// a year explicitly chosen by the player.
+export function memoryYearHints(game,items,owned) {
+  const hints = new Map();
+  const same = other => other.platform===game.platform && other.title!==game.title && !other.hidden;
+  const eligible = year => Number.isInteger(year) && year>game.year;
+  for (const other of [...items,...owned]) {
+    if (!same(other) || !eligible(other.year) || hints.has(other.year)) continue;
+    hints.set(other.year,other.title+' came out');
+  }
+  for (const other of owned) {
+    if (same(other) && eligible(other.played_year) && other.played_year>=other.year)
+      hints.set(other.played_year,'You played '+(other.library_title || other.title));
+  }
+  return hints;
+}
+
 // RetroAchievements files a leading article at the end ("Legend of Zelda, The - Ocarina of Time")
 // and joins regional names with " | ". Read each name with the article back in front.
 // Tagged sets (~Hack~, ~Homebrew~, [Subset - ...]) are other games and never match.

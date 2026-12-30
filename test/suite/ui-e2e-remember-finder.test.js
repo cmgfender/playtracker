@@ -23,6 +23,8 @@ for (const runtime of ['server','ios']) {
     await a.locator('[data-pick=beaten]').click();
     assert.equal(await a.locator('[data-when]').isVisible(),false);
     await a.locator('.mem-details summary').click();
+    assert.equal(await a.locator('[data-when]').inputValue(),'');
+    assert.match(await a.locator('[data-when] option[value="2002"]').textContent(),/Metroid Fusion came out/);
     await a.locator('[data-when]').selectOption('2001');
     await a.locator('[data-hours]').fill('36');
     assert.equal(await a.locator('[data-finish-year]').inputValue(),'');
