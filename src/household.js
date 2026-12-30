@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { HouseholdAccess } from './household-access.js';
-import { hashPassword, verifyPassword } from './auth.js';
+import { hashPassword, keyGiven, verifyPassword } from './auth.js';
 import { signInKeys, samePlayer, playerOf } from './services/accountmerge.js';
 import { parseAccount } from './services/sync.js';
 import { snapshot } from './services/backup.js';
@@ -50,6 +50,7 @@ const schema = `
 // The directory's own version, apart from a library's: a later Vestigo tells by it what to add.
 const VERSION = 1;
 // What changes who is in the household, or how they sign in: the directory is copied at once
+const KEYS = 'DELETE FROM login_sessions; DELETE FROM api_tokens';
 const COPIED = new Set(['setup','accept','recover','acceptOwner','pause','archive','resume','restore']);
 /** The directory of members. (The recovery command writes to it too: one waits for the other.) */
 function openDirectory(file) {
@@ -341,7 +342,7 @@ export class Household {
   // (including the original owner's) for an unknown or revoked key.
   select(req, url, cookies) {
     const pathname = url.pathname.replace(/\/$/, '');
-    const bearer = req.headers.authorization || req.headers['x-api-key'] || url.searchParams.get('api_key');
+    const bearer = keyGiven(req, url.searchParams.get('api_key'));
     const link = /^\/(calendar|sheet)\/([\w-]{32})\.(ics|csv)$/.exec(pathname);
     const mcp = pathname === '/mcp';
     if (mcp && !bearer) throw new HttpError(401, 'Access unavailable.');
@@ -405,15 +406,17 @@ export class Household {
     return { row, m };
   }
 
-  endAccess(m) {
+  /** missing: end it also when the member's data folder is gone; their keys then go when it is back. */
+  endAccess(m, missing = false) {
     for (const [key,item] of this.childExports) {
       if (item.member === m.id || m.role === 'Owner') this.childExports.delete(key);
     }
     this.run("DELETE FROM invitations WHERE member=? OR (kind='pair' AND issuer IN (SELECT id FROM devices WHERE member=?))", m.id,m.id);
     this.run('DELETE FROM devices WHERE member=?', m.id);
-    const app = this.library(m);
-    app.db.exec('DELETE FROM login_sessions; DELETE FROM api_tokens');
     this.root.pairings.clear();
+    let app;
+    try { app = this.library(m); } catch (err) { if (missing && err.status === 503) return; throw err; }
+    app.db.exec(KEYS);
   }
 
   logout(c) {
@@ -436,7 +439,7 @@ export class Household {
 
   act(c) {
     const { action } = c.params, b = c.body;
-    check(c.req.headers['x-vestigo-household'] === '1' && !c.req.headers.authorization && !c.req.headers['x-api-key'] && !c.query.api_key, 'Use the household page.', 403);
+    check(c.req.headers['x-vestigo-household'] === '1' && !keyGiven(c.req, c.query.api_key), 'Use the household page.', 403);
     if (action === 'setup') return this.setup(c);
     check(this.store, 'No household is set up.', 404);
     const d = this.device(c.cookies);
@@ -630,18 +633,18 @@ export class Household {
     }
     if ((action === 'pause' && active(target)) || (action === 'archive' && ['active','paused'].includes(target.state))) {
       if (action === 'archive') confirm();
-      this.endAccess(target);
+      this.endAccess(target, true);
       detachConsoles(this,target.id,action === 'archive');
       this.run('UPDATE members SET successor=NULL WHERE successor=?', target.id);
       this.run('DELETE FROM offers WHERE author=? OR recipient=?', target.id, target.id);
       this.run('UPDATE members SET state=? WHERE id=?', action === 'pause' ? 'paused' : 'archived', target.id);
       if (target.original) this.schedule(false);
       else if (this.dir) {
-        this.libraries.get(target.id).close();
+        this.libraries.get(target.id)?.close();
         this.libraries.delete(target.id);
       }
     } else if ((action === 'resume' && target.state === 'paused') || (action === 'restore' && target.state === 'archived')) {
-      this.library(target);
+      this.library(target).db.exec(KEYS);
       this.run("UPDATE members SET state='active' WHERE id=?", target.id);
       if (target.original) this.schedule(true);
     } else throw new HttpError(409, 'This action is no longer available.');

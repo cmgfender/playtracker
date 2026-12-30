@@ -18,11 +18,30 @@ export function captureCatalogText(db, options={}) {
   return new JsonText(`{"games":${JSON.stringify(games)},"sessions":${sessions},"moments":${JSON.stringify(moments)},"partial":${partial}}`);
 }
 
+/**
+ * The same without what a phone does not read (no empty fields, and no window where the exact times are known),
+ * or null when SQLite cannot write it: the caller makes it of objects.
+ */
+export function slimCatalogText(db, options={}) {
+  const {games,sessions,moments,partial} = captureCatalog(db,{...options,text:'slim'});
+  if (typeof sessions !== 'string') return null;
+  return `{"games":${JSON.stringify(games)},"sessions":${sessions},"moments":${JSON.stringify(moments)},"partial":${partial}}`;
+}
+
+/** One play as slimCatalogText() writes it. (A field that is not there makes its piece null, and so nothing.) */
+const pieces = (...names) => names.map(n=>`COALESCE(',"${n}":'||"${n}",'')`).join('||');
+const slimPlay = `'{"game":'||game||',"kind":'||json_quote(kind)||',"source":'||json_quote(source)||',"minutes":'||minutes
+  ||CASE WHEN day IS 'steam-day' AND COALESCE(start,0)=0 THEN ',"day":true' ELSE ',"day":false' END
+  ||CASE WHEN confidence IS NULL THEN '' ELSE ',"confidence":'||json_quote(confidence) END
+  ||${pieces('start','end')}||CASE WHEN start IS NOT NULL AND "end" IS NOT NULL THEN '' ELSE ${pieces('from','to')} END||'}'`;
+
 /** The plays as a JSON list and whether there are more; null when a number among them is not a whole one (SQLite writes those with fewer digits). */
-function sessionText(db) {
-  const row = db.prepare(`SELECT json_group_array(json_object('game',game,'kind',kind,'source',source,'confidence',confidence,'start',start,'end',"end",'from',"from",'to',"to",'minutes',minutes,
-      'day',json(CASE WHEN day IS 'steam-day' AND COALESCE(start,0)=0 THEN 'true' ELSE 'false' END))) list,COUNT(*) n,
-      MAX('real' IN (typeof(start),typeof("end"),typeof("from"),typeof("to"),typeof(minutes))) parts FROM (${selectSessions}${fromSessions} LIMIT ${MOST_SESSIONS+1})`).get();
+function sessionText(db, slim) {
+  const list = slim ? `'['||COALESCE(group_concat(${slimPlay},','),'')||']'`
+    : `json_group_array(json_object('game',game,'kind',kind,'source',source,'confidence',confidence,'start',start,'end',"end",'from',"from",'to',"to",'minutes',minutes,
+      'day',json(CASE WHEN day IS 'steam-day' AND COALESCE(start,0)=0 THEN 'true' ELSE 'false' END)))`;
+  const row = db.prepare(`SELECT ${list} list,COUNT(*) n,
+      MAX('real' IN (typeof(start),typeof("end"),typeof("from"),typeof("to"),typeof(minutes)) OR 'text' IN (typeof(start),typeof("end"),typeof("from"),typeof("to"),typeof(minutes))) parts FROM (${selectSessions}${fromSessions} LIMIT ${MOST_SESSIONS+1})`).get();
   if (row.parts) return null;
   if (row.n <= MOST_SESSIONS) return {list:row.list,partial:false};
   // (one more was asked for, to know there are more: it is the last)
@@ -86,7 +105,7 @@ export function captureCatalog(db, {text=false,identitiesOnly=false,gameID=null,
     if (partial) rows.pop();
     return { games: [...games.values()], spans: rows, moments, partial };
   }
-  const written = text ? sessionText(db) : null;
+  const written = text ? sessionText(db,text==='slim') : null;
   if (written) return { games: [...games.values()], sessions: written.list, moments, partial: written.partial };
   const sessions = db.prepare(selectSessions + fromSessions + ' LIMIT 50001').all();
   const partial = sessions.length > 50000;
