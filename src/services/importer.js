@@ -327,10 +327,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     dayLogged: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND basis = 'steam-day' AND started_at IS NULL AND window_start >= ? AND window_start < ? LIMIT 1"),
-    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
+    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, confidence, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     savedSessions: db.prepare(`SELECT COALESCE(started_at, window_start, window_end) started_at, minutes, kind, note
       FROM sessions WHERE entry_id = ? AND (kind = 'play' OR (kind = 'baseline' AND source != 'inferred'))`),
-    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?)"),
+    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, confidence, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
     // (no last-played date stays none: a 0 would read as "played, in 1970" and count an untouched game as played)
@@ -575,7 +575,16 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return { named, minutes, start: named, end, moved: false };
   };
-  // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
+  // Old files never said whether the clock was measured. A calculated end, a
+  // date alone or a sync gap must not turn a best guess into a measured time.
+  const precisionOf = (s, start, end) => {
+    if (!ownExport) return null;
+    if (s.confidence === 'window') return 'window';
+    if (!start || !end || end <= start || toTime(s.started_at) !== start || toTime(s.ended_at) !== end ||
+        s.day_only === true || BASIS_IN[s.basis]) return null;
+    return s.confidence === 'exact' || s.confidence === 'pinned' ? s.confidence : null;
+  };
+  // where a session goes: window start and end, started, ended, note, basis, confidence. One of Vestigo's own export with
   // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
   // (day_only, or a date alone: the file knows the day and not the hour, so no hour is claimed. A date alone
   // stands at noon, a day of play like one logged without a time)
@@ -584,7 +593,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const loose = by >= start;
     const dayAlone = dateAlone(s);
     const times = loose || dayAlone || s.day_only === true ? [null, null] : [start, end];
-    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null];
+    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null, precisionOf(s, times[0], times[1])];
   };
   // the same session as one already here: they overlap by at least half of the shorter one, or both have
   // only the day (one logged in the morning lies before noon, where the file's would be)
@@ -757,7 +766,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const here = before < Infinity ? st.spans.all(entryId) : [];
     for (const { s, started_at: start, minutes, ended, by } of rows) {
       if (minutes > room || by > before || here.some((x) => x.a <= by && x.b >= start)) continue;
-      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, now);
+      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, precisionOf(s, start, ended), now);
       st.addHistory.run(-minutes, entryId);
       room -= minutes; any = true;
     }
@@ -1574,10 +1583,11 @@ export function* exportChunks(db, format = 'json') {
   // ((+title): sorted whole before the first row goes out, never walked along games_title as it
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
-  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
-  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
+  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis, confidence FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
+  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis, confidence FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   const sessionOf = (s) => ({
+    ...(['exact', 'pinned', 'window'].includes(s.confidence) ? { confidence: s.confidence } : {}),
     started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note, ...(BASIS_OUT[s.basis] ? { basis: BASIS_OUT[s.basis] } : {}),
   });
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
