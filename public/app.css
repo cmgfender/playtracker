@@ -5304,33 +5304,63 @@ html.in-app .pal-opt:last-child { border-bottom-left-radius: var(--group-r); bor
 html.in-app .pal-opt.sel { background-color: var(--panel); }
 html.in-app .pal-opt:active { background-color: var(--panel2); background-image: none; }
 
-/* Remember old games: title first, with optional system and date limits. */
-.mem-controls .mem-tools { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,.65fr) }
+
+/* A console shelf first. Timing, ratings and date precision are optional. */
+.memories { --shelf-tint:color-mix(in srgb,var(--accent) 13%,var(--panel)) }
+.memories .mem-controls { padding:clamp(14px,2.6vw,26px); border-radius:20px; background:linear-gradient(120deg,var(--shelf-tint),var(--panel) 68%) }
+.mem-kicker,.mem-range { display:flex; gap:0 12px; justify-content:space-between; align-items:center; flex-wrap:wrap }
+.mem-kicker { min-height:44px; margin-bottom:8px }
+.mem-kicker h2 { font-weight:600; font-size:clamp(1.125rem,2.4vw,1.375rem); letter-spacing:-.025em; margin:0 }
+.mem-controls .mem-tools { grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:12px }
 .mem-controls .mem-tools label { grid-column:auto }
-.mem-range { display:flex; gap:0 12px; justify-content:space-between; flex-wrap:wrap; align-items:center }
-.mem-range label,.mem-range button { display:flex; align-items:center; min-height:44px; gap:8px; font-size:.875rem; cursor:pointer; color:var(--accent-ink) }
+.mem-range label,.mem-kicker button,.mem-history summary { display:flex; align-items:center; min-height:44px; gap:8px; font-size:.875rem; cursor:pointer; color:var(--accent-ink) }
 .mem-range label { color:var(--muted) }
 .mem-range input { accent-color:var(--accent); height:20px; width:20px; margin:0; flex:none }
-.mem-range [hidden],.mem-guide:empty { display:none }
-.mem-controls .mem-quick { margin-top:0; gap:6px; display:flex; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding:3px; scroll-padding-inline:3px }
-.memories .mem-controls .mem-quick .btn { flex:none; padding-inline:14px; border-radius:24px; font-size:.875rem }
+.mem-kicker [hidden],.mem-range[hidden],.mem-guide:empty,.mem-year[hidden],.mem-history:empty { display:none }
+.mem-controls .mem-quick { margin:14px -3px -3px; gap:9px; display:flex; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding:3px; scroll-padding-inline:3px; scroll-snap-type:x proximity; scrollbar-width:thin }
+.mem-controls .mem-quick { align-items:stretch }
+.memories .mem-controls .mem-quick .btn {
+  flex:none; display:grid; place-content:center; justify-items:center; gap:6px; padding:9px 12px; border-radius:14px; font-size:.875rem;
+  min-width:6.2rem; max-width:9rem; min-height:6rem; scroll-snap-align:start;
+}
+.mem-controls .mem-quick svg { width:3.65rem; max-width:100%; height:2.5rem; color:var(--accent-ink) }
+.mem-controls .mem-quick button:nth-child(3n) svg { color:var(--accent2-ink) }
+.mem-controls .mem-quick button:nth-child(3n+1) svg { color:var(--text) }
+.mem-controls .mem-quick [aria-pressed=true] svg { color:inherit }
+.mem-controls .mem-quick .btn:not([aria-pressed=true]) { border:1px solid var(--line); background:var(--bg2) }
+.memories .mem-heading { margin:20px 0 6px; gap:6px 12px }
+.mem-year .input { min-height:44px; max-width:100%; font-size:.9375rem; min-width:8rem }
+.mem-guide,.mem-extra { font-size:.875rem; line-height:1.45; color:var(--muted); margin:0 0 12px }
+.mem-extra { margin:0; width:100% }
+.mem-history { margin:0 0 12px; border-block:1px solid var(--line) }
+.mem-history summary { display:list-item; padding-block:12px }
+.mem-history details>div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:0 12px }
+.mem-owned:not(:empty) { margin:0 0 16px }
+.mem-list:not(:has(.mem-edit)) { align-items:stretch }
+.mem-list:not(:has(.mem-edit)) .mem-choices { margin-top:auto }
+.memories .mem-game { border-radius:18px; gap:12px; padding:16px }
+.memories .mem-game:has(.mem-edit) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+.memories .mem-edit,.mem-fields { gap:6px }
+.mem-fields { display:grid; grid-template-columns:minmax(0,1fr); margin-top:10px }
+.mem-tips { margin-bottom:6px }
+.mem-tips p { padding-bottom:8px }
+.mem-tips>div { display:flex; flex-wrap:wrap; gap:8px }
+.mem-tips button { min-height:44px; overflow-wrap:anywhere; white-space:normal }
 .memories .mem-edit .mem-estimate { display:block; font-size:.875rem; color:var(--muted); margin-top:6px }
 .memories .mem-edit .mem-estimate[hidden] { display:none }
-.mem-guide,.mem-extra { font-size:.875rem; line-height:1.45; color:var(--muted); margin:0 0 12px }
-.mem-extra { margin:0; color:var(--accent-ink); width:100% }
-.mem-owned:not(:empty) { margin:0 0 16px }
-.memories .mem-game:has(.mem-edit) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
-.memories .mem-edit { gap:6px }
 .memories .mem-game .mem-window { border-inline-start:3px solid var(--accent); border-radius:6px }
 .memories .mem-edit [aria-invalid=true] { outline:2px solid var(--bad) }
 .lr-receipts { overflow-wrap:anywhere; padding-block:8px }
 .lr-receipts .lr-hit { border-top:1px solid var(--line); padding-block:12px }
 .lr-receipts .lr-alert { color:var(--accent-ink); min-height:44px; font-weight:600 }
-@media (max-width:760px) {
-  .mem-controls .mem-tools { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) }
-  .mem-controls .mem-tools .mem-find { grid-column:1/-1 }
-}
-@media (max-width:360px) {
-  .mem-controls .mem-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+.lr-continue { margin:0 0 12px; min-height:44px; white-space:normal; overflow-wrap:anywhere }
+@media (max-width:640px) {
+  .mem-controls .mem-tools { grid-template-columns:minmax(0,1fr); gap:8px }
   .mem-controls .mem-tools label { overflow-wrap:anywhere }
+  .memories .mem-controls .mem-quick .btn { min-width:5rem; max-width:min(7.5rem,85%); padding:8px; font-size:.8125rem; min-height:5.5rem }
+  .mem-quick .btn svg { width:3.25rem; height:2rem }
+  .memories .mem-heading .mem-result { flex-basis:100%; padding-bottom:4px }
+  .memories .mem-game { padding:14px }
+  .mem-year { min-width:0; max-width:100% }
+  .mem-year .input { min-width:0; font-size:1rem }
 }

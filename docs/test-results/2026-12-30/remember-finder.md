@@ -6,7 +6,8 @@ A play estimate that ran into another year could supply an ending date the playe
 
 ## Verification
 
-- 1,244 checks passed locally with no skips on Node 26.15.1, covering the server and embedded engine. This includes 20 new finder cases and two added releases in the catalog coverage.
+- 1,248 checks passed locally with no skips on Node 26.15.1, covering the server and embedded engine. This includes 20 new finder cases, four cross-system and remembered-year checks, and two added releases in the catalog coverage.
+- A second pass replaced the default console with a mixed shelf and illustrated system choices. It moved the optional questions behind Add details, added a way back to the same system and checked a launch shortcut in Safari.
 - The new cases cover console words, nicknames, numbered games, clues, cross-system results, year limits, ambiguous achievement aliases, two separate games, dry runs, repeat submissions, completion, totals and Undo.
 - The page module was exercised with in-process requests and temporary libraries in both runtimes. The checks included a delayed provider result, an existing manual game, switching platforms with an open draft, a field error, edits, review and Undo.
 - A standalone offline Safari preview used the page and built-in catalog with simulated saves. The preview covered choosing two games, leaving the year unknown, keeping play after the ending and opting into a story estimate.

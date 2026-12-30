@@ -21,6 +21,8 @@ for (const runtime of ['server','ios']) {
     await b.waitFor();
     assert.equal(await page.locator('.mem-list article').count(),3);
     await a.locator('[data-pick=beaten]').click();
+    assert.equal(await a.locator('[data-when]').isVisible(),false);
+    await a.locator('.mem-details summary').click();
     await a.locator('[data-when]').selectOption('2001');
     await a.locator('[data-hours]').fill('36');
     assert.equal(await a.locator('[data-finish-year]').inputValue(),'');
@@ -31,9 +33,9 @@ for (const runtime of ['server','ios']) {
     await find.fill('Golden Sun II');
     await a.waitFor({state:'detached'});
     await b.locator('[data-pick=beaten]').click();
-    await b.locator('[data-when]').selectOption('2003');
-    await b.locator('[data-hours]').fill('50');
     await b.locator('.mem-details summary').click();
+    await b.locator('[data-past="2003"]').click();
+    await b.locator('[data-hours]').fill('50');
     await b.locator('[data-complete]').check();
     await page.locator('[data-go]').click();
     const review=page.locator('.mem-review');
@@ -53,7 +55,10 @@ for (const runtime of ['server','ios']) {
     assert.match(await links.nth(1).innerText(),/51h 30m/);
     assert.notEqual(await links.first().getAttribute('href'),await links.last().getAttribute('href'));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-    await page.locator('#lr-remember').click();
+    await page.locator('.lr-continue').click();
+    await page.locator('.mem-history summary').click();
+    assert.match(await page.locator('.mem-history').innerText(),/You played in 2001/);
+    await page.locator('[data-system=all]').click();
     await find.fill('Golden Sun');
     await page.locator('.mem-match').nth(1).waitFor();
     assert.equal(await page.locator('.mem-list article').count(),1);

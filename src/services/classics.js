@@ -31,6 +31,20 @@ for (const c of MORE_CONSOLES) families[c.family][c.key] = c.igdb;
 /** IGDB's platform ids of each console a copy can be on. */
 export const systemIds = Object.assign({}, ...Object.values(families));
 const ids = systemIds;
+const systemsById = new Map();
+for (const [platform, values] of Object.entries(ids)) for (const id of values) {
+  if (!systemsById.has(id)) systemsById.set(id,[]);
+  systemsById.get(id).push(platform);
+}
+// Only expose versions with release evidence. A cross-system search sends
+// one title query, never a separate request for each possible console.
+function releaseSystems(record) {
+  const found = new Set();
+  if (Array.isArray(record?.release_dates)) for (const d of record.release_dates) {
+    for (const key of systemsById.get(d?.platform?.id ?? d?.platform) || []) found.add(key);
+  }
+  return found;
+}
 const namesOf = Object.fromEntries(playedOnList().map(p => [p.platform,p.aliases]));
 export const systems = Object.entries(families).flatMap(([family, members]) =>
   Object.keys(members).map(key => ({ key, label: key === 'ps1' ? 'PlayStation (PS1)' : PLAYED_ON[key], family,
@@ -116,6 +130,12 @@ function knownGames(db, owned) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
     const copy={id:r.id,hidden:r.hidden,platform,igdb_id:r.igdb_id,title:r.title};
+    if (owned && !r.hidden && r.meta && r.meta.includes('"memory"')) {
+      try {
+        const memory=JSON.parse(r.meta)?.memory;
+        if (memory?.platform===platform && Number.isInteger(memory.year) && memory.year>=1950 && memory.year<=new Date().getFullYear()) copy.played_year=memory.year;
+      } catch { /* A missing or unreadable memory is not a date. */ }
+    }
     if (r.igdb_id) add('#'+r.igdb_id,copy);
     for (const title of new Set([r.title,r.copy,r.name])) {
       if (!title) continue;
@@ -137,7 +157,7 @@ function knownGames(db, owned) {
         continue;
       }
       if (p===g.platform || (p==='steam' && g.platform==='pc')) {
-        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
+        if (owned && !prev.hidden) owned.push({id:prev.id,...(prev.played_year>=g.year ? {played_year:prev.played_year} : {}),title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
         return null;
       }
       if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
@@ -200,7 +220,8 @@ export async function discoverClassics(db, igdb, params) {
   const platform = params.platform;
   const year = Number(params.year || 0), page = Number(params.page || 0), size = 40;
   const query = String(params.q || '').trim();
-  if (!Object.hasOwn(ids,platform) || !Number.isInteger(page) || page < 0 || page > 99 || query.length > 90 ||
+  const across = platform==='all' && query.length>=2;
+  if ((!across && !Object.hasOwn(ids,platform)) || !Number.isInteger(page) || page < 0 || page > 99 || query.length > 90 ||
     /\p{Cc}/u.test(query) || (params.year && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear()))) {
     throw new HttpError(400,'Choose a system, release year or shorter title.');
   }
@@ -209,7 +230,7 @@ export async function discoverClassics(db, igdb, params) {
   const k = JSON.stringify([platform,year,query,page]);
   let entry = pages.get(k);
   if (!entry || entry.until <= Date.now()) {
-    const result = igdb.browseReleases({ ids:ids[platform], query, year, page, size });
+    const result = igdb.browseReleases({ ids:across ? [...systemsById.keys()] : ids[platform], query, year, page, size });
     entry = { result, until:Date.now() + 600000 };
     keep(pages,k,entry,24);
   }
@@ -221,12 +242,14 @@ export async function discoverClassics(db, igdb, params) {
   }
   const missing = knownGames(db);
   const items = [], seen = new Set();
-  for (const record of records) {
-    const candidate = edition(record, platform);
+  for (const record of records) for (const system of across ? releaseSystems(record) : [platform]) {
+    const candidate = edition(record, system);
     const game = candidate && missing(candidate);
-    if (!game || (year && game.year !== year) || seen.has(game.igdb_id)) continue;
-    seen.add(game.igdb_id);
-    keep(choices, platform + ':' + record.id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
+    if (!game || (year && game.year !== year)) continue;
+    const id = system + ':' + record.id;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    keep(choices, id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
     items.push(game);
   }
   return { items, more:records.length === size && page < 99 };

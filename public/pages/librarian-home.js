@@ -110,6 +110,7 @@ export async function librarianHome(view, stale) {
         <a class="lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>
         ${saved.receipts.map(r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
       </section>` : ''}
+    ${saved?.again ? `<a class="btn lr-continue" data-link href="/librarian/remember?system=${encodeURIComponent(saved.again)}">Keep browsing ${esc(saved.platform || saved.receipts[0].platform)} ${icon('chevR','ic-inline')}</a>` : ''}
     <div class="lr-lookup" role="search" aria-label="Tidy up">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>

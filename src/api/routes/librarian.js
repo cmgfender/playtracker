@@ -182,12 +182,12 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/librarian/classics', () => {
     const owned = [];
-    return {items:missingClassics(db,owned),owned,systems,igdb:!!app.igdb?.configured()};
+    return {items:missingClassics(db,owned),owned,systems,across_systems:true,igdb:!!app.igdb?.configured()};
   },
     { summary: 'Built-in suggestions absent from the library, with North American release years' });
   r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
-    { summary: 'Browse releases on one system through IGDB, excluding games already in your library',
-      query: { platform:'system key', year:'release year', q:'title', page:'page starting at zero' } });
+    { summary: 'Browse releases through IGDB, excluding copies already in your library',
+      query: { platform:'system key or all for title searches of at least two characters', year:'release year', q:'title', page:'page starting at zero' } });
 
   r.get('/api/v1/librarian/hours/:id', c => {
     const id = Number(c.params.id);
