@@ -88,6 +88,15 @@ test('settings validation and schedule label', async () => {
   assert.equal(ok.data.schedule_label, 'Every 3 days at 05:30');
 });
 
+test('an account keeps its name when it is emptied', async () => {
+  const made = await call('/accounts', { method: 'POST', body: { platform: 'custom', name: ' Shelf ', config: {} } });
+  assert.equal(made.data.name, 'Shelf');
+  for (const name of ['', '   ']) {
+    assert.equal((await call(`/accounts/${made.data.id}`, { method: 'PATCH', body: { name } })).data.name, 'Shelf');
+  }
+  await call(`/accounts/${made.data.id}`, { method: 'DELETE' });
+});
+
 test('password protects the API; tokens work', async () => {
   const tok = await call('/tokens', { method: 'POST', body: { name: 'ci' } });
   assert.match(tok.data.token, /^vg_/);
@@ -100,6 +109,10 @@ test('password protects the API; tokens work', async () => {
   const cookie = login.headers.get('set-cookie').split(';')[0];
   assert.equal((await call('/games', { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await call('/auth/login', { method: 'POST', body: { password: 'wrong' } })).status, 401);
+  // one longer than signing in takes would lock you out
+  const long = await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: 'x'.repeat(1025) }, headers: { Cookie: cookie } });
+  assert.equal(long.status, 400);
+  assert.match(long.data.error, /at most 1024/);
   // remove password again
   await call('/auth/password', { method: 'PUT', body: { current: 'hunter22', password: '' }, headers: { Cookie: cookie } });
   assert.equal((await call('/games')).status, 200);

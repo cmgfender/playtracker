@@ -155,7 +155,7 @@ export function register(r, app, ctx) {
     if (offered && platform !== 'custom' && !offered.includes(platform)) throw new HttpError(400, `${platform} isn't available in this app`);
     const config = cleanFields(platform, objectField(c.body, 'config') || {});
     requireFields(platform, config);
-    const name = freeName(db, platform, String(c.body.name || providers[platform].label).slice(0, 80));
+    const name = freeName(db, platform, (String(c.body.name ?? '').trim() || providers[platform].label).slice(0, 80));
     const enabled = c.body.enabled == null ? 1 : boolField(c.body, 'enabled');
     let schedule = null;
     if (objectField(c.body, 'schedule')) {
@@ -218,7 +218,7 @@ export function register(r, app, ctx) {
         throw new HttpError(409,'Connect a different Steam profile as a new account so the two libraries stay separate.');
     }
     if (changed.size) checkTwice(a.platform, config, a.id);
-    const name = String(b.name ?? a.name).slice(0, 80);
+    const name = String(b.name ?? '').trim().slice(0, 80) || a.name;
     const taken = name !== a.name && namesake(db, a.platform, name, a.id);
     if (taken) throw new HttpError(409, `Another ${providers[a.platform]?.label || a.platform} account is called “${taken.name}”. Choose a different name, so you can tell them apart.`);
     let state = a.state;
