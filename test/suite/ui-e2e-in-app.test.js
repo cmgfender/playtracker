@@ -316,6 +316,14 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
   test('hours an account may already count: asked, and one tap answers even while typing', async () => {
     const { page, close } = await inApp('/library');
     const sent = [];
+    // Type before the saved eras arrive. Reading the sentence as soon as
+    // they arrive used to leave a second request on the typing timer.
+    let release;
+    const waiting = new Promise(resolve=>{ release=resolve; });
+    await page.route('**/legends/eras',async route=>{
+      await waiting;
+      await route.fulfill({json:{items:[]}});
+    });
     await page.route(/\/games\/\d+\/playthroughs\?dry_run=true/, async (r) => {
       const body = r.request().postDataJSON(); sent.push(body.separate);
       if (body.separate) return r.continue();
@@ -326,7 +334,10 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       await page.locator('#view').getByRole('button', { name: 'Add play', exact: true }).first().tap();
       const box = page.locator('.overlay .modal textarea');
       await box.fill('10 hours in 1999 on N64');
+      release();
       await page.locator('[data-same="no"]').waitFor();
+      await page.waitForTimeout(500); // past both old 350/400 ms preview timers
+      assert.deepEqual(sent,[false]);
       assert.match(await page.locator('.fx-body').innerText(), /Demo Steam already counts 90h .*Were those hours this play\?/s);
       assert.equal(await page.locator('[data-retry]').count(), 0, 'no "Retry preview": the same would be refused again');
       await box.focus(); // (the hint above the box is hidden while you type: leaving the box moves everything down)
@@ -336,7 +347,7 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       await box.fill('12 hours in 1999 on N64'); // another sentence: asked again
       await waitUntil(() => sent.length === 3, { message: 'asked again' });
       assert.equal(sent[2], false);
-    } finally { await close(); }
+    } finally { release(); await close(); }
   });
 
   test('typing in a step of a sheet: no Save in the header until the last step has one', async () => {
