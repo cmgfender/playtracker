@@ -634,19 +634,21 @@ export async function game(view, id, stale) {
   bindDates(view, g);
   /**
    * Status, rating, favourite and hidden change in place at once, are saved, and their toast can
-   * take them back: Undo saves the previous value and shows it again.
+   * take them back: Undo saves the previous value and shows it again. Its toast outlives this page:
+   * pressed on another one, that page is drawn anew, never changed as if it were this game's.
    */
   const undoable = async (key, value, show, msg) => {
     const was = g[key];
     g[key] = value; show(value);
     try { await patchDetail(g, { [key]: value }); } catch (e) { g[key] = was; show(was); return failOnGame(e); }
-    undoToast(msg, async () => { await patchDetail(g, { [key]: was }); g[key] = was; show(was); });
+    undoToast(msg, async () => { await patchDetail(g, { [key]: was }); g[key] = was; if (stale()) rerender(); else show(was); });
   };
   const statusSel = $('#g-status-sel');
   const showStatus = (st) => { statusSel.value = st; };
   /** The progress card drawn again in place (a status that dates itself, an undo). */
   const redrawDates = (game) => {
     Object.assign(g, { status: game.status, dates: game.dates });
+    if (stale()) return; // another page is up, maybe another game's
     // the line under the title says where you are with it ("Completed.", "Set aside."): said anew
     const vEl = $('#g-verdict');
     if (vEl) { const v = verdict(g, { s, st, sp, ach: hasAch ? ach.summary : null, fc, typical }); if (v) vEl.innerHTML = v; }
@@ -669,7 +671,7 @@ export async function game(view, id, stale) {
     try { res = await patchDetail(g, { status: st }); } catch (e) { showStatus(was); return failOnGame(e); }
     redrawDates(res);
     // hours guessed for a copy follow what you say of the game: every figure here is said anew
-    if (res.minutes !== g.minutes || noHours() !== saidPlayed) rerender();
+    if (!stale() && (res.minutes !== g.minutes || noHours() !== saidPlayed)) rerender();
     const row = DATE_ROWS.find((r) => r.col === res.stamped);
     const msg = row ? `${STATUSES[st]?.label || st}, on ${dateWords(res.dates[row.kind].on)} (your last play)` : `Status: ${STATUSES[st]?.label || st}`;
     undoToast(msg, async () => {
@@ -678,7 +680,7 @@ export async function game(view, id, stale) {
       const oldCol = ['beaten', 'completed', 'dropped'].includes(was) ? `${was}_on` : null;
       const back = await patchDetail(g, { status: was, ...(row ? { [row.col]: before[row.col] } : {}), ...(oldCol ? { [oldCol]: before[oldCol] } : {}) });
       showStatus(was); redrawDates(back);
-      if (back.minutes !== res.minutes || noHours() !== saidPlayed) rerender();
+      if (stale() || back.minutes !== res.minutes || noHours() !== saidPlayed) rerender();
     });
     // moved down from Completed (not a replay): its 100% date still counts (Year in review, Legends),
     // and that is most often a correction - one tap clears it (a fix: its own Undo)
@@ -691,7 +693,7 @@ export async function game(view, id, stale) {
             try {
               const r = await api(`/games/${id}/dates`, { method: 'PATCH', body: { expected_game: expectedGame(g), completed_on: null } });
               redrawDates({ status: g.status, dates: r.dates });
-              changeToast(r.change, async () => redrawDates(await api(`/games/${id}`)), '100% date cleared');
+              changeToast(r.change, async () => { redrawDates(await api(`/games/${id}`)); if (stale()) rerender(); }, '100% date cleared');
             } catch (e) { fail(e); }
           },
         },
@@ -699,9 +701,10 @@ export async function game(view, id, stale) {
     }
   };
   statusSel.addEventListener('change', (e) => setStatus(e.target.value));
-  const stars = $$('#g-stars button');
+  const starBox = $('#g-stars');
+  const stars = $$('button', starBox);
   const showRating = (r) => {
-    $('#g-stars').setAttribute('aria-label', ratingName(r));
+    starBox.setAttribute('aria-label', ratingName(r));
     stars.forEach((x) => {
       const n = Number(x.dataset.r);
       x.classList.toggle('on', !!r && n <= r);
@@ -710,7 +713,7 @@ export async function game(view, id, stale) {
       if (r && Math.floor(r) === n - 1) x.insertAdjacentHTML('beforeend', halfStar());
     });
   };
-  $('#g-stars').addEventListener('click', (e) => {
+  starBox.addEventListener('click', (e) => {
     const b = e.target.closest('[data-r]'); if (!b) return;
     const r = Number(b.dataset.r) === (g.rating || 0) ? null : Number(b.dataset.r);
     undoable('rating', r, showRating, r ? `Rated ${r / 2} of 5` : 'Rating cleared');
