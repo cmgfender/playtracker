@@ -60,20 +60,68 @@ export function memorySearch(raw,systems=[]) {
   const title=parts.join(' ');
   const needle=memoryKey(title);
   const terms=words(title.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
+  const numbered=terms.some(t=>/^\d+$/.test(t));
   const test=g=>{
     // "Star Wars Arcade" and "Atari Coll" are titles.
-    if (memoryKey(g.title)===memoryKey(raw) || (platform && title && memoryKey(g.title).startsWith(memoryKey(raw)))) return true;
+    if (memoryKey(g.title)===memoryKey(raw) || (platform && title && !numbered && memoryKey(g.title).startsWith(memoryKey(raw)))) return true;
     if (also?.platform && also.test(g)) return true;
     if (platform && g.platform!==platform) return false;
     if (!needle) return !!platform && !title;
     return [g.title,...(g.aliases || [])].some(s=>{
       const name=memoryKey(s);
-      if (name===needle || (!/\d/.test(needle) && name.includes(needle))) return true;
+      if (name===needle || (!numbered && !/\d/.test(needle) && name.includes(needle))) return true;
       const tokens=words(s);
       return terms.length>0 && terms.every(t=>tokens.some(w=>/^\d+$/.test(t) ? w===t : w.includes(t)));
     });
   };
-  return {platform,title,test};
+  // Recognition cues belong only to browsing. A hint never identifies a
+  // saved copy, an achievement or a release date.
+  const clues = terms.filter(t=>t.length>2 && !['and','the','with','from','for','was','you','that','where'].includes(t));
+  const clue = g => {
+    if (!clues.length || !g.cue || (platform && g.platform!==platform) || numbered || /\d/.test(title)) return false;
+    const tokens = words(g.cue);
+    return clues.every(t=>tokens.some(w=>w===t || (t.length>=4 && w.startsWith(t))));
+  };
+  return {platform,title,test,clue};
+}
+
+// Match titles before recognition cues. If a title isn't on the current
+// system, show the other systems' actual cards without requiring another tap.
+// A year filter or a system typed as part of the query is an explicit limit.
+export function memoryShelf({items, owned, match, platform, year, by, focused=false, query=''}) {
+  const searching = !!memoryKey(query);
+  const fits = g => !year || (by ? g.year <= Number(year) : g.year === Number(year));
+  const scope = focused ? platform : match.platform || platform;
+  const inScope = g => scope === 'all' || g.platform === scope;
+  const direct = g => focused ? g.title===query : match.test(g);
+  const pool = items.filter(g => fits(g) && (searching || !g.possible?.length));
+  const local = pool.filter(g => inScope(g) && (!searching || direct(g)));
+  const have = searching ? owned.filter(g => fits(g) && inScope(g) && direct(g)) : [];
+  const elsewhere = searching && !focused && !year && !match.platform && platform!=='all' && !local.length && !have.length;
+  const hits = elsewhere ? pool.filter(direct) : local;
+  const found = elsewhere ? owned.filter(direct) : have;
+  const tryClues = searching && !focused && !hits.length && !found.length;
+  const choices = tryClues ? pool.filter(g => (elsewhere || inScope(g)) && match.clue(g)) : hits;
+  const fromClues = tryClues && choices.length>0;
+  if (searching) {
+    const k = memoryKey(match.title);
+    const rank = g => memoryKey(g.title)===k ? 0 : (g.aliases || []).some(a=>memoryKey(a)===k) ? 1 : 2;
+    choices.sort((a,b) => rank(a)-rank(b) || a.year-b.year);
+  } else if (by && year) choices.sort((a,b)=>b.year-a.year);
+  else if (platform==='all') {
+    // Deal a mix of consoles instead of showing every game from one first.
+    const lanes = new Map();
+    for (const g of choices) {
+      if (!lanes.has(g.platform)) lanes.set(g.platform,[]);
+      lanes.get(g.platform).push(g);
+    }
+    choices.length=0;
+    for (let i=0; lanes.size; i++) for (const [id,lane] of lanes) {
+      if (i>=lane.length) lanes.delete(id);
+      else choices.push(lane[i]);
+    }
+  }
+  return { choices, found, elsewhere, fromClues };
 }
 
 // RetroAchievements files a leading article at the end ("Legend of Zelda, The - Ocarina of Time")
@@ -109,7 +157,7 @@ export function retroClues(input, games, labels = null) {
     if (!platform) continue;
     // A name shared by two games (null) withholds the badge, whichever spelling found it.
     const found = retroTitles(r.Title).map(t => names.get(platform + ':' + memoryKey(t))).filter(x => x !== undefined);
-    const game = found.includes(null) ? null : found[0];
+    const game = found.includes(null) || new Set(found).size!==1 ? null : found[0];
     if (!game) continue;
     const title = labels ? platform + ':' + game.title : game.title;
     const beaten = ['beaten', 'beaten-softcore', 'beaten-hardcore', 'mastered', 'completed'].includes(r.HighestAwardKind);
@@ -173,7 +221,7 @@ export function yearQuestion(status,year) {
 export const finishQuestion = status => ({beaten:'When did you beat it?',completed:'When did you get 100%?',dropped:'When did you stop playing?'})[status] || '';
 /**
  * The year a remembered play's result is dated in. It follows the play: the year it was played in,
- * or the year its hours end in when they run on from a launch day. That year is the answer unless
+ * if the estimated window crosses New Year, the player chooses the finish year. Otherwise use the play year unless
  * the player says otherwise (finish: '' is "not sure", a year is their own answer). A play that
  * covers several years by the player's own word (a last year, or playing on after the ending) lets
  * them choose among those years, and playing on after the ending leaves it open until they do.
@@ -186,9 +234,9 @@ export function memoryFinish({ game, status, kept, year, until, part, hours, fin
   const w = memoryWindow(game,first,Number.isFinite(minutes) ? minutes : 0,now,until,part);
   const said = Number(until) > first;
   const last = w ? w.end.getFullYear() : said ? Number(until) : first;
-  const choose = last > first && (said || (!!kept && status !== 'dropped'));
+  const choose = last > first;
   const years = choose ? Array.from({length:last-first+1},(_,i)=>first+i) : [last];
-  const usual = choose && kept && status !== 'dropped' ? null : last;
+  const usual = choose && (!said || (kept && status !== 'dropped')) ? null : last;
   const own = finish == null || finish === '' ? null : Number(finish);
   return { years, choose, value:finish === '' ? null : years.includes(own) ? own : usual };
 }

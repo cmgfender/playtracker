@@ -8,6 +8,9 @@ import { moreGames } from './classic-systems.js';
 
 // Verified North American releases. See docs/REMEMBER.md for date sources.
 const days = [
+  ['gba','Golden Sun','2001-11-11'],
+  ['gba','Golden Sun: The Lost Age','2003-04-14'],
+  ['nds','Golden Sun: Dark Dawn','2010-11-29'],
   ['gamecube','Super Smash Bros. Melee','2001-12-03'],
   ['n64','GoldenEye 007','1997-08-25'],
   ['n64','Super Mario 64','1996-09-26'],

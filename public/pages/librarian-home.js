@@ -106,7 +106,10 @@ export async function librarianHome(view, stale) {
       <strong>${esc(saved.title)} · ${esc(saved.platform)}</strong>
       <p>${esc(saved.story)} ${esc(saved.time)}</p>
       <a class="btn sm" href="/game/${saved.id}" data-link>View game</a></section>`
-      : saved?.count ? `<a class="card lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>` : ''}
+      : saved?.count ? `<section class="card lr-receipts">
+        <a class="lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>
+        ${saved.receipts.map(r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
+      </section>` : ''}
     <div class="lr-lookup" role="search" aria-label="Tidy up">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>
@@ -151,6 +154,7 @@ function finder(view, stale) {
       // Alternate names can match the shelf even when the user's title differs.
       for (const g of catalog?.owned || []) if (match.test(g) && !owned.has(g.id)) owned.set(g.id,{...g,title:g.library_title || g.title});
       const picks = (catalog?.items || []).filter(match.test);
+      if (!picks.length && !owned.size) picks.push(...(catalog?.items || []).filter(match.clue));
       const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
       const own = [...owned.values()].slice(0,6).map(g => {
         const meta = g.platforms ? gameIdentity(g) : [labels[g.platform],g.year].filter(Boolean).join(' · ');

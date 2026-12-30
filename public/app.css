@@ -5303,3 +5303,34 @@ html.in-app .pal-gh + .pal-opt { border-radius: var(--group-r) var(--group-r) 0 
 html.in-app .pal-opt:last-child { border-bottom-left-radius: var(--group-r); border-bottom-right-radius: var(--group-r); }
 html.in-app .pal-opt.sel { background-color: var(--panel); }
 html.in-app .pal-opt:active { background-color: var(--panel2); background-image: none; }
+
+/* Remember old games: title first, with optional system and date limits. */
+.mem-controls .mem-tools { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,.65fr) }
+.mem-controls .mem-tools label { grid-column:auto }
+.mem-range { display:flex; gap:0 12px; justify-content:space-between; flex-wrap:wrap; align-items:center }
+.mem-range label,.mem-range button { display:flex; align-items:center; min-height:44px; gap:8px; font-size:.875rem; cursor:pointer; color:var(--accent-ink) }
+.mem-range label { color:var(--muted) }
+.mem-range input { accent-color:var(--accent); height:20px; width:20px; margin:0; flex:none }
+.mem-range [hidden],.mem-guide:empty { display:none }
+.mem-controls .mem-quick { margin-top:0; gap:6px; display:flex; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding:3px; scroll-padding-inline:3px }
+.memories .mem-controls .mem-quick .btn { flex:none; padding-inline:14px; border-radius:24px; font-size:.875rem }
+.memories .mem-edit .mem-estimate { display:block; font-size:.875rem; color:var(--muted); margin-top:6px }
+.memories .mem-edit .mem-estimate[hidden] { display:none }
+.mem-guide,.mem-extra { font-size:.875rem; line-height:1.45; color:var(--muted); margin:0 0 12px }
+.mem-extra { margin:0; color:var(--accent-ink); width:100% }
+.mem-owned:not(:empty) { margin:0 0 16px }
+.memories .mem-game:has(.mem-edit) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+.memories .mem-edit { gap:6px }
+.memories .mem-game .mem-window { border-inline-start:3px solid var(--accent); border-radius:6px }
+.memories .mem-edit [aria-invalid=true] { outline:2px solid var(--bad) }
+.lr-receipts { overflow-wrap:anywhere; padding-block:8px }
+.lr-receipts .lr-hit { border-top:1px solid var(--line); padding-block:12px }
+.lr-receipts .lr-alert { color:var(--accent-ink); min-height:44px; font-weight:600 }
+@media (max-width:760px) {
+  .mem-controls .mem-tools { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) }
+  .mem-controls .mem-tools .mem-find { grid-column:1/-1 }
+}
+@media (max-width:360px) {
+  .mem-controls .mem-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+  .mem-controls .mem-tools label { overflow-wrap:anywhere }
+}
