@@ -297,6 +297,18 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
   // (or another game presence watched before it: that one's session may only be written later in this read)
   const prevSeenBefore = db.prepare(`SELECT MAX(COALESCE(p.ended_at, p.last_seen_at)) t FROM presence p WHERE p.account_id = ? AND p.session_id IS NOT 0
     AND p.ext_id != (SELECT ext_id FROM entries WHERE id = ?) AND COALESCE(p.ended_at, p.last_seen_at) <= ?`);
+  // When another of this account's games began after `from`: only one runs at a time, so a session
+  // still running then is over by it (its last minutes can be credited while the next game runs, and
+  // a last played time a few minutes off lies in that one).
+  const nextOther = db.prepare(`SELECT MIN(t) t FROM (
+    SELECT MIN(s.started_at) t FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.account_id = ? AND s.entry_id != ? AND s.kind = 'play' AND s.confidence = 'exact' AND s.started_at >= ? AND s.ended_at IS NOT NULL
+    UNION ALL SELECT MIN(p.started_at) FROM presence p WHERE p.account_id = ? AND p.session_id IS NOT 0
+      AND p.ext_id != (SELECT ext_id FROM entries WHERE id = ?) AND p.started_at >= ?)`);
+  const endBefore = (s, end) => {
+    if (!model.single_title || end <= s.ended_at) return end;
+    return Math.min(end, nextOther.get(account.id, s.entry_id, s.ended_at, account.id, s.entry_id, s.ended_at)?.t ?? end);
+  };
   const prevEnd = (s) => Math.max(prevEndBefore.get(account.id, s.id, s.started_at)?.t ?? -Infinity, prevSeenBefore.get(account.id, s.entry_id, s.started_at)?.t ?? -Infinity);
   const moveStart = noting(db.prepare('UPDATE sessions SET started_at = ?, window_start = MIN(window_start, ?) WHERE id = ?'));
   /** When a timed session began if it ran `minutes` up to `end`: null when another of this account's
@@ -337,7 +349,7 @@ export function startRun(db, account, items, { settings, now, syncId, initial, s
     toInfer.add(entry.id);
   };
 
-  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, beganAt, firstSyncAt, trackedFromStart, history, current };
+  return { touched, db, account, items, settings, now, syncId, initial, source, complete, model, minSession, overage, useRecent, autoMerge, prevSync, stats, getEntry, groupGame, insEntry, updEntry, touchEntry, keepEntry, checkedEntry, insSnap, importedCopies, renamed, me, genOf, importedCopy, adopt, fillCover, addHistory, insSession, extendSession, sessionMinutes, sessionRow, spansFor, linkSpan, unclaimedSpans, endedSpans, reachedAt, claimSpans, steamSaw, sessionAt, steamPart, lastPlay, pinnedAt, markGap, unpin, continueSession, setHist, toInfer, gapJobs, gapLoad, gapSpans, seen, recentCounted, observed, typical, play, spanLen, spanUsed, watched, prevEndBefore, moveStart, fitStart, beganAt, endBefore, firstSyncAt, trackedFromStart, history, current };
 }
 
 /**

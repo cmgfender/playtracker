@@ -82,7 +82,7 @@ function dailySteamParts(env, entry, launch, minutes, ws, we) {
 
 /** recordDelta(entry, it, delta, ws, we, prevMeta) for one read (env: startRun's answer). */
 export function deltaRecorder(env) {
-  const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, beganAt, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
+  const { current, model, watched, extendSession, stats, play, linkSpan, fitStart, beganAt, endBefore, spanLen, spanUsed, minSession, lastPlay, now, sessionRow, continueSession, source, pinnedAt, unpin, typical, gapJobs, gapLoad, markGap, gapSpans, sessionAt } = env;
   const occupied = (sp, from, until) => env.db.prepare(`SELECT 1 FROM presence WHERE account_id = ? AND id != ?
       AND started_at < ? AND COALESCE(ended_at,last_seen_at) > ?
       UNION ALL SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
@@ -301,7 +301,7 @@ export function deltaRecorder(env) {
       const cutOff = prev?.ended_at && prev.ended_at >= ws - slack;
       if (cutOff && prev.started_at && it.lastPlayedAt - remaining * MIN < prev.ended_at + slack && it.lastPlayedAt >= prev.started_at) {
         const minutes = prev.minutes + Math.round(remaining);
-        const ended = Math.max(prev.ended_at, it.lastPlayedAt);
+        const ended = endBefore(prev, Math.max(prev.ended_at, it.lastPlayedAt));
         const started = beganAt(prev, ended, minutes);
         if (started != null) {
           continueSession.run(minutes, started, ended, ws, we, prev.confidence === 'exact' ? 'exact' : 'pinned', prev.id);
