@@ -98,6 +98,16 @@ export const nameKey = (v) => (text(v, 500) || '').toLowerCase().replace(/[â€˜â€
 /** The trophy set an id is scoped to ('<npCommunicationId>:<trophyId>' -> '<npCommunicationId>:'), or null. */
 const scopeOf = (id) => /^[^:]+:/.exec(id)?.[0] ?? null;
 
+// PS4 and PS5 editions often reuse every trophy name. Only an unnumbered
+// GameTrack record can use a name in place of an ID, within its own set.
+const trophySet = (id) => /^NPWR\d+_\d+:/i.exec(id)?.[0];
+function compatibleIds(a, b) {
+  if (a === b) return true;
+  const set = trophySet(a);
+  if (!set) return !trophySet(b);
+  return set === trophySet(b) && (a.startsWith(set + 'gt:') || b.startsWith(set + 'gt:'));
+}
+
 /** Keep how far along these are, as this read says it: only what changed is written, and nothing for one unlocked before. */
 function storeProgress(db, entryId, rows) {
   const had = new Map(db.prepare('SELECT ach_id, current, target FROM achievement_progress WHERE entry_id = ?').all(entryId).map((p) => [p.ach_id, p]));
@@ -119,7 +129,7 @@ function storeProgress(db, entryId, rows) {
  *
  * A row an import brought in under an id of its own (it knew no platform id) becomes the
  * platform's row of the same name, its unlock kept. complete = the reply listed every
- * achievement of the title: imported rows it knows by neither id nor name are dropped, so
+ * achievement of the title: unknown imports (except numbered PSN unlocks) are dropped, so
  * nothing is listed twice, and so are locked ones the platform listed before and no longer does
  * (for PlayStation only in the trophy sets the reply covers).
  */
@@ -133,7 +143,7 @@ export function storeAchievements(db, entryId, items, { now = Date.now(), comple
   const out = { added: 0, updated: 0, newly_unlocked: 0 };
   if (!rows.length) return out;
   const before = new Map(db.prepare('SELECT ach_id, unlocked FROM achievements WHERE entry_id = ?').all(entryId).map((r) => [r.ach_id, r.unlocked]));
-  const imported = db.prepare('SELECT id, ach_id, name FROM achievements WHERE entry_id = ? AND source IS NOT NULL ORDER BY sort, id').all(entryId).filter((g) => !seen.has(g.ach_id));
+  const imported = db.prepare('SELECT id, ach_id, name, unlocked FROM achievements WHERE entry_id = ? AND source IS NOT NULL ORDER BY sort, id').all(entryId).filter((g) => !seen.has(g.ach_id));
   if (imported.length) {
     const byName = new Map();
     for (const g of imported) {
@@ -145,8 +155,8 @@ export function storeAchievements(db, entryId, items, { now = Date.now(), comple
     for (const r of rows) {
       if (before.has(r.id) || !r.name) continue;
       const list = byName.get(nameKey(r.name)) || [];
-      // of several with that name, one of the same trophy set first
-      const g = list.find((x) => !taken.has(x.id) && scopeOf(x.ach_id) === scopeOf(r.id)) || list.find((x) => !taken.has(x.id));
+      const available = (x) => !taken.has(x.id) && compatibleIds(r.id, x.ach_id);
+      const g = list.find((x) => available(x) && scopeOf(x.ach_id) === scopeOf(r.id)) || list.find(available);
       if (!g) continue;
       taken.add(g.id);
       rename.run(r.id, g.id);
@@ -156,7 +166,11 @@ export function storeAchievements(db, entryId, items, { now = Date.now(), comple
     if (complete) {
       const scopes = rows.every((r) => scopeOf(r.id)) ? new Set(rows.map((r) => scopeOf(r.id))) : null;
       const drop = db.prepare('DELETE FROM achievements WHERE id = ?');
-      for (const g of imported) if (!taken.has(g.id) && (!scopes || scopes.has(scopeOf(g.ach_id)))) drop.run(g.id);
+      for (const g of imported) {
+        // Preserve a numbered PSN unlock even when the trophy is retired.
+        if (g.unlocked && /^NPWR\d+_\d+:\d+$/i.test(g.ach_id)) continue;
+        if (!taken.has(g.id) && (!scopes || scopes.has(scopeOf(g.ach_id)))) drop.run(g.id);
+      }
     }
   }
   // one the platform listed before and has taken off the title since (a removed mode, a revised set):
@@ -221,8 +235,9 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
   (Array.isArray(items) ? items : []).forEach((it, i) => {
     const r = normalize({ ...it, id: text(it?.id, 200) ?? it?.fallback_id }, i);
     if (!r) return;
-    const ids = [text(it.id, 200), ...(it.alt_ids || []).map((x) => text(x, 200))].filter(Boolean);
-    const row = ids.map((id) => byId.get(id)).find(free) || (byName.get(nameKey(r.name)) || []).find(free) || (free(byId.get(r.id)) ? byId.get(r.id) : null);
+    const ids = [text(it.id, 200), ...(Array.isArray(it.alt_ids) ? it.alt_ids : []).map((x) => text(x, 200))].filter(Boolean);
+    const available = (x) => free(x) && compatibleIds(r.id, x.ach_id);
+    const row = ids.map((id) => byId.get(id)).find(available) || (byName.get(nameKey(r.name)) || []).find(available) || (free(byId.get(r.id)) ? byId.get(r.id) : null);
     if (row) {
       taken.add(row.id);
       out.matched++;
