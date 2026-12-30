@@ -77,6 +77,19 @@ test('years of games are read a part at a time, from the oldest, and a failure k
   });
 });
 
+test('years of daily games alone do not stop the live games after them from being read', async () => {
+  const s = site();
+  for (let y = 2018; y < 2020; y++) for (let m = 0; m < 12; m++) s.play(Date.UTC(y, m, 5, 20), 60, 'daily');
+  s.play(Date.UTC(2020, 0, 5, 20), 30);
+  const read = (state) => chesscom.fetchLibrary({ id: 1, config: { username: 'Player' }, state }, { http: (u, o, h) => httpJson(u, o, { ...h, retries: 0 }), getEntry: () => null, onDevice: () => true });
+  await on(s, async () => {
+    const a = await read({}); assert.deepEqual([a.items.length, a.complete], [0, false]);
+    const b = await read(a.state); assert.match(b.warning, /^1 month of games still to read/);
+    const c = await read(b.state); assert.deepEqual([c.items[0]?.sessions.length, c.complete], [1, true]);
+    s.asked.length = 0; await read(c.state); assert.deepEqual(s.asked, ['', '/games/archives'], 'and nothing is read twice');
+  });
+});
+
 test('names, and games whose times make no sense', () => {
   assert.equal(chesscom.cleanConfig({ username: 'https://www.chess.com/member/Some-One?x=1' }).username, 'Some-One');
   assert.equal(chesscom.checkConfig({ username: 'a b' }).field, 'username');

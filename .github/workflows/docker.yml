@@ -162,8 +162,11 @@ jobs:
           labels: |
             org.opencontainers.image.title=Vestigo
             org.opencontainers.image.description=Vestigo Play Tracker (formerly PlayTracker) - self-hosted playtime and session tracker for Steam, Xbox and PlayStation
+          # `latest` is what people run, so only a release moves it: publishing one makes its v* tag, and
+          # `auto` adds `latest` to a version tag (not to a pre-release such as v2.0.0-beta.1). A push
+          # to main makes only its own sha- tag.
+          flavor: latest=auto
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short

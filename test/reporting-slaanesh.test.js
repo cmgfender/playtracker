@@ -50,6 +50,13 @@ test('each status with what Slaanesh allows, moved along, and nothing sent twice
   assert.deepEqual([s.of(1)[0], s.of(1).length, s.of(2)[1][4]], ['Discarded', 2, 80]);
 });
 
+test('a playthrough goes under the console or the shop the copy is from', async () => {
+  const s = net(); s.platforms = ['PlayStation 5', 'Nintendo Switch', 'PC (Microsoft Windows)']; const { add, r } = start(s);
+  add('Hades', { igdb: 1, status: 'beaten', beaten_on: '2025-04-01', platform: 'epic' }); add('Tunic', { igdb: 2, status: 'beaten', beaten_on: '2025-04-01', platform: 'switch' });
+  await r.send('slaanesh');
+  assert.deepEqual([s.of(1)[1][1], s.of(2)[1][1]], ['PC (Microsoft Windows)', 'Nintendo Switch']);
+});
+
 test('what you did there stays: a status, your playthroughs, your comment', async () => {
   const s = net(); const { add, r, set } = start(s); const mine = { date: '2020-01-01', time_played_minutes: 40 };
   s.add(1, 'Mastered', [mine], { comment: 'loved it', owned_vaults: 'GOG' }); s.add(2, 'Wishlist');

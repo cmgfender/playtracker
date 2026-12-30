@@ -17,6 +17,9 @@ const LONGEST = 6 * 60 * MIN; // (no live game lasts longer: a later end is a wr
 const PER_SYNC = 60;
 const PER_SYNC_PHONE = 12;
 const PER_TEST = 1;
+const SETTLED = 3 * 24 * 60 * MIN; // after a month ends, its list can still be this late
+/** When "2024/05" is over. */
+const endOf = (month) => { const [y, m] = month.split('/').map(Number); return Date.UTC(y, m, 1); };
 
 /** A live game's { start, end }, or null: a daily game is days of waiting, not play. */
 export function liveGame(g) {
@@ -32,7 +35,7 @@ export function liveGame(g) {
 
 export const chesscom = {
   id: 'chesscom',
-  identity: ['user_id', 'read_until'],
+  identity: ['user_id', 'read_until', 'read_month'],
   label: 'Chess.com',
   group: 'game',
   exact: true, // every session comes with its own start and end
@@ -90,12 +93,13 @@ export const chesscom = {
     // (a name given to another player starts over: the games read so far were somebody else's place in the list)
     const same = account.state?.user_id === String(me.player_id);
     if (account.state?.user_id && !same && ctx.getEntry(GAME)) throw otherPlayer('Chess.com', 'username');
-    const state = { ...account.state, user_id: String(me.player_id), persona: text(String(me.url || '').split('/').pop() || me.username, 50), read_until: same ? account.state.read_until || 0 : 0 };
+    const state = { ...account.state, user_id: String(me.player_id), persona: text(String(me.url || '').split('/').pop() || me.username, 50), read_until: same ? account.state.read_until || 0 : 0, read_month: same ? account.state.read_month || '' : '' };
 
     const list = await read('/games/archives');
     if (!Array.isArray(list?.archives)) throw new ProviderError('Chess.com returned no list of games. Your saved games are unchanged. Try syncing again later.');
     const from = state.read_until ? new Date(state.read_until).toISOString().slice(0, 7).replace('-', '/') : '';
-    const months = list.archives.map((u) => /\/games\/(\d{4}\/\d\d)$/.exec(String(u))?.[1]).filter((m) => m && m >= from).sort();
+    // (a month can hold daily games alone: it has been read too, or years of them would be read again and again)
+    const months = list.archives.map((u) => /\/games\/(\d{4}\/\d\d)$/.exec(String(u))?.[1]).filter((m) => m && m >= from && m > state.read_month).sort();
     let budget = !account.id ? PER_TEST : ctx.onDevice?.() ? PER_SYNC_PHONE : PER_SYNC;
     const fresh = [];
     let left = 0;
@@ -112,6 +116,7 @@ export const chesscom = {
       const live = r.games.map(liveGame).filter((g) => g && g.end > state.read_until);
       fresh.push(...live);
       for (const g of live) state.read_until = Math.max(state.read_until, g.end);
+      if (endOf(month) + SETTLED < Date.now()) state.read_month = month;
     }
     const warning = left ? `${failed ? `${failed.message}. ` : ''}${left} month${left === 1 ? '' : 's'} of games still to read. They follow in the next syncs.` : null;
     const existing = ctx.getEntry(GAME);

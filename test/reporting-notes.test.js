@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { library } from './reporting-library.mjs';
 import { Reporting } from '../src/services/reporting.js';
 import { obsidian, noteName, withProperties, property } from '../src/reporting/obsidian.js';
-import { gameNames } from '../src/reporting/library.js';
+import { gameNames, libraryGames } from '../src/reporting/library.js';
 import { damaged } from './reporting-library.mjs';
 
 /** A vault behind the Local REST API plugin: it answers what the plugin's source answers. */
@@ -193,4 +193,30 @@ test('a change whose answer was lost, and then taken back, is put right', async 
   await assert.rejects(r.send('obsidian')); assert.equal(there(), '9');
   rate(7); r.fetch = v.fetch; assert.equal(r.status('obsidian').pending, 1); await r.send('obsidian');
   assert.equal(there(), '7'); assert.equal(r.status('obsidian').pending, 0);
+});
+
+test('the platforms of a game: its accounts, the shop a file named, the console you typed', () => {
+  const { db, add } = library();
+  const id = add('Hades');
+  const copy = (platform, ext, meta = null, excluded = 0) => db.prepare('INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, first_seen_at, meta, excluded) VALUES (?, ?, ?, ?, 60, 1, ?, ?)').run(id, platform, ext, 'Hades', JSON.stringify(meta || {}), excluded);
+  const on = () => libraryGames(db)[0].platforms;
+  assert.deepEqual(on(), ['Steam']);
+  copy('epic', 'import:hades'); copy('ps5', 'playthrough:1', { played_on: 'PS5' }); copy('manual', 'manual:hades', { played_on: 'Switch' });
+  assert.deepEqual(on(), ['Epic Games', 'PlayStation 5', 'Steam', 'Switch']);
+  // no file, nothing typed, or not counted: nothing is made up
+  copy('import', 'import:hades:2'); copy('manual', 'manual:2'); copy('other', 'playthrough:2', { played_on: 'Somewhere else' }); copy('wishlist', 'w1'); copy('x360', 'import:hades:3', null, 1);
+  assert.deepEqual(on(), ['Epic Games', 'PlayStation 5', 'Steam', 'Switch']);
+  copy('friendsoldhandheld', 'playthrough:3', { played_on: 'Friend’s old handheld' });
+  assert.ok(on().includes('Friend’s old handheld'));
+});
+
+test('a play known only by its year gives no day it was last played', () => {
+  const { db, add } = library();
+  const end = new Date(2004, 11, 31, 20).getTime();
+  const id = add('Ico', { platform: 'ps2', last: end });
+  assert.equal(libraryGames(db)[0].last_played, '2004-12-31');
+  db.prepare('UPDATE entries SET hist = ? WHERE game_id = ?').run(JSON.stringify({ manual: { coarse: 1, year_only: 1, end } }), id);
+  assert.equal(libraryGames(db)[0].last_played, null);
+  db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at) VALUES (?, 'steam', '1', 'Ico', 60, ?, 1)").run(id, new Date(2020, 1, 3, 20).getTime());
+  assert.equal(libraryGames(db)[0].last_played, '2020-02-03');
 });
