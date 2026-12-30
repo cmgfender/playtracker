@@ -20,9 +20,13 @@ export function contributions(home, me, action, b) {
     if (!game || game.title !== b.title) throw new HttpError(409, 'Check the title before sharing.');
     let key = crypto.randomBytes(18).toString('base64url');
     let minutes = null, recipient = null, played = null;
+    // (a title offered to the same people already stands once)
+    const same = to => home.one('SELECT id FROM offers WHERE author=? AND title=? AND recipient IS ? AND minutes IS NULL',me.id,game.title,to);
     if (b.recipient) {
       const person = home.member(b.recipient);
       if (person?.role === 'Child' && me.role === 'Owner' && person.state === 'active') {
+        const before = same(person.id);
+        if (before) return before;
         home.run('INSERT INTO offers VALUES(?,?,?,?,NULL,NULL)',key,me.id,game.title,person.id);
         return { id:key };
       }
@@ -40,6 +44,9 @@ export function contributions(home, me, action, b) {
       if (home.one('SELECT 1 FROM offers WHERE id=?',key) || home.one('SELECT 1 FROM confirmed WHERE offer=?',key)) {
         throw new HttpError(409,'You already invited this member to that session.');
       }
+    } else {
+      const before = same(null);
+      if (before) return before;
     }
     home.run('INSERT INTO offers VALUES(?,?,?,?,?,?)', key, me.id, game.title, recipient, minutes, played);
     return { id:key };

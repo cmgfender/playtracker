@@ -3,8 +3,8 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { env } from '../../env.js';
-import { HttpError } from '../../util.js';
-import { captureCatalog, captureCatalogText, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
+import { HttpError, JsonText } from '../../util.js';
+import { captureCatalog, captureCatalogText, slimCatalogText, captureMatcher, captureCopies, besideCaptures } from '../../services/capture-match.js';
 import { pngThumbnail } from '../../services/png-thumb.js';
 import { libraryMemo } from '../../services/stats.js';
 
@@ -231,9 +231,10 @@ export function registerCaptures(router,app) {
     const identitiesOnly=c.query.scope==='games';
     if (identitiesOnly || c.query.since==null) return captureCatalogText(app.db,{identitiesOnly,manualLabels:true});
     let fresh=null;
-    const read=()=>fresh ??= slim(captureCatalog(app.db,{manualLabels:true}));
-    const revision=libraryMemo(app.db,'captures-library',()=>createHash('sha256').update(JSON.stringify(read())).digest('base64url').slice(0,22));
-    return c.query.since===revision ? {unchanged:true,revision} : {...read(),revision};
+    // (as text, written once: the revision is of the same text that is sent)
+    const read=()=>fresh ??= slimCatalogText(app.db,{manualLabels:true}) ?? JSON.stringify(slim(captureCatalog(app.db,{manualLabels:true})));
+    const revision=libraryMemo(app.db,'captures-library',()=>createHash('sha256').update(read()).digest('base64url').slice(0,22));
+    return c.query.since===revision ? {unchanged:true,revision} : new JsonText(`${read().slice(0,-1)},"revision":"${revision}"}`);
   },{summary:'Visible games and play windows for private capture suggestions',query:{scope:'games: only which games there are',since:'the revision of an earlier reply; answers { unchanged: true } when it still holds'}});
   // Whether there is a folder at all, without reading it: a phone with an album of its own needs no more.
   router.get('/api/v1/captures/folder',c=>{

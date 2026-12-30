@@ -69,6 +69,8 @@ export class Auth {
       this.settings.set({ password_hash: '' });
     } else {
       if (String(pw).length < 6) throw Object.assign(new Error('Password must be at least 6 characters'), { status: 400 });
+      // (signing in takes no more than this)
+      if (String(pw).length > 1024) throw Object.assign(new Error('Password must be at most 1024 characters'), { status: 400 });
       this.settings.set({ password_hash: hashPassword(String(pw)) });
     }
     this.db.prepare('DELETE FROM login_sessions').run();
@@ -180,6 +182,15 @@ export class Auth {
     }
     return { ok: false, via: null };
   }
+}
+
+/**
+ * The key a request asks to be judged by, or ''. A password for the proxy in front (Basic), which
+ * the browser repeats on every request, is no key of ours. query: the address's api_key.
+ */
+export function keyGiven(req, query) {
+  const header = req.headers.authorization || '';
+  return (/^Basic\s/i.test(header) ? '' : header) || req.headers['x-api-key'] || query || '';
 }
 
 export function parseCookies(header) {
