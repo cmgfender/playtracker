@@ -1358,35 +1358,51 @@ Celeste,PC,1:30</pre>
     gtShow({ ...gt, configured: true, busy: true });
     try { const st = await api('/gametrack/read', { method: 'POST' }); gtShow(st); return st; } catch (err) { fail(err); gtShow(await api('/gametrack/status').catch(() => gt)); return null; }
   };
+  // A slow preview belongs only to the form and spelling that requested it.
+  // An edit, leaving this pane or disconnecting invalidates its permission to save.
+  let gtRevision = 0;
+  const gtUser = $('#gt-user');
+  const gtButton = $('#gt-f button.primary');
+  const gtLabel = gtButton?.innerHTML;
+  const gtCancel = () => {
+    gtRevision++;
+    if (gtButton) { gtButton.disabled = false; gtButton.innerHTML = gtLabel; }
+  };
+  gtUser?.addEventListener('input',gtCancel);
   $('#gt-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const b = $('#gt-f button.primary');
-    const label = b.innerHTML;
-    b.disabled = true;
+    if (gtButton.disabled) return;
+    const request = ++gtRevision, username = gtUser.value;
+    const current = () => request === gtRevision && !stale() && gtUser.isConnected && gtUser.value === username && gtUser.closest('.set-pane')?.classList.contains('on');
+    gtButton.disabled = true;
     $('#gt-err').hidden = true;
-    b.innerHTML = `${icon('sync')}Looking…`;
+    gtButton.innerHTML = `${icon('sync')}Looking…`;
     try {
-      const r = await api('/gametrack/check', { method: 'POST', body: { username: $('#gt-user').value } });
+      const r = await api('/gametrack/check', { method: 'POST', body: { username } });
+      if (!current()) return;
       const fills = [r.statuses && plural(r.statuses, 'status', 'statuses'), r.dates && plural(r.dates, 'finish date'), r.ratings && plural(r.ratings, 'rating')].filter(Boolean).join(', ');
       const names = `${r.titles.join(', ')}${r.games > r.titles.length ? ` and ${(r.games - r.titles.length).toLocaleString()} more` : ''}`;
-      if (!r.games || await confirmBox(`This fills in ${fills} for ${names}. No rating or date you set is replaced.`, { ok: 'Connect', title: `Connect ${r.username}?` })) {
-        state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: r.username } }) };
-        const st = await api('/gametrack/read', { method: 'POST' });
-        toast(st.last?.news ? `GameTrack connected. ${plural(st.last.news.games, 'game')} filled in.` : 'GameTrack connected. Nothing to fill in yet.');
-        rerender();
-        return;
-      }
+      if (r.games && !(await confirmBox(`This fills in ${fills} for ${names}. No rating or date you set is replaced.`, { ok: 'Connect', title: `Connect ${r.username}?` }))) return;
+      if (!current()) return;
+      const saved = await api('/settings', { method: 'PUT', body: { gametrack_username: r.username } });
+      if (!current()) return;
+      state.settings = { ...state.settings, ...saved };
+      const st = await api('/gametrack/read', { method: 'POST' });
+      if (!current() || st.username?.toLowerCase() !== r.username.toLowerCase()) return;
+      toast(st.last?.news ? `GameTrack connected. ${plural(st.last.news.games, 'game')} filled in.` : 'GameTrack connected. Nothing to fill in yet.');
+      rerender();
     } catch (err) {
-      // (said by the box it is about, not over the next question)
-      if (stale()) return;
+      if (!current()) return;
       $('#gt-err').textContent = err.message;
       $('#gt-err').hidden = false;
+    } finally {
+      if (request === gtRevision) gtCancel();
     }
-    b.disabled = false; b.innerHTML = label;
   });
   $('#gt-st')?.addEventListener('click', (e) => { if (e.target.closest('#gt-read')) gtRead(); });
   $('#gt-off')?.addEventListener('click', async () => {
-    if (!(await confirmBox(`${BRAND.name} stops reading your GameTrack profile. What it filled in stays.`, { ok: 'Disconnect', danger: true, title: 'Disconnect GameTrack?' }))) return;
+    gtCancel();
+    if (!(await confirmBox(`${BRAND.name} stops reading your GameTrack profile. What it filled in stays.`, { ok: 'Disconnect', danger: true, title: 'Disconnect GameTrack?' })) || stale()) return;
     try { state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: '' } }) }; rerender(); } catch (err) { fail(err); }
   });
   bindReporting(reports?.filter((t) => t.id !== 'homeassistant'), stale);
