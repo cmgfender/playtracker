@@ -3,7 +3,7 @@ import { MEMORY_PARTS, fixedPart, isGift, launchPart, partLabel, validPart } fro
 import { exactPlaytime } from '../playtext.js';
 import { api, cover, esc, gameIdentity, icon, navigate, plural, rerender, state } from '../app.js';
 import { changeToast, effectHtml, uncertainSave } from './fix.js';
-import { consoleMatches, memoryConnections, memoryExtras, memoryArtwork, memoryGroups, memorySlot, memorySystems, finishQuestion, lastYear, memoryGuides, routineMinutes, memoryFinish, memoryKey as fold, memoryMonth, memorySearch, memoryShelf, memoryYearHints, memoryRows, memorySpan, memoryWindow, retroClues, yearQuestion, yearSummary } from '../memories.js';
+import { consoleResults, memorySpelling, memoryConnections, memoryExtras, memoryArtwork, memoryGroups, memoryPage, memorySlot, memorySystems, finishQuestion, lastYear, memoryGuides, routineMinutes, memoryFinish, memoryKey as fold, memoryMonth, memorySearch, memoryShelf, memoryYearHints, memoryRows, memorySpan, memoryWindow, retroClues, yearQuestion, yearSummary } from '../memories.js';
 import { BRAND } from '../brand.js';
 
 const titles = g => [g.title,...g.aliases].map(fold).filter(Boolean);
@@ -71,6 +71,8 @@ export async function rememberGames(view, stale) {
   // (without IGDB, a system with no built-in games would only show an empty list)
   const systems = all.filter(s => igdb || [...items,...owned].some(g => g.platform === s.key));
   if (stale()) return;
+  const titlesInCatalog=new Set([...items,...owned].map(g=>fold(g.title)));
+  const findTitle=text=>memorySearch(text,systems,titlesInCatalog);
   const labels = {all:'All systems',...Object.fromEntries(systems.map(s => [s.key, s.label]))};
   // Retain unfinished choices in memory during navigation. Neither imported
   // RetroAchievements files nor permission to save survive a page change.
@@ -106,7 +108,10 @@ export async function rememberGames(view, stale) {
     return groups.get(id);
   }
   let touring = false, deciding = false, choosing = false, chosen = new Set();
-  let pageOfGames, activeGroup;
+  let pageOfGames, activeGroup, removed, returnTo;
+  // Only keep catalog pages in this view. Never persist provider records,
+  // titles, picks or history in the device bookmark.
+  const visits=new Map();
   // No prefetch for a player's other systems. Opening a system looks up
   // only that system, and the next provider page needs an explicit tap.
   function extendSets() {
@@ -135,8 +140,11 @@ export async function rememberGames(view, stale) {
       <section class="mem-select" hidden aria-labelledby="mem-which">
         <div class="mem-selector-top">
           <h2 id="mem-which" tabindex="-1">Which systems did you play on?</h2>
-          <p>Pick as many as you like. <span class="mem-storage"></span></p>
-          <input class="input" type="search" aria-label="Find a system" placeholder="Find a system" maxlength="80" data-filter-consoles>
+          <p>Pick a few, or paste a list. <span class="mem-storage"></span></p>
+          <input class="input" type="search" aria-label="Find a system" placeholder="Try N64, GameCube, PS2" maxlength="1200" data-filter-consoles>
+          <p class="mem-list-limit" role="status" hidden>That list is too long. Paste it in smaller groups.</p>
+          <div class="mem-selected" hidden></div>
+          <div class="mem-filter-actions" hidden></div>
           <div class="mem-families" role="group" aria-label="Jump to a group"></div>
         </div>
         <div class="mem-console-grid"></div>
@@ -161,6 +169,11 @@ export async function rememberGames(view, stale) {
           <button class="link linkbtn" data-restore hidden></button></div>
         <div class="mem-range" hidden><label><input type="checkbox" id="mem-by" ${by?'checked':''}>Include earlier releases</label></div>
         <div class="mem-history"></div><p class="mem-guide"></p><div class="mem-network"></div><div class="mem-owned"></div>
+        <div class="mem-pick-tools" hidden>
+          <label>Find a pick<input type="search" class="input" maxlength="90" data-find-pick placeholder="Game or system"></label>
+          <button class="link linkbtn" type="button" data-clear-picks-search>Show all picks</button>
+          <p role="status"></p>
+        </div>
         <div class="mem-list"></div><div class="mem-elsewhere"></div>
         <div class="mem-end"></div><div class="mem-related"></div>
         <div class="mem-sources">
@@ -174,6 +187,7 @@ export async function rememberGames(view, stale) {
       </section>
       <section class="mem-review" hidden></section>
       <div class="mem-tray" hidden>
+        <div class="mem-undo" hidden><span role="status"></span><button type="button" class="link linkbtn" data-undo-remove>Undo removal</button></div>
         <p role="alert" class="mem-error" id="mem-error"></p>
         <div class="mem-tray-row"><button class="btn" data-mem-back>Selected</button><button class="btn primary" data-go>Review</button></div>
       </div>
@@ -191,7 +205,14 @@ export async function rememberGames(view, stale) {
     element?.focus({preventScroll:true});
     element?.scrollIntoView({block:'start'});
   };
-  function selectionStatus() {
+  function selectionStatus(added=false) {
+    const bar=q('.mem-selected');
+    bar.hidden=!chosen.size;
+    bar.innerHTML=Array.from(chosen,id=>`<button class="btn sm" type="button" data-unpick="${esc(id)}" aria-label="Remove ${esc(labels[id])} from my systems">${esc(labels[id])} <span aria-hidden="true">×</span></button>`).join('');
+    if (added && chosen.size) {
+      bar.scrollLeft=bar.scrollWidth;
+      bar.scrollTop=bar.scrollHeight;
+    }
     const button = q('[data-start-systems]');
     button.disabled = !chosen.size && !route.ids.length;
     button.textContent = chosen.size ? 'Show games' : route.ids.length ? 'Clear my systems' : 'Show games';
@@ -202,20 +223,28 @@ export async function rememberGames(view, stale) {
       : route.ids.length ? 'Your games and picks will stay.' : 'Pick a system.';
   }
   function drawGrid() {
-    const matches = systems.filter(s=>consoleMatches(s,selector.value));
+    const {matches,exact,unresolved}=consoleResults(systems,selector.value);
+    const multiple=/[,;]/.test(selector.value);
+    const free=exact.filter(id=>!chosen.has(id));
+    const bar=q('.mem-filter-actions');
+    bar.hidden=!selector.value.trim();
+    bar.innerHTML=(multiple && free.length ? `<button type="button" class="btn sm" data-use-list>Add ${plural(free.length,'matching system')}</button>` : '')+
+      '<button type="button" class="link linkbtn" data-show-systems>Show all systems</button>'+
+      (multiple && unresolved.length ? '<small>Check these names separately · '+esc(unresolved.join(', '))+'</small>' : '');
     grid.innerHTML = families.map((family,i)=>{
       const consoles=matches.filter(s=>s.family===family);
       if (!consoles.length) return '';
       return `<section><h3 tabindex="-1" id="mem-family-${i}">${esc(family)}</h3><div>${consoles.map(s=>
         `<button type="button" class="mem-console" data-console="${esc(s.key)}" aria-pressed="${chosen.has(s.key)}">
           ${systemArt(s.key)}<span>${esc(s.label)}</span><b aria-hidden="true">✓</b></button>`).join('')}</div></section>`;
-    }).join('') || '<p>No matching systems. Try a shorter name or <button class="link linkbtn" data-show-systems>show all systems</button>.</p>';
+    }).join('') || '<p>No matching systems. Try a shorter name.</p>';
     q('.mem-families').hidden = !!selector.value;
   }
   function chooseSystems() {
     choosing = true;
     chosen = new Set(route.ids);
     selector.value = '';
+    limitWarning.hidden=true;
     q('.mem-families').innerHTML = families.map((f,i)=>`<button type="button" class="btn sm" data-family="${i}">${esc(f)}</button>`).join('');
     drawGrid();
     selectionStatus();
@@ -231,25 +260,63 @@ export async function rememberGames(view, stale) {
     browse.hidden = false;
     actions();
   }
-  selector.oninput = drawGrid;
-  selector.onkeydown = e => {
-    if (e.key==='Enter' && grid.querySelectorAll('[data-console]').length===1) {
+  const limitWarning=q('.mem-list-limit');
+  selector.oninput = () => { limitWarning.hidden=true; drawGrid(); };
+  selector.onpaste = e => {
+    // Search inputs normally remove line breaks, joining "NES" and
+    // "SNES" into one word when someone pastes their list from Notes.
+    const text=e.clipboardData?.getData('text/plain');
+    if (!text) return;
+    const list=text.replace(/[\r\n\t]+/g,', ').replace(/,\s*,/g,',').trim().replace(/,\s*$/,'');
+    const {selectionStart:start,selectionEnd:end}=selector;
+    if (list.length+selector.value.length-(end-start)>selector.maxLength) {
       e.preventDefault();
-      grid.querySelector('[data-console]').click();
+      limitWarning.hidden=false;
+      return;
+    }
+    if (text===list) return;
+    e.preventDefault();
+    selector.setRangeText(list,start,end,'end');
+    selector.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  selector.onkeydown = e => {
+    if (e.isComposing || e.key!=='Enter') return;
+    const addList=q('[data-use-list]');
+    if (addList) {
+      e.preventDefault();
+      addList.click();
+      return;
+    }
+    if (grid.querySelectorAll('[data-console]').length===1) {
+      e.preventDefault();
+      const hit=grid.querySelector('[data-console]');
+      if (!chosen.has(hit.dataset.console)) hit.click();
       selector.select();
     }
   };
   chooser.onclick = e => {
     const b = e.target.closest('button');
     if (!b || !choosing || busy) return;
-    if (b.dataset.console) {
+    if (b.dataset.unpick || b.hasAttribute('data-use-list')) {
+      if (b.dataset.unpick) chosen.delete(b.dataset.unpick);
+      else for (const id of consoleResults(systems,selector.value).exact) chosen.add(id);
+      drawGrid();
+      selectionStatus(!b.dataset.unpick);
+      selector.focus({preventScroll:true});
+      if (!b.dataset.unpick) selector.select();
+    } else if (b.dataset.console) {
       const id = b.dataset.console;
       if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
       b.setAttribute('aria-pressed',String(chosen.has(id)));
-      selectionStatus();
+      selectionStatus(chosen.has(id));
+      if (/[,;]/.test(selector.value)) {
+        drawGrid();
+        grid.querySelector('[data-console="'+id+'"]')?.focus({preventScroll:true});
+      }
     } else if (b.dataset.family) focusOn(q('#mem-family-'+b.dataset.family));
     else if (b.hasAttribute('data-show-systems')) {
       selector.value = '';
+      limitWarning.hidden=true;
       drawGrid();
       selector.focus();
     } else if (b.hasAttribute('data-cancel-systems')) {
@@ -267,9 +334,12 @@ export async function rememberGames(view, stale) {
   };
   function visit(id, number, maybe=false) {
     if (!route.ids.includes(id)) return;
+    if (touring && id!==platform) cacheVisit();
     const change = !touring || id!==platform;
-    const pages = change ? sets(id) : pageOfGames;
-    const index = Math.max(0,Math.min(number ?? route.positions[id],pages.length-1));
+    const prior=change ? visits.get(id) : null;
+    const pages = change ? prior?.pages || sets(id) : pageOfGames;
+    const index = memoryPage(pages,number ?? route.positions[id]);
+    returnTo=null;
     route.active = id;
     route.positions[id] = index;
     draft.touring = touring = true;
@@ -279,12 +349,17 @@ export async function rememberGames(view, stale) {
     rememberPlace();
     if (change) {
       draft.by = by = q('#mem-by').checked = false;
-      switchSystem(id);
+      switchSystem(id,false,prior);
     } else draw();
     focusOn(q('.mem-trail h2'));
     q('.mem-steps [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
+  function cacheVisit() {
+    if (!loading && !failed && pageOfGames && route.ids.includes(platform))
+      visits.set(platform,{pages:pageOfGames,records,batches,page,more});
+  }
   function leaveTour(id) {
+    if (touring) cacheVisit();
     draft.touring = touring = draft.deciding = deciding = false;
     switchSystem(id);
     focusOn(search);
@@ -319,18 +394,23 @@ export async function rememberGames(view, stale) {
     intro.replaceChildren();
     const {ids,positions} = route, index = ids.indexOf(platform), n = positions[platform];
     const label = esc(labels[platform]), groupCount = sets(platform).length;
+    const groupNumbers=sets(platform).flatMap((g,i)=>g.games.length ? [i] : []);
     const note = deciding ? 'Only Played and Beat it go into your review.' :
       activeGroup?.extra ? `More from IGDB · Set ${n+1-groupCount}` :
-      activeGroup ? `Released ${activeGroup.years} · Set ${n+1} of ${groupCount}` : 'No suggestions on this system yet.';
+      activeGroup?.games.length ? `Released ${activeGroup.years} · Set ${groupNumbers.indexOf(n)+1} of ${groupNumbers.length}` :
+        activeGroup ? 'You already have every game in this starter list.' : 'No suggestions on this system yet.';
     trail.innerHTML = `<div class="mem-topline"><button type="button" class="link linkbtn" data-edit-systems>Change systems</button>
+        ${ids.length>4 ? '<button type="button" class="link linkbtn" data-expand-steps aria-expanded="false">Show all '+ids.length+' systems</button>' : ''}
         <button type="button" class="link linkbtn" data-browse-all>Search all games</button></div>
       <div class="mem-steps" role="group" aria-label="My systems" ${ids.length===1 ? 'hidden' : ''}>${ids.map(id=>
         `<button type="button" class="btn sm" data-visit="${esc(id)}"${id===platform && !deciding ? ' aria-current="step"' : ''}>${systemArt(id)}${esc(labels[id])}</button>`).join('')}</div>
       <header class="mem-feature">
         <div><small>${deciding ? 'All my systems' : ids.length===1 ? 'My system' : 'System '+(index+1)+' of '+ids.length}</small>
-          <h2 tabindex="-1">${deciding ? 'Maybe I played these' : label}</h2><p>${note}</p></div>
+          <h2 tabindex="-1">${deciding ? 'Maybe I played these' : label}</h2>
+          ${!deciding && !activeGroup?.extra && groupNumbers.length>1 ? `<select class="input mem-jump" data-jump-set aria-label="Browse games by release year">${groupNumbers.map(i=>option(i,'Released '+pageOfGames[i].years+' · Set '+(groupNumbers.indexOf(i)+1)+' of '+groupNumbers.length,i===n)).join('')}</select>` : `<p>${note}</p>`}</div>
         <div class="mem-console-art" aria-hidden="true">${systemArt(deciding ? 'all' : platform)}</div>
       </header>
+      ${returnTo ? `<button type="button" class="link linkbtn mem-link-back" data-source-set>← Back to ${esc(labels[returnTo.id])} · ${esc(returnTo.title)}</button>` : ''}
       <div class="mem-topline">
         <p>${deciding ? 'Remove anything you don’t recognize.' : ''}</p>
         <button type="button" class="link linkbtn" data-see-later></button>
@@ -355,17 +435,19 @@ export async function rememberGames(view, stale) {
   function turnPage() {
     if (deciding) return '<button class="btn" data-return-games>Back to '+esc(labels[platform])+'</button>';
     const i = route.ids.indexOf(platform), next = route.ids[i+1], n = route.positions[platform];
-    const forward = n+1 < pageOfGames.length;
-    const extras = pageOfGames[n+1]?.extra;
+    const ahead=memoryPage(pageOfGames,n,1);
+    const forward=ahead>=0;
+    const extras = pageOfGames[ahead]?.extra;
     const showSystem = !forward || extras;
-    const older = n>0 || i>0;
+    const older = memoryPage(pageOfGames,n,-1)>=0 || i>0;
     return `<div class="mem-turn">
       ${older ? '<button class="btn" data-prev-set>Previous</button>' : ''}
       ${forward ? '<button class="btn primary" data-next-set>'+(extras && !activeGroup.extra ? 'More from IGDB' : 'Next games')+' '+icon('chevR','ic-inline')+'</button>' :
         more ? '<button class="btn primary" data-more '+(loading ? 'disabled' : '')+'>'+(loading ? 'Looking…' : 'Find more games')+'</button>' : ''}
       ${!showSystem ? '' : next ? '<button class="btn'+(forward || more ? '' : ' primary')+'" data-visit="'+esc(next)+'">Next · '+esc(labels[next])+icon('chevR','ic-inline')+'</button>' :
         '<button class="btn" data-edit-systems>Add another system</button>'}
-      </div><button class="link linkbtn" data-browse-system>Browse all ${esc(labels[platform])} games</button>`;
+      </div>${!forward && !next && later.size ? '<button class="btn" data-finish-maybes>Review maybes ('+later.size+')</button>' : ''}
+      <button class="link linkbtn" data-browse-system>Browse all ${esc(labels[platform])} games</button>`;
   }
   function showCount() {
     q('.mem-result').textContent = resultCount + (loading && !onlyPicked ? ' · Checking IGDB…' : '');
@@ -376,10 +458,14 @@ export async function rememberGames(view, stale) {
     // Never query the next page for this sheet's controls.
     if (stale() || !view.contains(browse)) return;
     expand.hidden = !browse.classList.contains('mem-target') || onlyPicked || reviewing;
-    q('.mem-tray').hidden = choosing || (!picks.size && !onlyPicked && !error.textContent);
+    q('.mem-tray').hidden = choosing || (!picks.size && !onlyPicked && !error.textContent && !removed);
+    const undo=q('.mem-undo');
+    undo.hidden=!removed || reviewing || !!error.textContent;
+    if (removed) undo.querySelector('span').textContent=removed.game.title+' removed';
+    go.hidden=!!removed && !picks.size && !onlyPicked;
     go.disabled = busy || !picks.size;
     back.disabled = busy;
-    back.hidden = !reviewing && !onlyPicked && picks.size===1 && browse.classList.contains('mem-target') && visible.length===1 && picks.has(key(visible[0]));
+    back.hidden = !picks.size && !onlyPicked || !reviewing && !onlyPicked && picks.size===1 && browse.classList.contains('mem-target') && visible.length===1 && picks.has(key(visible[0]));
     back.textContent = reviewing ? 'Back' : onlyPicked ? 'Browse' : 'View picks';
     go.textContent = inspectSave ? 'Check recent fixes' : busy ? 'Working…' : (reviewing ? 'Save ' : 'Review ') + plural(picks.size,'game');
   }
@@ -500,6 +586,9 @@ export async function rememberGames(view, stale) {
     row.querySelector('.mem-quick-time').innerHTML=quickTime(pick.game,pick);
     const summary=row.querySelector('.mem-details summary');
     const facts=shortDetails(pick);
+    const note=row.querySelector('.mem-result-note');
+    const dest=summary.parentElement.open ? row.querySelector('.mem-feedback [role=status]') : summary;
+    if (note.parentElement!==dest) dest.prepend(note);
     summary.querySelector('span').textContent=facts ? 'Edit details' : 'Add time & details';
     summary.querySelector('small').textContent=facts || 'Optional';
     row.querySelector('.mem-extra').textContent=pick.invalid ? 'Enter a positive number or clear the hours.' :
@@ -565,9 +654,9 @@ export async function rememberGames(view, stale) {
   // year from a release, an achievement, a sync or another person's play.
   const remembered = owned.filter(g=>Number.isInteger(g.played_year) && !g.hidden).sort((a,b)=>a.played_year-b.played_year);
   function datesInPicks(g) {
-    return [...picks.values()].filter(p=>p.game.platform===g.platform && p.game.title!==g.title &&
-      p.part!=='gift' && p.year && Number(p.year)>=p.game.year && Number(p.year)<=current)
-      .map(p=>({title:p.game.title,platform:p.game.platform,year:p.game.year,played_year:Number(p.year),draft:true}));
+    return [...picks.values()].reverse().filter(p=>p.game.platform===g.platform && p.game.title!==g.title &&
+      (p.part!=='gift' || p.playYear) && Number(p.playYear || p.year)>=p.game.year && Number(p.playYear || p.year)<=current)
+      .map(p=>({title:p.game.title,platform:p.game.platform,year:p.game.year,played_year:Number(p.playYear || p.year),draft:true}));
   }
   function hints(g,pick) {
     if (isGift(pick.part)) return '<p class="mem-gift">'+(pick.playYear ? 'Only '+esc(pick.playYear)+' gets playtime. The finish date stays unknown.' : pick.part==='gift' ?
@@ -604,6 +693,7 @@ export async function rememberGames(view, stale) {
     const gift=isGift(pick?.part);
     const yearTitle=gift?'Which Christmas?':'When did you play?';
     const tag=pick && shortDetails(pick);
+    const note=pick ? `<strong class="mem-result-note">${said(pick)}</strong>` : '';
     const main=memoryGuides(g).main;
     return `<article class="mem-game" data-i="${i}" aria-label="${esc(g.title)}">
       <div class="mem-card"><div aria-hidden="true">${cover({title:g.title,cover_url:g.cover_url},sleeve(g.platform))}</div>
@@ -627,7 +717,7 @@ export async function rememberGames(view, stale) {
       ${pick ? `<div class="mem-edit">
         <div class="mem-quick-time">${quickTime(g,pick)}</div>
         <details class="mem-details" ${pick.open ? 'open' : ''}>
-          <summary><span>${tag?'Edit details':'Add time &amp; details'}</span> <small>${esc(tag || 'Optional')}</small></summary>
+          <summary>${pick.open?'':note}<span>${tag?'Edit details':'Add time &amp; details'}</span> <small>${esc(tag || 'Optional')}</small></summary>
           <div class="mem-fields">
             ${finished(pick.status) ? `<div class="mem-finish">
               <label><input type="checkbox" data-after ${pick.kept?'checked':''}>I kept playing after I beat it</label>
@@ -651,7 +741,7 @@ export async function rememberGames(view, stale) {
             </div>
             ${stars(g,pick)}
             <div class="mem-feedback">
-              <div role="status"><strong class="mem-result-note">${said(pick)}</strong>
+              <div role="status">${pick.open?note:''}
               <p class="mem-window">${timing(g,year,minutesOf(pick.hours),pick.until,pick.part,finishBy(pick),pick.playYear)}</p></div>
               <button type="button" class="btn sm" data-done>Done</button>
             </div>
@@ -659,14 +749,48 @@ export async function rememberGames(view, stale) {
         </details></div>` : ''}
     </article>`;
   }
+  const pickTools=q('.mem-pick-tools'), pickSearch=q('[data-find-pick]');
+  const perPage=12;
+  let pickOffset=0;
+  function showPicks() {
+    const phrase=fold(pickSearch.value);
+    // Use the same names here that worked in the picker. In particular
+    // "NES" must not select SNES, and "GBA SP" still means Game Boy Advance.
+    const hardware=phrase ? consoleResults(systems,pickSearch.value) : null;
+    const exact=hardware?.exact.length && !hardware.unresolved.length && !titlesInCatalog.has(phrase) && !/^\d+$/.test(phrase);
+    const search=phrase && !exact ? findTitle(pickSearch.value) : null;
+    const rows=visible.map((game,i)=>({game,i})).filter(({game})=>{
+      if (!phrase) return true;
+      if (exact) return hardware.exact.includes(game.platform);
+      return search.test(game) || hardware.matches.some(s=>s.key===game.platform);
+    });
+    pickOffset=Math.min(pickOffset,Math.floor(Math.max(0,rows.length-1)/perPage)*perPage);
+    const pageRows=rows.slice(pickOffset,pickOffset+perPage);
+    const last=pickOffset+pageRows.length;
+    pickTools.hidden=!phrase && visible.length<=6;
+    q('[data-clear-picks-search]').hidden=!phrase;
+    pickTools.querySelector('p').textContent=(rows.length>perPage ? (pickOffset+1)+'–'+last+' of '+rows.length+'. ' : '')+
+      (phrase ? 'Review includes all '+plural(visible.length,'pick')+'.' : '');
+    list.innerHTML=pageRows.map(({game,i})=>card(game,i)).join('') ||
+      '<div class="card mem-empty">'+(phrase ? 'No picks match your search.' : 'No games selected.')+'</div>';
+    q('.mem-end').innerHTML=rows.length<=perPage ? '' : `<div class="mem-turn">
+      ${pickOffset ? '<button class="btn" type="button" data-pick-page="-1">Previous picks</button>' : ''}
+      ${last<rows.length ? '<button class="btn primary" type="button" data-pick-page="1">Next picks</button>' : ''}</div>`;
+  }
+  pickSearch.oninput=()=>{
+    if (!onlyPicked || busy) return;
+    pickOffset=0;
+    showPicks();
+  };
   function draw() {
     drawTrail();
+    pickTools.hidden=true;
     const guided = touring && !onlyPicked;
     const needle = fold(query);
-    const match=memorySearch(query,systems);
+    const match=findTitle(query);
     const focused=browse.classList.contains('mem-target');
     const {choices,found:library,elsewhere,fromClues} = memoryShelf({items,owned,match,platform,year,by,query,focused});
-    if (!needle && platform==='all' && !year) {
+    if (!needle && platform==='all' && !year && !onlyPicked) {
       // A few familiar starting points before the mixed shelf. A saved
       // game still stays off the shelf, as do skipped and uncertain copies.
       const starters=['Super Mario 64','Golden Sun','Final Fantasy VII','GoldenEye 007','Metroid Fusion','Super Smash Bros. Melee','Sonic the Hedgehog','Super Mario World','Halo: Combat Evolved'];
@@ -736,7 +860,16 @@ export async function rememberGames(view, stale) {
     resultCount = found.length ? (count ? count+' to add · ' : '')+found.length+' in your library' : plural(count,'game');
     showCount();
     q('.mem-owned').innerHTML = found.length ? '<h3>Already in your library</h3>'+found.map(g=>`<a class="card mem-match" data-link href="/librarian/review?game=${g.id}"><span><b>${esc(g.library_title || g.title)}</b><small>${esc(g.platforms ? gameIdentity(g) : labels[g.platform]+' · '+g.year)}</small></span><span>Edit plays and dates ${icon('chevR','ic-inline')}</span></a>`).join('') : '';
-    list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${guided ? (deciding ? 'No more maybes. You can keep browsing or review the games you picked.' : activeGroup ? 'These games are already in your library.' : 'Browse all games to look for more releases.') : onlyPicked ? 'No games selected.' : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : needle ? 'No matches on this system with these filters.' : 'Try another year or search by title.'}</div>`);
+    if (onlyPicked) {
+      q('.mem-elsewhere').replaceChildren();
+      showPicks();
+      suggestions();
+      actions();
+      return;
+    }
+    list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${guided ? (deciding ? 'No more maybes. You can keep browsing or review the games you picked.' : activeGroup ? 'These games are already in your library.' : 'Browse all games to look for more releases.') : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : needle ? 'No matches on this system with these filters.' : 'Try another year or search by title.'}</div>`);
+    const spelling=needle && !guided && !onlyPicked && !focused && !loading && !found.length && !games.length && !year
+      ? memorySpelling(match.title,items.filter(g=>!match.platform || g.platform===match.platform)) : [];
     const alternatives = new Map();
     if (needle && !onlyPicked && !widened && !focused) {
       for (const g of [...items,...owned]) {
@@ -747,9 +880,11 @@ export async function rememberGames(view, stale) {
         }
       }
     }
-    q('.mem-elsewhere').innerHTML = alternatives.size ? '<h3>More matches</h3>' + [...alternatives].map(([k,names]) =>
+    q('.mem-elsewhere').innerHTML = !alternatives.size && spelling.length
+      ? '<h3>Did you mean…</h3>'+spelling.map(name=>`<button type="button" class="lr-hit" data-spelling="${esc(name)}">${esc(name)} ${icon('chevR','ic-inline')}</button>`).join('')
+      : alternatives.size ? '<h3>More matches</h3>' + [...alternatives].map(([k,names]) =>
       `<button type="button" class="lr-hit" data-other="${esc(k)}"><span><b>${k===platform ? 'All years on ' : ''}${esc(labels[k])}</b><small>${esc(names[0])}${names.length>1 ? ' + '+(names.length-1)+' more' : ''}</small></span>${icon('chevR','ic-inline')}</button>`).join('') : '';
-    q('.mem-end').innerHTML = onlyPicked ? '' : guided ? turnPage() : `
+    q('.mem-end').innerHTML = guided ? turnPage() : `
       ${available.length>visible.length ? `<button class="btn" data-local>Show more · ${available.length-visible.length} left</button>` : ''}
       ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
       ${browse.classList.contains('mem-target') || found.length ? '' : `<a class="link" data-link href="/librarian/dates?add=1${platform==='all' || widened ? '' : '&amp;system='+platform}&amp;title=${encodeURIComponent(match.title)}">Add a game by hand</a>`}
@@ -762,7 +897,7 @@ export async function rememberGames(view, stale) {
     const want = next ? page + 1 : 0;
     if (!next) { records = []; batches = []; saved = []; page = 0; more = false; limit = 24; lookupFailed = false; }
     failed = false;
-    const match=memorySearch(query,systems);
+    const match=findTitle(query);
     const focused=browse.classList.contains('mem-target');
     loading = igdb && (platform!=='all' || (across && fold(match.title).length>=2)) && (!match.platform || match.platform===platform) && !focused;
     draw();
@@ -797,7 +932,7 @@ export async function rememberGames(view, stale) {
       if (mine === token && !stale()) { loading = false; refresh(); }
     }
   }
-  function switchSystem(k, resume = false) {
+  function switchSystem(k, resume = false, prior = null) {
     clearTimeout(timer);
     platform = k;
     system.value = k;
@@ -814,10 +949,16 @@ export async function rememberGames(view, stale) {
     if (resume && years.some(y => String(y) === draft.year)) filter.value = draft.year;
     draft.year = year = filter.value;
     for (const b of view.querySelectorAll('[data-system]')) b.setAttribute('aria-pressed',String(b.dataset.system === k));
-    load();
+    if (prior) {
+      ++token;
+      ({records,batches,page,more}=prior);
+      loading=failed=lookupFailed=false;
+      saved=[];
+      draw();
+    } else load();
   }
   function changeSystem(k) {
-    draft.query=memorySearch(search.value,systems).title;
+    draft.query=findTitle(search.value).title;
     draft.year='';
     switchSystem(k,true);
   }
@@ -829,7 +970,7 @@ export async function rememberGames(view, stale) {
   filter.onchange = () => { clearTimeout(timer); loadWithFilters(); };
   function loadWithFilters() {
     query = search.value.trim();
-    const match=memorySearch(query,systems);
+    const match=findTitle(query);
     if (match.platform && match.platform!==platform) {
       draft.query=search.value;
       draft.year='';
@@ -871,8 +1012,8 @@ export async function rememberGames(view, stale) {
     if (!pick) return;
     const opening=e.target.open && !pick.open;
     pick.open=e.target.open;
+    updateTime(row,pick);
     if (pick.open) {
-      updateTime(row,pick);
       if (opening) {
         const tips=row.querySelector('.mem-tips:not(.mem-length)');
         if (tips) tips.outerHTML=hints(pick.game,pick);
@@ -944,18 +1085,44 @@ export async function rememberGames(view, stale) {
     describe(row,pick);
     error.textContent = '';
   });
+  trail.addEventListener('change',e=>{
+    if (!busy && e.target.hasAttribute('data-jump-set')) visit(platform,Number(e.target.value));
+  });
   browse.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || busy) return;
+    if (onlyPicked && b.hasAttribute('data-clear-picks-search')) {
+      pickSearch.value='';
+      pickSearch.oninput();
+      if (pickTools.hidden) (list.querySelector('button') || back).focus();
+      else pickSearch.focus();
+      return;
+    }
+    if (onlyPicked && b.dataset.pickPage) {
+      pickOffset+=Number(b.dataset.pickPage)*perPage;
+      showPicks();
+      focusOn(list.querySelector('button'));
+      return;
+    }
     if (b.hasAttribute('data-edit-systems')) return chooseSystems();
     if (b.dataset.visit) return visit(b.dataset.visit);
+    if (b.hasAttribute('data-expand-steps')) {
+      const expanded=q('.mem-steps').classList.toggle('mem-wrap');
+      b.setAttribute('aria-expanded',String(expanded));
+      b.textContent=expanded ? 'Collapse systems' : 'Show all '+route.ids.length+' systems';
+      return;
+    }
+    if (b.hasAttribute('data-source-set') && returnTo) return visit(returnTo.id,returnTo.number);
     if (b.dataset.relative) {
       const slot = b.dataset.relative;
       const game = candidates.get(slot);
       if (!game) return;
       const index = sets(game.platform).findIndex(group=>group.games.some(g=>memorySlot(g)===slot));
       if (index<0) return;
+      const from={id:platform,number:route.positions[platform],title:activeGroup?.years || 'More games'};
       visit(game.platform,index);
+      returnTo=from;
+      drawTrail();
       const card = q('[data-i="'+visible.findIndex(g=>memorySlot(g)===slot)+'"]');
       if (card) {
         card.tabIndex = -1;
@@ -967,17 +1134,24 @@ export async function rememberGames(view, stale) {
     }
     if (b.hasAttribute('data-browse-all')) return leaveTour('all');
     if (b.hasAttribute('data-browse-system')) return leaveTour(platform);
-    if (b.hasAttribute('data-see-later')) return visit(platform,undefined,!deciding);
+    if (b.hasAttribute('data-see-later') || b.hasAttribute('data-finish-maybes')) return visit(platform,undefined,!deciding);
     if (b.hasAttribute('data-return-games')) return visit(platform);
-    if (b.hasAttribute('data-next-set')) return visit(platform,route.positions[platform]+1);
+    if (b.hasAttribute('data-next-set')) return visit(platform,memoryPage(pageOfGames,route.positions[platform],1));
     if (b.hasAttribute('data-prev-set')) {
-      if (route.positions[platform]) return visit(platform,route.positions[platform]-1);
-      const prior = route.ids[route.ids.indexOf(platform)-1];
-      return visit(prior,sets(prior).length-1);
+      const n=memoryPage(pageOfGames,route.positions[platform],-1);
+      if (n>=0) return visit(platform,n);
+      return visit(route.ids[route.ids.indexOf(platform)-1]);
+    }
+    if (b.dataset.spelling) {
+      search.value = draft.query = b.dataset.spelling;
+      clearTimeout(timer);
+      loadWithFilters();
+      focusOn(search);
+      return;
     }
     if (b.dataset.other) {
       browse.classList.remove('mem-target');
-      draft.query = memorySearch(search.value,systems).title;
+      draft.query = findTitle(search.value).title;
       draft.year = '';
       switchSystem(b.dataset.other,true);
       const heading = q('.mem-heading h2');
@@ -1088,12 +1262,14 @@ export async function rememberGames(view, stale) {
     if (!b.matches('[data-maybe],[data-pick],[data-skip]')) return;
     if (b.hasAttribute('data-maybe')) {
       const slot = memorySlot(game);
+      if (removed && memorySlot(removed.game)===slot) removed=null;
       if (later.has(slot)) later.delete(slot); else later.set(slot,game);
       if (deciding) {
         draw();
         (list.querySelector('button') || q('[data-return-games]')).focus();
       } else {
         row.outerHTML = card(game,i);
+        actions();
         q('[data-i="'+i+'"] [data-maybe]').focus({preventScroll:true});
         showLater();
         suggestions();
@@ -1111,13 +1287,16 @@ export async function rememberGames(view, stale) {
       }
       later.delete(memorySlot(game));
       showLater();
+      if (removed && memorySlot(removed.game)===memorySlot(game)) removed=null;
       const win = b.dataset.pick === 'beaten';
       const same = win === finished(previous?.status);
       picks.set(id, {game,separate:!!check?.checked,status:same ? previous?.status || null : win ? 'beaten' : null,kept:win && !!previous?.kept,open:previous?.open,finish:same ? previous?.finish : undefined,rating:previous?.rating || '',
         routine:previous?.routine,playYear:previous?.playYear,year:previous?.year || '',until:previous?.until || '',part:previous?.part || '',hours:previous?.hours || '',invalid:previous?.invalid || false});
     } else if (previous) {
+      const index=Array.from(picks.keys()).indexOf(id);
       picks.delete(id);
       if (stalePick===id) return rerender();
+      removed={id,index,game,pick:previous};
     }
     else {
       skipped.add(game.platform + ':' + id);
@@ -1131,7 +1310,7 @@ export async function rememberGames(view, stale) {
     }
     if ((!previous && !b.dataset.pick) || (onlyPicked && !picks.has(id))) {
       draw();
-      (q(`[data-i="${Math.min(i,visible.length-1)}"] button`) || (onlyPicked ? back : q('[data-restore]'))).focus();
+      (q(`[data-i="${Math.min(i,visible.length-1)}"] button`) || (onlyPicked ? (list.querySelector('button') || back) : q('[data-restore]'))).focus();
       return;
     }
     row.outerHTML = card(game,i);
@@ -1151,6 +1330,27 @@ export async function rememberGames(view, stale) {
       if (delta > 0) window.scrollBy(0,Math.ceil(delta));
     }
   });
+  q('[data-undo-remove]').onclick = () => {
+    if (!removed || busy || reviewing || choosing) return;
+    const {id,index,game,pick}=removed;
+    removed=null;
+    const entries=Array.from(picks);
+    entries.splice(index,0,[id,pick]);
+    picks.clear();
+    for (const [k,v] of entries) picks.set(k,v);
+    if (onlyPicked) {
+      pickSearch.value='';
+      pickOffset=Math.floor(index/perPage)*perPage;
+    }
+    skipped.delete(game.platform+':'+id);
+    later.delete(memorySlot(game));
+    error.textContent='';
+    draw();
+    const i=visible.findIndex(g=>key(g)===id);
+    const target=i<0 ? go : q('[data-i="'+i+'"] [data-pick][aria-pressed=true]');
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'nearest'});
+  };
   back.onclick = () => {
     if (reviewing) {
       inspectSave = false;
@@ -1163,6 +1363,8 @@ export async function rememberGames(view, stale) {
       go.focus({preventScroll:true});
     } else {
       onlyPicked = !onlyPicked;
+      pickSearch.value='';
+      pickOffset=0;
       q('.mem-controls').hidden = onlyPicked;
       q('.mem-sources').hidden = onlyPicked;
       draw();
@@ -1173,6 +1375,8 @@ export async function rememberGames(view, stale) {
   function editPick(index,field) {
     if (reviewing) back.click();
     onlyPicked = true;
+    pickSearch.value='';
+    pickOffset=Math.floor(index/perPage)*perPage;
     q('.mem-controls').hidden = q('.mem-sources').hidden = true;
     draw();
     const card = q(`[data-i="${index}"]`);
@@ -1187,6 +1391,13 @@ export async function rememberGames(view, stale) {
     target?.scrollIntoView({block:'center'});
     target?.focus({preventScroll:true});
   }
+  review.onchange = e => {
+    if (!e.target.matches('[data-review-jump]') || !reviewing || busy || e.target.value==='') return;
+    const dest=review.querySelector('[data-edit="'+Number(e.target.value)+'"]');
+    e.target.value='';
+    dest?.focus({preventScroll:true});
+    dest?.closest('.mem-line')?.scrollIntoView({block:'center'});
+  };
   review.onclick = e => {
     const edit = e.target.closest('[data-edit]');
     if (!edit || busy || !reviewing) return;
@@ -1207,10 +1418,17 @@ export async function rememberGames(view, stale) {
         if (stale()) return;
         const delta = p.effect.total.after - p.effect.total.before;
         const chosen = Array.from(picks.values(), p => p.game);
-        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + rows.map((r,i) =>
+        const edition=(r,i)=>r.title+' · '+labels[r.platform]+' · '+chosen[i].year;
+        const jump=rows.length>6 ? `<div class="mem-review-tools">
+          <p>${plural(rows.length,'game')} · ${plural(new Set(rows.map(r=>r.platform)).size,'system')} · ${delta ? exactPlaytime(delta)+' added' : 'No hours added'}</p>
+          <select class="input" data-review-jump aria-label="Jump to a game">
+            <option value="">Jump to a game</option>
+            ${rows.map((r,i)=>({i,name:edition(r,i)})).sort((a,b)=>a.name.localeCompare(b.name)).map(x=>option(x.i,x.name)).join('')}
+          </select></div>` : '';
+        review.innerHTML = '<h2 tabindex="-1">Check your memories</h2>' + jump + rows.map((r,i) =>
           `<div class="mem-line mem-card"><div aria-hidden="true">${cover(chosen[i],sleeve(r.platform))}</div>
             <div><b>${esc(r.title)}</b><p><span>${esc(labels[r.platform])}</span> · Released ${chosen[i].year}</p>${r.confirm_separate ? '<p>New copy. Your saved game stays as it is.</p>' : ''}</div>
-            <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(r.title)}">Edit</button>
+            <button type="button" data-edit="${i}" class="btn sm ghost" aria-label="Edit ${esc(edition(r,i))}">Edit</button>
             <div class="mem-sentence"><strong>${outcome(r)}</strong>${totals(r) ? `<span>${esc(totals(r))}</span>` : ''}${r.rating ? `<span>You rated it ${r.rating/2} of 5.</span>` : ''}</div>
             ${otherCopy(chosen[i],labels)}${r.minutes && r.year && r.part!=='gift' ? '<p class="mem-window">'+timing(chosen[i],r.year,r.minutes,r.until,r.part,r.kept_playing ? null : r.status_year)+'</p>':''}</div>`
         ).join('') + `<div class="mem-impact"><b>${delta ? exactPlaytime(delta) + ' added to your lifetime total' : 'Your total playtime won’t change'}</b>

@@ -21,13 +21,52 @@ function words(text) {
   return (text.toLowerCase().replace(/['’]/g,'').match(/[\p{L}\p{N}\p{M}]+/gu) || [])
     .map(memoryKey).map(s=>Object.hasOwn(roman,s) ? String(roman[s]) : s==='brothers' ? 'bros' : s);
 }
-export function memorySearch(raw,systems=[]) {
+// These are ways people ask for the first game or for two versions
+// together. Keep them out of edition matching and saved game identities.
+const firstGames = new Map([
+  ['halo','Halo: Combat Evolved'],['zelda','The Legend of Zelda'],['mario bros','Super Mario Bros.'],
+  ['super mario bros','Super Mario Bros.'],['sonic','Sonic the Hedgehog'],['metroid','Metroid'],
+  ['final fantasy','Final Fantasy'],['resident evil','Resident Evil'],['metal gear solid','Metal Gear Solid'],
+  ['crash bandicoot','Crash Bandicoot'],['mega man','Mega Man'],['kingdom hearts','Kingdom Hearts'],
+  ['donkey kong country','Donkey Kong Country'],['pikmin','Pikmin'],['golden sun','Golden Sun'],
+]);
+function searchNames(title,terms) {
+  const names = new Set();
+  if (['one','1','i'].includes(terms.at(-1))) {
+    const first=firstGames.get(terms.slice(0,-1).join(' '));
+    if (first) names.add(memoryKey(first));
+  }
+  const pair=memoryKey(title.replace(/\s+(?:and|or)\s+/gi,' ')).match(/^pokemon(.+)$/);
+  if (pair) {
+    for (const [a,b] of [['red','blue'],['gold','silver'],['ruby','sapphire'],['x','y']]) {
+      if (pair[1]!==a+b && pair[1]!==b+a) continue;
+      for (const color of [a,b]) names.add('pokemon'+color+(color.length===1 ? '' : 'version'));
+    }
+  }
+  return names;
+}
+// Common hardware revisions share the same release catalog. Only a whole
+// model name can act as a system in the title search.
+const models = {
+  nes:['Original Nintendo','Original NES'],
+  ps1:['Original PlayStation','PS one','PS1 Slim','PlayStation One','PlayStation Classic'],
+  ps2:['PS2 Slim','PlayStation 2 Slim'], ps3:['PS3 Slim','PS3 Super Slim','PlayStation 3 Slim'],
+  ps4:['PS4 Slim','PlayStation 4 Slim','PlayStation 4 Pro'],ps5:['PS5 Slim','PlayStation 5 Pro'],
+  gba:['GBA SP','GBA Micro','Gameboy SP'], gbc:['Game Boy Colour'],gb:['GB Pocket','Original Game Boy','Original Gameboy DMG'],
+  nds:['DS Lite','Nintendo DS Lite','DSi XL','Nintendo DSi XL'],
+  '3ds':['3DS XL','2DS XL','New 3DS XL','Nintendo 3DS XL','New Nintendo 3DS XL','New Nintendo 2DS XL','Nintendo 2DS XL'],
+  x360:['Xbox 360 S','Xbox 360 Slim','Xbox 360 Elite'], xone:['Xbox 1'],
+  switch:['Nintendo Switch Lite','Nintendo Switch OLED'],wii:['Wii Mini'],
+};
+const aliasesOf=s=>[s.label,s.key,...(s.aliases || []),...(models[s.key] || [])];
+export function memorySearch(raw,systems=[],exactTitles) {
   const labels=new Map([['xbox','xbox_og'],['playstation1','ps1'],['psx','ps1'],['ngc','gamecube'],['gcn','gamecube'],['nintendogamecube','gamecube']]);
-  for (const s of systems) for (const name of [s.label,s.key,...(s.aliases || [])]) labels.set(memoryKey(name),s.key);
+  for (const s of systems) for (const name of aliasesOf(s)) labels.set(memoryKey(name),s.key);
   let parts=raw.trim().split(/\s+/), platform='', also=null;
   // Only strip a complete console name at either end. "64" is part of
   // Mario 64. A console at the start of a title can also be a filter.
-  for (let n=Math.min(4,parts.length);n>0 && !platform;n--) {
+  const isTitle=exactTitles?.has(memoryKey(raw));
+  for (let n=Math.min(5,parts.length);n>0 && !platform && !isTitle;n--) {
     // ("32X Star Wars Arcade": the console is the one in front)
     const ends=memoryKey(parts.slice(-n).join(''))==='arcade' ? [0,parts.length-n] : [parts.length-n,0];
     for (const start of ends) {
@@ -60,7 +99,10 @@ export function memorySearch(raw,systems=[]) {
   }
   const title=parts.join(' ');
   const needle=memoryKey(title);
-  const terms=words(title.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
+  const numberWords={two:'2',three:'3',four:'4',five:'5',six:'6',seven:'7',eight:'8',nine:'9'};
+  const spoken=title.replace(/\bsixty[ -]four$/i,'64').replace(/\s(two|three|four|five|six|seven|eight|nine)$/i,(_,n)=>' '+numberWords[n.toLowerCase()]);
+  const terms=words(spoken.replace(/\b(ff|gta|mgs|thps|oot)(?=\b|\d)/gi,s=>short[s.toLowerCase()]+' '));
+  const alternatives=searchNames(title,terms);
   const numbered=terms.some(t=>/^\d+$/.test(t));
   const test=g=>{
     // "Star Wars Arcade" and "Atari Coll" are titles.
@@ -68,11 +110,13 @@ export function memorySearch(raw,systems=[]) {
     if (also?.platform && also.test(g)) return true;
     if (platform && g.platform!==platform) return false;
     if (!needle) return !!platform && !title;
+    if (alternatives.has(memoryKey(g.title))) return true;
     return [g.title,...(g.aliases || [])].some(s=>{
       const name=memoryKey(s);
       if (name===needle || (!numbered && !/\d/.test(needle) && name.includes(needle))) return true;
       const tokens=words(s);
-      return terms.length>0 && terms.every(t=>tokens.some(w=>/^\d+$/.test(t) ? w===t : w.includes(t)));
+      return terms.length>0 && terms.every(t=>tokens.some(w=>/^\d+$/.test(t) ? w===t : w.includes(t)) ||
+        (!numbered && t.length>=5 && name.includes(t)));
     });
   };
   // Recognition cues belong only to browsing. A hint never identifies a
@@ -307,10 +351,74 @@ export function memorySystems(systems, input) {
 }
 
 export function consoleMatches(system, text) {
-  const names = [system.key,system.family,system.label,...(system.aliases || []),
-    system.key==='ps1' ? 'PSX' : '',system.key==='gba' ? 'GBA SP' : ''].map(memoryKey);
-  const join = memoryKey(system.family+' '+system.label);
-  return text.trim().split(/\s+/).map(memoryKey).every(term=>names.some(t=>t.includes(term)) || join.includes(term));
+  const names = [...aliasesOf(system),system.family,system.family+' '+system.label].map(memoryKey);
+  const phrase=memoryKey(text);
+  return names.some(n=>n.includes(phrase)) || text.trim().split(/\s+/).map(memoryKey).every(term=>names.some(t=>t.includes(term)));
+}
+
+// Resolve an exact hardware name before searching fragments. A family
+// such as "Xbox" still shows all of its generations. Do not select an
+// ambiguous model when somebody pastes a list.
+export function consoleResults(systems,text) {
+  const parts=text.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean);
+  if (!parts.length) return {matches:systems,exact:[],unresolved:[]};
+  const exact=new Set(), matches=new Set(), unresolved=[];
+  for (const part of parts) {
+    const clean=part.replace(/^(?:the|my)\s+/i,'');
+    const term=memoryKey(clean);
+    const family=['nintendo','playstation','ps','sony','sonyplaystation','xbox','microsoftxbox','sega','atari','gameboy','nintendogameboy'].includes(term);
+    const brand=term.match(/^(sony|microsoft|nintendo|sega|atari)(.+)$/);
+    const direct=family || !term ? [] : systems.filter(s=>{
+      const names=aliasesOf(s).map(memoryKey);
+      if (names.includes(term)) return true;
+      // Only expand a maker for hardware from that maker, never "Sony NES".
+      const makerKey=brand && ({sony:'playstation',microsoft:'xbox'}[brand[1]] || brand[1]);
+      return brand && memoryKey(s.family).startsWith(makerKey) && names.includes(brand[2]);
+    });
+    const found=direct.length ? direct : systems.filter(s=>term==='ps' || term==='sony' || term==='sonyplaystation' ? s.family==='PlayStation' :
+      term==='gameboy' || term==='nintendogameboy' ? ['gb','gbc','gba'].includes(s.key) :
+      term==='microsoftxbox' ? s.family==='Xbox' : !!term && consoleMatches(s,clean));
+    if (direct.length===1) exact.add(direct[0].key);
+    else unresolved.push(part);
+    for (const sys of found) matches.add(sys);
+  }
+  return {matches:[...matches],exact:[...exact],unresolved};
+}
+
+// Only propose spelling corrections after title and clue searches failed.
+// The player must select one before a card appears. Never use spelling
+// distance to identify a copy, a sequel or a saved game.
+export function memorySpelling(title,items) {
+  const terms=words(title);
+  if (terms.length>10 || !terms.some(t=>t.length>=4 && !/\d/.test(t))) return [];
+  function near(a,b) {
+    if (a===b) return true;
+    if (Math.min(a.length,b.length)<(terms.length>1?3:4) || Math.abs(a.length-b.length)>1 || /\d/.test(a+b)) return false;
+    if (b.length>a.length) [a,b]=[b,a];
+    let i=0;
+    while (a[i]===b[i]) i++;
+    if (a.length!==b.length) return a.slice(i+1)===b.slice(i);
+    if (a.slice(i+1)===b.slice(i+1)) return true;
+    // Adjacent keys swapped, or one letter typed a character too late.
+    let j=a.length-1;
+    while (a[j]===b[j]) j--;
+    return j-i<=2 && (a[i]+a.slice(i+1,j+1)===b[j]+b.slice(i,j) ||
+      b[i]+b.slice(i+1,j+1)===a[j]+a.slice(i,j));
+  }
+  const names=new Set();
+  for (const g of items) {
+    if (g.hidden) continue;
+    for (const name of [g.title,...(g.aliases || [])]) {
+      const tokens=words(name);
+      let errors=0;
+      if (terms.every(t=>tokens.includes(t) || (++errors===1 && tokens.some(w=>near(t,w)))) && errors===1) {
+        names.add(g.title);
+        break;
+      }
+    }
+    if (names.size===3) break;
+  }
+  return [...names];
 }
 
 // Lead with recognizable titles within the group. These are editorial
@@ -343,6 +451,16 @@ export function memoryGroups(platform, items, owned) {
       games:set.filter(g=>!known.has(memorySlot(g))).sort((a,b)=>position(a)-position(b))});
   }
   return groups;
+}
+
+// Bookmarks refer to stable groups of releases. Keep their indexes, but
+// don't send a returning player through pages containing only saved games.
+export function memoryPage(groups,at,step=0) {
+  const i=Math.min(Math.max(0,Number.isSafeInteger(at) ? at : 0),Math.max(0,groups.length-1));
+  if (!step && groups[i]?.games.length) return i;
+  if (step>=0) for (let n=i+1;n<groups.length;n++) if (groups[n].games.length) return n;
+  if (step<=0) for (let n=i-1;n>=0;n--) if (groups[n].games.length) return n;
+  return step ? -1 : 0;
 }
 
 // A late catalog reply may add a jacket to a particular release. It must

@@ -170,3 +170,86 @@ for (const runtime of ['server','ios']) test('My systems • distinguish a Chris
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
 });
+
+for(const runtime of ['server','ios']) test('My systems • a long visit with an accidental removal and one late edit on '+runtime,{skip:skipReason || false},async t=>{
+  const {page,rec,s}=await fixture(t,runtime);
+  await page.setViewportSize({width:320,height:680});
+  const click=sel=>page.locator(sel).click();
+  const card=title=>page.getByRole('article',{name:title,exact:true});
+  const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  await page.goto(s.origin+'/librarian/remember');
+  await waitView(page);
+  await click('.mem-intro [data-edit-systems]');
+  const filter=page.getByLabel('Find a system',{exact:true});
+  await filter.fill('NES');
+  assert.equal(await page.locator('[data-console]').count(),1);
+  await filter.selectText();
+  const pasteList=text=>filter.evaluate((field,list)=>{
+    const clipboardData=new DataTransfer();
+    clipboardData.setData('text/plain',list);
+    return field.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
+  },text);
+  assert.equal(await pasteList('x'.repeat(1201)),false);
+  assert.equal(await filter.inputValue(),'NES');
+  assert.ok(await page.locator('.mem-list-limit').isVisible());
+  assert.equal(await pasteList('Sony PS2\nNES\r\nSuper Nintendo\tN 64\nPS one\nGBA SP\nNintendo DS Lite\nunknown model'),false);
+  assert.equal(await filter.inputValue(),'Sony PS2, NES, Super Nintendo, N 64, PS one, GBA SP, Nintendo DS Lite, unknown model');
+  assert.ok(await page.locator('.mem-list-limit').isHidden());
+  await click('[data-use-list]');
+  assert.equal(await page.locator('[data-unpick]').count(),7);
+  assert.match(await page.locator('.mem-filter-actions').innerText(),/unknown model/);
+  await fits();
+  await click('[data-start-systems]');
+  await click('[data-expand-steps]');
+  await fits();
+  for(const id of ['ps2','nes','snes','n64','ps1','gba','nds']){
+    await click('.mem-steps [data-visit="'+id+'"]');
+    await click('[data-i="0"] [data-pick=beaten]');
+    await click('[data-i="1"] [data-pick=played]');
+    if(id==='gba'){
+      await card('Golden Sun').locator('[data-quick-time]').click();
+      await card('Advance Wars').locator('[data-maybe]').click();
+      await page.locator('[data-relative]').filter({hasText:'Dark Dawn'}).click();
+      await click('[data-source-set]');
+      assert.equal(await page.locator('.mem-feature h2').innerText(),'Game Boy Advance');
+    }
+    await fits();
+  }
+  assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
+  await click('[data-mem-back]');
+  assert.equal(await page.locator('.mem-game').count(),12);
+  for (const alias of ['GBA SP','NES','Sony PS2','PS one','Nintendo DS Lite']){
+    await page.locator('[data-find-pick]').fill(alias);
+    assert.equal(await page.locator('.mem-game').count(),2,alias);
+  }
+  await page.locator('[data-find-pick]').fill('Golden Sun');
+  await card('Golden Sun').locator('[data-skip]').click();
+  assert.equal(await page.locator('.mem-game').count(),1);
+  await click('[data-undo-remove]');
+  assert.match(await card('Golden Sun').locator('summary').innerText(),/22h/);
+  await click('[data-pick-page="1"]');
+  assert.equal(await page.locator('.mem-game').count(),2);
+  await click('[data-go]');
+  assert.ok((await page.locator('[data-review-jump] option').allTextContents()).includes('Golden Sun · Game Boy Advance · 2001'));
+  await page.locator('[data-review-jump]').selectOption('13');
+  await click('[data-edit="13"]');
+  await page.locator('[data-i="13"] [data-hours]').fill('4.5');
+  await click('[data-go]');
+  await page.locator('.mem-review').waitFor();
+  assert.equal(await page.locator('.mem-line').count(),14);
+  assert.doesNotMatch(await page.locator('.mem-review').innerText(),/Advance Wars/);
+  await fits();
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+  await click('[data-go]');
+  await page.locator('.lr-continue').waitFor();
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,14);
+  assert.equal(s.db.prepare('SELECT sum(playtime_min) n FROM entries').get().n,1590);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM play_days').get().n,0);
+  assert.equal(await page.locator('.lr-receipts .lr-hit:visible').count(),5);
+  await click('.lr-receipts summary');
+  assert.equal(await page.locator('.lr-receipts .lr-hit:visible').count(),14);
+  assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
+  assert.deepEqual(invariantViolations(s.db),[]);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(rec.consoleErrors,[]);
+});

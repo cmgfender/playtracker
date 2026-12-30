@@ -50,3 +50,27 @@ The editor uses the whole row for the selected game. The status can stand alone.
 node --test --test-concurrency=1 test/librarian-*.test.js test/classics.test.js test/consoles.test.js test/brand-seam.test.js test/page-change-css.test.js test/touch.test.js test/import-*.test.js test/transfer*.test.js test/suite/{playthroughs,librarian,import-export,adversarial-history}.test.js
 node --test --test-concurrency=1 test/suite/ui-e2e-my-systems.test.js
 ```
+
+## Rebuilding a library across decades
+
+### Findings and fixes
+
+- Names people type on the box were easy to miss. “NES” included SNES and “Sony PS2” returned nothing. Prefer exact names and common hardware revisions. A pasted list handles line breaks and repeated systems. Family names like Xbox still require a choice. Overlong pastes show a message and leave the existing field intact.
+- Some titles were parsed as system filters. Search now recognizes every full built-in game name. Spelling suggestions require a tap and never identify a saved copy. A search for “Pokémon Red and Blue” presents separate versions. Selecting Red leaves Blue unselected.
+- Returning players could land on a whole set of games already saved. Browse past those sets in both directions while preserving the original grouping. Keep partially saved sets visible, let players jump to release years and provide a way back after following a series suggestion.
+- A collapsed card hid the confirmation after **Beat it**. The card now shows the outcome when closed and moves it into the editor when open. Removing a pick now offers **Undo removal** with hours, choices and original order intact.
+- Finding one late mistake took a long scroll. **View picks** uses short pages and recognizes hardware names from the picker. The review still covers the whole batch and can jump by title, system and release year. After saving, the receipt shows five games first and can expand.
+- A server update could refresh a long, unfinished visit. Defer automatic reloads during a visit with unsaved choices. Request the browser's leave warning for pending picks where supported. A forced quit or reload can still lose unsaved games and Maybes.
+- Prior checks caught a corner radius outside the design scale and a test that could choose any of three fields. Use the existing 16px radius and target the play-year field by its visible label.
+
+### Verification
+
+- Node 26.15.1 passed all 1,865 checks in the related suites with zero skips. These include 136 new tests plus two design checks. The tests cover all 658 title searches, empty, partial and fully saved groups for all 88 systems, and independent preview, save and Undo checks on the two engines.
+- A separate page walkthrough on both engines used 15 systems, 30 games and a Maybe. It searched by the original console names, restored a removal, edited the 30th pick, checked 15 beaten games and 74 hours, verified no invented days and undid the entire batch. Further walkthroughs covered the 48 additional catalog results, a delayed response, a failed save and the Golden Sun pair. Fixtures used temporary libraries and an in-process transport.
+- Desktop Safari ran an offline preview with synthetic games. Twelve console names pasted on separate lines resolved in order. Across 18 steps at 390 and 320 pixels and at 320 pixels with doubled text, the page stayed within the available width. A 14-game review included seven systems and 26h 30m after a late edit.
+- The browser suite includes the corresponding narrow layout, paste, filtering, receipt and navigation checks for Chromium in CI. The local environment could not open the browser suite's loopback listener. No production data or physical iPhone was used.
+
+```sh
+node --test --test-concurrency=1 test/librarian-*.test.js test/classics.test.js test/consoles.test.js test/brand-seam.test.js test/page-change-css.test.js test/touch.test.js test/import-*.test.js test/transfer*.test.js test/suite/{playthroughs,librarian,import-export,adversarial-history,size-scale}.test.js
+node --test --test-concurrency=1 test/suite/ui-e2e-{my-systems,quick-log,librarian-journeys}.test.js
+```

@@ -91,6 +91,7 @@ export async function librarianHome(view, stale) {
   const saved=state.savedMemory;
   delete state.savedMemory;
   const picks = state.memoryDraft?.picks.size;
+  const receipt = r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`;
   const [review,dupes,dates,remember,checkup,fixes] = sections;
   // The large card is whatever needs you most: hours to check, then dates, then
   // possible duplicates. A small library is invited to remember more games.
@@ -108,7 +109,8 @@ export async function librarianHome(view, stale) {
       <a class="btn sm" href="/game/${saved.id}" data-link>View game</a></section>`
       : saved?.count ? `<section class="card lr-receipts">
         <a class="lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>
-        ${saved.receipts.map(r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
+        ${saved.receipts.slice(0,5).map(receipt).join('')}
+        ${saved.count>5 ? `<details><summary>Show ${saved.count-5} more saved games</summary>${saved.receipts.slice(5).map(receipt).join('')}</details>` : ''}
       </section>` : ''}
     ${saved?.systems ? `<a class="btn lr-continue" data-link href="/librarian/remember?systems=1">Keep browsing my systems · ${esc(saved.systems)} ${icon('chevR','ic-inline')}</a>` : saved?.again ? `<a class="btn lr-continue" data-link href="/librarian/remember?system=${encodeURIComponent(saved.again)}">Keep browsing ${esc(saved.platform || saved.receipts[0].platform)} ${icon('chevR','ic-inline')}</a>` : ''}
     <div class="lr-lookup" role="search" aria-label="Tidy up">

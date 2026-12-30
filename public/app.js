@@ -2413,8 +2413,11 @@ async function probeServer() {
   if (state.offline) scheduleReconnect();
 }
 // Mobile browsers can suspend timers as soon as the app is backgrounded.
+// A batch can span several trips to other pages. Keep the same document
+// through an update until the player saves or removes their choices.
+const unsavedMemories = () => !!(state.memoryDraft?.picks?.size || state.memoryDraft?.saving);
 window.addEventListener('beforeunload', e => {
-  if (state.noteDrafts?.size) { e.preventDefault(); e.returnValue = true; }
+  if (state.noteDrafts?.size || unsavedMemories()) { e.preventDefault(); e.returnValue = true; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -2493,7 +2496,7 @@ async function lookForUpdate() {
 /** Loads the page at the new address whole, unless that would lose something: a note being saved, an Undo on offer. */
 function renewed() {
   lookForUpdate();
-  if (!newer || state.noteDrafts?.size || $('#toasts .toast-act')) return false;
+  if (!newer || state.noteDrafts?.size || unsavedMemories() || state.memoryLater?.size || state.savedMemory || $('#toasts .toast-act')) return false;
   // once for each update: something in between that keeps an old copy must not load every page twice
   try {
     if (sessionStorage.getItem('vestigo-files') === newer) return false;

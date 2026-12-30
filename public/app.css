@@ -5478,11 +5478,13 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 .mem-details[open] summary::after { transform:rotate(225deg); margin-top:6px }
 .mem-edit .mem-details summary small { margin:0; font-size:.8125rem; overflow-wrap:anywhere }
 .mem-details[open] summary small { display:none }
+.mem-details summary .mem-result-note { display:block; flex-basis:100%; font-size:.875rem; font-weight:600; color:var(--text) }
+.mem-details summary .mem-result-note::before { content:"✓ "; color:var(--accent-ink) }
 .mem-details[open] summary span { display:none }
 .mem-details[open] summary::before { content:"Hide details" }
 .mem-details[open] .mem-fields { margin:0; gap:12px; overflow-wrap:anywhere }
 .mem-columns { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)) }
-.mem-duration,.mem-dates { min-width:0; display:flex; flex-direction:column; gap:10px; padding:clamp(12px,2cqi,22px); background:var(--bg2); border-radius:15px; border:1px solid var(--line) }
+.mem-duration,.mem-dates { min-width:0; display:flex; flex-direction:column; gap:10px; padding:clamp(12px,2cqi,22px); background:var(--bg2); border-radius:16px; border:1px solid var(--line) }
 .mem-duration h4,.mem-dates h4 { margin:0; color:var(--text); font-size:1.125rem; line-height:1.25; letter-spacing:-.025em }
 .mem-columns select.input { padding-inline-end:34px }
 .mem-columns .input { height:auto; min-height:max(46px,2em); padding-block:6px }
@@ -5542,3 +5544,31 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 @media (hover:hover) {
   .mem-guides button:hover,.mem-console:hover { border-color:var(--accent-ink) }
 }
+
+.mem-selected,.mem-filter-actions { display:flex; align-items:center; gap:6px; margin:8px 0 12px; flex-wrap:wrap; min-width:0 }
+.mem-selected { overflow:auto; flex-wrap:nowrap; padding:2px 2px 6px; scroll-snap-type:x proximity }
+.mem-selected .btn { flex:none; max-width:100%; scroll-snap-align:start; background:var(--shelf-tint); color:var(--accent-ink); border:1px solid var(--line) }
+.mem-selected .btn,.mem-filter-actions button { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; height:auto }
+.mem-selected span { font-size:1.125rem }
+@media (min-width:760px) {
+  .mem-selected { flex-wrap:wrap; max-height:10rem; scroll-snap-type:none }
+}
+.mem-filter-actions small { color:var(--muted); overflow-wrap:anywhere; width:100% }
+.mem-filter-actions .linkbtn { font-size:.9375rem }
+
+.mem-steps.mem-wrap { flex-wrap:wrap; overflow:visible; padding-bottom:10px }
+.mem-feature>div:first-child { min-width:0 }
+.mem-feature .mem-jump { max-width:100%; width:auto; margin-top:8px; min-height:44px; font-size:1rem; text-overflow:ellipsis }
+.mem-link-back { max-width:100%; white-space:normal; text-align:left }
+.mem-undo { display:flex; align-items:center; gap:10px; font-size:.9375rem; justify-content:space-between }
+.mem-undo span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mem-undo button { flex:none; max-width:60%; text-align:right }
+.mem-tray:has(.mem-undo:not([hidden])) .mem-tray-row:has([data-go][hidden]) { display:none }
+.mem-tray:has(.mem-undo:not([hidden])) { padding-block:6px }
+
+.mem-pick-tools,.mem-review-tools { display:flex; align-items:end; flex-wrap:wrap; gap:6px 12px; margin:12px 0 16px }
+.mem-pick-tools label,.mem-review-tools select { min-width:0; max-width:100%; flex:1 1 16rem; font-size:.9375rem }
+.mem-pick-tools .input,.mem-review-tools select.input { height:auto; min-height:46px; font-size:1rem; text-overflow:ellipsis; margin-top:6px; padding-block:8px }
+.mem-pick-tools p,.mem-review-tools p { flex-basis:100%; font-size:.9375rem; margin:0; color:var(--muted); overflow-wrap:anywhere }
+.mem-pick-tools p:empty { display:none }
+.lr-receipts summary { color:var(--accent-ink); min-height:44px; cursor:pointer; padding-block:12px }
