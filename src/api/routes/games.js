@@ -15,9 +15,9 @@ import { statusSuggestions, suggestKey } from '../../services/statussuggest.js';
 import { markPlayingNow, hasPlay } from '../../services/status.js';
 import { manualDestination, manualGame, dateTypedPlay } from '../../services/classics.js';
 import { earliestLaunch } from '../../services/release-evidence.js';
-import { EVER_FINISHED_SQL, compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
+import { EVER_FINISHED_SQL, compareDates, whenWords, checkDates, writeDates, stampStatusDate, gameDates, firstPlayPrecision, DATE_FIELDS, DATE_COL, STATUS_DATE, STATUS_GUIDE, GUIDE_NOTES, STAMP_DAYS } from '../../services/statusdates.js';
 import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../services/playthroughs.js';
-import { LENGTHS, RATED, ACHIEVED, namesOf, releasedIn, mainStories, bestAchievements, gameSystems, consolesIn, idsWhere, filterChoices } from '../../services/library-filters.js';
+import { LENGTHS, RATED, ACHIEVED, namesOf, releasedIn, mainStories, bestAchievements, gameSystems, consolesIn, idsWhere, startDays, dayNumber, filterChoices } from '../../services/library-filters.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes } from '../../util.js';
 import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, GAME_SORTS_REVERSED, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
@@ -53,6 +53,11 @@ const SORT_FACT = {
 };
 function withFacts(db, items, sort, values) {
   if (!items.length) return items;
+  if (sort === 'started') return items.map((g) => {
+    const s = values.get(g.id);
+    const on = s?.guess ? firstPlayPrecision(db, g.id, s.on) : s?.on;
+    return on ? { ...g, fact: { started_on: on, ...(s.guess ? { guess: true } : {}) } } : g;
+  });
   if (values) return items.map((g) => (values.has(g.id) ? { ...g, fact: sort === 'length' ? { length: values.get(g.id) } : { achievements: values.get(g.id) } } : g));
   if (!Object.hasOwn(SORT_FACT, sort)) return items;
   const rows = new Map(db.prepare(`SELECT g.id, COALESCE(g.beaten_on, g.completed_on) finished_on, m.release_date, m.rating igdb_rating
@@ -193,7 +198,7 @@ export function register(r, app, ctx) {
     const match = q.sort === 'match' && q.q;
     const order = match && close ? '(SELECT key FROM json_each(?) WHERE value = g.id)' : match
       ? `CASE WHEN g.title = ? COLLATE NOCASE THEN 0 WHEN g.norm_title = ? THEN 1 ELSE 2 END, ${GAME_SORTS.recent}`
-      : sortOf(q.sort) || (q.sort === 'length' || q.sort === 'achievements' ? GAME_SORTS.recent : null) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
+      : sortOf(q.sort) || (['length', 'achievements', 'started'].includes(q.sort) ? GAME_SORTS.recent : null) || sortOf(settings.get('default_library_sort')) || GAME_SORTS.recent;
     const rank = match && close ? [close] : match ? [q.q, normalizeTitle(q.q)] : [];
     const limit = Math.min(5000, Math.max(1, toInt(q.limit, 100)));
     const offset = clamp(q.offset, 0, 0, 1e9);
@@ -205,11 +210,11 @@ export function register(r, app, ctx) {
     const items = memo(db, `games:${cacheKey}:${q.sort}:${back}:${order}:${limit}:${offset}:${identify}`, () => {
       // which games are on the page, in order, then what each of them shows
       const inOrder = db.prepare(`${gameOrderSQL(source, `${conditions} ${order}`)} ${conditions} ORDER BY ${order} LIMIT ? OFFSET ?`);
-      const byValue = q.sort === 'length' ? mainStories(db) : q.sort === 'achievements' ? bestOf() : null;
+      const byValue = q.sort === 'length' ? mainStories(db) : q.sort === 'achievements' ? bestOf() : q.sort === 'started' ? startDays(db, source, source ? values : []) : null;
       let ids;
       if (byValue) {
-        // shortest first, most achievements first; a game without a value last, whichever way round
-        const of = (g) => { const v = byValue.get(g.id); return v == null ? null : q.sort === 'length' ? v : -v.unlocked / v.total; };
+        // shortest first, most achievements first, started last first; a game without a value last, whichever way round
+        const of = (g) => { const v = byValue.get(g.id); return v == null ? null : q.sort === 'length' ? v : q.sort === 'started' ? -dayNumber(v.on) : -v.unlocked / v.total; };
         const way = back ? -1 : 1;
         const all = inOrder.all(...args, ...rank, -1, 0).map((g) => ({ id: g.id, v: of(g) }));
         all.sort((a, b) => (a.v == null) - (b.v == null) || (a.v - b.v) * way);
@@ -231,7 +236,7 @@ export function register(r, app, ctx) {
       return rows.map(({ letter, n }) => { const at = { letter, offset: from }; from += n; return at; });
     }) : null;
     return { total: totals.n, total_minutes: totals.m, max_minutes: totals.mx, limit, offset, items, ...(letters ? { letters } : {}), ...(close ? { close: true } : {}), ...(source ? { scope: 'source' } : {}) };
-  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|finished (your finish date)|length (typical main story, shortest first)|achievements (best copy, most first)|igdb (IGDB rating)|reviews (Steam’s players, best first; each game then has steam_reviews)|match (exact title first when searching). released, finished, length, achievements and igdb give each game a fact with what they go by', reverse: 'true = the other way round; games without the thing sorted by stay last', letters: 'true with sort=title adds letters: [{ letter, offset }], where each starts in the whole list (# figures and signs, … anything past Z)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', idle: 'true = last played more than a year ago', unfinished: 'true = played, not finished, dropped or a wish', length: 'short (under 5 h)|medium (5-15 h)|long (15-40 h)|huge (40 h and more) by IGDB’s typical main story, comma list', console: 'x360|ps3|…, comma list: a copy on any of them (a title Xbox lists for several is on each)', released: '1990s|2015, comma list (IGDB)', rated: 'good (4 stars and up)|fair (3 to 3.5)|poor (less)|none, comma list', achievements: 'all|nearly (80% and more), comma list', limit: 'max 5000 (default 100)', offset: '' } });
+  }, { summary: 'List / search the library (paginated)', query: { q: 'search', close: 'true: when no title has those words, the closest names instead (a slip, or initials); the answer then says close: true', identify:'true includes release years and matching account names', scope: 'source limits playtime and activity to copies matching both platform and account_id. Omit for whole games.', platform: 'steam,xbox,psn,…', status: 'comma list', sort: 'recent|playtime|title|added|rating|trending|released (IGDB release date)|finished (your finish date)|started (the start date you gave, else the first day of play)|length (typical main story, shortest first)|achievements (best copy, most first)|igdb (IGDB rating)|reviews (Steam’s players, best first; each game then has steam_reviews)|match (exact title first when searching). released, finished, started, length, achievements and igdb give each game a fact with what they go by (started: guess = true where that day is from before tracking)', reverse: 'true = the other way round; games without the thing sorted by stay last', letters: 'true with sort=title adds letters: [{ letter, offset }], where each starts in the whole list (# figures and signs, … anything past Z)', tag: 'kind:name[|kind:name…] (IGDB metadata, e.g. genre:Shooter|genre:Indie; a | or \\ inside a name is written \\| or \\\\): any name of a kind, every kind', played: 'true|false (includes playthroughs, play dates, played statuses and unlocked achievements even without minutes)', favorite: 'true', have: 'bought|subscription|borrowed|disc|none (not said), comma list', hidden: 'true|only', multi: 'true = only games with several entries', recent: 'true = played in the last 14 days', idle: 'true = last played more than a year ago', unfinished: 'true = played, not finished, dropped or a wish', length: 'short (under 5 h)|medium (5-15 h)|long (15-40 h)|huge (40 h and more) by IGDB’s typical main story, comma list', console: 'x360|ps3|…, comma list: a copy on any of them (a title Xbox lists for several is on each)', released: '1990s|2015, comma list (IGDB)', rated: 'good (4 stars and up)|fair (3 to 3.5)|poor (less)|none, comma list', achievements: 'all|nearly (80% and more), comma list', limit: 'max 5000 (default 100)', offset: '' } });
 
   // ---------- fixes: each kept so it can be undone; ?dry_run=true measures it and changes nothing ----------
 
@@ -421,7 +426,7 @@ export function register(r, app, ctx) {
     summary: 'A game\'s achievements / trophies: unlocked first (newest first), then locked in the platform\'s order, each with the session it was unlocked in',
     query: { entry_id: 'only this entry (platform copy) of the game', state: 'all (default) | unlocked | locked', limit: 'only the first n items (total still counts every one)' },
     returns: `{ game_id, summary: ${ACH_SUMMARY_DOC} (the counted entries together), entries: [{ entry_id, platform, account_id, account_name, title, excluded, achievements: summary }], total, `
-      + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise } | null, session_kind: 'tracked' | 'history' | null, progress: { current, target } | null (how far along a locked one is, where the platform says: Xbox) }] }. `
+      + `items: [${ACH_ITEM_DOC.slice(0, -2)}, session: { id, started_at, ended_at, precise, minutes_in (a tracked one: how long this copy had been played by its end, or null when play with no date was added later) } | null, session_kind: 'tracked' | 'history' | null, progress: { current, target } | null (how far along a locked one is, where the platform says: Xbox) }] }. `
       + 'expansions: what each add-on took, oldest first, only where the platform groups the list by add-on (PlayStation) and something of it is unlocked: [{ entry_id, platform, key, group_id, name | null (not read yet), number (its place among the copy\'s add-ons), achievements: { unlocked, total }, first_unlock_at, last_unlock_at, completed_at | null, minutes | null (an estimate: the sittings from its first unlock to its last that hold its unlocks or lie nearest to one that does; null when no sitting holds any), sessions, basis: tracked | history | mixed | null }]. '
       + 'The session is found by time: the tracked play session whose span holds the unlock (exact times first, else its sync window; 10 minutes of slack after the end), else the dated history estimate whose window holds it (session_kind history), else null. precise = false: started_at / ended_at are the window.',
   });

@@ -109,6 +109,38 @@ describe('Settings, found and understood', { skip: skipReason || false }, () => 
     assert.equal((await shown()).length, all);
   }));
 
+  for (const [name, viewport] of [['a phone', PHONE], ['a computer', DESKTOP]]) {
+    test(`Back to defaults puts one section's look back, and Undo brings yours back, on ${name}`, () => at('', viewport, async (page) => {
+      await S.ok('/settings', { method: 'PUT', body: { theme: 'light', ui_density: 'compact', currency: 'EUR', week_starts_on: 0, cover_size: 'l' } });
+      await page.goto(`${S.origin}/settings#appearance`);
+      await page.reload();
+      await waitView(page);
+      const now = async () => { const s = await S.ok('/settings'); return [s.theme, s.ui_density, s.currency, s.week_starts_on, s.cover_size]; };
+      const reset = page.locator('[data-defaults=appearance]');
+      await reset.click();
+      await toast(page, 'Back to defaults');
+      assert.deepEqual(await now(), ['auto', 'comfortable', 'EUR', 0, 'l'], 'the money, the week and the other sections stay');
+      await reset.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#appearance').isVisible(), true, 'the section stays open');
+      await page.locator('#toasts .toast-act', { hasText: 'Undo' }).click();
+      await reset.waitFor({ state: 'visible' });
+      assert.deepEqual(await now(), ['light', 'compact', 'EUR', 0, 'l']);
+      const o = await overflow(page);
+      assert.equal(o.culprit, null);
+      // a change made here brings the button, without a reload
+      await page.goto(`${S.origin}/settings#library`);
+      await page.reload();
+      await waitView(page);
+      await page.locator('[data-defaults=library]').click();
+      await page.locator('[data-defaults=library]').waitFor({ state: 'hidden' });
+      await page.locator('#library .switch').click();
+      await page.locator('[data-defaults=library]').waitFor({ state: 'visible' });
+      await page.locator('[data-defaults=library]').click();
+      await page.locator('[data-defaults=library]').waitFor({ state: 'hidden' });
+      assert.equal((await S.ok('/settings')).library_hide_unplayed, false);
+    }));
+  }
+
   test('each download says what it is, and fits a phone', () => at('export', PHONE, async (page) => {
     assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/export/ryot', '/api/v1/backup']);
     const o = await overflow(page);

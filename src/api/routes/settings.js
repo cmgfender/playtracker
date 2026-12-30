@@ -21,8 +21,8 @@ export function register(r, app, ctx) {
   // ---------- settings & tokens ----------
   r.get('/api/v1/settings', () => {
     const s = settings.public();
-    return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()) };
-  }, { summary: 'Get settings' });
+    return { ...s, schedule_label: describeSchedule(s), next_global_run: nextRun(s, Date.now()), display_defaults: settings.displayDefaults() };
+  }, { summary: 'Get settings. display_defaults: what each setting of how things look starts as' });
   r.put('/api/v1/settings', (c) => {
     const v = validateSettings(withoutShown(c.body, settings.all()) || {});
     if (v.errors.length) throw new HttpError(400, v.errors.join('; '));

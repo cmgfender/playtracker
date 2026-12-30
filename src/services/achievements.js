@@ -416,6 +416,26 @@ export function ownersOf(db, rows) {
   return out;
 }
 
+/**
+ * How long a copy had been played by the end of each of its tracked sessions: Map(session id -> minutes), for the
+ * copies in entryIds (play with no date first, where both came in at once). Undated play added after a session may be older than it, so such a session is left out: its
+ * figure would be too low, by an amount nobody knows.
+ */
+function minutesInto(db, entryIds) {
+  const out = new Map();
+  const read = db.prepare("SELECT id, kind, minutes, sort_time FROM sessions WHERE entry_id = ? ORDER BY sort_time, kind = 'play', id");
+  for (const id of entryIds) {
+    const rows = read.all(id);
+    const undated = rows.findLast((s) => s.kind === 'baseline' && s.minutes > 0)?.sort_time ?? -Infinity;
+    let played = 0;
+    for (const s of rows) {
+      played += s.minutes;
+      if (s.kind === 'play' && s.sort_time >= undated) out.set(s.id, played);
+    }
+  }
+  return out;
+}
+
 const SESSION_ITEMS = 5;
 /**
  * Achievements unlocked during each of a page of sessions (rows of SELECT s.* ...), in two
@@ -473,6 +493,7 @@ export function gameAchievements(db, gameId, { entryId = null, state = 'all' } =
     LEFT JOIN achievement_progress p ON p.entry_id = a.entry_id AND p.ach_id = a.ach_id AND a.unlocked = 0 WHERE e.game_id = ? ${ent} ${st}
     ORDER BY a.unlocked DESC, (a.unlocked = 1 AND a.unlocked_at IS NULL), a.unlocked_at DESC, a.entry_id, a.sort, a.id`).all(...args);
   const owners = ownersOf(db, rows);
+  const into = minutesInto(db, new Set(rows.filter((r) => owners.get(r.id)?.kind === 'tracked').map((r) => r.entry_id)));
   return {
     game_id: gameId,
     summary: combineSummaries(entries.filter((e) => !e.excluded).map((e) => sums.get(e.id))),
@@ -480,7 +501,8 @@ export function gameAchievements(db, gameId, { entryId = null, state = 'all' } =
     total: rows.length,
     items: rows.map((r) => {
       const o = owners.get(r.id);
-      return { ...itemOf(r), progress: r.target ? { current: r.current, target: r.target } : null, session: o?.session ?? null, session_kind: o?.kind ?? null };
+      const session = o ? { ...o.session, ...(o.kind === 'tracked' ? { minutes_in: into.get(o.session.id) ?? null } : {}) } : null;
+      return { ...itemOf(r), progress: r.target ? { current: r.current, target: r.target } : null, session, session_kind: o?.kind ?? null };
     }),
   };
 }

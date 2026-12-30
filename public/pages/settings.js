@@ -6,7 +6,7 @@ import {
 } from '../app.js';
 import { parseLayout, layoutEditor } from './dashboard.js';
 import { scheduleFields, bindScheduleFields, showScheduleFields, readSchedule } from './accounts.js';
-import { clockWords } from './shared.js';
+import { clockWords, saveSettings } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { FOR } from './accounts.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
@@ -173,6 +173,20 @@ function showPane(s, onDevice) {
           <button type="button" class="btn" id="show-all" style="margin-top:12px" ${s.hide_info ? '' : 'hidden'}>Show everything</button>
         </div>`;
 }
+
+/** The display settings each section can put back to how they were at first. */
+const LOOKS = {
+  appearance: ['theme', 'accent', 'ui_density', 'time_format', 'start_page'],
+  library: ['library_view', 'cover_size', 'cover_titles', 'default_library_sort', 'library_hide_unplayed'],
+  home: ['dashboard_layout'],
+};
+/** Those of a section that are not as they were at first: { key: what it was }. */
+function changedLooks(id, s, defaults) {
+  const is = (k, v) => (k === 'accent' ? accentOf({ accent: v }) : v);
+  return Object.fromEntries(LOOKS[id].filter((k) => k in (defaults || {}) && is(k, s[k]) !== is(k, defaults[k])).map((k) => [k, defaults[k]]));
+}
+/** The button under a section, there only when it would change something. */
+const defaultsRow = (id, s, note = '') => `<div class="row wrap" data-defaults-row="${id}" style="margin-top:12px" ${Object.keys(changedLooks(id, s, s.display_defaults)).length ? '' : 'hidden'}><button type="button" class="btn" data-defaults="${id}">Back to defaults</button>${note ? `<span class="small muted">${note}</span>` : ''}</div>`;
 
 const ACCENTS = BRAND.accents;
 function segSetting(key, title, opts, s, desc = '', { menu = !!window.vestigoApp } = {}) {
@@ -605,6 +619,7 @@ function settingsNav(view, stale, { s, auth, tokens, ig, yt, gt, bk, reports, ho
       if (send) send.hidden = !st.webhook_ready;
       const time = $('#bk-time');
       if (time) time.hidden = st.backup_mode === 'off';
+      for (const el of $$('[data-defaults-row]')) el.hidden = !Object.keys(changedLooks(el.dataset.defaultsRow, st, s.display_defaults)).length;
       const v = values(st);
       for (const el of list.querySelectorAll('[data-val]')) if (el.dataset.val in v) el.innerHTML = v[el.dataset.val];
     },
@@ -669,6 +684,7 @@ export async function settings(view, stale) {
           <div class="setting"><div><div class="t">Week starts on</div><div class="d">For “this week”, weekly charts, the weekly summary and weekly backups</div></div><select class="input" data-num="week_starts_on" style="width:auto"><option value="1" ${s.week_starts_on === 1 ? 'selected' : ''}>Monday</option><option value="0" ${s.week_starts_on === 0 ? 'selected' : ''}>Sunday</option></select></div>
           <div class="setting"><div><div class="t">Start page</div><div class="d">What opens when you launch ${BRAND.name}</div></div><select class="input" data-str="start_page" style="width:auto">${[['home', 'Today'], ['library', 'Library'], ['stats', 'Activity'], ['sessions', 'Sessions']].map(([v, l]) => `<option value="${v}" ${s.start_page === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${window.vestigoApp ? '' : installRow()}
+          ${defaultsRow('appearance', s, 'Currency and the first day of the week stay as they are.')}
         </div>
         <div class="card set-pane cells" id="library"><div class="card-h"><h2>Library</h2></div>
           ${segSetting('library_view', 'Default view', [['grid', 'Covers'], ['list', 'List']], s)}
@@ -676,10 +692,12 @@ export async function settings(view, stale) {
           ${segSetting('cover_titles', 'Titles on covers', [['auto', 'If no cover'], ['always', 'Always'], ['never', 'Never']], s, '“If no cover” names only the games without a picture')}
           <div class="setting"><div class="t">Default sort</div><select class="input" data-str="default_library_sort" style="width:auto">${[['recent', 'Recently played'], ['playtime', 'Most played'], ['title', 'A–Z'], ['trending', 'Trending'], ['added', 'Recently added'], ['rating', 'Top rated'], ['reviews', 'Best Steam reviews']].map(([v, l]) => `<option value="${v}" ${s.default_library_sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           ${sw('library_hide_unplayed', 'Hide never-played games', 'Owned games you have never launched stay out of the library unless you ask for them')}
+          ${defaultsRow('library', s)}
         </div>
         <div class="card set-pane" id="home"><div class="card-h"><h2>Today page</h2></div>
           <p class="small muted" style="margin-top:-6px" id="lay-h">Which sections the Today page shows, and in what order.</p>
           <div id="set-layout"></div>
+          ${defaultsRow('home', s)}
         </div>
         ${showPane(s, onDevice)}
         <div class="card set-pane cells" id="schedule"><div class="card-h"><h2>Sync schedule</h2><span class="badge accent" id="sched-label">${esc(clockWords(s.schedule_label))}</span></div>
@@ -959,6 +977,18 @@ Celeste,PC,1:30</pre>
       if (!await save({ dashboard_layout: v }, layoutTitle, 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
     }, 400);
   });
+  // back to how a section was at first, with a way back from that too
+  $$('[data-defaults]', view).forEach((b) => b.addEventListener('click', async () => {
+    clearTimeout(layoutTimer);
+    const patch = changedLooks(b.dataset.defaults, state.settings, s.display_defaults);
+    const was = Object.fromEntries(Object.keys(patch).map((k) => [k, state.settings[k]]));
+    const put = async (values) => { await saveSettings(values); if (location.pathname === '/settings') await rerender(); };
+    b.disabled = true;
+    try {
+      await put(patch);
+      toast('Back to defaults', { action: { label: 'Undo', run: () => put(was).catch(fail) } });
+    } catch (e) { b.disabled = false; fail(e); }
+  }));
   dropFiles($('#import'), $('#imp-file'));
   // Imports preview first (dry run: nothing changes), then apply on confirm.
   const li = (cond, html) => (cond ? `<li>${html}</li>` : '');

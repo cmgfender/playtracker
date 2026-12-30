@@ -61,6 +61,22 @@ export function bestAchievements(db, entries = null) {
 }
 
 /**
+ * When each game was started, by game id: { on, guess }. The date you gave, else its first day of play. A day
+ * from before tracking is a guess, and on is then only as exact as what it rests on (a year, a month or a day).
+ * where: only these copies' play (a condition on an entry's id, with its values).
+ */
+export function startDays(db, where = '', values = []) {
+  const read = () => db.prepare(`SELECT game_id, MIN(day) d, MIN(CASE WHEN estimated = 0 THEN day END) t
+    FROM play_days WHERE excluded = 0 AND minutes > 0 ${where ? `AND entry_id IN (SELECT id FROM entries WHERE ${where})` : ''} GROUP BY game_id`).all(...values);
+  const days = where ? read() : unmarkedMemo(db, 'library-first-days', read);
+  const out = new Map(days.map((r) => [r.game_id, { on: r.d, guess: r.d !== r.t }]));
+  for (const g of db.prepare('SELECT id, started_on FROM games WHERE started_on IS NOT NULL').all()) out.set(g.id, { on: g.started_on, guess: false });
+  return out;
+}
+/** A date known to the year or the month too, as a number that sorts: 2016 before 2016-05 before 2016-05-03. */
+export const dayNumber = (on) => { const [y, m = 0, d = 0] = on.split('-').map(Number); return y * 10_000 + m * 100 + d; };
+
+/**
  * The consoles a copy says it is on: the one you typed, the one its platform names, or each one Xbox lists
  * for a title it has on several. A copy that names none (Steam, a PlayStation list with no format) has none:
  * nothing here is guessed.

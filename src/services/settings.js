@@ -75,6 +75,9 @@ export const DEFAULT_SETTINGS = {
   hide_info: '',              // kinds of information not shown, comma separated: services/show.js
 };
 
+/** How things look: what "Back to defaults" in Settings may put back. (Not the currency or the week's first day: they say where you live.) */
+const DISPLAY_KEYS = ['theme', 'accent', 'ui_density', 'time_format', 'start_page', 'library_view', 'cover_size', 'cover_titles', 'default_library_sort', 'library_hide_unplayed', 'dashboard_layout'];
+
 export const DASHBOARD_SECTIONS = ['kpis', 'live', 'facts', 'jump', 'suggest', 'recap', 'chart', 'top', 'recent', 'accounts', 'heatmap', 'backlog', 'almost', 'week'];
 // Home's layout before Today, as saved before the Today sections existed (Customize saved without
 // changes): a layout that is still exactly it follows the new default
@@ -118,6 +121,12 @@ export class Settings {
 
   get(key) {
     return this.all()[key];
+  }
+
+  /** What each display setting starts as here. */
+  displayDefaults() {
+    const start = { ...DEFAULT_SETTINGS, ...this.defaults };
+    return Object.fromEntries(DISPLAY_KEYS.map((k) => [k, start[k]]));
   }
 
   set(patch) {

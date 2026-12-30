@@ -18,6 +18,10 @@ describe('Library filters and sorts', UI, () => {
       S.db.prepare('UPDATE entries SET playtime_min = ? WHERE game_id = ?').run(minutes, g.id);
       if (ttb) S.db.prepare("INSERT INTO game_meta(game_id, igdb_id, matched_by, ttb_main, release_date, rating, fetched_at) VALUES (?, ?, 'title', ?, ?, 80, 0)").run(g.id, 900 + g.id, ttb, Date.UTC(year, 3, 1));
     }
+    const { items } = await S.ok('/games');
+    const idOf = (title) => items.find((g) => g.title === title).id;
+    await S.ok('/sessions', { method: 'POST', body: { game_id: idOf('Long One'), minutes: 30, started_at: new Date('2024-03-05T15:00').getTime() } });
+    await S.ok(`/games/${idOf('Short One')}/playthroughs`, { method: 'POST', body: { platform: 'ps1', year: 1998, minutes: 600 } });
     await bare.ok('/games', { method: 'POST', body: { title: 'Only One' } });
   });
   after(async () => {
@@ -77,6 +81,9 @@ describe('Library filters and sorts', UI, () => {
       await waitUntil(async () => (await shown(page))[0] === 'Middle One', { message: 'the finished game first' });
       assert.equal(await page.locator('#lib-items .tile .m > span').first().innerText(), 'Finished Apr 2023');
       assert.equal(new URL(page.url()).searchParams.get('reverse'), null);
+      await sort.selectOption('started');
+      await waitUntil(async () => (await shown(page))[0] === 'Long One', { message: 'the one started last first' });
+      assert.deepEqual((await page.locator('#lib-items .tile .m > span:first-child').allInnerTexts()).slice(0, 2), ['Started Mar 2024', 'Started around 1998']);
       clean(h);
     } finally { await h.close(); }
   });

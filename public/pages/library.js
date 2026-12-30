@@ -26,6 +26,7 @@ const PICKS = ['console', 'length', 'released', 'rated', 'achievements'];
 const SORTS = {
   recent: ['Recently played', 'Longest since played'], trending: ['Trending (2 wks)'], playtime: ['Most played', 'Least played'],
   title: ['A–Z', 'Z–A'], added: ['Recently added', 'First added'], finished: ['Recently finished', 'First finished'],
+  started: ['Recently started', 'Started longest ago'],
   rating: ['Top rated', 'Lowest rated'], length: ['Shortest', 'Longest'], achievements: ['Most achievements done', 'Fewest achievements done'],
   released: ['Release date', 'Oldest releases'], igdb: ['Highest IGDB rating', 'Lowest IGDB rating'],
   reviews: ['Best Steam reviews', 'Worst Steam reviews'],
@@ -161,6 +162,8 @@ export async function library(view, stale) {
   const sortFact = (g) => {
     const f = g.fact || {};
     if (st.sort === 'finished' && f.finished_on) return `Finished ${dayWords(f.finished_on)}`;
+    // (a guess from before tracking is said as one, and never to the day)
+    if (st.sort === 'started' && f.started_on) return f.guess ? `Started around ${dayWords(f.started_on.slice(0, 7))}` : `Started ${dayWords(f.started_on)}`;
     if (st.sort === 'length' && f.length) return `About ${fmtMin(f.length < 300 ? f.length : Math.round(f.length / 60) * 60)} long`;
     if (st.sort === 'achievements' && f.achievements) return `${f.achievements.percent}% of achievements`;
     if (st.sort === 'igdb' && f.igdb_rating) return `IGDB ${f.igdb_rating} of 100`;
