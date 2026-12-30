@@ -32,7 +32,7 @@ for (const runtime of ['server', 'ios']) {
     const done = p.waitForResponse('**/api/v1/librarian/decision');
     answer();
     assert.equal((await done).status(), 200);
-    await p.getByText('Deferred for seven days').waitFor();
+    await p.locator('#toasts').getByText('Deferred for seven days').waitFor();
     assert.doesNotMatch(await p.locator('body').innerText(), /Cannot read|null is not/);
     assert.deepEqual(rec.pageErrors, []);
   });
@@ -44,6 +44,6 @@ test('Diagnostics that cannot be read says why', { skip: skipReason || false }, 
   await waitView(p);
   await p.route('**/api/v1/logs?limit=1000', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The log can’t be read"}' }));
   await p.locator('#sys-dl').click();
-  await p.getByText('The log can’t be read').waitFor();
+  await p.locator('#toasts').getByText('The log can’t be read').waitFor();
   assert.deepEqual(rec.pageErrors, []);
 });
