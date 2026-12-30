@@ -1,3 +1,4 @@
+import { knownPart,launchPart,partLabel,validPart } from '../memory-periods.js';
 import {
   $, $$, esc, fmtMin, bigTime, ago, dateText, fmtDate, fmtTime, dayLabel, plat, platDot, platTag, platIcon, STATUSES, cover, icon, api, toast,
   undoToast, fail, failOnGame, gameChanged, fieldProblem, modal, navigate, rerender, state, sessionGuard, stillWanted, plural, setTitle, coverHue, tagHref, sized, cssUrl, imgSrc, releaseHint, longSpan,
@@ -488,7 +489,7 @@ export async function game(view, id, stale) {
           <div class="hero-figs">
           <div class="hero-life">${unknownHours || saidPlayed ? '<span class="big">Played</span><span class="muted">Hours unknown</span>' : s.total_minutes || !(hasAch && ach.summary.unlocked) ? `<span class="big">${bigTime(addedOnly ? exactPlaytime(s.total_minutes) : fmtMin(s.total_minutes, { precise:true }))}</span><span class="muted">${g.entries.length > 1 ? 'total' : 'lifetime'}</span>`
     : `<span class="big">${ach.summary.unlocked.toLocaleString()}</span><span class="muted">of ${plural(ach.summary.total, 'achievement')} · its platform reported no playtime</span>`}</div>
-          <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? 'Played in '+recalled : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${!s.total_minutes && excludedTime ? exactPlaytime(excludedTime) + ' excluded from totals' : addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked sessions yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : saidPlayed ? 'Add a session or past play to give it its hours' : 'no play recorded'}</div>
+          <div class="hero-line small muted">${addedOnly ? [keptPlaying ? 'You beat it and kept playing.' : '',recalled ? esc(/^\d/.test(recalled) ? 'Played in '+recalled : recalled) : keptPlaying ? '' : 'Added from memory'].filter(Boolean).join(' ') : nSessions ? `${plural(nSessions, 'session')} · ` : ''}${!s.total_minutes && excludedTime ? exactPlaytime(excludedTime) + ' excluded from totals' : addedOnly ? '' : g.last_played_at ? `${nSessions ? 'played' : 'last opened'} ${ago(g.last_played_at)}` : s.total_minutes ? 'no tracked sessions yet' : hasAch && ach.summary.unlocked ? 'played, with no time on record' : saidPlayed ? 'Add a session or past play to give it its hours' : 'no play recorded'}</div>
           ${g.entries.length > 1 || excludedTime ? `<button type="button" class="link linkbtn hours-link" id="g-copy-totals">${g.entries.length > 1 ? 'Hours by copy' : 'How hours add up'} ${icon('chevR','ic-14')}</button>` : ''}
           ${stand.length ? `<div class="lg-stand hero-stand" id="g-stand">${stand.join('')}</div>` : ''}
           ${s.total_minutes ? `<div class="hero-split">
@@ -1084,6 +1085,12 @@ function evidenceChips(h) {
 // A remembered year is not an exact launch or a session timestamp.
 function playYears(e) {
   // (the years its hours are on come first: a play given as 2001 that runs on, or until 2004, says both)
+  const memory=e.meta?.memory;
+  if (memory?.gift_year) {
+    const played=memory.year ? memory.part==='christmas' ? ' · Played Christmas week' : ' · Played in '+memory.year : '';
+    return partLabel('gift',memory.gift_year)+played;
+  }
+  if (knownPart(memory?.part) && !memory.until) return partLabel(memory.part,memory.year);
   const manual = e.history?.manual;
   const a = manual?.start ? new Date(manual.start).getFullYear() : null;
   const b = manual?.end ? new Date(manual.end).getFullYear() : a;
@@ -1103,7 +1110,7 @@ function sourceRow(e, g) {
   // a play you added says so, with its years: the tracking words (before tracking, spread evenly) are for copies
   const added = e.kind === 'playthrough';
   const yrs = playYears(e);
-  const what = added ? `${e.meta?.kept_playing ? 'Beat it and kept playing' : 'You added this play'}${yrs ? ` · ${yrs}` : ''}` : hoursLine(e, g);
+  const what = added ? `${e.meta?.kept_playing ? 'Beat it and kept playing' : 'You added this play'}${yrs ? ` · ${esc(yrs)}` : ''}` : hoursLine(e, g);
   const dated = added ? '' : datedLine(e);
   const editable = added && !e.excluded;
   const key = `${editable ? 'hours' : isAssumed(e) ? 'assumed' : 'copy'}:${e.id}`;
@@ -1226,14 +1233,18 @@ function editPlayYear(g, e) {
   const launch=o.release ? Number(o.release.slice(0,4)) : null;
   const read=el=>Number(el.querySelector('#memory-year').value) || null;
   const dates=e.baseline_min>0;
+  const was=e.meta?.memory || {};
+  const period=year=>was.gift_year ? (year===was.gift_year ? 'christmas' : null) :
+    was.part==='gift' || (launchPart(was.part) && year!==launch) ? null : was.part;
+  const valid=year=>!period(year) || validPart(period(year),year,o.release?.length===10 ? o.release : null,e.first_seen_at || Date.now());
   const preview=year=>{
     if (!year) return dates ? 'These hours will count in your total only. They won’t appear on the calendar.' : 'Save this play without a year.';
     if (!dates) return 'Played in '+year+'. Hours stay unknown.';
     // (many hours of a game out late in the year run on into the next: memoryWindow)
     // (the part of the year and the last year it already has stay, and a dated finish holds it: setMemoryYear)
-    const was=e.meta?.memory || {};
     const done=e.meta?.kept_playing ? [] : ['beaten','completed','dropped'].map(k=>Number(String(g.dates?.[k]?.on || '').slice(0,4))).filter(Boolean);
-    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()),was.until >= year ? was.until : null,was.part,done.length ? Math.max(...done) : null);
+    const w=memoryWindow({year:launch,release_on:o.release?.length===10 ? o.release : null},year,e.baseline_min,new Date(e.first_seen_at || Date.now()),was.until >= year ? was.until : null,period(year),done.length ? Math.max(...done) : null);
+    if (!w) return 'That period is outside the playable dates for this year.';
     return 'Spread '+exactPlaytime(e.baseline_min)+' from '+fmtDate(w.start.getTime(),DAYF)+' through '+fmtDate(w.end.getTime(),DAYF)+'.';
   };
   const sheet=fixSheet({
@@ -1241,7 +1252,7 @@ function editPlayYear(g, e) {
     lead:'<b>'+esc(g.title)+' · '+esc(e.platform_label)+'</b><br>Your finish date stays separate.',
     choices:[{id:'year',cta:'Save play year',
       input:`<label>Year played<select class="input" id="memory-year">
-        <option value="">I don’t remember</option>${years.map(y=>`<option value="${y}" ${y===o.year?'selected':''}>${y}${y===launch?' · Release year':''}</option>`).join('')}
+        <option value="">I don’t remember</option>${years.filter(valid).map(y=>`<option value="${y}" ${y===o.year?'selected':''}>${y}${y===was.gift_year?' · Dec 25–31':y===launch?' · Release year':''}</option>`).join('')}
       </select></label>`,
       ready:el=>read(el)!==o.year,
       waiting:o.year ? 'Choose another year or leave it unknown.' : 'Choose a year if you remember it.',

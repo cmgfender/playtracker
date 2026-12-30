@@ -1,3 +1,4 @@
+import { fixedPart, knownPart, periodBounds, validPart } from './memory-periods.js';
 // Read completion clues locally. No API keys, usernames, files or achievement
 // dates are sent to Vestigo. A modern award doesn't date an original play.
 // Preserve scripts and their marks. Ignore Latin accents for title search,
@@ -191,18 +192,19 @@ export function retroClues(input, games, labels = null) {
 // two days for each hour, two years at most (launchPlayEnd), and never past a last year that was
 // chosen (until: the launch year itself means "no later than that year") or a finish already dated
 // (finishBy). A year or a part of one that was chosen keeps all its hours.
-export const MEMORY_PARTS = { early:[1,4,'Early, January to April'], mid:[5,8,'Middle, May to August'], late:[9,12,'Late, September to December'] };
+
 export function memoryWindow(game, year, minutes, now = new Date(), until = null, part = null, finishBy = null) {
   year = Number(year);
-  if (!year || !(minutes > 0)) return null;
-  const third = MEMORY_PARTS[part] || null;
+  if (!year || part==='gift' || (!(minutes > 0) && !fixedPart(part))) return null;
+  const range = periodBounds(part,year,game.release_on);
+  if (part && !validPart(part,year,game.release_on,Number(now))) return null;
   const launch = year === game.year && !!game.release_on;
-  let start = new Date(year,third ? third[0]-1 : 0,1);
+  let start = range ? new Date(range.start) : new Date(year,0,1);
   if (launch && new Date(game.release_on+'T00:00:00') > start) start = new Date(game.release_on+'T00:00:00');
   until = Number(until) > year || (launch && Number(until) === year) ? Number(until) : null;
-  const last = new Date(until || year,until || !third ? 12 : third[1],1,0,0,0,-1);
+  const last = range && !until ? new Date(range.end) : new Date(until || year,12,1,0,0,0,-1);
   let end = last;
-  if (launch && !until) {
+  if (launch && !until && !range) {
     const d = new Date(start);
     d.setDate(d.getDate() + Math.min(730,Math.ceil(minutes/30)));
     d.setMilliseconds(-1);
@@ -210,7 +212,7 @@ export function memoryWindow(game, year, minutes, now = new Date(), until = null
     const stop = Number(finishBy) >= year ? new Date(Number(finishBy)+1,0,1,0,0,0,-1) : null;
     if (stop && end > stop) end = stop > last ? stop : last;
   }
-  const whole = !launch && !third && !until;
+  const whole = !launch && !range && !until;
   // (ran: the hours left the year they began in, with nobody having chosen a last year)
   return { start, end:end > now ? now : end, whole, until, open:end > now, ran:end > last };
 }
@@ -247,14 +249,14 @@ export const finishQuestion = status => ({beaten:'When did you beat it?',complet
  */
 export function memoryFinish({ game, status, kept, year, until, part, hours, finish }, now = new Date()) {
   const first = Number(year);
-  if (!first || !Object.hasOwn(milestone,status)) return null;
+  if (!first || part==='gift' || !Object.hasOwn(milestone,status)) return null;
   const minutes = Math.round(Number(hours)*60);
   const w = memoryWindow(game,first,Number.isFinite(minutes) ? minutes : 0,now,until,part);
   const said = Number(until) > first;
   const last = w ? w.end.getFullYear() : said ? Number(until) : first;
   const choose = last > first;
   const years = choose ? Array.from({length:last-first+1},(_,i)=>first+i) : [last];
-  const usual = choose && (!said || (kept && status !== 'dropped')) ? null : last;
+  const usual = fixedPart(part) || choose && (!said || (kept && status !== 'dropped')) ? null : last;
   const own = finish == null || finish === '' ? null : Number(finish);
   return { years, choose, value:finish === '' ? null : years.includes(own) ? own : usual };
 }
@@ -269,15 +271,25 @@ export function yearSummary(row) {
 
 export function memoryRows(picks) {
   return Array.from(picks.values(), (pick, pickIndex) => {
+    const gift=pick.playYear ? Number(pick.year) : null;
+    if (pick.playYear) {
+      const {game,part,year}=pick;
+      if (part!=='gift' || !year || !(Number(pick.playYear)>Number(year)) || !validPart('gift',year,game.release_on))
+        throw Object.assign(new Error('Choose when you started playing '+game.title+'.'),{pickIndex,field:'[data-part]'});
+      // Keep the gift as a clue. Only the later play year reaches the calendar.
+      pick={...pick,part:'',year:pick.playYear,playYear:'',finish:''};
+    }
     const { game, status, kept, year, until, part, hours, invalid, separate } = pick;
     const finish = memoryFinish(pick);
+    if (part && (!validPart(part,year,game.release_on) || (fixedPart(part) && until)))
+      throw Object.assign(new Error('Check the period for '+game.title+'. It must be after release and before today.'),{pickIndex,field:'[data-part]'});
     if (game.possible?.length && !separate)
       throw Object.assign(new Error('Check whether '+game.title+' is a different copy.'),{pickIndex,field:'[data-separate]'});
     const minutes = hours === '' ? null : Math.round(Number(hours) * 60);
     if (invalid || (minutes !== null && (!Number.isFinite(minutes) || minutes < 1 || minutes > 10000000))) {
       throw Object.assign(new Error('Check your hours for ' + game.title + ' or leave them blank.'),{pickIndex});
     }
-    return { title: game.title, ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(Number(pick.rating) > 0 ? {rating:Number(pick.rating)} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(year && Object.hasOwn(MEMORY_PARTS,part || '') ? {part} : {}), minutes };
+    return { title: game.title, ...(gift ? {gift_year:gift} : {}), ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(Number(pick.rating) > 0 ? {rating:Number(pick.rating)} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(knownPart(part) ? {part} : {}), minutes };
   });
 }
 
@@ -344,8 +356,8 @@ export function memoryArtwork(game, records) {
   // Before a pick, the exact same release can also supply the known
   // launch day and story time. These travel with its verified provider ID.
   if (hit.title===game.title && hit.igdb_id && (!game.release_on || hit.release_on===game.release_on) &&
-      ((!game.release_on && hit.release_on) || (!game.hours && hit.hours)))
-    return {...hit,cue:game.cue || hit.cue,hours:game.hours || hit.hours};
+      ((!game.release_on && hit.release_on) || (!game.hours && hit.hours) || hit.extra_minutes || hit.complete_minutes))
+    return {...hit,cue:game.cue || hit.cue,hours:hit.hours || game.hours};
   return hit.cover_url ? {...game,cover_url:hit.cover_url} : game;
 }
 
@@ -393,4 +405,27 @@ export function memoryExtras(platform, builtIn, batches) {
     for (let i=0;i<games.length;i+=6) groups.push({extra:true,games:games.slice(i,i+6)});
   }
   return groups;
+}
+
+// The guides are available choices, never minutes silently added to a pick.
+export function memoryGuides(game) {
+  const values = String(game.hours || '').match(/^(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?$/);
+  const first=Number(values?.[1]), last=Number(values?.[2] || first);
+  const story=game.story_minutes ?? (first>0 && last>=first ? Math.round((first+last)*30) : null);
+  const sane=(time,cap)=>Number.isSafeInteger(time) && time>0 && time<=cap*60;
+  const main=sane(story,200) ? story : null;
+  const extra=sane(game.extra_minutes,400) && game.extra_minutes>main ? game.extra_minutes : null;
+  const complete=sane(game.complete_minutes,1000) && game.complete_minutes>=Math.max(main || 0,extra || 0) ? game.complete_minutes : null;
+  return {main,extra,complete};
+}
+
+// A routine describes the whole play, including the story. Approximate months
+// use the mean calendar month. Round once, to the nearest recorded minute.
+export function routineMinutes({times,minutes,length,unit}) {
+  const positive = x=>/^[1-9]\d{0,5}$/.test(String(x));
+  if (![times,minutes,length].every(positive) || !['weeks','months'].includes(unit)) return null;
+  const weekly=Number(times)*Number(minutes);
+  if (weekly>7*24*60 || Number(minutes)>1440) return null;
+  const total=Math.round(weekly*Number(length)*(unit==='months' ? 365.2425/84 : 1));
+  return total<=10000000 ? total : null;
 }

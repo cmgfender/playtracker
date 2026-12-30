@@ -182,7 +182,7 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/librarian/classics', () => {
     const owned = [];
-    return {items:missingClassics(db,owned).map(memorySeries),owned:owned.map(memorySeries),systems,across_systems:true,igdb:!!app.igdb?.configured()};
+    return {items:missingClassics(db,owned).map(memorySeries),owned:owned.map(memorySeries),systems,calendar_parts:true,across_systems:true,igdb:!!app.igdb?.configured()};
   },
     { summary: 'Built-in suggestions absent from the library, with North American release years' });
   r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
