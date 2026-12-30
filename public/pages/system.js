@@ -229,7 +229,9 @@ export async function system(view, stale) {
     try { await api(`/accounts/${b.dataset.enrich}/enrich`, { method: 'POST' }); toast('Fetching achievement times / release dates in the background'); } catch (err) { fail(err); }
   });
   $('#sys-dl').addEventListener('click', async () => {
-    const [d, l, syncs] = await Promise.all([api('/system'), api('/logs?limit=1000'), api('/syncs?limit=200')]);
+    let read;
+    try { read = await Promise.all([api('/system'), api('/logs?limit=1000'), api('/syncs?limit=200')]); } catch (e) { return fail(e); }
+    const [d, l, syncs] = read;
     delete d.releases;
     // the iPhone app: when iOS woke it in the background (only the app knows; none from an older one)
     const wakes = await Promise.resolve(window.vestigoApp?.wakeUps?.()).catch(() => null);
