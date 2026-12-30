@@ -28,6 +28,7 @@ import { startRun, finishRun } from './sync/run.js';
 import { deltaRecorder } from './sync/delta.js';
 import { placeExact, SITTING_GAP } from './sync/exact.js';
 import { placeDated } from './sync/dated.js';
+import { lateDays, listedDays } from './sync/late-days.js';
 import { trimSyncs } from './sync/trim.js';
 
 export const MIN = 60_000;
@@ -258,6 +259,8 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
     // (what the add-on groups are called came from another read: the library never lists it)
     const groups = entry?.meta?.includes('"trophy_groups"') ? JSON.parse(entry.meta).trophy_groups : null;
     if (groups) meta.trophy_groups = groups;
+    const listed = listedDays(it);
+    if (listed) meta.recent_days = listed;
     const metaJson = JSON.stringify(meta);
     const recent = it.recentMin == null ? null : Math.max(0, Math.floor(Number(it.recentMin) || 0));
     if (playtime == null) playtime = entry?.playtime_min || 0;
@@ -546,6 +549,13 @@ export function applyItems(db, account, items, { settings, now = Date.now(), syn
 
     stats.games_changed++;
     let [ws, we] = model.window(entry.last_synced_at || prevSync || entry.first_seen_at, now);
+    // days the platform lists that were over before this window: the play goes on them
+    for (const x of it.recentByDay ? lateDays({ entry, it, delta, ws, before: prevMeta.recent_days, long: env.typical.long }) : []) {
+      current.ext = extId;
+      play(entry, it.title || entry.title, { ...x, note: x.started ? null : 'The day Nintendo says it was played' });
+      delta -= x.minutes;
+    }
+    if (delta <= 0) continue;
     // more time, but the platform says the game was last played well before this window (days,
     // not a platform's usual lag: an empty stat that came back, offline play uploaded late) and
     // presence saw none of it: not play today. It is kept undated, as any late upload
