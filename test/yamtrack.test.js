@@ -189,6 +189,21 @@ function fakeYamtrack({ username = 'owner', password = 'secret', prefix = '' } =
   };
 }
 
+test('a copy you stopped counting gives a game no dates, as it gives it no hours', () => {
+  const db = openDb(':memory:');
+  const id = Number(db.prepare("INSERT INTO games(title, norm_title, status, created_at, updated_at) VALUES ('Hades', 'hades', 'playing', 1, 1)").run().lastInsertRowid);
+  const at = (day) => Date.parse(`${day}T12:00:00Z`);
+  const add = (platform, first, last, excluded) => {
+    const e = Number(db.prepare('INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at, excluded, hist) VALUES (?, ?, ?, ?, 60, ?, 1, ?, ?)')
+      .run(id, platform, `import:hades:${platform}`, 'Hades', at(last), excluded, JSON.stringify({ first_played_at: at(first) })).lastInsertRowid);
+    db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, started_at, ended_at, window_start, window_end, confidence, created_at) VALUES (?, 'manual', 'play', 60, ?, ?, ?, ?, 'exact', 1)").run(e, at(first), at(first) + 3_600_000, at(first), at(first) + 3_600_000);
+  };
+  add('steam', '2024-03-01', '2024-04-01', 0);
+  add('switch', '2019-01-01', '2025-06-01', 1);
+  const [row] = yamtrackRows(db);
+  assert.deepEqual([row.progress, row.start_date.slice(0, 10), row.progressed_at.slice(0, 10)], ['1h 00min', '2024-03-01', '2024-04-01']);
+});
+
 describe('Vestigo and a Yamtrack server', () => {
   let app; let base; let yt; let ytUrl;
   const call = async (path, { method = 'GET', body, type } = {}) => {
@@ -318,6 +333,19 @@ describe('Vestigo and a Yamtrack server', () => {
     // ?all=true sends everything again
     await call('/yamtrack/send?all=true', { method: 'POST' });
     assert.equal(parseCsv(yt.uploads[2].csv, { commaOnly: true }).length, 3);
+  });
+
+  test('a title or a note that starts like a formula reaches Yamtrack as you wrote it; the file to download stays safe to open', async () => {
+    const { data } = await call('/games', { method: 'POST', body: { title: '-KLAUS-' } });
+    const id = data?.id ?? app.app.db.prepare("SELECT id FROM games WHERE title = '-KLAUS-'").get().id;
+    await call('/sessions', { method: 'POST', body: { game_id: id, minutes: 60 } });
+    await call(`/games/${id}`, { method: 'PATCH', body: { notes: '- short\n- "great"' } });
+    await call('/yamtrack/send', { method: 'POST' });
+    const sent = parseCsv(yt.uploads.at(-1).csv, { commaOnly: true }).find((x) => /KLAUS/.test(x.title));
+    assert.deepEqual([sent.title, sent.notes], ['-KLAUS-', '- short\n- "great"']);
+    assert.match(yt.uploads.at(-1).csv, /"-KLAUS-"/);
+    assert.match((await call('/export/yamtrack')).text, /"'-KLAUS-"/);
+    await call(`/games/${id}`, { method: 'DELETE' });
   });
 
   test('a lapsed Yamtrack session is renewed once, without losing the send', async () => {
