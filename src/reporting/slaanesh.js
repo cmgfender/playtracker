@@ -8,12 +8,16 @@
 //  - A status is only changed while it is still what Vestigo last sent: one you set there stays.
 import { dayKey } from '../services/stats.js';
 import { ReportError, address, each, request } from './common.js';
-import { libraryGames } from './library.js';
+import { libraryGames, PC_STORES } from './library.js';
+import { consoleKey } from '../services/playedon.js';
 
 export const NOTE = 'From Vestigo';
 // what a status is called there at first, and the list it is on (both can be changed there)
 const STATUS = { playing: ['Playing', 'playing'], paused: ['On Hold', 'playing'], beaten: ['Completed', 'played'], completed: ['Mastered', 'played'], dropped: ['Discarded', 'played'], backlog: ['Backlog', 'backlog'], wishlist: ['Wishlist', 'wishlist'] };
 const FAMILY = { Steam: /^PC\b/, Xbox: /^Xbox/, PlayStation: /^PlayStation|^PSP/, Nintendo: /Nintendo|^Wii|^Game ?Boy|^Virtual Boy|^New Nintendo/ };
+const PC_SHOPS = new Set(Object.values(PC_STORES));
+/** Is Slaanesh's name for a platform (IGDB's) the one, or one of those, a copy of yours is on? */
+const isOn = (theirs, yours) => (FAMILY[yours] ?? (PC_SHOPS.has(yours) ? FAMILY.Steam : null))?.test(theirs) || (consoleKey(yours) != null && consoleKey(yours) === consoleKey(theirs));
 const unknown = () => new ReportError('Slaanesh gave an answer Vestigo does not know');
 const parse = (sig) => { try { return JSON.parse(sig); } catch { return null; } };
 
@@ -121,7 +125,7 @@ export const slaanesh = {
         const status = may ? want : g.game_status;
         if (!played.has(status) || !g.platforms.length) return;
         const play = { date: says.date || ours?.date || dayKey(Date.now()), status_id: ending[says.status], time_played_minutes: says.minutes, rating: says.rating, version: ours?.version ?? null, comment: NOTE,
-          platform: ours?.platform || g.platforms.find((p) => r.game.platforms.some((f) => FAMILY[f]?.test(p))) || g.platforms[0] };
+          platform: ours?.platform || g.platforms.find((p) => r.game.platforms.some((f) => isOn(p, f))) || g.platforms[0] };
         if (!ours) await ask('POST', '/playthroughs', { igdb_id: g.igdb_id, ...play, game_status: status });
         else if (!same(ours, play) || g.game_status !== status) await ask('PUT', `/playthroughs/${ours.uuid}`, { ...play, game_status: status });
         return;
