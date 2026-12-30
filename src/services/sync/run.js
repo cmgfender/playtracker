@@ -383,13 +383,15 @@ function soundSessions(env, extra = []) {
   };
   const inferred = (s) => s.confidence === 'pinned' && ['sync', 'api'].includes(s.source) && (s.basis == null || s.basis === 'gap');
   if (model.single_title) {
-    const clash = db.prepare(`SELECT s.* FROM sessions s JOIN entries e ON e.id = s.entry_id
+    // (sort_time is ended_at where there is one: found by it, only what ended since is read, not every
+    // session the account ever had, once for each new one)
+    const clash = db.prepare(`SELECT s.* FROM sessions s INDEXED BY sessions_kind_time CROSS JOIN entries e ON e.id = s.entry_id
       WHERE e.account_id = ? AND s.id != ? AND s.kind = 'play' AND s.started_at IS NOT NULL AND s.ended_at IS NOT NULL
-        AND s.started_at < ? AND s.ended_at > ? ORDER BY s.id`);
+        AND s.started_at < ? AND s.ended_at > ? AND s.sort_time > ? ORDER BY s.id`);
     for (const id of ids) {
       let s = row.get(id);
       if (!s?.started_at || !s.ended_at) continue;
-      for (const o of clash.all(account.id, id, s.ended_at - MIN, s.started_at + MIN)) {
+      for (const o of clash.all(account.id, id, s.ended_at - MIN, s.started_at + MIN, s.started_at + MIN)) {
         // (the later of two sessions of this very read gives way to nothing: the passes above
         // already settled them; an older inferred one yields to this read's stamp)
         const isNew = ids.includes(o.id);

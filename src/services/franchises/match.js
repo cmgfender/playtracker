@@ -125,6 +125,19 @@ function byTitle(g) {
   return null;
 }
 
+const bares = new Map();
+/** A title without what tells its editions apart, and whether there was any of that: { key, marked }. Each worked out once, as entryOf's are. */
+function bareOf(name) {
+  let b = bares.get(name);
+  if (b) return b;
+  const title = yearless(name);
+  const bare = [RULES.test, RULES.bonus, RULES.same, RULES.version].reduce(strip, title);
+  b = { key: normalizeTitle(bare), marked: bare !== title };
+  if (bares.size >= KNOWN_MAX) bares.clear();
+  bares.set(name, b);
+  return b;
+}
+
 const FAR = 3; // years: two games of one name further apart are two games (Prey of 2006 and of 2017)
 
 /**
@@ -134,10 +147,8 @@ const FAR = 3; // years: two games of one name further apart are two games (Prey
 export function distinctGames(games) {
   const seen = [];
   for (const g of games) {
-    const title = yearless(g.title);
-    const bare = [RULES.test, RULES.bonus, RULES.same, RULES.version].reduce(strip, title);
-    const key = normalizeTitle(bare); const igdb = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
-    const marked = bare !== title;
+    const { key, marked } = bareOf(g.title);
+    const igdb = g.igdb_name ? normalizeTitle(yearless(g.igdb_name)) : null;
     const twin = seen.find((x) => (igdb && x.igdb === igdb) || (x.key === key && (marked || x.marked || g.release_year == null || x.year == null || Math.abs(g.release_year - x.year) <= FAR)));
     if (!twin) seen.push({ key, igdb, marked, year: g.release_year });
   }
