@@ -798,6 +798,11 @@ describe('packaging: existing containers keep updating with no change', () => {
     // that can never fail that build
     assert.match(ci, /^\s+images: ghcr\.io\/cmgfender\/playtracker$/m);
     assert.match(ci, /build-args: REVISION=\$\{\{ github\.sha \}\}/);
+    // `latest` moves with a release's version tag, never with a push to main
+    assert.match(ci, /^\s+tags: \['v\*'\]$/m);
+    assert.match(ci, /^\s+flavor: latest=auto$/m);
+    assert.match(ci, /^\s+type=semver,pattern=\{\{version\}\}$/m);
+    assert.doesNotMatch(ci, /value=latest|latest=true/);
     const copy = ci.slice(ci.indexOf('- name: Copy to ghcr.io/cmgfender/vestigo'));
     assert.match(copy, /continue-on-error: true/);
     assert.match(copy, /imagetools create --tag "ghcr\.io\/cmgfender\/vestigo:/);
