@@ -31,6 +31,8 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - Library: sort by when you started each game, with Recently started.&#xD;
 - A game's unlock timeline says how many hours in each achievement came.&#xD;
 - Export your games to a file that Ryot imports, in Settings › Export &amp; backups.&#xD;
+- Nintendo play uploaded several days late goes on the days it was played, a Steam game left running for more than half a day keeps its dates, and a session no longer runs into the next game. Play already recorded stays where it is.&#xD;
+- Checkup: leaving right after pressing Later no longer shows an error. Diagnostics says why when it can't be made.&#xD;
 - Leaving Settings right after changing something no longer shows a red error. The change was saved, and still is.&#xD;
 - The first page after the server starts opens faster, above all on a slow disk.&#xD;
 - The time-of-day chart uses the same clock as the rest of the app, 12-hour or 24-hour.&#xD;
