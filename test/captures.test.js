@@ -171,6 +171,36 @@ test('the shorter catalog says the same as the full one an earlier app gets',asy
   assert.equal(short.sessions.length,2);
   assert.deepEqual(said(short),said(full));
 });
+test('the shorter catalog holds every shape of play, written by SQLite or not',async t=>{
+  const h=app(t);
+  assert.deepEqual((await h.ok('/captures/library?since=')).sessions,[]);
+  const id=await h.add('Say “Halo”, \\ or "Halo"');
+  await h.ok('/sessions',{game_id:id,started_at:time,minutes:45});
+  const entry=h.db.prepare('SELECT id FROM entries WHERE game_id=?').get(id).id;
+  const add=h.db.prepare('INSERT INTO sessions(entry_id,kind,source,minutes,started_at,ended_at,window_start,window_end,confidence,basis,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+  for (const row of [
+    ['play','sync',30,null,null,time-9e6,time-5e6,'window',null],
+    ['play','sync',30,time-9e6,null,time-9e6,time-5e6,null,'steam-day'],
+    ['play','sync',31,0,null,time-9e6,time-5e6,null,'steam-day'],
+    ['play','a "quoted" \\ source\n',32,time-9e6,time-8e6,time-9e6,time-5e6,'pinned','steam-day'],
+    ['estimate','sync',33.4,null,null,null,time-5e6,null,null],
+    ['estimate','sync',34,null,null,null,null,null,null],
+  ]) add.run(entry,...row,time);
+  const slim=c=>c.sessions.map(({game,kind,source,confidence,start,end,from,to,minutes,day})=>{
+    const exact=start!=null && end!=null;
+    return JSON.stringify({game,kind,source,minutes,day,confidence:confidence ?? undefined,start:start ?? undefined,end:end ?? undefined,...(exact ? {} : {from:from ?? undefined,to:to ?? undefined})});
+  });
+  const check=async()=>{
+    const [full,short]=[await h.ok('/captures/library'),await h.ok('/captures/library?since=')];
+    assert.equal(short.sessions.length,7);
+    assert.deepEqual(short.sessions.map(s=>JSON.stringify(s)),slim(full));
+    assert.deepEqual([short.games,short.moments,short.partial],[full.games,full.moments,full.partial]);
+  };
+  await check();
+  // a time with a fraction is not SQLite's to write: the same from objects
+  h.db.prepare('UPDATE sessions SET window_end=window_end+0.5 WHERE minutes=30').run();
+  await check();
+});
 test('server-only folder route stays out of the on-device runtime',async t=>{
   const h=app(t,folder(t),{runtime:'ios'});
   assert.equal((await h.call('/captures')).status,404);
