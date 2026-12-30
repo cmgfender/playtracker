@@ -107,7 +107,7 @@ export async function rememberGames(view, stale) {
     if (!groups.has(id)) groups.set(id,memoryGroups(id,items,owned));
     return groups.get(id);
   }
-  let touring = false, deciding = false, choosing = false, chosen = new Set();
+  let touring = false, deciding = false, choosing = false, chosen = new Set(), expandedSystems = false;
   let pageOfGames, activeGroup, removed, returnTo;
   // Only keep catalog pages in this view. Never persist provider records,
   // titles, picks or history in the device bookmark.
@@ -352,7 +352,7 @@ export async function rememberGames(view, stale) {
       switchSystem(id,false,prior);
     } else draw();
     focusOn(q('.mem-trail h2'));
-    q('.mem-steps [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (!expandedSystems) q('.mem-steps [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   function cacheVisit() {
     if (!loading && !failed && pageOfGames && route.ids.includes(platform))
@@ -393,6 +393,7 @@ export async function rememberGames(view, stale) {
     }
     intro.replaceChildren();
     const {ids,positions} = route, index = ids.indexOf(platform), n = positions[platform];
+    if (ids.length<=4) expandedSystems=false;
     const label = esc(labels[platform]), groupCount = sets(platform).length;
     const groupNumbers=sets(platform).flatMap((g,i)=>g.games.length ? [i] : []);
     const note = deciding ? 'Only Played and Beat it go into your review.' :
@@ -400,9 +401,9 @@ export async function rememberGames(view, stale) {
       activeGroup?.games.length ? `Released ${activeGroup.years} · Set ${groupNumbers.indexOf(n)+1} of ${groupNumbers.length}` :
         activeGroup ? 'You already have every game in this starter list.' : 'No suggestions on this system yet.';
     trail.innerHTML = `<div class="mem-topline"><button type="button" class="link linkbtn" data-edit-systems>Change systems</button>
-        ${ids.length>4 ? '<button type="button" class="link linkbtn" data-expand-steps aria-expanded="false">Show all '+ids.length+' systems</button>' : ''}
+        ${ids.length>4 ? '<button type="button" class="link linkbtn" data-expand-steps aria-expanded="'+expandedSystems+'">'+(expandedSystems ? 'Collapse systems' : 'Show all '+ids.length+' systems')+'</button>' : ''}
         <button type="button" class="link linkbtn" data-browse-all>Search all games</button></div>
-      <div class="mem-steps" role="group" aria-label="My systems" ${ids.length===1 ? 'hidden' : ''}>${ids.map(id=>
+      <div class="mem-steps${expandedSystems?' mem-wrap':''}" role="group" aria-label="My systems" ${ids.length===1 ? 'hidden' : ''}>${ids.map(id=>
         `<button type="button" class="btn sm" data-visit="${esc(id)}"${id===platform && !deciding ? ' aria-current="step"' : ''}>${systemArt(id)}${esc(labels[id])}</button>`).join('')}</div>
       <header class="mem-feature">
         <div><small>${deciding ? 'All my systems' : ids.length===1 ? 'My system' : 'System '+(index+1)+' of '+ids.length}</small>
@@ -867,7 +868,24 @@ export async function rememberGames(view, stale) {
       actions();
       return;
     }
-    list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${guided ? (deciding ? 'No more maybes. You can keep browsing or review the games you picked.' : activeGroup ? 'These games are already in your library.' : 'Browse all games to look for more releases.') : loading ? 'Looking for releases…' : hiddenMatches.length ? 'You skipped the remaining matches. Choose Show skipped to bring them back.' : needle ? 'No matches on this system with these filters.' : 'Try another year or search by title.'}</div>`);
+    function emptyList() {
+      if (guided) {
+        if (deciding) return 'No more maybes. You can keep browsing or review the games you picked.';
+        return activeGroup ? 'These games are already in your library.' : 'Browse all games to look for more releases.';
+      }
+      if (loading) return 'Looking for releases…';
+      if (hiddenMatches.length) return 'You skipped the remaining matches. Choose Show skipped to bring them back.';
+      if (!focused && year) {
+        const period=(by ? 'by ' : 'in ')+esc(year);
+        return `No matches released ${period}. The filter uses the release year. You can add the year you played later.
+          <div><button class="link linkbtn" data-all-years type="button">${needle ? 'Search' : 'Browse'} all years</button></div>`;
+      }
+      if (!needle) return 'Try another year or search by title.';
+      if (!focused && platform!=='all') return `No matches on ${esc(labels[platform])}.
+        <div><button class="link linkbtn" type="button" data-other="all">Search all systems</button></div>`;
+      return failed || lookupFailed ? 'No matches so far.' : 'No matches. Try part of the title or a clue from the game.';
+    }
+    list.innerHTML = visible.map(card).join('') || (found.length ? '' : `<div class="card mem-empty">${emptyList()}</div>`);
     const spelling=needle && !guided && !onlyPicked && !focused && !loading && !found.length && !games.length && !year
       ? memorySpelling(match.title,items.filter(g=>!match.platform || g.platform===match.platform)) : [];
     const alternatives = new Map();
@@ -875,7 +893,7 @@ export async function rememberGames(view, stale) {
       for (const g of [...items,...owned]) {
         if (match.test(g) && ((platform!=='all' && g.platform!==platform) || (year && (by ? g.year>Number(year) : String(g.year)!==year)))) {
           const names = alternatives.get(g.platform) || [];
-          names.push(g.title);
+          names.push(g.title+(g.year ? ' · '+g.year : ''));
           alternatives.set(g.platform,names);
         }
       }
@@ -1107,9 +1125,9 @@ export async function rememberGames(view, stale) {
     if (b.hasAttribute('data-edit-systems')) return chooseSystems();
     if (b.dataset.visit) return visit(b.dataset.visit);
     if (b.hasAttribute('data-expand-steps')) {
-      const expanded=q('.mem-steps').classList.toggle('mem-wrap');
-      b.setAttribute('aria-expanded',String(expanded));
-      b.textContent=expanded ? 'Collapse systems' : 'Show all '+route.ids.length+' systems';
+      expandedSystems=q('.mem-steps').classList.toggle('mem-wrap');
+      b.setAttribute('aria-expanded',String(expandedSystems));
+      b.textContent=expandedSystems ? 'Collapse systems' : 'Show all '+route.ids.length+' systems';
       return;
     }
     if (b.hasAttribute('data-source-set') && returnTo) return visit(returnTo.id,returnTo.number);
@@ -1146,6 +1164,16 @@ export async function rememberGames(view, stale) {
       search.value = draft.query = b.dataset.spelling;
       clearTimeout(timer);
       loadWithFilters();
+      focusOn(search);
+      return;
+    }
+    if (b.hasAttribute('data-all-years')) {
+      // Keep the title and the selected system, including any explicit
+      // system in the query. A guessed release date is not a play date.
+      draft.by = by = q('#mem-by').checked = false;
+      draft.query=search.value;
+      draft.year='';
+      switchSystem(platform,true);
       focusOn(search);
       return;
     }

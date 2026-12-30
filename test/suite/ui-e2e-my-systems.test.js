@@ -204,6 +204,7 @@ for(const runtime of ['server','ios']) test('My systems • a long visit with an
   await fits();
   for(const id of ['ps2','nes','snes','n64','ps1','gba','nds']){
     await click('.mem-steps [data-visit="'+id+'"]');
+    assert.equal(await page.locator('[data-expand-steps]').getAttribute('aria-expanded'),'true');
     await click('[data-i="0"] [data-pick=beaten]');
     await click('[data-i="1"] [data-pick=played]');
     if(id==='gba'){
@@ -230,6 +231,7 @@ for(const runtime of ['server','ios']) test('My systems • a long visit with an
   await click('[data-pick-page="1"]');
   assert.equal(await page.locator('.mem-game').count(),2);
   await click('[data-go]');
+  await page.locator('[data-review-jump]').waitFor();
   assert.ok((await page.locator('[data-review-jump] option').allTextContents()).includes('Golden Sun · Game Boy Advance · 2001'));
   await page.locator('[data-review-jump]').selectOption('13');
   await click('[data-edit="13"]');
@@ -250,6 +252,43 @@ for(const runtime of ['server','ios']) test('My systems • a long visit with an
   assert.equal(await page.locator('.lr-receipts .lr-hit:visible').count(),14);
   assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
   assert.deepEqual(invariantViolations(s.db),[]);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(rec.consoleErrors,[]);
+});
+
+for(const runtime of ['server','ios']) test('My systems • a wrong release year or system keeps the pick on '+runtime,{skip:skipReason || false},async t=>{
+  const {page,s,rec}=await fixture(t,runtime);
+  await page.goto(s.origin+'/librarian/remember');
+  await waitView(page);
+  await page.setViewportSize({width:320,height:680});
+  const search=page.locator('#mem-find');
+  const game=page.getByRole('article',{name:'Golden Sun: The Lost Age',exact:true});
+  await page.locator('[data-system=gba]').click();
+  await page.locator('#mem-era').selectOption('2002');
+  await search.fill('The Lost Age');
+  await page.locator('[data-all-years]').waitFor();
+  await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.evaluate(()=>{document.documentElement.style.removeProperty('font-size');});
+  await page.locator('[data-all-years]').click();
+  await game.waitFor();
+  assert.equal(await search.inputValue(),'The Lost Age');
+  assert.equal(await page.locator('#mem-system').inputValue(),'gba');
+  assert.equal(await page.locator('#mem-era').inputValue(),'');
+  await game.locator('[data-pick=beaten]').click();
+  await search.fill('Golen Sun GBA');
+  await page.locator('[data-spelling="Golden Sun"]').click();
+  await page.getByRole('article',{name:'Golden Sun',exact:true}).waitFor();
+  await search.fill('The Lost Age PS2');
+  await page.locator('.mem-empty [data-other="all"]').click();
+  await game.waitFor();
+  assert.equal(await search.inputValue(),'The Lost Age');
+  assert.equal(await game.locator('[data-pick=beaten]').getAttribute('aria-pressed'),'true');
+  assert.equal(await game.locator('[data-when]').inputValue(),'');
+  await page.locator('[data-go]').click();
+  await page.locator('.mem-review').waitFor();
+  assert.match(await page.locator('.mem-review').innerText(),/No dates or hours added/);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,0);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
 });

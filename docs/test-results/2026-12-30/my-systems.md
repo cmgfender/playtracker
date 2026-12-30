@@ -67,10 +67,19 @@ node --test --test-concurrency=1 test/suite/ui-e2e-my-systems.test.js
 
 - Node 26.15.1 passed all 1,865 checks in the related suites with zero skips. These include 136 new tests plus two design checks. The tests cover all 658 title searches, empty, partial and fully saved groups for all 88 systems, and independent preview, save and Undo checks on the two engines.
 - A separate page walkthrough on both engines used 15 systems, 30 games and a Maybe. It searched by the original console names, restored a removal, edited the 30th pick, checked 15 beaten games and 74 hours, verified no invented days and undid the entire batch. Further walkthroughs covered the 48 additional catalog results, a delayed response, a failed save and the Golden Sun pair. Fixtures used temporary libraries and an in-process transport.
-- Desktop Safari ran an offline preview with synthetic games. Twelve console names pasted on separate lines resolved in order. Across 18 steps at 390 and 320 pixels and at 320 pixels with doubled text, the page stayed within the available width. A 14-game review included seven systems and 26h 30m after a late edit.
+- Desktop Safari ran an offline preview with synthetic games. Twelve console names pasted on separate lines resolved in order. Across 22 steps at 390 and 320 pixels and at 320 pixels with doubled text, the page stayed within the available width. A 14-game review included seven systems and 26h 30m after a late edit.
 - The browser suite includes the corresponding narrow layout, paste, filtering, receipt and navigation checks for Chromium in CI. The local environment could not open the browser suite's loopback listener. No production data or physical iPhone was used.
 
 ```sh
 node --test --test-concurrency=1 test/librarian-*.test.js test/classics.test.js test/consoles.test.js test/brand-seam.test.js test/page-change-css.test.js test/touch.test.js test/import-*.test.js test/transfer*.test.js test/suite/{playthroughs,librarian,import-export,adversarial-history,size-scale}.test.js
 node --test --test-concurrency=1 test/suite/ui-e2e-{my-systems,quick-log,librarian-journeys}.test.js
 ```
+
+### Recovery after a wrong guess
+
+- Searching for The Lost Age in 2002 could give a generic empty screen and clearing filters erased the title. Explain what the year means, show the other release year beside the suggestion, and offer **Search all years**. If the console is wrong, **Search all systems** keeps the game name.
+- The expanded list closed each time a player moved between consoles. Keep the chosen layout until the player collapses it, leaves the view or shortens the list.
+- The new long-session browser check could inspect the game list before the review request returned. Wait for the review menu before checking the names.
+- On each isolated engine the page recovered from the wrong year, a spelling error and the wrong platform in succession. The existing pick stayed selected and no dates or game rows were created. The long walkthrough also checks that the chosen layout stays open on each system.
+
+- With doubled text in a 320px Safari frame, the Game Boy Advance dropdown widened the page by a pixel. Bound the field to its grid column and leave room for its focus ring. The final 66 measurements stayed within the original widths.
