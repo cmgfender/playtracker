@@ -27,6 +27,9 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
   <Changes>### 1.3.1 (2026-12-30)&#xD;
+- Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
+- Library: sort by when you started each game, with Recently started.&#xD;
+- A game's unlock timeline says how many hours in each achievement came.&#xD;
 - Export your games to a file that Ryot imports, in Settings › Export &amp; backups.&#xD;
 - Leaving Settings right after changing something no longer shows a red error. The change was saved, and still is.&#xD;
 - The first page after the server starts opens faster, above all on a slow disk.&#xD;
