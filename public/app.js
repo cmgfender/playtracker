@@ -1939,7 +1939,23 @@ function swapPage(view, move) {
   if (!move || move.done) return;
   move.done = true;
   scrollBack(move.y, history.state?.list);
+  if (!move.y) holdTop();
   coversReady(view).then(move.release);
+}
+/**
+ * A page opens at its top. WebKit first puts it as far down as its outline goes, when the page before was
+ * scrolled further than that, and now and then does so after the scroll to the top: then it is asked again.
+ */
+function holdTop() {
+  const most = document.documentElement.scrollHeight - innerHeight;
+  if (most <= 0) return;
+  const page = routed; const touched = untilTouched(); const until = performance.now() + 600;
+  const look = () => {
+    if (page !== routed || touched.signal.aborted || performance.now() > until) { touched.abort(); return; }
+    if (window.scrollY > 0 && Math.abs(window.scrollY - most) < 2) window.scrollTo({ top: 0 }); // (only from there: a page may scroll to a part of itself)
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
 }
 /**
  * A step within a page (a section of Settings) moves as a page does: `change` draws it, slid in ('push') or

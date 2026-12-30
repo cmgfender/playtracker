@@ -54,6 +54,23 @@ async function drag(page, x, from, to, ms = 300) {
 }
 
 describe('moving around in the iPhone app', UI, () => {
+  test('a page opened from far down a list starts at its top, also when the first scroll there is lost', async () => {
+    const h = await inApp('/library'); const { page } = h;
+    try {
+      await page.setViewportSize({ width: PHONE.width, height: 480 }); // (shorter than a game page's outline)
+      await scrollTo(page, 900);
+      await slow(page, 250);
+      // as WebKit does it now and then: put as far down as the page goes, after the scroll to its top
+      await page.evaluate(() => {
+        const real = window.scrollTo.bind(window); window.lost = 0;
+        window.scrollTo = (...a) => { if (!window.lost && document.documentElement.dataset.slide === 'push' && a[0]?.top === 0) { window.lost = 1; real({ top: 1e6 }); return; } real(...a); };
+      });
+      await openGame(page);
+      assert.equal(await page.evaluate(() => window.lost), 1);
+      await waitUntil(() => page.evaluate(() => window.scrollY === 0), { message: 'at its top' });
+    } finally { await h.close(); }
+  });
+
   test('a tap on the open tab slides back to its first page, where it was left', async () => {
     const h = await inApp('/library'); const { page } = h;
     try {

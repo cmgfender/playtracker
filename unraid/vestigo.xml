@@ -38,7 +38,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - The time-of-day chart uses the same clock as the rest of the app, 12-hour or 24-hour.&#xD;
 - In the iPad app, a page opened from the sidebar keeps its own tab lit when you make the window narrow.&#xD;
 - Opening Vestigo in dark mode no longer starts light when the server is slow to answer.&#xD;
-- In the iPhone app, pulling a game's page down shows more of its art instead of a hard edge.&#xD;
+- In the iPhone app, pulling a game's page down shows more of its art instead of a hard edge, and a page opened from search starts at its top.&#xD;
 - Syncs that find new play, status changes and mood searches are faster in large libraries.&#xD;
 - Households: signing in works again behind a proxy that asks for its own password, a member whose data folder is missing can be paused or archived, and a title shared twice is listed once.&#xD;
 - A server password too long to sign in with is refused when you set it.&#xD;
