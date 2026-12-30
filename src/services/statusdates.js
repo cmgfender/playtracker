@@ -250,6 +250,13 @@ export function asDate(v) {
   return Number.isFinite(t) ? dayOf(t) : null;
 }
 
+/** A first day of play from before tracking, only as exact as the copies played that day know it: 2016, 2016-05 or the day. */
+export function firstPlayPrecision(db, gameId, day) {
+  const entries=db.prepare(`SELECT DISTINCT e.ext_id,e.meta,e.hist FROM play_days d JOIN entries e ON e.id=d.entry_id
+    WHERE d.game_id=? AND d.excluded=0 AND d.minutes>0 AND d.day=?`).all(gameId,day);
+  return playPrecision(entries,day);
+}
+
 /**
  * A game's four dates, each { on: date | null, clue: { on, from } | null } (a clue: shown beside an
  * empty date, never stored). from: 'first_play' | 'last_play' | 'achievements'.
@@ -261,11 +268,7 @@ export function gameDates(db, gameId, { summary = undefined } = {}) {
   const last = lastPlayOf(db, gameId, { counted: true });
   const ach = summary !== undefined ? summary : achSummary(db, gameId);
   let first = firstPlay?.d;
-  if (first && first!==firstPlay.t) {
-    const entries=db.prepare(`SELECT DISTINCT e.ext_id,e.meta,e.hist FROM play_days d JOIN entries e ON e.id=d.entry_id
-      WHERE d.game_id=? AND d.excluded=0 AND d.minutes>0 AND d.day=?`).all(gameId,first);
-    first = playPrecision(entries,first);
-  }
+  if (first && first!==firstPlay.t) first = firstPlayPrecision(db, gameId, first);
   const on = last ? lastPlayDate(db,gameId,last) : null;
   const end = on ? {on,from:'last_play'} : null;
   const clue = {
