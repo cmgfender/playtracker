@@ -1,6 +1,6 @@
 import { $, $$, esc, fmtMin, fmtHours, fmtDate, plat, cover, icon, api, state, plural, a11y, tagHref, loadingShape, outdated, knownYears } from '../app.js';
 import { barChart, sparkline, donut, heatmap, topList, platformLegend, mountCharts, dayName } from '../charts.js';
-import { WD, hourLabel, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirstImport, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
+import { WD, hourLabel, hourText, stackedSeries, estimatedLegend, kpi, hoursVal, checkFirstImport, emptyState, addPlaySheet, dayKey, rarityText } from './shared.js';
 import { BRAND } from '../brand.js';
 import { shows } from '../show.js';
 
@@ -176,7 +176,7 @@ export async function stats(view, stale) {
         </div>${genreCard(tags)}</div>
         <div class="card"><div class="card-h"><h2>By weekday</h2><div class="seg compact" id="st-wd" aria-label="Weekday values"><button data-wd="avg" class="${weekdayMode === 'avg' ? 'on' : ''}" title="Average per day: a weekday's play divided by how many of that weekday the range has">Avg</button><button data-wd="total" class="${weekdayMode === 'total' ? 'on' : ''}">Total</button></div></div>
           <div id="st-wdrows">${weekdayRows(s)}</div>
-          ${hasHours ? `<div class="card-h" style="margin-top:18px;margin-bottom:6px"><h3>Time of day</h3><span class="tiny dim">exact sessions only</span></div>${barChart(s.hours.map((m, h) => ({ label: h % 6 === 0 ? hourLabel(h) : '', name: `${h}:00`, value: m, tip: `${h}:00 – ${h + 1}:00: ${fmtMin(m)}` })), { size: 'small', color: 'var(--accent2)', labelEvery: 1, maxBar: 14, title: 'Exact sessions by time of day' })}` : '<p class="tiny dim" style="margin-top:14px">Sync more often (or log sessions manually) to unlock time-of-day stats.</p>'}
+          ${hasHours ? `<div class="card-h" style="margin-top:18px;margin-bottom:6px"><h3>Time of day</h3><span class="tiny dim">exact sessions only</span></div>${barChart(s.hours.map((m, h) => ({ label: h % 6 === 0 ? hourLabel(h) : '', name: hourText(h), value: m, tip: `${hourText(h)} – ${hourText((h + 1) % 24)}: ${fmtMin(m)}` })), { size: 'small', color: 'var(--accent2)', labelEvery: 1, maxBar: 14, title: 'Exact sessions by time of day' })}` : '<p class="tiny dim" style="margin-top:14px">Sync more often (or log sessions manually) to unlock time-of-day stats.</p>'}
         </div>
       </div>`;
     mountCharts(body);

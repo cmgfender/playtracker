@@ -215,7 +215,9 @@ function staticServer(dir, { dev, packed = PACKED_DIR }) {
     if (!index) return null;
     const names = (await fs.promises.readdir(dir, { recursive: true })).map((n) => `/${n.split(path.sep).join('/')}`).filter((n) => /\.(js|css)$/.test(n)).sort();
     const files = {};
-    for (const n of names) { const f = await load(path.join(dir, n)); if (f) files[n] = f.raw.toString('utf8'); }
+    // (all asked for at once: one after another, a slow disk held up the first page for as long as they add up to)
+    const found = await Promise.all(names.map((n) => load(path.join(dir, n))));
+    names.forEach((n, i) => { if (found[i]) files[n] = found[i].raw.toString('utf8'); });
     const { html, versions } = versionedPage(index.raw.toString('utf8'), files);
     const raw = Buffer.from(html);
     return { versions, entry: { ...index, raw, etag: `"${crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 16)}"`, csp: pageCsp(html), br: undefined, gz: undefined } };
@@ -225,7 +227,7 @@ function staticServer(dir, { dev, packed = PACKED_DIR }) {
   // (compressed already when the image was built, found by its content: seconds of work on a slow machine)
   const encoded = (f, coding) => (f[coding] ??= dev ? compress(f.raw, coding)
     : fs.promises.readFile(path.join(packed, packedName(f.raw, coding))).catch(() => compress(f.raw, coding)));
-  return async (req, res, pathname, version = null) => {
+  const serve = async (req, res, pathname, version = null) => {
     let rel;
     try { rel = decodeURIComponent(pathname); } catch { return false; } // malformed %-escapes
     const shell = rel === '/' || !path.extname(rel); // SPA fallback
@@ -253,6 +255,14 @@ function staticServer(dir, { dev, packed = PACKED_DIR }) {
     res.end(req.method === 'HEAD' ? undefined : body);
     return true;
   };
+  // The page and its scripts, read before anyone asks: the first visit after a start doesn't wait for the disk.
+  // (a file that can't be read now is tried again when it is asked for)
+  serve.warm = async () => {
+    const page = !dev && await opening();
+    // (as compressed when the image was built; without those, compressing them all now would hold up everything else)
+    if (page && fs.existsSync(packed)) for (const f of [page.entry, ...await Promise.all(Object.keys(page.versions).map((n) => load(path.join(dir, n))))]) if (f) await encoded(f, 'br').catch(() => null);
+  };
+  return serve;
 }
 
 async function readBody(req, limit = 256 * 1024 * 1024) {
@@ -780,6 +790,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   let closed = false;
   return {
     server, app,
+    warm: serveStatic.warm, // reads the page's files ahead of the first visit
     handler, // (req, res) without a socket: the iOS app's engine calls it directly (src/embedded.js)
     close: () => {
       if (closed) return;
@@ -925,6 +936,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const tz = zoneName();
     log.info(`${BRAND.name} ${pkg.version}${REVISION ? ` (${REVISION})` : ''} ready on port ${actual} (TZ=${tz}, db=${instance.app.dbFile})`);
     for (const ip of lanAddresses()) log.info(`  → http://${ip}:${actual}`);
+    instance.warm().catch(() => { /* read when it is asked for */ });
     if (tz === 'UTC' && !process.env.TZ) log.warn('TZ is not set - daily stats use UTC. Set the TZ variable (e.g. America/New_York).');
     const unknown = unknownZone();
     if (unknown) log.warn(`TZ "${unknown}" was not applied - daily stats use ${tz}. Use a name such as America/New_York.`);

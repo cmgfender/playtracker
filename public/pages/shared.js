@@ -175,6 +175,8 @@ const CONF = {
 
 /** A schedule label's 24-hour clock times ("Daily at 04:00") in the clock the rest of the app shows ("4:00 AM"). */
 export const clockWords = (t) => String(t ?? '').replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (_, h, m) => fmtTime(new Date(2024, 0, 1, Number(h), Number(m)).getTime()));
+/** An hour of the day in full, on the same clock as the axis: "6:00 PM" or "18:00". */
+export const hourText = (h) => clockWords(`${String(h).padStart(2, '0')}:00`);
 
 export function kpi(label, value, sub = '', extra = '', cls = '') {
   return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${typeof value === 'string' && !value.includes('<') ? bigTime(value) : value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}${extra}</div>`;

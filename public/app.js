@@ -2832,7 +2832,10 @@ document.addEventListener('click', (e) => {
     if (tab && window.vestigoApp) { switchTab(href); return; }
     // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
     if (window.vestigoApp && a.closest('.subnav')) { haptic('selection'); if (href !== location.pathname + location.search) navigate(href, { replace: true, link: true }); return; }
-    if (href !== location.pathname + location.search) navigate(href, { link: true });
+    if (href === location.pathname + location.search) return;
+    // beside the sidebar too a page belongs to its own tab: a window made narrow shows that tab lit, not the one you came from
+    if (window.vestigoApp && a.closest('.side')) { keepPlace(); navigate(href, { root: true, link: true }); return; }
+    navigate(href, { link: true });
     return;
   }
   const act = e.target.closest('[data-action]');
@@ -3415,7 +3418,8 @@ export function applyTheme(s) {
   try {
     localStorage.setItem('pt-theme', theme); localStorage.setItem('pt-accent', accent);
     // onAccent and ink ride in pt-ui, so the script in index.html applies them before the first paint
-    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, hide: root.dataset.hide, onAccent, ...(ink ? { ink } : {}) }));
+    // (and themeAuto: a phone gone dark since the last visit opens dark, not in the theme kept from then)
+    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, hide: root.dataset.hide, onAccent, ...(ink ? { ink } : {}), ...(s.theme === 'auto' ? { themeAuto: '' } : {}) }));
   } catch { /* private mode */ }
 }
 

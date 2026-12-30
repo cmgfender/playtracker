@@ -117,6 +117,23 @@ describe('the app on an iPad', UI, () => {
     } finally { await h.close(); }
   });
 
+  test('a page opened from the sidebar keeps its own tab lit when the window is made narrow', async () => {
+    const h = await iPad('/', LANDSCAPE);
+    const { page } = h;
+    try {
+      const lit = () => page.evaluate(() => window.bars?.tabs.filter((t) => t.active).map((t) => t.id));
+      for (const [path, tab] of [['/library', ['/library']], ['/stats', ['/stats']], ['/settings', []], ['/', ['/']]]) {
+        await page.setViewportSize(LANDSCAPE);
+        await page.locator(`.side a[data-nav="${path}"]`).click();
+        await page.waitForURL(`${S.origin}${path}`);
+        await waitView(page);
+        await page.setViewportSize({ width: 400, height: 834 });
+        await waitUntil(async () => JSON.stringify(await lit()) === JSON.stringify(tab), { message: `${path}: ${JSON.stringify(await lit())}` });
+      }
+      assert.equal(await page.evaluate(() => window.bars.back), null, 'and nothing to go back to');
+    } finally { await h.close(); }
+  });
+
   test('the arrow keys walk the covers, from the search field and back to it', async () => {
     const h = await iPad('/library');
     const { page } = h;
