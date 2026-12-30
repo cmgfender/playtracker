@@ -20,7 +20,7 @@ import { gameStory } from '../services/gamestory.js';
 import { gameFranchise } from '../services/franchises.js';
 import { HttpError, toInt } from '../util.js';
 import { GAME_PLAYED, gameMemo } from '../services/stats.js';
-import { signInStore, gameRow, recentFromDay, platformParam, editionInfo } from './routes/common.js';
+import { COPIES, signInStore, gameRow, recentFromDay, platformParam, editionInfo } from './routes/common.js';
 import { register as checkupRoutes } from './routes/checkup.js';
 import { register as metaRoutes } from './routes/meta.js';
 import { register as gamesRoutes } from './routes/games.js';
@@ -103,10 +103,10 @@ function context(app) {
   const steamSays = (id) => (settings.get('steam_reviews') !== false ? reviewsFor(db, [id]).get(id) ?? null : null);
   function getGame(id, { withStory = false } = {}) {
     const base = db.prepare(`SELECT g.*, ${GAME_PLAYED} AS is_played FROM games g WHERE g.id = ?`).get(id);
-    const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, COUNT(*) entry_count,
-      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries WHERE game_id = ?`).get(id);
+    const ea = db.prepare(`SELECT COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes, GROUP_CONCAT(DISTINCT platform) platforms, MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system, ${COPIES} entry_count,
+      MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry, MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session FROM entries e WHERE game_id = ? HAVING COUNT(*) > 0`).get(id);
     const rec = db.prepare('SELECT COALESCE(SUM(minutes), 0) m FROM play_days WHERE game_id = ? AND excluded = 0 AND estimated IN (0, 1) AND day >= ?').get(id, recentFromDay()).m;
-    const g = base && ea.entry_count ? { ...base, ...ea, recent_minutes: rec } : null;
+    const g = base && ea ? { ...base, ...ea, recent_minutes: rec } : null;
     if (!g) {
       const bare = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
       if (!bare) throw new HttpError(404, 'Game not found');

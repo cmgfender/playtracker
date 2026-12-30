@@ -122,8 +122,9 @@ test('Xbox time TrueAchievements brings back is history in its own years, never 
     flushRollups(d);
     const m = milestones(d, { now: NOW, all: true });
     const year = m.coming.find((c) => c.kind === 'year_hours');
-    assert.equal(year.subject, String(new Date(NOW).getFullYear()));
-    assert.equal(year.current, 0, 'none of the 273 hours is this year');
+    // (in the last days of December 100 hours no longer fit in the year, so it is not ahead)
+    if (year) assert.equal(year.subject, String(new Date(NOW).getFullYear()));
+    assert.equal(year?.current ?? 0, 0, 'none of the 273 hours is this year');
     assert.ok(m.coming.find((c) => c.kind === 'hours').current >= 272, 'all of it counts toward hours in all');
     assert.equal(habits(d, NOW).find((c) => c.kind === 'days').current, 0, 'and none of it is a day with play');
   } finally { a.close(); }

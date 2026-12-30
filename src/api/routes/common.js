@@ -11,6 +11,7 @@ import { modelFor } from '../../services/model.js';
 import { signInEnds } from '../../services/alerts.js';
 import { DateError } from '../../services/statusdates.js';
 import { HttpError, toTime } from '../../util.js';
+import { assumedSql } from '../../services/assumed.js';
 import { accountLabelSql } from '../../services/accountnames.js';
 
 /** The statuses Vestigo may suggest (services/statussuggest.js). */
@@ -198,6 +199,8 @@ export function recentFromDay() {
   const d = new Date(); d.setDate(d.getDate() - (RECENT_DAYS - 1)); // calendar days (DST-safe)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+/** How many copies of a game there are, of the entries e of one game: the hours assumed for a copy (assumed.js) are none of their own. */
+export const COPIES = `MAX(1, SUM(NOT ${assumedSql('e')}))`;
 export const IS_PLAYED = `(agg.played_entry OR ${GAME_HISTORY})`;
 // A title-wide completion alone cannot tell us which of several copies was played.
 const playedSQL = (source) => (source
@@ -218,7 +221,7 @@ export function gameListSQL(source = '', { of = false } = {}) {
       SUM(CASE WHEN excluded=1 THEN playtime_min ELSE 0 END) excluded_minutes,
       GROUP_CONCAT(DISTINCT platform) platforms,
       MAX(CASE WHEN platform = 'manual' THEN CASE WHEN json_valid(meta) THEN json_extract(meta, '$.played_on') END END) manual_system,
-      COUNT(*) entry_count,
+      ${COPIES} entry_count,
       MAX(${ENTRY_HISTORY}) played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session
@@ -243,7 +246,7 @@ export function gameOrderSQL(source, needs) {
   return `WITH ${source ? `selected AS (SELECT id FROM entries WHERE ${source}),` : ''} agg AS (
     SELECT game_id,
       COALESCE(SUM(CASE WHEN excluded = 0 THEN playtime_min END), 0) minutes,
-      COUNT(*) entry_count,
+      ${/\bentry_count\b/.test(needs) ? `${COPIES} entry_count,` : ''}
       ${played ? `MAX(${ENTRY_HISTORY}) played_entry,` : ''}
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_played_at, 0) ELSE 0 END) last_played_entry,
       MAX(CASE WHEN excluded = 0 THEN COALESCE(last_session_at, 0) ELSE 0 END) last_session

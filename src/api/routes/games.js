@@ -20,7 +20,7 @@ import { readPlaythrough, checkPlaythrough, insertPlaythrough } from '../../serv
 import { LENGTHS, RATED, ACHIEVED, namesOf, releasedIn, mainStories, bestAchievements, gameSystems, consolesIn, idsWhere, startDays, dayNumber, filterChoices } from '../../services/library-filters.js';
 import { assumedSql } from '../../services/assumed.js';
 import { HttpError, recordId, routeId, toInt, wholeMinutes } from '../../util.js';
-import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, GAME_SORTS_REVERSED, sessionRow, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
+import { checkSelectedGame, SUGGESTED, STATUSES, HAVE, haveFields, publicAccount, ACH_SUMMARY_DOC, ACH_ITEM_DOC, estimatesParam, gameRow, editionInfo, dateHttp, recentFromDay, GAME_LIST, gameOrderSQL, gamesOf, playingLately, IS_PLAYED, GAME_SORTS, GAME_SORTS_REVERSED, sessionRow, COPIES, SESSION_SELECT, splitTags, flag, likeText, timeField, textField, MAX_URL, tooLong } from './common.js';
 import { BRAND } from '../../brand.js';
 
 // Fetch just the copies in this page and filter. Do not hydrate game detail
@@ -160,7 +160,7 @@ export function register(r, app, ctx) {
     if (q.played === 'true') where.push(played);
     if (q.played === 'false') where.push(`NOT ${played}`);
     if (q.multi === 'true') where.push(source
-      ? 'g.id IN (SELECT game_id FROM entries GROUP BY game_id HAVING COUNT(*) > 1)'
+      ? `g.id IN (SELECT game_id FROM entries e GROUP BY game_id HAVING ${COPIES} > 1)`
       : 'agg.entry_count > 1');
     if (q.recent === 'true') where.push('rec.recent_minutes > 0');
     // tag=genre:Shooter|genre:Indie|mode:Co-operative (IGDB metadata; | apart, as names hold commas):
