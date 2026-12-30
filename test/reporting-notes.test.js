@@ -209,3 +209,14 @@ test('the platforms of a game: its accounts, the shop a file named, the console 
   copy('friendsoldhandheld', 'playthrough:3', { played_on: 'Friend’s old handheld' });
   assert.ok(on().includes('Friend’s old handheld'));
 });
+
+test('a play known only by its year gives no day it was last played', () => {
+  const { db, add } = library();
+  const end = new Date(2004, 11, 31, 20).getTime();
+  const id = add('Ico', { platform: 'ps2', last: end });
+  assert.equal(libraryGames(db)[0].last_played, '2004-12-31');
+  db.prepare('UPDATE entries SET hist = ? WHERE game_id = ?').run(JSON.stringify({ manual: { coarse: 1, year_only: 1, end } }), id);
+  assert.equal(libraryGames(db)[0].last_played, null);
+  db.prepare("INSERT INTO entries(game_id, platform, ext_id, title, playtime_min, last_played_at, first_seen_at) VALUES (?, 'steam', '1', 'Ico', 60, ?, 1)").run(id, new Date(2020, 1, 3, 20).getTime());
+  assert.equal(libraryGames(db)[0].last_played, '2020-02-03');
+});

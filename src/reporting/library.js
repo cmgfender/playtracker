@@ -1,6 +1,7 @@
 // Your games as the places that keep a page or a row per game want them: one plain object each.
 import { randomUUID } from 'node:crypto';
 import { widgetCover } from '../services/glance.js';
+import { VAGUE } from '../services/sheet.js';
 import { PLAYED_ON, consoleKey } from '../services/playedon.js';
 
 const PLATFORMS = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io' };
@@ -26,6 +27,7 @@ export function libraryGames(db, { wishlist = true } = {}) {
   const games = db.prepare(`SELECT g.id, g.title, g.status, g.rating, g.started_on, g.beaten_on, g.completed_on, g.cover_url, m.igdb_id, m.url igdb_url, m.release_date, m.cover_image,
       COALESCE(SUM(CASE WHEN e.excluded = 0 AND e.ext_id NOT LIKE 'assumed:%' THEN e.playtime_min END), 0) minutes,
       MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) last_played,
+      MAX(CASE WHEN e.excluded = 0 AND ${VAGUE} IS NOT 1 THEN e.last_played_at END) last_day,
       MIN(CASE WHEN e.platform = 'steam' AND e.excluded = 0 AND e.ext_id GLOB '[1-9]*' THEN e.ext_id END) steam_id
     FROM games g LEFT JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id
     WHERE g.hidden = 0 GROUP BY g.id ORDER BY g.title COLLATE NOCASE, g.id`).all();
@@ -43,7 +45,8 @@ export function libraryGames(db, { wishlist = true } = {}) {
     id: g.id, title: g.title, status: g.status === 'unset' ? null : g.status, rating: g.rating || null,
     minutes: g.minutes, hours: +(g.minutes / 60).toFixed(1), started: fullDay(g.started_on),
     finished: g.status === 'beaten' || g.status === 'completed' ? fullDay(g.completed_on) || fullDay(g.beaten_on) : null,
-    last_played: g.last_played ? localDay(g.last_played) : null,
+    last_by: g.last_played ? localDay(g.last_played) : null, // (the latest it can have been)
+    last_played: g.last_played && g.last_played === g.last_day ? localDay(g.last_played) : null, // ("in 2004" is no day)
     platforms: [...(platforms.get(g.id) || [])].sort(),
     genres: tags.get(g.id)?.genre || [], developers: tags.get(g.id)?.developer || [],
     released: g.release_date ? new Date(g.release_date).getUTCFullYear() : null,

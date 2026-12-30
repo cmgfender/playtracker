@@ -11,7 +11,7 @@ const BY_HAND = 'Added by hand';
 // (a console typed by hand is kept by its key: x360 is Xbox 360, and one Vestigo does not know goes by what you typed)
 const platform = (p, typed) => PLATFORM[p] || PLAYED_ON[p] || (typed ? playedOn(typed).label : p === 'manual' ? BY_HAND : p || '');
 // a last day that is only the end of the year or months you gave
-const VAGUE = "(json_valid(e.hist) AND json_extract(e.hist, '$.manual.coarse') = 1 AND json_extract(e.hist, '$.manual.end') = e.last_played_at)";
+export const VAGUE = "(json_valid(e.hist) AND json_extract(e.hist, '$.manual.coarse') = 1 AND json_extract(e.hist, '$.manual.end') = e.last_played_at)";
 const TYPED = "CASE WHEN e.account_id IS NULL AND json_valid(e.meta) THEN json_extract(e.meta, '$.played_on') END";
 /** The last day played, only as close as you said it: 2004 for a play known by its year, 2004-06 for one known by its months. */
 const lastPlayed = (g) => {

@@ -126,7 +126,7 @@ export const floppy = {
       const which = g.igdb_id ? `igdb:${g.igdb_id}` : title || g.title;
       if (seen.has(which) || (!g.igdb_id && title && matched.has(title))) continue; // (two copies in the library: Floppy holds a game once)
       seen.add(which);
-      const says = { status: STATUS[g.status] || (g.last_played && g.last_played >= recent ? 'In progress' : 'Paused'), minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
+      const says = { status: STATUS[g.status] || (g.last_by && g.last_by >= recent ? 'In progress' : 'Paused'), minutes: g.minutes, score: g.rating, start_date: g.started, end_date: g.finished };
       const name = names.of(g.id);
       const sent = (before.get(String(g.id)) || []).filter((b) => b.of === name); // (a deleted game's number is used again)
       // (what it was called before, unless that is another game of yours now)

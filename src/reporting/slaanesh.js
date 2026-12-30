@@ -83,7 +83,7 @@ export const slaanesh = {
       if (seen.has(g.igdb_id)) continue; // (two copies in the library: Slaanesh holds a game once)
       seen.add(g.igdb_id);
       const over = STATUS[g.status][1] === 'played';
-      const says = { status: g.status, ...(over ? { minutes: g.minutes || null, rating: g.rating ? Math.min(100, Math.round(g.rating * 10)) : null, date: (g.status !== 'dropped' && g.finished) || g.last_played || g.started } : {}) };
+      const says = { status: g.status, ...(over ? { minutes: g.minutes || null, rating: g.rating ? Math.min(100, Math.round(g.rating * 10)) : null, date: (g.status !== 'dropped' && g.finished) || g.last_by || g.started } : {}) };
       // (by its IGDB number, as Slaanesh keeps it: one matched again here is another game there)
       const key = String(g.igdb_id);
       rows.push({ key, sig: JSON.stringify(says), title: g.title, game: g, says, before: before.get(key) || [] });
