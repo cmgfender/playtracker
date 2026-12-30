@@ -1949,9 +1949,9 @@ function swapPage(view, move) {
 function holdTop() {
   const most = document.documentElement.scrollHeight - innerHeight;
   if (most <= 0) return;
-  const page = routed; const touched = untilTouched(); const until = performance.now() + 600;
+  const page = routed; const touched = untilTouched(); let left = 40; // (frames, not a time: a busy phone draws few)
   const look = () => {
-    if (page !== routed || touched.signal.aborted || performance.now() > until) { touched.abort(); return; }
+    if (page !== routed || touched.signal.aborted || left-- <= 0) { touched.abort(); return; }
     if (window.scrollY > 0 && Math.abs(window.scrollY - most) < 2) window.scrollTo({ top: 0 }); // (only from there: a page may scroll to a part of itself)
     requestAnimationFrame(look);
   };
