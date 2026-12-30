@@ -13,6 +13,7 @@ A play estimate that ran into another year could supply an ending date the playe
 - A standalone offline Safari preview used the page and built-in catalog with simulated saves. The preview covered choosing two games, leaving the year unknown, keeping play after the ending and opting into a story estimate.
 - The final year-picker pass used 35 focused checks, including a new case for separating release dates from personal memories and ignoring hidden games. Both in-process page journeys passed again with remembered-year hints, the launch shortcut and a return to the same system. These checks overlap the earlier run.
 - Leaving while a response was pending could update controls on a discarded view. Reproduced this after a simulated save, guarded the late callbacks and verified both in-process page journeys after replacing the view during review. The offline preview also passed two picks, a launch shortcut, an estimate, review and continued browsing.
+- The layout checks found three off-scale corners in the new controls and game cards. Corrected them to the existing sizes. All 23 non-browser style, touch, layout and sizing checks passed. Local browser launch is restricted, including the separate content policy check.
 - Lint and project type checks passed. The additional full-browser scenarios are separate from the local count and require the browser test job. No physical device was used.
 
 Run the local suite with the following command in a checkout with dependencies installed.

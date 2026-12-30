@@ -5307,7 +5307,7 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 
 /* A console shelf first. Timing, ratings and date precision are optional. */
 .memories { --shelf-tint:color-mix(in srgb,var(--accent) 13%,var(--panel)) }
-.memories .mem-controls { padding:clamp(14px,2.6vw,26px); border-radius:20px; background:linear-gradient(120deg,var(--shelf-tint),var(--panel) 68%) }
+.memories .mem-controls { padding:clamp(14px,2.6vw,26px); border-radius:22px; background:linear-gradient(120deg,var(--shelf-tint),var(--panel) 68%) }
 .mem-kicker,.mem-range { display:flex; gap:0 12px; justify-content:space-between; align-items:center; flex-wrap:wrap }
 .mem-kicker { min-height:44px; margin-bottom:8px }
 .mem-kicker h2 { font-weight:600; font-size:clamp(1.125rem,2.4vw,1.375rem); letter-spacing:-.025em; margin:0 }
@@ -5320,7 +5320,7 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 .mem-controls .mem-quick { margin:14px -3px -3px; gap:9px; display:flex; flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding:3px; scroll-padding-inline:3px; scroll-snap-type:x proximity; scrollbar-width:thin }
 .mem-controls .mem-quick { align-items:stretch }
 .memories .mem-controls .mem-quick .btn {
-  flex:none; display:grid; place-content:center; justify-items:center; gap:6px; padding:9px 12px; border-radius:14px; font-size:.875rem;
+  flex:none; display:grid; place-content:center; justify-items:center; gap:6px; padding:9px 12px; border-radius:12px; font-size:.875rem;
   min-width:6.2rem; max-width:9rem; min-height:6rem; scroll-snap-align:start;
 }
 .mem-controls .mem-quick svg { width:3.65rem; max-width:100%; height:2.5rem; color:var(--accent-ink) }
@@ -5338,7 +5338,7 @@ html.in-app .pal-opt:active { background-color: var(--panel2); background-image:
 .mem-owned:not(:empty) { margin:0 0 16px }
 .mem-list:not(:has(.mem-edit)) { align-items:stretch }
 .mem-list:not(:has(.mem-edit)) .mem-choices { margin-top:auto }
-.memories .mem-game { border-radius:18px; gap:12px; padding:16px }
+.memories .mem-game { border-radius:16px; gap:12px; padding:16px }
 .memories .mem-game:has(.mem-edit) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
 .memories .mem-edit,.mem-fields { gap:6px }
 .mem-fields { display:grid; grid-template-columns:minmax(0,1fr); margin-top:10px }
