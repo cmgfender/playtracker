@@ -33,7 +33,7 @@ import crypto from 'node:crypto';
 import { warmGameStory } from './services/gamestory.js';
 import { lifetime } from './services/stats.js';
 import { timerPlaying } from './services/timer.js';
-import { Auth, parseCookies } from './auth.js';
+import { Auth, keyGiven, parseCookies } from './auth.js';
 import { Household } from './household.js';
 import { Router } from './router.js';
 import { registerCaptures } from './api/routes/captures.js';
@@ -481,7 +481,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
       res.setHeader('X-Vestigo-Household', '1');
       const name = pathname.replace(/\/$/, '');
       const cookies = parseCookies(req.headers.cookie);
-      const token = req.headers.authorization || req.headers['x-api-key'] || url.searchParams.get('api_key');
+      const token = keyGiven(req, url.searchParams.get('api_key'));
       if (!token && name === '/api/v1/auth/status' && ['GET','HEAD'].includes(req.method)) {
         return sendJson(req, res, 200, household.status(cookies));
       }
@@ -716,7 +716,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
 
   function metrics(req, res, url, wrongHost, grant) {
     const who = grant?.who || auth.identify(req, parseCookies(req.headers.cookie), url);
-    if (grant && who.via === 'token' && who.scope !== 'full') { res.writeHead(403); return res.end('Forbidden'); }
+    if (grant && who.via === 'token' && !['full', 'read'].includes(who.scope)) { res.writeHead(403); return res.end('Forbidden'); }
     if (!who.ok) { res.writeHead(401); return res.end('Unauthorized'); }
     if (wrongHost && who.via !== 'token') return refuseHost(req, res, false);
     const l = lifetime(db);

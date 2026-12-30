@@ -58,7 +58,7 @@ async function fixture(t) {
     };
     return client;
   }
-  return { alex:client(), client, restart, stop:()=>app.close(), dir, dbFile, root:app.app };
+  return { alex:client(), client, base:() => base, restart, stop:()=>app.close(), dir, dbFile, root:app.app };
 }
 
 test('solo library survives a failed recovery copy, migration and restart. A server cookie is not a member grant', async t => {
@@ -1113,4 +1113,82 @@ test('an MCP key reads the library of the member who made it, until it or the me
   await alex.act('archive',{id,current:owner.password});
   await refused(b);
   assert.deepEqual(await titles(a),['Blue Prince']);
+});
+
+test('a password on the proxy in front does not lock a household out. A key still never falls back to a cookie', async t => {
+  const {alex, client} = await fixture(t);
+  const proxy = { authorization:'Basic ' + Buffer.from('door:open').toString('base64') };
+  const other = client();
+  await alex.request('auth/login', { password:owner.current }, 200, proxy);
+  const made = await alex.request('household/setup', owner, 200, proxy);
+  if (made.device) alex.id = made.device;
+  assert.ok((await alex.request('auth/status', null, 200, proxy)).household);
+  await alex.request('games', { title:'Behind The Door' }, 200, proxy);
+  assert.equal((await alex.request('games', null, 200, proxy)).total, 1);
+  await other.request('games', null, 401, proxy);
+  // a key, right or wrong, is all that request is judged by
+  await alex.request('games', null, 401, { authorization:'Bearer wrong' });
+  await alex.request('games', null, 401, { ...proxy, 'x-api-key':'wrong' });
+  await alex.request('household/view', {}, 403, { authorization:'Bearer wrong' });
+});
+
+test('a member whose data folder is missing can still be paused, and their old keys do not return with it', async t => {
+  const {alex, client, restart, stop, dir} = await fixture(t);
+  await alex.setup();
+  const phone = client();
+  const {me} = await alex.add(phone);
+  const {token} = await phone.request('tokens', {name:'Script', scope:'full'});
+  const key = {authorization:'Bearer '+token};
+  await client().request('games', null, 200, key);
+  stop();
+  const folder = path.join(dir, me.id), away = folder + '-away';
+  fs.renameSync(folder, away);
+  await restart();
+  await alex.act('pause', {id:me.id});
+  assert.equal((await alex.act('view')).members.find(m => m.id === me.id).state, 'paused');
+  await alex.act('resume', {id:me.id}, 503);
+  await alex.act('archive', {id:me.id, current:owner.password});
+  await phone.request('games', null, 401);
+  fs.renameSync(away, folder);
+  await alex.act('restore', {id:me.id});
+  await client().request('games', null, 401, key);
+  await phone.request('games', null, 401);
+  await phone.act('unlock', sam);
+  await phone.request('games');
+});
+
+test('a title shared twice with the same people is listed once', async t => {
+  const {alex, client} = await fixture(t);
+  await alex.setup();
+  const phone = client(), tablet = client();
+  await alex.add(phone);
+  const {me:kid} = await alex.add(tablet, {name:'Robin', password:'Robin plays here', device:'Tablet'}, 'Child');
+  const game = await alex.request('games', {title:'Tunic'});
+  const all = {game:game.id, title:'Tunic'}, child = {...all, recipient:kid.id};
+  assert.equal((await alex.act('share', all)).id, (await alex.act('share', all)).id);
+  assert.equal((await alex.act('share', child)).id, (await alex.act('share', child)).id);
+  const phoneGame = await phone.request('games', {title:'Tunic'});
+  const other = await phone.act('share', {game:phoneGame.id, title:'Tunic'});
+  const offers = (await alex.act('view')).sharedGames;
+  assert.equal(offers.length, 3, 'one for everybody, one for the child, and the other member’s own');
+  assert.ok(offers.some(o => o.id === other.id));
+});
+
+test('a read-only key reads the metrics of its own library, as it does without a household', async t => {
+  const {alex, base, client} = await fixture(t);
+  await alex.setup();
+  const phone = client();
+  await alex.add(phone);
+  const metrics = async token => {
+    const r = await fetch(new URL('/metrics', base()), {headers:{authorization:'Bearer '+token}});
+    return [r.status, await r.text()];
+  };
+  const game = await phone.request('games', {title:'Tunic'});
+  await phone.request('sessions', {game_id:game.id, minutes:33});
+  const {token} = await phone.request('tokens', {name:'Dashboard', scope:'read'});
+  const [status, text] = await metrics(token);
+  assert.equal(status, 200);
+  assert.match(text, /^vestigo_playtime_minutes_total 33$/m);
+  const calendar = await phone.request('tokens', {name:'Calendar', scope:'calendar'});
+  assert.notEqual((await metrics(calendar.token))[0], 200);
 });

@@ -4,7 +4,11 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { inferSeries } from '../src/services/series.js';
 import { distinctGames } from '../src/services/franchises/match.js';
-import { matchTitle } from '../src/services/franchises.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { franchiseIndex, matchTitle } from '../src/services/franchises.js';
+import { openDb } from '../src/db.js';
 import { releaseOf } from '../src/services/franchises/parts.js';
 import { clock, local, startApp, guardNetwork, restoreNetwork, addGame, logSession } from './suite/helpers/sessions-stats-harness.js';
 
@@ -110,5 +114,39 @@ describe('in a library', () => {
     assert.ok(names.includes('Marvel'));
     for (const no of ['Iron Man', 'Hulk', 'Thor', 'Stellaris']) assert.ok(!names.includes(no), no);
     assert.ok(!(await h.get('/franchises/minecraft')).picks.some((p) => p.why === 'finish'));
+  });
+
+  test('marking a game works out its own series again, no other, and all are as a server that starts now has them', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'series-'));
+    const text = (db) => JSON.stringify([...franchiseIndex(db, { now: NOW })].map(([key, r]) => [key, r.name, r.totals, r.items, r.eras, r.guide, r.picks, r.next, r.your_order, r.story, r.mainline]));
+    const set = (sql, ...args) => h.db.prepare(sql).run(...args);
+    const changes = [
+      () => set("UPDATE games SET status = 'completed' WHERE id = ?", id.gta4),
+      () => set("UPDATE games SET status = 'wishlist' WHERE id = ?", id.war),
+      () => set("UPDATE games SET beaten_on = '2020-01-02' WHERE id = ?", id.madden07),
+      () => set("UPDATE games SET cover_url = 'https://example.com/a.jpg' WHERE id = ?", id.mw3a),
+      () => set("UPDATE games SET title = 'Madden NFL 08', norm_title = 'madden nfl 08' WHERE id = ?", id.madden07),
+      () => set('UPDATE game_meta SET release_date = ? WHERE game_id = ?', Date.UTC(2007, 7, 14), id.madden07),
+      () => set('UPDATE entries SET playtime_min = playtime_min + 90 WHERE game_id = ?', id.madden20),
+      () => logSession(h, id.gta4, local(2026, 10, 3, 8), 45),
+      () => set('UPDATE entries SET game_id = ? WHERE game_id = ?', id.gta4, id.war),
+    ];
+    try {
+      for (const [i, change] of changes.entries()) {
+        const before = franchiseIndex(h.db, { now: NOW });
+        await change();
+        const file = path.join(dir, `${i}.db`);
+        h.db.prepare('VACUUM INTO ?').run(file);
+        const copy = openDb(file);
+        assert.equal(text(h.db), text(copy), `change ${i}`);
+        copy.close();
+        if (i === 0) {
+          const after = franchiseIndex(h.db, { now: NOW });
+          assert.notEqual(after.get('grand-theft-auto'), before.get('grand-theft-auto'));
+          assert.equal(after.get('madden-nfl') ?? after.get('madden'), before.get('madden-nfl') ?? before.get('madden'));
+          assert.ok([...after].filter(([key, r]) => before.get(key) === r).length >= after.size - 1);
+        }
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
