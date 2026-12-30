@@ -230,9 +230,9 @@ export function manualId(gameId, salt = '') {
 export function yamtrackRows(db, { gameIds = null, salt = '' } = {}) {
   const rows = db.prepare(`SELECT g.id, g.title, g.status, g.rating, g.notes, g.cover_url, m.igdb_id, m.cover_image,
       COALESCE(SUM(CASE WHEN e.excluded = 0 AND e.ext_id NOT LIKE 'assumed:%' THEN e.playtime_min END), 0) minutes,
-      MAX(e.last_played_at) last_played,
-      MIN(json_extract(e.hist, '$.first_played_at')) first_hist,
-      (SELECT MIN(COALESCE(s.started_at, s.window_start)) FROM sessions s JOIN entries x ON x.id = s.entry_id WHERE x.game_id = g.id AND s.kind = 'play') first_session
+      MAX(CASE WHEN e.excluded = 0 THEN e.last_played_at END) last_played,
+      MIN(CASE WHEN e.excluded = 0 THEN json_extract(e.hist, '$.first_played_at') END) first_hist,
+      (SELECT MIN(COALESCE(s.started_at, s.window_start)) FROM sessions s JOIN entries x ON x.id = s.entry_id WHERE x.game_id = g.id AND x.excluded = 0 AND s.kind = 'play') first_session
     FROM games g JOIN entries e ON e.game_id = g.id LEFT JOIN game_meta m ON m.game_id = g.id
     WHERE g.hidden = 0
     GROUP BY g.id ORDER BY g.title COLLATE NOCASE`).all();
@@ -265,9 +265,13 @@ export function yamtrackRows(db, { gameIds = null, salt = '' } = {}) {
   return out;
 }
 
-const esc = (v) => `"${formulaSafe(String(v ?? '')).replace(/"/g, '""')}"`;
-/** Rows as Yamtrack's CSV: every value quoted, as its own export writes them. */
-export function yamtrackCsv(rows) {
+/**
+ * Rows as Yamtrack's CSV: every value quoted, as its own export writes them. A file you may open in a
+ * spreadsheet has text that looks like a formula marked with an apostrophe; what is sent straight to
+ * Yamtrack (plain) does not, because Yamtrack would keep the apostrophe in the title or the note.
+ */
+export function yamtrackCsv(rows, { plain = false } = {}) {
+  const esc = (v) => { const s = String(v ?? ''); return `"${(plain ? s : formulaSafe(s)).replace(/"/g, '""')}"`; };
   return [YAMTRACK_COLS.map(esc).join(','), ...rows.map((r) => YAMTRACK_COLS.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 
@@ -462,7 +466,7 @@ export class YamtrackSync {
       // big libraries go in parts, so one upload never holds thousands of rows
       for (let i = 0; i < rows.length; i += 500) {
         const part = rows.slice(i, i + 500);
-        await this.clientFor(this.config()).upload(yamtrackCsv(part));
+        await this.clientFor(this.config()).upload(yamtrackCsv(part, { plain: true }));
         const mark = this.db.prepare('INSERT INTO yamtrack_sent(game_id, sig, sent_at) VALUES (?, ?, ?) ON CONFLICT(game_id) DO UPDATE SET sig = excluded.sig, sent_at = excluded.sent_at');
         for (const r of part) mark.run(r.game_id, signature(r), now);
       }
