@@ -261,7 +261,7 @@ Send feedback from TestFlight, email help@charleschuckcharlie.com, or open a [Gi
 
 The container needs nothing else: no setup scripts, no extra packages, no database server. It has a built-in healthcheck and shuts down cleanly when stopped. If you run it with host networking and 7720 is taken, it moves to the next free port and logs the URL.
 
-> The image is published to GHCR by the CI workflow on every push to `main`, as `ghcr.io/cmgfender/vestigo` and, for existing installs, as `ghcr.io/cmgfender/playtracker` (the same build). A new package starts out private: the first time, go to its settings on GitHub (**Packages → vestigo → Package settings**) and set its visibility to **Public** so Unraid can pull it without logging in.
+> The CI workflow publishes the image to GHCR as `ghcr.io/cmgfender/vestigo` and, for existing installs, as `ghcr.io/cmgfender/playtracker` (the same build). `latest` moves only when a release is published. Every push to `main` also gets an image of its own, tagged with its commit (`sha-1a2b3c4`), for trying a change before it is released. A new package starts out private: the first time, go to its settings on GitHub (**Packages → vestigo → Package settings**) and set its visibility to **Public** so Unraid can pull it without logging in.
 
 ### Docker
 
