@@ -139,6 +139,9 @@ export async function rememberGames(view, stale) {
   }
   const expand = q('.mem-more-systems');
   function actions() {
+    // A preview or save can finish after navigation replaced this view.
+    // Never query the next page for this sheet's controls.
+    if (stale() || !view.contains(browse)) return;
     expand.hidden = !browse.classList.contains('mem-target') || onlyPicked || reviewing;
     q('.mem-tray').hidden = !picks.size && !onlyPicked && !error.textContent;
     go.disabled = busy || !picks.size;
@@ -470,10 +473,12 @@ export async function rememberGames(view, stale) {
     try {
       if (file.size > 5000000) throw new Error('Choose a file under 5 MB.');
       const data = JSON.parse(await file.text());
+      if (stale() || !view.contains(browse)) return;
       retroClues(data,[],labels);
       retro = data;
       draw();
     } catch (err) {
+      if (stale() || !view.contains(browse)) return;
       retro = null;
       draw();
       status.textContent = err instanceof SyntaxError ? 'This file is not valid JSON.' : err.message;
