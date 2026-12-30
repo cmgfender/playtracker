@@ -5,6 +5,7 @@
 import { HttpError } from '../util.js';
 import { readVibes, vibesOf } from './vibes.js';
 import { libraryTags } from './steamtags.js';
+import { memo, SMALL } from './stats.js';
 
 /** What a word asks for: its name, the words for it, and the IGDB tags that fit it (any of them). */
 const TAGS = [
@@ -132,6 +133,11 @@ export function askGames(db, raw, games, now = Date.now()) {
 
 /** What the library knows of its games: { meta: Map id -> { release_date, ttb_main, summary }, tags: Map id -> as addTag() makes them, steam: Map id -> what Steam's players call it }. */
 export function libraryFacts(db) {
+  // (asked again with every few words you try: read once per data version, where there is room to hold it)
+  return SMALL ? readFacts(db) : memo(db, 'library-facts', () => readFacts(db));
+}
+
+function readFacts(db) {
   const meta = new Map(db.prepare('SELECT game_id, release_date, ttb_main, summary FROM game_meta').all().map((m) => [m.game_id, m]));
   const tags = new Map();
   for (const t of db.prepare("SELECT game_id, kind, name FROM game_tags WHERE kind IN ('genre', 'theme', 'mode', 'perspective', 'franchise', 'developer', 'publisher')").iterate()) {
