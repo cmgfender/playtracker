@@ -115,7 +115,9 @@ function achGroupHead(gr) {
   if (gr.kind === 'tracked') {
     const s = gr.session;
     const when = s.precise ? `${fmtDate(s.started_at)}, ${fmtTime(s.started_at)}` : fmtDate(s.ended_at);
-    return `<button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session · ${esc(when)}: open it">Session · ${esc(when)}</button>`;
+    // (how far into the game that was, by the end of the session)
+    const far = s.minutes_in > 0 ? ` <span class="muted whole" data-hours-in>· ${fmtMin(s.minutes_in >= 600 ? Math.round(s.minutes_in / 60) * 60 : s.minutes_in)} in</span>` : '';
+    return `<span><button class="ach-gh-link" data-edit-session="${s.id}" aria-label="Session · ${esc(when)}: open it">Session · ${esc(when)}</button>${far}</span>`;
   }
   if (gr.kind === 'history') return '<span>Before tracking <span class="muted">· during estimated history</span></span>';
   if (gr.kind === 'month') return `<span>${esc(fmtDate(gr.at, { year: 'numeric', month: 'long' }))}</span>`;

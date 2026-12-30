@@ -242,6 +242,9 @@ describe('Vestigo web UI, batch 5: palette, filters, achievements, sessions', UI
       const tracked = api.items.filter((x) => x.session_kind === 'tracked');
       assert.equal(tracked.length, 2, 'the fixture: two unlocks in a tracked session');
       assert.match(groups[0].head, /^Session · /);
+      const far = tracked[0].session.minutes_in;
+      if (far) assert.match(groups[0].head, / · [\dhm ]+ in/, 'how far into the game the session was');
+      else assert.doesNotMatch(groups[0].head, / in$/);
       assert.deepEqual(groups[0].names, ['Paraglider', 'Shrine Seeker'], 'newest first, both in one session group');
       const hist = api.items.filter((x) => x.session_kind === 'history');
       if (hist.length) assert.ok(groups.some((g) => /^Before tracking/.test(g.head) && g.names.includes('Old Friend')), 'history unlocks: "Before tracking"');
