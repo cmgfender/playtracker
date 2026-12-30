@@ -293,9 +293,10 @@ export async function libraryReview(view, stale) {
         b.disabled = true;
         const r = await api('/librarian/decision', { method: 'POST', body: { id:x.id, state:d.decide, expected_state:x.state, review:x.review } });
         x.state = d.decide;
-        q('.lr-hero').innerHTML = heading();
         selected.delete(x);
         changeToast(r.change, rerender, x.state === 'later' ? 'Deferred for seven days' : null);
+        if (stale()) return; // (saved, and this page was left meanwhile)
+        q('.lr-hero').innerHTML = heading();
       }
       const previous = b.closest('[data-row]');
       const position = previous ? [...q('#lr-list').querySelectorAll('[data-row]')].indexOf(previous) : -1;
