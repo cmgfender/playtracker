@@ -21,7 +21,7 @@
 // when you played the 2019 remake; Halo 3 is in your library through The Master Chief Collection.
 
 import { normalizeTitle } from './titles.js';
-import { dayKey, unnamedGames, keptLibraryMemo } from './stats.js';
+import { dayKey, unnamedGames, keptLibraryMemo, SMALL } from './stats.js';
 import { seriesOf } from './series.js';
 import { catalog, yearless, slug } from './franchises/catalog.js';
 import { entryOf, curatedOf, distinctGames } from './franchises/match.js';
@@ -98,9 +98,38 @@ export function franchiseIndex(db, { now = Date.now() } = {}) {
       }
     }
     for (const r of seriesToShow([...inferred.values()])) out.set(r.id, r);
-    for (const r of out.values()) build(r, now);
-    return out;
+    return builtSeries(db, out, now);
   });
+}
+
+// The series as they were last built, by library: { day, of: Map id -> { from, r } }.
+const lastBuilt = new WeakMap();
+/**
+ * Builds these series, but for those whose games are as they were when last built today: marking one
+ * game changes its own series, and the hundreds of others stand.
+ */
+function builtSeries(db, out, now) {
+  if (SMALL) { for (const r of out.values()) build(r, now); return out; }
+  const day = dayKey(now);
+  const last = lastBuilt.get(db);
+  const before = last?.day === day ? last.of : null;
+  const of = new Map();
+  for (const [id, r] of out) {
+    const from = builtFrom(r);
+    const was = before?.get(id);
+    if (was?.from === from) { out.set(id, was.r); of.set(id, was); continue; }
+    build(r, now);
+    of.set(id, { from, r });
+  }
+  lastBuilt.set(db, { day, of });
+  return out;
+}
+
+/** All that build() reads of a series, as text. (hit: where a part of a game was placed, which the maps' keys say; it holds the whole curated series.) */
+function builtFrom(r) {
+  const game = (g) => (g.hit ? { ...g, hit: undefined } : g);
+  const byEntry = (map) => [...map].map(([i, gs]) => [i, gs.map(game)]);
+  return JSON.stringify([r.name, byEntry(r.matched), r.versions.map(({ g, e }) => [e.i, game(g)]), byEntry(r.addons), r.hubs.map(({ g, hub }) => [hub, game(g)]), r.extras.map(game)]);
 }
 
 /**
