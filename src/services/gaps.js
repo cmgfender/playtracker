@@ -15,6 +15,8 @@
 // =====================================================================
 
 import { createHash } from 'node:crypto';
+import { providers } from '../providers/index.js';
+import { modelFor } from './model.js';
 import { spreadByDay } from './stats.js';
 import { knownLaunch, localDay, steamReleaseStart } from './release-evidence.js';
 
@@ -242,10 +244,16 @@ export function answerWhichDays(db, key, { days = null, answer = null } = {}, { 
   db.prepare(`DELETE FROM sessions WHERE id IN ${inIds}`).run(...ids);
   const ins = db.prepare(`INSERT INTO sessions(entry_id, sync_id, source, kind, minutes, window_start, window_end, started_at, ended_at, confidence, device, note, created_at)
       VALUES (?, ?, ?, 'play', ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const oneAtATime = modelFor(providers[s0.platform]).single_title;
+  // (one game at a time: more minutes than the guess had there can reach back over another game's
+  // sitting. The day is what you said; its clock is then not known)
+  const taken = db.prepare(`SELECT 1 FROM sessions s JOIN entries e ON e.id = s.entry_id
+      WHERE e.account_id = ? AND s.kind = 'play' AND s.started_at < ? AND s.ended_at > ? LIMIT 1`);
   const lastDay = lump.last_played_at ? dayKey(lump.last_played_at - 1) : null;
   for (const d of given) {
     // the last-played day keeps its real end time; other days are that day's part of the gap
-    if (d.day === lastDay && lump.last_played_at - d.m * MIN >= d.start) {
+    if (d.day === lastDay && lump.last_played_at - d.m * MIN >= d.start
+        && !(oneAtATime && taken.get(s0.account_id, lump.last_played_at - MIN, lump.last_played_at - (d.m - 1) * MIN))) {
       const end = lump.last_played_at;
       ins.run(s0.entry_id, s0.sync_id, s0.source, d.m, end - d.m * MIN, end, end - d.m * MIN, end, 'pinned', s0.device, 'The days you said', now);
     } else {
