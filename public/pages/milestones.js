@@ -238,7 +238,7 @@ function trophyCase(life, m) {
   const sets = shows('achievements') ? life?.shelf || [] : [];
   const rares = shows('rarity') ? life?.rarest_list || [] : [];
   const plats = (life?.platforms || []).map((x) => x.name);
-  const line = [life?.minutes ? (life.minutes < 60 ? plural(life.minutes, 'minute') : plural(hoursOf(life.minutes), 'hour')) : '', life?.games ? plural(life.games, 'game') : '', plats.length ? `on ${andList(plats)}` : ''].filter(Boolean).join(', ');
+  const line = [life?.minutes ? (life.minutes < 60 ? plural(life.minutes, 'minute') : plural(hoursOf(life.minutes), 'hour')) : '', life?.games ? plural(life.games, 'game') : '', plats.length ? `on ${andList(plats.length > 6 ? [...plats.slice(0, 4), `${plats.length - 4} more`] : plats)}` : ''].filter(Boolean).join(', ');
   return `<section class="tc-case" aria-label="Your trophy case">
     <div class="tc-case-h">
       <div class="grow"><div class="tc-eyebrow">${icon('trophy', 'ic-16')}Every platform, all time</div>

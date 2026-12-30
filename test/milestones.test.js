@@ -33,6 +33,16 @@ describe('milestones: tracked play', () => {
   });
   after(async () => { await h?.close(); clock.uninstall(); restoreNetwork(); });
 
+  test('hours in this year are ahead only while the year has that many hours left', () => {
+    const ahead = (month, day) => milestones(h.db, { now: local(2026, month, day, 15) }).coming.find((c) => c.kind === 'year_hours');
+    const c = ahead(3, 18);
+    assert.equal(c.target, 250);
+    assert.ok(c.target - c.current > 4 * 24 && c.target - c.current < 7 * 24, `${c.current} of 250`);
+    assert.equal(ahead(12, 25)?.target, 250, 'seven days, 168 hours');
+    assert.equal(ahead(12, 28), undefined, 'four days, 96 hours');
+    assert.equal(ahead(12, 31), undefined);
+  });
+
   test('each round number with its day, newest first: playtime, games, a series, habits', async () => {
     const m = await h.get('/stats/milestones?all=true');
     assert.equal(m.day, '2026-03-18');

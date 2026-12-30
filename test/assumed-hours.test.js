@@ -291,6 +291,10 @@ describe('assumed hours in a library', () => {
     assert.deepEqual(JSON.parse(es[1].meta).assumed, { source_entry: entry.odd, unlocked: 3, total: 12, minutes: ODD, low: 55, high: 415, typical_minutes: null, typical: null, share: 0.25, floor: false, unlock_days: 0, sittings: 0, capped: false });
     // what the platform reported is untouched
     assert.equal(h.db.prepare('SELECT playtime_min FROM entries WHERE id = ?').get(entry.da2).playtime_min, 0);
+    // (nor is the guess a second copy of the game: not in a list, on its page, or among the games with several copies)
+    assert.equal((await h.get('/games?q=Dragon Age 2')).items[0].entry_count, 1);
+    assert.equal((await h.get(`/games/${id.da2}`)).entry_count, 1);
+    for (const only of ['', '&scope=source&platform=xbox']) assert.deepEqual((await h.get(`/games?multi=true${only}`)).items.map((g) => g.title), ['Game With My Own Hours']);
     // every minute is history of basis 'assumed', inside the week of the unlocks
     const rows = h.db.prepare('SELECT kind, basis, minutes, window_start, window_end FROM sessions WHERE entry_id = ?').all(es[0].id);
     assert.ok(rows.length && rows.every((s) => s.kind === 'estimate' && s.basis === 'assumed'), JSON.stringify(rows));
