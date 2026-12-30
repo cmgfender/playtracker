@@ -33,6 +33,7 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
 - The time-of-day chart uses the same clock as the rest of the app, 12-hour or 24-hour.&#xD;
 - In the iPad app, a page opened from the sidebar keeps its own tab lit when you make the window narrow.&#xD;
 - Opening Vestigo in dark mode no longer starts light when the server is slow to answer.&#xD;
+- In the iPhone app, pulling a game's page down shows more of its art instead of a hard edge.&#xD;
 ### 1.3.0 (2026-12-29)&#xD;
 - Our biggest release yet.&#xD;
 - Paywalls removed: the 1.3.0 iPhone, iPad and Apple TV apps have every feature open.&#xD;

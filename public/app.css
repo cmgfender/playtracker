@@ -5235,6 +5235,7 @@ html.in-app .stars.sliding .half-star { visibility: hidden; }
   html.in-app.native-bars .hero .bgclip, html.in-app.native-bars .hero.hero-ph::before {
     content: ""; position: absolute; inset: calc(-60vh - var(--bleed)) calc(-1 * max(14px, env(safe-area-inset-right))) auto calc(-1 * max(14px, env(safe-area-inset-left)));
     height: calc(60vh + var(--bleed) + 400px); border-radius: 0; pointer-events: none;
+    transform: translateZ(0); /* (a layer of its own: without one, iOS draws nothing above the page's top, and a pull shows a hard edge) */
     -webkit-mask-image: linear-gradient(#000 calc(100% - 340px), transparent); mask-image: linear-gradient(#000 calc(100% - 340px), transparent);
   }
   html.in-app.native-bars .hero.hero-ph::before { background: hsl(var(--ph-h, 230) 38% 24%); }
