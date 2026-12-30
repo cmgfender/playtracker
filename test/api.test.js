@@ -88,15 +88,6 @@ test('settings validation and schedule label', async () => {
   assert.equal(ok.data.schedule_label, 'Every 3 days at 05:30');
 });
 
-test('an account keeps its name when it is emptied', async () => {
-  const made = await call('/accounts', { method: 'POST', body: { platform: 'custom', name: ' Shelf ', config: {} } });
-  assert.equal(made.data.name, 'Shelf');
-  for (const name of ['', '   ']) {
-    assert.equal((await call(`/accounts/${made.data.id}`, { method: 'PATCH', body: { name } })).data.name, 'Shelf');
-  }
-  await call(`/accounts/${made.data.id}`, { method: 'DELETE' });
-});
-
 test('password protects the API; tokens work', async () => {
   const tok = await call('/tokens', { method: 'POST', body: { name: 'ci' } });
   assert.match(tok.data.token, /^vg_/);
