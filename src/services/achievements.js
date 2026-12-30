@@ -102,14 +102,17 @@ const scopeOf = (id) => /^[^:]+:/.exec(id)?.[0] ?? null;
 function storeProgress(db, entryId, rows) {
   const had = new Map(db.prepare('SELECT ach_id, current, target FROM achievement_progress WHERE entry_id = ?').all(entryId).map((p) => [p.ach_id, p]));
   if (!had.size && !rows.some((r) => r.progress)) return;
-  const done = new Set(db.prepare('SELECT ach_id FROM achievements WHERE entry_id = ? AND unlocked = 1').all(entryId).map((r) => r.ach_id));
+  const locked = new Set(db.prepare('SELECT ach_id FROM achievements WHERE entry_id = ? AND unlocked = 0').all(entryId).map((r) => r.ach_id));
   const put = db.prepare('INSERT INTO achievement_progress(entry_id, ach_id, current, target) VALUES (?, ?, ?, ?) ON CONFLICT(entry_id, ach_id) DO UPDATE SET current = excluded.current, target = excluded.target');
   const drop = db.prepare('DELETE FROM achievement_progress WHERE entry_id = ? AND ach_id = ?');
+  // A complete list can remove a locked goal or replace an imported ID. Its
+  // counter must go too. An untouched page still has its own locked rows.
+  for (const id of had.keys()) if (!locked.has(id)) drop.run(entryId, id);
   for (const { id, progress } of rows) {
+    if (!locked.has(id)) continue;
     const old = had.get(id);
-    const now = done.has(id) ? null : progress;
-    if (now && (old?.current !== now.current || old.target !== now.target)) put.run(entryId, id, now.current, now.target);
-    else if (!now && old) drop.run(entryId, id);
+    if (progress && (old?.current !== progress.current || old.target !== progress.target)) put.run(entryId, id, progress.current, progress.target);
+    else if (!progress && old) drop.run(entryId, id);
   }
 }
 
@@ -201,9 +204,22 @@ const FILL = ['name', 'description', 'icon_url', 'icon_locked_url', 'rarity', 'p
  * they can only be another spelling of a row it has. Returns { added, matched, updated,
  * unmatched }; the same items again change nothing.
  */
-export function importAchievements(db, entryId, items, { now = Date.now(), source = 'gametrack', listed = false } = {}) {
+export function importAchievements(db, entryId, items, { now = Date.now(), source = 'gametrack', listed = false, restoreProgress = false } = {}) {
   const out = { added: 0, matched: 0, updated: 0, unmatched: 0 };
-  const stored = prepared(db, 'SELECT id, ach_id, name, sort FROM achievements WHERE entry_id = ? ORDER BY sort, id').all(entryId);
+  const stored = prepared(db, 'SELECT id, ach_id, name, sort, unlocked, source FROM achievements WHERE entry_id = ? ORDER BY sort, id').all(entryId);
+  // A file can fill in a missing count or advance the same goal on an imported
+  // copy. Only a platform read can reset a count or change the target.
+  const progressOf = (r, existing) => {
+    if (r.unlocked) {
+      if (!existing || existing.unlocked) return false;
+      return !!prepared(db, 'DELETE FROM achievement_progress WHERE entry_id=? AND ach_id=?').run(entryId, existing.ach_id).changes;
+    }
+    if (!r.progress || (existing && (existing.unlocked || existing.source == null || existing.ach_id !== r.id))) return false;
+    return !!prepared(db, `INSERT INTO achievement_progress(entry_id, ach_id, current, target) VALUES (?, ?, ?, ?)
+      ON CONFLICT(entry_id, ach_id) DO UPDATE SET current=excluded.current
+      WHERE excluded.target=achievement_progress.target AND excluded.current>achievement_progress.current`)
+      .run(entryId, r.id, r.progress.current, r.progress.target).changes;
+  };
   const byId = new Map(stored.map((r) => [r.ach_id, r]));
   const byName = new Map();
   for (const r of stored) {
@@ -219,7 +235,8 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
     WHERE id = ? AND (${FILL.map((c) => `(${c} IS NULL AND ? IS NOT NULL)`).join(' OR ')} OR unlocked < ? OR (unlocked_at IS NULL AND ? IS NOT NULL))`);
   const free = (r) => r && !taken.has(r.id);
   (Array.isArray(items) ? items : []).forEach((it, i) => {
-    const r = normalize({ ...it, id: text(it?.id, 200) ?? it?.fallback_id }, i);
+    const progress = restoreProgress && Number.isInteger(it?.progress?.current) && Number.isInteger(it?.progress?.target) ? it.progress : null;
+    const r = normalize({ ...it, progress, unlocked: bool(it?.unlocked), id: text(it?.id, 200) ?? it?.fallback_id }, i);
     if (!r) return;
     const ids = [text(it.id, 200), ...(it.alt_ids || []).map((x) => text(x, 200))].filter(Boolean);
     const row = ids.map((id) => byId.get(id)).find(free) || (byName.get(nameKey(r.name)) || []).find(free) || (free(byId.get(r.id)) ? byId.get(r.id) : null);
@@ -227,11 +244,13 @@ export function importAchievements(db, entryId, items, { now = Date.now(), sourc
       taken.add(row.id);
       out.matched++;
       const vals = FILL.map((c) => r[c]);
-      if (upd.run(...vals, r.unlocked, r.unlocked_at, now, row.id, ...vals, r.unlocked, r.unlocked_at).changes) out.updated++;
+      const changed = upd.run(...vals, r.unlocked, r.unlocked_at, now, row.id, ...vals, r.unlocked, r.unlocked_at).changes;
+      if (progressOf(r, row) || changed) out.updated++;
       return;
     }
     if (listed || byId.has(r.id)) { out.unmatched++; return; }
     const id = Number(ins.run(entryId, r.id, r.name, r.description, r.icon_url, r.icon_locked_url, r.unlocked, r.unlocked_at, r.rarity, r.points, r.grade, r.hidden, r.group_id, sort++, now, now, source).lastInsertRowid);
+    progressOf(r, null);
     byId.set(r.id, { id, ach_id: r.id, name: r.name });
     taken.add(id);
     out.added++;
