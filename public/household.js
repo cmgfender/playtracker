@@ -35,7 +35,7 @@ let leaving = false, changing = false;
 function scrub() {
   try {
     for (const key of ['vestigo-tabs','pt-started']) sessionStorage.removeItem(key);
-    for (const key of ['vg-suggest','vestigo-searches','vestigo-offline-library','vestigo-offline-revision','vestigo.librarian.review','pt-theme','pt-ui','pt-accent']) localStorage.removeItem(key);
+    for (const key of ['vg-suggest','vestigo-searches','vestigo-offline-library','vestigo-offline-revision','vestigo.librarian.review','vestigo.remember.systems','pt-theme','pt-ui','pt-accent']) localStorage.removeItem(key);
   } catch { /* storage disabled */ }
 }
 function conceal() {

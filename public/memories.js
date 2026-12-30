@@ -280,3 +280,117 @@ export function memoryRows(picks) {
     return { title: game.title, ...(game.possible?.length ? {confirm_separate:game.possible.map(g=>g.id)} : {}), ...('release_on' in game ? {release_on:game.release_on,also_on:game.also_on || []} : {}), ...(game.igdb_id ? {igdb_id:game.igdb_id,release_year:game.year} : {}), platform: game.platform, status, ...(finish ? {status_year:finish.value} : {}), ...(Number(pick.rating) > 0 ? {rating:Number(pick.rating)} : {}), ...(kept && ['beaten','completed'].includes(status) ? {kept_playing:true} : {}), year: year ? Number(year) : null, ...(year && Number(until) >= Number(year) ? {until:Number(until)} : {}), ...(year && Object.hasOwn(MEMORY_PARTS,part || '') ? {part} : {}), minutes };
   });
 }
+
+// Only system names and positions go into the device bookmark. Never accept
+// a title, draft, answer, or release date from storage as library evidence.
+export function memorySystems(systems, input) {
+  const allowed = new Set(systems.map(s=>s.key));
+  const ids = Array.isArray(input?.ids) ? [...new Set(input.ids.filter(id=>allowed.has(id)))] : [];
+  const active = ids.includes(input?.active) ? input.active : ids[0];
+  const positions = Object.fromEntries(ids.map(id=>{
+    const n = input?.positions?.[id];
+    return [id,Number.isSafeInteger(n) && n>=0 && n<1000 ? n : 0];
+  }));
+  return {ids,active,positions};
+}
+
+export function consoleMatches(system, text) {
+  const names = [system.key,system.family,system.label,...(system.aliases || []),
+    system.key==='ps1' ? 'PSX' : '',system.key==='gba' ? 'GBA SP' : ''].map(memoryKey);
+  const join = memoryKey(system.family+' '+system.label);
+  return text.trim().split(/\s+/).map(memoryKey).every(term=>names.some(t=>t.includes(term)) || join.includes(term));
+}
+
+// Lead with recognizable titles within the group. These are editorial
+// starting points, never a popularity score or evidence someone played.
+const openers = ['Super Mario 64','Golden Sun','Golden Sun: The Lost Age','GoldenEye 007',
+  'Super Smash Bros. Melee','The Legend of Zelda: Ocarina of Time','Super Mario Bros.',
+  'Super Mario World','Sonic the Hedgehog','Final Fantasy VII','Halo: Combat Evolved',
+  'Mario Kart 64','Super Metroid','Metroid Prime','Crash Bandicoot','Wii Sports',
+  'Pokémon Red Version','Mario Kart DS','The Legend of Zelda: Breath of the Wild','Tetris'];
+const position = g=>openers.includes(g.title) ? openers.indexOf(g.title) : openers.length;
+
+// The same six releases share a page before and after a save. Already
+// recorded games reserve their place, but are never offered for re-entry.
+export const memorySlot = g=>g.platform+':'+g.year+':'+memoryKey(g.title);
+export function memoryGroups(platform, items, owned) {
+  const missing = items.filter(g=>g.platform===platform && !g.possible?.length && !g.hidden);
+  const slots = new Map(missing.map(g=>[memorySlot(g),g]));
+  const known = new Set();
+  for (const g of owned) {
+    if (g.platform!==platform || g.hidden) continue;
+    slots.set(memorySlot(g),g);
+    known.add(memorySlot(g));
+  }
+  const games = [...slots.values()].sort((a,b)=>a.year-b.year || (a.title<b.title ? -1 : a.title>b.title ? 1 : 0));
+  const groups = [];
+  for (let i=0; i<games.length; i+=6) {
+    const set = games.slice(i,i+6);
+    const first = set[0].year, last = set.at(-1).year;
+    groups.push({years:first===last ? String(first) : first+'–'+last,
+      games:set.filter(g=>!known.has(memorySlot(g))).sort((a,b)=>position(a)-position(b))});
+  }
+  return groups;
+}
+
+// A late catalog reply may add a jacket to a particular release. It must
+// not change a selected copy, swap editions or reorder the player's page.
+export function memoryArtwork(game, records) {
+  if (game.igdb_id) return game;
+  const matches = records.filter(r=>memorySlot(r)===memorySlot(game) && !r.possible?.length &&
+    (!r.release_on || !game.release_on || r.release_on===game.release_on));
+  if (matches.length!==1) return game;
+  const hit = matches[0];
+  // Before a pick, the exact same release can also supply the known
+  // launch day and story time. These travel with its verified provider ID.
+  if (hit.title===game.title && hit.igdb_id && (!game.release_on || hit.release_on===game.release_on) &&
+      ((!game.release_on && hit.release_on) || (!game.hours && hit.hours)))
+    return {...hit,cue:game.cue || hit.cue,hours:game.hours || hit.hours};
+  return hit.cover_url ? {...game,cover_url:hit.cover_url} : game;
+}
+
+// One clear prompt at a time. Keep other hardware, the current page and
+// uncertain copies out. A shared word or a similar cover is not a series.
+export function memoryConnections({ids,items,owned,selected,visible,later,skipped}) {
+  const onList = new Set(ids);
+  const busy = new Set([...visible,...selected,...owned].map(memorySlot));
+  const index = new Map(items.map(g=>[memorySlot(g),g]));
+  const sources = [...selected].reverse().map(g=>index.get(memorySlot(g))).concat(owned);
+  const seen = new Set();
+  for (const source of sources) {
+    if (!source?.series || source.hidden || !onList.has(source.platform) || seen.has(source.series)) continue;
+    seen.add(source.series);
+    const games = items.filter(g=>g.series===source.series && onList.has(g.platform) &&
+      !g.hidden && !g.possible?.length && !busy.has(memorySlot(g)) && !later.has(memorySlot(g)) &&
+      !skipped.has(memorySlot(g)) && memoryKey(g.title)!==memoryKey(source.title));
+    if (!games.length) continue;
+    const near = g=>Math.abs(g.year-source.year);
+    games.sort((a,b)=>near(a)-near(b));
+    return {source,games:games.slice(0,3)};
+  }
+  return null;
+}
+
+// Extra releases come from the same paged lookup as ordinary browsing.
+// Keep provider order and IDs. Leave possible duplicate copies to Search,
+// where the full comparison and separate-copy confirmation are available.
+export function memoryExtras(platform, builtIn, batches) {
+  const names = new Set(), ids = new Set(), groups = [];
+  const keys = g=>[g.title,...(g.aliases || [])].map(memoryKey).filter(Boolean).map(t=>g.year+':'+t);
+  for (const g of builtIn) if (g.platform===platform) keys(g).forEach(t=>names.add(t));
+  // Finish a partial set at the end of each response. A second page
+  // must never backfill a set that the player already moved past.
+  for (const records of batches) {
+    const games = [];
+    for (const game of records) {
+      if (game.platform!==platform || !game.igdb_id || ids.has(game.igdb_id) || game.hidden || game.possible?.length) continue;
+      const same = keys(game);
+      if (same.some(t=>names.has(t))) continue;
+      ids.add(game.igdb_id);
+      same.forEach(t=>names.add(t));
+      games.push(game);
+    }
+    for (let i=0;i<games.length;i+=6) groups.push({extra:true,games:games.slice(i,i+6)});
+  }
+  return groups;
+}

@@ -4,6 +4,22 @@ Library › Tidy up brings together **Check hours**, **Remember old games**, **D
 
 Remember old games has 658 built-in choices across 88 systems. The starter list includes the original 26 Nintendo 64 and 24 GameCube titles plus around thirty each for NES, SNES, Genesis and Atari 2600, and a few for every other console and home computer, from the Magnavox Odyssey to the Switch 2. It works without an account and with the local engine. This selection is a starting point, with no claim to completeness or sales rank.
 
+## Start with the systems you remember
+
+Open **Choose my systems**. Pick as many consoles, handhelds or computers as you like, in any order. You can type names like “Super Nintendo”, “PSX” or “GBA SP”, or jump to a family. Choose **Show games**. You can change this list at any time. Choosing a system records no games, dates, ownership period or playtime.
+
+For example, choose Game Boy Advance, Nintendo DS and Nintendo 64. Both Golden Sun games for Game Boy Advance are near the top. Mark either one **Played** or **Beat it**. If another game looks familiar, mark it **Maybe** and come back to it during this visit. A Maybe stays out of your review and your library until you choose Played or Beat it. Closing or reloading the app clears unsaved choices, including Maybes.
+
+- Browse in groups of up to six. The years above a group describe its releases. Some recognizable titles appear first. The order is handpicked. Games you already saved keep their place in the group so other games don't slip past you.
+- When a game you marked or saved belongs to a known series, suggestions below the group can lead to another game on a system you chose. Try following Golden Sun to Dark Dawn on Nintendo DS. The link takes you to that card. You still choose whether you played it.
+- If you give one game a year, **Add details** on another game for that system can offer the same year when the release allows it. You choose whether to use it. Changing the first answer leaves independently chosen dates alone.
+- With IGDB connected, you can keep going into additional sets. Only the current system is looked up. When the next page needs a new request, choose **Find more games**. For a title, other releases or uncertain copies, choose **Search all games**.
+- Use **View picks** to see your choices across systems. **Review** shows the whole batch. After saving, **Keep browsing my systems** takes you back even if you saved games from several consoles.
+
+Solo libraries can keep the list of system IDs and the last built-in group on this device. Use **Change systems** and deselect everything to clear the list. This leaves your games intact. The device bookmark contains no game titles, dates, ratings, picks or hours. It clears on sign-out or library replacement. Households and devices with storage unavailable keep the list only during this visit. The extra IGDB results can change, so a new visit resumes on the built-in shelf.
+
+## Search or browse one system
+
 The opening shelf mixes familiar games across systems. Choose a controller or handheld to see more games for it. Nothing asks for a purchase year. You can also start with a title or a clue such as **paintings** or **split screen**. Try **Golden Sun 2** for **Golden Sun: The Lost Age**. If there is no match on the current system, an unrestricted title search also shows results from other systems. A named console or release year narrows that search. **All systems** mixes built-in games from different platforms. Check **Include earlier releases** and pick a year to see games that were already out then, even if the system had been discontinued. Browsing never sets the year you played.
 
 Search checks saved games too, including manual entries outside the built-in list. Choose **Edit plays and dates** to open a saved game. Descriptions help you recognize a game. Only names and system information identify stored copies or RetroAchievements matches.

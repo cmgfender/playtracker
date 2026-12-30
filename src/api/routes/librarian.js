@@ -3,7 +3,7 @@ import { checkSelectedCopy } from '../../services/copy-review.js';
 import { checkSelectedGame, editionInfo } from './common.js';
 import { launchRepair, checkKey, earlyAccess } from '../../services/librarian.js';
 import { checkupPlatform, copyRelease, originalPlay, regionalAlternative } from '../../services/release-evidence.js';
-import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
+import { missingClassics, memorySeries, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
 import { canSuggestMerge, checkDuplicate, findDuplicates, matchReviewKeys } from '../../services/duplicates.js';
@@ -182,7 +182,7 @@ export function register(r, app, ctx) {
 
   r.get('/api/v1/librarian/classics', () => {
     const owned = [];
-    return {items:missingClassics(db,owned),owned,systems,across_systems:true,igdb:!!app.igdb?.configured()};
+    return {items:missingClassics(db,owned).map(memorySeries),owned:owned.map(memorySeries),systems,across_systems:true,igdb:!!app.igdb?.configured()};
   },
     { summary: 'Built-in suggestions absent from the library, with North American release years' });
   r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),

@@ -1,4 +1,4 @@
-import { yearless } from './franchises/catalog.js';
+import { catalog, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
@@ -170,6 +170,14 @@ function knownGames(db, owned) {
       ...(possible.size ? {possible:[...possible.values()].sort((a,b)=>a.id-b.id)} : {})};
   };
 }
+// Recognition only. An exact catalog name may suggest its series, but
+// never supplies a release year, a play date or a saved copy's identity.
+export function memorySeries(game) {
+  const hits = catalog().byKey.get(normalizeTitle(game.title));
+  if (!hits?.length || hits.some(h=>h.f.id!==hits[0].f.id)) return game;
+  return {...game,series:hits[0].f.id};
+}
+
 export function missingClassics(db, owned) {
   return classics().map(knownGames(db,owned)).filter(Boolean);
 }

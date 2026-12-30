@@ -710,6 +710,10 @@ const leftPages = new Map(); // the pages left on the way, by placeKey() (keepLe
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
+  delete state.memoryLater;
+  delete state.memorySystems;
+  delete state.savedMemory;
+  try { localStorage.removeItem('vestigo.remember.systems'); } catch { /* storage disabled */ }
   delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};

@@ -62,7 +62,7 @@ const copy = {
   review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
   dates:'Add dates you remember to improve your charts. You can leave the rest blank.',
-  remember:'Pick a console and add games you remember. Dates and hours are optional.',
+  remember:'Pick your systems and rediscover games you played. Dates and hours are optional.',
   fixes:'See what changed. Undo a mistake or put it back.',
 };
 
@@ -110,7 +110,7 @@ export async function librarianHome(view, stale) {
         <a class="lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>
         ${saved.receipts.map(r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`).join('')}
       </section>` : ''}
-    ${saved?.again ? `<a class="btn lr-continue" data-link href="/librarian/remember?system=${encodeURIComponent(saved.again)}">Keep browsing ${esc(saved.platform || saved.receipts[0].platform)} ${icon('chevR','ic-inline')}</a>` : ''}
+    ${saved?.systems ? `<a class="btn lr-continue" data-link href="/librarian/remember?systems=1">Keep browsing my systems · ${esc(saved.systems)} ${icon('chevR','ic-inline')}</a>` : saved?.again ? `<a class="btn lr-continue" data-link href="/librarian/remember?system=${encodeURIComponent(saved.again)}">Keep browsing ${esc(saved.platform || saved.receipts[0].platform)} ${icon('chevR','ic-inline')}</a>` : ''}
     <div class="lr-lookup" role="search" aria-label="Tidy up">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>
