@@ -40,19 +40,26 @@ test('a rejected password followed by success leaves no error on the library', a
   const error = { textContent: '' };
   const button = { disabled: false };
   const app = {};
-  let submit, attempts = 0, opened = false;
+  let submit, input, opened = false;
+  let reply = async () => { throw Object.assign(Error('Wrong password'), { status: 401 }); };
   const marks = {};
-  const password = { value: 'fixture', focus() {}, setAttribute(name, value) { marks[name] = value; }, removeAttribute(name) { delete marks[name]; } };
+  const password = {
+    value: 'fixture', focus() {},
+    addEventListener(type, fn) { if (type === 'input') input = fn; },
+    setAttribute(name, value) { marks[name] = value; },
+    removeAttribute(name) { delete marks[name]; },
+  };
   const form = {
     password,
     addEventListener(type, fn) { if (type === 'submit') submit = fn; },
     querySelector: (sel) => sel === 'button' ? button : error,
   };
+  password.form = form;
   const nodes = { '#app': app, '#login-form': form, '#login-error': error, '#login-password': password };
   const deps = {
     state, $: (sel) => nodes[sel], $$: () => [], document: { documentElement: { style: {} } },
     pollTimer: null, setTitle() {}, BRAND: { name: 'Vestigo' }, brand: () => '', tagline: () => '', linkLabels() {}, holdPage() {},
-    api: async () => { if (!attempts++) throw Error('Wrong password'); },
+    api: () => reply(),
     fail: (e) => globalErrors.push(e.message), boot: async () => { opened = true; },
     sheets: [],
   };
@@ -69,6 +76,27 @@ test('a rejected password followed by success leaves no error on the library', a
   assert.equal(marks['aria-invalid'], 'true');
   assert.match(app.innerHTML, /id="login-error" role="alert"/);
   assert.equal(button.disabled, false);
+  const edit = (value) => { password.value = value; input({ currentTarget: password }); };
+  edit('second');
+  assert.equal(error.textContent, '');
+  assert.equal(marks['aria-invalid'], undefined);
+
+  reply = async () => { throw Object.assign(Error('Please wait'), { status: 429 }); };
+  await submit(event);
+  assert.equal(error.textContent, 'Please wait');
+  assert.equal(marks['aria-invalid'], undefined);
+
+  let rejectOld;
+  reply = () => new Promise((_, reject) => { rejectOld = reject; });
+  const old = submit(event);
+  edit('corrected');
+  rejectOld(Object.assign(Error('Wrong password'), { status: 401 }));
+  await old;
+  assert.equal(error.textContent, '');
+  assert.equal(marks['aria-invalid'], undefined);
+  assert.equal(button.disabled, false);
+
+  reply = async () => ({ ok: true });
   await submit(event);
   assert.equal(opened, true);
   assert.equal(state.needLogin, false);

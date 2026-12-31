@@ -9,6 +9,6 @@ Compared with 1.3.2 using throwaway libraries. No production server was contacte
 
 ## Verification
 
-Node 26.15.1 passed all 127 tests from `test/household.test.js` and `test/suite/auth-security.test.js`, including the maximum-length server password through setup and a fresh private unlock. The local harness used the application with SQLite and in-process HTTP. The private and shared forms also passed DOM checks with synthetic submissions.
+Node 26.15.1 passed all 148 tests from `test/phone-*.test.js`, `test/household.test.js` and `test/suite/auth-security.test.js`, including the maximum-length server password through setup and a fresh private unlock. The first compatibility run caught a stale phone test fixture. It now dispatches input and models the real status codes. The test exercises rate limiting and a delayed rejection arriving after the user corrects the password. The local harness used the application with SQLite and in-process HTTP. The private and shared forms also passed DOM checks with synthetic submissions.
 
 The Chromium cases in `test/suite/ui-e2e-household.test.js` and `test/suite/ui-e2e-accessibility.test.js` cover the browser flow. A password manager's own suggestions depend on the browser.
