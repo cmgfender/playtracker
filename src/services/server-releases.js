@@ -1,5 +1,7 @@
 import { readText } from '../providers/http.js';
 
+// The page may link only here from a note, so it is told the address.
+const REPOSITORY = 'https://github.com/cmgfender/playtracker/';
 const RELEASE_URL = 'https://api.github.com/repos/cmgfender/playtracker/releases/latest';
 const VERSION = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
@@ -33,7 +35,7 @@ export function serverReleases(version, xml, now = Date.now) {
   let pending;
   let retryAt = 0;
   let unavailable = false;
-  const snapshot = () => ({ installed, latest, unavailable });
+  const snapshot = () => ({ installed, latest, unavailable, repository: REPOSITORY });
   async function check() {
     try {
       const response = await fetch(RELEASE_URL, {

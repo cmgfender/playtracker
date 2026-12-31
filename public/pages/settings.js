@@ -10,7 +10,7 @@ import { clockWords, saveSettings } from './shared.js';
 import { reportingPane, bindReporting, reportValue } from './reporting.js';
 import { FOR } from './accounts.js';
 import { homePane, bindHome, homeValue } from './homeassistant.js';
-import { correction, fixSheet } from './fix.js';
+import { correction, fixSheet, todayKey } from './fix.js';
 import { setup } from './captures.js';
 import { exactPlaytime } from '../playtext.js';
 import { appFile, gameTrackFiles, isPage, ofPage, readText, unzip, zipEntries, zipImporter } from '../chosenfile.js';
@@ -792,7 +792,7 @@ Celeste,PC,1:30</pre>
         <div class="card set-pane cells" id="export"><div class="card-h"><h2>Export & backups</h2></div>
           ${[['Everything, to move or keep', 'Every game, session and achievement (JSON). Import it in another Vestigo', '/api/v1/export', 'Download everything as JSON'],
     ['For a spreadsheet', 'One row for each game (CSV), for Excel or Google Sheets', '/api/v1/export?format=csv', 'Download a CSV for a spreadsheet'],
-    ['For Ryot', 'Games matched to IGDB (JSON), for Ryot’s Media history import. Import it once: a second time adds everything again', '/api/v1/export/ryot', 'Download a file for Ryot'],
+    ['For Ryot', 'Games matched to IGDB (JSON), for Ryot’s Media history import. Ryot adds a file again each time you import it, so next time choose a day to get only what’s new since then.<label class="row wrap" style="gap:8px;margin-top:8px">New since <input class="input sm" type="date" id="ryot-since" aria-label="New since, for the Ryot file" style="width:auto;min-width:min(9.5rem,100%)"></label>', '/api/v1/export/ryot', 'Download a file for Ryot'],
     ...(bk?.can_download === false ? [] : [['A full backup', 'The library file itself (SQLite), with your settings and account sign-ins. Keep it private', '/api/v1/backup', 'Download a full SQLite backup']]),
   ].map(([title, desc, href, says]) => `<div class="setting"><div><div class="t">${title}</div><div class="d">${desc}</div></div><a class="btn sm" href="${href}" download aria-label="${says}">${icon('download')}Download</a></div>`).join('')}
           <p class="small muted">The first three leave out hours estimated from achievements. After an import of everything they are worked out again, for most games once you sign in to the same accounts, so your playtime may look lower until then.${bk?.can_download === false ? ' Full backups download once <a class="link" href="#security">a password is set</a>: each holds your account keys.' : ''}</p>
@@ -909,8 +909,9 @@ Celeste,PC,1:30</pre>
     for (const el of boxes(at).filter((x) => kept.has(x))) el[el.type === 'checkbox' ? 'checked' : 'value'] = kept.get(el);
     if (at.form === schedF) showScheduleFields(view);
   };
+  const schedLabel = $('#sched-label'); const showAll = $('#show-all'); // (kept: by the time a change is saved, this page may have been left)
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); schedLabel.textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
@@ -928,11 +929,11 @@ Celeste,PC,1:30</pre>
     // (as saved: a save that failed puts the switch back)
     const now = (state.settings?.hide_info || '').split(',').filter(Boolean);
     for (const el of showBoxes) { el.checked = !now.includes(el.dataset.show); el.disabled = el.dataset.show === 'rarity' && now.includes('achievements'); }
-    $('#show-all').hidden = !now.length;
-    (at.hidden ? showBoxes[0] : at).focus({ preventScroll: true });
+    showAll.hidden = !now.length;
+    if (!stale()) (at.hidden ? showBoxes[0] : at).focus({ preventScroll: true });
   };
   showBoxes.forEach((el) => el.addEventListener('change', () => saveShow(el)));
-  $('#show-all').addEventListener('click', (e) => { showBoxes.forEach((el) => { el.checked = true; }); saveShow(e.currentTarget); });
+  showAll.addEventListener('click', (e) => { showBoxes.forEach((el) => { el.checked = true; }); saveShow(e.currentTarget); });
   $('#show-est').addEventListener('change', (e) => save({ stats_estimates: e.target.checked ? 'include' : 'exclude' }, e.target, 'Charts'));
   // assumed hours: the line under the switch says what it just did
   $('#as-on').addEventListener('change', async (e) => {
@@ -955,24 +956,25 @@ Celeste,PC,1:30</pre>
     mark(b.dataset.v);
     if (!await save({ [g.dataset.seg]: b.dataset.v }, g)) mark(was);
   }));
+  const accentBox = $('#accent-custom'); const accentTitle = $('#accent-t'); const layoutTitle = $('#lay-h');
   const showAccent = (c) => {
     $$('[data-accent]', view).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.accent === c)));
-    $('#accent-custom').value = c;
+    accentBox.value = c;
   };
   const setAccent = async (c) => {
     showAccent(c);
-    if (await save({ accent: c }, $('#accent-t'), 'Accent')) return;
+    if (await save({ accent: c }, accentTitle, 'Accent')) return;
     showAccent(accentOf(state.settings));
     applyTheme(state.settings); // (the page wore the new color already)
   };
   $$('[data-accent]', view).forEach((b) => b.addEventListener('click', () => setAccent(b.dataset.accent)));
-  $('#accent-custom').addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
-  $('#accent-custom').addEventListener('change', (e) => setAccent(e.target.value));
+  accentBox.addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
+  accentBox.addEventListener('change', (e) => setAccent(e.target.value));
   let layoutTimer;
   const showLayout = layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => {
     clearTimeout(layoutTimer);
     layoutTimer = setTimeout(async () => {
-      if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
+      if (!await save({ dashboard_layout: v }, layoutTitle, 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
     }, 400);
   });
   // back to how a section was at first, with a way back from that too
@@ -1389,35 +1391,51 @@ Celeste,PC,1:30</pre>
     gtShow({ ...gt, configured: true, busy: true });
     try { const st = await api('/gametrack/read', { method: 'POST' }); gtShow(st); return st; } catch (err) { fail(err); gtShow(await api('/gametrack/status').catch(() => gt)); return null; }
   };
+  // A slow preview belongs only to the form and spelling that requested it.
+  // An edit, leaving this pane or disconnecting invalidates its permission to save.
+  let gtRevision = 0;
+  const gtUser = $('#gt-user');
+  const gtButton = $('#gt-f button.primary');
+  const gtLabel = gtButton?.innerHTML;
+  const gtCancel = () => {
+    gtRevision++;
+    if (gtButton) { gtButton.disabled = false; gtButton.innerHTML = gtLabel; }
+  };
+  gtUser?.addEventListener('input',gtCancel);
   $('#gt-f')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const b = $('#gt-f button.primary');
-    const label = b.innerHTML;
-    b.disabled = true;
+    if (gtButton.disabled) return;
+    const request = ++gtRevision, username = gtUser.value;
+    const current = () => request === gtRevision && !stale() && gtUser.isConnected && gtUser.value === username && gtUser.closest('.set-pane')?.classList.contains('on');
+    gtButton.disabled = true;
     $('#gt-err').hidden = true;
-    b.innerHTML = `${icon('sync')}Looking…`;
+    gtButton.innerHTML = `${icon('sync')}Looking…`;
     try {
-      const r = await api('/gametrack/check', { method: 'POST', body: { username: $('#gt-user').value } });
+      const r = await api('/gametrack/check', { method: 'POST', body: { username } });
+      if (!current()) return;
       const fills = [r.statuses && plural(r.statuses, 'status', 'statuses'), r.dates && plural(r.dates, 'finish date'), r.ratings && plural(r.ratings, 'rating')].filter(Boolean).join(', ');
       const names = `${r.titles.join(', ')}${r.games > r.titles.length ? ` and ${(r.games - r.titles.length).toLocaleString()} more` : ''}`;
-      if (!r.games || await confirmBox(`This fills in ${fills} for ${names}. No rating or date you set is replaced.`, { ok: 'Connect', title: `Connect ${r.username}?` })) {
-        state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: r.username } }) };
-        const st = await api('/gametrack/read', { method: 'POST' });
-        toast(st.last?.news ? `GameTrack connected. ${plural(st.last.news.games, 'game')} filled in.` : 'GameTrack connected. Nothing to fill in yet.');
-        rerender();
-        return;
-      }
+      if (r.games && !(await confirmBox(`This fills in ${fills} for ${names}. No rating or date you set is replaced.`, { ok: 'Connect', title: `Connect ${r.username}?` }))) return;
+      if (!current()) return;
+      const saved = await api('/settings', { method: 'PUT', body: { gametrack_username: r.username } });
+      if (!current()) return;
+      state.settings = { ...state.settings, ...saved };
+      const st = await api('/gametrack/read', { method: 'POST' });
+      if (!current() || st.username?.toLowerCase() !== r.username.toLowerCase()) return;
+      toast(st.last?.news ? `GameTrack connected. ${plural(st.last.news.games, 'game')} filled in.` : 'GameTrack connected. Nothing to fill in yet.');
+      rerender();
     } catch (err) {
-      // (said by the box it is about, not over the next question)
-      if (stale()) return;
+      if (!current()) return;
       $('#gt-err').textContent = err.message;
       $('#gt-err').hidden = false;
+    } finally {
+      if (request === gtRevision) gtCancel();
     }
-    b.disabled = false; b.innerHTML = label;
   });
   $('#gt-st')?.addEventListener('click', (e) => { if (e.target.closest('#gt-read')) gtRead(); });
   $('#gt-off')?.addEventListener('click', async () => {
-    if (!(await confirmBox(`${BRAND.name} stops reading your GameTrack profile. What it filled in stays.`, { ok: 'Disconnect', danger: true, title: 'Disconnect GameTrack?' }))) return;
+    gtCancel();
+    if (!(await confirmBox(`${BRAND.name} stops reading your GameTrack profile. What it filled in stays.`, { ok: 'Disconnect', danger: true, title: 'Disconnect GameTrack?' })) || stale()) return;
     try { state.settings = { ...state.settings, ...await api('/settings', { method: 'PUT', body: { gametrack_username: '' } }) }; rerender(); } catch (err) { fail(err); }
   });
   bindReporting(reports?.filter((t) => t.id !== 'homeassistant'), stale);
@@ -1499,6 +1517,11 @@ Celeste,PC,1:30</pre>
     b.disabled = true;
     try { await api('/summary/week/send', { method: 'POST' }); toast('Weekly summary sent'); } catch (err) { fail(err); } finally { b.disabled = false; }
   });
+  // a half-typed or a future day must not quietly download everything again
+  const ryotSince = $('#ryot-since'); const ryotFile = $('#export a[href="/api/v1/export/ryot"]');
+  ryotSince.max = todayKey();
+  ryotSince.addEventListener('input', () => { ryotFile.href = '/api/v1/export/ryot' + (ryotSince.value ? '?since=' + ryotSince.value : ''); });
+  ryotFile.addEventListener('click', (e) => { if (!ryotSince.reportValidity()) e.preventDefault(); });
   const bkBox = $('#bk-box');
   // redraw the list keeping it open, and put focus back near where it was
   const bkRedraw = async (focus) => {

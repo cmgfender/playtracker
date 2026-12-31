@@ -3,7 +3,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
-import { openDb } from '../src/db.js';
+import { openDb, libraryReplaced } from '../src/db.js';
 import { Settings, gameTrackName } from '../src/services/settings.js';
 import { importGameTrack } from '../src/services/gametrack.js';
 import { GameTrackProfile } from '../src/services/gametrackprofile.js';
@@ -234,4 +234,81 @@ test('over the API: the name is checked and saved, bookkeeping stays inside, ano
     await call('PUT', '/settings', { gametrack_username: 'ann' });
     assert.equal((await call('GET', '/gametrack/status')).body.last, null);
   } finally { close(); }
+});
+
+// The provider can take several seconds. Hold replies so these races are
+// deterministic, including a return to the same spelling of a username.
+const hold = () => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  return { wait, release };
+};
+const change = (live, settings, name) => {
+  settings.set({ gametrack_username:name, gametrack_state:null });
+  live.changed();
+};
+for (const action of ['disconnect and reconnect', 'change profile', 'restore library']) {
+  for (const staleError of [false,true]) test('GameTrack • '+action+' during a read • late '+(staleError?'error':'success'), async t => {
+    const { live, settings, add, game, done, db } = setup();
+    t.after(()=>db.close());
+    const id = add('Portal', { igdb:7 });
+    const old = hold(), fresh = hold();
+    const requests = [];
+    live.http = async url => {
+      requests.push(url);
+      if (!url.includes('/finished')) return { playing:[] };
+      const first = requests.length === 1;
+      await (first ? old : fresh).wait;
+      if (first && staleError) throw new ProviderError('offline',{});
+      return { finished:[done(7,'Portal',ago(10),{rating:first ? 3 : 9})] };
+    };
+    const a = live.read();
+    assert.equal(live.read(),a,'one read per profile');
+    if (action==='restore library') libraryReplaced(db);
+    else if (action==='change profile') change(live,settings,'ann');
+    else { change(live,settings,''); change(live,settings,'joe'); }
+    const b = live.read();
+    old.release();
+    await a;
+    assert.equal(game(id).rating,null,'discard the first response');
+    assert.equal(live.status().last,null,'old response does not set news or errors');
+    assert.equal(live.status().busy,true,'the new read is still running');
+    assert.equal(live.read(),b);
+    assert.equal(requests.length,2,'skip the old playing request');
+    assert.match(requests[1],new RegExp('/'+live.username()+'/finished'));
+    fresh.release();
+    await b;
+    assert.equal(game(id).rating,9);
+    assert.equal(live.status().busy,false);
+    assert.equal(live.status().last.ok,true);
+    assert.equal(live.failures,0);
+  });
+}
+test('GameTrack • an abandoned read cannot overwrite the newly connected profile', async t=>{
+  const { live, settings, site, db } = setup();
+  t.after(()=>db.close());
+  const pending=hold();
+  site.wait=pending.wait;
+  const old=live.read();
+  change(live,settings,'ann');
+  site.wait=null;
+  const fresh=live.read();
+  assert.notEqual(fresh,old);
+  await fresh;
+  const status=live.status();
+  assert.equal(status.last.ok,true);
+  pending.release();
+  await old;
+  assert.deepEqual(live.status(),status);
+});
+test('GameTrack • reject a preview if the library changed while loading it', async t=>{
+  const { live, site, db }=setup();
+  t.after(()=>db.close());
+  const pending=hold();
+  site.wait=pending.wait;
+  const check=live.check('ann');
+  libraryReplaced(db);
+  pending.release();
+  await assert.rejects(check,e=>e.status===409);
+  assert.equal(live.status().last,null);
 });

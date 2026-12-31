@@ -638,7 +638,7 @@ describe('Steam: achievements read with history enrichment, and again after play
     const doc = await r.json();
     const space = doc.games.find((g) => g.title === 'Space Game');
     assert.deepEqual(space.achievements.map((a) => a.id), ['A', 'B', 'C', 'D', 'E']);
-    assert.deepEqual(space.achievements[0], { id: 'A', name: 'Alpha', unlocked: true, unlocked_at: new Date(unix(ago(20)) * 1000).toISOString(), rarity: 80.5 });
+    assert.deepEqual(space.achievements[0], { id: 'A', name: 'Alpha', description: 'First', hidden: false, unlocked: true, unlocked_at: new Date(unix(ago(20)) * 1000).toISOString(), rarity: 80.5 });
     assert.equal(doc.games.find((g) => g.title === 'No Stats Game').achievements, undefined, 'only on entries that have some');
     const csv = await (await realFetch(`http://127.0.0.1:${t.inst.server.address().port}/api/v1/export?format=csv`)).text();
     assert.ok(!/achiev/i.test(csv.split('\n')[0]), 'CSV columns unchanged');
@@ -648,6 +648,8 @@ describe('Steam: achievements read with history enrichment, and again after play
       assert.ok(res.games >= 4);
       // (ENGINE-9: a restored copy no account reads keeps them; a linked platform reads its own again)
       assert.equal(fresh.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, t.db.prepare('SELECT COUNT(*) n FROM achievements').get().n, 'restored');
+      const alpha = fresh.db.prepare("SELECT description, hidden FROM achievements WHERE ach_id = 'A' AND name = 'Alpha'").get();
+      assert.deepEqual({ ...alpha }, { description: 'First', hidden: 0 });
       assert.equal((await fresh.get('/stats/lifetime')).total_minutes, (await t.get('/stats/lifetime')).total_minutes);
     } finally { await fresh.close(); }
     const rows = t.db.prepare('SELECT * FROM achievements ORDER BY id').all().map((x) => ({ ...x }));

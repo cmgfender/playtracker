@@ -645,6 +645,14 @@ export function openDb(file, { version = null } = {}) {
   db.exec(ACH_PROGRESS_TABLE); // (no numbered step: an older version opens the library as before)
   plannerStats(db);
   reviewTables(db);
+  // One unfinished visit per private library. The revision survives restarts
+  // and also changes when the draft is cleared, invalidating old tabs.
+  db.exec(`CREATE TABLE IF NOT EXISTS remember_draft (
+    id INTEGER PRIMARY KEY CHECK (id=1), revision TEXT NOT NULL, previous TEXT,
+    saved_at INTEGER, picks INTEGER DEFAULT 0, maybes INTEGER DEFAULT 0,
+    data TEXT, releases TEXT
+  );
+  INSERT OR IGNORE INTO remember_draft(id,revision) VALUES(1,lower(hex(randomblob(16))));`);
   db.exec(GAME_STATS_TABLE); // (no numbered step: an older version opens the library as before)
   trackPlay(db);
   return db;

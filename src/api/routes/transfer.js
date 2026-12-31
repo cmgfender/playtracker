@@ -20,6 +20,7 @@ import { readZip, isZip } from '../../services/zip.js';
 import { gameTrackTables, importGameTrack, isGameTrackTable } from '../../services/gametrack.js';
 import { importYamtrack, yamtrackRows, yamtrackCsv, YamtrackError } from '../../services/yamtrack.js';
 import { ryotHistory } from '../../services/ryotexport.js';
+import { parseDate } from '../../services/statusdates.js';
 import { importTrueAchievements, isTrueAchievements } from '../../services/trueachievements.js';
 import { backupVersion, snapshotAsync, isBackupName, isPacked, unpackedName } from '../../services/backup.js';
 import { brief } from '../../services/brief.js';
@@ -245,11 +246,13 @@ export function register(r, app, ctx) {
   }, { summary: 'Your games as a CSV Yamtrack imports (Import › Yamtrack there): one row per game, time from every platform added up, IGDB ids where matched, manual entries otherwise', returns: 'text/csv' });
 
   r.get('/api/v1/export/ryot', (c) => {
-    const { items } = ryotHistory(db, { recentFrom: recentFromDay() });
-    c.stream(200, 'application/json; charset=utf-8', { 'Content-Disposition': 'attachment; filename="vestigo-ryot.json"' });
+    const since = parseDate(c.query.since || null, { what: 'since', now: Date.now() + 86_400_000 }); // (it can be tomorrow already where you are)
+    if (since && since.length < 10) throw new HttpError(400, 'since must be a full day, like 2026-12-31');
+    const { items } = ryotHistory(db, { recentFrom: recentFromDay(), since });
+    c.stream(200, 'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="vestigo-ryot${since ? `-since-${since}` : ''}.json"` });
     c.res.end(JSON.stringify(items, null, 2));
     return undefined;
-  }, { summary: 'Your games in Ryot\'s Media history format (Settings › Import data › Media history (JSON) there): status, time, the dates you set, rating and notes. Only games with an IGDB match; importing it twice adds the history twice', returns: '[{ title, entitySchemaSlug, providerSlug, externalId, events: [{ eventSchemaSlug, occurredAt, properties }] }]' });
+  }, { summary: 'Your games in Ryot\'s Media history format (Settings › Import data › Media history (JSON) there): status, time, the dates you set, rating and notes. Only games with an IGDB match; importing it twice adds the history twice, so a later file can hold only what is new since a day', query: { since: 'YYYY-MM-DD: only games added, finished, dropped, played or rated from this day on (left out: everything)' }, returns: '[{ title, entitySchemaSlug, providerSlug, externalId, events: [{ eventSchemaSlug, occurredAt, properties }] }]' });
 
   // the automatic send to your Yamtrack server
   const ytFail = (err) => { if (err instanceof YamtrackError) throw new HttpError(err.status || 502, err.message); throw err; };

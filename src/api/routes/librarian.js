@@ -1,9 +1,10 @@
+import { draftSummary, readDraft, writeDraft } from '../../services/remember-draft.js';
 import { checkSelectedCopy } from '../../services/copy-review.js';
 // Librarian reuses the correction journal for previews, grouped changes, undo and redo.
 import { checkSelectedGame, editionInfo } from './common.js';
 import { launchRepair, checkKey, earlyAccess } from '../../services/librarian.js';
 import { checkupPlatform, copyRelease, originalPlay, regionalAlternative } from '../../services/release-evidence.js';
-import { missingClassics, systems, discoverClassics } from '../../services/classics.js';
+import { missingClassics, memorySeries, systems, discoverClassics } from '../../services/classics.js';
 import { createHash } from 'node:crypto';
 import { HttpError, fmtMinutes } from '../../util.js';
 import { canSuggestMerge, checkDuplicate, findDuplicates, matchReviewKeys } from '../../services/duplicates.js';
@@ -175,19 +176,24 @@ export function register(r, app, ctx) {
     // are optional. Release-date conflicts and reported overlaps stay in Review.
     const optional_dates = open.filter(x => x.optional_date).length;
     const launches = new Set(open.filter(x=>x.launch).map(x=>x.game)).size;
-    return { checked, hidden, repairs, launches, total:ledger.total, dates:ledger.undated, date_checks, optional_dates, systems:systems.length,
+    return { draft:draftSummary(db), checked, hidden, repairs, launches, total:ledger.total, dates:ledger.undated, date_checks, optional_dates, systems:systems.length,
       duplicates:duplicate_count, pending:open.length - details, details,
       latest:db.prepare('SELECT at FROM changes ORDER BY id DESC LIMIT 1').get()?.at ?? null };
   }, { summary: 'Library check totals, available systems and most recent change' });
 
+  r.get('/api/v1/librarian/remember-draft', () => readDraft(db),
+    { summary:'Resume the unfinished Remember old games visit for this library' });
+  r.post('/api/v1/librarian/remember-draft', c => writeDraft(db,app.igdb,c.body),
+    { summary:'Keep unfinished picks and Maybes separate from the library until review', body:'{ revision, data: draft or null to clear }' });
+
   r.get('/api/v1/librarian/classics', () => {
     const owned = [];
-    return {items:missingClassics(db,owned),owned,systems,igdb:!!app.igdb?.configured()};
+    return {draft:draftSummary(db),items:missingClassics(db,owned).map(memorySeries),owned:owned.map(memorySeries),systems,calendar_parts:true,across_systems:true,igdb:!!app.igdb?.configured()};
   },
     { summary: 'Built-in suggestions absent from the library, with North American release years' });
   r.get('/api/v1/librarian/discover', c => discoverClassics(db, app.igdb, c.query),
-    { summary: 'Browse releases on one system through IGDB, excluding games already in your library',
-      query: { platform:'system key', year:'release year', q:'title', page:'page starting at zero' } });
+    { summary: 'Browse releases through IGDB, excluding copies already in your library',
+      query: { platform:'system key or all for title searches of at least two characters', year:'release year', q:'title', page:'page starting at zero' } });
 
   r.get('/api/v1/librarian/hours/:id', c => {
     const id = Number(c.params.id);

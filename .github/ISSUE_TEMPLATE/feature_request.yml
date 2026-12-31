@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest something Vestigo could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Vestigo to do?
+      description: Say what you want to get done, in your own words. An example helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where would you use it?
+      multiple: true
+      options:
+        - Web page
+        - iPhone or iPad
+        - Apple TV
+        - Another app or service
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: A picture, a link, or how you do it today. Leave out keys, tokens and passwords. Everyone can read this.

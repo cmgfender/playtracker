@@ -26,7 +26,43 @@ AI disclosure: Vestigo is written with the help of AI coding assistants (Anthrop
   <ReadMe>https://github.com/cmgfender/playtracker#readme</ReadMe>
   <License>MIT</License>
   <Requires>An account on each platform you want to track. Steam needs a free Web API key, Xbox a free OpenXBL key, PlayStation an NPSSO token and Nintendo a sign-in link: the Accounts page walks you through each one.</Requires>
-  <Changes>### 1.3.0 (2026-12-29)&#xD;
+  <Changes>### 1.3.1 (2026-12-31)&#xD;
+- A small release of bug fixes and faster pages and syncs. Its main focus is Remember old games.&#xD;
+- Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml) on GitHub. You need a free GitHub account.&#xD;
+#### Remember old games&#xD;
+- Start from the consoles you had, or paste a list of them, and mark the games you beat. No dates or hours are needed. Set a game aside as a Maybe, stop when you like and continue later.&#xD;
+- Find a game by title, nickname or clue on every system at once, and answer with a month, a season or "got it for Christmas".&#xD;
+- A game can't be dated before it came out, and the page says which game and answer to correct.&#xD;
+#### Export your games to Ryot&#xD;
+- Download the file for Ryot in Settings › Export &amp; backups, then import it in Ryot as Media history (JSON).&#xD;
+- It holds each game's status, hours, dates, console, rating and notes. Only games with an IGDB match can be sent, and hidden games stay out.&#xD;
+- Next time, choose a day under New since to get only what's new. Ryot adds everything in a file again each time you import it.&#xD;
+#### Also new, and fixed&#xD;
+- Settings: Appearance, Library and Today page each have Back to defaults, with Undo.&#xD;
+- Library: sort by when you started each game, with Recently started.&#xD;
+- A game's unlock timeline says how many hours in each achievement came.&#xD;
+- Home Assistant: Vestigo is in the HACS store. Search for it there, with no custom repository to add.&#xD;
+- Nintendo play uploaded several days late goes on the days it was played, a Steam game left running for more than half a day keeps its dates, and a session no longer runs into the next game. Play already recorded stays where it is.&#xD;
+- Checkup: leaving right after pressing Later no longer shows an error. Diagnostics says why when it can't be made.&#xD;
+- Leaving Settings right after changing something no longer shows a red error. The change was saved, and still is.&#xD;
+- The first page after the server starts opens faster, above all on a slow disk.&#xD;
+- The time-of-day chart uses the same clock as the rest of the app, 12-hour or 24-hour.&#xD;
+- In the iPad app, a page opened from the sidebar keeps its own tab lit when you make the window narrow.&#xD;
+- Opening Vestigo in dark mode no longer starts light when the server is slow to answer.&#xD;
+- In the iPhone app, pulling a game's page down shows more of its art instead of a hard edge, and a page opened from search starts at its top.&#xD;
+- Syncs that find new play, status changes and mood searches are faster in large libraries.&#xD;
+- A game with one copy and assumed hours no longer says 2 copies, old consoles go by their names in the Trophy case and Duplicates, and a yearly goal the year has no hours left for is not offered.&#xD;
+- Undo pressed on another page takes back only its own change, and never shows one game's dates on another game's page.&#xD;
+- Yamtrack gets titles and notes as you wrote them, and no dates from copies you stopped counting.&#xD;
+- Chess.com: live games that came after years of only daily games are read.&#xD;
+- Notion, Airtable, Obsidian and similar lists name the platform of games from Epic, GOG and other stores, and of games logged by hand. A game known only by its year no longer gets December 31 as its last day. These games are sent once more.&#xD;
+- Households: signing in works again behind a proxy that asks for its own password, a member whose data folder is missing can be paused or archived, and a title shared twice is listed once.&#xD;
+- A server password too long to sign in with is refused when you set it.&#xD;
+- GameTrack: a game with two sets of trophies no longer counts its hours twice, trophies stay with the right edition, and a late answer no longer brings back an old rating after you reconnect. Earlier imports stay as they are.&#xD;
+- Moving a library with a JSON export keeps achievement details, progress and the trophies you earned at a certain time. Make a new export to move those.&#xD;
+- Add play no longer changes its question about hours already counted just as you answer it.&#xD;
+- The library file is the same as in 1.3.0, so you can go back. Only unfinished picks in Remember old games are left behind.&#xD;
+### 1.3.0 (2026-12-29)&#xD;
 - Our biggest release yet.&#xD;
 - Paywalls removed: the 1.3.0 iPhone, iPad and Apple TV apps have every feature open.&#xD;
 - Households: everyone at home can have a private library on one server, with their own playtime, ratings and sign-in. It is optional and starts in Settings › Household.&#xD;

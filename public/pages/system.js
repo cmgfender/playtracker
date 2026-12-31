@@ -51,8 +51,20 @@ export async function apidocs(view, stale) {
 // System: health, error log, API usage, diagnostics
 // =====================================================================
 // The template and GitHub both use Markdown. Keep headings and lists, but
-// never interpret remote HTML, image addresses or link targets.
-function noteBody(text, version) {
+// never interpret remote HTML, image addresses or link targets. The one
+// exception is a page of Vestigo's own repository, such as a feature request.
+const ownPage = (url, repository) => !!repository && url.startsWith(repository)
+  && /^[\w./?=&#-]*$/.test(url.slice(repository.length));
+function noteText(text, repository) {
+  const parts = text.replaceAll('**', '').split(/(!?\[[^[\]]+\]\([^)]+\))/);
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return esc(part);
+    const [, image, label, url] = /^(!?)\[([^[\]]+)\]\(([^)]+)\)$/.exec(part);
+    return image || !ownPage(url, repository) ? esc(label)
+      : `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}${icon('external','ic-inline')}</a>`;
+  }).join('');
+}
+function noteBody(text, version, repository) {
   if (!text) return '<p class="muted">No notes are included for this version.</p>';
   const lines = [];
   let list = false;
@@ -66,8 +78,7 @@ function noteBody(text, version) {
     const title = line.replace(/^(?:#{1,6}|[-*+])\s+/, '');
     if (heading && (title === 'Vestigo ' + version || title === version)) continue;
     const tag = bullet ? 'li' : heading ? 'h3' : 'p';
-    const copy = title.replace(/!?\[([^[\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', '');
-    lines.push(`<${tag}>${esc(copy)}</${tag}>`);
+    lines.push(`<${tag}>${noteText(title, repository)}</${tag}>`);
   }
   if (list) lines.push('</ul>');
   return lines.join('');
@@ -91,7 +102,7 @@ function bindReleases(card, sys, stale) {
   const status = card.querySelector('[data-release-status]');
   const badge = card.querySelector('[data-release-badge]');
   const copy = card.querySelector('.release-copy');
-  function draw({ installed, latest, unavailable }) {
+  function draw({ installed, latest, unavailable, repository }) {
     const newer = latest?.status === 'newer';
     const same = latest?.status === 'current';
     const running = esc(sys.version);
@@ -108,10 +119,10 @@ function bindReleases(card, sys, stale) {
     else if (latest?.status === 'ahead') message = 'Your server is ahead of the release published on GitHub as of ' + when + '.';
     else if (latest) message = 'Checked GitHub on ' + when + '.';
     status.textContent = message;
-    const here = { label: 'Installed · ' + running, body: noteBody((same && latest.notes) || installed, sys.version) };
+    const here = { label: 'Installed · ' + running, body: noteBody((same && latest.notes) || installed, sys.version, repository) };
     const there = latest && !same ? {
       label: (unavailable ? 'Last published version seen' : 'Latest release') + ' · ' + published,
-      body: noteBody(latest.notes, latest.version),
+      body: noteBody(latest.notes, latest.version, repository),
     } : null;
     const [primary, secondary] = newer ? [there, here] : [here, there];
     copy.innerHTML = `<h2>${primary.label}</h2>${primary.body}`

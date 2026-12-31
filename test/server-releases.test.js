@@ -43,7 +43,8 @@ for (const [name, answer] of [
 ]) test(name + ' keeps installed notes and never reports an update', async t => {
   t.mock.method(globalThis,'fetch',async()=>answer());
   const result=await serverReleases('1.0.14',xml).check();
-  assert.deepEqual(result,{ installed:'- Hours & dates', latest:null, unavailable:true });
+  assert.deepEqual(result,{ installed:'- Hours & dates', latest:null, unavailable:true,
+    repository:'https://github.com/cmgfender/playtracker/' });
 });
 
 test('concurrent checks share a request and a failed refresh preserves the last successful notes', async t=>{

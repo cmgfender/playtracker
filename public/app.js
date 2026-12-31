@@ -548,11 +548,16 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures');
+  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures') && path!=='/librarian/remember-draft';
   const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
     && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
   const finishRestore = restore && prepareOfflineRestore();
-  const answered = tapWaits(method !== 'GET');
+  const draftWrite=path==='/librarian/remember-draft' && method==='POST';
+  // Small checkpoints can finish during a close. A large batch must use
+  // normal fetch because browsers limit outstanding keepalive bodies.
+  if (draftWrite && !window.vestigoApp && opts.body?.length<16000) opts.keepalive=true;
+  if (draftWrite && typeof globalThis.AbortSignal?.timeout==='function') opts.signal=AbortSignal.timeout(15000);
+  const answered = draftWrite ? ()=>{} : tapWaits(method !== 'GET');
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
@@ -710,6 +715,10 @@ const leftPages = new Map(); // the pages left on the way, by placeKey() (keepLe
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
+  delete state.memoryLater;
+  delete state.memorySystems;
+  delete state.savedMemory;
+  try { localStorage.removeItem('vestigo.remember.systems'); } catch { /* storage disabled */ }
   delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};
@@ -1939,7 +1948,23 @@ function swapPage(view, move) {
   if (!move || move.done) return;
   move.done = true;
   scrollBack(move.y, history.state?.list);
+  if (!move.y) holdTop();
   coversReady(view).then(move.release);
+}
+/**
+ * A page opens at its top. WebKit first puts it as far down as its outline goes, when the page before was
+ * scrolled further than that, and now and then does so after the scroll to the top: then it is asked again.
+ */
+function holdTop() {
+  const most = document.documentElement.scrollHeight - innerHeight;
+  if (most <= 0) return;
+  const page = routed; const touched = untilTouched(); let left = 40; // (frames, not a time: a busy phone draws few)
+  const look = () => {
+    if (page !== routed || touched.signal.aborted || left-- <= 0) { touched.abort(); return; }
+    if (window.scrollY > 0 && Math.abs(window.scrollY - most) < 2) window.scrollTo({ top: 0 }); // (only from there: a page may scroll to a part of itself)
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
 }
 /**
  * A step within a page (a section of Settings) moves as a page does: `change` draws it, slid in ('push') or
@@ -2080,6 +2105,8 @@ export async function route({ focus = false, returning = false } = {}) {
     view.day = drawnOn;
     afterRender(view);
     appChrome(name);
+    view.restoreRemember?.();
+    delete view.restoreRemember;
     arrived = routed;
     keepPlace();
     if (focus) focusPage(view);
@@ -2409,8 +2436,15 @@ async function probeServer() {
   if (state.offline) scheduleReconnect();
 }
 // Mobile browsers can suspend timers as soon as the app is backgrounded.
+// Confirmed drafts survive app updates. A Maybe can stay undecided for
+// months, so only unconfirmed work should hold up an automatic refresh.
+function unsavedMemories() {
+  const draft=state.memoryDraft;
+  return draft?.saving || draft?.writer?.pending || draft?.writer?.error ||
+    (draft && !draft.writer && (draft.picks?.size || state.memoryLater?.size));
+}
 window.addEventListener('beforeunload', e => {
-  if (state.noteDrafts?.size) { e.preventDefault(); e.returnValue = true; }
+  if (state.noteDrafts?.size || unsavedMemories()) { e.preventDefault(); e.returnValue = true; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -2489,7 +2523,7 @@ async function lookForUpdate() {
 /** Loads the page at the new address whole, unless that would lose something: a note being saved, an Undo on offer. */
 function renewed() {
   lookForUpdate();
-  if (!newer || state.noteDrafts?.size || $('#toasts .toast-act')) return false;
+  if (!newer || state.noteDrafts?.size || unsavedMemories() || state.savedMemory || $('#toasts .toast-act')) return false;
   // once for each update: something in between that keeps an old copy must not load every page twice
   try {
     if (sessionStorage.getItem('vestigo-files') === newer) return false;
@@ -2832,7 +2866,10 @@ document.addEventListener('click', (e) => {
     if (tab && window.vestigoApp) { switchTab(href); return; }
     // and a section's chips (Charts and Sessions, You's four) swap in place, like a segmented control
     if (window.vestigoApp && a.closest('.subnav')) { haptic('selection'); if (href !== location.pathname + location.search) navigate(href, { replace: true, link: true }); return; }
-    if (href !== location.pathname + location.search) navigate(href, { link: true });
+    if (href === location.pathname + location.search) return;
+    // beside the sidebar too a page belongs to its own tab: a window made narrow shows that tab lit, not the one you came from
+    if (window.vestigoApp && a.closest('.side')) { keepPlace(); navigate(href, { root: true, link: true }); return; }
+    navigate(href, { link: true });
     return;
   }
   const act = e.target.closest('[data-action]');
@@ -3415,7 +3452,8 @@ export function applyTheme(s) {
   try {
     localStorage.setItem('pt-theme', theme); localStorage.setItem('pt-accent', accent);
     // onAccent and ink ride in pt-ui, so the script in index.html applies them before the first paint
-    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, hide: root.dataset.hide, onAccent, ...(ink ? { ink } : {}) }));
+    // (and themeAuto: a phone gone dark since the last visit opens dark, not in the theme kept from then)
+    localStorage.setItem('pt-ui', JSON.stringify({ density: root.dataset.density, covers: root.dataset.covers, coverTitles: root.dataset.coverTitles, hide: root.dataset.hide, onAccent, ...(ink ? { ink } : {}), ...(s.theme === 'auto' ? { themeAuto: '' } : {}) }));
   } catch { /* private mode */ }
 }
 

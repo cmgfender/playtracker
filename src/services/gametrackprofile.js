@@ -157,6 +157,7 @@ export class GameTrackProfile {
     this.log = log;
     this.http = http;
     this.busy = null;
+    this.generation = 0;
     this.failures = 0;
     this.retryAt = 0;
     this.lookedAt = 0;
@@ -180,10 +181,10 @@ export class GameTrackProfile {
   status() {
     const user = this.username();
     const { last } = this.state();
-    return { configured: !!user, username: user, profile_url: user ? `https://gametrack.app/user/${encodeURIComponent(user)}` : null, last, busy: !!this.busy };
+    return { configured: !!user, username: user, profile_url: user ? `https://gametrack.app/user/${encodeURIComponent(user)}` : null, last, busy: !!this.busy?.current() };
   }
 
-  async #read(user) {
+  async #read(user, current) {
     const get = async (path) => {
       try {
         return await this.http(`${API}/${encodeURIComponent(user)}/${path}`, { headers: { Accept: 'application/json', 'User-Agent': 'Vestigo' } }, { retries: 1 });
@@ -193,34 +194,47 @@ export class GameTrackProfile {
         throw err;
       }
     };
-    return { finished: gamesIn(await get(`finished?limit=${LIMIT}`), 'finished'), playing: gamesIn(await get('playing'), 'playing') };
+    const finished = gamesIn(await get(`finished?limit=${LIMIT}`), 'finished');
+    if (!current()) return null;
+    return { finished, playing: gamesIn(await get('playing'), 'playing') };
   }
 
   /** What a profile would bring, with nothing changed: before its username is saved. */
   async check(raw) {
     const user = gameTrackName(raw);
     if (!user) throw new HttpError(400, 'Type your GameTrack username, such as joe');
-    const profile = await this.#read(user);
+    const generation = this.generation;
+    const sameLibrary = libraryLease(this.db);
+    const current = () => generation === this.generation && sameLibrary();
+    const profile = await this.#read(user, current);
+    if (!profile || !current()) throw new HttpError(409, 'Your library or profile changed. Check the username again.');
     const seen = user.toLowerCase() === this.username().toLowerCase() ? this.state().seen : {};
     const { res } = tx(this.db, () => takeProfile(this.db, profile, { seen }), { preview: true });
     return { username: user, finished: profile.finished.length, playing: profile.playing.length, ...res };
   }
 
-  /** Reads it now. Resolves to the status. */
+  // Coalesce only while this exact connection owns the request. A reconnect
+  // can have the same username, and a restore can reuse the same game ids.
   read() {
-    this.busy ??= this.#run().finally(() => { this.busy = null; });
-    return this.busy;
+    if (this.busy?.current()) return this.busy.promise;
+    const user = this.username();
+    if (!user) return Promise.reject(new HttpError(400, 'Add your GameTrack username first'));
+    const generation = this.generation;
+    const sameLibrary = libraryLease(this.db);
+    const current = () => generation === this.generation && sameLibrary() && this.username().toLowerCase() === user.toLowerCase();
+    const job = { current };
+    job.promise = this.#run(user, current).finally(() => {
+      if (this.busy === job) this.busy = null;
+    });
+    this.busy = job;
+    return job.promise;
   }
 
-  async #run() {
-    const user = this.username();
-    if (!user) throw new HttpError(400, 'Add your GameTrack username first');
-    const sameLibrary = libraryLease(this.db);
-    const mine = () => sameLibrary() && this.username() === user;
+  async #run(user, mine) {
     this.lookedAt = Date.now();
     try {
-      const profile = await this.#read(user);
-      if (!mine()) return;
+      const profile = await this.#read(user, mine);
+      if (!profile || !mine()) return;
       tx(this.db, () => {
         const { seen, last } = this.state();
         const got = takeProfile(this.db, profile, { seen });
@@ -245,7 +259,7 @@ export class GameTrackProfile {
   }
 
   /** Another username, or none: looked at afresh. */
-  changed() { this.failures = 0; this.retryAt = 0; this.lookedAt = 0; }
+  changed() { this.generation++; this.busy = null; this.failures = 0; this.retryAt = 0; this.lookedAt = 0; }
 
   /** After a sync: what was just played may have been finished. */
   kick() { return this.tick(AFTER_SYNC); }
@@ -254,7 +268,7 @@ export class GameTrackProfile {
     const now = Date.now();
     // (a clock set back must not hold it off)
     const last = Math.max(this.lookedAt, this.state().last?.at || 0);
-    if (!this.username() || this.busy || now < this.retryAt || (last <= now && now - last < every)) return;
+    if (!this.username() || this.busy?.current() || now < this.retryAt || (last <= now && now - last < every)) return;
     try { await this.read(); } catch { /* kept in the status, tried again later */ }
   }
 

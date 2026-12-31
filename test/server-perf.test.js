@@ -3,6 +3,7 @@
 // the file passes in any timezone.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createApp } from '../src/server.js';
 import { openDb } from '../src/db.js';
 import { Settings } from '../src/services/settings.js';
@@ -174,4 +175,19 @@ describe('weekly summary', () => {
     assert.ok(checked > 100, 'the ranges hold new games');
     db.close();
   });
+});
+
+test('the page and its scripts are read before the first visit asks for them', async () => {
+  const { server, warm, close } = createApp({ dbFile: ':memory:', password: '', scheduler: false, log: quiet });
+  const read = fs.promises.readFile;
+  try {
+    await warm();
+    await new Promise((up) => { server.listen(0, '127.0.0.1', up); });
+    const asked = [];
+    fs.promises.readFile = (f, ...a) => { if (/[\\/]public[\\/]/.test(String(f))) asked.push(f); return read(f, ...a); };
+    const page = await fetch(`http://127.0.0.1:${server.address().port}/`);
+    assert.equal(page.status, 200);
+    for (const [, src] of (await page.text()).matchAll(/rel="modulepreload" href="([^"]+)"/g)) assert.equal((await fetch(`http://127.0.0.1:${server.address().port}${src}`)).status, 200);
+    assert.deepEqual(asked, []);
+  } finally { fs.promises.readFile = read; close(); }
 });

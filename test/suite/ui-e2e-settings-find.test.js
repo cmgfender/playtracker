@@ -162,6 +162,15 @@ describe('Settings, found and understood', { skip: skipReason || false }, () => 
 
   test('each download says what it is, and fits a phone', () => at('export', PHONE, async (page) => {
     assert.deepEqual(await page.$$eval('#export .setting > a[download]', (els) => els.map((el) => el.getAttribute('href'))), ['/api/v1/export', '/api/v1/export?format=csv', '/api/v1/export/ryot', '/api/v1/backup']);
+    // the file for Ryot can start at a day, and a day still to come downloads nothing
+    const ryot = page.locator('#export a[aria-label="Download a file for Ryot"]');
+    const since = page.getByLabel('New since');
+    await since.fill('2025-03-09');
+    assert.equal(await ryot.getAttribute('href'), '/api/v1/export/ryot?since=2025-03-09');
+    await since.fill('2999-01-01');
+    assert.equal(await ryot.evaluate((a) => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))), false);
+    await since.fill('');
+    assert.equal(await ryot.getAttribute('href'), '/api/v1/export/ryot');
     const o = await overflow(page);
     assert.equal(o.culprit, null);
     assert.ok(o.doc <= PHONE.width);

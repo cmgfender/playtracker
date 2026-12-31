@@ -1,3 +1,4 @@
+import { fixedPart, validPart, periodBounds } from '../../public/memory-periods.js';
 import { createHash } from 'node:crypto';
 import { matchExportSessions, sessionReplay, sessionOrigin } from './session-revisions.js';
 import { copyPlatform, filePeriod, launchDay, launchPlayEnd, localDay } from './release-evidence.js';
@@ -327,10 +328,10 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     overlaps: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ? LIMIT 1"),
     overlapping: db.prepare("SELECT COALESCE(started_at, window_start) s, COALESCE(ended_at, window_end) e FROM sessions WHERE entry_id = ? AND kind = 'play' AND COALESCE(started_at, window_start) < ? AND COALESCE(ended_at, window_end) > ?"),
     dayLogged: db.prepare("SELECT 1 FROM sessions WHERE entry_id = ? AND kind = 'play' AND basis = 'steam-day' AND started_at IS NULL AND window_start >= ? AND window_start < ? LIMIT 1"),
-    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?)"),
+    insPlay: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, confidence, created_at) VALUES (?, 'import', 'play', ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     savedSessions: db.prepare(`SELECT COALESCE(started_at, window_start, window_end) started_at, minutes, kind, note
       FROM sessions WHERE entry_id = ? AND (kind = 'play' OR (kind = 'baseline' AND source != 'inferred'))`),
-    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?)"),
+    insUncharted: db.prepare("INSERT INTO sessions(entry_id, source, kind, minutes, window_start, window_end, started_at, ended_at, note, basis, confidence, created_at) VALUES (?, 'import', 'baseline', ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     spans: db.prepare("SELECT COALESCE(started_at, window_start, window_end) a, COALESCE(ended_at, window_end) b FROM sessions WHERE entry_id = ? AND source != 'inferred'"),
     addHistory: db.prepare('UPDATE entries SET baseline_min = baseline_min + ? WHERE id = ?'),
     // (no last-played date stays none: a 0 would read as "played, in 1970" and count an untouched game as played)
@@ -575,7 +576,16 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     }
     return { named, minutes, start: named, end, moved: false };
   };
-  // where a session goes: window start and end, started, ended, note, basis. One of Vestigo's own export with
+  // Old files never said whether the clock was measured. A calculated end, a
+  // date alone or a sync gap must not turn a best guess into a measured time.
+  const precisionOf = (s, start, end) => {
+    if (!ownExport) return null;
+    if (s.confidence === 'window') return 'window';
+    if (!start || !end || end <= start || toTime(s.started_at) !== start || toTime(s.ended_at) !== end ||
+        s.day_only === true || BASIS_IN[s.basis]) return null;
+    return s.confidence === 'exact' || s.confidence === 'pinned' ? s.confidence : null;
+  };
+  // where a session goes: window start and end, started, ended, note, basis, confidence. One of Vestigo's own export with
   // no end was known only to lie between two syncs: it comes back so, and no hour is made up for it.
   // (day_only, or a date alone: the file knows the day and not the hour, so no hour is claimed. A date alone
   // stands at noon, a day of play like one logged without a time)
@@ -584,7 +594,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const loose = by >= start;
     const dayAlone = dateAlone(s);
     const times = loose || dayAlone || s.day_only === true ? [null, null] : [start, end];
-    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null];
+    return [loose && by === start ? null : start, loose ? by : end, ...times, str(s.note) || null, dayAlone ? 'steam-day' : (ownExport && BASIS_IN[s.basis]) || null, precisionOf(s, times[0], times[1])];
   };
   // the same session as one already here: they overlap by at least half of the shorter one, or both have
   // only the day (one logged in the morning lies before noon, where the file's would be)
@@ -757,7 +767,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
     const here = before < Infinity ? st.spans.all(entryId) : [];
     for (const { s, started_at: start, minutes, ended, by } of rows) {
       if (minutes > room || by > before || here.some((x) => x.a <= by && x.b >= start)) continue;
-      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, now);
+      st.insUncharted.run(entryId, minutes, by > start ? start : null, by, ended && start, ended, str(s.note) || null, (ownExport && !ended && BASIS_IN[s.basis]) || null, precisionOf(s, start, ended), now);
       st.addHistory.run(-minutes, entryId);
       room -= minutes; any = true;
     }
@@ -997,24 +1007,37 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
         const release=known || (goodDay || /^\d{4}$/.test(rawRelease) ? rawRelease : null);
         const released=Number(release?.slice(0,4));
         const year=Number.isInteger(yr) && yr>=1950 && yr<=new Date(now).getFullYear() && (!released || yr>=released) ? yr : null;
-        if (year || (release && released>=1950 && released<=new Date(now).getFullYear())) {
+        const part=str(row.memory_part);
+        const validPeriod=validPart(part,year,release?.length===10 ? release : null,now);
+        const gift=Number(row.memory_gift_year);
+        const giftYear=Number.isInteger(gift) && gift>=1950 && (!released || gift>=released) && (!year || gift<=year)
+          && validPart('gift',gift,release?.length===10 ? release : null,now) ? gift : null;
+        if (year || giftYear || validPeriod || (release && released>=1950 && released<=new Date(now).getFullYear())) {
           p.memory={platform:p.platform,year,release_year:released || null,release_on:release?.length===10 ? release : null};
           // (the last year and the part of the year that were given with it: dateMemory)
           const last=Number(row.memory_until);
           const pinned=year===released && !!p.memory.release_on;
           const until=year && Number.isInteger(last) && last<=new Date(now).getFullYear() && (last>year || (pinned && last===year)) ? last : null;
           if (until) p.memory.until=until;
-          if (year && ['early','mid','late'].includes(str(row.memory_part))) p.memory.part=str(row.memory_part);
+          if (validPeriod && (!fixedPart(part) || !until)) p.memory.part=part;
+          if (giftYear) p.memory.gift_year=giftYear;
+          if (p.memory.part==='gift') {
+            p.memory.gift_year=giftYear ?? year;
+            p.memory.year=null;
+            p.start=p.end=null;
+            p.undated=true;
+          }
           if (year && p.coarse && p.start && p.end) {
             // A remembered year is a local calendar period. UTC midnight in
             // the exporting zone can be yesterday or tomorrow on this device.
             // Leave timestamped sessions and explicitly dated plays untouched.
             p.year_only=true;
             const launch=year===released;
-            const lower=localDay((launch && p.memory.release_on) || year+'-01-01');
+            const range=periodBounds(p.memory.part,year,p.memory.release_on);
+            const lower=range?.start ?? localDay((launch && p.memory.release_on) || year+'-01-01');
             // (many hours run on from a launch day, and a play can last until a later year)
             const lastDay=localDay(((until || year)+1)+'-01-01')-1;
-            const upper=Math.min(now,pinned && !until ? launchPlayEnd(lower,p.minutes,lastDay) : lastDay);
+            const upper=Math.min(now,range && !until ? range.end : pinned && !until ? launchPlayEnd(lower,p.minutes,lastDay) : lastDay);
             if (p.end<lower || p.start>upper) {
               p.start=p.end=null;
               p.undated=true;
@@ -1070,7 +1093,8 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
           const savedYear = meta.memory?.year || (h.manual?.year_only && h.manual.start ? new Date(h.manual.start).getFullYear() : null);
           // A year or a win can be meaningful even without a chart window.
           return entry.norm_title !== norm || !belongs(key, entry.game_id) ||
-            savedYear !== year || !!meta.kept_playing !== !!p.kept_playing ||
+            savedYear !== (p.memory?.part==='gift' ? null : year) || meta.memory?.gift_year!==p.memory?.gift_year ||
+            meta.memory?.part!==p.memory?.part || meta.memory?.until!==p.memory?.until || !!meta.kept_playing !== !!p.kept_playing ||
             (h.mode === 'undated') !== (str(row.history?.mode ?? row.history_mode).toLowerCase() === 'undated' || !!p.undated);
         };
         if (had && conflicts(had)) {
@@ -1480,7 +1504,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
       // Vestigo's own export: no platform reads them again. Only for copies no account reads
       if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
-        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
+        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import', restoreProgress: ownExport });
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
         // their times say when the hours before tracking were played, as they did where the file came from
         if (fillUnlocks(entry.id) && entry.baseline_min + baseline > 0) { changed = true; toInfer.add(entry.id); }
@@ -1540,7 +1564,7 @@ const UNNAMED = new Set(['import', 'imported', 'unknown', '']);
 const CSV_COLS = ['title', 'platform', 'account', 'playtime_minutes', 'playtime_hours', 'last_played', 'status', 'rating', 'favorite', 'excluded', 'sessions', 'notes', 'hidden', 'merge_locked', 'cover_url',
   'first_played', 'date_added', 'history_mode', 'history_start', 'history_end', 'started_on', 'beaten_on', 'completed_on', 'dropped_on',
   // (ENGINE-3: a second copy on one console and a playthrough you typed come back as what they were)
-  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_release', 'memory_until', 'memory_part', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
+  'copy', 'kind', 'played_on', 'history_coarse', 'tracked_from', 'played_before', 'vestigo_group', 'kept_playing', 'memory_year', 'memory_gift_year', 'memory_release', 'memory_until', 'memory_part', 'play_id', 'separate_play', 'vestigo_source_minutes', 'vestigo_title_id', 'vestigo_account', 'history_rows', 'history_stretches', 'have', 'have_via', 'paid'];
 /** A cell a spreadsheet would run as a formula (=, @, a tab, or a sign that does not start a plain
  * number) gets a leading apostrophe, the way spreadsheets themselves mark text; parseCsv takes it
  * off again. (WEB-5: a hostile title can arrive from a platform or an import, not only the user.) */
@@ -1574,17 +1598,23 @@ export function* exportChunks(db, format = 'json') {
   // ((+title): sorted whole before the first row goes out, never walked along games_title as it
   // streams - a game renamed during a slow download would move ahead in that index and come twice;
   // with table statistics SQLite would otherwise pick the index)
-  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
-  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
+  const sessions = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis, confidence FROM sessions WHERE entry_id = ? AND kind = 'play' ORDER BY sort_time");
+  const uncharted = db.prepare("SELECT started_at, ended_at, window_start, window_end, minutes, source, note, basis, confidence FROM sessions WHERE entry_id = ? AND kind = 'baseline' AND source != 'inferred' ORDER BY sort_time");
   const count = db.prepare("SELECT COUNT(*) n FROM sessions WHERE entry_id = ? AND kind = 'play'");
   const sessionOf = (s) => ({
+    ...(['exact', 'pinned', 'window'].includes(s.confidence) ? { confidence: s.confidence } : {}),
     started_at: iso(s.started_at || s.window_start || s.window_end), ended_at: iso(s.ended_at), window_end: iso(s.window_end), minutes: s.minutes, source: s.source, note: s.note, ...(BASIS_OUT[s.basis] ? { basis: BASIS_OUT[s.basis] } : {}),
   });
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
   // only those of copies no account reads (a platform reads its own again; ENGINE-9).
-  const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
+  const achievements = db.prepare(`SELECT a.ach_id, a.name, a.description, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade,
+      a.hidden, a.group_id, p.current, p.target
+    FROM achievements a LEFT JOIN achievement_progress p ON p.entry_id=a.entry_id AND p.ach_id=a.ach_id AND a.unlocked=0
+    WHERE a.entry_id = ? ORDER BY a.sort, a.id`);
   const achievementsOf = (entryId) => achievements.all(entryId).map((a) => Object.fromEntries(Object.entries({
-    id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
+    id: a.ach_id, name: a.name, description: a.description, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
+    hidden: a.hidden == null ? null : !!a.hidden, group: a.group_id,
+    progress: a.current > 0 && a.target > a.current ? { current: a.current, target: a.target } : null,
   }).filter(([, v]) => v != null)));
   // the dates history is dated from, and your choice for it (Don't chart / window / confirmed)
   const historyOf = (r) => {
@@ -1646,7 +1676,7 @@ export function* exportChunks(db, format = 'json') {
     const meta = JSON.parse(r.meta || '{}');
     const year=meta.memory?.year || (m.year_only && m.start ? new Date(m.start).getFullYear() : null);
     const release=meta.memory?.platform===r.platform && (meta.memory.release_on || meta.memory.release_year);
-    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(year && meta.memory?.until ? {memory_until:meta.memory.until} : {}), ...(year && meta.memory?.part ? {memory_part:meta.memory.part} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
+    return { kind: 'playthrough', ...(meta.play_id ? {play_id:meta.play_id} : {}), ...(year ? {memory_year:year} : {}), ...(meta.memory?.gift_year ? {memory_gift_year:meta.memory.gift_year} : {}), ...(release ? {memory_release:String(release)} : {}), ...(year && meta.memory?.until ? {memory_until:meta.memory.until} : {}), ...(meta.memory?.part ? {memory_part:meta.memory.part} : {}), ...(meta.kept_playing ? {kept_playing:true} : {}), last_played: iso(m.end || m.start), played_on: meta.played_on || r.platform, history: { start: iso(m.start), end: iso(m.end), ...(m.coarse ? { coarse: true } : {}), mode: h.mode === 'undated' ? 'undated' : 'auto', confirmed: !!m.confirmed } };
   };
   if (format === 'csv') {
     yield CSV_COLS.join(',') + '\n';
@@ -1668,7 +1698,7 @@ export function* exportChunks(db, format = 'json') {
       if (hx.history?.stretches) rec.history_stretches = JSON.stringify(hx.history.stretches);
       if (copy > 1) rec.copy = copy;
       const pt = playthroughOf(r);
-      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_release:pt.memory_release, memory_until:pt.memory_until, memory_part:pt.memory_part, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
+      if (pt.kind) Object.assign(rec, { kind: pt.kind, play_id: pt.play_id, kept_playing:pt.kept_playing, memory_year:pt.memory_year, memory_gift_year:pt.memory_gift_year, memory_release:pt.memory_release, memory_until:pt.memory_until, memory_part:pt.memory_part, last_played: pt.last_played, played_on: pt.played_on, history_mode: pt.history.mode, history_start: pt.history.start, history_end: pt.history.end, history_coarse: pt.history.coarse ? true : null });
       buf += CSV_COLS.map((c) => csvEsc(rec[c])).join(',') + '\n';
       if (buf.length > 64_000) { yield buf; buf = ''; }
     }

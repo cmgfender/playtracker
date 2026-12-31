@@ -2,7 +2,6 @@ import { applyBadges, api, navigate, icon, fmtMin, fmtDate, state, plural, esc, 
 import { exactPlaytime } from '../playtext.js';
 import { memoryKey, memorySearch } from '../memories.js';
 import { reviewArt, tools } from './librarian.js';
-import { BRAND } from '../brand.js';
 import { nativeMenu } from '../nativemenu.js';
 
 export const sections = [
@@ -62,7 +61,7 @@ const copy = {
   review:'Fix wrong hours or see how they add up.',
   duplicates:'Compare copies and spot hours counted twice.',
   dates:'Add dates you remember to improve your charts. You can leave the rest blank.',
-  remember:'Pick a console and add games you remember. Dates and hours are optional.',
+  remember:'Pick your systems and rediscover games you played. Dates and hours are optional.',
   fixes:'See what changed. Undo a mistake or put it back.',
 };
 
@@ -90,7 +89,13 @@ export async function librarianHome(view, stale) {
       ${info[slug] ? `<strong id="ls-${slug}">${info[slug]}</strong>` : ''}</div>${icon('chevR','lr-next')}</a>`;
   const saved=state.savedMemory;
   delete state.savedMemory;
-  const picks = state.memoryDraft?.picks.size;
+  const picks = state.memoryDraft?.picks.size ?? summary?.draft?.picks;
+  const maybes=state.memoryLater?.size ?? summary?.draft?.maybes;
+  const pending=state.memoryDraft?.writer?.pending || state.memoryDraft?.writer?.error;
+  const progress=!!(picks || maybes || summary?.draft?.saved_at);
+  const resume=state.memoryDraft?.reopenPicks ? 'draft' : saved && !picks && maybes ? 'maybes' : 'resume';
+  const resumeText=picks ? 'Continue with '+plural(picks,'unsaved game') : maybes ? 'Continue with '+plural(maybes,'Maybe') : 'Continue remembering old games';
+  const receipt = r=>`<a class="lr-hit" href="/game/${r.id}" data-link><span><b>${esc(r.title)} · ${esc(r.platform)}</b><small>${esc(r.story)} ${esc(r.time)}</small></span>${icon('chevR','ic-inline')}</a>`;
   const [review,dupes,dates,remember,checkup,fixes] = sections;
   // The large card is whatever needs you most: hours to check, then dates, then
   // possible duplicates. A small library is invited to remember more games.
@@ -106,12 +111,17 @@ export async function librarianHome(view, stale) {
       <strong>${esc(saved.title)} · ${esc(saved.platform)}</strong>
       <p>${esc(saved.story)} ${esc(saved.time)}</p>
       <a class="btn sm" href="/game/${saved.id}" data-link>View game</a></section>`
-      : saved?.count ? `<a class="card lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>` : ''}
+      : saved?.count ? `<section class="card lr-receipts">
+        <a class="lr-alert" href="/librarian/fixes" data-link>Saved ${plural(saved.count,'game')} · View changes ${icon('chevR')}</a>
+        ${saved.receipts.slice(0,5).map(receipt).join('')}
+        ${saved.count>5 ? `<details><summary>Show ${saved.count-5} more saved games</summary>${saved.receipts.slice(5).map(receipt).join('')}</details>` : ''}
+      </section>` : ''}
+    ${saved?.systems ? `<a class="btn lr-continue" data-link href="/librarian/remember?systems=1">Keep browsing my systems · ${esc(saved.systems)} ${icon('chevR','ic-inline')}</a>` : saved?.again ? `<a class="btn lr-continue" data-link href="/librarian/remember?system=${encodeURIComponent(saved.again)}">Keep browsing ${esc(saved.platform || saved.receipts[0].platform)} ${icon('chevR','ic-inline')}</a>` : ''}
     <div class="lr-lookup" role="search" aria-label="Tidy up">
       <label for="lr-find">${icon('search')}<input type="search" autocomplete="off" maxlength="90" placeholder="Find a game to fix or remember" aria-label="Find a game to fix or remember" id="lr-find"></label>
       <p class="lr-found" role="status"></p><div class="lr-matches"></div>
     </div>
-    ${picks && !state.memoryDraft.saving ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?draft=1"><span><b>Continue with ${plural(picks,'unsaved game')}</b><small>Your picks stay here until you close or reload ${BRAND.name}.</small></span>${icon('chevR')}</a>` : ''}
+    ${progress && !state.memoryDraft?.saving && (!saved || picks || maybes) ? `<a data-link class="card lr-alert lr-launch" href="/librarian/remember?${resume}=1"><span><b>${resumeText}</b><small>${pending ? 'Reopen to check your draft before leaving.' : (picks && maybes ? plural(maybes,'Maybe')+' · ' : '')+(resume==='maybes' ? 'See the games you set aside.' : 'Pick up where you left off. Review before adding games.')}</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.launches ? `<a data-link class="card lr-alert lr-launch" href="/librarian/checkup/check/before-release"><span><b>Review ${plural(summary.launches,'release-year estimate')}</b><small>Some play shows up before the game came out. Check the dates without changing your hours.</small></span>${icon('chevR')}</a>` : ''}
     ${summary?.repairs ? `<a data-link class="card lr-alert" href="/librarian/fixes?review=transfers">Review transfers (${summary.repairs}) ${icon('chevR')}</a>` : ''}
     <nav class="lr-home" aria-label="Tidy up sections">
@@ -151,6 +161,7 @@ function finder(view, stale) {
       // Alternate names can match the shelf even when the user's title differs.
       for (const g of catalog?.owned || []) if (match.test(g) && !owned.has(g.id)) owned.set(g.id,{...g,title:g.library_title || g.title});
       const picks = (catalog?.items || []).filter(match.test);
+      if (!picks.length && !owned.size) picks.push(...(catalog?.items || []).filter(match.clue));
       const labels = Object.fromEntries((catalog?.systems || []).map(s => [s.key,s.label]));
       const own = [...owned.values()].slice(0,6).map(g => {
         const meta = g.platforms ? gameIdentity(g) : [labels[g.platform],g.year].filter(Boolean).join(' · ');

@@ -316,6 +316,14 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
   test('hours an account may already count: asked, and one tap answers even while typing', async () => {
     const { page, close } = await inApp('/library');
     const sent = [];
+    // Type before the saved eras arrive. Reading the sentence as soon as
+    // they arrive used to leave a second request on the typing timer.
+    let release;
+    const waiting = new Promise(resolve=>{ release=resolve; });
+    await page.route('**/legends/eras',async route=>{
+      await waiting;
+      await route.fulfill({json:{items:[]}});
+    });
     await page.route(/\/games\/\d+\/playthroughs\?dry_run=true/, async (r) => {
       const body = r.request().postDataJSON(); sent.push(body.separate);
       if (body.separate) return r.continue();
@@ -326,7 +334,10 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       await page.locator('#view').getByRole('button', { name: 'Add play', exact: true }).first().tap();
       const box = page.locator('.overlay .modal textarea');
       await box.fill('10 hours in 1999 on N64');
+      release();
       await page.locator('[data-same="no"]').waitFor();
+      await page.waitForTimeout(500); // past both old 350/400 ms preview timers
+      assert.deepEqual(sent,[false]);
       assert.match(await page.locator('.fx-body').innerText(), /Demo Steam already counts 90h .*Were those hours this play\?/s);
       assert.equal(await page.locator('[data-retry]').count(), 0, 'no "Retry preview": the same would be refused again');
       await box.focus(); // (the hint above the box is hidden while you type: leaving the box moves everything down)
@@ -336,7 +347,7 @@ describe('Vestigo web UI inside the iPhone app', UI, () => {
       await box.fill('12 hours in 1999 on N64'); // another sentence: asked again
       await waitUntil(() => sent.length === 3, { message: 'asked again' });
       assert.equal(sent[2], false);
-    } finally { await close(); }
+    } finally { release(); await close(); }
   });
 
   test('a sentence typed before the list of consoles has arrived is previewed once', async () => {
@@ -577,9 +588,15 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     assert.equal(await page.locator('.mem-tray').isVisible(), false);
     await tab('/library'); // (back to the tab's first page as it was left: Tidy up)
     await page.waitForURL('**/librarian');
+    // The URL changes before the transition takes its snapshot. The old
+    // Remember screen still passes the generic readiness check then.
+    // Scroll the actual Tidy up page so the next tap opens Library.
+    await page.locator('#view').getByRole('heading',{name:'Tidy up',level:1,exact:true}).waitFor();
     await waitView(page);
     await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => window.scrollY <= 2);
     await tab('/library');
+    await page.waitForURL('**/library');
     await page.getByText('2 games · 13h 30m total').waitFor();
     await page.locator('.top-more').click();
     await page.locator('#view a[href="/settings"]').click();
@@ -596,4 +613,39 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     await page.getByRole('button', { name:'Back to Library' }).click();
     await page.getByText('2 games · 13h 30m total').waitFor();
   } finally { await close(); lib.close(); }
+});
+
+for (const colorScheme of ['light', 'dark']) test(`Remember old games: every button can be read, the chosen system too · ${colorScheme}`, UI, async () => {
+  const { page, close } = await inApp('/librarian/remember', 'server', { colorScheme });
+  // the contrast of each button that has a fill of its own
+  const faint = () => page.locator('#view .btn:visible').evaluateAll((all) => {
+    const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+    const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+    const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    return all.filter((b) => !b.disabled).flatMap((b) => {
+      const css = getComputedStyle(b); const back = rgba(css.backgroundColor);
+      if (back[3] < 255) return [];
+      const [hi, lo] = [light(rgba(css.color)), light(back)].sort((x, y) => y - x);
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      return ratio < 4 ? [`${b.textContent.trim()}: ${ratio.toFixed(2)}`] : [];
+    });
+  });
+  try {
+    if (!await page.locator('[data-console]').first().isVisible()) await page.locator('[data-edit-systems]').click();
+    // (the draft of the first run is still there in the second)
+    for (const name of ['SNES', 'Nintendo 64']) {
+      const system = page.locator('.mem-console', { hasText: name }).first();
+      if (await system.getAttribute('aria-pressed') !== 'true') await system.click();
+    }
+    assert.deepEqual(await faint(), []);
+    await page.locator('[data-start-systems]').click();
+    await page.locator('.mem-steps [aria-current="step"]').waitFor();
+    assert.deepEqual(await faint(), []);
+    const maybe = page.locator('[data-maybe]').first();
+    if (await maybe.getAttribute('aria-pressed') !== 'true') await maybe.click();
+    await page.locator('[data-maybe][aria-pressed="true"]').first().waitFor();
+    assert.deepEqual(await faint(), []);
+    await page.evaluate(() => document.activeElement?.blur());
+    assert.deepEqual(await faint(), []);
+  } finally { await close(); }
 });

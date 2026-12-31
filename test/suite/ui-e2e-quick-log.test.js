@@ -135,7 +135,7 @@ for (const runtime of ['ios','server']) {
     const mario = page.getByRole('article',{name:'Super Mario 64',exact:true});
     await mario.getByText('Beat it',{exact:true}).click();
     await mario.locator('.mem-details summary').click();
-    await mario.locator('select').selectOption('1996');
+    await mario.getByLabel('When did you play?', {exact:true}).selectOption('1996');
     await mario.getByLabel('I beat it in 1996').check();
     await page.getByText(/Review 1 game/).click();
     const review = page.locator('.mem-review');

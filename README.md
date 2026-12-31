@@ -16,7 +16,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 **New here?** [How it all works](#how-it-all-works) explains Vestigo from the beginning, and the [tutorials](#tutorials) go step by step: [the first ten minutes](#1-your-first-ten-minutes), [connecting accounts](#2-connect-your-accounts), [old games](#6-add-the-games-you-grew-up-with), [fixing a mistake](#8-fix-a-mistake) and [when something looks wrong](#when-something-looks-wrong).
 
-**Updating?** See [what's new in 1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130).
+**Updating?** See [what's new in 1.3.1](#whats-new-in-131). Coming from 1.2? See [1.3.0](#whats-new-in-130) and [what to know before you update](#updating-to-130) too.
 
 **On iPhone, iPad and Apple TV:** [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) is the native app for this server. Use it with your server, or with a library on your iPhone or iPad. The paywalls are removed: every feature is open, on Apple TV too. [Support and setup guide](https://charleschuckcharlie.com/vestigo/support).
 
@@ -24,7 +24,7 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 
 | | |
 |---|---|
-| **Start** | [What's new in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
+| **Start** | [What's new in 1.3.1](#whats-new-in-131) · [and in 1.3.0](#whats-new-in-130) · [Everything it does](#everything-it-does) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Upgrading from PlayTracker](#upgrading-from-playtracker-nothing-to-change) |
 | **Learn** | [How it all works](#how-it-all-works) · [Tutorials](#tutorials) · [When something looks wrong](#when-something-looks-wrong) · [Every setting](#every-setting) · [FAQ](#faq) |
 | **Bring in your play** | [Connecting platforms](#connecting-platforms) · [Importing history](#importing-history) · [Screenshots and clips](#screenshots-and-clips) |
 | **How it decides** | [Your existing playtime](#smart-handling-of-your-existing-playtime) · [How sessions are computed](#how-sessions-are-computed) · [IGDB](#game-metadata-from-igdb-optional) · [Steam reviews](#steam-reviews) |
@@ -32,6 +32,14 @@ Steam, Xbox and PlayStation tell you **how long you've played in total**, but no
 | **Run it** | [Configuration](#configuration) · [Logs and diagnostics](#logging-errors--diagnostics) · [Big libraries](#big-libraries) · [Small machines](#small-machines) · [Development](#development) |
 | **The apps** | [iPhone, iPad and Apple TV](#14-use-it-on-iphone-ipad-and-apple-tv) · [Help test them](#help-test-ios-and-apple-tv) |
 | **More guides** | [Households](docs/HOUSEHOLDS.md) · [Remember old games](docs/REMEMBER.md) · [What each platform reports](docs/PLATFORMS.md) · [Privacy](docs/PRIVACY.md) |
+
+## What's new in 1.3.1
+
+A small release of bug fixes and faster pages and syncs. Its main focus is **Remember old games**: start from the consoles you had, mark what you beat, set others aside as a Maybe and continue another day ([Tutorial 6](#6-add-the-games-you-grew-up-with)).
+
+It also adds **Back to defaults** in Settings, a Library sort by when you started each game, the hours in at each achievement, and an export for [Ryot](#7-bring-in-your-history-from-another-app), with a **New since** day so later files hold only what is new. The Home Assistant integration is now in the HACS store, so there is no custom repository to add ([store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)).
+
+Missing something? [Open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml). There is nothing special to do when you update, and 1.3.0 can still open the library if you go back. The full list is in **System › Release notes** in the app.
 
 ## What's new in 1.3.0
 
@@ -81,7 +89,7 @@ Connect as many accounts as you like, and each syncs on its own ([what each one 
 - **Several accounts on one platform:** two PlayStation or three Xbox accounts sit side by side, each with its own name and its own hours. A game two accounts have is one page with the sum.
 - **Imports:** bring in what other apps know, from Playnite, GOG Galaxy, RetroArch, Batocera, LaunchBox, Heroic, Lutris, HowLongToBeat, GameTrack, Call of Duty, World of Warcraft and more, or from any spreadsheet. A preview shows the hours before anything is saved ([the full list](#importing-history)).
 - **By hand:** type what you played the way you'd say it, or add a game with where you played it and the hours you had: over a year or period (an N64 game played 1997 to 1998), on exact dates, or undated when you are not sure. Vestigo looks the title up in your library and on IGDB as you type.
-- **Remember old games:** pick one of 88 consoles and computers and choose Played or Beat it from a list. 656 games are built in, and IGDB adds the rest.
+- **Remember old games:** pick the consoles and computers you had, from 88, and choose Played, Beat it or Maybe for each game. Your picks wait as a draft until you save. 658 games are built in, and IGDB adds the rest.
 - **Play timer:** for play no platform reports (a retro console, a handheld emulator, a friend's PlayStation). Start it from Add play, a game's ⋯ menu or search, pause it, and stop it from any device: the time becomes a session with exact times. It runs on the server, so it survives a closed tab or a restart. A game a linked account already counts asks first, so nothing is counted twice.
 
 ### Turning totals into sessions
@@ -501,14 +509,14 @@ The timer runs on the server, so you can close the page. If you forget it overni
 
 ### 6. Add the games you grew up with
 
-<img src="docs/screenshots/guide-remember.png" alt="Remember old games: Nintendo 64 games with Played, Beat it and Skip" width="100%">
+<img src="docs/screenshots/guide-remember.png" alt="Remember old games: choosing the systems you played on, with SNES, Nintendo 64 and GameCube picked" width="100%">
 
 **Many at once**
-1. Open **Library › Tidy up › Remember old games** and pick a console. There are 88.
-2. Go down the list and choose **Played** or **Beat it** for each one you remember, or **Skip**.
-3. Two questions follow, and you can leave both. **When did you play?** takes a year, **When it came out** or **Not sure**. **How many hours?** takes a number, and offers the usual time to beat the game when it knows it.
-4. **More** has the finer points: the part of the year, until when, whether you kept playing after you beat it, and whether you got 100%.
-5. Open **Review**, check your choices and save. One **Undo** takes back the whole batch.
+1. Open **Library › Tidy up › Remember old games** and choose **Choose my systems**. Pick the consoles you had, from 88, or paste a list of them. To find one game, type its title, a nickname or a clue instead.
+2. Choose **Played** or **Beat it** for each game you remember. **Maybe** sets one aside for later.
+3. You can stop there. **Add time & details** on a game takes when you played (a year, a month, a season, "got it for Christmas" or not sure), how many hours, and your rating. It offers the usual time to beat the game when it knows it.
+4. Leave whenever you like. Your picks are a draft, and **Continue** brings you back to the same place.
+5. Open **Review**, check your choices and save. Nothing is in your library before that, and one **Undo** takes back the whole batch.
 
 **One game, in detail**
 1. If you have the game already, open it and choose **Add past play**. It asks in three steps, or you can type it in your own words.
@@ -671,7 +679,7 @@ If you turn on only one, make it **Sign-ins about to end**. It warns you a week 
 ### 16. Connect Home Assistant or a dashboard
 
 **Home Assistant**
-1. In HACS, add [vestigo-homeassistant](https://github.com/cmgfender/vestigo-homeassistant) as a custom repository, install **Vestigo** and restart.
+1. In HACS, search for **Vestigo** ([open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration)), choose **Download** and restart Home Assistant. Its code is in [vestigo-homeassistant](https://github.com/cmgfender/vestigo-homeassistant).
 2. Under **Settings › Devices & services**, add Vestigo. It usually finds your server and shows six letters.
 3. In Vestigo, open **Settings › Home Assistant**, type the letters and choose **Connect**. Allow changes if you want to start the timer or log play from there.
 
@@ -1118,7 +1126,7 @@ Vestigo can pass on what you play, from the server or the iPhone. Everything her
 
 - **An e-ink display:** [TRMNL](https://trmnl.com) shows your week, your streak and what you played last. [How to set it up](docs/TRMNL.md), with a layout ready to paste.
 - **A list of your games:** a [Notion](https://www.notion.com) database, an [Airtable](https://airtable.com), [Grist](https://www.getgrist.com) or [Baserow](https://baserow.io) table, or a note per game in [Obsidian](https://obsidian.md) (through its Local REST API plugin, from a server only), [Trilium](https://triliumnotes.org) or [SilverBullet](https://silverbullet.md). What you write in a note is left alone.
-- **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. To move your whole library there once, download the file for Ryot in **Settings › Export & backups** and import it in Ryot as **Media history (JSON)**. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
+- **Other trackers:** [Ryot](https://github.com/IgnisDA/ryot) gets each finished game once, with its hours, dates and rating, and the games you are playing or plan to play; only games with an IGDB match can be sent. To move your whole library there once, download the file for Ryot in **Settings › Export & backups** and import it in Ryot as **Media history (JSON)**. For later imports, choose a day under **New since**, so the file holds only what is new from that day on. That day counts in full, so what you did on it before the last import goes in again. Left out: a status or note you changed without playing, finishing or rating the game, a finish dated before that day, and a game you unhid or that found its IGDB match only after the last import. [NeoDB](https://neodb.net) gets your shelves and ratings, visible only to you until you say otherwise.
 - **Your own journal:** [Savepoint](https://github.com/josephcy95/savepoint) gets your games with their status, rating and hours for each year. What you write there is left alone, and its export can be imported here.
 - **Slaanesh:** your own [Slaanesh](https://github.com/h-quer/Slaanesh) list gets your games with their status. Hours, rating and date go along once you finish or drop a game, because Slaanesh keeps them with a finished playthrough. What you logged there is left alone. Slaanesh has no sign-in, so keep it off the internet.
 - **A shelf of what you own:** [VideoGameTrackarr](https://github.com/wwwescape/VideoGameTrackarr) gets the games you have on one platform, without hours (from a server only).
@@ -1414,7 +1422,7 @@ Yes, through a Nintendo Account sign-in, using the play history the Nintendo Sto
 Emulator play comes in through RetroAchievements, RomM or Gaseous, or by importing from RetroArch, Batocera and other launchers. Epic, GOG and other PC stores come in through GameScrobbler or ActivityWatch, or by importing from GOG Galaxy (Epic too, once connected there), Heroic or Playnite. For a real cartridge on a real console, use the play timer or type in the hours you remember.
 
 **Does it work with Home Assistant?**
-Yes. Add [the Vestigo integration](https://github.com/cmgfender/vestigo-homeassistant) in HACS as a custom repository, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
+Yes. Vestigo is in the HACS store: search for it there, or [open the store listing](https://my.home-assistant.io/redirect/hacs_repository/?owner=cmgfender&repository=vestigo-homeassistant&category=integration). Download it, restart Home Assistant and add Vestigo under **Settings › Devices & services**, then type the code it shows under **Settings › Home Assistant**. From the iPhone app without a server, paste the private link it shows instead: that one shows what you play, and can change nothing.
 
 **Is there an iPhone or Apple TV app?**
 Yes. [Vestigo Play Tracker](https://charleschuckcharlie.com/vestigo) runs on iPhone, iPad and Apple TV, with your server or without one. The paywalls are removed, so every feature is open. Both apps are in beta: see [Help test iOS and Apple TV](#help-test-ios-and-apple-tv).
@@ -1447,7 +1455,7 @@ It was renamed Vestigo. Existing installs keep updating with nothing to change: 
 
 - Help with Vestigo: help@charleschuckcharlie.com (attach the file from System › Diagnostics after looking it over)
 - Everything else: info@charleschuckcharlie.com
-- Bugs and ideas can also go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
+- Ideas: [open a feature request](https://github.com/cmgfender/playtracker/issues/new?template=feature_request.yml). Bugs can go in [GitHub issues](https://github.com/cmgfender/playtracker/issues).
 - Unraid users: the [support thread on the Unraid forum](https://forums.unraid.net/topic/201657-support-vestigo-play-tracker-formerly-playtracker-self-hosted-game-playtime-tracker/).
 - Unraid: the Community Apps listing links here; the template is [`unraid/vestigo.xml`](unraid/vestigo.xml) and the repository profile is [`ca_profile.xml`](ca_profile.xml).
 

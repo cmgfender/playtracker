@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium, installFetchGuard, startApp, openPage, waitView, PHONE, skipReason, invariantViolations } from './helpers/ui-e2e-harness.js';
+
+for (const runtime of ['server','ios']) {
+  test('Remember • search from the wrong system, review two releases and check the receipt on '+runtime,{skip:skipReason || false},async t=>{
+    const guard=installFetchGuard();
+    t.after(()=>guard.restore());
+    const s=await startApp({runtime});
+    t.after(()=>s.close());
+    const browser=await chromium.launch();
+    t.after(()=>browser.close());
+    const {page,rec}=await openPage(browser,s.origin,{viewport:PHONE});
+    page.setDefaultTimeout(12000);
+    await page.goto(s.origin+'/librarian/remember');
+    await waitView(page);
+    const find=page.locator('#mem-find');
+    const game=name=>page.getByRole('article',{name,exact:true});
+    const a=game('Golden Sun'), b=game('Golden Sun: The Lost Age');
+    await find.fill('Golden Sun');
+    await b.waitFor();
+    assert.equal(await page.locator('.mem-list article').count(),3);
+    await a.locator('[data-pick=beaten]').click();
+    assert.equal(await a.locator('[data-when]').isVisible(),false);
+    await a.locator('.mem-details summary').click();
+    assert.equal(await a.locator('[data-when]').inputValue(),'');
+    assert.match(await a.locator('[data-when] option[value="2002"]').textContent(),/Metroid Fusion came out/);
+    await a.locator('[data-when]').selectOption('2001');
+    await a.locator('[data-hours]').fill('36');
+    assert.equal(await a.locator('[data-finish-year]').inputValue(),'');
+    await a.locator('[data-finish-year]').selectOption('2001');
+    assert.match(await a.locator('.mem-window').innerText(),/Dec 2001/);
+    await a.locator('[data-after]').check();
+    assert.match(await a.locator('.mem-window').innerText(),/Jan 2002/);
+    await find.fill('Golden Sun II');
+    await a.waitFor({state:'detached'});
+    await b.locator('[data-pick=beaten]').click();
+    await b.locator('.mem-details summary').click();
+    await b.locator('[data-past="2003"]').click();
+    await b.locator('[data-hours]').fill('50');
+    await b.locator('[data-complete]').check();
+    await page.locator('[data-go]').click();
+    const review=page.locator('.mem-review');
+    await review.waitFor();
+    assert.match(await review.innerText(),/You beat it in 2001 and kept playing/);
+    assert.match(await review.innerText(),/You got 100% in 2003/);
+    assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+    await review.locator('[data-edit="1"]').click();
+    await b.locator('[data-hours]').fill('51.5');
+    await page.locator('[data-go]').click();
+    await review.waitFor();
+    await page.locator('[data-go]').click();
+    const links=page.locator('.lr-receipts .lr-hit');
+    await links.first().waitFor();
+    assert.equal(await links.count(),2);
+    assert.match(await links.nth(0).innerText(),/36h/);
+    assert.match(await links.nth(1).innerText(),/51h 30m/);
+    assert.notEqual(await links.first().getAttribute('href'),await links.last().getAttribute('href'));
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.locator('.lr-continue').click();
+    await page.locator('.mem-history summary').click();
+    assert.match(await page.locator('.mem-history').innerText(),/You played in 2001/);
+    await page.locator('[data-system=all]').click();
+    await find.fill('Golden Sun');
+    await page.locator('.mem-match').nth(1).waitFor();
+    assert.equal(await page.locator('.mem-list article').count(),1);
+    assert.deepEqual(invariantViolations(s.db),[]);
+    assert.deepEqual(rec.pageErrors,[]);
+    assert.deepEqual(rec.consoleErrors,[]);
+  });
+}
+
+test('Remember • leaving during review keeps the draft and ignores the late preview',{skip:skipReason || false},async t=>{
+  const guard=installFetchGuard();
+  t.after(()=>guard.restore());
+  const s=await startApp();
+  t.after(()=>s.close());
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const {page,rec}=await openPage(browser,s.origin,{viewport:PHONE});
+  page.setDefaultTimeout(12000);
+  await page.goto(s.origin+'/librarian/remember?system=gba');
+  await waitView(page);
+  let resume;
+  const waiting=new Promise(resolve=>{ resume=resolve; });
+  const preview='**/playthroughs/bulk?dry_run=true';
+  await page.route(preview,async route=>{
+    const response=await route.fetch();
+    await waiting;
+    await route.fulfill({response});
+  },{times:1});
+  await page.getByRole('article',{name:'Golden Sun',exact:true}).locator('[data-pick=played]').click();
+  const sent=page.waitForRequest(preview);
+  try {
+    await page.locator('[data-go]').click();
+    await sent;
+    await page.locator('.lr-nav a[href="/librarian"]').click();
+    await page.locator('#lr-find').waitFor();
+    const arrived=page.waitForResponse(preview);
+    resume();
+    await arrived;
+    await page.getByRole('link',{name:/Continue with 1 unsaved game/}).click();
+    await page.getByText('Your selections',{exact:true}).waitFor();
+    assert.equal(await page.locator('.mem-review').isVisible(),false);
+    assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
+    assert.deepEqual(rec.pageErrors,[]);
+  } finally { resume(); }
+});

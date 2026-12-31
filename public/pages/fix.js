@@ -317,6 +317,12 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
       const go = el.querySelector('#fx-go');
       const out = el.querySelector('.fx-body');
       let pending;
+      // All fields share one pending preview. An immediate refresh (such as
+      // the console list arriving) must cancel the field's timer as well.
+      el.fxSchedule = (fn, delay=350) => {
+        clearTimeout(pending);
+        pending = setTimeout(fn,delay);
+      };
       let saving = false;
       const stale = (e) => {
         if (!onRefresh || ![404, 409].includes(e.status)) return false;
@@ -387,8 +393,8 @@ export function fixSheet({ title, lead = '', choices, pick = null, onDone = rere
         if (saving || sel?.open) return;
         seq++;
         go.disabled = true;
-        clearTimeout(pending);
-        pending = setTimeout(show, 400);
+        out.querySelectorAll('[data-same]').forEach(b=>{ b.disabled=true; });
+        el.fxSchedule(show,400);
       }, true);
       el.fxRefresh = show; // an input inside a choice asks for a new preview
       for (const c of choices) c.mount?.(el, show);
@@ -688,7 +694,11 @@ export function mountPlaythroughFields(el, id, refresh) {
   const sync = () => { const w = f.querySelector('[name=when]').value; f.querySelectorAll('[data-when]').forEach((x) => { x.hidden = x.dataset.when !== w; }); };
   // (typing is previewed as you go; a blur's change would preview again and move the button under the pointer)
   f.addEventListener('change', (e) => { sync(); if (e.target.matches('select, [type=checkbox]')) refresh?.(); });
-  let t; f.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => refresh?.(), 350); });
+  let t;
+  f.addEventListener('input', () => {
+    if (el.fxSchedule && refresh) return el.fxSchedule(refresh);
+    clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
+  });
   // a suggestion fills its field, is marked as chosen, and the preview follows
   f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-sug]');
@@ -777,7 +787,7 @@ const SOUTH = new Set(['AU', 'NZ', 'ZA', 'AR', 'BR', 'CL', 'UY', 'PY', 'BO', 'PE
 const southern = () => { try { return SOUTH.has(new Intl.Locale(navigator.language).maximize().region); } catch { return false; } };
 // "21:30" as the clock here says it: 9:30 PM
 const timeWords = (hm) => { const [h, m] = hm.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: m ? '2-digit' : undefined }); };
-const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 // what you can say, grouped: a tap adds the words to the box
 const SAY_HELP = [
@@ -857,6 +867,12 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     return out + esc(text.slice(at));
   };
   const GUESS = { clock: 'read as hours and minutes', only: 'the only console it came out on', launch: 'the only console it was out on then', copy: 'your copy’s console', before: 'as in the play before', vague: 'a rough number for what you said', answer: 'your answer' };
+  let pendingRead;
+  const later = () => {
+    if (el.fxSchedule && refresh) return el.fxSchedule(refresh);
+    clearTimeout(pendingRead);
+    pendingRead = setTimeout(() => refresh?.(), 350);
+  };
   function render(again) {
     state.text = box.value;
     if (!state.text.trim()) { state.res = null; read.innerHTML = help; return; }
@@ -920,16 +936,14 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
       ${r.unused.length ? `<p class="tiny muted say-unused">Didn’t use: ${r.unused.map((x) => `“${esc(x)}”`).join(', ')}</p>` : ''}
       ${r.warn.map((x) => `<p class="fx-warn small">${icon('info', 'ic-inline')}${esc(x)}</p>`).join('')}${asks}${swap}`;
     // (asked now: the one waiting for a pause in the typing would ask the same again)
-    if (again) { clearTimeout(t); refresh?.(); }
+    if (again) { clearTimeout(pendingRead); refresh?.(); }
   }
-  let t;
   box.addEventListener('input', () => {
     // a new sentence: old answers no longer apply (an era you gave stays)
     state.answers = { eras: state.answers.eras, anchors: state.answers.anchors };
     state.editsFor = null; // a new sentence: your changes to the last reading go
     if (box.value.trim() && fields?.open) fields.open = false;
-    // (set before the sentence is read: on a slow machine the sheet's own timer would fire first, and ask twice)
-    clearTimeout(t); t = setTimeout(() => refresh?.(), 350);
+    later();
     render(false);
   });
   read.addEventListener('click', (e) => {
@@ -952,7 +966,6 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     box.focus();
   });
   // your changes to Vestigo's reading: kept beside it, the preview follows (the fields are not redrawn under you)
-  let te;
   read.addEventListener('input', (e) => {
     const x = e.target.closest('[data-f]');
     if (!x) return;
@@ -965,7 +978,7 @@ export function mountSay(el, id, g, hint, refresh, opts = {}) {
     if (duration) duration.textContent = p.minutes ? exactPlaytime(p.minutes) : 'Enter a duration';
     const per = x.closest('.say-play').querySelector('[data-perday]');
     if (per) per.textContent = p.from && p.to && p.minutes ? `About ${hoursADay(Math.round((p.minutes / 60 / ((Date.parse(p.to) - Date.parse(p.from)) / 86400000 + 1)) * 10) / 10)}` : '';
-    clearTimeout(te); te = setTimeout(() => refresh?.(), 350);
+    later();
   });
   read.addEventListener('change', (e) => {
     const an = e.target.closest('.say-anchor');
