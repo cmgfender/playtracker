@@ -151,6 +151,7 @@ export async function rememberGames(view, stale) {
   }
   let touring = false, deciding = false, choosing = false, chosen = new Set(), expandedSystems = false;
   let pageOfGames, activeGroup, removed, returnTo;
+  let decisionOrder=[];
   expandedSystems=!!place?.expanded;
   if (place?.removed) {
     const answer=place.removed.pick;
@@ -404,6 +405,12 @@ export async function rememberGames(view, stale) {
     route.active = id;
     route.positions[id] = index;
     draft.touring = touring = true;
+    if (maybe && !deciding) {
+      // A Maybe promoted to a pick stays in place while the player adds
+      // its hours. The order is presentation only, never another pick.
+      const priorOrder=restoring && place?.deciding ? place.decisionOrder || [] : [];
+      decisionOrder=[...new Set([...priorOrder,...later.keys()])];
+    }
     draft.deciding = deciding = maybe;
     pageOfGames = pages;
     activeGroup = pages[index];
@@ -430,8 +437,12 @@ export async function rememberGames(view, stale) {
     if (!button) return;
     button.hidden = !deciding && !later.size;
     button.textContent = deciding ? 'Back to games' : 'Maybes ('+later.size+')';
+    if (deciding) {
+      q('.mem-topline p').textContent=later.size ? 'Remove anything you don’t recognize.' : 'All decided. Review your picks or return to games.';
+      q('.mem-trail h2').textContent=later.size ? 'Maybe I played these' : 'No Maybes left';
+    }
     if (!deciding) q('.mem-topline p').textContent = later.size ? (writer ? 'Maybes stay in your draft until you decide.' : 'Maybes last until you close or reload.') : 'Unsure? Mark it Maybe and decide later.';
-    q('.mem-later-note').hidden = !deciding;
+    q('.mem-later-note').hidden = !deciding || !later.size;
   }
   function drawTrail() {
     const active = touring && !onlyPicked;
@@ -852,7 +863,9 @@ export async function rememberGames(view, stale) {
     const needle = fold(query);
     const match=findTitle(query);
     const focused=browse.classList.contains('mem-target');
-    const {choices,found:library,elsewhere,fromClues} = memoryShelf({items,owned,match,platform,year,by,query,focused});
+    const remote=records.filter(g=>(platform==='all' || g.platform===platform) &&
+      (!year || (by ? g.year<=Number(year) : g.year===Number(year))));
+    const {choices,found:library,elsewhere,fromClues} = memoryShelf({items,owned,match,platform,year,by,query,focused,remote});
     if (!needle && platform==='all' && !year && !onlyPicked) {
       // A few familiar starting points before the mixed shelf. A saved
       // game still stays off the shelf, as do skipped and uncertain copies.
@@ -860,7 +873,6 @@ export async function rememberGames(view, stale) {
       const order=g=>starters.includes(g.title) ? starters.indexOf(g.title) : starters.length;
       choices.sort((a,b)=>order(a)-order(b));
     }
-    const remote = records.filter(g=>!year || !by || g.year<=Number(year));
     const widened = elsewhere && !!(choices.length || library.length);
     const selected = [...picks.values()].map(p => p.game);
     // Keep the actual release the player chose, even if the provider replies
@@ -885,7 +897,8 @@ export async function rememberGames(view, stale) {
     }
     const available = games.filter(g => !skipped.has(g.platform + ':' + key(g)));
     if (guided) {
-      const group = deciding ? [...later.values()] : activeGroup?.games || [];
+      const decisions=deciding ? new Map([...selected.map(g=>[memorySlot(g),g]),...later]) : null;
+      const group = deciding ? decisionOrder.map(id=>decisions.get(id)).filter(Boolean) : activeGroup?.games || [];
       visible = group.map(g=>picks.get(key(g))?.game ||
         selected.find(x=>(!g.igdb_id || !x.igdb_id) && memorySlot(x)===memorySlot(g)) || memoryArtwork(g,records));
       hiddenMatches = [];
@@ -965,21 +978,29 @@ export async function rememberGames(view, stale) {
       : alternatives.size ? '<h3>More matches</h3>' + [...alternatives].map(([k,names]) =>
       `<button type="button" class="lr-hit" data-other="${esc(k)}"><span><b>${k===platform ? 'All years on ' : ''}${esc(labels[k])}</b><small>${esc(names[0])}${names.length>1 ? ' + '+(names.length-1)+' more' : ''}</small></span>${icon('chevR','ic-inline')}</button>`).join('') : '';
     q('.mem-end').innerHTML = guided ? turnPage() : `
-      ${available.length>visible.length ? `<button class="btn" data-local>Show more · ${available.length-visible.length} left</button>` : ''}
-      ${more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
+      ${available.length>visible.length ? `<button class="btn" data-local>${more ? 'Show more games' : 'Show more · '+(available.length-visible.length)+' left'}</button>` :
+        more ? `<button class="btn" data-more ${loading ? 'disabled' : ''}>Show more games</button>` : ''}
       ${browse.classList.contains('mem-target') || found.length ? '' : `<a class="link" data-link href="/librarian/dates?add=1${platform==='all' || widened ? '' : '&amp;system='+platform}&amp;title=${encodeURIComponent(match.title)}">Add a game by hand</a>`}
       <details><summary>About dates and hours</summary><p>Story times are a guide. Only the hours you enter count. Release dates are for this system in North America. When that date is missing, IGDB uses the worldwide date or the earliest region it knows.</p></details>`;
     suggestions();
     actions();
   }
-  async function load(next = false) {
+  async function load(next = false, retained = null) {
     const mine = ++token;
     const want = next ? page + 1 : 0;
-    if (!next) { records = []; batches = []; saved = []; page = 0; more = false; limit = 24; lookupFailed = false; }
+    if (!next) {
+      records=retained?.records || [];
+      batches=retained?.batches || [];
+      page=retained?.page || 0;
+      more=!!retained?.more;
+      saved=[];
+      limit=24;
+      lookupFailed=false;
+    }
     failed = false;
     const match=findTitle(query);
     const focused=browse.classList.contains('mem-target');
-    loading = igdb && (platform!=='all' || (across && fold(match.title).length>=2)) && (!match.platform || match.platform===platform) && !focused;
+    loading = !retained && igdb && (platform!=='all' || (across && fold(match.title).length>=2)) && (!match.platform || match.platform===platform) && !focused;
     draw();
     function refresh() {
       if (mine !== token || stale() || !view.contains(browse)) return;
@@ -1003,13 +1024,18 @@ export async function rememberGames(view, stale) {
       const r = await api('/librarian/discover?' + params);
       if (mine !== token || stale()) return;
       records = next ? records.concat(r.items) : r.items;
-      if (touring) batches.push(r.items);
+      batches.push(r.items);
+      if (next && !touring) limit=Math.max(limit,visible.length+24);
       extendSets();
       page = want;
       more = r.more;
     } catch { if (mine === token) failed = true; }
     finally {
-      if (mine === token && !stale()) { loading = false; refresh(); }
+      if (mine === token && !stale()) {
+        loading = false;
+        refresh();
+        if (!touring && next && !failed) trackVisit();
+      }
     }
   }
   function switchSystem(k, resume = false, prior = null) {
@@ -1029,13 +1055,7 @@ export async function rememberGames(view, stale) {
     if (resume && years.some(y => String(y) === draft.year)) filter.value = draft.year;
     draft.year = year = filter.value;
     for (const b of view.querySelectorAll('[data-system]')) b.setAttribute('aria-pressed',String(b.dataset.system === k));
-    if (prior) {
-      ++token;
-      ({records,batches,page,more}=prior);
-      loading=failed=lookupFailed=false;
-      saved=[];
-      draw();
-    } else load();
+    load(false,prior);
   }
   function changeSystem(k) {
     draft.query=findTitle(search.value).title;
@@ -1094,6 +1114,7 @@ export async function rememberGames(view, stale) {
     const row=e.target.closest('[data-i]');
     const pick=picks.get(key(visible[row.dataset.i]));
     if (!pick) return;
+    const changed=!!pick.open!==e.target.open;
     const opening=e.target.open && !pick.open;
     pick.open=e.target.open;
     updateTime(row,pick);
@@ -1107,6 +1128,8 @@ export async function rememberGames(view, stale) {
     } else if (e.isTrusted && row.contains(document.activeElement)) {
       row.scrollIntoView({block:'nearest'});
     }
+    // Native details toggles do not bubble.
+    if (changed && writer) trackVisit();
   },true);
   function replaceEditor(row,pick,field) {
     const i=Number(row.dataset.i);
@@ -1625,15 +1648,23 @@ export async function rememberGames(view, stale) {
   }
   function snapshot() {
     const stage=choosing ? 'systems' : reviewing ? 'review' : onlyPicked ? 'picks' : 'browse';
-    const pages=touring && pageOfGames?.[route.positions[platform]]?.extra ? batches.map(batch=>batch.map(draftRef)) : [];
+    // A paste or a background event can precede the delayed search. Do
+    // not bind the new title to the old console, year or result pages.
+    const focused=browse.classList.contains('mem-target');
+    const typing=!touring && !focused && search.value.trim()!==query;
+    const named=typing && findTitle(search.value).platform;
+    const keepPages=!typing && (touring ? pageOfGames?.[route.positions[platform]]?.extra : page>0);
+    const pages=keepPages ? batches.map(batch=>batch.map(draftRef)) : [];
     return {v:1,picks:[...picks.values()].map(draftPick),maybes:[...later.values()].map(draftRef),skipped:[...skipped],
-      stage,platform,query:search.value,year:filter.value,by,touring,deciding,expanded:expandedSystems,
+      stage,platform:named || platform,query:search.value,year:named && named!==platform ? '' : filter.value,
+      by,touring,deciding,expanded:expandedSystems,decisionOrder:deciding ? decisionOrder : [],
       ...(removed ? {removed:{index:removed.index,pick:draftPick(removed.pick)}} : {}),
       fromPicks:onlyPicked,browseY:reviewing ? Math.max(0,Math.round(browseY || 0)) : 0,
-      focused:browse.classList.contains('mem-target'),
+      focused,
       route:{ids:[...route.ids],active:route.active,positions:{...route.positions}},
-      filter:pickSearch.value,offset:pickOffset,limit,pages,more,source:returnTo,
-      ...(choosing ? {choosing:[...chosen],selector:selector.value} : {}),...position()};
+      filter:pickSearch.value,offset:pickOffset,limit:typing ? 24 : limit,pages,more,source:returnTo,
+      ...(choosing ? {choosing:[...chosen],selector:selector.value} : {}),
+      ...(typing && stage==='browse' ? {scroll:0} : position())};
   }
   function draftStatus() {
     if (!activeDraft()) return;
@@ -1683,16 +1714,12 @@ export async function rememberGames(view, stale) {
     const root=q('.memories');
     const record=e=>{
       if (restoring || busy || panel.contains(e.target) || e.target.matches('input[type=file]')) return;
-      if (e.type==='toggle') {
-        const row=e.target.closest('[data-i]');
-        if (!row || !e.target.matches('.mem-details') || !visible[row.dataset.i]) return;
-        if (!!picks.get(key(visible[row.dataset.i]))?.open===e.target.open) return;
-      }
-      // Row replacements can detach a button before the event bubbles.
-      // Run after the handler has applied its complete state change.
-      queueMicrotask(trackVisit);
+      trackVisit();
     };
-    for (const name of ['input','change','click','toggle']) root.addEventListener(name,record,true);
+    // A trusted browser event can run microtasks between listeners. Capture
+    // would save the previous answer. Bubble after the field, card or tray
+    // has finished, even if the handler replaced the original element.
+    for (const name of ['input','change','click']) root.addEventListener(name,record);
     window.addEventListener('scroll',moved,{passive:true});
     window.addEventListener('pagehide',leave);
     document.addEventListener('visibilitychange',hide);
@@ -1777,19 +1804,23 @@ export async function rememberGames(view, stale) {
     draft.year = '';
     skipped.delete(match.platform + ':' + key(match));
   }
-  const resume=place && !requested && !target && !params.has('systems');
+  const resume=place && !requested && !target && (!params.has('systems') || place.touring);
   if (resume && place.focused && items.some(g=>g.platform===platform && g.title===place.query))
     browse.classList.add('mem-target');
-  if (resume && place.pages?.length && route.active===platform) {
-    const savedPages=place.pages.map(batch=>batch.map(ref=>refs.get(ref)).filter(g=>g && !g.unavailable));
-    visits.set(platform,{batches:savedPages,records:savedPages.flat(),page:savedPages.length-1,more:place.more,
-      pages:sets(platform).concat(memoryExtras(platform,[...items,...owned],savedPages))});
+  let searchPages=null;
+  if (resume && place.pages?.length && platform===place.platform) {
+    const savedPages=place.pages.map(batch=>batch.map(ref=>refs.get(ref)).filter(Boolean));
+    const prior={batches:savedPages,records:savedPages.flat().filter(g=>!g.unavailable),
+      page:savedPages.length-1,more:igdb && place.more};
+    if (draft.touring && route.active===platform) {
+      visits.set(platform,{...prior,pages:sets(platform).concat(memoryExtras(platform,[...items,...owned],savedPages))});
+    } else if (!draft.touring && prior.records.length) searchPages=prior;
   }
   if (!requested && !target && route.active && (draft.touring || params.has('systems'))) {
-    visit(route.active,undefined,!!draft.deciding && !!later.size);
+    visit(route.active,undefined,!!draft.deciding);
   } else {
     draft.touring = draft.deciding = false;
-    switchSystem(initial, !!match || initial === platform);
+    switchSystem(initial, !!match || initial === platform, searchPages);
   }
   if (resume) {
     if (place.source && route.ids.includes(place.source.id)) { returnTo=place.source; drawTrail(); }

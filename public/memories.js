@@ -133,7 +133,7 @@ export function memorySearch(raw,systems=[],exactTitles) {
 // Match titles before recognition cues. If a title isn't on the current
 // system, show the other systems' actual cards without requiring another tap.
 // A year filter or a system typed as part of the query is an explicit limit.
-export function memoryShelf({items, owned, match, platform, year, by, focused=false, query=''}) {
+export function memoryShelf({items, owned, match, platform, year, by, focused=false, query='', remote=[]}) {
   const searching = !!memoryKey(query);
   const fits = g => !year || (by ? g.year <= Number(year) : g.year === Number(year));
   const scope = focused ? platform : match.platform || platform;
@@ -142,10 +142,13 @@ export function memoryShelf({items, owned, match, platform, year, by, focused=fa
   const pool = items.filter(g => fits(g) && (searching || !g.possible?.length));
   const local = pool.filter(g => inScope(g) && (!searching || direct(g)));
   const have = searching ? owned.filter(g => fits(g) && inScope(g) && direct(g)) : [];
-  const elsewhere = searching && !focused && !year && !match.platform && platform!=='all' && !local.length && !have.length;
+  // A direct title on the requested system also counts when it came
+  // from the provider. Do not mix in a clue from a different machine.
+  const directHit = searching && remote.some(g=>fits(g) && inScope(g) && direct(g));
+  const elsewhere = searching && !directHit && !focused && !year && !match.platform && platform!=='all' && !local.length && !have.length;
   const hits = elsewhere ? pool.filter(direct) : local;
   const found = elsewhere ? owned.filter(direct) : have;
-  const tryClues = searching && !focused && !hits.length && !found.length;
+  const tryClues = searching && !directHit && !focused && !hits.length && !found.length;
   const choices = tryClues ? pool.filter(g => (elsewhere || inScope(g)) && match.clue(g)) : hits;
   const fromClues = tryClues && choices.length>0;
   if (searching) {
@@ -520,7 +523,9 @@ export function memoryExtras(platform, builtIn, batches) {
       same.forEach(t=>names.add(t));
       games.push(game);
     }
-    for (let i=0;i<games.length;i+=6) groups.push({extra:true,games:games.slice(i,i+6)});
+    // Keep a saved release's space in the original set. Filtering it
+    // earlier would pull the next unseen game back onto a previous page.
+    for (let i=0;i<games.length;i+=6) groups.push({extra:true,games:games.slice(i,i+6).filter(g=>!g.unavailable)});
   }
   return groups;
 }

@@ -117,3 +117,15 @@ for(const runtime of ['server','ios']) test('Thirty memories from 15 systems •
   assert.equal(count(),0);
   assert.deepEqual(invariantViolations(s.db),[]);
 });
+
+test('A connected title takes priority over a clue on another console, including after a draft reload',()=>{
+  const match=memorySearch('Lake',systems,names);
+  const clue={platform:'ps1',title:'A short walk',cue:'Row across the lake',year:1999};
+  const direct={platform:'gba',title:'Lake 1',year:2002,igdb_id:123};
+  const shelf=(game,year='')=>memoryShelf({items:[clue],owned:[],match,query:'Lake',platform:'gba',year,remote:[game]});
+  assert.deepEqual(shelf(direct).choices,[]);
+  assert.equal(shelf(direct).elsewhere,false);
+  assert.deepEqual(shelf({...direct,title:'Unrelated result'}).choices,[clue]);
+  assert.deepEqual(shelf({...direct,platform:'n64'}).choices,[clue]);
+  assert.equal(shelf(direct,'1999').choices.length,0);
+});

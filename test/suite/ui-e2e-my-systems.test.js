@@ -92,6 +92,7 @@ test('My systems • only the system in view is requested, and no result disappe
   await page.locator('[data-next-set]').filter({hasText:'More from IGDB'}).click();
   const titles=()=>page.locator('.mem-game h3').allTextContents();
   const games=await titles();
+  await page.getByRole('article',{name:'Lake 0',exact:true}).locator('[data-pick=beaten]').click();
   for(let i=0;i<6;i++) {
     await page.locator('[data-next-set]').click();
     games.push(...await titles());
@@ -103,6 +104,13 @@ test('My systems • only the system in view is requested, and no result disappe
   await page.locator('[data-next-set]').click();
   games.push(...await titles());
   assert.deepEqual(games,Array.from({length:48},(_,i)=>'Lake '+i));
+  const last=await titles();
+  await page.locator('[data-go]').click();
+  await page.locator('.mem-review').waitFor();
+  await page.locator('[data-go]').click();
+  await page.locator('.lr-continue').click();
+  await page.getByRole('article',{name:'Lake 47',exact:true}).waitFor();
+  assert.deepEqual(await titles(),last);
   assert.deepEqual(calls,[{ids:[24],page:0},{ids:[24],page:1}]);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
@@ -360,12 +368,70 @@ for (const runtime of ['server','ios']) test('My systems • resume drafts, revi
   assert.equal(count(),1);
   await card('Advance Wars').waitFor();
   assert.equal(await page.locator('article.mem-game').count(),1);
+  // A newly recognized title stays under the user's hand even when
+  // there are no undecided games left.
+  await card('Advance Wars').locator('[data-pick=beaten]').click();
+  await card('Advance Wars').locator('.mem-details summary').click();
+  await card('Advance Wars').locator('[data-hours]').fill('12.5');
+  await reload();
+  assert.equal(await card('Advance Wars').locator('[data-hours]').inputValue(),'12.5');
+  const draft=await s.ok('/librarian/remember-draft');
+  assert.equal(draft.data.maybes.length,0);
+  assert.equal(draft.data.picks.length,1);
   await click('.mem-draft summary');
   await click('[data-discard]');
   await page.locator('.mem-intro [data-edit-systems]').waitFor();
   assert.equal((await s.ok('/librarian/remember-draft')).data,null);
   assert.equal(count(),1);
   assert.deepEqual(invariantViolations(s.db),[]);
+  assert.deepEqual(rec.pageErrors,[]);
+  assert.deepEqual(rec.consoleErrors,[]);
+});
+
+test('Remember • interrupt a title search and reopen a later catalog page',{skip:skipReason || false},async t=>{
+  const {page,s,rec}=await fixture(t,'server');
+  s.app.igdb.configured=()=>true;
+  const calls=[];
+  s.app.igdb.browseReleases=async ({query,page})=>{
+    if (query!=='Lake') return [];
+    calls.push(page);
+    return Array.from({length:page?8:40},(_,i)=>({id:500+page*40+i,name:'Lake '+(page*40+i),
+      release_dates:[{platform:24,y:2002,release_region:{region:'North America'}}]}));
+  };
+  const saved=()=>page.locator('.mem-draft').getByText('Draft saved',{exact:true}).waitFor();
+  await page.goto(s.origin+'/librarian/remember?system=n64');
+  await waitView(page);
+  await page.locator('#mem-era').selectOption('1997');
+  await saved();
+  // Pause in the same event turn, before the delayed lookup can switch consoles.
+  await page.locator('#mem-find').evaluate(field=>{
+    field.value='Golden Sun GBA SP';
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('[data-pause]').click();
+  });
+  await page.getByRole('link',{name:/Continue remembering old games/}).click();
+  await page.getByRole('article',{name:'Golden Sun',exact:true}).waitFor();
+  assert.equal(await page.locator('#mem-system').inputValue(),'gba');
+  assert.equal(await page.locator('#mem-era').inputValue(),'');
+  await page.locator('[data-system=all]').click();
+  await page.locator('#mem-find').fill('Lake');
+  const last=page.getByRole('article',{name:'Lake 47',exact:true});
+  await page.getByRole('article',{name:'Lake 0',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-local],[data-more]').count(),1);
+  await page.locator('[data-local]').click();
+  await page.locator('[data-more]').click();
+  await last.locator('[data-pick=beaten]').click();
+  await saved();
+  const titles=()=>page.locator('.mem-list h3').allTextContents();
+  const before=await titles();
+  assert.equal(before.length,48);
+  await page.reload();
+  await waitView(page);
+  await last.waitFor();
+  assert.deepEqual(await titles(),before);
+  assert.equal(await last.locator('[data-pick=beaten]').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(calls,[0,1]);
+  assert.equal(s.db.prepare('SELECT count(*) n FROM games').get().n,0);
   assert.deepEqual(rec.pageErrors,[]);
   assert.deepEqual(rec.consoleErrors,[]);
 });

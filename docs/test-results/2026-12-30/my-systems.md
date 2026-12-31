@@ -105,3 +105,21 @@ node --test --test-concurrency=1 test/suite/ui-e2e-{my-systems,quick-log,librari
 - Repeated the 30-pick walkthrough on both engines. Reopened between removing Golden Sun and restoring its 22 hours. Reopened a review launched from the PlayStation 3 filter, went Back and found the same two results.
 - In a separate layout simulation, changed the card spacing from 300 to 410 pixels during a restart. Both engines kept Advance Wars at its original 47-pixel inset. The series return, title search and Maybes shortcut also passed.
 - Exercised all 658 built-in titles in 50 mixed drafts per engine, with all 88 systems and five database restarts per engine. Compared ordered pick references, hours, years, ratings, statuses, Maybe references, systems, stage and page. No game was added.
+
+### Search and catalog interruptions
+
+- Pausing immediately after entering “Golden Sun GBA SP” could save the old N64 and 1997 filters before the search finished. Resolve a typed system when saving the unfinished search, clear the previous console’s release year and do not reuse an earlier title’s results.
+- Two Show more buttons could compete. Show the games already fetched first, then request the next page. Preserve verified pages on reopening, and rerun the check for games in the library. Keep direct title matches ahead of recognition clues from other systems.
+- Continuing from a receipt could take someone from the online catalog back to the built-in games. Restore the same set and filter already saved cards only after dividing the original result into sets. Checked all 64 ways to save games from the first six without moving the next six.
+- A connected catalog pick could no longer pass review if the provider was disconnected later. Reuse only the previously verified record in the library draft. A new unverified ID and a submission outside the draft still fail. Dates, titles, hardware, duplicate checks and final review still apply.
+- Both engines reopened the interrupted Golden Sun search with two GBA results. Searching a synthetic catalog on one system and across all systems recovered the same 48 titles in order with the final game selected. Continuing after saving a selection in the first set kept games 7 through 12 on the next screen. The preceding set contained the five remaining cards.
+
+The related local suites passed 1,923 checks with zero skips before the final browser corrections below.
+
+### Browser and restart regressions
+
+- On both browser runtimes, a 14-pick visit initially reported 13 saved. A trusted click can run microtasks between event listeners. Observe changes after the card and tray handlers, and record native disclosure changes directly after their state changes. Keep the assertion for all 14.
+- The last promoted Maybe could vanish from the current screen after a reload while the player was still editing it. Keep the decision order until they leave that list. A promoted game counts only as a pick. On both engines the 14-game walkthrough saved 1,590 minutes once. A later 12.5-hour draft for Advance Wars reopened with its card in place, zero undecided games and no additional saved hours.
+- On December 31 UTC, the default 365-day Insights fixture started in January. Its eras correctly showed no year headings. The contrast test now selects the full seeded span. Verified the same seed produces 12 months and one starting year in the default range and 18 months with two starting years in the full range. All focus, contrast, element and theme checks are unchanged.
+- The previous integrated run had 8,971 passes, the three failures above and one separate root-only check. The browser suite must run again on the corrected revision.
+- The 14 focused checks passed after these corrections, together with lint and type checks. Two mixed sequences covered 264 actions and 72 restarts with no remaining state differences after preserving the decision order.

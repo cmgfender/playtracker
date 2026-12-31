@@ -58,6 +58,7 @@ function normalize(raw, igdb, previous) {
     route:{ids,active:ids.includes(raw.route.active)?raw.route.active:ids[0],positions},
     platform:raw.platform==='all'?'all':system(raw.platform),
     touring:!!raw.touring,deciding:!!raw.deciding,expanded:!!raw.expanded,by:!!raw.by,
+    decisionOrder:raw.deciding ? [...new Set(list(raw.decisionOrder || [],6000).map(x=>text(x,512)))] : [],
     query:text(raw.query ?? '',90),year:year(raw.year),filter:text(raw.filter ?? '',90),
     fromPicks:!!raw.fromPicks,browseY:count(raw.browseY ?? 0,10000000),focused:!!raw.focused,
     stage:['picks','review','systems'].includes(raw.stage) ? raw.stage : 'browse',

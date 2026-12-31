@@ -1259,9 +1259,12 @@ describe('Vestigo web UI (no password)', UI, () => {
         ],
       },
     };
+    // On December 31 the default trailing year can contain only one
+    // calendar year. Use the full seeded span to actually paint the year
+    // headers measured below, without weakening the contrast assertions.
     const PATHS = { more: '/more', home: '/', settings: '/settings#security',
       help:'/settings#help', schedule:'/settings#schedule', notifications:'/settings#notifications',
-      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${new Date(NOW).getMonth() ? YEAR : YEAR - 1}`, insights: '/insights', eras: '/insights', sessions: '/sessions', empty: '/wrapped/2001' };
+      detection:'/settings#detection', yamtrack:'/settings#yamtrack', library: '/library?status=playing', game: `/game/${D.ids.zelda}`, wrapped: `/wrapped/${new Date(NOW).getMonth() ? YEAR : YEAR - 1}`, insights: '/insights', eras: '/insights?range=all', sessions: '/sessions', empty: '/wrapped/2001' };
     const rows = [];
     const missing = [];
     await S.ok(`/games/${D.ids.zelda}`, { method: 'PATCH', body: { rating: 6 } }); // 3 stars lit, 2 not

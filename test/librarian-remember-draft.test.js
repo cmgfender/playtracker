@@ -115,13 +115,15 @@ for (const runtime of ['server','ios']) {
     data.picks[0].game={...game,title:'Wrong game',year:1980};
     const save=await s.ok(draftPath,post({revision,data}));
     const next=await restart();
-    next.app.igdb.configured=()=>true;
+    next.app.igdb.configured=()=>false;
     next.app.igdb.browseReleases=async()=>assert.fail('Unexpected network call');
     const restored=await next.ok(draftPath);
     assert.deepEqual(restored.games.map(g=>g.title).sort(),['Lake 501','Lake 502']);
     assert.equal(restored.games[0].year,2002);
     assert.equal('game' in restored.data.picks[0],false);
     const body=preview(save.revision,pick);
+    assert.equal((await next.api('/librarian/discover?platform=gba&page=0')).status,409);
+    assert.equal((await next.api(bulk,post({remember:true,rows:body.rows}))).status,409);
     const wrong=structuredClone(body);
     wrong.rows[0].title='Wrong game';
     assert.equal((await next.api(bulk,post(wrong))).status,409);

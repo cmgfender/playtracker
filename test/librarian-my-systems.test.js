@@ -131,3 +131,14 @@ test('My systems • a precise day and story time are kept with the actual remot
   assert.equal(memoryArtwork(local,[{...detail,platform:'nds'}]),local);
   assert.equal(memoryArtwork(local,[{...detail,year:2010}]),local);
 });
+
+test('My systems • saving earlier catalog choices never moves the first game on the next page',()=>{
+  const games=Array.from({length:13},(_,i)=>({title:'Lake '+i,platform:'gba',year:2002,igdb_id:i+1}));
+  for(let mask=0;mask<64;mask++) {
+    const batch=games.map((g,i)=>({...g,unavailable:i<6 && !!(mask & (1<<i))}));
+    const sets=memoryExtras('gba',[],[batch]);
+    assert.deepEqual(sets[0].games,batch.slice(0,6).filter(g=>!g.unavailable));
+    assert.deepEqual(sets[1].games,batch.slice(6,12));
+    assert.deepEqual(sets[2].games,batch.slice(12));
+  }
+});
