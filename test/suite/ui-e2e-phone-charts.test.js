@@ -172,7 +172,8 @@ describe('the game page in the iPhone app', UI, () => {
   test('its art starts at the top of the screen, edge to edge, and the page is no wider for it', async () => {
     const h = await inApp(`/game/${gameId}`);
     try {
-      const art = await h.page.locator('.hero .bgclip').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, wide: document.documentElement.scrollWidth, screen: innerWidth }; });
+      const art = await h.page.locator('.hero .bgclip').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, wide: document.documentElement.scrollWidth, screen: innerWidth, layer: getComputedStyle(e).transform }; });
+      assert.notEqual(art.layer, 'none', 'iOS draws it above the page only as a layer of its own');
       assert.ok(art.top < -300, 'there is more of it above, for a pull');
       assert.equal(art.left, 0); assert.equal(art.right, art.screen); assert.equal(art.wide, art.screen);
     } finally { await h.close(); }

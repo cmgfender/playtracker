@@ -909,8 +909,9 @@ Celeste,PC,1:30</pre>
     for (const el of boxes(at).filter((x) => kept.has(x))) el[el.type === 'checkbox' ? 'checked' : 'value'] = kept.get(el);
     if (at.form === schedF) showScheduleFields(view);
   };
+  const schedLabel = $('#sched-label'); const showAll = $('#show-all'); // (kept: by the time a change is saved, this page may have been left)
   const save = async (patch, at, what) => {
-    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); $('#sched-label').textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
+    try { const r = await api('/settings', { method: 'PUT', body: patch }); state.settings = { ...state.settings, ...r }; boxes(at).forEach(note); schedLabel.textContent = clockWords(r.schedule_label); applyTheme(state.settings); savedTick(at, what); nav.refresh(state.settings); return r; } catch (e) { putBack(at); fail(e); }
   };
   // the schedule saves as it changes, like every other setting here (a time or number once it is committed)
   const schedF = $('#sched-f');
@@ -928,11 +929,11 @@ Celeste,PC,1:30</pre>
     // (as saved: a save that failed puts the switch back)
     const now = (state.settings?.hide_info || '').split(',').filter(Boolean);
     for (const el of showBoxes) { el.checked = !now.includes(el.dataset.show); el.disabled = el.dataset.show === 'rarity' && now.includes('achievements'); }
-    $('#show-all').hidden = !now.length;
-    (at.hidden ? showBoxes[0] : at).focus({ preventScroll: true });
+    showAll.hidden = !now.length;
+    if (!stale()) (at.hidden ? showBoxes[0] : at).focus({ preventScroll: true });
   };
   showBoxes.forEach((el) => el.addEventListener('change', () => saveShow(el)));
-  $('#show-all').addEventListener('click', (e) => { showBoxes.forEach((el) => { el.checked = true; }); saveShow(e.currentTarget); });
+  showAll.addEventListener('click', (e) => { showBoxes.forEach((el) => { el.checked = true; }); saveShow(e.currentTarget); });
   $('#show-est').addEventListener('change', (e) => save({ stats_estimates: e.target.checked ? 'include' : 'exclude' }, e.target, 'Charts'));
   // assumed hours: the line under the switch says what it just did
   $('#as-on').addEventListener('change', async (e) => {
@@ -955,24 +956,25 @@ Celeste,PC,1:30</pre>
     mark(b.dataset.v);
     if (!await save({ [g.dataset.seg]: b.dataset.v }, g)) mark(was);
   }));
+  const accentBox = $('#accent-custom'); const accentTitle = $('#accent-t'); const layoutTitle = $('#lay-h');
   const showAccent = (c) => {
     $$('[data-accent]', view).forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.accent === c)));
-    $('#accent-custom').value = c;
+    accentBox.value = c;
   };
   const setAccent = async (c) => {
     showAccent(c);
-    if (await save({ accent: c }, $('#accent-t'), 'Accent')) return;
+    if (await save({ accent: c }, accentTitle, 'Accent')) return;
     showAccent(accentOf(state.settings));
     applyTheme(state.settings); // (the page wore the new color already)
   };
   $$('[data-accent]', view).forEach((b) => b.addEventListener('click', () => setAccent(b.dataset.accent)));
-  $('#accent-custom').addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
-  $('#accent-custom').addEventListener('change', (e) => setAccent(e.target.value));
+  accentBox.addEventListener('input', (e) => paintAccent(e.target.value)); // live preview, with its readable ink
+  accentBox.addEventListener('change', (e) => setAccent(e.target.value));
   let layoutTimer;
   const showLayout = layoutEditor($('#set-layout'), parseLayout(s.dashboard_layout), (v) => {
     clearTimeout(layoutTimer);
     layoutTimer = setTimeout(async () => {
-      if (!await save({ dashboard_layout: v }, $('#lay-h'), 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
+      if (!await save({ dashboard_layout: v }, layoutTitle, 'Today page')) showLayout(parseLayout(state.settings.dashboard_layout));
     }, 400);
   });
   // back to how a section was at first, with a way back from that too
