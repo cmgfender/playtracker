@@ -190,3 +190,38 @@ test('Remember reads a hardware suffix on an imported title before dropping it',
   const list = (await s.ok('/librarian/classics')).items;
   assert.deepEqual(list.filter(x => x.title==='Demon’s Souls').map(g=>g.platform),['ps5']);
 });
+
+for (const runtime of ['server','ios']) {
+  test(runtime+' • one title search finds the actual systems and dates without searching every console',async t=>{
+    const {s,calls}=await fixture(t,runtime);
+    const get='/librarian/discover?platform=all&q=Night%20Race';
+    assert.equal((await s.api('/librarian/discover?platform=all')).status,400);
+    const found=await s.ok(get);
+    const copies=found.items.filter(g=>g.igdb_id===91);
+    assert.deepEqual(copies.map(g=>g.platform+':'+g.year).sort(),['ps1:1997','ps2:2001']);
+    assert.equal(calls.filter(([endpoint])=>endpoint==='games').length,1);
+    assert.ok(copies.every(g=>g.title===choice.title && g.cover_url));
+    const version=g=>({title:g.title,platform:g.platform,igdb_id:g.igdb_id,year:g.year,release_year:g.year});
+    const ps1=version(copies.find(g=>g.platform==='ps1'));
+    assert.equal((await s.api(bulk,post({...ps1,platform:'gba'}))).status,409);
+    await s.ok(bulk,post(ps1));
+    const refreshed=await s.ok(get);
+    assert.deepEqual(refreshed.items.filter(g=>g.igdb_id===91).map(g=>g.platform),['ps2']);
+    assert.equal(calls.filter(([endpoint])=>endpoint==='games').length,1);
+    await s.ok(bulk,post(choice));
+    assert.equal((await s.ok(get)).items.filter(g=>g.igdb_id===91).length,0);
+    assert.equal(s.db.prepare('SELECT COUNT(*) n FROM games').get().n,2);
+  });
+  test(runtime+' • a reminder comes from a remembered year on that copy only',async t=>{
+    const {s}=await fixture(t,runtime);
+    const a={title:'Super Mario 64',platform:'n64',year:2000};
+    const b={title:'GoldenEye 007',platform:'n64',year:null};
+    const saved=await s.ok(bulk,post(a,b));
+    const owned=async()=> (await s.ok('/librarian/classics')).owned;
+    assert.equal((await owned()).find(g=>g.title===a.title).played_year,2000);
+    assert.ok(!(await owned()).find(g=>g.title===b.title).played_year);
+    const id=saved.items[0].game_id;
+    s.db.prepare('UPDATE games SET hidden=1 WHERE id=?').run(id);
+    assert.ok(!(await owned()).some(g=>g.id===id));
+  });
+}

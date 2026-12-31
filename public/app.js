@@ -548,11 +548,16 @@ async function send(path, { method = 'GET', body, raw = false, headers = {}, liv
   if (body !== undefined) {
     if (typeof body === 'string') { opts.body = body; opts.headers['Content-Type'] ||= 'text/csv'; } else if (body instanceof Blob || body instanceof ArrayBuffer) { opts.body = body; } else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures');
+  const keep = method === 'GET' && !raw && OFFLINE_COPIES && !path.startsWith('/captures') && path!=='/librarian/remember-draft';
   const restore = method === 'POST' && /^\/backups\/[^/?]+\/restore(?:\?|$)/.test(path)
     && !/[?&]dry_run=(?:1|true)(?:&|$)/.test(path);
   const finishRestore = restore && prepareOfflineRestore();
-  const answered = tapWaits(method !== 'GET');
+  const draftWrite=path==='/librarian/remember-draft' && method==='POST';
+  // Small checkpoints can finish during a close. A large batch must use
+  // normal fetch because browsers limit outstanding keepalive bodies.
+  if (draftWrite && !window.vestigoApp && opts.body?.length<16000) opts.keepalive=true;
+  if (draftWrite && typeof globalThis.AbortSignal?.timeout==='function') opts.signal=AbortSignal.timeout(15000);
+  const answered = draftWrite ? ()=>{} : tapWaits(method !== 'GET');
   let res;
   try {
     res = await fetch(`/api/v1${path}`, opts);
@@ -710,6 +715,10 @@ const leftPages = new Map(); // the pages left on the way, by placeKey() (keepLe
 try { tabStacks = JSON.parse(sessionStorage.getItem('vestigo-tabs') || '{}') || {}; } catch { /* private mode */ }
 function clearTabTrail(resumeSettings = false) {
   delete state.memoryDraft;
+  delete state.memoryLater;
+  delete state.memorySystems;
+  delete state.savedMemory;
+  try { localStorage.removeItem('vestigo.remember.systems'); } catch { /* storage disabled */ }
   delete state.noteDrafts;
   if (!window.vestigoApp) return;
   tabStacks = {};
@@ -2080,6 +2089,8 @@ export async function route({ focus = false, returning = false } = {}) {
     view.day = drawnOn;
     afterRender(view);
     appChrome(name);
+    view.restoreRemember?.();
+    delete view.restoreRemember;
     arrived = routed;
     keepPlace();
     if (focus) focusPage(view);
@@ -2409,8 +2420,15 @@ async function probeServer() {
   if (state.offline) scheduleReconnect();
 }
 // Mobile browsers can suspend timers as soon as the app is backgrounded.
+// Confirmed drafts survive app updates. A Maybe can stay undecided for
+// months, so only unconfirmed work should hold up an automatic refresh.
+function unsavedMemories() {
+  const draft=state.memoryDraft;
+  return draft?.saving || draft?.writer?.pending || draft?.writer?.error ||
+    (draft && !draft.writer && (draft.picks?.size || state.memoryLater?.size));
+}
 window.addEventListener('beforeunload', e => {
-  if (state.noteDrafts?.size) { e.preventDefault(); e.returnValue = true; }
+  if (state.noteDrafts?.size || unsavedMemories()) { e.preventDefault(); e.returnValue = true; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -2489,7 +2507,7 @@ async function lookForUpdate() {
 /** Loads the page at the new address whole, unless that would lose something: a note being saved, an Undo on offer. */
 function renewed() {
   lookForUpdate();
-  if (!newer || state.noteDrafts?.size || $('#toasts .toast-act')) return false;
+  if (!newer || state.noteDrafts?.size || unsavedMemories() || state.savedMemory || $('#toasts .toast-act')) return false;
   // once for each update: something in between that keeps an old copy must not load every page twice
   try {
     if (sessionStorage.getItem('vestigo-files') === newer) return false;

@@ -1,4 +1,5 @@
-import { yearless } from './franchises/catalog.js';
+import { fixedPart, knownPart, launchPart, periodBounds, validPart } from '../../public/memory-periods.js';
+import { catalog, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
 import { normalizeTitle } from './titles.js';
 import { classics, shelfGame, distinguish, titleKey as key } from './release-catalog.js';
@@ -31,6 +32,20 @@ for (const c of MORE_CONSOLES) families[c.family][c.key] = c.igdb;
 /** IGDB's platform ids of each console a copy can be on. */
 export const systemIds = Object.assign({}, ...Object.values(families));
 const ids = systemIds;
+const systemsById = new Map();
+for (const [platform, values] of Object.entries(ids)) for (const id of values) {
+  if (!systemsById.has(id)) systemsById.set(id,[]);
+  systemsById.get(id).push(platform);
+}
+// Only expose versions with release evidence. A cross-system search sends
+// one title query, never a separate request for each possible console.
+function releaseSystems(record) {
+  const found = new Set();
+  if (Array.isArray(record?.release_dates)) for (const d of record.release_dates) {
+    for (const key of systemsById.get(d?.platform?.id ?? d?.platform) || []) found.add(key);
+  }
+  return found;
+}
 const namesOf = Object.fromEntries(playedOnList().map(p => [p.platform,p.aliases]));
 export const systems = Object.entries(families).flatMap(([family, members]) =>
   Object.keys(members).map(key => ({ key, label: key === 'ps1' ? 'PlayStation (PS1)' : PLAYED_ON[key], family,
@@ -116,6 +131,12 @@ function knownGames(db, owned) {
     const platform = copyPlatform({...r,title:r.copy || r.title});
     const year = r.release_date ? new Date(r.release_date).getUTCFullYear() : null;
     const copy={id:r.id,hidden:r.hidden,platform,igdb_id:r.igdb_id,title:r.title};
+    if (owned && !r.hidden && r.meta && r.meta.includes('"memory"')) {
+      try {
+        const memory=JSON.parse(r.meta)?.memory;
+        if (memory?.platform===platform && Number.isInteger(memory.year) && memory.year>=1950 && memory.year<=new Date().getFullYear()) copy.played_year=memory.year;
+      } catch { /* A missing or unreadable memory is not a date. */ }
+    }
     if (r.igdb_id) add('#'+r.igdb_id,copy);
     for (const title of new Set([r.title,r.copy,r.name])) {
       if (!title) continue;
@@ -137,7 +158,7 @@ function knownGames(db, owned) {
         continue;
       }
       if (p===g.platform || (p==='steam' && g.platform==='pc')) {
-        if (owned && !prev.hidden) owned.push({id:prev.id,title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
+        if (owned && !prev.hidden) owned.push({id:prev.id,...(prev.played_year>=g.year ? {played_year:prev.played_year} : {}),title:g.title,library_title:prev.title,platform:g.platform,year:g.year,release_on:g.release_on,aliases:g.aliases});
         return null;
       }
       if (!copyLabel(p) || p==='other' || (['psn','nintendo'].includes(p) && familyOf(g.platform)===p) ||
@@ -150,6 +171,14 @@ function knownGames(db, owned) {
       ...(possible.size ? {possible:[...possible.values()].sort((a,b)=>a.id-b.id)} : {})};
   };
 }
+// Recognition only. An exact catalog name may suggest its series, but
+// never supplies a release year, a play date or a saved copy's identity.
+export function memorySeries(game) {
+  const hits = catalog().byKey.get(normalizeTitle(game.title));
+  if (!hits?.length || hits.some(h=>h.f.id!==hits[0].f.id)) return game;
+  return {...game,series:hits[0].f.id};
+}
+
 export function missingClassics(db, owned) {
   return classics().map(knownGames(db,owned)).filter(Boolean);
 }
@@ -176,10 +205,11 @@ function edition(g, platform) {
   const release = dates.sort((a,b) => rank(a) - rank(b) || a.y - b.y || (a.date || Infinity) - (b.date || Infinity))[0];
   if (!release) return null;
   const minutes = v => Math.round(v / 60);
-  const time = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely), story:storyOnly(tagsOf(g)) }).main;
+  const times = saneTimes({ main:minutes(g.ttb?.hastily), extra:minutes(g.ttb?.normally), complete:minutes(g.ttb?.completely), story:storyOnly(tagsOf(g)) });
+  const time = times.main;
   const image = g.cover?.image_id;
   const title = g.name.trim();
-  const local = classics().find(c => c.platform === platform && key(c.title) === key(title));
+  const local = classics().find(c => c.platform === platform && c.year===release.y && key(c.title) === key(title));
   const aliases = (Array.isArray(g.alternative_names) ? g.alternative_names : []).map(n => n?.name).filter(n => typeof n === 'string' && n.length <= 200);
   // IGDB can supply a placeholder timestamp for a year, month or quarter.
   const format = release.date_format?.format;
@@ -188,19 +218,24 @@ function edition(g, platform) {
   const exact = format ? /^YYYY[. -]?MM(?:MM)?[. -]?DD$/i.test(format) : release.category === 0;
   const day = exact && Number.isSafeInteger(release.date) && release.date > 0 && new Date(release.date * 1000).getUTCFullYear() === release.y
     ? calendarDay(release.date * 1000) : null;
-  const release_on = day || (local?.year === release.y ? local.release_on : null);
+  const release_on = day || local?.release_on || null;
+  const same = local && (!local.release_on || local.release_on===release_on) ? local : null;
   return distinguish({ platform, title, release_on, year: release.y, region: release.release_region?.region || 'First known release',
-    cue: local?.cue || (Array.isArray(g.genres) ? g.genres : []).map(x => x?.name).filter(Boolean).slice(0,2).join(' · '),
+    cue: same?.cue || (Array.isArray(g.genres) ? g.genres : []).map(x => x?.name).filter(Boolean).slice(0,2).join(' · '),
     cover_url: typeof image === 'string' && /^[a-zA-Z0-9_-]+$/.test(image) ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${image}.jpg` : null,
-    igdb_id: g.id, hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : local?.hours || null,
-    aliases: [...new Set([...(local?.aliases || []), ...aliases])] }, g.first_release_date ? new Date(g.first_release_date * 1000).getUTCFullYear() : release.y);
+    igdb_id: g.id, hours: time ? String(Math.max(.5, Math.round(time / 30) / 2)) : same?.hours || null,
+    ...(times.extra && times.extra>time ? {extra_minutes:times.extra} : {}),
+    ...(times.complete && times.complete>=Math.max(time||0,times.extra||0) ? {complete_minutes:times.complete} : {}),
+    ...(time ? {story_minutes:time} : {}),
+    aliases: [...new Set([...(same?.aliases || []), ...aliases])] }, g.first_release_date ? new Date(g.first_release_date * 1000).getUTCFullYear() : release.y);
 }
 
 export async function discoverClassics(db, igdb, params) {
   const platform = params.platform;
   const year = Number(params.year || 0), page = Number(params.page || 0), size = 40;
   const query = String(params.q || '').trim();
-  if (!Object.hasOwn(ids,platform) || !Number.isInteger(page) || page < 0 || page > 99 || query.length > 90 ||
+  const across = platform==='all' && query.length>=2;
+  if ((!across && !Object.hasOwn(ids,platform)) || !Number.isInteger(page) || page < 0 || page > 99 || query.length > 90 ||
     /\p{Cc}/u.test(query) || (params.year && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear()))) {
     throw new HttpError(400,'Choose a system, release year or shorter title.');
   }
@@ -209,7 +244,7 @@ export async function discoverClassics(db, igdb, params) {
   const k = JSON.stringify([platform,year,query,page]);
   let entry = pages.get(k);
   if (!entry || entry.until <= Date.now()) {
-    const result = igdb.browseReleases({ ids:ids[platform], query, year, page, size });
+    const result = igdb.browseReleases({ ids:across ? [...systemsById.keys()] : ids[platform], query, year, page, size });
     entry = { result, until:Date.now() + 600000 };
     keep(pages,k,entry,24);
   }
@@ -221,22 +256,37 @@ export async function discoverClassics(db, igdb, params) {
   }
   const missing = knownGames(db);
   const items = [], seen = new Set();
-  for (const record of records) {
-    const candidate = edition(record, platform);
+  for (const record of records) for (const system of across ? releaseSystems(record) : [platform]) {
+    const candidate = edition(record, system);
     const game = candidate && missing(candidate);
-    if (!game || (year && game.year !== year) || seen.has(game.igdb_id)) continue;
-    seen.add(game.igdb_id);
-    keep(choices, platform + ':' + record.id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
+    if (!game || (year && game.year !== year)) continue;
+    const id = system + ':' + record.id;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    keep(choices, id, { game:candidate, record:game.cover_url ? record : {...record,cover:null} }, 3000);
     items.push(game);
   }
   return { items, more:records.length === size && page < 99 };
 }
 
-export function checkMemories(db, rows, igdb) {
+// Retain only releases verified by this library's provider. Never accept
+// provider metadata supplied by the browser as evidence for a later save.
+export function draftRelease(igdb, id) {
+  return igdb?.configured() && cacheFor(igdb).choices.get(id);
+}
+export function draftCards(db, releases) {
+  const missing=knownGames(db);
+  return Object.values(releases).map(x=>missing(x.game) || {...x.game,unavailable:true});
+}
+
+export function checkMemories(db, rows, igdb, retained={}) {
   const missing = knownGames(db);
   const selected = new Map(), matched = new Set();
   const verified = rows.map((row,pickIndex) => {
-    const choice = row.igdb_id != null && igdb?.configured() && cacheFor(igdb).choices.get(row.platform + ':' + row.igdb_id);
+    const ref=row.platform+':'+row.igdb_id;
+    // A previously verified selection remains reviewable if the library
+    // has since disconnected the catalog. A new id still needs a lookup.
+    const choice = row.igdb_id != null && (draftRelease(igdb,ref) || retained[ref]);
     const found = row.igdb_id == null ? classics().find(g => g.title === row.title && g.platform === row.platform) : choice?.game;
     const game = found && missing(found);
     const identities = game ? [game.title,...game.aliases].map(key).filter(Boolean).map(k=>row.platform+':'+k+':'+(game.release || '')) : [];
@@ -284,36 +334,50 @@ export function checkMemories(db, rows, igdb) {
 }
 
 // Keep the precision of the memory distinct from the interval usable by the chart.
-/** The thirds of a year a remembered play can be put in: first and last month. */
-export const MEMORY_PARTS = { early:[1,4], mid:[5,8], late:[9,12] };
 export function dateMemory(p, game, row, now) {
   // until: "I played it until 2004", the last year of a play that began in `year`. The year itself
   // is an answer too, where the hours would run on from a launch day: "no later than that year".
-  // part: the third of the year it was played in. Asked where the launch day is unknown, with the
-  // whole year as the answer when nobody says.
+  // Optional calendar clues constrain play. A gift by itself is only a recollection.
   const launch = !!row.year && row.year === game.year && !!game.release_on;
   const until = row.year && (row.until > row.year || (launch && row.until === row.year)) ? row.until : null;
-  const part = row.year ? MEMORY_PARTS[row.part] || null : null;
+  const part = knownPart(row.part) ? row.part : null;
+  if (part && (!validPart(part,row.year,game.release_on,now) || (fixedPart(part) && row.until!=null)))
+    throw new HttpError(400,'Choose a period after '+game.title+' came out and before today, or leave the dates blank.',{field:'part'});
+  const range = periodBounds(part,row.year,game.release_on);
   p.memory = { platform:game.platform, year:row.year || null, ...(until ? {until} : {}), ...(part ? {part:row.part} : {}), release_on:game.release_on, release_year:game.year };
+  if (row.gift_year!=null) {
+    if (!Number.isInteger(row.gift_year) || !(row.gift_year>=game.year && row.gift_year<row.year) ||
+        part || !validPart('gift',row.gift_year,game.release_on,now))
+      throw new HttpError(400,'Choose a Christmas after release and before the year you played.',{field:'part'});
+    p.memory.gift_year=row.gift_year;
+    if (p.status_year===undefined) p.status_year=null;
+  }
+  // Getting a game gives an earliest possible start, never a play or finish date.
+  if (part==='gift') {
+    p.memory.gift_year=row.year || null;
+    p.memory.year=null;
+    p.start=p.end=p.status_year=null;
+    p.undated=true;
+    return;
+  }
+  if (fixedPart(part) && p.status_year===undefined) p.status_year=null;
   if (!p.start && !p.end) p.undated = true;
   if (row.year) {
-    p.start = localDay(row.year+'-'+String(part ? part[0] : 1).padStart(2,'0')+'-01');
-    if (launch && part && part[1] < Number(game.release_on.slice(5,7))) {
-      throw new HttpError(400, game.title + ' came out on ' + game.release_on + '. Choose a later part of the year.', {field:'part'});
-    }
+    p.start = range?.start ?? localDay(row.year+'-01-01');
     if (launch) p.start = Math.max(p.start,localDay(game.release_on));
-    const last = new Date(until || row.year, until || !part ? 12 : part[1], 1).getTime()-1;
+    const last = !until && range ? range.end : new Date(until || row.year,12,1).getTime()-1;
+    if (p.start>last) throw new HttpError(400,'That period ended before this game came out.',{field:'part'});
     // Only from a launch day do many hours run on (launchPlayEnd): nobody chose that day. A year,
     // a part of one or a last year that was chosen is kept, and so is a finish already dated
     // (finish_by: the play does not run past the year the game was finished in).
     let end = last;
-    if (launch && !until) {
+    if (launch && !until && !range) {
       end = launchPlayEnd(p.start,p.minutes,last);
       if (row.finish_by >= row.year) end = Math.max(last,Math.min(end,new Date(row.finish_by+1,0,1).getTime()-1));
     }
     p.end = Math.min(now,end);
     if (p.start <= now && p.minutes > Math.floor((p.end-p.start+1)/60000)) {
-      throw new HttpError(400, game.title+' has more hours than fit in '+(until > row.year ? row.year+' to '+until : row.year)+'. Check the hours, or choose Not sure to count them without dates.');
+      throw new HttpError(400, game.title+' has more hours than fit in '+(part ? 'the selected period' : until > row.year ? row.year+' to '+until : row.year)+'. Choose a longer period or check your hours.');
     }
   } else if (!p.start && p.end && game.release_on) {
     p.start = localDay(game.release_on);
@@ -331,7 +395,7 @@ export function memoryYearOptions(e, h = JSON.parse(e.hist || '{}')) {
   const game=shelfGame(platform,e.title);
   const release=knownLaunch(e) || (game && (game.release_on || String(game.year))) || null;
   const year=m.memory?.year ?? (h.manual?.start ? new Date(h.manual.start).getFullYear() : null);
-  const min=Number(release?.slice(0,4)) || LAUNCH[platform] || 1950;
+  const min=Math.max(Number(release?.slice(0,4)) || LAUNCH[platform] || 1950,m.memory?.gift_year || 0);
   const max=new Date(Math.min(h.tracking_start || e.first_seen_at || Date.now(),Date.now())).getFullYear();
   return {year,min,max,release,platform};
 }
@@ -355,10 +419,16 @@ export function setMemoryYear(e,h,b,finishBy=null) {
   const now=Math.min(h.tracking_start || e.first_seen_at || Date.now(),Date.now());
   // (the part of the year and the last year you gave stay with the play where they still fit)
   const was=JSON.parse(e.meta || '{}').memory || {};
-  if (year) dateMemory(p,game,{year,part:was.part,until:was.until >= year ? was.until : null,finish_by:finishBy},now);
+  const clue=was.gift_year ? (year===was.gift_year ? 'christmas' : null) :
+    (launchPart(was.part) && year!==releaseYear) || was.part==='gift' ? null : was.part;
+  if (year) dateMemory(p,game,{year,part:clue,until:was.until >= year ? was.until : null,finish_by:finishBy},now);
   h.manual=p.start ? {start:p.start,end:p.end,coarse:true,year_only:true} : null;
   h.mode=p.start ? 'auto' : 'undated';
   const meta=JSON.parse(e.meta || '{}');
   meta.memory=p.memory || {platform:o.platform,year:null,release_on:game.release_on,release_year:releaseYear};
+  if (was.gift_year) {
+    meta.memory.gift_year=was.gift_year;
+    if (!year) meta.memory.part='gift';
+  } else if (!year && validPart(was.part,null,game.release_on,now)) meta.memory.part=was.part;
   return meta;
 }

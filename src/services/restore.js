@@ -140,6 +140,8 @@ function replace(db, source) {
     SELECT 'retired_change_id', CAST(MAX(id) AS TEXT) FROM changes HAVING MAX(id) IS NOT NULL
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
     WHERE CAST(settings.value AS INTEGER) < CAST(excluded.value AS INTEGER)`);
+  // Never attach a pending batch (or another tab's revision) to a replacement library.
+  db.exec('UPDATE remember_draft SET previous=NULL,revision=lower(hex(randomblob(16))),saved_at=NULL,picks=0,maybes=0,data=NULL,releases=NULL');
   db.exec('DELETE FROM changes; DELETE FROM presence; DELETE FROM entries; DELETE FROM games; DELETE FROM dismissed_duplicates;');
   for (const table of [...tables, ...quiet]) {
     const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name);

@@ -34,10 +34,11 @@ for (const runtime of ['server','ios']) {
     assert.equal(await melee.locator('.mem-window').innerText(),'10h, all in Dec 2001.');
     await melee.locator('[data-hours]').fill('80');
     assert.equal(await melee.locator('.mem-window').innerText(),'80h, spread from Dec 2001 to May 2002.');
-    // hours that run into the next year say so where I can see and change it, and the finish follows
+    // hours that run into the next year say so where I can see and change it, without choosing my finish
     const until = melee.locator('.mem-until-front [data-until]');
     assert.equal(await until.locator('option:checked').innerText(),'About May 2002');
-    assert.equal(await melee.getByLabel('I beat it in 2002').isChecked(),true);
+    assert.equal(await melee.getByLabel('When did you beat it?').inputValue(),'');
+    await melee.getByLabel('When did you beat it?').selectOption('2002');
     assert.equal(await melee.locator('.mem-result-note').innerText(),'You beat it in 2002.');
     await until.selectOption({label:'The end of 2001'});
     assert.equal(await melee.locator('.mem-window').innerText(),'80h, all in Dec 2001.');

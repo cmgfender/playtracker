@@ -143,10 +143,11 @@ export const moreGames = {
     [2001,'The Legend of Zelda: Oracle of Seasons','Changing the weather']
   ],
   gba: [
-    [2001,'Golden Sun','Puzzles with Psynergy'],
+    [2001,'Golden Sun','Isaac and Garet leave Vale. Collect Djinn and solve Psynergy puzzles.','22',['Golden Sun 1']],
     [2001,'Advance Wars','Commanding Orange Star'],
     [2001,'Mario Kart: Super Circuit','Grand Prix on the go'],
     [2002,'Metroid Fusion','A shadow in the space station'],
+    [2003,'Golden Sun: The Lost Age','The sequel with Felix, Jenna and a ship to explore the Eastern Sea.','32',['Golden Sun 2','Golden Sun II','Golden Sun and the Lost Age']],
     [2003,'Pokémon Ruby Version','Exploring Hoenn',null,['Pokemon Ruby']
   ],
     [2003,'Pokémon Sapphire Version','Diving beneath the sea',null,['Pokemon Sapphire']
@@ -167,6 +168,7 @@ export const moreGames = {
   ],
     [2007,'The Legend of Zelda: Phantom Hourglass','Drawing sea routes with a stylus'],
     [2008,'Professor Layton and the Curious Village','Puzzles in St. Mystere'],
+    [2010,'Golden Sun: Dark Dawn','Matthew and a new generation, thirty years later.','28',['Golden Sun 3','Golden Sun III']],
     [2010,'Pokémon HeartGold Version','The Pokéwalker',null,['Pokemon HeartGold']]
   ],
   '3ds': [

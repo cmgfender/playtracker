@@ -577,9 +577,15 @@ test('320px phone retains PS2 drafts across tabs, clears saved choices and shows
     assert.equal(await page.locator('.mem-tray').isVisible(), false);
     await tab('/library'); // (back to the tab's first page as it was left: Tidy up)
     await page.waitForURL('**/librarian');
+    // The URL changes before the transition takes its snapshot. The old
+    // Remember screen still passes the generic readiness check then.
+    // Scroll the actual Tidy up page so the next tap opens Library.
+    await page.locator('#view').getByRole('heading',{name:'Tidy up',level:1,exact:true}).waitFor();
     await waitView(page);
     await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => window.scrollY <= 2);
     await tab('/library');
+    await page.waitForURL('**/library');
     await page.getByText('2 games · 13h 30m total').waitFor();
     await page.locator('.top-more').click();
     await page.locator('#view a[href="/settings"]').click();

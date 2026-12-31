@@ -57,9 +57,9 @@ for (const runtime of ['server','ios']) {
     assert.equal(days.minutes,80*60);
     assert.ok(days.first >= '2001-12-03' && days.last > '2002-04-01' && days.last <= '2002-05-11',JSON.stringify(days));
     assert.ok(days.most <= 60,JSON.stringify(days));
-    // the year you gave still names the play, and the finish is dated where the play ends
+    // The explicit 2002 finish above is honored. The UI cannot infer it from the hours.
     assert.equal(s.db.prepare('SELECT beaten_on FROM games').get().beaten_on,'2002');
-    assert.deepEqual(memoryFinish({game:melee,status:'beaten',year:'2001',hours:'80'}),{years:[2002],choose:false,value:2002});
+    assert.deepEqual(memoryFinish({game:melee,status:'beaten',year:'2001',hours:'80'}),{years:[2001,2002],choose:true,value:null});
     assert.equal(JSON.parse(e.meta).memory.year,2001);
     assert.deepEqual(invariantViolations(s.db),[]);
     await s.ok('/changes/'+big.change.id+'/undo',post({}));
