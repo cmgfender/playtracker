@@ -1,3 +1,4 @@
+import { PLAYED_ON } from './playedon.js';
 import { matches, matchScore, normalizeTitle, numbers, plusName, similarity } from './titles.js';
 import { catalog, yearless } from './franchises/catalog.js';
 import { releaseOf, splitSystem } from './franchises/parts.js';
@@ -102,7 +103,7 @@ const releaseMark = key => (key.match(REMASTER)?.[0]?.replace(/^remastered$/, 'r
   (/(?:^| )x(?: |$)/.test(key) ? ' x' : '');
 
 const PLATFORM_NAMES = { __proto__: null, steam: 'Steam', xbox: 'Xbox', psn: 'PlayStation', retroachievements: 'RetroAchievements', romm: 'RomM', gamevault: 'GameVault', lichess: 'Lichess', guildwars2: 'Guild Wars 2', questarr: 'Questarr', chesscom: 'Chess.com', activitywatch: 'ActivityWatch', gamescrobbler: 'GameScrobbler', tetrio: 'TETR.IO', drop: 'Drop', gaseous: 'Gaseous', onlinego: 'Online-Go', homeassistant: 'Home Assistant', rescuetime: 'RescueTime', zaparoo: 'Zaparoo', muos: 'muOS', lishogi: 'Lishogi', tachi: 'Tachi', itch: 'itch.io', nintendo: 'Nintendo Switch', switch: 'Nintendo Switch', epic: 'Epic', gog: 'GOG', pc: 'PC', custom: 'a custom source' };
-const platformName = (p) => PLATFORM_NAMES[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
+const platformName = (p) => PLATFORM_NAMES[p] || PLAYED_ON[p] || String(p).replace(/^\w/, (c) => c.toUpperCase());
 
 // the least time each of two copies holds for them to count anything twice
 const DOUBLE_MIN = 10;

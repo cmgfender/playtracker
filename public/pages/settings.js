@@ -980,11 +980,12 @@ Celeste,PC,1:30</pre>
     clearTimeout(layoutTimer);
     const patch = changedLooks(b.dataset.defaults, state.settings, s.display_defaults);
     const was = Object.fromEntries(Object.keys(patch).map((k) => [k, state.settings[k]]));
-    const put = async (values) => { await saveSettings(values); if (location.pathname === '/settings') await rerender(); };
     b.disabled = true;
     try {
-      await put(patch);
-      toast('Back to defaults', { action: { label: 'Undo', run: () => put(was).catch(fail) } });
+      await saveSettings(patch);
+      if (!stale()) await rerender();
+      // (the page you are on by then is drawn again: Today's sections and how hours are written are part of it)
+      toast('Back to defaults', { action: { label: 'Undo', run: () => saveSettings(was).then(() => rerender()).catch(fail) } });
     } catch (e) { b.disabled = false; fail(e); }
   }));
   dropFiles($('#import'), $('#imp-file'));

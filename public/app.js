@@ -32,7 +32,7 @@ export function fmtMin(m, { short = false, precise = false } = {}) {
   if (m < 60) return `${m}m`;
   if (state.settings?.time_format === 'decimal') {
     const h = m / 60;
-    return short || (!precise && h >= 100) ? `${Math.round(h).toLocaleString()}h` : `${h.toFixed(1).replace(/\.0$/, '')}h`;
+    return short || (!precise && h >= 100) ? `${Math.round(h).toLocaleString()}h` : `${Number(h.toFixed(1)).toLocaleString()}h`;
   }
   const h = Math.floor(m / 60);
   const r = m % 60;

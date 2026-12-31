@@ -516,7 +516,10 @@ function career(db, now, today, { names: series, notAGame }, marked, finished) {
     for (const [id, m] of lifeGame) for (const h of crossed('game_hours', (gameMinutes.get(id) || 0) / 60, m / 60)) hit('game_hours', h, null, titles.get(id), gameRef(id));
     for (const [p, m] of lifePlat) if (PLATFORM[p]) for (const h of crossed('platform_hours', (platMinutes.get(p) || 0) / 60, m / 60)) hit('platform_hours', h, null, platformName(p));
     ahead('hours', lifeAll / 60);
-    ahead('year_hours', (byYear.get(today.slice(0, 4))?.m || 0) / 60, today.slice(0, 4));
+    // (not one that every hour left of the year would not reach: 40 hours on December 30)
+    const thisYear = today.slice(0, 4); const yearHours = (byYear.get(thisYear)?.m || 0) / 60;
+    const hoursLeft = Math.round((parseDay(`${Number(thisYear) + 1}-01-01`) - parseDay(today)) / DAY) * 24;
+    if (nextMark(MARKS.year_hours, yearHours) - yearHours <= hoursLeft) ahead('year_hours', yearHours, thisYear);
 
     // ---- the library: games played, platforms, decades of releases, old games, launch days
     // a platform's first day: its first dated day of play
