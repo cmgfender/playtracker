@@ -139,11 +139,19 @@ describe('accessibility checklists', UI, () => {
     try {
       await page.locator('main #login-form').waitFor();
       assert.equal(await page.locator('h1').textContent(), 'Sign in to Vestigo');
-      await page.locator('#login-password').fill('wrong');
+      const input = page.locator('#login-password');
+      await page.route('**/auth/login', route => route.abort(), { times: 1 });
+      await input.fill('secret99');
+      await page.keyboard.press('Enter');
+      await page.locator('#login-error', { hasText: 'Can’t reach the server' }).waitFor();
+      assert.equal(await input.getAttribute('aria-invalid'), null);
+      await input.fill('wrong');
       await page.keyboard.press('Enter');
       await page.locator('#login-error', { hasText: 'Wrong password' }).waitFor();
       assert.equal(await page.locator('#login-password').getAttribute('aria-invalid'), 'true');
-      await page.locator('#login-password').fill('secret99');
+      await input.fill('secret99');
+      assert.equal(await input.getAttribute('aria-invalid'), null);
+      assert.equal(await page.locator('#login-error').textContent(), '');
       await page.keyboard.press('Enter');
       await page.locator('#view h1', { hasText: 'Library' }).waitFor();
       await h.settle();

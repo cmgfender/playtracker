@@ -14,14 +14,14 @@ import { SCHEMA_VERSION } from '../src/db.js';
 const owner = { household:'The Back Row', name:'Alex', password:'Alex reads here', current:'Example server', device:'Shared tablet' };
 const sam = { name:'Sam', password:'Sam plays here', device:'Phone' };
 const quiet = { info(){}, warn(){}, error(){} };
-async function fixture(t) {
+async function fixture(t, serverPassword=owner.current) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-family-'));
   const dbFile = path.join(folder, 'vestigo.db');
   const dir = dbFile + '.household';
   let app, base;
   async function restart(file = dbFile) {
     app?.close();
-    app = createApp({ dbFile:file, password:owner.current, scheduler:false, log:quiet });
+    app = createApp({ dbFile:file, password:serverPassword, scheduler:false, log:quiet });
     await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
     base = 'http://127.0.0.1:' + app.server.address().port + '/api/v1/';
   }
@@ -60,6 +60,15 @@ async function fixture(t) {
   }
   return { alex:client(), client, base:() => base, restart, stop:()=>app.close(), dir, dbFile, root:app.app };
 }
+
+test('the longest supported solo password works through setup and the first private unlock', async t => {
+  const current='p'.repeat(1024);
+  const { alex, client }=await fixture(t,current);
+  await alex.request('auth/login',{password:current});
+  await alex.act('setup',{...owner,current});
+  const result=await client().act('unlock',{name:owner.name,password:owner.password,device:'My phone'});
+  assert.equal(result.me.name,owner.name);
+});
 
 test('solo library survives a failed recovery copy, migration and restart. A server cookie is not a member grant', async t => {
   const {alex, client, restart, dir} = await fixture(t);
