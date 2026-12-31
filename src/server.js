@@ -395,7 +395,7 @@ export function createApp({ dbFile, password, passwordEnv, log: rawLog, schedule
   try { spreadOldMemories(db, settings.all()); } catch (e) { log.warn?.(`Spreading remembered plays again failed: ${e.message}`); }
   // games saved twice, once for each console, before 1.3.2: on one page, once, each with its own Undo
   try {
-    const joined = joinSplitPages(db);
+    const joined = joinSplitPages(db, log);
     if (joined) log.info?.(`Joined ${joined} ${joined === 1 ? 'page' : 'pages'} that held one game on another console`);
   } catch (e) { log.warn?.(`Joining the pages of one game failed: ${e.message}`); }
   const backups = new Backups({ db, dbFile, settings, log: log.scoped('backup'), compress: runtime === 'server' });

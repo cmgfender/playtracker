@@ -221,4 +221,32 @@ for (const runtime of ['server','ios']) {
     assert.equal(s.minutes(),120);
     assert.deepEqual(invariantViolations(s.db),[]);
   });
+
+  test(runtime+' • one damaged page does not stop the repair of the others, and the repair still runs once', async t => {
+    const s = await setup(t,runtime);
+    for (const title of ['Mortal Kombat II','NBA Jam']) for (const platform of ['snes','genesis']) await s.ok(bulk,save({ title, platform, same_game:false, minutes:60 }));
+    s.db.prepare("UPDATE entries SET meta=json_remove(meta,'$.memory.apart')").run();
+    // (as 1.3.1 left them; the damaged one comes first)
+    const [bad, good] = ['Mortal Kombat II','NBA Jam'].map(title => {
+      const { id } = s.db.prepare("SELECT g.id FROM games g JOIN entries e ON e.game_id=g.id WHERE e.title LIKE ? ORDER BY g.id").get(title+'%');
+      s.db.prepare("UPDATE games SET title=?,norm_title=?,merge_locked=1 WHERE id=?").run(title+' (SNES)',title.toLowerCase()+' snes',id);
+      s.db.prepare("UPDATE entries SET title=? WHERE game_id=?").run(title+' (SNES)',id);
+      return id;
+    });
+    assert.ok(bad < good);
+    const { meta } = s.db.prepare('SELECT meta FROM entries WHERE game_id=?').get(bad);
+    s.db.prepare('UPDATE entries SET meta=? WHERE game_id=?').run('{damaged',bad);
+    s.db.prepare('DELETE FROM settings WHERE key=?').run(PAGES_JOINED);
+    const said = [];
+    assert.equal(joinSplitPages(s.db,{ warn:m => said.push(m) }),1);
+    // (the damaged page, and the other half of the pair, which reads it)
+    assert.equal(said.length,2);
+    assert.ok(s.db.prepare('SELECT 1 FROM settings WHERE key=?').get(PAGES_JOINED));
+    assert.equal(s.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'NBA Jam%'").get().n,1);
+    assert.equal(joinSplitPages(s.db),0);
+    s.db.prepare('UPDATE entries SET meta=? WHERE game_id=?').run(meta,bad);
+    assert.equal(s.db.prepare("SELECT COUNT(*) n FROM games WHERE title LIKE 'Mortal Kombat II%'").get().n,2);
+    assert.equal(s.minutes(),240);
+    assert.deepEqual(invariantViolations(s.db),[]);
+  });
 }
