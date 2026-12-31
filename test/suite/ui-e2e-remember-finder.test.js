@@ -63,6 +63,8 @@ for (const runtime of ['server','ios']) {
     await page.locator('[data-system=all]').click();
     await find.fill('Golden Sun');
     await page.locator('.mem-match').nth(1).waitFor();
+    // the console is on a line of its own, not run into the name
+    assert.match(await page.locator('.mem-match').first().innerText(),/^Golden Sun[^\n]*\n+Game Boy Advance/);
     assert.equal(await page.locator('.mem-list article').count(),1);
     assert.deepEqual(invariantViolations(s.db),[]);
     assert.deepEqual(rec.pageErrors,[]);
