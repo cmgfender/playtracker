@@ -94,7 +94,14 @@ node --test --test-concurrency=1 test/suite/ui-e2e-{my-systems,quick-log,librari
 
 ### Verification
 
-- Node 26.15.1 passed 1,920 related checks, zero skipped, including two full database reopen paths, review rollback, stale revisions, Undo, invalid inputs, missing provider cache and an embedded backup restore. An additional two-member household test passed after restart. The local API harness used an in-process transport because local listener creation was unavailable. Lint and type checks passed.
+- Node 26.15.1 passed 1,921 related checks, zero skipped, including two full database reopen paths, review rollback, stale revisions, Undo, invalid inputs, missing provider cache and an embedded backup restore. An additional two-member household test passed after restart. The local API harness used an in-process transport because local listener creation was unavailable. Lint and type checks passed.
 - Ran six page walkthroughs on each of the server and embedded iPhone runtimes, with synthetic data. Reopened on the second page of 30 picks across 15 systems, in a filtered Game Boy Advance search, while editing game 30 and on a later catalog set out of 48 extra releases. The long batch saved 74 hours once and undid cleanly.
 - Reopened both Golden Sun editors with a Christmas play window, 22 and 37 hours, a routine, a rating and Advance Wars as a Maybe. Checked two consecutive review reloads, a separate later save of the Maybe, declined duplicate hours after sync, a lost connection, retry and an older tab after a clear. No game was added by resuming.
 - In desktop Safari, closed and reopened an isolated preview tab with Golden Sun beaten, 22 hours and Advance Wars as a Maybe. Pause and Continue returned to the same Maybes screen. This preview simulates storage. The database tests above exercise actual persistence. Browser automation for the integrated app is in CI. No physical phone or production library was used.
+
+### Return to an edit
+
+- The last removal lost its Undo option when the screen closed. Preserve one removed answer and its original position until it is restored, superseded, saved or cleared. Returning from review also restores the original pick filter, page and scroll offset. A confirmed Maybe no longer causes a leave warning or holds up an automatic update.
+- Repeated the 30-pick walkthrough on both engines. Reopened between removing Golden Sun and restoring its 22 hours. Reopened a review launched from the PlayStation 3 filter, went Back and found the same two results.
+- In a separate layout simulation, changed the card spacing from 300 to 410 pixels during a restart. Both engines kept Advance Wars at its original 47-pixel inset. The series return, title search and Maybes shortcut also passed.
+- Exercised all 658 built-in titles in 50 mixed drafts per engine, with all 88 systems and five database restarts per engine. Compared ordered pick references, hours, years, ratings, statuses, Maybe references, systems, stage and page. No game was added.

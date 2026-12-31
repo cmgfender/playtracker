@@ -2420,14 +2420,15 @@ async function probeServer() {
   if (state.offline) scheduleReconnect();
 }
 // Mobile browsers can suspend timers as soon as the app is backgrounded.
-// A batch can span several trips to other pages. Keep the same document
-// through an update until the player saves or removes their choices.
-const unsavedMemories = () => !!(state.memoryDraft?.picks?.size || state.memoryDraft?.saving ||
-  state.memoryDraft?.writer?.pending || state.memoryDraft?.writer?.error);
-window.addEventListener('beforeunload', e => {
+// Confirmed drafts survive app updates. A Maybe can stay undecided for
+// months, so only unconfirmed work should hold up an automatic refresh.
+function unsavedMemories() {
   const draft=state.memoryDraft;
-  if (state.noteDrafts?.size || draft?.saving || draft?.writer?.pending || draft?.writer?.error ||
-      (!draft?.writer && (draft?.picks?.size || state.memoryLater?.size))) { e.preventDefault(); e.returnValue = true; }
+  return draft?.saving || draft?.writer?.pending || draft?.writer?.error ||
+    (draft && !draft.writer && (draft.picks?.size || state.memoryLater?.size));
+}
+window.addEventListener('beforeunload', e => {
+  if (state.noteDrafts?.size || unsavedMemories()) { e.preventDefault(); e.returnValue = true; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -2506,7 +2507,7 @@ async function lookForUpdate() {
 /** Loads the page at the new address whole, unless that would lose something: a note being saved, an Undo on offer. */
 function renewed() {
   lookForUpdate();
-  if (!newer || state.noteDrafts?.size || unsavedMemories() || state.memoryLater?.size || state.savedMemory || $('#toasts .toast-act')) return false;
+  if (!newer || state.noteDrafts?.size || unsavedMemories() || state.savedMemory || $('#toasts .toast-act')) return false;
   // once for each update: something in between that keeps an old copy must not load every page twice
   try {
     if (sessionStorage.getItem('vestigo-files') === newer) return false;

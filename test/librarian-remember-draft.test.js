@@ -158,3 +158,27 @@ test('Remember draft • serialize saves, retry the newest edit, refuse stale wr
   await assert.rejects(w.flush(6),/Newer/);
   assert.equal(calls.length,5);
 });
+
+test('Remember draft • retain the last removal for Undo and the view behind review, then forget both on save',async t=>{
+  const {s,restart,revision,pick,data}=await fixture(t,'server');
+  const sequel=(await s.ok('/librarian/classics')).items.find(g=>g.title==='Golden Sun: The Lost Age');
+  const removed={index:1,pick:draftPick({...answer(sequel),year:'2003',hours:'37'})};
+  const summary=await s.ok(draftPath,post({revision,data:{...data,removed,fromPicks:true,filter:'GBA SP',browseY:153}}));
+  assert.equal(summary.picks,1);
+  const next=await restart();
+  const draft=await next.ok(draftPath);
+  assert.ok(draft.catalog.some(g=>g.title===sequel.title));
+  assert.equal(draft.data.removed.pick.hours,'37');
+  assert.equal(draft.data.fromPicks,true);
+  assert.equal(draft.data.filter,'GBA SP');
+  assert.equal(draft.data.browseY,153);
+  const body=preview(summary.revision,pick);
+  await next.ok(bulk+'?dry_run=true',post(body));
+  assert.deepEqual(await next.ok(draftPath),draft);
+  await next.ok(bulk,post(body));
+  const after=await next.ok(draftPath);
+  assert.equal(after.data.removed,undefined);
+  assert.equal(after.data.fromPicks,false);
+  assert.equal(after.data.filter,'');
+  assert.equal(count(next,'games'),1);
+});

@@ -36,7 +36,7 @@ function normalize(raw, igdb, previous) {
     used.add(id);
     return ref(id);
   };
-  const picks=list(raw.picks,2000).map(p=>{
+  const answer=p=>{
     if (!p || ![null,'playing','paused','dropped','beaten','completed'].includes(p.status ?? null)) invalid();
     if (p.part && !knownPart(p.part)) invalid();
     const routine=p.routine;
@@ -48,15 +48,18 @@ function normalize(raw, igdb, previous) {
       copies:text(p.copies ?? '',4096),
       ...(routine ? {routine:{open:!!routine.open,unit:routine.unit==='months'?'months':'weeks',
         times:number(routine.times),minutes:number(routine.minutes),length:number(routine.length)}} : {})};
-  });
+  };
+  const picks=list(raw.picks,2000).map(answer);
   const maybes=list(raw.maybes,4000).map(unique);
+  const removed=raw.removed ? {index:count(raw.removed.index,2000),pick:answer(raw.removed.pick)} : null;
   const ids=list(raw.route?.ids,hardware.size).map(system);
   const positions=Object.fromEntries(ids.map(id=>[id,count(raw.route.positions?.[id] ?? 0,999)]));
-  const data={v:1,picks,maybes,skipped:list(raw.skipped || [],5000).map(x=>text(x,512)),
+  const data={v:1,picks,maybes,...(removed ? {removed} : {}),skipped:list(raw.skipped || [],5000).map(x=>text(x,512)),
     route:{ids,active:ids.includes(raw.route.active)?raw.route.active:ids[0],positions},
     platform:raw.platform==='all'?'all':system(raw.platform),
     touring:!!raw.touring,deciding:!!raw.deciding,expanded:!!raw.expanded,by:!!raw.by,
     query:text(raw.query ?? '',90),year:year(raw.year),filter:text(raw.filter ?? '',90),
+    fromPicks:!!raw.fromPicks,browseY:count(raw.browseY ?? 0,10000000),focused:!!raw.focused,
     stage:['picks','review','systems'].includes(raw.stage) ? raw.stage : 'browse',
     ...(raw.stage==='systems'?{choosing:list(raw.choosing,hardware.size).map(system),selector:text(raw.selector ?? '',1200)}:{}),
     offset:count(raw.offset ?? 0,2000),limit:count(raw.limit ?? 24,10000),
@@ -83,6 +86,7 @@ export function readDraft(db) {
   // read-only identification for its draft answers without exposing the
   // library entry (which could be hidden).
   const ids=data ? [...data.picks.map(p=>p.ref),...data.maybes] : [];
+  if (data?.removed) ids.push(data.removed.pick.ref);
   const catalog=ids.map(id=>builtIn.get(id)).filter(Boolean);
   return {revision,data,games,catalog};
 }
@@ -114,6 +118,7 @@ export function consumeDraft(db,igdb,revision,rows) {
     if (data.picks[i].ref!==id) conflict();
   }
   const keep=data.maybes.length || data.route.ids.length || data.skipped.length;
-  put(db,normalize(keep ? {...data,picks:[],stage:'browse',filter:'',offset:0,deciding:false,scroll:0,anchor:null} : null,igdb,releases));
+  put(db,normalize(keep ? {...data,picks:[],removed:null,stage:'browse',fromPicks:false,browseY:0,focused:false,
+    filter:'',offset:0,deciding:false,scroll:0,anchor:null} : null,igdb,releases));
   return releases;
 }

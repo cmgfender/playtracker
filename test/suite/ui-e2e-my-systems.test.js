@@ -228,6 +228,9 @@ for(const runtime of ['server','ios']) test('My systems • a long visit with an
   await page.locator('[data-find-pick]').fill('Golden Sun');
   await card('Golden Sun').locator('[data-skip]').click();
   assert.equal(await page.locator('.mem-game').count(),1);
+  await page.locator('.mem-draft').getByText('Draft saved',{exact:true}).waitFor();
+  await page.reload();
+  await waitView(page);
   await click('[data-undo-remove]');
   assert.match(await card('Golden Sun').locator('summary').innerText(),/22h/);
   await click('[data-pick-page="1"]');
@@ -338,7 +341,10 @@ for (const runtime of ['server','ios']) test('My systems • resume drafts, revi
   await page.locator('[data-jump-set]').selectOption('3');
   const games=await page.locator('.mem-game h3').allTextContents();
   await click('[data-pause]');
-  await page.getByRole('link',{name:/Continue with 1 unsaved game/}).click();
+  const resume=page.getByRole('link',{name:/Continue with 1 unsaved game/});
+  await resume.waitFor();
+  assert.equal(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),false);
+  await resume.click();
   await ready();
   assert.deepEqual(await page.locator('.mem-game h3').allTextContents(),games);
   await click('[data-go]');

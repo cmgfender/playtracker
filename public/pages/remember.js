@@ -152,6 +152,14 @@ export async function rememberGames(view, stale) {
   let touring = false, deciding = false, choosing = false, chosen = new Set(), expandedSystems = false;
   let pageOfGames, activeGroup, removed, returnTo;
   expandedSystems=!!place?.expanded;
+  if (place?.removed) {
+    const answer=place.removed.pick;
+    const game=refs.get(answer.ref);
+    if (game && !game.unavailable && !picks.has(key(game)) && !later.has(memorySlot(game))) {
+      const pick={...answer,game,separate:answer.separate && answer.copies===copyEvidence(game)};
+      removed={id:key(game),index:place.removed.index,game,pick};
+    }
+  }
   // Only keep catalog pages in this view. Never persist provider records,
   // titles, picks or history in the device bookmark.
   const visits=new Map();
@@ -1056,7 +1064,11 @@ export async function rememberGames(view, stale) {
     draft.query = search.value;
     ++token;
     clearTimeout(timer);
-    timer = setTimeout(() => { if (!stale()) loadWithFilters(); }, 300);
+    timer = setTimeout(() => {
+      if (stale() || !view.contains(browse)) return;
+      loadWithFilters();
+      trackVisit();
+    }, 300);
   };
   q('input[type=file]').onchange = async e => {
     const file = e.target.files[0];
@@ -1536,7 +1548,7 @@ export async function rememberGames(view, stale) {
           <details><summary class="link">Before and after</summary>${effectHtml(p.effect,p.kind)}</details></div>`;
         approved = body;
         reviewing = true;
-        browseY = window.scrollY;
+        browseY = restoring ? place.browseY || 0 : window.scrollY;
         browse.hidden = true;
         review.hidden = false;
         review.querySelector('h2').focus({preventScroll:true});
@@ -1616,6 +1628,9 @@ export async function rememberGames(view, stale) {
     const pages=touring && pageOfGames?.[route.positions[platform]]?.extra ? batches.map(batch=>batch.map(draftRef)) : [];
     return {v:1,picks:[...picks.values()].map(draftPick),maybes:[...later.values()].map(draftRef),skipped:[...skipped],
       stage,platform,query:search.value,year:filter.value,by,touring,deciding,expanded:expandedSystems,
+      ...(removed ? {removed:{index:removed.index,pick:draftPick(removed.pick)}} : {}),
+      fromPicks:onlyPicked,browseY:reviewing ? Math.max(0,Math.round(browseY || 0)) : 0,
+      focused:browse.classList.contains('mem-target'),
       route:{ids:[...route.ids],active:route.active,positions:{...route.positions}},
       filter:pickSearch.value,offset:pickOffset,limit,pages,more,source:returnTo,
       ...(choosing ? {choosing:[...chosen],selector:selector.value} : {}),...position()};
@@ -1763,6 +1778,8 @@ export async function rememberGames(view, stale) {
     skipped.delete(match.platform + ':' + key(match));
   }
   const resume=place && !requested && !target && !params.has('systems');
+  if (resume && place.focused && items.some(g=>g.platform===platform && g.title===place.query))
+    browse.classList.add('mem-target');
   if (resume && place.pages?.length && route.active===platform) {
     const savedPages=place.pages.map(batch=>batch.map(ref=>refs.get(ref)).filter(g=>g && !g.unavailable));
     visits.set(platform,{batches:savedPages,records:savedPages.flat(),page:savedPages.length-1,more:place.more,
@@ -1783,13 +1800,14 @@ export async function rememberGames(view, stale) {
       selector.value=place.selector;
       drawGrid();
       selectionStatus();
-    } else if (place.stage==='picks' && picks.size) {
+    } else if ((place.stage==='picks' || place.fromPicks) && (picks.size || removed)) {
       onlyPicked=true;
       q('.mem-controls').hidden=q('.mem-sources').hidden=true;
       pickSearch.value=place.filter;
       pickOffset=place.offset;
       draw();
-    } else if (place.stage==='review' && picks.size && !changed) {
+    }
+    if (place.stage==='review' && picks.size && !changed) {
       await go.onclick();
       if (stale()) return;
     }
