@@ -110,14 +110,14 @@ test('a Completed game without a date takes the day its last achievement unlocke
 });
 
 test('since a day: only what is new from then on, with only the time played since', async () => {
-  const old = Date.parse('2024-01-10T12:00:00Z');
-  const add = (title, fields) => { const id = game(title, fields); db.prepare('UPDATE games SET created_at = ? WHERE id = ?').run(fields.created_at ?? old, id); return id; };
+  const old = Date.parse('2024-01-10T12:00:00');
+  const add = (title, fields) => { const id = game(title, fields); db.prepare('UPDATE games SET created_at = ?, updated_at = ? WHERE id = ?').run(fields.created_at ?? old, fields.updated_at ?? old, id); return id; };
   const play = (id, day, minutes) => {
     const entry = db.prepare('SELECT id FROM entries WHERE game_id = ?').get(id).id;
-    const session = Number(db.prepare("INSERT INTO sessions (entry_id, source, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', ?, ?, ?, ?)").run(entry, minutes, Date.parse(`${day}T12:00:00Z`), Date.parse(`${day}T12:00:00Z`) + minutes * 60_000, NOW).lastInsertRowid);
+    const session = Number(db.prepare("INSERT INTO sessions (entry_id, source, minutes, started_at, ended_at, created_at) VALUES (?, 'sync', ?, ?, ?, ?)").run(entry, minutes, Date.parse(`${day}T12:00:00`), Date.parse(`${day}T12:00:00`) + minutes * 60_000, NOW).lastInsertRowid);
     db.prepare("INSERT INTO play_days (session_id, day, entry_id, game_id, platform, minutes, estimated) VALUES (?, ?, ?, ?, 'steam', ?, 0)").run(session, day, entry, id, minutes);
   };
-  const rate = (id, day) => db.prepare('INSERT INTO rating_dates (game_id, rated_at) VALUES (?, ?)').run(id, Date.parse(`${day}T12:00:00Z`));
+  const rate = (id, day) => db.prepare('INSERT INTO rating_dates (game_id, rated_at) VALUES (?, ?)').run(id, Date.parse(`${day}T12:00:00`));
   const on = add('Since playing', { igdb: 701, status: 'playing', copies: [{ minutes: 600 }] });
   play(on, '2026-11-30', 500); play(on, '2026-12-01', 40); play(on, '2026-12-05', 60);
   play(add('Since quiet', { igdb: 702, status: 'playing', copies: [{ minutes: 90 }] }), '2026-11-30', 90);
@@ -128,20 +128,36 @@ test('since a day: only what is new from then on, with only the time played sinc
   add('Since backlog', { igdb: 707, status: 'backlog' });
   rate(add('Since rated', { igdb: 708, status: 'beaten', beaten_on: '2020-02-02', rating: 9, notes: 'Still good' }), '2026-12-02');
   rate(add('Since rated before', { igdb: 709, status: 'beaten', beaten_on: '2020-02-02', rating: 9 }), '2026-11-02');
-  add('Since added', { igdb: 710, status: 'beaten', beaten_on: '2004', rating: 7, copies: [{ minutes: 800 }], created_at: Date.parse('2026-12-04T12:00:00Z') });
+  add('Since added', { igdb: 710, status: 'beaten', beaten_on: '2004', rating: 7, copies: [{ minutes: 800 }], created_at: Date.parse('2026-12-04T12:00:00') });
+  // played on after the end: the hours alone, dated before it, so Ryot keeps it finished, once
+  play(add('Since replayed', { igdb: 711, status: 'beaten', beaten_on: '2025-05-05', copies: [{ minutes: 400 }] }), '2026-12-02', 60);
+  play(add('Since replayed, no day', { igdb: 712, status: 'dropped', copies: [{ minutes: 400 }] }), '2026-12-02', 70);
+  // no day given, but the status was set and it was played since: finished since
+  play(add('Since finished, no day', { igdb: 713, status: 'beaten', copies: [{ minutes: 400 }], updated_at: Date.parse('2026-12-03T12:00:00') }), '2026-12-02', 80);
   const items = ryotHistory(db, { recentFrom: '2026-12-16', since: '2026-12-01', now: NOW }).items.filter((i) => i.title.startsWith('Since'));
   const brief = Object.fromEntries(items.map((i) => [i.title, i.events.map((e) => [e.eventSchemaSlug, e.properties.timeSpent ?? e.properties.rating])]));
   assert.deepEqual(brief, {
     'Since added': [['complete', 800], ['review', 70]],
     'Since finished': [['complete', 30]],
+    'Since finished, no day': [['complete', 80]],
     'Since playing': [['progress', 100]],
     'Since rated': [['review', 90]],
+    'Since replayed': [['progress', 60]],
+    'Since replayed, no day': [['progress', 70]],
   });
-  assert.equal(read().items.filter((i) => i.title.startsWith('Since')).length, 10, 'without a day, everything');
+  const event = (title) => items.find((i) => i.title === title).events[0];
+  assert.equal(event('Since replayed').occurredAt, '2025-05-04T23:59:59.999Z', 'before the day it was beaten');
+  assert.equal(event('Since replayed, no day').occurredAt, '2026-11-30T00:00:00.000Z', 'before the chosen day');
+  // Ryot reads the time as a playthrough's total so far: each later file is a playthrough of its own, or it would add nothing
+  for (const i of items) for (const e of i.events) assert.equal(e.properties.sourceRun, e.eventSchemaSlug === 'review' ? undefined : `vestigo-${at}`, i.title);
+  assert.ok(read().items.every((i) => i.events.every((e) => !e.properties.sourceRun)), 'the whole library needs no name');
+  assert.equal(read().items.filter((i) => i.title.startsWith('Since')).length, 13, 'without a day, everything');
 
   const r = await fetch(`${base}/export/ryot?since=2026-12-01`);
   assert.match(r.headers.get('content-disposition'), /filename="vestigo-ryot-since-2026-12-01\.json"/);
-  assert.equal((await r.json()).filter((i) => i.title.startsWith('Since')).length, 4);
+  assert.equal((await r.json()).filter((i) => i.title.startsWith('Since')).length, 7);
+  const tomorrow = new Date(Date.now() + 86_400_000); // (already today, east of the server)
+  assert.equal((await fetch(`${base}/export/ryot?since=${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`)).status, 200);
   for (const bad of ['2026', '2026-12', '2026-02-31', 'yesterday', '2999-01-01']) assert.equal((await fetch(`${base}/export/ryot?since=${bad}`)).status, 400, bad);
 });
 

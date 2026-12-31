@@ -246,7 +246,7 @@ export function register(r, app, ctx) {
   }, { summary: 'Your games as a CSV Yamtrack imports (Import › Yamtrack there): one row per game, time from every platform added up, IGDB ids where matched, manual entries otherwise', returns: 'text/csv' });
 
   r.get('/api/v1/export/ryot', (c) => {
-    const since = parseDate(c.query.since || null, { what: 'since' });
+    const since = parseDate(c.query.since || null, { what: 'since', now: Date.now() + 86_400_000 }); // (it can be tomorrow already where you are)
     if (since && since.length < 10) throw new HttpError(400, 'since must be a full day, like 2026-12-31');
     const { items } = ryotHistory(db, { recentFrom: recentFromDay(), since });
     c.stream(200, 'application/json; charset=utf-8', { 'Content-Disposition': `attachment; filename="vestigo-ryot${since ? `-since-${since}` : ''}.json"` });

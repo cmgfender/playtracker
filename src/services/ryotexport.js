@@ -11,13 +11,21 @@
 // Imported twice, Ryot adds the history twice: the page says so. So a later file can hold only what is
 // new since a day (`since`), that day included:
 //  - a game added to the library since then goes whole, whenever it was played;
-//  - any other game goes when it was finished or dropped since then, or is played on, with only the
-//    minutes since that day: Ryot has the earlier ones;
+//  - any other game goes when it was finished or dropped since then, or played, with only the minutes
+//    since that day: Ryot adds them to the ones it has;
+//  - play on a game that was already finished or dropped goes as hours alone, dated before that end, so
+//    the game stays finished there and is not finished twice;
 //  - a rating goes when it was given since then, with the notes.
 // A status or a note has no day of its own, so changing only that sends nothing.
+//
+// Ryot takes timeSpent as the total of one playthrough so far, and tells playthroughs apart by `sourceRun`
+// and the game's place in the file. Two files with a game in the same place would be one playthrough, and
+// the smaller number would add nothing: so each later file names its own (tried on Ryot, Dec 2026).
 import { GAME_PLAYED } from './stats.js';
 import { DATE_FIELDS, completedByAchievements, dayOf } from './statusdates.js';
 import { playedOn } from './playedon.js';
+
+const DAY = 86_400_000;
 
 const STATES = {
   playing: { slug: 'progress' },
@@ -44,8 +52,18 @@ function eventsOf(g, now, since) {
   const events = [];
   const whole = !since || g.added >= since;
   // a year or a month counts from its first day: '2026' is not surely after March 2026
-  const news = whole || (state?.date ? !!g[state.date] && `${g[state.date]}-01-01`.slice(0, 10) >= since : state?.slug !== 'backlog' && g.minutesSince > 0);
-  if (!news) { /* Ryot has this from an earlier file */ } else if (state?.slug === 'backlog') events.push({ eventSchemaSlug: 'backlog', occurredAt, properties: {} });
+  // without a day, only a game changed and played since then can have been finished since
+  const endedSince = !!state?.date && (g[state.date] ? `${g[state.date]}-01-01`.slice(0, 10) >= since : g.changed >= since && g.minutesSince > 0);
+  const run = since ? { sourceRun: `vestigo-${now}` } : {};
+  const news = whole || (state?.date ? endedSince : state?.slug !== 'backlog' && g.minutesSince > 0);
+  if (!news) {
+    // Ryot has the rest from an earlier file
+    const minutes = Math.round(Math.min(g.minutes, g.minutesSince));
+    if (state?.date && minutes > 0) {
+      const before = Date.parse(ended || midnight(since)) - (ended ? 1 : DAY);
+      events.push({ eventSchemaSlug: 'progress', occurredAt: new Date(before).toISOString(), properties: { timeSpent: minutes, ...run, ...(g.system ? { platform: g.system } : {}) } });
+    }
+  } else if (state?.slug === 'backlog') events.push({ eventSchemaSlug: 'backlog', occurredAt, properties: {} });
   else if (state) {
     const started = midnight(g.started_on);
     const minutes = Math.round(whole ? g.minutes : Math.min(g.minutes, g.minutesSince));
@@ -54,6 +72,7 @@ function eventsOf(g, now, since) {
       properties: {
         ...(ended ? { calendarDate: g[state.date] } : state.date ? { dateUnknown: true } : {}),
         ...(minutes > 0 ? { timeSpent: minutes } : {}),
+        ...run,
         ...(started && started <= occurredAt ? { startedOn: started } : {}),
         ...(g.system ? { platform: g.system } : {}),
         ...(state.completionExtent ? { completionExtent: state.completionExtent } : {}),
@@ -74,7 +93,7 @@ function eventsOf(g, now, since) {
  * since: only what is new from this day on ('YYYY-MM-DD'); left out, everything.
  */
 export function ryotHistory(db, { recentFrom, since = null, now = Date.now() }) {
-  const games = db.prepare(`SELECT g.id, g.title, g.status, g.rating, g.notes, g.created_at, r.rated_at, ${DATE_FIELDS.map((f) => `g.${f}`).join(', ')}, m.igdb_id, ${GAME_PLAYED} played
+  const games = db.prepare(`SELECT g.id, g.title, g.status, g.rating, g.notes, g.created_at, g.updated_at, r.rated_at, ${DATE_FIELDS.map((f) => `g.${f}`).join(', ')}, m.igdb_id, ${GAME_PLAYED} played
     FROM games g LEFT JOIN game_meta m ON m.game_id = g.id LEFT JOIN rating_dates r ON r.game_id = g.id
     WHERE g.hidden = 0 AND EXISTS (SELECT 1 FROM entries e WHERE e.game_id = g.id)
     ORDER BY g.title COLLATE NOCASE, g.id`).all();
@@ -100,7 +119,7 @@ export function ryotHistory(db, { recentFrom, since = null, now = Date.now() }) 
     const minutes = c?.minutes || 0;
     const system = c?.systems.size === 1 ? [...c.systems][0] : null;
     const events = eventsOf({ ...g, completed_on: g.completed_on || (unlocked.has(g.id) ? dayOf(unlocked.get(g.id).at) : null), minutes, system, recent: recent.has(g.id),
-      added: dayOf(g.created_at), rated: g.rated_at ? dayOf(g.rated_at) : '', minutesSince: lately.get(g.id) || 0 }, at, since);
+      added: dayOf(g.created_at), changed: dayOf(g.updated_at), rated: g.rated_at ? dayOf(g.rated_at) : '', minutesSince: lately.get(g.id) || 0 }, at, since);
     if (!events) continue;
     if (!g.igdb_id) { unmatched++; continue; }
     // two games of yours can be one game on IGDB: the one played most speaks for it
