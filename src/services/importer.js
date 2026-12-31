@@ -1489,7 +1489,7 @@ export function importRows(db, rows, { settings, now = Date.now(), ownExport = f
       // ENGINE-9: achievements a file brought (TrueAchievements' 360 lists, GameTrack) come back from
       // Vestigo's own export: no platform reads them again. Only for copies no account reads
       if (entry.account_id == null && Array.isArray(row.achievements) && row.achievements.length) {
-        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import' });
+        const a = importAchievements(db, entry.id, row.achievements, { now, source: 'import', restoreProgress: ownExport });
         if (a.added || a.updated) { changed = true; res.achievements = (res.achievements || 0) + a.added; }
         // their times say when the hours before tracking were played, as they did where the file came from
         if (fillUnlocks(entry.id) && entry.baseline_min + baseline > 0) { changed = true; toInfer.add(entry.id); }
@@ -1592,9 +1592,14 @@ export function* exportChunks(db, format = 'json') {
   });
   // achievements / trophies, compact (empty fields left out). For the record: an import reads
   // only those of copies no account reads (a platform reads its own again; ENGINE-9).
-  const achievements = db.prepare('SELECT ach_id, name, unlocked, unlocked_at, rarity, points, grade FROM achievements WHERE entry_id = ? ORDER BY sort, id');
+  const achievements = db.prepare(`SELECT a.ach_id, a.name, a.description, a.unlocked, a.unlocked_at, a.rarity, a.points, a.grade,
+      a.hidden, a.group_id, p.current, p.target
+    FROM achievements a LEFT JOIN achievement_progress p ON p.entry_id=a.entry_id AND p.ach_id=a.ach_id AND a.unlocked=0
+    WHERE a.entry_id = ? ORDER BY a.sort, a.id`);
   const achievementsOf = (entryId) => achievements.all(entryId).map((a) => Object.fromEntries(Object.entries({
-    id: a.ach_id, name: a.name, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
+    id: a.ach_id, name: a.name, description: a.description, unlocked: !!a.unlocked, unlocked_at: iso(a.unlocked_at), rarity: a.rarity, points: a.points, grade: a.grade,
+    hidden: a.hidden == null ? null : !!a.hidden, group: a.group_id,
+    progress: a.current > 0 && a.target > a.current ? { current: a.current, target: a.target } : null,
   }).filter(([, v]) => v != null)));
   // the dates history is dated from, and your choice for it (Don't chart / window / confirmed)
   const historyOf = (r) => {
